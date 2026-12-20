@@ -217,13 +217,15 @@ pushed, and a commit that needs his reading says so):
   lines: the tour of the tree, the list of skills beside their routing and what a skill or a policy already holds
   are out of its own passages, and their emphasis in capitals and bold is plain sentences now. Its 39 deny rules
   are replaced by the shared 86, and `Bash(find:*)` left its allow list. Its developer guide has the mark and the
-  install, its history an entry. For the maintainer to settle: the skill says that a subcommand outside the list
-  of `agent_cycle.sh` is verified by its in-process test in `unit_cli`, which no XEMA document states.
+  install, its history an entry. The skill first said that a subcommand `agent_cycle.sh` refuses (six of the
+  eighteen) is verified by its in-process test in `unit_cli`, which no XEMA document states; it now says that the
+  tests are all there is and that the report names the subcommand as not run.
 - mlx-fortran: `REVIEW.md` (56 lines) and the skill `verify` (80 lines) of its own, and `AGENTS.md` from 237 to
   192 lines. Its `.claude/hooks/stop_gate.sh` is retired for the shared hook, its rule `scriptargs` got an entry
   for the hook's `CLAUDE_PROJECT_DIR`, `docs/guides/set_up_dev.md` has the mark and the install, and its history an
-  entry. For the maintainer to settle: `AGENTS.md` says no call enters the library from inside an OpenMP parallel
-  region, while section 7 of the binding contract lets the initial thread call there.
+  entry. `AGENTS.md`, `REVIEW.md`, a skill, an algorithm page and the release notes said that no call enters the
+  library from inside an OpenMP parallel region, while section 7 of the binding contract lets the initial thread
+  call there, as the guard in the source does. The maintainer: the contract is right; the five texts follow it.
 - `scripts/check_tree.sh` passes in the three with all of it. Nothing was built for this: no source changed.
 - Open: the hooks are not installed in any clone (`git config` is denied to a session, by the rule above).
   Nothing shows yet that the line is written without the hook: it rests on the shared passage. No fresh session
