@@ -44,6 +44,28 @@ in `AGENTS.md` and the policies it names; this page only says how to weigh what 
   `scripts/house/MANIFEST`.
 - Third-party code under `.deps/` and anything in a build tree.
 
+## Read before pushing
+
+An agent that commits ends its message with a `Review-before-push:` line, `none` or what the maintainer has to
+read before the commit is pushed (`scripts/house/push_review.md`). A review that meets one of these in a change
+says so, whatever else it finds. In SIMPLE the line is owed when a change:
+
+- moves a boundary of `AI_notes/policies/layering_and_project_ownership_policy.md`: who writes the project, what
+  a worker may read or write, a commander that does a strategy's work, a module that imports from a higher tier
+  (`scripts/house_profile.py`);
+- changes who makes shared project state (even and odd halves, the sample, sigma2) or what a consumer verifies;
+- adds, removes or renames a program or a command-line key, or changes a default a user gets without asking;
+- changes a file other runs or programs read: a project segment, a part file, a sidecar, the sigma2 store;
+- changes a number a published result rests on (a normalisation, a band limit, a seed, a convergence rule) or
+  the expected value or tolerance of a test;
+- crosses the GPU seam: host code that names MLX, device code that names a host class, or a result that differs
+  between `mlx=no` and `mlx=yes`;
+- adds a second path for a computation, a large type as a component, a CMake target, a compile flag or a
+  dependency;
+- touches `scripts/house/`, a policy, `AGENTS.md`, a skill, the ledger, `.claude/settings.json` or the CTest
+  budget;
+- was not built, not run, or not seen on Linux or on the device it is for.
+
 ## Cap the nits
 
 Style, naming and wording are Nits. Report at most five Nits per review, the five that would help a reader most.

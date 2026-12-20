@@ -3,7 +3,6 @@
     "allow": [
       "Bash(rg:*)",
       "Bash(ls:*)",
-      "Bash(find:*)",
       "Bash(cat:*)",
       "Bash(grep:*)",
       "Bash(git status)",
@@ -11,8 +10,7 @@
       "Bash(git log:*)",
       "Bash(git show:*)",
       "Bash(cmake --build build --target :*)",
-      "Bash(cmake:*)",
-      "Bash(make:*)",
+      "Bash(make -C build:*)",
       "Bash(ctest:*)",
       "Bash(./compile_clean.sh:*)",
       "Bash(./compile_debug.sh:*)",
@@ -28,17 +26,90 @@
     ],
     "deny": [
       "Bash(git push *)",
+      "Bash(git --no-optional-locks push *)",
+      "Bash(git -C * push)",
       "Bash(git -C * push *)",
+      "Bash(git pull *)",
+      "Bash(git --no-optional-locks pull *)",
+      "Bash(git -C * pull)",
+      "Bash(git -C * pull *)",
       "Bash(git stash *)",
-      "Bash(git reset *)",
-      "Bash(git restore *)",
+      "Bash(git --no-optional-locks stash *)",
+      "Bash(git -C * stash)",
+      "Bash(git -C * stash *)",
       "Bash(git checkout *)",
+      "Bash(git --no-optional-locks checkout *)",
+      "Bash(git -C * checkout)",
+      "Bash(git -C * checkout *)",
       "Bash(git switch *)",
+      "Bash(git --no-optional-locks switch *)",
+      "Bash(git -C * switch)",
+      "Bash(git -C * switch *)",
+      "Bash(git restore *)",
+      "Bash(git --no-optional-locks restore *)",
+      "Bash(git -C * restore)",
+      "Bash(git -C * restore *)",
+      "Bash(git reset *)",
+      "Bash(git --no-optional-locks reset *)",
+      "Bash(git -C * reset)",
+      "Bash(git -C * reset *)",
       "Bash(git clean *)",
+      "Bash(git --no-optional-locks clean *)",
+      "Bash(git -C * clean)",
+      "Bash(git -C * clean *)",
       "Bash(git merge *)",
+      "Bash(git --no-optional-locks merge *)",
+      "Bash(git -C * merge)",
+      "Bash(git -C * merge *)",
       "Bash(git rebase *)",
+      "Bash(git --no-optional-locks rebase *)",
+      "Bash(git -C * rebase)",
+      "Bash(git -C * rebase *)",
       "Bash(git cherry-pick *)",
-      "Bash(git revert *)"
+      "Bash(git --no-optional-locks cherry-pick *)",
+      "Bash(git -C * cherry-pick)",
+      "Bash(git -C * cherry-pick *)",
+      "Bash(git revert *)",
+      "Bash(git --no-optional-locks revert *)",
+      "Bash(git -C * revert)",
+      "Bash(git -C * revert *)",
+      "Bash(git mv *)",
+      "Bash(git --no-optional-locks mv *)",
+      "Bash(git -C * mv)",
+      "Bash(git -C * mv *)",
+      "Bash(git rm *)",
+      "Bash(git --no-optional-locks rm *)",
+      "Bash(git -C * rm)",
+      "Bash(git -C * rm *)",
+      "Bash(git config *)",
+      "Bash(git --no-optional-locks config *)",
+      "Bash(git -C * config)",
+      "Bash(git -C * config *)",
+      "Bash(git remote *)",
+      "Bash(git --no-optional-locks remote *)",
+      "Bash(git -C * remote)",
+      "Bash(git -C * remote *)",
+      "Bash(git update-ref *)",
+      "Bash(git --no-optional-locks update-ref *)",
+      "Bash(git -C * update-ref)",
+      "Bash(git -C * update-ref *)",
+      "Bash(git gc *)",
+      "Bash(git --no-optional-locks gc *)",
+      "Bash(git -C * gc)",
+      "Bash(git -C * gc *)",
+      "Bash(git add -A*)",
+      "Bash(git add --all*)",
+      "Bash(git add -u*)",
+      "Bash(git add --update*)",
+      "Bash(git add .)",
+      "Bash(git commit -a*)",
+      "Bash(git commit --all*)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "Edit(/CLAUDE.md)",
+      "Edit(/.github/copilot-instructions.md)",
+      "Edit(/scripts/house/MANIFEST)",
+      "Edit(/scripts/house_ledger.txt)"
     ]
   },
   "hooks": {
@@ -47,7 +118,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.sh\" baseline",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/house/on_stop.sh\" baseline",
             "timeout": 30
           }
         ]
@@ -58,11 +129,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.sh\"",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/house/on_stop.sh\"",
             "timeout": 120
           }
         ]
       }
     ]
+  },
+  "attribution": {
+    "commit": "",
+    "pr": ""
   }
 }

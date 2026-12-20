@@ -1,7 +1,7 @@
 # Revision of the agent environment after "Rethinking Claude Code best practices"
 
-A plan, worked in sessions with the maintainer, not an unattended run. Steps 2 to 4 are written (section 8);
-the rest is not carried out.
+A plan, worked in sessions with the maintainer, not an unattended run. Steps 2 to 6 are written, and carried to
+XEMA and mlx-fortran (section 8); steps 1 and 7 are the maintainer's.
 
 ## 1. The source
 
@@ -170,3 +170,62 @@ Steps 2 to 4, 2026-12-20:
   driven by hand: an unchanged tree ends in 0.13 s without a gate run; a planted module with a `use` without
   `only` returns status 2 with the findings of `use_only`, `visibility` and `import_tiers`; with the plant
   removed the hook ends without running the gate again. Open: the same seen in a fresh interactive session.
+
+Step 5, 2026-12-20, in the three repositories:
+
+- `AGENTS.md` from 271 lines and 19.2 kB to 198 lines and 13.7 kB. Out of SIMPLE's own passages: the tour of the
+  folders (the skill `simple-architecture` and the generated map hold it), the list of skills beside their
+  routing, the build steps (the skill `verify`), the two commands that regenerate the map (`AI_notes/README.md`),
+  the note on `fortls` (`docs/guides/set_up_claude_code.md`), and three sentences a shared passage or a policy
+  already says.
+- Three shared passages are shorter in `scripts/house/agents_blocks.md`: "Fortran conventions" names what the
+  static gate holds and lists only the rules no check holds; the paragraph on the two documentation areas lost
+  its folder detail; "Working rules" lost the bullet that "Before editing" already states. Stamped, copied to
+  XEMA and mlx-fortran and written into their `AGENTS.md` (251 and 237 lines; their own passages are untouched).
+  `scripts/check_tree.sh` passes in the three.
+- Not done: the reason clauses on the rules a reader has to judge. Each costs a line, and the reasons are in the
+  register, which `AGENTS.md` now names for that purpose. No check holds the line count.
+
+The three repositories, 2026-12-20 (the maintainer: one set for the three, agents may commit, he decides what is
+pushed, and a commit that needs his reading says so):
+
+- What a session meets is in `scripts/house/` and so the same in the three: the Stop hook (`on_stop.sh`, moved
+  from `.claude/hooks/`; mlx-fortran's own `stop_gate.sh` is retired for it), `push_review.py` with its text and
+  its two git hooks, and the check `agent_env`. The check holds `.claude/settings.json` to the shared hooks, 85
+  deny rules (86 in a copy, where the shared folder is closed to edits) and an empty attribution, refuses an
+  allow rule that lets `find`, `make`, `cmake`, `git`, a shell or an interpreter run with any arguments, and
+  asks for `REVIEW.md` with its section "Read before pushing" and for the skill `verify`. Its `--write` puts
+  the settings in place. This is step 6.
+- The deny rules are 18 Git verbs in four forms each (plain, after `--no-optional-locks`, and after `-C <dir>`
+  with and without arguments), staging by wildcard, a merge through `gh`, and edits of the files a generator or
+  the master copy writes. XEMA no longer denies `git add` and `git commit`, nor `fetch`, `branch`, `tag`,
+  `worktree`, `submodule`, `apply` and `am`; SIMPLE and mlx-fortran now deny `pull`, `mv`, `rm`, `config`,
+  `remote`, `update-ref` and `gc` as well. Seen live in SIMPLE: `git config --get core.hooksPath` is refused,
+  and Claude Code stopped asking for an attribution line once the setting was written.
+- The Review-before-push line: a commit an agent makes ends with `Review-before-push: none` or with what the
+  maintainer has to read before pushing and why. `scripts/house/push_review.md` says what counts, the shared
+  "Version control" passage states the rule, and each `REVIEW.md` says what it means in its repository.
+  `push_review.py list` shows the marks of the commits no remote has. With `git config core.hooksPath
+  scripts/house/githooks`, set once per clone by the person who pushes, the first push of marked commits stops
+  and lists them, and a commit made under Claude Code without the line is refused.
+  `scripts/tests/test_push_review.py` (seven cases with a disposable checkout and remote) fails on three planted
+  defects; the hook's test moved with it. The static gate takes 21 s on the Mac with both.
+- `docs/guides/set_up_claude_code.md` has the marks and the install for the person who pushes. Setting
+  `core.hooksPath` turns the hooks in `.git/hooks/` off, so `push_review.md` also gives the line by which a
+  hook kept there calls the script.
+- XEMA: `REVIEW.md` (58 lines) and the skill `verify` (84 lines) of its own, and `AGENTS.md` from 251 to 191
+  lines: the tour of the tree, the list of skills beside their routing and what a skill or a policy already holds
+  are out of its own passages, and their emphasis in capitals and bold is plain sentences now. Its 39 deny rules
+  are replaced by the shared 86, and `Bash(find:*)` left its allow list. Its developer guide has the mark and the
+  install, its history an entry. For the maintainer to settle: the skill says that a subcommand outside the list
+  of `agent_cycle.sh` is verified by its in-process test in `unit_cli`, which no XEMA document states.
+- mlx-fortran: `REVIEW.md` (56 lines) and the skill `verify` (80 lines) of its own, and `AGENTS.md` from 237 to
+  192 lines. Its `.claude/hooks/stop_gate.sh` is retired for the shared hook, its rule `scriptargs` got an entry
+  for the hook's `CLAUDE_PROJECT_DIR`, `docs/guides/set_up_dev.md` has the mark and the install, and its history an
+  entry. For the maintainer to settle: `AGENTS.md` says no call enters the library from inside an OpenMP parallel
+  region, while section 7 of the binding contract lets the initial thread call there.
+- `scripts/check_tree.sh` passes in the three with all of it. Nothing was built for this: no source changed.
+- Open: the hooks are not installed in any clone (`git config` is denied to a session, by the rule above).
+  Nothing shows yet that the line is written without the hook: it rests on the shared passage. No fresh session
+  has run `/code-review` or `/verify` in XEMA or mlx-fortran either.
+

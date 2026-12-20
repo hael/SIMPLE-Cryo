@@ -1,0 +1,5 @@
+#!/bin/sh
+# git's commit-msg hook: a commit made by an agent carries its Review-before-push line (scripts/house/push_review.md).
+# Installed per clone with: git config core.hooksPath scripts/house/githooks
+command -v python3 > /dev/null 2>&1 || exit 0
+exec python3 -I -B "$(git rev-parse --show-toplevel)/scripts/house/push_review.py" commit-msg "$@"

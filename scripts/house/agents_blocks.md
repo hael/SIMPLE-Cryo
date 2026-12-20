@@ -29,13 +29,11 @@ for a kind of task. Where a skill differs from the other two, they hold, and the
 fix first. Where a document differs from the code, find out which is wrong before you change either.
 
 The documentation has two areas, one per reader (`scripts/house/documentation_policy.md`). `AI_notes/` is the
-record the agents keep for each other and the maintainer: `policies/` (the contracts, indexed in its `README.md`),
-`specification/` (the code as built: `architecture_principles.md`, the register of the rules the three share; the
-glossary; the generated code map), `notes/` (one note per piece of work, in `planned/`, `completed/` or `rejected/`)
-and `guides/` (how work is done here). Work that needs a design before code gets one living note with the contract,
-the plan, the review findings and the validation criteria. `docs/` holds the pages for people who use the code,
-review its method or start to contribute; they carry no dates, status or paths into the record. A change users can
-see is written for both: in full in the record, in `docs/` as a user needs it.
+record the agents keep for each other and the maintainer: `policies/` (the contracts), `specification/` (the code
+as built, with `architecture_principles.md`, the register of the rules the three share), `notes/` (one note per
+piece of work) and `guides/`. Work that needs a design before code gets one living note with the contract, the
+plan, the review findings and the validation criteria. `docs/` holds the pages for people. A change users can see
+is written for both: in full in the record, in `docs/` as a user needs it.
 <!-- house:end -->
 
 <!-- house:block Before editing -->
@@ -51,7 +49,6 @@ see is written for both: in full in the record, in `docs/` as a user needs it.
 <!-- house:block Working rules -->
 - Prefer the repository's existing patterns over new abstractions. Keep a change inside the part of the code
   that owns it: a narrow fix is not a refactoring.
-- Preserve changes in the working tree that are not part of the task.
 - Before writing a helper, look for its owner and extend it. A second copy of a routine is a defect.
 - A second code path for the same computation needs a measured gain above 30 %.
 - Whether new behaviour sits behind an opt-in key, and what its default is, is decided case by case with the
@@ -67,15 +64,12 @@ see is written for both: in full in the record, in `docs/` as a user needs it.
 <!-- house:end -->
 
 <!-- house:block Fortran conventions -->
-`scripts/house/fortran_policy.md` is the rule set of the three repositories. The rules broken most easily:
+`scripts/house/fortran_policy.md` is the rule set of the three repositories; `src/CLAUDE.md` loads it with the
+first Fortran file a session reads. The static gate holds its rules on imports, visibility, the `!@descr:` line,
+references in comments, forbidden forms, the order of optional arguments and the layout of declarations. No check
+holds these:
 
-- Every import is `use ..., only:`, and `implicit none` stands in every module. A library module lists its
-  exports in one `public ::` block followed by a bare `private`; a module of constants exports all it holds.
-- One module or submodule per file, named like the file, opened by one `!@descr:` line.
-- Comments open with `!`, without Doxygen markup (`!>`, `!<`, `\brief`). They are short, say why, and cite no
-  document, plan, decision or date.
-- No `block`, no `goto`, no operator interface blocks. Constants are written in CAPITALS.
-- Stateful types have `new` and an idempotent `kill`. Required arguments come before optional ones.
+- Stateful types have `new` and an idempotent `kill`. Constants are written in CAPITALS.
 - Fortran does not short-circuit: a guard and the access it protects never share one expression.
 - Run the repository's formatters on every Fortran file you touched, and on no other.
 <!-- house:end -->
@@ -101,6 +95,10 @@ see is written for both: in full in the record, in `docs/` as a user needs it.
   ready. A rename or deletion the change needs is done with plain `mv` or `rm`, or described for the maintainer.
 - Commit only when the maintainer asks for that commit. Add the paths it covers by name, never with a wildcard
   or `-A`, and never the maintainer's own `.claude/settings.json` unless asked. Write no attribution line.
+- A commit an agent makes ends with a `Review-before-push:` line: `none`, or what the maintainer has to read
+  before pushing and why (a boundary moved, a decision the request did not settle, a change users see, a check
+  weakened; `scripts/house/push_review.md`). Work handed over unstaged carries the same judgement in the hand-over.
+  `scripts/house/push_review.py list` shows the marks of the commits not yet pushed.
 - Never push. An unattended run never commits.
 <!-- house:end -->
 

@@ -8,7 +8,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / '.claude' / 'hooks' / 'on-stop.sh'
+HOOK = ROOT / 'scripts' / 'house' / 'on_stop.sh'
 # the stand-in gate counts its runs and ends as the control file says: "<status> <what it prints>"
 GATE = '''#!/bin/bash
 echo run >> "$GATE_RUNS"

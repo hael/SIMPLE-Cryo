@@ -18,7 +18,7 @@ from four places. Only the first one comes with `git clone`.
 
 | Layer | Where | What it holds | Who sets it up |
 |---|---|---|---|
-| Repository | `AGENTS.md` (which `CLAUDE.md` imports), the folder `CLAUDE.md` files, `.claude/skills` (a link to `.github/skills`), `.claude/settings.json` | How to work in SIMPLE: skill routing, layering, Fortran and compile-time rules, the build and test cycle, the permissions for build and test commands, `git commit` and `git push` denied | Tracked; nothing to do |
+| Repository | `AGENTS.md` (which `CLAUDE.md` imports), the folder `CLAUDE.md` files, `.claude/skills` (a link to `.github/skills`), `.claude/settings.json` | How to work in SIMPLE: skill routing, layering, Fortran and compile-time rules, the build and test cycle, the permissions for build and test commands, the Git commands that discard, rewrite or publish work denied (`git push` among them), and a hook that runs the static checks when a session ends a turn on a changed tree | Tracked; nothing to do |
 | Build tree | `build/tools/fortls`, `build/claude-plugins`, `.claude/settings.local.json` | The Fortran language server plugin (diagnostics after edits, go-to-definition) | The first build (step 5) |
 | Machine | `~/.bashrc`, `~/.claude/CLAUDE.md`, `~/.claude/settings.json` | Toolchain, disks, version-control policy, things the agent must not do, the default model | You and the session (steps 2, 3, 6) |
 | Memory | `~/.claude/projects/<checkout path>/memory/` | Facts sessions learn on this machine (timings, quirks, run state) | Sessions write it themselves |
@@ -262,7 +262,40 @@ policies. This section only shows how the cycle maps onto them.
 5. **Iterate.** Repeat steps 2 to 4 until the note's exit criteria hold, and
    update the note with what was built, run and measured.
 6. **Review.** The whole task is one diff in the working tree. The
-   maintainer reviews it and commits.
+   maintainer reviews it and commits, or asks the session to commit. `/code-review`
+   in a fresh session reads `REVIEW.md` at the top of the repository, which says
+   what counts as an important finding in SIMPLE.
+
+## Before you push: the commits a session marked
+
+A session never pushes. When it commits, it ends the commit message with one
+line that tells the person who pushes whether to read the commit first:
+
+```text
+Review-before-push: none
+Review-before-push: the master now writes the sample; a worker used to draw it
+```
+
+The second form marks a commit whose consequences reach further than its diff
+shows: a moved ownership boundary, a decision the request did not settle, a
+change users see, a weakened check, or work that was not run where it has to
+hold. `scripts/house/push_review.md` lists what counts.
+
+To see the marks of the commits that are not pushed yet:
+
+```shell
+scripts/house/push_review.py list
+```
+
+Two git hooks do this for you. Install them once in each clone:
+
+```shell
+git config core.hooksPath scripts/house/githooks
+```
+
+After that, the first `git push` that carries marked commits stops and lists
+them with their reasons; the same push again sends them. A commit made by a
+session without the line is refused, and your own commits are not asked for one.
 
 ## When something goes wrong
 

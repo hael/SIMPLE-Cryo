@@ -1,8 +1,9 @@
 #!/bin/bash
-# .claude/hooks/on-stop.sh -- the static gate before a Claude Code session ends its turn.
+# scripts/house/on_stop.sh -- the static gate before a Claude Code session ends its turn. The same in SIMPLE, XEMA
+# and mlx-fortran; .claude/settings.json registers it (check agent_env).
 #
-#     on-stop.sh baseline    SessionStart: remember the tree the session found
-#     on-stop.sh             Stop: run scripts/check_tree.sh when the tree differs from the one last judged
+#     on_stop.sh baseline    SessionStart: remember the tree the session found
+#     on_stop.sh             Stop: run scripts/check_tree.sh when the tree differs from the one last judged
 #
 # Both read the hook's JSON on standard input, for the session's id. Status of the Stop form:
 #   0  the session may end: nothing changed, the gate passed, the gate could not run, or the session was let go
@@ -16,11 +17,11 @@ KEEP_DAYS=7
 
 input=$(cat)
 root="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
-cd "$root" || { echo "on-stop: no project folder $root" >&2; exit 1; }
+cd "$root" || { echo "on_stop: no project folder $root" >&2; exit 1; }
 
 session=$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | tr -cd 'A-Za-z0-9_-')
-dir="${TMPDIR:-/tmp}/simple-stop-hook"
-mkdir -p "$dir" || { echo "on-stop: cannot write $dir" >&2; exit 1; }
+dir="${TMPDIR:-/tmp}/house-stop-hook"
+mkdir -p "$dir" || { echo "on_stop: cannot write $dir" >&2; exit 1; }
 find "$dir" -type f -mtime +"$KEEP_DAYS" -exec rm -f {} + 2> /dev/null
 state="$dir/${session:-nosession}"
 
