@@ -71,9 +71,9 @@ contains
         call b%kill
     end subroutine test_budget
 
-    ! calls, bytes by kind and start-up seconds add up per object; the look's calls are counted beside the
+    ! calls, bytes by kind, start-up, wait and copy seconds add up per object; the look's calls are counted beside the
     ! device's; of the memory figures a device notes the largest peak and the last active one are kept; a new object
-    ! starts at zero with no memory noted, and a record without calls is one line
+    ! starts at zero with no copy or memory noted, and a record without calls is one line
     subroutine test_counters()
         type(gpu_traffic)  :: a, b
         integer            :: funit, ios, nlines
@@ -104,6 +104,13 @@ contains
         call assert_true(abs(a%busy_fraction(6.0_real64) - 0.25_real64) < 1.e-12_real64, 'the busy fraction is the wait over the wall')
         call assert_true(a%busy_fraction(0._real64) < 0._real64, 'and is not given without a wall')
         call assert_true(b%wait_seconds() == 0._real64, 'another object''s wait is untouched')
+        call assert_true(a%copy_seconds() < 0._real64, 'no copy seconds before a device times a copy')
+        call a%add_copies(0._real64)
+        call assert_true(a%copy_seconds() == 0._real64, 'a timed copy of no seconds is a measurement')
+        call a%add_copies(0.25_real64)
+        call a%add_copies(-1._real64)
+        call assert_true(abs(a%copy_seconds() - 0.25_real64) < 1.e-12_real64, 'copies add up and a negative one adds nothing')
+        call assert_true(b%copy_seconds() < 0._real64, 'another object''s copies are untouched')
         call assert_true(b%bytes_sent(GPU_SENT_REFS) == 0_int64, 'another object is untouched')
         call assert_true(a%peak_bytes() == -1_int64 .and. a%active_bytes() == -1_int64, 'no memory figure before a device notes one')
         call a%note_memory(-1_int64, 100_int64)
@@ -125,9 +132,12 @@ contains
         call assert_int(1, count_lines(a, 'GPU device wait (s)', .false.), 'a pass with calls writes its wait')
         call assert_int(0, count_lines(a, 'GPU device busy fraction', .false.), 'and no busy fraction without a wall')
         call assert_int(1, count_lines(a, 'GPU device busy fraction', .true.), 'and one with it')
+        call assert_int(1, count_lines(a, 'GPU host-device copies (s)', .false.), 'and its copies')
+        call assert_int(1, count_lines(a, 'GPU bytes fetched, volumes', .false.), 'and the volumes it fetched')
+        call assert_int(1, count_lines(a, 'GPU bytes fetched, solve line sums', .false.), 'and the solve''s line sums')
         call a%new
         call assert_true(a%calls() == 0_int64 .and. a%bytes_sent(GPU_SENT_REFS) == 0_int64, 'a new object starts at zero')
-        call assert_true(a%wait_seconds() == 0._real64, 'and with no wait')
+        call assert_true(a%wait_seconds() == 0._real64 .and. a%copy_seconds() < 0._real64, 'and with no wait or copy')
         call assert_true(a%peak_bytes() == -1_int64 .and. a%active_bytes() == -1_int64 .and. a%cache_bytes() == -1_int64, &
             &'and with no memory figure noted')
         ! a pass that made no call writes its count alone

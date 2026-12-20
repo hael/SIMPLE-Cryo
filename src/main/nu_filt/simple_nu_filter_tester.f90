@@ -66,7 +66,7 @@ contains
     subroutine test_device_against_reference()
         use simple_compute_route,            only: gpu_route_built
         use simple_gpu_device,               only: gpu_device, gpu_session
-        use simple_gpu_traffic,              only: gpu_traffic
+        use simple_gpu_traffic,              only: gpu_traffic, GPU_FETCHED_VOLUMES, GPU_FETCHED_BANKS
         use simple_nu_filter_device_factory, only: make_nu_filter_device
         use simple_test_master_ref_fixture,  only: REF_PLANT_NONE, REF_PLANT_TENT_WIDTH, REF_PLANT_COMPOSE_LABEL
         use simple_test_nu_ref_fixture,      only: nu_ref_measures, measure_nu_against_ref, NU_DEVICE_CAND_TOL, &
@@ -104,6 +104,8 @@ contains
             write(logfhandle,'(A,ES10.3,A,I0)') '   labels differing from the reference: share ', m%label_share, &
                 &', largest rung step ', m%label_step
             call assert_int(size(lowpass_limits), m%nlab, 'the phantom''s bank holds every rung')
+            call assert_true(traffic%bytes_fetched(GPU_FETCHED_VOLUMES) > 0_int64 .and. &
+                &traffic%bytes_fetched(GPU_FETCHED_BANKS) == 0_int64, 'what the device fetches is counted as volumes')
             call assert_true(m%cand <= real(NU_DEVICE_CAND_TOL, dp), 'the device''s candidates are the reference''s within the bound')
             call assert_true(m%label_share <= NU_DEVICE_LABEL_SHARE, 'its labels are the reference''s but for the allowed share')
             call assert_true(m%label_step <= NU_DEVICE_RUNG_STEP, 'and there by no more than a rung')

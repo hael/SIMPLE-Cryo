@@ -16,6 +16,7 @@ use simple_matcher_ptcl_io,      only: prepimgbatch, ptcl_read_session, killimgb
     &read_rec_obs_batch, write_ptcl_read_bench_context, write_mem_bench_context
 use simple_matcher_gpu_ptcls,    only: gpu_ptcl_flow
 use simple_gpu_device,           only: release_gpu_cache, gpu_session
+use simple_gpu_traffic,          only: gpu_traffic
 use simple_matcher_3Drec,        only: count_inserted_poses
 use simple_image,                only: image
 use simple_imgarr_utils,         only: alloc_imgarr, dealloc_imgarr
@@ -73,8 +74,7 @@ type :: rec_assemble_bench
     real(dp)                      :: rt_final_snapshot  = 0._dp ! a final's full-box raw snapshot write
     real(dp)                      :: rt_half_solve(2,2) = 0._dp ! (even/odd, kind): each half's own solve time
     type(nu_state_filter_timings) :: nu
-    integer(int64)                :: allocator_peak_bytes     = -1_int64
-    integer(int64)                :: allocator_cache_bytes    = -1_int64
+    type(gpu_traffic)             :: traffic                    ! what the master's devices sent, fetched and took
     integer(int64)                :: final_pair_scratch_bytes = 0_int64
     integer                       :: final_replay_pairs       = 0
     integer(int64)                :: raw_bytes                = 0_int64
@@ -710,7 +710,6 @@ contains
         use simple_memory_monitor,       only: mem_report, mem_monitor_is_enabled
         use simple_master_gpu_pass,      only: master_gpu_pass
         use simple_nu_filter_device,     only: nu_filter_device, NU_DEVICE_LABELS
-        use simple_gpu_traffic,          only: gpu_traffic
         use simple_rec_device_factory,   only: make_rec_device
         use simple_compute_route,        only: compute_route
         use simple_gpu_budget,           only: gpu_budget
@@ -1379,17 +1378,16 @@ contains
         if( present(gpu_pass) )then
             call gpu_pass%return_rec_device(device)
             ! the pass's devices live on: the step's peak is read here, before the model's projector resets it
-            call gpu_pass%memory_now(bt%allocator_peak_bytes, bt%allocator_cache_bytes)
+            bt%traffic = gpu_pass%tally()
         else
             if( allocated(device) ) call device%kill()
             call rec_session%kill
             call rec_budget%kill
-            bt%allocator_peak_bytes  = rec_traffic%peak_bytes()
-            bt%allocator_cache_bytes = rec_traffic%cache_bytes()
+            bt%traffic = rec_traffic
         endif
         if( mem_monitor_is_enabled() ) write(logfhandle,'(A,I0,A,I0,A,I0,A,I0)') &
             &'>>> PCG ALLOCATOR PEAK iter=', params%which_iter, ' box=', params%box_crop, &
-            &' allocator_peak_bytes=', bt%allocator_peak_bytes, ' cache_bytes=', bt%allocator_cache_bytes
+            &' allocator_peak_bytes=', bt%traffic%peak_bytes(), ' cache_bytes=', bt%traffic%cache_bytes()
         bench = bt
 
     contains
@@ -3084,8 +3082,7 @@ contains
         write(fnr,'(a)')    'rec_assemble execution mode             : distributed'
         write(fnr,'(a,i0)') 'rec_assemble box_crop                   : ', params%box_crop
         write(fnr,'(a,i0)') 'rec_assemble nstates                    : ', params%nstates
-        write(fnr,'(a,i0)') 'rec_assemble GPU allocator peak (bytes) : ', bench%allocator_peak_bytes
-        write(fnr,'(a,i0)') 'rec_assemble GPU cache memory (bytes)   : ', bench%allocator_cache_bytes
+        call bench%traffic%write_bench(fnr, 'rec_assemble', wall=bench%rt_tot)
         write(fnr,'(a,i0)') 'rec_assemble states solved              : ', bench%nstates_solved
         write(fnr,'(a,i0)') 'rec_assemble nparts                     : ', params%nparts
         write(fnr,'(a,i0)') 'rec_assemble master threads             : ', bench%nthr_master

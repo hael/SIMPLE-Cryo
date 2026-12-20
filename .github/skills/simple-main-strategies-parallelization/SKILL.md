@@ -60,7 +60,7 @@ Silent ones first.
   (`lend_rec_device`, `lend_nu_filter`, `lend_projector` and their `return_*`); a device that was not made is an
   unallocated actual, so an absent argument, and the host's code runs. The model calls `expect_rec_device` before
   the projector: a PCG without room decides the route for the first model too. The assembly reads the devices'
-  memory with `memory_now` at its end. No session, route or device of the master outside the pass; shared memory
+  traffic and memory with `tally` at its end. No session, route or device of the master outside the pass; shared memory
   has its own entry (`open_model_projector`).
 - Do not import a concrete commander module into a strategy module beyond those frozen in
   `scripts/house_profile.py` (`FROZEN`), whose list only shrinks.

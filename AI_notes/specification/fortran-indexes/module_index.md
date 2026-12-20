@@ -11272,6 +11272,7 @@ Public symbols:
 
 Private symbols:
 - `active_bytes` — function
+- `add_copies` — subroutine
 - `add_fetched` — subroutine
 - `add_sent` — subroutine
 - `add_startup` — subroutine
@@ -11284,6 +11285,7 @@ Private symbols:
 - `called` — subroutine
 - `called_by_look` — subroutine
 - `calls` — function
+- `copy_seconds` — function
 - `kill` — subroutine
 - `new` — subroutine
 - `note_memory` — subroutine
@@ -14974,12 +14976,12 @@ Private symbols:
 - `lend_nu_filter` — subroutine
 - `lend_projector` — subroutine
 - `lend_rec_device` — subroutine
-- `memory_now` — subroutine
 - `open` — subroutine
 - `return_nu_filter` — subroutine
 - `return_projector` — subroutine
 - `return_rec_device` — subroutine
 - `route_line` — function
+- `tally` — function
 
 ---
 ## Module: simple_master_layout
@@ -19167,6 +19169,7 @@ Private symbols:
 - `padded_offsets` — function
 - `residuals` — subroutine
 - `screen` — subroutine
+- `strip_groups` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `match::collect` — subroutine
@@ -22938,6 +22941,7 @@ Private symbols:
 - `test_native_final_support` — subroutine
 - `test_nu_final` — subroutine
 - `test_obs_without_room` — subroutine
+- `test_pcg_traffic` — subroutine
 - `test_rec_cache` — subroutine
 - `test_request_settings` — subroutine
 - `test_trailing_weight_identity` — subroutine
@@ -23236,6 +23240,7 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `mlxf`
+- `omp_lib`
 - `simple_gpu_device`
 - `simple_gpu_traffic`
 - `simple_rec_device`
@@ -23251,6 +23256,8 @@ Private symbols:
 - `convolve` — function
 - `curvature` — function
 - `direction` — subroutine
+- `evaluate` — subroutine
+- `fetch` — subroutine
 - `filter` — subroutine
 - `finalize_kernel` — subroutine
 - `finish` — subroutine
@@ -23264,6 +23271,7 @@ Private symbols:
 - `precondition` — function
 - `rescale` — subroutine
 - `residual` — subroutine
+- `sent` — subroutine
 - `set_weights` — subroutine
 - `total` — function
 - `zero_start` — subroutine

@@ -130,9 +130,12 @@ session closed at once; under `yes` a stop), and one that fits has its resident 
 fitted. The model closes the pass before the parts are dispatched: the projector, then the filter's and the PCG's
 devices killed, the library's cache given back (`release_gpu_cache`, its active and cached bytes logged), the session
 closed last. An iteration without an assembly opens it at the model; the strategy's clean-up closes one left open. The
-assembly reads the pass's memory at its end (`memory_now`: the larger of what its devices noted and the library's
-peak then) for its `PCG ALLOCATOR PEAK` line and bench record; the close reports the pass's peak, the master's
-`RESOURCES` peak. Under `mlx=no` the pass writes no line. The devices that change the cache limit (matching,
+assembly reads the pass's record at its end (`tally`: what its devices sent, fetched and waited for since the pass
+opened, with the larger of the peak they noted and the library's peak then) for its `PCG ALLOCATOR PEAK` line and its
+`REC_ASSEMBLE` record; the close reports the pass's peak, the master's `RESOURCES` peak. The PCG's device counts its
+uploads (accumulators, operators, weights, vectors) as volumes sent, its fetches as volumes and its line sums as
+`solve line sums`, its evaluations as the wait and its copies alone as `GPU host-device copies (s)` (-1 in a record
+whose devices time no copy); the filter's device counts its fetches as volumes. Under `mlx=no` the pass writes no line. The devices that change the cache limit (matching,
 view, PCG) borrow the session through their factories and change it only through it; the preparation, insertion
 and projector devices set nothing, and every device refuses to be made when no session holds the GPU. No device
 selects the default device, restores one, or sets the cache limit itself. The release points stay: a resident lane

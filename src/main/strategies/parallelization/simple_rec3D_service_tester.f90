@@ -122,6 +122,7 @@ contains
 #endif
         call test_rec_device_operators(device)
         call test_manufactured_pcg(device)
+        call test_pcg_traffic(device, traffic)
         call device%kill()
         call assert_true(traffic%peak_bytes() > 0, 'PCG device records its allocator peak before teardown')
         deallocate(device)
@@ -421,6 +422,54 @@ contains
         call assert_true(result%stop_reason == 'indefinite' .and. result%failure_iteration == 1, &
             &'negative curvature reaches the reconstruction failure handler')
         call assert_true(all(x == 0.), 'the indefinite first step leaves the start intact')
+    end subroutine
+
+    ! What the PCG device sends and fetches is counted on its traffic by bytes: the accumulators, operators, weights
+    ! and vectors as volumes, the solve's line sums apart; its copies and evaluations are timed
+    subroutine test_pcg_traffic(device, traffic)
+        use, intrinsic :: iso_fortran_env, only: int64, real64
+        use simple_rec_device,             only: rec_device
+        use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_VOLUMES, GPU_FETCHED_VOLUMES, GPU_FETCHED_SOLVE_SUMS
+        class(rec_device),         intent(inout) :: device
+        type(gpu_traffic), target, intent(inout) :: traffic
+        integer,        parameter :: N = 16, M = 2*N
+        integer(int64), parameter :: R4 = 4_int64, C8 = 8_int64
+        real           :: b(N,N,N), x(N,N,N), w(N,N,N), rhs(N,N,N), khat(M/2+1,M,M), kernel(M/2+1,M,M)
+        real           :: dep(M)
+        complex        :: packed(M/2+1,M,M)
+        real(real64)   :: bb, xx
+        integer(int64) :: sent, fetched
+        write(*,'(A)') 'test_pcg_traffic'
+        b      = 1.
+        x      = 0.
+        w      = 1.
+        khat   = 1.
+        kernel = 1.
+        dep    = 1.
+        packed = (1.,0.)
+        call traffic%new()
+        call device%fold_rhs(packed, rhs)
+        sent    = C8 * size(packed, kind=int64)
+        fetched = R4 * size(rhs, kind=int64)
+        call device%finalize_kernel(kernel, dep, 0.)
+        sent    = sent + R4 * (size(kernel, kind=int64) + size(dep, kind=int64))
+        fetched = fetched + R4 * size(kernel, kind=int64)
+        call device%load(b, x, khat, 1., khat)
+        call device%set_weights(w, khat, w)
+        sent    = sent + R4 * (4_int64 * size(b, kind=int64) + 3_int64 * size(khat, kind=int64))
+        call device%norms(bb, xx)
+        call device%finish(x)
+        fetched = fetched + R4 * size(x, kind=int64)
+        call device%filter(x, khat)
+        sent    = sent + R4 * (size(x, kind=int64) + size(khat, kind=int64))
+        fetched = fetched + R4 * size(x, kind=int64)
+        call assert_true(traffic%bytes_sent(GPU_SENT_VOLUMES) == sent, 'the PCG device counts the bytes it sends')
+        call assert_true(traffic%bytes_fetched(GPU_FETCHED_VOLUMES) == fetched, 'and the volumes it fetches')
+        call assert_true(traffic%bytes_fetched(GPU_FETCHED_SOLVE_SUMS) == 2_int64 * R4 * int(N*N, int64), &
+            &'and the line sums of the two norms')
+        call assert_true(traffic%calls() > 0_int64, 'its copies and evaluations are calls')
+        call assert_true(traffic%copy_seconds() >= 0._real64, 'its copies are timed')
+        call assert_true(traffic%wait_seconds() > 0._real64, 'and its evaluations')
     end subroutine
 
     ! Both production routes reconstruct exactly the same CTF-corrupted observations and even/odd labels.

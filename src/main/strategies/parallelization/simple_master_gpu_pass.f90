@@ -48,7 +48,7 @@ type :: master_gpu_pass
     procedure :: return_projector
     procedure :: lend_nu_filter
     procedure :: return_nu_filter
-    procedure :: memory_now
+    procedure :: tally
     procedure :: close
     procedure :: kill
 end type master_gpu_pass
@@ -244,21 +244,19 @@ contains
         if( allocated(device) ) call move_alloc(device, self%nu)
     end subroutine return_nu_filter
 
-    ! What the pass's devices took so far: the larger of the peak they noted and the library's peak now, and the
-    ! library's cache now; -1 each on the host route. A step reads it at its end, before the next device resets the
-    ! library's peak
-    subroutine memory_now( self, dev_peak, dev_cache )
-        class(master_gpu_pass), intent(in)  :: self
-        integer(int64),         intent(out) :: dev_peak, dev_cache
-        integer(int64) :: peak, active, cached
-        dev_peak  = -1_int64
-        dev_cache = -1_int64
+    ! What crossed since the pass opened, with the library's memory now noted on the GPU route: the larger of the
+    ! peak its devices noted and the library's peak, and of the caches. A step reads it at its end, before the next
+    ! device resets the library's peak; a closed pass's record is empty, its memory -1
+    function tally( self ) result( traffic )
+        class(master_gpu_pass), intent(in) :: self
+        type(gpu_traffic) :: traffic
+        integer(int64)    :: peak, active, cached
+        traffic = self%traffic
         if( .not. self%l_open ) return
         if( .not. self%route%on_gpu() ) return
         call gpu_memory_now(peak, active, cached)
-        dev_peak  = max(self%traffic%peak_bytes(), peak)
-        dev_cache = max(self%traffic%cache_bytes(), cached)
-    end subroutine memory_now
+        call traffic%note_memory(peak, active, cache=cached)
+    end function tally
 
     ! Ends the pass: the devices killed in reverse order of their making, the library's cache given back, the session
     ! closed last. dev_peak, dev_cache: the largest MLX peak and cache the pass's devices noted, -1 without a device

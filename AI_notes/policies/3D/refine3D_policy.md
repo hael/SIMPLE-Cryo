@@ -2085,7 +2085,10 @@ pair's operator and reads nothing), the base, prior and ml solves (wall time
 of the concurrent pair), solve finish (validation and the diagnostics files),
 FSC and cFAR, map output, the nonuniform filter, project write, cleanup, the
 handoff, total and `% accounted for`. Its context gives the raw files and
-bytes read and the solve iterations per half; its `SPLIT TIMINGS (s)` give
+bytes read, the solve iterations per half and the GPU traffic of the master's
+devices in the assembly (`rec_assemble GPU ...`: calls, start-up, bytes sent and
+fetched by kind, device wait, host-device copies, busy fraction of the total,
+peak, active and cache memory); its `SPLIT TIMINGS (s)` give
 the operator finalize per solve kind, each half's solve time and the NU
 filter split. The summary script
 splits the strategy's assembly into four PCG master groups (raw

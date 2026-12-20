@@ -763,8 +763,8 @@ contains
             &refinement=.true., trail_store=trail_store, gpu_pass=gpu_pass)
         if( L_BENCH_GLOB ) t_handoff = tic()
         call filter_rec_nonuniform_maps(params, build, nu_align_lps, write=write)
-        if( present(dev_peak) )  dev_peak  = bench%allocator_peak_bytes
-        if( present(dev_cache) ) dev_cache = bench%allocator_cache_bytes
+        if( present(dev_peak) )  dev_peak  = bench%traffic%peak_bytes()
+        if( present(dev_cache) ) dev_cache = bench%traffic%cache_bytes()
         if( L_BENCH_GLOB )then
             bench%rt_nu_handoff = toc(t_handoff)
             bench%rt_tot        = toc(t_tot)

@@ -299,7 +299,7 @@
 | `simple_gpu_kernel_text` | main/mlx/mlx/simple_gpu_kernel_text.f90 | 0 |
 | `simple_gpu_lifetime_tester` | main/commanders/test/simple_gpu_lifetime_tester.f90 | 12 |
 | `simple_gpu_open` | main/mlx/simple_gpu_open.f90 | 2 |
-| `simple_gpu_traffic` | main/mlx/simple_gpu_traffic.f90 | 21 |
+| `simple_gpu_traffic` | main/mlx/simple_gpu_traffic.f90 | 23 |
 | `simple_gpu_traffic_tester` | main/mlx/simple_gpu_traffic_tester.f90 | 4 |
 | `simple_gridding` | main/interp/simple_gridding.f90 | 3 |
 | `simple_gtk_display_panel` | main/gtk/simple_gtk_display_panel.f90 | 20 |
@@ -489,7 +489,7 @@
 | `simple_pftc_device` | main/pftc/simple_pftc_device.f90 | 23 |
 | `simple_pftc_device_factory` | main/pftc/simple_pftc_device_factory.f90 | 1 |
 | `simple_pftc_inplane_tester` | main/pftc/simple_pftc_inplane_tester.f90 | 42 |
-| `simple_pftc_match_device_mlx` | main/pftc/mlx/simple_pftc_match_device_mlx.f90 | 22 |
+| `simple_pftc_match_device_mlx` | main/pftc/mlx/simple_pftc_match_device_mlx.f90 | 23 |
 | `simple_pftc_shsrch_grad` | main/pftc/simple_pftc_shsrch_grad.f90<br>main/pftc/simple_pftc_shsrch_grad_tester.f90 | 58 |
 | `simple_pftc_srch_api` | main/apis/simple_pftc_srch_api.f90 | 0 |
 | `simple_pftc_view_device` | main/pftc/simple_pftc_view_device.f90 | 8 |
@@ -567,14 +567,14 @@
 | `simple_ran_tabu` | utils/math/simple_ran_tabu.f90 | 14 |
 | `simple_rec3D_exec` | main/strategies/parallelization/simple_rec3D_exec.f90 | 73 |
 | `simple_rec3D_service` | main/strategies/parallelization/simple_rec3D_service.f90 | 12 |
-| `simple_rec3D_service_tester` | main/strategies/parallelization/simple_rec3D_service_tester.f90 | 44 |
+| `simple_rec3D_service_tester` | main/strategies/parallelization/simple_rec3D_service_tester.f90 | 45 |
 | `simple_rec3D_strategy` | main/strategies/parallelization/simple_rec3D_strategy.f90<br>main/strategies/parallelization/simple_rec3D_strategy_tester.f90 | 22 |
 | `simple_rec3D_wave_strategy` | main/strategies/parallelization/simple_rec3D_wave_strategy.f90 | 15 |
 | `simple_rec3D_wave_strategy_tester` | main/strategies/parallelization/simple_rec3D_wave_strategy_tester.f90 | 4 |
 | `simple_rec_atomic_prior` | main/volume/simple_rec_atomic_prior.f90<br>main/volume/simple_rec_atomic_prior_tester.f90 | 50 |
 | `simple_rec_device` | main/volume/simple_rec_device.f90 | 11 |
 | `simple_rec_device_factory` | main/volume/simple_rec_device_factory.f90 | 3 |
-| `simple_rec_device_mlx` | main/volume/mlx/simple_rec_device_mlx.f90 | 23 |
+| `simple_rec_device_mlx` | main/volume/mlx/simple_rec_device_mlx.f90 | 26 |
 | `simple_rec_halfset_tester` | main/volume/simple_rec_halfset_tester.f90 | 21 |
 | `simple_rec_insert_device` | main/volume/simple_rec_insert_device.f90 | 11 |
 | `simple_rec_insert_device_factory` | main/volume/simple_rec_insert_device_factory.f90 | 1 |

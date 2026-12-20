@@ -1,4 +1,4 @@
-!@descr: what crosses between SIMPLE and the GPU library in one pass: calls, bytes by kind, start-up and wait seconds, memory
+!@descr: what crosses between SIMPLE and the GPU library in one pass: calls, bytes by kind, start-up, wait and copy seconds, memory
 ! A step with a GPU route counts on one of these and prints it in its bench record. The object stores and
 ! reports; it speaks to no library: the device that works for the pass records in it what it sent and fetched,
 ! its calls and the library's memory figures at its own steps. The pass's look at the node makes calls no device
@@ -11,39 +11,44 @@ public :: gpu_traffic
 public :: GPU_SENT_REFS, GPU_SENT_PTCLS, GPU_SENT_PAIRS, GPU_SENT_VARIATES, GPU_SENT_VOLUMES, GPU_SENT_IMAGES
 public :: GPU_SENT_PTCL_NUMBERS, GPU_SENT_POSES, GPU_SENT_PLANES
 public :: GPU_FETCHED_DENSE, GPU_FETCHED_JOINT_INPL_SCREEN, GPU_FETCHED_BANKS, GPU_FETCHED_VIEW_SUMS, GPU_FETCHED_POWERS
-public :: GPU_FETCHED_PTCLS, GPU_FETCHED_OBS, GPU_FETCHED_RESIDUALS, GPU_FETCHED_ACCUMS
+public :: GPU_FETCHED_PTCLS, GPU_FETCHED_OBS, GPU_FETCHED_RESIDUALS, GPU_FETCHED_ACCUMS, GPU_FETCHED_VOLUMES
+public :: GPU_FETCHED_SOLVE_SUMS
 public :: GPU_START_LOOK, GPU_START_DEVICE, GPU_START_REFS
 private
 
-! what is sent: reference terms, particle terms, candidate pairs, variates, the volumes a projection reads, raw
-! particle images, a particle's numbers, the poses of an insertion or of residuals, host-prepared observation
-! planes; what is fetched: dense and joint in-plane screen results, the banks a projection makes, the view cost's
-! sums, each particle's power a shell, particle transforms, observations, residuals, accumulators
+! what is sent: reference terms, particle terms, candidate pairs, variates, volumes (and the reconstruction's
+! accumulators and operators), raw particle images, a particle's numbers, the poses of an insertion or of residuals,
+! host-prepared observation planes; what is fetched: dense and joint in-plane screen results, the banks a projection
+! makes, the view cost's sums, each particle's power a shell, particle transforms, observations, residuals,
+! accumulators, volumes (and voxel fields), the solve's line sums
 integer,          parameter :: GPU_SENT_REFS = 1, GPU_SENT_PTCLS = 2, GPU_SENT_PAIRS = 3, GPU_SENT_VARIATES = 4
 integer,          parameter :: GPU_SENT_VOLUMES = 5, GPU_SENT_IMAGES = 6, GPU_SENT_PTCL_NUMBERS = 7, GPU_SENT_POSES = 8
 integer,          parameter :: GPU_SENT_PLANES = 9, NSENT = 9
 integer,          parameter :: GPU_FETCHED_DENSE = 1, GPU_FETCHED_JOINT_INPL_SCREEN = 2, GPU_FETCHED_BANKS = 3
 integer,          parameter :: GPU_FETCHED_VIEW_SUMS = 4, GPU_FETCHED_POWERS = 5, GPU_FETCHED_PTCLS = 6, GPU_FETCHED_OBS = 7
-integer,          parameter :: GPU_FETCHED_RESIDUALS = 8, GPU_FETCHED_ACCUMS = 9, NFETCHED = 9
+integer,          parameter :: GPU_FETCHED_RESIDUALS = 8, GPU_FETCHED_ACCUMS = 9, GPU_FETCHED_VOLUMES = 10
+integer,          parameter :: GPU_FETCHED_SOLVE_SUMS = 11, NFETCHED = 11
 ! a part's start-up on the GPU: the look at the node, the device's construction, the references' load
 integer,          parameter :: GPU_START_LOOK = 1, GPU_START_DEVICE = 2, GPU_START_REFS = 3, NSTART = 3
 character(len=*), parameter :: SENT_NAMES(NSENT)       = [character(len=18) :: 'reference terms', 'particle terms', 'candidate pairs', 'variates',&
     &'volumes', 'raw images', 'particle numbers', 'poses', 'observation planes']
 character(len=*), parameter :: FETCHED_NAMES(NFETCHED) = [character(len=20) :: 'dense results', 'joint screen results', 'projected banks',&
-    &'view cost sums', 'particle powers', 'particle transforms', 'observations', 'residuals', 'accumulators']
+    &'view cost sums', 'particle powers', 'particle transforms', 'observations', 'residuals', 'accumulators', 'volumes',&
+    &'solve line sums']
 character(len=*), parameter :: START_NAMES(NSTART) = [character(len=15) :: 'look at the GPU', 'device', 'references']
 
 type :: gpu_traffic
     private
     integer(int64) :: ncalls            = 0_int64
-    integer(int64) :: nlook             = 0_int64   ! the calls of the pass's look at the node
+    integer(int64) :: nlook             = 0_int64    ! the calls of the pass's look at the node
     integer(int64) :: sent(NSENT)       = 0_int64
     integer(int64) :: fetched(NFETCHED) = 0_int64
     real(real64)   :: startup(NSTART)   = 0._real64
-    real(real64)   :: wait              = 0._real64 ! the seconds the pass's thread waited in the library's evaluations: the device at work for this process, or queued behind another's
-    integer(int64) :: peak              = -1_int64  ! the largest peak of the library's memory a device noted (bytes); -1: none noted
-    integer(int64) :: active            = -1_int64  ! the library's active memory as a device last noted it (bytes); -1: none noted
-    integer(int64) :: cache             = -1_int64  ! the largest cache of freed buffers a device noted (bytes); -1: none noted
+    real(real64)   :: wait              = 0._real64  ! the seconds the pass's thread waited in the library's evaluations: the device at work for this process, or queued behind another's
+    real(real64)   :: copies            = -1._real64 ! the seconds the pass's thread spent in copies between host arrays and the library's memory; -1: no device timed its copies
+    integer(int64) :: peak              = -1_int64   ! the largest peak of the library's memory a device noted (bytes); -1: none noted
+    integer(int64) :: active            = -1_int64   ! the library's active memory as a device last noted it (bytes); -1: none noted
+    integer(int64) :: cache             = -1_int64   ! the largest cache of freed buffers a device noted (bytes); -1: none noted
   contains
     procedure :: new
     procedure :: called
@@ -52,6 +57,7 @@ type :: gpu_traffic
     procedure :: add_fetched
     procedure :: add_startup
     procedure :: add_wait
+    procedure :: add_copies
     procedure :: note_memory
     procedure :: calls
     procedure :: all_calls
@@ -59,6 +65,7 @@ type :: gpu_traffic
     procedure :: bytes_fetched
     procedure :: startup_seconds
     procedure :: wait_seconds
+    procedure :: copy_seconds
     procedure :: busy_fraction
     procedure :: peak_bytes
     procedure :: active_bytes
@@ -116,6 +123,14 @@ contains
         self%wait = self%wait + max(0._real64, seconds)
     end subroutine add_wait
 
+    ! seconds the calling thread spent in one copy between a host array and the library's memory, its evaluation
+    ! excluded
+    subroutine add_copies( self, seconds )
+        class(gpu_traffic), intent(inout) :: self
+        real(real64),       intent(in)    :: seconds
+        self%copies = max(0._real64, self%copies) + max(0._real64, seconds)
+    end subroutine add_copies
+
     ! The library's memory figures as the device reads them at one of its steps (bytes): of the peaks and of the
     ! cache sizes the largest is kept, the active figure replaces the one before. A negative figure was not read at
     ! this step and changes nothing
@@ -164,6 +179,12 @@ contains
         class(gpu_traffic), intent(in) :: self
         wait_seconds = self%wait
     end function wait_seconds
+
+    ! the seconds of the copies a device timed; -1 when none did
+    real(real64) function copy_seconds( self )
+        class(gpu_traffic), intent(in) :: self
+        copy_seconds = self%copies
+    end function copy_seconds
 
     ! the share of wall seconds the device worked for this pass: its wait over the wall, -1 without a wall. With
     ! several processes on one device a wait holds the queue behind the others, so the processes' shares summed
@@ -214,6 +235,7 @@ contains
             write(fnr,'(a,i0)') key('GPU bytes fetched, '//trim(FETCHED_NAMES(i))), self%fetched(i)
         end do
         write(fnr,'(a,f0.4)') key('GPU device wait (s)'), self%wait
+        write(fnr,'(a,f0.4)') key('GPU host-device copies (s)'), self%copies
         if( present(wall) ) write(fnr,'(a,f0.4)') key('GPU device busy fraction'), self%busy_fraction(wall)
         write(fnr,'(a,i0)') key('GPU peak memory (bytes)'), self%peak
         write(fnr,'(a,i0)') key('GPU active memory (bytes)'), self%active
@@ -239,6 +261,7 @@ contains
         self%fetched = 0_int64
         self%startup = 0._real64
         self%wait    = 0._real64
+        self%copies  = -1._real64
         self%peak    = -1_int64
         self%active  = -1_int64
         self%cache   = -1_int64

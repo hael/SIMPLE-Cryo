@@ -210,8 +210,9 @@ contains
         class(rec_device),       allocatable :: pcg
         class(projector_device), allocatable :: proj
         class(nu_filter_device), allocatable :: nud
-        integer(int64) :: limit, peak, cached, peak_now, cached_now
-        logical        :: on_gpu
+        type(gpu_traffic) :: tally
+        integer(int64)    :: limit, peak, cached
+        logical           :: on_gpu
         call set_gpu_library_state(.false., cap)
         call pass%open('yes')
         call assert_true(pass%is_open(), label//': the pass opens')
@@ -230,9 +231,9 @@ contains
         call assert_true(allocated(nud), label//': the same filter''s device for a second state')
         call pass%return_nu_filter(nud)
         ! what the assembly reports at its end, before the model's projector resets the library's peak
-        call pass%memory_now(peak_now, cached_now)
-        call assert_true(peak_now > 0_int64, label//': the open pass reports its devices'' peak')
-        call assert_true(cached_now >= 0_int64, label//': and the library''s cache')
+        tally = pass%tally()
+        call assert_true(tally%peak_bytes() > 0_int64, label//': the open pass reports its devices'' peak')
+        call assert_true(tally%cache_bytes() >= 0_int64, label//': and the library''s cache')
         call pass%lend_projector(64, 128, proj)
         call assert_true(allocated(proj), label//': the model''s projector is made beside them')
         call pass%return_projector(proj)
@@ -241,8 +242,10 @@ contains
         call assert_true(on_gpu, label//': the GPU is the default while the pass is open')
         call pass%close(peak, cached)
         call assert_true(peak > 0_int64, label//': the close reports the devices'' peak')
-        call pass%memory_now(peak_now, cached_now)
-        call assert_true(peak_now == -1_int64 .and. cached_now == -1_int64, label//': a closed pass reports no memory')
+        tally = pass%tally()
+        call assert_true(tally%peak_bytes() == -1_int64 .and. tally%cache_bytes() == -1_int64, &
+            &label//': a closed pass reports no memory')
+        call assert_true(tally%calls() == 0_int64, label//': and no calls')
         call assert_false(pass%is_open(), label//': the pass is closed')
         call check_state(label//', closed', .false., cap)
         call pass%close(peak, cached)
@@ -285,8 +288,9 @@ contains
         type(master_gpu_pass) :: pass
         class(rec_device),       allocatable :: pcg
         class(projector_device), allocatable :: proj
-        integer(int64) :: limit, peak, cached
-        logical        :: on_gpu
+        type(gpu_traffic) :: tally
+        integer(int64)    :: limit, peak, cached
+        logical           :: on_gpu
         call set_gpu_library_state(.false., START_CAP(2))
         call pass%open('auto')
         call gpu_library_state(on_gpu, limit)
@@ -297,8 +301,9 @@ contains
         call assert_false(allocated(proj), LABEL//': no projector on the host route')
         call pass%lend_rec_device(PADDED, pcg)
         call assert_false(allocated(pcg), LABEL//': no PCG device on the host route')
-        call pass%memory_now(peak, cached)
-        call assert_true(peak == -1_int64 .and. cached == -1_int64, LABEL//': the host route reports no device memory')
+        tally = pass%tally()
+        call assert_true(tally%peak_bytes() == -1_int64 .and. tally%cache_bytes() == -1_int64, &
+            &LABEL//': the host route reports no device memory')
         call pass%close(peak, cached)
         call assert_true(peak == -1_int64, LABEL//': the close reports no peak')
         call check_state(LABEL//', closed', .false., START_CAP(2))

@@ -13,7 +13,7 @@ use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custo
 use simple_defs,                   only: TINY
 use simple_nu_filter_device,       only: nu_filter_device, NU_DEVICE_LABELS
 use simple_gpu_device,             only: release_gpu_buffers
-use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_VOLUMES, GPU_FETCHED_BANKS, GPU_START_DEVICE
+use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_VOLUMES, GPU_FETCHED_VOLUMES, GPU_START_DEVICE
 use simple_gpu_kernel_text,        only: GPU_KERNEL_PLAIN
 implicit none
 
@@ -322,7 +322,7 @@ contains
         end do
         call self%traffic%called(12 + 3 * self%nlab)
         self%fetched = self%fetched + 4_int64 * int(n, int64)**3 + int(8 + 8 * self%nlab, int64) * int(self%nsupp, int64)
-        call self%traffic%add_fetched(GPU_FETCHED_BANKS, 4_int64 * int(n, int64)**3 + &
+        call self%traffic%add_fetched(GPU_FETCHED_VOLUMES, 4_int64 * int(n, int64)**3 + &
             &int(8 + 8 * self%nlab, int64) * int(self%nsupp, int64))
         call best%kill()
         call second%kill()
@@ -387,7 +387,7 @@ contains
         self%sent    = self%sent + 4_int64 * int(n, int64)**3
         self%fetched = self%fetched + 8_int64 * int(n, int64)**3
         call self%traffic%add_sent(GPU_SENT_VOLUMES, 4_int64 * int(n, int64)**3)
-        call self%traffic%add_fetched(GPU_FETCHED_BANKS, 8_int64 * int(n, int64)**3)
+        call self%traffic%add_fetched(GPU_FETCHED_VOLUMES, 8_int64 * int(n, int64)**3)
         if( status /= 0 ) message = 'the composition failed: '//mlx_last_error()
         call s%kill()
         call lo%kill()

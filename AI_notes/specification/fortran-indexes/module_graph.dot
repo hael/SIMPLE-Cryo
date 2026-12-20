@@ -5549,6 +5549,7 @@ digraph module_graph {
   "simple_rec_device_factory" -> "simple_rec_device_mlx";
   "simple_rec_device_mlx" -> "iso_fortran_env";
   "simple_rec_device_mlx" -> "mlxf";
+  "simple_rec_device_mlx" -> "omp_lib";
   "simple_rec_device_mlx" -> "simple_gpu_device";
   "simple_rec_device_mlx" -> "simple_gpu_traffic";
   "simple_rec_device_mlx" -> "simple_rec_device";
