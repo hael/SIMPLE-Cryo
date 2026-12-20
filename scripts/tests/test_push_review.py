@@ -67,8 +67,10 @@ class PushReview(unittest.TestCase):
         self.assertIn('1 commit(s): 0 to read', self.listed('HEAD~2..HEAD~1').stdout)
 
     def test_list_outside_a_checkout(self):
+        # Without TMPDIR the scratch directory can be inside SIMPLE. Stop Git before it finds that checkout.
+        env = dict(self.env, GIT_CEILING_DIRECTORIES=str(self.cwd.resolve().parent))
         done = subprocess.run((sys.executable, '-I', '-B', str(HOUSE / 'push_review.py'), 'list'), cwd=str(self.cwd),
-                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                              env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(done.returncode, 2)
 
     def test_unmarked_commits_are_pushed_at_once(self):
