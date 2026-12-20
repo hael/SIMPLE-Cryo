@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 
-DEVICE_GLOBS = ('src/main/mlx', 'src/main/pftc/mlx', 'src/main/image/mlx', 'src/main/volume/mlx')
+DEVICE_GLOBS = ('src/main/mlx', 'src/main/pftc/mlx', 'src/main/image/mlx', 'src/main/volume/mlx', 'src/main/nu_filt/mlx')
 SHARED_DIR = 'src/main/mlx/mlx'
 CUDA_TYPES = {'float32': 'float', 'int32': 'int32_t', 'uint32': 'uint32_t', 'complex64': 'complex64_t',
               'int64': 'int64_t', 'bool': 'bool'}
@@ -40,7 +40,7 @@ INPUT_DTYPES = {
 }
 # and by name in the kernels of a family
 FAMILY_INT_INPUTS = {'simple_match_': ('dims', 'kmin', 'koff', 'map', 'ord', 'part', 'blk', 'gs', 'lst', 'sel'),
-                     'simple_prep_': ('dims',), 'simple_rec_': ('dims', 'bl', 'look', 'lat')}
+                     'simple_prep_': ('dims',), 'simple_rec_': ('dims', 'bl', 'look', 'lat'), 'simple_nu_': ('dims',)}
 
 
 def input_dtype(kernel, name):
@@ -774,6 +774,15 @@ def case_view_solve():
 
 
 # a kernel's cases: the launches its template integers take, the larger rings' among them
+# ----- the nonuniform filter's box mean: a box of 7 by 6 by 5 along each axis, with windows past both ends
+
+def case_nu_box(ax, le, re):
+    N1, N2, N3 = 7, 6, 5
+    n = N1 * N2 * N3
+    return {'inputs': {'src': rnd([N3, N2, N1], -1., 1., 71 + ax), 'dims': ints([N1, N2, N3, ax, le, re])},
+            'outputs': {'dst': [N3, N2, N1]}, 'grid': 64 * ((n + 63) // 64), 'group': 64}
+
+
 CASES = {
     'simple_gpu_usable_probe': [case_probe],
     'simple_match_spec': [lambda: case_spec(16, 1), lambda: case_spec(8, 1), lambda: case_spec(8, 2),
@@ -805,6 +814,7 @@ CASES = {
     'simple_rec_insert': [case_rec_insert],
     'simple_rec_fold': [case_rec_fold],
     'simple_view_solve': [case_view_solve],
+    'simple_nu_box': [lambda: case_nu_box(0, 1, 2), lambda: case_nu_box(1, 3, 2), lambda: case_nu_box(2, 4, 4)],
 }
 
 

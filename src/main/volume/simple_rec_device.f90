@@ -3,11 +3,16 @@ module simple_rec_device
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_defs,                   only: OSMPL_PAD_FAC
 use simple_defs_volume,            only: REC_REAL_BYTES, REC_FFT_PEAK_BYTES, REC_CACHE_SETS, REC_NATIVE_VECTORS,&
-    &REC_PACKED_DIAGONALS
+    &REC_PACKED_DIAGONALS, REC_COMPLEX_BYTES
 use simple_pcg_workspace,          only: pcg_workspace, pcg_step_norms
 implicit none
 private
 public :: rec_device, pcg_step_norms, rec_device_peak_bytes, rec_device_resident_bytes, rec_device_cache_bytes
+public :: rec_device_fit, REC_FIT_OK, REC_FIT_COUNTER, REC_FIT_BUFFER, REC_FIT_SHARE
+
+! rec_device_fit's verdicts: the PCG fits; its working set would overflow the byte counter; one complex padded volume
+! exceeds the largest buffer; the padded peak and the resident vectors exceed the share
+integer, parameter :: REC_FIT_OK = 0, REC_FIT_COUNTER = 1, REC_FIT_BUFFER = 2, REC_FIT_SHARE = 3
 
 type, abstract, extends(pcg_workspace) :: rec_device
   contains
@@ -86,5 +91,31 @@ contains
         integer, intent(in) :: padded
         rec_device_cache_bytes = REC_CACHE_SETS * rec_device_peak_bytes(padded)
     end function rec_device_cache_bytes
+
+    ! The PCG device's fit on a padded lattice, one predicate for the plan and the device's setup: the padded peak and
+    ! the resident vectors (need) within the share, one complex padded volume within the largest buffer; a share or a
+    ! largest buffer below zero is unknown and refuses nothing. room is what the share leaves the cache of freed
+    ! buffers (zero at an exact fit; -1 when the share is unknown). status is one of REC_FIT_*
+    pure subroutine rec_device_fit( padded, share, largest, status, need, room )
+        integer,        intent(in)  :: padded
+        integer(int64), intent(in)  :: share, largest
+        integer,        intent(out) :: status
+        integer(int64), intent(out) :: need, room
+        integer(int64) :: m
+        m      = int(padded, int64)
+        need   = 0_int64
+        room   = -1_int64
+        status = REC_FIT_COUNTER
+        if( m < 1 ) return
+        ! the largest count a padded box takes is its cache, a multiple of its peak
+        if( m > huge(m) / m / m / rec_device_cache_bytes(1) ) return
+        need   = rec_device_peak_bytes(padded) + rec_device_resident_bytes(padded)
+        status = REC_FIT_BUFFER
+        if( largest >= 0_int64 .and. REC_COMPLEX_BYTES * m**3 > largest ) return
+        status = REC_FIT_SHARE
+        if( share >= 0_int64 .and. need > share ) return
+        status = REC_FIT_OK
+        if( share >= 0_int64 ) room = share - need
+    end subroutine rec_device_fit
 
 end module simple_rec_device

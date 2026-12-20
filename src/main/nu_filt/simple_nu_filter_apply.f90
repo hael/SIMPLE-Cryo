@@ -6,10 +6,11 @@ implicit none
 contains
 
     ! Compose each half from its own candidates using the shared cutoff field.
-    module subroutine nu_filter_vols( vol_even, vol_odd, vol_src_even, vol_src_odd, filtered )
-        class(image),                       intent(out) :: vol_even, vol_odd
-        class(image),                       intent(in)  :: vol_src_even, vol_src_odd
-        type(nu_filtered_halves), optional, intent(in)  :: filtered
+    module subroutine nu_filter_vols( vol_even, vol_odd, vol_src_even, vol_src_odd, filtered, device )
+        class(image),                       intent(out)   :: vol_even, vol_odd
+        class(image),                       intent(in)    :: vol_src_even, vol_src_odd
+        type(nu_filtered_halves), optional, intent(in)    :: filtered
+        class(nu_filter_device),  optional, intent(inout) :: device
         integer(timer_int_kind) :: t0
         integer                 :: nrung
         if( L_BENCH_GLOB ) t0 = tic()
@@ -21,7 +22,9 @@ contains
                 &THROW_HARD('missing NU auxiliary replacement volumes; nu_filter_vols')
         endif
         call release_nu_filter_unary_storage
-        if( present(filtered) )then
+        if( present(device) )then
+            call compose_on_device
+        else if( present(filtered) )then
             if( .not. allocated(filtered%coarse) .or. .not. allocated(filtered%packed) ) &
                 &THROW_HARD('no candidates kept by setup_nu_dmats; nu_filter_vols')
             if( any(shape(filtered%coarse) /= [ldim(1),ldim(2),ldim(3),2]) ) THROW_HARD('kept candidates of another box')
@@ -36,6 +39,34 @@ contains
             call compose_nu_labels_from_volume(vol_src_odd, vol_odd, aux_odd_bank)
         endif
         if( L_BENCH_GLOB ) nu_rt_compose = nu_rt_compose + toc(t0)
+
+    contains
+
+        ! the label coordinate of every voxel (the tapered one where the envelope set it, 1 outside the support)
+        ! composed on the device from the candidates its bank kept
+        subroutine compose_on_device
+            real,             allocatable :: soft(:,:,:), e(:,:,:), o(:,:,:)
+            character(len=:), allocatable :: message
+            integer :: imask, st
+            allocate(soft(ldim(1),ldim(2),ldim(3)), source=1.)
+            allocate(e(ldim(1),ldim(2),ldim(3)), o(ldim(1),ldim(2),ldim(3)))
+            do imask = 1, n_nu_mask
+                if( allocated(soft_labels) )then
+                    soft(nu_mask_vox(1,imask),nu_mask_vox(2,imask),nu_mask_vox(3,imask)) = soft_labels(imask)
+                else
+                    soft(nu_mask_vox(1,imask),nu_mask_vox(2,imask),nu_mask_vox(3,imask)) = &
+                        &real(filtmap(nu_mask_vox(1,imask),nu_mask_vox(2,imask),nu_mask_vox(3,imask)))
+                endif
+            end do
+            call device%compose(soft, e, o, st, message)
+            if( st /= 0 ) THROW_HARD('the nonuniform filter''s device: '//message)
+            call vol_even%new(ldim, smpd)
+            call vol_odd%new(ldim, smpd)
+            call vol_even%set_rmat(e, .false.)
+            call vol_odd%set_rmat(o, .false.)
+            deallocate(soft, e, o)
+        end subroutine compose_on_device
+
     end subroutine nu_filter_vols
 
     ! One volume filtered per label of the current field:

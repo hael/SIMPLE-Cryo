@@ -14,6 +14,7 @@ use simple_allocation_record,         only: allocation_record
 use simple_compute_route,             only: compute_route
 use simple_defs,                      only: logfhandle
 use simple_gpu_budget,                only: gpu_budget, gpu_share_count
+use simple_gpu_device,                only: gpu_session
 use simple_gpu_open,                  only: open_gpu_route
 use simple_gpu_traffic,               only: gpu_traffic
 use simple_image,                     only: image
@@ -48,6 +49,7 @@ type :: gpu_ptcl_flow
     type(gpu_traffic),        pointer     :: traffic => null() ! the pass's
     type(gpu_budget),         allocatable :: own_budget        ! of a reconstruction outside a matcher pass
     type(gpu_traffic),        allocatable :: own_traffic
+    type(gpu_session),        allocatable :: own_session       ! of a reconstruction outside a matcher pass
     class(ptcl_prep_device),  allocatable :: prep
     class(rec_insert_device), allocatable :: insert
     class(gpu_array),         allocatable :: pft, ctf          ! the batch in hand
@@ -79,7 +81,8 @@ end type gpu_ptcl_flow
 
 contains
 
-    ! the two devices within budget's share, counting on traffic; status 0, or message says why not
+    ! the two devices within budget's share, counting on traffic, inside the pass's session (which holds the GPU and
+    ! outlives them); status 0, or message says why not
     subroutine new( self, budget, traffic, status, message )
         class(gpu_ptcl_flow),           intent(inout) :: self
         type(gpu_budget),  target,      intent(inout) :: budget
@@ -139,7 +142,9 @@ contains
             call self%kill
             return
         endif
-        call make_ptcl_prep_device(self%own_budget, self%own_traffic, self%prep, status, message)
+        allocate(self%own_session)
+        call self%own_session%new(status, message)
+        if( status == 0 ) call make_ptcl_prep_device(self%own_budget, self%own_traffic, self%prep, status, message)
         if( status == 0 ) call make_rec_insert_device(self%own_budget, self%own_traffic, self%insert, status, message)
         if( status == 0 )then
             self%budget  => self%own_budget
@@ -501,6 +506,11 @@ contains
         endif
         self%budget  => null()
         self%traffic => null()
+        ! the session last: the devices are gone and their work completed at its kill
+        if( allocated(self%own_session) )then
+            call self%own_session%kill
+            deallocate(self%own_session)
+        endif
         if( allocated(self%own_budget) )then
             call self%own_budget%kill
             deallocate(self%own_budget)

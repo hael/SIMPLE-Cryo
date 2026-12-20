@@ -74,6 +74,12 @@ Silent ones first: nothing reports these.
   `reconstruct3D_wave` gets its SSNR from the prior-free flat pair's FSC. The wave Jacobian at each
   regularised start supplies the prior and preconditioner curvatures in the wave loss's units. Invert
   the Wiener factor only inside the Nyquist sphere before reapplying support (`wave_model_policy.md` section 5).
+- GPU devices: the PCG's port (`simple_rec_device.f90`) and the insertion's (`simple_rec_insert_device.f90`)
+  hold their size functions (`rec_device_peak_bytes`, `rec_device_resident_bytes`, `rec_device_cache_bytes`) and,
+  beside them, one pure fit test each (`rec_device_fit`, `rec_insert_fit`). The device's setup (`plan_rec_fft`) and
+  the resource plan (`resources/simple_refine3D_demand.f90`) call the same predicate on the same numbers: change a
+  size or the rule there, or the plan admits what the device refuses. A limit below zero is unknown and refuses
+  nothing.
 
 ## Where to start
 
@@ -83,6 +89,8 @@ Call orders (callers `accumulate_rec_state_half`, `prepare_distributed_half_job`
 
 - `build/bin/simple_test_exec test=unit_reconstruction` (about 7 s; `suite=list`, e.g.
   `batch_accumulation`, `frozen_accumulator`).
+- The devices, with a GPU: `test=gpu_route suite=pcg_reconstruction`, `insertion_device`; their sizes and the
+  plans the fit tests decide: `test=unit_parallel suite=resource_plan`.
 - `test=rec3D_accum_bench` (measure-only, one arm: the walk's seconds per team and its bytes against the walk at
   one thread; pin the team with `taskset` where there is one).
 - `test=rec3D_solve` (14 gated stages; 13 the fixed-iteration solve without the exit application, 14

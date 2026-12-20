@@ -420,6 +420,8 @@ contains
         call extra_poses%kill
         call release_pass_buffer
         call b_ptr%esig%kill
+        ! the pass's last use of the card is over: its devices are killed, its particles' too, its session closed
+        call gpu_pass%release
         ! a resident lane returns the library's cache when its part is done; a pass no lane runs returns it here
         if( .not. p_ptr%l_distr_worker .and. gpu_pass%on_gpu() ) call release_gpu_cache(gpu_cache_active, gpu_cache_left)
         call mem_report('match.rec.end', boundary=.true., sample=rec_sample)
@@ -444,6 +446,7 @@ contains
             ! load imbalance and memory can be aggregated
             call write_bench_file
         endif
+        call gpu_pass%kill
 
     contains
 

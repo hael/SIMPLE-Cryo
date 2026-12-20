@@ -13,16 +13,22 @@ use mlxf,                          only: mlx_array, mlx_to, mlx_last_error, mlx_
     &mlx_device_info_size, mlx_from_checked, mlx_custom_kernel, mlx_custom_kernel_spec, matmul, &
     &MLX_DEVICES, mlxf_build_description, mlxf_runtime_description, mlx_set_kernel_cache_dir, &
     &mlx_kernel_cache_dir, mlx_last_error_class, MLX_ERROR_CLASSES, mlx_synchronize, mlx_clear_cache, &
-    &mlx_active_memory, mlx_cache_memory
+    &mlx_active_memory, mlx_cache_memory, mlx_set_cache_limit, mlx_peak_memory
 #endif
 implicit none
 
-public :: gpu_device, gpu_support_built, release_gpu_cache
+public :: gpu_device, gpu_session, gpu_support_built, release_gpu_cache, release_gpu_buffers, gpu_library_state, set_gpu_library_state
+public :: gpu_memory_now
 private
 
 #ifdef USE_MLX
 ! whether this process has looked at the GPU: every GPU step looks before its first other call into the library
-logical, save :: l_looked = .false.
+logical, save :: l_looked                = .false.
+! whether a GPU session opened, or was still open, since the library's cache was last given back: a job that held
+! none gives nothing back
+logical, save :: l_session_since_release = .false.
+! the sessions open now
+integer, save :: nsessions_open          = 0
 #endif
 
 ! a size or count the library does not report is -1, a name it does not report empty
@@ -56,6 +62,23 @@ type :: gpu_device
     procedure          :: kill
     procedure, private :: probe
 end type gpu_device
+
+! One GPU step's hold on the library's process state, made by the step's owner before its first device and killed
+! after its last: it saves the default device it found and selects the GPU, saves the cache limit at its first
+! change, and at its kill, once the work in flight has completed, puts the limit back, then the device. The devices
+! that change the cache limit borrow it through their factories; none ends it
+type :: gpu_session
+    private
+    integer        :: previous_device = -1
+    integer(int64) :: previous_cap    = -1_int64
+    logical        :: l_open          = .false.
+    logical        :: l_cap           = .false.
+  contains
+    procedure :: new           => new_session
+    procedure :: is_open       => session_is_open
+    procedure :: set_cache_limit
+    procedure :: kill          => kill_session
+end type gpu_session
 
 contains
 
@@ -228,7 +251,7 @@ contains
     end function gpu_support_built
 
     ! after a part: the library's cache of freed buffers given back, then its active and cached bytes; -1 and -1
-    ! without a call into the library when this process never looked at the GPU
+    ! without a call into the library when no GPU session opened, or stayed open, since the cache was last given back
     subroutine release_gpu_cache( active, cached )
         integer(int64), intent(out) :: active, cached
 #ifdef USE_MLX
@@ -237,13 +260,146 @@ contains
         active = -1_int64
         cached = -1_int64
 #ifdef USE_MLX
-        if( .not. l_looked ) return
+        if( .not. (l_looked .and. l_session_since_release) ) return
         call mlx_synchronize(status=st)
         call mlx_clear_cache()
+        ! a session still open may fill the cache again: the next release gives that back
+        l_session_since_release = nsessions_open > 0
         active = mlx_active_memory()
         cached = mlx_cache_memory()
 #endif
     end subroutine release_gpu_cache
+
+    ! a device's release point: the work in flight completed and the library's cache of freed buffers given back,
+    ! within a step (the part's release after the step is release_gpu_cache)
+    subroutine release_gpu_buffers()
+#ifdef USE_MLX
+        integer :: st
+        if( .not. l_looked ) return
+        call mlx_synchronize(status=st)
+        call mlx_clear_cache()
+#endif
+    end subroutine release_gpu_buffers
+
+    ! the library's peak since its last reset, active and cached bytes; -1 each without a look at the node
+    subroutine gpu_memory_now( peak, active, cached )
+        integer(int64), intent(out) :: peak, active, cached
+        peak   = -1_int64
+        active = -1_int64
+        cached = -1_int64
+#ifdef USE_MLX
+        if( .not. l_looked ) return
+        peak   = mlx_peak_memory()
+        active = mlx_active_memory()
+        cached = mlx_cache_memory()
+#endif
+    end subroutine gpu_memory_now
+
+    ! THE SESSION OF A GPU STEP
+
+    ! the GPU selected after the default device in effect is saved; status 0, or message says why not (no look at
+    ! the node yet, a build without MLX, the selection refused)
+    subroutine new_session( self, status, message )
+        class(gpu_session),            intent(inout) :: self
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+#ifdef USE_MLX
+        integer :: st
+#endif
+        call self%kill
+        status  = 1
+        message = 'built without MLX'
+#ifdef USE_MLX
+        message = 'no look at the node''s GPU before the session'
+        if( .not. l_looked ) return
+        self%previous_device = mlx_default_device()
+        call mlx_set_default_device(MLX_DEVICES%gpu, status=status)
+        if( status /= 0 )then
+            message = 'the GPU cannot be selected: '//mlx_last_error()
+            call mlx_set_default_device(self%previous_device, status=st)
+            self%previous_device = -1
+            return
+        endif
+        message = ''
+        self%l_open = .true.
+        nsessions_open          = nsessions_open + 1
+        l_session_since_release = .true.
+#endif
+    end subroutine new_session
+
+    logical function session_is_open( self )
+        class(gpu_session), intent(in) :: self
+        session_is_open = self%l_open
+    end function session_is_open
+
+    ! the cache limit of the step's devices; the limit in effect before the first change is kept for the kill
+    subroutine set_cache_limit( self, bytes )
+        class(gpu_session), intent(inout) :: self
+        integer(int64),     intent(in)    :: bytes
+        if( .not. self%l_open ) return
+#ifdef USE_MLX
+        if( self%l_cap )then
+            call mlx_set_cache_limit(bytes)
+        else
+            call mlx_set_cache_limit(bytes, previous=self%previous_cap)
+            self%l_cap = .true.
+        endif
+#else
+        if( bytes < 0_int64 ) return
+#endif
+    end subroutine set_cache_limit
+
+    ! after the step's work has completed: the cache limit put back, then the default device; idempotent
+    subroutine kill_session( self )
+        class(gpu_session), intent(inout) :: self
+#ifdef USE_MLX
+        integer :: st
+#endif
+        if( .not. self%l_open ) return
+#ifdef USE_MLX
+        call mlx_synchronize(status=st)
+        if( self%l_cap ) call mlx_set_cache_limit(self%previous_cap)
+        if( self%previous_device >= 0 ) call mlx_set_default_device(self%previous_device, status=st)
+        nsessions_open = max(0, nsessions_open - 1)
+#endif
+        self%previous_device = -1
+        self%previous_cap    = -1_int64
+        self%l_cap           = .false.
+        self%l_open          = .false.
+    end subroutine kill_session
+
+    ! the library's process state a GPU step finds and must leave: whether the default device is the GPU, and the
+    ! cache limit (read by setting it and putting it back); .false. and -1 without a call when the process never looked
+    subroutine gpu_library_state( on_gpu, cache_limit )
+        logical,        intent(out) :: on_gpu
+        integer(int64), intent(out) :: cache_limit
+#ifdef USE_MLX
+        integer(int64) :: read_back
+#endif
+        on_gpu      = .false.
+        cache_limit = -1_int64
+#ifdef USE_MLX
+        if( .not. l_looked ) return
+        on_gpu = mlx_default_device() == MLX_DEVICES%gpu
+        call mlx_set_cache_limit(0_int64, previous=cache_limit)
+        call mlx_set_cache_limit(cache_limit, previous=read_back)
+#endif
+    end subroutine gpu_library_state
+
+    ! a process's state before a GPU step (the default device the GPU or the CPU, the cache limit), as a job before
+    ! it may have left it; no call when the process never looked
+    subroutine set_gpu_library_state( on_gpu, cache_limit )
+        logical,        intent(in) :: on_gpu
+        integer(int64), intent(in) :: cache_limit
+#ifdef USE_MLX
+        integer :: st
+        if( .not. l_looked ) return
+        call mlx_set_default_device(merge(MLX_DEVICES%gpu, MLX_DEVICES%cpu, on_gpu), status=st)
+        call mlx_set_cache_limit(cache_limit)
+#else
+        if( on_gpu .and. cache_limit < 0_int64 ) return
+#endif
+    end subroutine set_gpu_library_state
 
     ! fills the device from the library's inquiries and the usability check
     subroutine probe( self )

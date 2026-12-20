@@ -15,6 +15,7 @@ contains
     ! same problem (size, threads, alignment) in this process. fft_nthreads: the team of a volume's
     ! transforms, the threads of a 2D image's plan
     module subroutine new( self, ldim, smpd, wthreads, fft_nthreads, fft_measure )
+        !$ use omp_lib, only: omp_in_parallel
         class(image),      intent(inout) :: self
         integer,           intent(in)    :: ldim(3)
         real,              intent(in)    :: smpd
@@ -23,7 +24,7 @@ contains
         logical, optional, intent(in)    :: fft_measure
         integer(kind=c_int) :: planner_flags
         integer             :: i, plan_nthreads, nthr_plan2d
-        logical             :: do_allocate, l_measure
+        logical             :: do_allocate, l_measure, l_team
         ! we need to be clever about allocation (because it is costly)
         if( self%existence )then
             if( any(self%ldim /= ldim) )then
@@ -71,8 +72,10 @@ contains
         endif
         ! put back the shape of the complex array
         self%array_shape(1) = fdim(self%ldim(1))
-        ! init
-        self%rmat = 0.
+        ! init: a volume outside a parallel region is filled by the transform's team
+        l_team = self%fft_nthr > 1 .and. self%ldim(3) > 1
+        !$ if( l_team ) l_team = .not. omp_in_parallel()
+        call zero_buffer
         self%ft   = .false.
         !$omp critical
         if( l_measure ) call fftwf_set_timelimit(FFTW_MEASURE_TIME_LIMIT)
@@ -80,7 +83,7 @@ contains
         if( l_measure ) call fftwf_set_timelimit(FFTW_NO_TIME_LIMIT)
         !$omp end critical
         ! a measured plan ran trial transforms on the buffer
-        if( l_measure ) self%rmat = 0.
+        if( l_measure ) call zero_buffer
         ! set shift constant (shconst)
         do i=1,3
             if( self%ldim(i) == 1 )then
@@ -91,6 +94,22 @@ contains
             self%shconst(i) = PI/(real(self%ldim(i))/2.)
         end do
         self%existence = .true.
+
+    contains
+
+        subroutine zero_buffer
+            integer :: k
+            if( .not. l_team )then
+                self%rmat = 0.
+                return
+            endif
+            !$omp parallel do schedule(static) default(shared) private(k) num_threads(self%fft_nthr) proc_bind(close)
+            do k = 1, size(self%rmat,3)
+                self%rmat(:,:,k) = 0.
+            enddo
+            !$omp end parallel do
+        end subroutine zero_buffer
+
     end subroutine new
 
     ! a volume's plans are single-threaded whatever its team, so only a 2D image is planned again

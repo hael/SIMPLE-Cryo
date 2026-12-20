@@ -77,8 +77,8 @@ contains
     end subroutine run_resident_lane
 
     ! one part on a resident lane: the part's log must lie in the lane's run directory, which it inherited from the
-    ! master; the private command runs there with its output in that log, then a lane that spoke to the GPU library
-    ! gives its buffer cache back before DONE
+    ! master; the private command runs there with its output in that log, then a job that held a GPU session gives
+    ! the library's buffer cache back once before DONE (a CPU job after a GPU one gives nothing and reports -1)
     subroutine run_resident_job( frame, status, gpu_active, gpu_cached )
         use, intrinsic :: iso_fortran_env, only: int64
         use simple_qsys_resident_frame,    only: qsys_resident_frame

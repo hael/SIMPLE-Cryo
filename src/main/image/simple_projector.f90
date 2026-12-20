@@ -42,8 +42,9 @@ contains
     ! central slice is a reprojection.
     subroutine expand_cmat( self )
         class(projector), intent(inout) :: self
-        integer, allocatable :: cyck(:), cycm(:), cych(:)
-        integer :: h, k, m, phys(3), logi(3), lims(2,3), ldim(3)
+        integer,                       allocatable :: cyck(:), cycm(:), cych(:), kpos(:), kneg(:), mpos(:), mneg(:)
+        complex(kind=c_float_complex), pointer     :: pcmat(:,:,:)
+        integer :: h, k, m, hl, phys(3), lims(2,3), ldim(3)
         call self%kill_expanded
         ldim = self%get_ldim()
         if( .not.self%is_ft() ) THROW_HARD('volume needs to be FTed before call; expand_cmat')
@@ -59,35 +60,52 @@ contains
                                 &self%ldim_exp(3,1):self%ldim_exp(3,2)),&
                                 &cych(self%ldim_exp(1,1):self%ldim_exp(1,2)),&
                                 &cyck(self%ldim_exp(2,1):self%ldim_exp(2,2)),&
-                                &cycm(self%ldim_exp(3,1):self%ldim_exp(3,2)))
+                                &cycm(self%ldim_exp(3,1):self%ldim_exp(3,2)),&
+                                &kpos(self%ldim_exp(2,1):self%ldim_exp(2,2)),&
+                                &kneg(self%ldim_exp(2,1):self%ldim_exp(2,2)),&
+                                &mpos(self%ldim_exp(3,1):self%ldim_exp(3,2)),&
+                                &mneg(self%ldim_exp(3,1):self%ldim_exp(3,2)))
         ! pre-compute addresses in 2nd and 3rd dimension
         do h = self%ldim_exp(1,1),self%ldim_exp(1,2)
             cych(h) = h
             if( h < lims(1,1) .or. h > lims(2,1) ) cych(h) = cyci_1d( lims(:,1),h )
         enddo
+        ! the physical addresses of the 2nd and 3rd dimension for a logical h at or above zero (pos) and below (neg,
+        ! the Friedel mate's)
         do k = self%ldim_exp(2,1),self%ldim_exp(2,2)
             cyck(k) = k
             if( k < lims(1,2) .or. k > lims(2,2) ) cyck(k) = cyci_1d( lims(:,2),k )
+            phys    = self%comp_addr_phys(0, cyck(k), 0)
+            kpos(k) = phys(2)
+            phys    = self%comp_addr_phys(-1, cyck(k), 0)
+            kneg(k) = phys(2)
         enddo
         do m = self%ldim_exp(3,1),self%ldim_exp(3,2)
             cycm(m) = m
             if( m < lims(1,3) .or. m > lims(2,3) ) cycm(m) = cyci_1d( lims(:,3),m )
+            phys    = self%comp_addr_phys(0, 0, cycm(m))
+            mpos(m) = phys(3)
+            phys    = self%comp_addr_phys(-1, 0, cycm(m))
+            mneg(m) = phys(3)
         enddo
-        ! build expanded fourier components matrix
-        self%cmat_exp = CMPLX_ZERO
-        !$omp parallel do collapse(3) schedule(static) default(shared)&
-        !$omp private(h,k,m,logi,phys) proc_bind(close)
+        ! build expanded fourier components matrix, every element written once
+        call self%get_cmat_ptr(pcmat)
+        !$omp parallel do collapse(2) schedule(static) default(shared)&
+        !$omp private(h,k,m,hl) proc_bind(close)
         do m = self%ldim_exp(3,1),self%ldim_exp(3,2)
             do k = self%ldim_exp(2,1),self%ldim_exp(2,2)
                 do h = self%ldim_exp(1,1),self%ldim_exp(1,2)
-                    logi = [cych(h),cyck(k),cycm(m)]
-                    phys = self%comp_addr_phys(logi(1),logi(2),logi(3))
-                    self%cmat_exp(h,k,m) = self%get_fcomp(logi, phys)
+                    hl = cych(h)
+                    if( hl >= 0 )then
+                        self%cmat_exp(h,k,m) = pcmat(hl+1, kpos(k), mpos(m))
+                    else
+                        self%cmat_exp(h,k,m) = conjg(pcmat(-hl+1, kneg(k), mneg(m)))
+                    endif
                 enddo
             enddo
         enddo
         !$omp end parallel do
-        deallocate( cych,cyck,cycm )
+        deallocate( cych,cyck,cycm,kpos,kneg,mpos,mneg )
         self%expanded_exists = .true.
     end subroutine expand_cmat
 

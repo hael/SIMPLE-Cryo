@@ -636,13 +636,14 @@ contains
 
     ! The view cost's device made and adopted by pcont when this build and node have a usable GPU (adopted says
     ! so); the budget and the traffic are the caller's and outlive the device
-    subroutine adopt_gpu_view_device( pcont, budget, traffic, adopted, require_gpu )
+    subroutine adopt_gpu_view_device( pcont, session, budget, traffic, adopted, require_gpu )
         use simple_gpu_budget,               only: gpu_budget
-        use simple_gpu_device,               only: gpu_device
+        use simple_gpu_device,               only: gpu_session, gpu_device
         use simple_gpu_traffic,              only: gpu_traffic
         use simple_pftc_view_device,         only: pftc_view_device
         use simple_pftc_view_device_factory, only: make_pftc_view_device
         class(polarft_cont_calc),    intent(inout) :: pcont
+        type(gpu_session), target,   intent(inout) :: session
         type(gpu_budget),  target,   intent(inout) :: budget
         type(gpu_traffic), target,   intent(inout) :: traffic
         logical,                     intent(out)   :: adopted
@@ -661,7 +662,8 @@ contains
         endif
         call traffic%new
         call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
-        call make_pftc_view_device(budget, traffic, device, status, message)
+        call session%new(status, message)
+        call make_pftc_view_device(session, budget, traffic, device, status, message)
         call assert_int(0, status, 'the factory makes the view cost''s device on the GPU')
         if( status == 0 ) call pcont%adopt_device(device, .true., status, message)
         call assert_int(0, status, 'the view calculator adopts the device and loads its references')
@@ -677,6 +679,7 @@ contains
         use simple_strategy3D_alloc,   only: prep_strategy3D, clean_strategy3D
         use simple_eul_prob_tab_utils, only: prob_insert_poses, prob_insert_cone, PROB_NEFF_NMIN
         use simple_gpu_budget,         only: gpu_budget
+        use simple_gpu_device,         only: gpu_session
         use simple_gpu_traffic,        only: gpu_traffic
         integer,           intent(in) :: nstates
         character(len=*),  intent(in) :: mode
@@ -696,7 +699,8 @@ contains
         type(view_solve)        :: vs
         type(gpu_budget),  target :: budget
         type(gpu_traffic), target :: traffic
-        real           :: euls(3), seed_pose(3), dpose(3)
+        real :: euls(3), seed_pose(3), dpose(3)
+        type(gpu_session), target :: session
         real(dp)       :: rref(3,3), f, g(5)
         integer        :: np, i, saved_team, pdim(3)
         integer(int64) :: counts(3), ndev0, ndev1
@@ -741,7 +745,7 @@ contains
         call run_pipeline(NTEAM, 2, batched, parts=3)
         call assert_true(all(serial == batched), 'view pipeline: '//mode//' three parts agree by global particle')
         ! the same batches with the solves as lanes on the device
-        call adopt_gpu_view_device(b%pcont, budget, traffic, on_gpu, require_gpu)
+        call adopt_gpu_view_device(b%pcont, session, budget, traffic, on_gpu, require_gpu)
         if( on_gpu )then
             call b%pcont%get_counts(counts(1), counts(2), counts(3), ndev0)
             call run_pipeline(NTEAM, 5, batched)
@@ -830,6 +834,8 @@ contains
         deallocate(b%pcont)
         call kill_fixture(b, pcont)
         !$ call omp_set_num_threads(saved_team)
+        ! the view device went with the calculator: its session ends after it
+        call session%kill
     contains
         subroutine reset_particles()
             integer :: ip
@@ -1038,6 +1044,7 @@ contains
     ! particles' reference: eval_many on the GPU agrees with the host's evaluations and not with another entry's
     subroutine test_view_device(require_gpu)
         use simple_gpu_budget,  only: gpu_budget
+        use simple_gpu_device,  only: gpu_session
         use simple_gpu_traffic, only: gpu_traffic
         logical, optional, intent(in) :: require_gpu
         class(builder),    allocatable, target :: b
@@ -1049,6 +1056,7 @@ contains
         type(gpu_budget),  target      :: budget
         type(gpu_traffic), target      :: traffic
         real(dp),          allocatable :: xs(:,:), rrefs(:,:,:), fh(:), gh(:,:), ch(:,:,:), fd(:), gd(:,:), cd(:,:,:)
+        type(gpu_session), target      :: session
         integer,           allocatable :: iptcls(:), states(:)
         real(dp)       :: rref(3,3), err_f, err_g, err_c, err_other, scale, t_host, t_dev
         real(dp)       :: xs0(5,NALL), xlo(5,NALL), xup(5,NALL), pws(NALL), sopts(4,NALL), xh(5,NALL), fsh(NALL), f0h(NALL)
@@ -1095,7 +1103,7 @@ contains
         call system_clock(c1)
         t_host = real(c1 - c0, dp) / real(crate, dp)
         call host_view_solves()
-        call adopt_gpu_view_device(pcont, budget, traffic, on_gpu, require_gpu)
+        call adopt_gpu_view_device(pcont, session, budget, traffic, on_gpu, require_gpu)
         if( on_gpu )then
             call pcont%load_device_ptcls([(i, i = 1, NP)])
             call assert_true(pcont%on_device(), 'the device holds the batch''s particles')
@@ -1135,6 +1143,8 @@ contains
         endif
         call kill_fixture(b, pcont)
         deallocate(b, p)
+        ! the view device went with the calculator: its session ends after it
+        call session%kill
 
     contains
 
@@ -1288,9 +1298,11 @@ contains
         use simple_gpu_budget,               only: gpu_budget
         use simple_gpu_traffic,              only: gpu_traffic, GPU_SENT_VOLUMES
         use simple_pftc_view_device_factory, only: make_pftc_view_device
+        use simple_gpu_device,               only: gpu_session
         class(polarft_cont_calc), intent(inout) :: pcont
         type(gpu_budget),  target :: budget
         type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
         type(compute_route) :: route
         class(pftc_view_device), allocatable :: device
         character(len=:),        allocatable :: message
@@ -1303,7 +1315,8 @@ contains
             ! The startup trial fits a 16 KiB buffer; the fixture's reference bank exceeds it.
             call budget%new(8_int64 * 1024**3, 16384_int64, 1, .true.)
             call traffic%new
-            call make_pftc_view_device(budget, traffic, device, status, message)
+            if( .not. session%is_open() ) call session%new(status, message)
+            call make_pftc_view_device(session, budget, traffic, device, status, message)
             call assert_int(0, status, 'the startup trial fits the test budget')
             if( status /= 0 ) return
             trial_bytes = traffic%bytes_sent(GPU_SENT_VOLUMES)
@@ -1319,6 +1332,7 @@ contains
             call assert_true(budget%resident_bytes() == 0_int64 .and. traffic%bytes_sent(GPU_SENT_VOLUMES) == trial_bytes, &
                 &'reference refusal keeps no resident bytes and uploads no bank')
         enddo
+        call session%kill
     end subroutine test_view_ref_refusal
 
 end submodule simple_polarft_cont_calc_tester

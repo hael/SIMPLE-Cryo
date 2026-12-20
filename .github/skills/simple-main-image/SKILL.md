@@ -48,6 +48,12 @@ Silent ones first: nothing reports these.
   memo stops inside an OpenMP region: memoize with the pdim given to `polarize_*_pft` and pass the
   matching `oversamp`. Its angles duplicate `polarft_calc%polar` (`pftc/simple_polarft_core.f90`): change both.
 - Projector order and `cmat_exp` (a copy: re-expand after a change): the reference.
+- The projector's GPU device (port `simple_projector_device.f90`, implementation in `mlx/`): `project_volume` takes
+  the real volume and pads, transforms and expands it on the card before it interpolates; `project` takes a cube the
+  host expanded (the host's tests and the device's trial); `expanded_cube` fetches the card's cube for a test. The
+  host loop is the definition. The cube's working set (`projector_volume_bytes`) has one fit test beside it
+  (`projector_volume_fit`, its message `projector_fit_refusal`), which both entries that select the route (the
+  master's pass, `open_model_projector`) and the resource plan call.
 - `image_bin` syncs `bimat` from rmat only once: after changing rmat call `set_imat`.
 - Threads: `new`, `copy`, `=`, `set_wthreads`, `kill` plan or destroy inside an unnamed `omp critical`.
   In a parallel loop use per-thread images made before it (`wthreads=.false.`, sized by the team),
@@ -74,6 +80,8 @@ Silent ones first: nothing reports these.
   `unit_reconstruction suite=wave_field`, `wave_imaging`, `observation_noise`, `wave_simulation`.
 - Polarizer or projector: `unit_pftc_align2D3D suite=polar_correlation`, `unit_cart_align3D
   suite=cart_calculator`, `test=simulate_particles` (11 s; images against their reprojections).
+- The projector's device, with a GPU: `test=gpu_route suite=projector_device mlx=yes` (the card's cube against the
+  double-precision reference within the transform's rounding bound, its bank against the host loop's).
 - Alignment or maps move: `test=simulated_workflow`, a robustness profile (one run shows breakage, not
   improvement). New OpenMP code: a forced team against the serial result.
 

@@ -15,7 +15,7 @@ use simple_matcher_ptcl_io,      only: prepimgbatch, ptcl_read_session, killimgb
     &ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since, rec_state_half, rec_obs_arrays, &
     &read_rec_obs_batch, write_ptcl_read_bench_context, write_mem_bench_context
 use simple_matcher_gpu_ptcls,    only: gpu_ptcl_flow
-use simple_gpu_device,           only: release_gpu_cache
+use simple_gpu_device,           only: release_gpu_cache, gpu_session
 use simple_matcher_3Drec,        only: count_inserted_poses
 use simple_image,                only: image
 use simple_imgarr_utils,         only: alloc_imgarr, dealloc_imgarr
@@ -68,6 +68,7 @@ type :: rec_assemble_bench
     real(dp)                      :: rt_display_clear   = 0._dp, rt_display = 0._dp, rt_support_write = 0._dp
     real(dp)                      :: rt_pair_avg        = 0._dp ! the half-map averages of the shipped and sphere maps
     real(dp)                      :: rt_refset          = 0._dp, rt_out_diag = 0._dp, rt_state_close = 0._dp
+    real(dp)                      :: rt_refset_read     = 0._dp ! of the mask correction: the previous set's record and digests
     real(dp)                      :: rt_final_measure   = 0._dp ! a final's mask, measurement and record staging
     real(dp)                      :: rt_final_snapshot  = 0._dp ! a final's full-box raw snapshot write
     real(dp)                      :: rt_half_solve(2,2) = 0._dp ! (even/odd, kind): each half's own solve time
@@ -704,8 +705,11 @@ contains
     ! concurrently (the solves with disjoint thread budgets).
     ! refinement: a solve at fixed iterations skips the exit iteration's preconditioner application, which
     ! only serves MRES (reported for the iteration before); the final reconstruction calls without it.
-    subroutine rec3D_master_exec( params, build, cline, bench, deliver_display, nu_align_lps, refinement, trail_store )
+    subroutine rec3D_master_exec( params, build, cline, bench, deliver_display, nu_align_lps, refinement, trail_store, &
+        &gpu_pass )
         use simple_memory_monitor,       only: mem_report, mem_monitor_is_enabled
+        use simple_master_gpu_pass,      only: master_gpu_pass
+        use simple_nu_filter_device,     only: nu_filter_device, NU_DEVICE_LABELS
         use simple_gpu_traffic,          only: gpu_traffic
         use simple_rec_device_factory,   only: make_rec_device
         use simple_compute_route,        only: compute_route
@@ -724,14 +728,17 @@ contains
         real,                   optional, intent(out)   :: nu_align_lps(:)
         logical,                optional, intent(in)    :: refinement
         class(rec_trail_store), optional, intent(inout) :: trail_store ! a refine3D run's chain, held for the run
-        real,              allocatable :: fsc(:), fsc_base(:), res0143s(:), res05s(:), cfars(:), align_lps(:)
-        real,              allocatable :: realized_fractions(:), update_weights(:), chain_weights(:), current_scales(:)
-        integer,           allocatable :: nrep(:), nsmp(:), rep_rows(:), smp_rows(:), rec_rows(:)
-        real,              allocatable :: rnrep(:), rnsmp(:) ! N(s), n(s) of the population rule: applied masses
-        logical,           allocatable :: state_written(:), state_carried(:), state_empty(:)
-        character(len=:),  allocatable :: errmsg
-        class(rec_device), allocatable :: device
-        type(gpu_traffic), target      :: rec_traffic
+        class(master_gpu_pass), optional, intent(inout) :: gpu_pass    ! the refine3D master's: it lends the PCG's device
+        class(nu_filter_device), allocatable :: nu_device
+        real,                    allocatable :: fsc(:), fsc_base(:), res0143s(:), res05s(:), cfars(:), align_lps(:)
+        real,                    allocatable :: realized_fractions(:), update_weights(:), chain_weights(:), current_scales(:)
+        integer,                 allocatable :: nrep(:), nsmp(:), rep_rows(:), smp_rows(:), rec_rows(:)
+        real,                    allocatable :: rnrep(:), rnsmp(:) ! N(s), n(s) of the population rule: applied masses
+        logical,                 allocatable :: state_written(:), state_carried(:), state_empty(:)
+        character(len=:),        allocatable :: errmsg, rec_message
+        class(rec_device),       allocatable :: device
+        type(gpu_traffic),       target      :: rec_traffic
+        type(gpu_session),       target      :: rec_session
         type(compute_route) :: rec_route
         type(gpu_budget)    :: rec_budget
         type(distributed_half_job), target :: even_job, odd_job
@@ -755,7 +762,7 @@ contains
         logical                          :: l_frozen_rec, l_frozen_seed, l_frozen_carry
         integer                          :: state, part, eo, n_even, n_odd, iptcl, istate
         real                             :: n_active_state, n_sampled_state
-        integer                          :: rec_master_nthreads, rec_half_nthreads
+        integer                          :: rec_master_nthreads, rec_half_nthreads, rec_status
         type(image_msk), target :: state_support_msk
         type(image_msk) :: density_mask
         class(image), pointer :: nu_density_window
@@ -833,11 +840,26 @@ contains
         ! The two independent OpenMP roots must share the process's thread budget.
         !$ rec_master_nthreads = min(rec_master_nthreads, omp_get_thread_limit())
 #endif
-        ! the master solves alone: no part shares the device then; the PCG device runs no custom kernel
-        call open_gpu_route(params%mlx, .false., 1, rec_route, rec_budget, rec_traffic)
-        call make_rec_device(rec_route, rec_budget, OSMPL_PAD_FAC*params%box_crop, rec_traffic, device)
-        if( rec_route%refused() ) THROW_HARD(rec_route%why())
-        write(logfhandle,'(A)') '>>> PCG COMPUTE ROUTE '//rec_route%describe()
+        if( present(gpu_pass) )then
+            ! the pass's session, budget and traffic; its device kept for the next iteration's model
+            call gpu_pass%open(params%mlx)
+            call gpu_pass%lend_rec_device(OSMPL_PAD_FAC*params%box_crop, device)
+            ! the route after the device's setup, with the reason of a fallback
+            write(logfhandle,'(A)') '>>> PCG COMPUTE ROUTE '//gpu_pass%route_line()
+        else
+            ! the master solves alone: no part shares the device then; the PCG device runs no custom kernel
+            call open_gpu_route(params%mlx, .false., 1, rec_route, rec_budget, rec_traffic)
+            ! the session holds the GPU and the PCG's cache limit through the sequential half solves
+            if( rec_route%on_gpu() )then
+                call rec_session%new(rec_status, rec_message)
+                if( rec_status /= 0 ) call rec_route%fall_back(rec_message)
+            endif
+            call make_rec_device(rec_session, rec_route, rec_budget, OSMPL_PAD_FAC*params%box_crop, rec_traffic, device)
+            ! a device refused at its start-up trial leaves no hold on the GPU
+            if( .not. allocated(device) ) call rec_session%kill
+            if( rec_route%refused() ) THROW_HARD(rec_route%why())
+            write(logfhandle,'(A)') '>>> PCG COMPUTE ROUTE '//rec_route%describe()
+        endif
         rec_half_nthreads = max(1, rec_master_nthreads / 2)
         if( allocated(device) )then
             write(logfhandle,'(A)') log_item('PCG THREADS', 'GPU half-map solves run in sequence on the master')
@@ -1207,9 +1229,12 @@ contains
                 if( l_base_support_constrained .or. (params%automsk == 'density' .and. l_state_support) ) &
                     &nu_density_window => state_support_msk
                 call mem_report('assembly.nu.begin', boundary=.true.)
+                ! the pass lends the filter's device; one that was not made is an absent argument: the host filters
+                if( present(gpu_pass) ) call gpu_pass%lend_nu_filter(params%box_crop, NU_DEVICE_LABELS, nu_device)
                 call nonuniform_filter_state(params, state, prior_free_even, prior_free_odd, &
-                    &regularized_even, regularized_odd, nu_aux_member(params), &
-                    &res0143s(state), fname_vol, eonames, align_lps(state), timings=bt%nu, density_window=nu_density_window)
+                    &regularized_even, regularized_odd, nu_aux_member(params), res0143s(state), fname_vol, eonames, &
+                    &align_lps(state), timings=bt%nu, density_window=nu_density_window, device=nu_device)
+                if( present(gpu_pass) ) call gpu_pass%return_nu_filter(nu_device)
                 call mem_report('assembly.nu.end', boundary=.true.)
                 time_nu_filter = real(toc(t_state_phase),dp)
             endif
@@ -1351,13 +1376,20 @@ contains
         if( allocated(nrep) ) deallocate(nrep, nsmp)
         !$ call omp_set_num_threads(params%nthr)
         if( L_BENCH_GLOB ) bt%rt_cleanup = toc(t_bench)
-        if( allocated(device) ) call device%kill()
-        call rec_budget%kill
+        if( present(gpu_pass) )then
+            call gpu_pass%return_rec_device(device)
+            ! the pass's devices live on: the step's peak is read here, before the model's projector resets it
+            call gpu_pass%memory_now(bt%allocator_peak_bytes, bt%allocator_cache_bytes)
+        else
+            if( allocated(device) ) call device%kill()
+            call rec_session%kill
+            call rec_budget%kill
+            bt%allocator_peak_bytes  = rec_traffic%peak_bytes()
+            bt%allocator_cache_bytes = rec_traffic%cache_bytes()
+        endif
         if( mem_monitor_is_enabled() ) write(logfhandle,'(A,I0,A,I0,A,I0,A,I0)') &
             &'>>> PCG ALLOCATOR PEAK iter=', params%which_iter, ' box=', params%box_crop, &
-            &' allocator_peak_bytes=', rec_traffic%peak_bytes(), ' cache_bytes=', rec_traffic%cache_bytes()
-        bt%allocator_peak_bytes  = rec_traffic%peak_bytes()
-        bt%allocator_cache_bytes = rec_traffic%cache_bytes()
+            &' allocator_peak_bytes=', bt%allocator_peak_bytes, ' cache_bytes=', bt%allocator_cache_bytes
         bench = bt
 
     contains
@@ -2143,6 +2175,8 @@ contains
             type(string)              :: anchor, fname, path, dir, recorded_fsc, staged
             character(len=STDLEN)     :: message
             character(len=24)         :: digest
+            integer(int64)            :: recorded
+            integer(timer_int_kind)   :: t_digest
             integer                   :: status
             logical                   :: l_support_verified
             l_have = .false.
@@ -2153,10 +2187,12 @@ contains
             if( anchor%is_blank() ) return
             if( .not. file_exists(anchor) ) return
             fname = refine3D_nu_envmask_fname(state)
+            if( L_BENCH_GLOB ) t_digest = tic()
+            recorded = 0_int64
             call record%new(anchor, 'reference', message)
             status = record%validate_reference_set(recorded_fsc, l_support_verified, message)
             if( status == REFSET_OK )then
-                if( record%contains_file(fname) )then
+                if( record%contains_file(fname, recorded) )then
                     dir = get_fpath(anchor)
                     if( .not. dir%is_allocated() ) dir = './'
                     path   = dir//fname
@@ -2179,9 +2215,14 @@ contains
                 THROW_HARD(errmsg)
             endif
             call record%kill
-            if( .not. l_have ) return
-            ! the file digest names the voxels the measurement used
-            write(digest,'(I0)') file_digest(path)
+            if( .not. l_have )then
+                if( L_BENCH_GLOB ) bt%rt_refset_read = bt%rt_refset_read + toc(t_digest)
+                return
+            endif
+            ! the file digest names the voxels the measurement used; a valid record has verified its own
+            if( recorded == 0_int64 ) recorded = file_digest(path)
+            if( L_BENCH_GLOB ) bt%rt_refset_read = bt%rt_refset_read + toc(t_digest)
+            write(digest,'(I0)') recorded
             source = source//', digest '//trim(digest)
             call envelope%read_and_crop(path, params%smpd, params%box_crop, params%smpd_crop)
         end subroutine iteration_nu_envelope
@@ -3110,6 +3151,13 @@ contains
         write(fnr,'(a,1x,f0.3)') 'rec_assemble nu filter optimisation     :', bench%nu%optimise
         write(fnr,'(a,1x,f0.3)') 'rec_assemble nu filter composition      :', bench%nu%compose
         write(fnr,'(a,1x,f0.3)') 'rec_assemble nu filter envelope         :', bench%nu%envmask
+        write(fnr,'(a,1x,f0.3)') 'rec_assemble nu optimisation levels     :', bench%nu%opt_levels
+        write(fnr,'(a,1x,f0.3)') 'rec_assemble nu optimisation potts      :', bench%nu%opt_potts
+        write(fnr,'(a,1x,f0.3)') 'rec_assemble nu envelope automask       :', bench%nu%env_automask
+        write(fnr,'(a,1x,f0.3)') 'rec_assemble nu envelope segmentation   :', bench%nu%env_segment
+        write(fnr,'(a,1x,f0.3)') 'rec_assemble nu envelope growth & edge  :', bench%nu%env_grow
+        write(fnr,'(a,1x,f0.3)') 'rec_assemble nu envelope write          :', bench%nu%env_write
+        write(fnr,'(a,1x,f0.3)') 'rec_assemble reference set read         :', bench%rt_refset_read
         call write_rec3D_assembly_common(fnr, bench%rt_read + bench%rt_sum, bench%rt_chain + bench%rt_chain_check, &
             &bench%rt_support + bench%rt_op_setup + sum(bench%rt_finalize) + sum(bench%rt_solve) + &
             &bench%rt_prior_resolve + bench%rt_finish + bench%rt_fsc + bench%rt_map_output, &

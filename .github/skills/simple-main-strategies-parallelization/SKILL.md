@@ -54,6 +54,14 @@ Silent ones first.
   the 2D shifts); predicting on raw picks was measured and rejected (`docs/algorithms/pose_student.md`).
 - `predict_poses`' distributed master bootstraps sigma2 in its own process (`nparts` off that command line): a
   bootstrap over the parts sums the spectra in another order, and the master no longer equals shared memory.
+- The distributed refine3D master's GPU devices are made only by its pass (`master_gpu_pass`,
+  `simple_master_gpu_pass.f90`): one route, session, budget and traffic record from the assembly to the next
+  iteration's model, which closes it before the parts are dispatched. A step borrows a device and gives it back
+  (`lend_rec_device`, `lend_nu_filter`, `lend_projector` and their `return_*`); a device that was not made is an
+  unallocated actual, so an absent argument, and the host's code runs. The model calls `expect_rec_device` before
+  the projector: a PCG without room decides the route for the first model too. The assembly reads the devices'
+  memory with `memory_now` at its end. No session, route or device of the master outside the pass; shared memory
+  has its own entry (`open_model_projector`).
 - Do not import a concrete commander module into a strategy module beyond those frozen in
   `scripts/house_profile.py` (`FROZEN`), whose list only shrinks.
   A nested reconstruction calls the strategy routine `run_rec3D(cline)` (`simple_rec3D_strategy.f90`), whose
@@ -85,6 +93,8 @@ Silent ones first.
 - `build/bin/simple_test_exec test=unit_cart_align3D suite=local_staging` (half-map staging in the local modes of refine3D_auto),
   `unit_reconstruction suite=rec3d_backend`, `unit_motion suite=fraction_dose_metadata`;
   `lib_reconstruction suite=fractional_reconstruction`, `wave_reconstruction`, `fraction_dose_export` (nightly).
+- The master's pass: `test=gpu_route suite=device_lifetime mlx=yes` (a GPU): lend and return, the expected PCG, the
+  route without room, the library's state after the close.
 - No tester runs a master step on its own `(params, build)`, nor `merge_prob_readouts` or the readout records'
   I/O: the workflow checks of `simple-main-strategies` cover them.
 

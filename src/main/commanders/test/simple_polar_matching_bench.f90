@@ -15,6 +15,7 @@ use simple_polarft_calc,           only: polarft_calc, PFTC_BLOCK_NB, PFTC_BLOCK
 use simple_linalg,                 only: cgemm
 use simple_builder,                only: builder
 use simple_gpu_budget,             only: gpu_budget
+use simple_gpu_device,             only: gpu_session
 use simple_gpu_traffic,            only: gpu_traffic
 use simple_oris,                   only: oris
 use simple_sym,                    only: sym
@@ -181,6 +182,7 @@ type :: polar_matching_bench
     real                             :: smpd        = PMB_SMPD, lp = PMB_LP            ! its sampling and matching limit
     type(gpu_budget),    allocatable :: gpu_share                       ! the harness's share of the GPU (PMB_DEVICE_MATCH_GPU)
     type(gpu_traffic),   allocatable :: gpu_work                        ! what crosses to the GPU and back
+    type(gpu_session),   allocatable :: gpu_hold                        ! the harness's hold on the GPU, while its device lives
     ! the shift maps (score_maps): the dense fill's joint in-plane screen and window maps on the production calculator
     real(dp),            allocatable :: map_temps(:)                    ! the maps' tempered temperature per particle (the fill's temp_s)
     real(dp),            allocatable :: map_res(:,:,:)                  ! last score_maps (5, ncand, nptcls_use): loss, width, rotation, radius, direction
@@ -674,10 +676,12 @@ contains
                 case(PMB_DEVICE_MATCH_GPU)
                     call gpu%new
                     if( .not. gpu%is_usable() ) THROW_HARD('the harness was asked for the GPU and this process cannot use one')
-                    allocate(self%gpu_share, self%gpu_work)
+                    allocate(self%gpu_share, self%gpu_work, self%gpu_hold)
                     call self%gpu_work%new
                     call self%gpu_share%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
-                    call make_pftc_match_device(self%gpu_share, self%gpu_work, matcher, status, message)
+                    call self%gpu_hold%new(status, message)
+                    if( status /= 0 ) THROW_HARD(message)
+                    call make_pftc_match_device(self%gpu_hold, self%gpu_share, self%gpu_work, matcher, status, message)
                     if( status /= 0 ) THROW_HARD(message)
                     call gpu%kill
                     call self%build%pftc%adopt_matcher(matcher)
@@ -793,6 +797,11 @@ contains
         if( allocated(self%build) )then
             nullify(self%build%spproj_field)
             call self%build%pftc%kill
+            ! the matching device went with the calculator: the hold on the GPU ends after it
+            if( allocated(self%gpu_hold) )then
+                call self%gpu_hold%kill
+                deallocate(self%gpu_hold)
+            endif
             if( allocated(self%gpu_share) ) deallocate(self%gpu_share)
             if( allocated(self%gpu_work)  ) deallocate(self%gpu_work)
             call self%build%spproj%kill

@@ -32,18 +32,19 @@ integer, parameter :: REFSET_OK = 0, REFSET_LEGACY = 1, REFSET_INVALID = 2
 
 type :: refine3D_provenance
     private
-    type(string)              :: anchor
-    type(string), allocatable :: files(:)
-    integer(int64)            :: layout_digest      = 0_int64, half_digest = 0_int64, population_digest = 0_int64
-    integer(int64)            :: pose_digest        = 0_int64, observation_digest = 0_int64, lineage_digest = 0_int64
-    integer(int64)            :: settings_digest = 0_int64
-    real                      :: envmsklp        = 0.
-    integer                   :: binwidth = 0, edge = 0
-    integer                   :: iteration = 0, producer_state = 0
-    real                      :: align_lp           = 0.
-    character(len=9)          :: kind               = ''
-    character(len=STDLEN)     :: validation_message = 'provenance record is not loaded'
-    logical                   :: valid              = .false., legacy = .false.
+    type(string)                :: anchor
+    type(string),   allocatable :: files(:)
+    integer(int64), allocatable :: digests(:) ! each file's recorded digest, verified when the record is valid
+    integer(int64)              :: layout_digest      = 0_int64, half_digest = 0_int64, population_digest = 0_int64
+    integer(int64)              :: pose_digest        = 0_int64, observation_digest = 0_int64, lineage_digest = 0_int64
+    integer(int64)              :: settings_digest = 0_int64
+    real                        :: envmsklp        = 0.
+    integer                     :: binwidth = 0, edge = 0
+    integer                     :: iteration = 0, producer_state = 0
+    real                        :: align_lp           = 0.
+    character(len=9)            :: kind               = ''
+    character(len=STDLEN)       :: validation_message = 'provenance record is not loaded'
+    logical                     :: valid              = .false., legacy = .false.
   contains
     procedure          :: new
     procedure          :: kill
@@ -103,6 +104,7 @@ contains
         class(refine3D_provenance), intent(inout) :: self
         call self%anchor%kill
         if( allocated(self%files) ) deallocate(self%files)
+        if( allocated(self%digests) ) deallocate(self%digests)
         self%layout_digest = 0_int64
         self%half_digest = 0_int64
         self%population_digest = 0_int64
@@ -132,15 +134,19 @@ contains
         current = self%valid .and. self%kind == 'reference' .and. self%producer_state == state .and. self%iteration == iteration
     end function is_reference_generation
 
-    logical function contains_file( self, file ) result(found)
-        class(refine3D_provenance), intent(in) :: self
-        class(string),              intent(in) :: file
+    ! digest: the file's recorded digest, which the record's read verified against the file's bytes
+    logical function contains_file( self, file, digest ) result(found)
+        class(refine3D_provenance), intent(in)  :: self
+        class(string),              intent(in)  :: file
+        integer(int64), optional,   intent(out) :: digest
         integer :: i
         found = .false.
+        if( present(digest) ) digest = 0_int64
         if( .not. self%valid ) return
         do i = 1,size(self%files)
             if( basename(self%files(i)) /= basename(file) ) cycle
             found = .true.
+            if( present(digest) ) digest = self%digests(i)
             return
         enddo
     end function contains_file
@@ -797,15 +803,18 @@ contains
     end subroutine write_stamped
 
     logical function read_record( self, message ) result(valid)
+        use simple_file_digest, only: files_digest
         class(refine3D_provenance), intent(inout) :: self
         character(len=*),           intent(out)   :: message
+        integer(int64),        allocatable :: actual(:)
+        character(len=STDLEN), allocatable :: names(:)
         type(string)          :: record, pending, dir
         character(len=STDLEN) :: name, producer, stored_kind, producer_settings
         real                  :: tau, mskdiam
         character(len=32)     :: pgrp, filt, ml, automsk, noise
         integer               :: settings_status
         integer(int64)        :: bytes, digest, actual_size
-        integer               :: unit, status, version_read, n, i, state, iteration, box, nrows
+        integer               :: unit, status, version_read, n, i, state, iteration, box, nrows, nread
         real                  :: smpd
         valid = .false.
         message = 'handoff provenance is absent, incomplete or unreadable'
@@ -839,9 +848,13 @@ contains
             if( settings_status /= 0 ) status = 1
         endif
         if( status == 0 )then
-            allocate(self%files(n))
+            allocate(self%files(n), names(n))
+            allocate(self%digests(n), source=0_int64)
             dir = get_fpath(self%anchor)
             if( .not. dir%is_allocated() ) dir = './'
+            ! the names and sizes first; the files before the first failure are then digested together, and the
+            ! first failure in the record's order names the message
+            nread = 0
             do i = 1,n
                 read(unit,'(A)',iostat=status) name
                 if( status /= 0 ) exit
@@ -850,6 +863,7 @@ contains
                     exit
                 endif
                 self%files(i) = dir//trim(name)
+                names(i) = name
                 read(unit,*,iostat=status) bytes, digest
                 if( status /= 0 ) exit
                 actual_size = -1_int64
@@ -859,12 +873,22 @@ contains
                     status = 1
                     exit
                 endif
-                if( sigma2_state_digest_file(self%files(i)) /= digest )then
-                    message = 'constituent digest mismatch: '//trim(name)
-                    status = 1
-                    exit
-                endif
+                self%digests(i) = digest
+                nread = i
             enddo
+            if( nread > 0 )then
+                allocate(actual(nread))
+                call files_digest(self%files(1:nread), actual)
+                do i = 1,nread
+                    ! a name too long for the concurrent digest is digested alone
+                    if( actual(i) == 0_int64 ) actual(i) = sigma2_state_digest_file(self%files(i))
+                    if( actual(i) /= self%digests(i) )then
+                        message = 'constituent digest mismatch: '//trim(names(i))
+                        status = 1
+                        exit
+                    endif
+                enddo
+            endif
         endif
         call fclose(unit)
         if( status /= 0 ) return

@@ -6,7 +6,7 @@ module simple_ptcl_prep_device_mlx
 use, intrinsic :: iso_fortran_env, only: real32, real64, int64
 use omp_lib,                       only: omp_get_wtime
 use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custom_kernel_spec, mlx_from, mlx_to, mlx_eval,&
-    &mlx_async_eval, mlx_last_error, mlx_set_default_device, mlx_default_device, mlx_rfft2, mlx_irfft2, mlx_concatenate,&
+    &mlx_async_eval, mlx_last_error, mlx_default_device, mlx_rfft2, mlx_irfft2, mlx_concatenate,&
     &mlx_peak_memory, mlx_active_memory, mlx_cache_memory,&
     &MLX_DTYPES, MLX_DEVICES, MLX_FFT_NORMS
 use simple_gpu_array_device,       only: gpu_array
@@ -231,7 +231,6 @@ type, extends(ptcl_prep_device) :: ptcl_prep_device_mlx
     type(mlx_custom_kernel)    :: knorm, kclip, kmask, kpolar, kpower, ktaper
     logical                    :: l_raw_taper = .false. ! an uncropped observation: tapered raw, normalised after
     integer                    :: box = 0, boxc = 0, boxpd = 0, pftsz = 0, nk = 0, kfrom = 0, edge = 0, nb = 0
-    integer                    :: previous_device = -1
     logical                    :: exists = .false., loaded = .false.
   contains
     procedure          :: new
@@ -270,15 +269,15 @@ contains
         message = ''
         self%budget  => budget
         self%traffic => traffic
-        self%previous_device = mlx_default_device()
-        call mlx_set_default_device(MLX_DEVICES%gpu, status=status)
-        call traffic%called(2)
-        if( status /= 0 )then
-            message = 'the GPU cannot be selected: '//mlx_last_error()
-            self%previous_device = -1
+        ! the step's session holds the GPU as the default device; without it the kernels would not run there
+        call traffic%called(1)
+        if( mlx_default_device() /= MLX_DEVICES%gpu )then
+            status  = 1
+            message = 'no GPU session holds the GPU'
             call self%kill
             return
         endif
+        status = 0
         self%exists = .true.
     end subroutine new
 
@@ -719,10 +718,7 @@ contains
 
     subroutine kill( self )
         class(ptcl_prep_device_mlx), intent(inout) :: self
-        integer :: st
         call self%drop
-        if( self%previous_device >= 0 ) call mlx_set_default_device(self%previous_device, status=st)
-        self%previous_device = -1
         self%budget  => null()
         self%traffic => null()
         self%exists  = .false.

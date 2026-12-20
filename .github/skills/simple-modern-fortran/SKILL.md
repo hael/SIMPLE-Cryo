@@ -61,6 +61,11 @@ SIMPLE's own, under the same headings, and each folder's guide (`simple-main-*`)
 - Do not rely on integer overflow (wrap-around hashes or random generators): it
   is undefined and the Release build is `-O3`. Use 64-bit integers and explicit
   `modulo`.
+- `mlx_array` handles in device code (`*_mlx.f90`): gfortran leaks, or copies bitwise, some forms that hold them.
+  An array constructor of handles takes named handles only (`b = mlx_from(x)` first, then `[a, b]`; never
+  `[a, mlx_from(x)]` or `[a*2., b]`), and a type holds its handles as plain or fixed-size components, never
+  allocatable ones. mlx-fortran's checker refuses these forms (`share/mlxf/check_consumer.py`; `--rules` lists them
+  all); in a build with MLX the fast gate runs it on the device files.
 
 ## Parameters and command lines
 

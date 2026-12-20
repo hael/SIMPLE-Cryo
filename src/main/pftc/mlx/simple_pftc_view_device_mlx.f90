@@ -10,13 +10,14 @@ use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
 use omp_lib,                       only: omp_get_wtime
 use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custom_kernel_spec, mlx_from_checked, mlx_to, mlx_eval, &
     &mlx_from, mlx_take, &
-    &mlx_set_default_device, mlx_default_device, mlx_set_cache_limit, mlx_active_memory, mlx_synchronize, mlx_last_error, &
+    &mlx_default_device, mlx_active_memory, mlx_synchronize, mlx_last_error, &
     &mlx_slice, mlx_peak_memory, mlx_reset_peak_memory, mlx_cache_memory, MLX_DEVICES, MLX_DTYPES
 use simple_pftc_view_device,       only: pftc_view_device, VIEW_NGEOM, VIEW_NSUMS, VIEW_NLANE, VIEW_NSOL
 use simple_gpu_array_device,       only: gpu_array
 use simple_gpu_array_mlx,          only: held_array
 use simple_gpu_kernel_text,        only: GPU_KERNEL_PLAIN
 use simple_gpu_budget,             only: gpu_budget
+use simple_gpu_device,             only: gpu_session
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_VOLUMES, GPU_SENT_PTCLS, GPU_SENT_PAIRS, GPU_FETCHED_VIEW_SUMS, &
     &GPU_START_DEVICE
 implicit none
@@ -459,8 +460,8 @@ type, extends(pftc_view_device) :: pftc_view_device_mlx
     integer(int64)                 :: ncalls     = 0_int64
     real(real64)                   :: seconds(3) = 0._real64 ! the uploads, the kernels, the fetches
     integer                        :: lw = 0, nrefs = 0, pftsz = 0, nk = 0, nptcls = 0, tile = 0
-    integer                        :: previous_device = -1   ! MLX's default device before this one took the GPU
-    logical                        :: exists          = .false.
+    type(gpu_session), pointer     :: session => null()      ! the step's: the default device and the cache limit
+    logical                        :: exists  = .false.
   contains
     procedure :: new
     procedure :: check_refs
@@ -481,10 +482,11 @@ end type pftc_view_device_mlx
 
 contains
 
-    ! Takes the GPU as MLX's default device and proves the kernel on a trial of one entry; status 0, or the
+    ! Within the step's session, which holds the GPU, proves the kernel on a trial of one entry; status 0, or the
     ! library's message
-    subroutine new( self, budget, traffic, status, message )
+    subroutine new( self, session, budget, traffic, status, message )
         class(pftc_view_device_mlx),    intent(inout) :: self
+        type(gpu_session), target,      intent(inout) :: session
         type(gpu_budget),  target,      intent(inout) :: budget
         type(gpu_traffic), target,      intent(inout) :: traffic
         integer,                        intent(out)   :: status
@@ -495,15 +497,14 @@ contains
         message = ''
         self%budget  => budget
         self%traffic => traffic
-        self%previous_device = mlx_default_device()
-        call mlx_set_default_device(MLX_DEVICES%gpu, status=status)
-        call traffic%called(2)
-        if( status /= 0 )then
-            message = 'the GPU cannot be selected: '//mlx_last_error()
-            self%previous_device = -1
+        self%session => session
+        if( .not. session%is_open() )then
+            status  = 1
+            message = 'no GPU session holds the GPU'
             call self%kill
             return
         endif
+        status = 0
         self%exists = .true.
         call self%hold(0_int64)
         call mlx_reset_peak_memory()
@@ -563,7 +564,7 @@ contains
         class(pftc_view_device_mlx), intent(inout) :: self
         integer(int64),              intent(in)    :: nbytes
         call self%budget%hold_resident(nbytes)
-        call mlx_set_cache_limit(self%budget%cache_bytes())
+        call self%session%set_cache_limit(self%budget%cache_bytes())
         call self%traffic%called(1)
     end subroutine hold
 
@@ -1099,11 +1100,7 @@ contains
             call self%traffic%called(4)
         endif
         if( allocated(self%geom_tile) ) deallocate(self%geom_tile, self%idx_tile, self%sums_tile)
-        if( self%previous_device >= 0 )then
-            call mlx_set_default_device(self%previous_device, status=st)
-            if( associated(self%traffic) ) call self%traffic%called(1)
-        endif
-        self%previous_device = -1
+        self%session  => null()
         self%budget   => null()
         self%traffic  => null()
         self%par      = 0._real32

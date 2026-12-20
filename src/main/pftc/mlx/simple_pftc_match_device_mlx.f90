@@ -8,7 +8,7 @@ module simple_pftc_match_device_mlx
 use, intrinsic :: iso_fortran_env, only: real32, real64, int32, int64
 use omp_lib,                       only: omp_get_wtime
 use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custom_kernel_spec, mlx_from, mlx_to, mlx_eval,&
-    &mlx_async_eval, mlx_last_error, mlx_set_default_device, mlx_default_device, mlx_set_cache_limit, mlx_peak_memory,&
+    &mlx_async_eval, mlx_last_error, mlx_default_device, mlx_peak_memory,&
     &mlx_active_memory, mlx_cache_memory, mlx_reset_peak_memory, mlx_synchronize, MLX_DTYPES, MLX_DEVICES
 use simple_defs_pftc,              only: PFTC_MATCH_TILE, PFTC_TILE_HALF, PFTC_TILE_MAP, PFTC_TILE_CENTRING, PFTC_TILE_COUNT,&
     &PFTC_NSCALARS, PFTC_NPAIR, PFTC_PAIR_NODE_BASE, PFTC_NMAPS, PFTC_SCREEN_ROT_STRIDE, PFTC_FIT_NODE_STEP, PFTC_FIT_QUAD_REACH,&
@@ -18,6 +18,7 @@ use simple_gpu_array_device,       only: gpu_array
 use simple_gpu_array_mlx,          only: hold_array, held_array
 use simple_gpu_kernel_text,        only: GPU_KERNEL_CUDA_PLAIN
 use simple_gpu_budget,             only: gpu_budget
+use simple_gpu_device,             only: gpu_session
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_REFS, GPU_SENT_PTCLS, GPU_SENT_PAIRS, GPU_SENT_VARIATES,&
     &GPU_FETCHED_DENSE, GPU_FETCHED_JOINT_INPL_SCREEN, GPU_START_DEVICE, GPU_START_REFS, GPU_SENT_POSES,&
     &GPU_FETCHED_RESIDUALS
@@ -1000,7 +1001,7 @@ type, extends(pftc_match_device) :: pftc_match_device_mlx
     integer                          :: nkh = 0, eh1 = 0, eh = 0, ns = 0, nch = 1, nper = 0, npair = 0, minp = 0, nspace = 0, nstates = 1
     integer                          :: nflight = NFLIGHT_MAX
     integer                          :: nc = 16, npart = 1 ! the transforms' columns a group and the parts each is made in
-    integer                          :: previous_device = -1
+    type(gpu_session),   pointer     :: session => null()  ! the step's: the default device and the cache limit
     real                             :: box2 = 0., rim = 0.
     logical                          :: exists = .false., loaded = .false.
   contains
@@ -1020,9 +1021,10 @@ end type pftc_match_device_mlx
 
 contains
 
-    ! takes the GPU as MLX's default device for this process; status 0, or the library's message
-    subroutine new( self, budget, traffic, status, message )
+    ! within the step's session, which holds the GPU; status 0, or message says why not
+    subroutine new( self, session, budget, traffic, status, message )
         class(pftc_match_device_mlx),   intent(inout) :: self
+        type(gpu_session), target,      intent(inout) :: session
         type(gpu_budget),  target,      intent(inout) :: budget
         type(gpu_traffic), target,      intent(inout) :: traffic
         integer,                        intent(out)   :: status
@@ -1033,17 +1035,16 @@ contains
         message = ''
         self%budget  => budget
         self%traffic => traffic
-        self%previous_device = mlx_default_device()
-        call mlx_set_default_device(MLX_DEVICES%gpu, status=status)
-        call traffic%called(2)
-        if( status /= 0 )then
-            message = 'the GPU cannot be selected: '//mlx_last_error()
-            self%previous_device = -1
+        self%session => session
+        if( .not. session%is_open() )then
+            status  = 1
+            message = 'no GPU session holds the GPU'
             call self%kill
             return
         endif
+        status = 0
         self%exists = .true.
-        call mlx_set_cache_limit(self%budget%cache_bytes())
+        call self%session%set_cache_limit(self%budget%cache_bytes())
         call traffic%called(1)
         call traffic%add_startup(GPU_START_DEVICE, omp_get_wtime() - t0)
     end subroutine new
@@ -1141,7 +1142,7 @@ contains
         if( status == 0 )then
             self%resident = pftc_match_resident_bytes(setup)
             call self%budget%hold_resident(self%resident)
-            call mlx_set_cache_limit(self%budget%cache_bytes())
+            call self%session%set_cache_limit(self%budget%cache_bytes())
             call self%traffic%called(1)
             call self%traffic%add_sent(GPU_SENT_REFS, 2_int64 * 8_int64 * int(self%r, int64) * int(self%pftsz, int64) * int(self%nk, int64))
         endif
@@ -2138,7 +2139,7 @@ contains
         if( allocated(self%gs)   ) deallocate(self%gs)
         if( self%resident > 0_int64 .and. associated(self%budget) )then
             call self%budget%hold_resident(-self%resident)
-            call mlx_set_cache_limit(self%budget%cache_bytes())
+            call self%session%set_cache_limit(self%budget%cache_bytes())
         endif
         self%resident    = 0_int64
         self%rows_bytes      = 0_int64
@@ -2149,15 +2150,10 @@ contains
 
     subroutine kill( self )
         class(pftc_match_device_mlx), intent(inout) :: self
-        integer :: st
         if( self%exists ) call self%drop
-        if( self%previous_device >= 0 )then
-            call mlx_set_default_device(self%previous_device, status=st)
-            if( associated(self%traffic) ) call self%traffic%called(1)
-        endif
-        self%previous_device = -1
         self%budget  => null()
         self%traffic => null()
+        self%session => null()
         self%exists  = .false.
     end subroutine kill
 

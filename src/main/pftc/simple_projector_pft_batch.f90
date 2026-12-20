@@ -4,7 +4,7 @@ use simple_core_module_api
 use simple_projector, only: projector
 implicit none
 
-public :: fproject_polar_batch_opt
+public :: fproject_polar_batch_opt, fproject_polar_batch_device
 private
 #include "simple_local_flags.inc"
 
@@ -26,52 +26,19 @@ contains
         class(projector_device), optional, intent(inout) :: device
         integer, parameter   :: PAD_FAC         = OSMPL_PAD_FAC
         real,    parameter   :: PAD_FAC_SCALING = real(PAD_FAC**3)
-        real,    allocatable :: rotmats(:,:,:),hkcoords(:,:,:), tmp(:,:)
+        real,    allocatable :: rotmats(:,:,:),hkcoords(:,:,:)
         integer, allocatable :: partners(:)
         real,    allocatable :: frame_angles(:)
         type(kbinterpol) :: kb
-        real             :: rotmat(3,3)
-        integer          :: clb(3), cub(3), cdim(3), kfromto(2)
-        integer          :: kfrom, kto, iproj, pftsz, noris, iwinsz, wdim, nk, nproj, device_status
+        integer          :: clb(3), cub(3), cdim(3)
+        integer          :: iproj, pftsz, iwinsz, wdim, nk, nproj, device_status
         character(len=:), allocatable :: device_message
-        ! Dimensions and boundaries
-        pftsz   = pftc%get_pftsz()
-        kfromto = pftc%get_kfromto()
-        kfrom   = kfromto(1)
-        kto     = kfromto(2)
-        nk      = kto - kfrom + 1
-        noris   = eulspace%get_noris()
-        if( kfrom < 1 .or. kfrom > kto  )  THROW_HARD('invalid kfromto in fproject_polar_batch_opt')
-        if( noris < nspace )               THROW_HARD('eulspace smaller than requested nspace in fproject_polar_batch_opt')
-        if( size(refs_state,1) /= pftsz  ) THROW_HARD('refs_state dim(1) mismatch in fproject_polar_batch_opt')
-        if( size(refs_state,2) /= nk     ) THROW_HARD('refs_state dim(2) mismatch in fproject_polar_batch_opt')
-        if( size(refs_state,3) /= nspace ) THROW_HARD('refs_state dim(3) mismatch in fproject_polar_batch_opt')
-        nproj = nspace
-        if( mirr_proj )then
-            call eulspace%get_mirror_pairs(partners, frame_angles)
-            nproj = size(partners)
-            if( 2*nproj /= nspace ) THROW_HARD('mirror geometry differs from requested projection count')
-        endif
+        call batch_geometry(eulspace, nspace, pftc, refs_state, mirr_proj, pftsz, nk, nproj, hkcoords, rotmats, &
+            &partners, frame_angles)
         kb     = vol_pad%get_kbwin()
         iwinsz = ceiling(kb%get_winsz() - 0.5)
         wdim   = kb%get_wdim()
         if( wdim > 3 ) THROW_HARD('increase fixed KB weight storage in fproject_polar_batch_opt')
-        allocate(tmp(kfrom:kto,pftsz), rotmats(2,3,nproj), hkcoords(2,pftsz,nk))
-        ! format polar coordinates
-        call pftc%get_polar_coords(1, tmp)
-        hkcoords(1,:,:) = transpose(tmp)
-        call pftc%get_polar_coords(2, tmp)
-        hkcoords(2,:,:) = transpose(tmp)
-        deallocate(tmp)
-        ! padded polar coordinates
-        hkcoords = real(PAD_FAC) * hkcoords
-        ! format rotation matrices
-        !$omp parallel do default(shared) proc_bind(close) schedule(static) private(iproj,rotmat)
-        do iproj = 1, nproj
-            rotmat = eulspace%get_mat(iproj)
-            rotmats(:,:,iproj) = rotmat(1:2,:)
-        enddo
-        !$omp end parallel do
         ! 3D array boundaries
         clb  = lbound(vol_pad%cmat_exp)
         cub  = ubound(vol_pad%cmat_exp)
@@ -150,5 +117,82 @@ contains
         end subroutine fproject_polar_batch_opt_kernel
 
     end subroutine fproject_polar_batch_opt
+
+    ! The same bank from the real volume vol (box n, real space) on the device: it pads the volume to the box padded,
+    ! transforms and expands it where it projects; the mirror is the host's, as above. A failure of the device stops.
+    subroutine fproject_polar_batch_device( vol, padded, eulspace, nspace, pftc, refs_state, mirr_proj, device )
+        use simple_polarft_calc,     only: polarft_calc
+        use simple_projector_device, only: projector_device
+        real,                    intent(in)    :: vol(:,:,:)
+        integer,                 intent(in)    :: padded
+        class(oris),             intent(in)    :: eulspace
+        integer,                 intent(in)    :: nspace
+        class(polarft_calc),     intent(inout) :: pftc
+        complex(sp),             intent(inout) :: refs_state(:,:,:)
+        logical,                 intent(in)    :: mirr_proj
+        class(projector_device), intent(inout) :: device
+        real,    allocatable :: rotmats(:,:,:), hkcoords(:,:,:), frame_angles(:)
+        integer, allocatable :: partners(:)
+        integer :: pftsz, nk, nproj, device_status
+        character(len=:), allocatable :: device_message
+        call batch_geometry(eulspace, nspace, pftc, refs_state, mirr_proj, pftsz, nk, nproj, hkcoords, rotmats, &
+            &partners, frame_angles)
+        call device%project_volume(vol, padded, KBWINSZ, KBALPHA, pftsz, nk, hkcoords, nproj, rotmats, refs_state, &
+            &device_status, device_message)
+        if( device_status /= 0 ) THROW_HARD('the projector''s device failed: '//device_message)
+        if( mirr_proj ) call pftc%mirror_ref_bank(refs_state, partners, frame_angles)
+        deallocate(rotmats, hkcoords)
+    end subroutine fproject_polar_batch_device
+
+    ! The sizes, the padded polar coordinates hkcoords(2,pftsz,nk) and the first two rows of each projected
+    ! direction's rotation, rotmats(2,3,nproj): nproj is nspace, or its half of mirror partners under mirr_proj
+    subroutine batch_geometry( eulspace, nspace, pftc, refs_state, mirr_proj, pftsz, nk, nproj, hkcoords, rotmats, &
+        &partners, frame_angles )
+        use simple_polarft_calc, only: polarft_calc
+        class(oris),          intent(in)    :: eulspace
+        integer,              intent(in)    :: nspace
+        class(polarft_calc),  intent(inout) :: pftc
+        complex(sp),          intent(in)    :: refs_state(:,:,:)
+        logical,              intent(in)    :: mirr_proj
+        integer,              intent(out)   :: pftsz, nk, nproj
+        real,    allocatable, intent(out)   :: hkcoords(:,:,:), rotmats(:,:,:), frame_angles(:)
+        integer, allocatable, intent(out)   :: partners(:)
+        real, allocatable :: tmp(:,:)
+        real    :: rotmat(3,3)
+        integer :: kfromto(2), kfrom, kto, noris, iproj
+        pftsz   = pftc%get_pftsz()
+        kfromto = pftc%get_kfromto()
+        kfrom   = kfromto(1)
+        kto     = kfromto(2)
+        nk      = kto - kfrom + 1
+        noris   = eulspace%get_noris()
+        if( kfrom < 1 .or. kfrom > kto  )  THROW_HARD('invalid kfromto in fproject_polar_batch_opt')
+        if( noris < nspace )               THROW_HARD('eulspace smaller than requested nspace in fproject_polar_batch_opt')
+        if( size(refs_state,1) /= pftsz  ) THROW_HARD('refs_state dim(1) mismatch in fproject_polar_batch_opt')
+        if( size(refs_state,2) /= nk     ) THROW_HARD('refs_state dim(2) mismatch in fproject_polar_batch_opt')
+        if( size(refs_state,3) /= nspace ) THROW_HARD('refs_state dim(3) mismatch in fproject_polar_batch_opt')
+        nproj = nspace
+        if( mirr_proj )then
+            call eulspace%get_mirror_pairs(partners, frame_angles)
+            nproj = size(partners)
+            if( 2*nproj /= nspace ) THROW_HARD('mirror geometry differs from requested projection count')
+        endif
+        allocate(tmp(kfrom:kto,pftsz), rotmats(2,3,nproj), hkcoords(2,pftsz,nk))
+        ! format polar coordinates
+        call pftc%get_polar_coords(1, tmp)
+        hkcoords(1,:,:) = transpose(tmp)
+        call pftc%get_polar_coords(2, tmp)
+        hkcoords(2,:,:) = transpose(tmp)
+        deallocate(tmp)
+        ! padded polar coordinates
+        hkcoords = real(OSMPL_PAD_FAC) * hkcoords
+        ! format rotation matrices
+        !$omp parallel do default(shared) proc_bind(close) schedule(static) private(iproj,rotmat)
+        do iproj = 1, nproj
+            rotmat = eulspace%get_mat(iproj)
+            rotmats(:,:,iproj) = rotmat(1:2,:)
+        enddo
+        !$omp end parallel do
+    end subroutine batch_geometry
 
 end module simple_projector_pft_batch

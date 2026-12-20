@@ -273,7 +273,12 @@ it records the coarsest cutoff for tapered fields and zero for untapered fields.
 Under `automsk=nu` the step also writes the evidence envelope it tapered with, `nu_envmask3D_stateNN.mrc`
 (`refine3D_nu_envmask_fname`), recorded in the reference set of the state's volume. Beyond the taper it is,
 never as a window, the next iteration's FSC mask under `envfsc=yes` and, kept as
-`final_nu_envmask3D_stateNN.mrc`, a particle final's FSC mask; `clean_solve3D_dirs.sh` keeps it.
+`final_nu_envmask3D_stateNN.mrc`, a particle final's FSC mask; `clean_solve3D_dirs.sh` keeps it. The next
+iteration takes the envelope's digest from its reference set's record, which verified it against the file.
+
+The refine3D master's `REC_ASSEMBLE` record splits the step: the candidate filter, the objective, the optimisation
+with its level loop (`nu optimisation levels`) and Potts sweeps (`nu optimisation potts`), the composition, and the
+envelope with its automask, evidence segmentation, growth and edge, and write.
 
 Base even/odd and merged volumes remain the primary reconstruction outputs.
 NU-filtered products are derived references and diagnostics. A particle final
@@ -450,6 +455,26 @@ filter. The smoothing beta comes from a real-valued OpenMP reduction, so the
 label field is reproducible at a fixed thread count, not across thread
 counts. The NU timings (`simple_nu_state_filter`) split the label
 optimisation into the level smoothings and the Potts sweeps.
+
+**The GPU route.** In the distributed refine3D master on the GPU route the filter's device
+(`simple_nu_filter_device`, made by the master's pass) does the bank, the level loop and the composition:
+`setup_nu_dmats`, `optimize_nu_cutoff_finds` and `nu_filter_vols` take it as an optional argument and leave the
+module state (cut-offs, support, labels) as the host route does. The host keeps the rungs, the Butterworth tables,
+the support, the auxiliary admission, the Potts coordinates, the noise level and the edge taper, and uploads the
+raw and tapered pair. On the card each rung is `irfftn(W(sh) * rfftn(pair))` with the host's shell weights (the
+radial filter commutes with the host's octant swaps); the cost is the host's formula in float32; the tent is one
+kernel, a box mean along an axis as a direct windowed sum with clamped ends; the level loop is the host's strict
+challenge. The Potts weight's sum is gathered over the support and added on the host in double in mask order, so
+it repeats at any host team, and the host sweeps the labels on the costs the device hands back: the sweeps on the
+card measured slower than the host's and were kept off it. The composition reads the candidates the device kept.
+Against the double-precision reference on the late fixtures the device's candidates are within 6.9e-7, its
+composed halves within 3.9e-7 and its labels equal the reference's; the host route stays the definition and runs
+under `mlx=no`. The device returns the mean gap of the best and second costs and the host scales it to the Potts
+weight (`NU_LABEL_SMOOTH_BETA_FRAC`), so the factor has one owner; a kernel call the library refuses comes back as
+the port's status, and the caller stops. The registered check is `test=gpu_route suite=nu_filter_device`: the
+tester's split phantom on the device against the reference within the bounds of `simple_test_nu_ref_fixture`, with
+two planted errors of the reference, and the ladder's length against the device's label count; the fixtures of
+`test=master_step_reference` are judged through the same fixture routine by hand.
 
 ## 10. High-Resolution Extension (removed)
 

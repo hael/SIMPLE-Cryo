@@ -8,10 +8,12 @@ use, intrinsic :: iso_c_binding,   only: c_loc, c_f_pointer
 use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
 use omp_lib,                       only: omp_get_wtime
 use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custom_kernel_spec, mlx_from, mlx_to, mlx_eval, &
-    &mlx_set_default_device, mlx_default_device, mlx_active_memory, mlx_peak_memory, mlx_reset_peak_memory, mlx_clear_cache, &
-    &mlx_synchronize, mlx_last_error, MLX_DEVICES, MLX_DTYPES
+    &mlx_default_device, mlx_active_memory, mlx_peak_memory, mlx_reset_peak_memory, &
+    &mlx_synchronize, mlx_last_error, MLX_DEVICES, MLX_DTYPES, mlx_rfftn, mlx_fftshift, mlx_pad, mlx_take, &
+    &mlx_concatenate, mlx_stack, conjg, real, aimag, MLX_FFT_NORMS
 use simple_defs,                   only: KBWINSZ, KBALPHA, OSMPL_PAD_FAC
-use simple_projector_device,       only: projector_device
+use simple_projector_device,       only: projector_device, projector_cube_reach, projector_volume_fit, PROJ_FIT_OK
+use simple_gpu_device,             only: release_gpu_buffers
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_VOLUMES, GPU_FETCHED_BANKS, GPU_START_DEVICE
 use simple_gpu_kernel_text,        only: GPU_KERNEL_PLAIN
 implicit none
@@ -99,26 +101,29 @@ character(len=*), parameter :: KERNEL_BODY = &
 
 type, extends(projector_device) :: projector_device_mlx
     private
-    type(mlx_custom_kernel)        :: kernels(2)                  ! the kernel of a full tile and of a model's last, shorter one
-    integer                        :: kernel_shapes(3,2) = 0      ! the rotations, shells and directions each was made for
-    type(mlx_array)                :: coef                        ! the window's polynomial, 2/W and 1/W
-    type(mlx_array)                :: par                         ! the window's half-width and the scale of a sample
-    type(gpu_traffic), pointer     :: traffic => null()           ! the owner's: what crosses is counted there
-    real(real32),      allocatable :: tile(:,:,:,:)               ! a fetched tile's real and imaginary parts
-    integer(int64)                 :: tile_bytes      = 0_int64   ! the bytes a tile's bank may take on the device
-    integer(int64)                 :: largest         = -1_int64  ! the largest buffer the device allocates; negative unknown
-    integer(int64)                 :: nbanks          = 0_int64
-    integer(int64)                 :: sent            = 0_int64
-    integer(int64)                 :: fetched         = 0_int64
-    real(real64)                   :: seconds(4)      = 0._real64 ! the uploads, the kernels, the fetches, the host's copies
-    integer                        :: previous_device = -1        ! MLX's default device before this one took the GPU
-    logical                        :: exists          = .false.
+    type(mlx_custom_kernel)        :: kernels(2)             ! the kernel of a full tile and of a model's last, shorter one
+    integer                        :: kernel_shapes(3,2) = 0 ! the rotations, shells and directions each was made for
+    type(mlx_array)                :: coef                   ! the window's polynomial, 2/W and 1/W
+    type(mlx_array)                :: par                    ! the window's half-width and the scale of a sample
+    type(gpu_traffic), pointer     :: traffic => null()      ! the owner's: what crosses is counted there
+    real(real32),      allocatable :: tile(:,:,:,:)          ! a fetched tile's real and imaginary parts
+    integer(int64)                 :: tile_bytes = 0_int64   ! the bytes a tile's bank may take on the device
+    integer(int64)                 :: largest    = -1_int64  ! the largest buffer the device allocates; negative unknown
+    integer(int64)                 :: nbanks     = 0_int64
+    integer(int64)                 :: sent       = 0_int64
+    integer(int64)                 :: fetched    = 0_int64
+    real(real64)                   :: seconds(4) = 0._real64 ! the uploads, the kernels, the fetches, the host's copies
+    logical                        :: exists     = .false.
   contains
     procedure :: new
     procedure :: project
+    procedure :: project_volume
+    procedure :: expanded_cube
     procedure :: describe
     procedure :: kill
     procedure, private :: kernel_for
+    procedure, private :: project_cube
+    procedure, private :: build_cube
 end type projector_device_mlx
 
 contains
@@ -149,15 +154,15 @@ contains
         self%traffic         => traffic
         self%tile_bytes      = tile_bytes
         self%largest         = largest_buffer
-        self%previous_device = mlx_default_device()
-        call mlx_set_default_device(MLX_DEVICES%gpu, status=status)
-        call traffic%called(2)
-        if( status /= 0 )then
-            message = 'the GPU cannot be selected: '//mlx_last_error()
-            self%previous_device = -1
+        ! the step's session holds the GPU as the default device; without it the kernels would not run there
+        call traffic%called(1)
+        if( mlx_default_device() /= MLX_DEVICES%gpu )then
+            status  = 1
+            message = 'no GPU session holds the GPU'
             call self%kill
             return
         endif
+        status = 0
         call mlx_reset_peak_memory()
         w                 = 2._real32 * KBWINSZ
         coef(0:NCOEF-1)   = WINDOW_COEFFS
@@ -220,12 +225,95 @@ contains
         complex,                       intent(inout) :: refs(:,:,:)
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
-        real(real32),    pointer, contiguous :: parts(:,:,:,:)
-        type(mlx_array), allocatable         :: outs(:)
-        type(mlx_array) :: cube, hk, off, rot
-        integer(int64)  :: nvox, npts, vol_bytes
-        real(real64)    :: t0, t1
-        integer         :: dims(3), reach, tn_full, tn, d0, slot, i, k, d
+        real(real32), pointer, contiguous :: parts(:,:,:,:)
+        type(mlx_array) :: cube
+        integer(int64)  :: vol_bytes
+        real(real64)    :: t0
+        integer         :: dims(3)
+        call check_bank(self, winsz, alpha, pftsz, nk, nproj, refs, status, message)
+        if( status /= 0 ) return
+        status    = 1
+        dims      = ub - lb + 1
+        vol_bytes = 8_int64 * product(int(dims, int64))
+        if( self%largest >= 0_int64 .and. vol_bytes > self%largest )then
+            message = 'the expanded volume is larger than the device''s largest buffer'
+            return
+        endif
+        ! the upload: the volume as its real and imaginary parts
+        t0 = omp_get_wtime()
+        call c_f_pointer(c_loc(cmat_exp), parts, [2, dims(1), dims(2), dims(3)])
+        cube = mlx_from(parts)
+        call self%traffic%called(1)
+        call self%project_cube(cube, lb, ub, vol_bytes, t0, pftsz, nk, hkcoords, nproj, rotmats, refs, status, message)
+        call cube%kill()
+    end subroutine project
+
+    subroutine project_volume( self, vol, padded, winsz, alpha, pftsz, nk, hkcoords, nproj, rotmats, refs, status, message )
+        class(projector_device_mlx),   intent(inout) :: self
+        real,                          intent(in)    :: vol(:,:,:)
+        integer,                       intent(in)    :: padded, pftsz, nk, nproj
+        real,                          intent(in)    :: winsz, alpha, hkcoords(2,pftsz,nk), rotmats(2,3,nproj)
+        complex,                       intent(inout) :: refs(:,:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        type(mlx_array) :: cube
+        real(real64)    :: t0
+        integer         :: r
+        call check_bank(self, winsz, alpha, pftsz, nk, nproj, refs, status, message)
+        if( status /= 0 ) return
+        t0 = omp_get_wtime()
+        call self%build_cube(vol, padded, cube, r, status, message)
+        if( status == 0 )then
+            call self%project_cube(cube, [-r,-r,-r], [r,r,r], 4_int64 * int(size(vol), int64), t0, pftsz, nk, hkcoords, &
+                &nproj, rotmats, refs, status, message)
+        endif
+        call cube%kill()
+    end subroutine project_volume
+
+    subroutine expanded_cube( self, vol, padded, winsz, cube, status, message )
+        class(projector_device_mlx),   intent(inout) :: self
+        real,                          intent(in)    :: vol(:,:,:)
+        integer,                       intent(in)    :: padded
+        real,                          intent(in)    :: winsz
+        complex,          allocatable, intent(out)   :: cube(:,:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        real(real32), allocatable :: parts(:,:,:,:)
+        type(mlx_array) :: arr
+        integer         :: r
+        status  = 1
+        message = ''
+        if( .not. self%exists )then
+            message = 'the device was not made'
+            return
+        endif
+        if( .not. default_window(winsz, KBALPHA) )then
+            message = 'the interpolation window has no device form'
+            return
+        endif
+        call self%build_cube(vol, padded, arr, r, status, message)
+        if( status == 0 )then
+            allocate(parts(2,2*r+1,2*r+1,2*r+1))
+            call mlx_to(parts, arr, status=status)
+            call self%traffic%called(1)
+            if( status /= 0 )then
+                message = 'the fetch of the expanded volume failed: '//mlx_last_error()
+            else
+                allocate(cube(-r:r,-r:r,-r:r))
+                cube = cmplx(parts(1,:,:,:), parts(2,:,:,:), kind=real32)
+            endif
+        endif
+        call arr%kill()
+    end subroutine expanded_cube
+
+    ! the checks of a bank's request every entry makes first
+    subroutine check_bank( self, winsz, alpha, pftsz, nk, nproj, refs, status, message )
+        class(projector_device_mlx),   intent(in)  :: self
+        real,                          intent(in)  :: winsz, alpha
+        integer,                       intent(in)  :: pftsz, nk, nproj
+        complex,                       intent(in)  :: refs(:,:,:)
+        integer,                       intent(out) :: status
+        character(len=:), allocatable, intent(out) :: message
         status  = 1
         message = ''
         if( .not. self%exists )then
@@ -244,48 +332,144 @@ contains
             message = 'the bank does not hold the sections asked for'
             return
         endif
+        status = 0
+    end subroutine check_bank
+
+    ! The expanded cube of a real volume of even box n on the device, as its real and imaginary parts (2,c,c,c),
+    ! c = 2r+1: the volume embedded centred in the padded box and shifted so its centre is the origin, the half
+    ! spectrum scaled by the padded box's voxel count, then gathered: along the first axis the half spectrum at
+    ! |h| + 1 for a wrapped h at or above zero, the mate's conjugate otherwise, along the others the physical index of
+    ! k (or of -k for the mate)
+    subroutine build_cube( self, vol, padded, cube, r, status, message )
+        class(projector_device_mlx),   intent(inout) :: self
+        real,                          intent(in)    :: vol(:,:,:)
+        integer,                       intent(in)    :: padded
+        type(mlx_array),               intent(out)   :: cube
+        integer,                       intent(out)   :: r, status
+        character(len=:), allocatable, intent(out)   :: message
+        integer(int32), allocatable :: hsel(:), kpos(:), kneg(:)
+        type(mlx_array) :: v, box, spec, hsel_a, kpos_a, kneg_a, pos, neg, both, merged, re, im
+        integer(int64)  :: need
+        integer         :: n, lo, hi, h, hl, kl, nh, fit
+        status  = 1
+        message = ''
+        n = size(vol,1)
+        if( size(vol,2) /= n .or. size(vol,3) /= n .or. mod(n,2) /= 0 .or. mod(padded,2) /= 0 .or. padded < n )then
+            message = 'the volume is not an even cube inside an even padded box'
+            return
+        endif
+        call projector_volume_fit(n, padded, KBWINSZ, -1_int64, self%largest, fit, need)
+        if( fit /= PROJ_FIT_OK )then
+            message = 'the expanded volume is larger than the device''s largest buffer or the byte counter'
+            return
+        endif
+        r  = projector_cube_reach(padded, KBWINSZ)
+        nh = padded/2 + 1
+        allocate(hsel(-r:r), kpos(-r:r), kneg(-r:r))
+        do h = -r, r
+            hl = wrap(h, -padded/2, padded/2)
+            ! the first nh of the gathered axis hold the spectrum's own planes, the next nh their mates
+            if( hl >= 0 )then
+                hsel(h) = int(hl + 1, int32)
+            else
+                hsel(h) = int(nh - hl + 1, int32)
+            endif
+            kl = wrap(h, -padded/2, padded/2 - 1)
+            kpos(h) = int(kl + 1 + merge(padded, 0, kl < 0), int32)
+            kneg(h) = int(-kl + 1 + merge(padded, 0, -kl < 0), int32)
+        end do
+        lo  = (padded - n)/2
+        hi  = padded - n - lo
+        v      = mlx_from(vol)
+        box    = mlx_fftshift(mlx_pad(v, [lo,lo,lo], [hi,hi,hi]))
+        spec   = mlx_rfftn(box, norm=MLX_FFT_NORMS%forward)
+        hsel_a = mlx_from(hsel)
+        kpos_a = mlx_from(kpos)
+        kneg_a = mlx_from(kneg)
+        pos    = mlx_take(mlx_take(spec, kpos_a, dim=2), kpos_a, dim=3)
+        neg    = conjg(mlx_take(mlx_take(spec, kneg_a, dim=2), kneg_a, dim=3))
+        both   = mlx_concatenate([pos, neg], dim=1)
+        merged = mlx_take(both, hsel_a, dim=1)
+        re     = real(merged)
+        im     = aimag(merged)
+        cube   = mlx_stack([re, im], dim=1)
+        call mlx_eval(cube, status=status)
+        call self%traffic%called(16)
+        if( status /= 0 ) message = 'the expanded volume''s build failed: '//mlx_last_error()
+        call v%kill()
+        call box%kill()
+        call spec%kill()
+        call hsel_a%kill()
+        call kpos_a%kill()
+        call kneg_a%kill()
+        call pos%kill()
+        call neg%kill()
+        call both%kill()
+        call merged%kill()
+        call re%kill()
+        call im%kill()
+    end subroutine build_cube
+
+    ! i wrapped once into lo:hi, the host's cyclic rule of the expanded cube
+    pure integer function wrap( i, lo, hi )
+        integer, intent(in) :: i, lo, hi
+        wrap = i
+        if( i > hi ) wrap = lo + (i - hi) - 1
+        if( i < lo ) wrap = hi - (lo - i) + 1
+    end function wrap
+
+    ! The tiles of directions from a cube on the device, (2, ub-lb+1, ...) its real and imaginary parts: up_bytes
+    ! the bytes its upload or its volume took, t0 when that began
+    subroutine project_cube( self, cube, lb, ub, up_bytes, t0, pftsz, nk, hkcoords, nproj, rotmats, refs, status, message )
+        class(projector_device_mlx),   intent(inout) :: self
+        type(mlx_array),               intent(in)    :: cube
+        integer,                       intent(in)    :: lb(3), ub(3), pftsz, nk, nproj
+        integer(int64),                intent(in)    :: up_bytes
+        real(real64),                  intent(in)    :: t0
+        real,                          intent(in)    :: hkcoords(2,pftsz,nk), rotmats(2,3,nproj)
+        complex,                       intent(inout) :: refs(:,:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        type(mlx_array), allocatable :: outs(:)
+        type(mlx_array) :: hk, off, rot
+        integer(int64)  :: nvox, npts
+        real(real64)    :: ta, tb
+        integer         :: dims(3), reach, tn_full, tn, d0, slot, i, k, d
+        status  = 1
+        message = ''
         ! every tap of every sample lies in the volume: a rotation does not lengthen a coordinate
         reach = ceiling(sqrt(maxval(hkcoords(1,:,:)**2 + hkcoords(2,:,:)**2))) + IWINSZ
         if( any(lb > -reach) .or. any(ub < reach) )then
             message = 'a direction reaches beyond the expanded volume'
             return
         endif
-        dims      = ub - lb + 1
-        nvox      = product(int(dims, int64))
-        npts      = int(pftsz, int64) * int(nk, int64)
-        vol_bytes = 8_int64 * nvox
-        if( self%largest >= 0_int64 .and. vol_bytes > self%largest )then
-            message = 'the expanded volume is larger than the device''s largest buffer'
-            return
-        endif
+        dims    = ub - lb + 1
+        nvox    = product(int(dims, int64))
+        npts    = int(pftsz, int64) * int(nk, int64)
         tn_full = int(min(int(nproj, int64), max(1_int64, self%tile_bytes / (8_int64 * npts))))
         if( 2_int64 * nvox > INDEX_MAX .or. 2_int64 * npts * int(tn_full, int64) > INDEX_MAX )then
             message = 'the volume or a tile does not fit the kernel''s 32-bit index'
             return
         endif
-        ! the upload: the volume as its real and imaginary parts, the coordinates, the index of coordinate zero
-        t0 = omp_get_wtime()
-        call c_f_pointer(c_loc(cmat_exp), parts, [2, dims(1), dims(2), dims(3)])
-        cube = mlx_from(parts)
         hk   = mlx_from(hkcoords)
         off  = mlx_from(int(-lb, int32))
         call mlx_eval([cube, hk, off], status=status)
-        call self%traffic%called(4)
+        call self%traffic%called(3)
         if( status /= 0 )then
             message = 'the upload of the expanded volume failed: '//mlx_last_error()
             call release
             return
         endif
         self%seconds(1) = self%seconds(1) + (omp_get_wtime() - t0)
-        self%sent       = self%sent + vol_bytes + 8_int64 * npts + 12_int64
-        call self%traffic%add_sent(GPU_SENT_VOLUMES, vol_bytes + 8_int64 * npts + 12_int64)
+        self%sent       = self%sent + up_bytes + 8_int64 * npts + 12_int64
+        call self%traffic%add_sent(GPU_SENT_VOLUMES, up_bytes + 8_int64 * npts + 12_int64)
         if( allocated(self%tile) )then
             if( any(shape(self%tile) /= [2, pftsz, nk, tn_full]) ) deallocate(self%tile)
         endif
         if( .not. allocated(self%tile) ) allocate(self%tile(2,pftsz,nk,tn_full))
         do d0 = 1, nproj, tn_full
             tn = min(tn_full, nproj - d0 + 1)
-            t0 = omp_get_wtime()
+            ta = omp_get_wtime()
             call self%kernel_for(pftsz, nk, tn, slot, status)
             if( status == 0 )then
                 rot = mlx_from(rotmats(:,:,d0:d0+tn-1))
@@ -293,7 +477,7 @@ contains
             endif
             if( status == 0 ) call mlx_eval(outs(1), status=status)
             call self%traffic%called(4)
-            t1 = omp_get_wtime()
+            tb = omp_get_wtime()
             if( status == 0 ) call mlx_to(self%tile(:,:,:,1:tn), outs(1), status=status)
             call self%traffic%called(1)
             if( status /= 0 )then
@@ -301,9 +485,9 @@ contains
                 call release
                 return
             endif
-            self%seconds(2) = self%seconds(2) + (t1 - t0)
-            t0 = omp_get_wtime()
-            self%seconds(3) = self%seconds(3) + (t0 - t1)
+            self%seconds(2) = self%seconds(2) + (tb - ta)
+            ta = omp_get_wtime()
+            self%seconds(3) = self%seconds(3) + (ta - tb)
             !$omp parallel do collapse(2) default(shared) private(d,k,i) schedule(static) proc_bind(close)
             do d = 1, tn
                 do k = 1, nk
@@ -313,7 +497,7 @@ contains
                 end do
             end do
             !$omp end parallel do
-            self%seconds(4) = self%seconds(4) + (omp_get_wtime() - t0)
+            self%seconds(4) = self%seconds(4) + (omp_get_wtime() - ta)
             self%sent       = self%sent + 24_int64 * int(tn, int64)
             self%fetched    = self%fetched + 8_int64 * npts * int(tn, int64)
             call self%traffic%add_sent(GPU_SENT_VOLUMES, 24_int64 * int(tn, int64))
@@ -339,12 +523,11 @@ contains
 
         subroutine release
             call release_tile
-            call cube%kill()
             call hk%kill()
             call off%kill()
         end subroutine release
 
-    end subroutine project
+    end subroutine project_cube
 
     ! The kernel that writes a tile of tn directions of pftsz rotations by nk shells: the first slot keeps a
     ! model's full tile, the second its last, shorter one; either is made again when the sizes change
@@ -396,7 +579,7 @@ contains
     ! then what others hold
     subroutine kill( self )
         class(projector_device_mlx), intent(inout) :: self
-        integer :: slot, st
+        integer :: slot
         do slot = 1, 2
             call self%kernels(slot)%kill()
         end do
@@ -405,16 +588,10 @@ contains
         call self%par%kill()
         if( allocated(self%tile) ) deallocate(self%tile)
         if( self%exists )then
-            call mlx_synchronize(status=st)
-            call mlx_clear_cache()
+            call release_gpu_buffers()
             call self%traffic%note_memory(mlx_peak_memory(), mlx_active_memory())
             call self%traffic%called(4)
         endif
-        if( self%previous_device >= 0 )then
-            call mlx_set_default_device(self%previous_device, status=st)
-            if( associated(self%traffic) ) call self%traffic%called(1)
-        endif
-        self%previous_device = -1
         self%traffic    => null()
         self%tile_bytes = 0_int64
         self%largest    = -1_int64

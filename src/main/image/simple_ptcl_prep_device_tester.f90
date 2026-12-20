@@ -7,7 +7,7 @@ use simple_compute_route,            only: gpu_route_built
 use simple_ctf,                      only: ctf
 use simple_gpu_array_device,         only: gpu_array
 use simple_gpu_budget,               only: gpu_budget
-use simple_gpu_device,               only: gpu_device
+use simple_gpu_device,               only: gpu_session, gpu_device
 use simple_gpu_traffic,              only: gpu_traffic, GPU_FETCHED_PTCLS, GPU_SENT_IMAGES
 use simple_image,                    only: image
 use simple_memoize_ft_maps,          only: memoize_ft_maps, forget_ft_maps
@@ -271,6 +271,7 @@ contains
         type(gpu_device) :: gpu
         type(gpu_budget),  target :: budget
         type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
         type(ptcl_prep_setup) :: setup
         character(len=:), allocatable :: message
         complex,          allocatable :: pfts(:,:,:), planes(:,:,:)
@@ -295,6 +296,7 @@ contains
         else
             call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
         endif
+        if( .not. session%is_open() ) call session%new(status, message)
         call make_ptcl_prep_device(budget, traffic, device, status, message)
         call assert_int(0, status, 'the preparation device is made; '//label)
         if( status /= 0 ) return
@@ -387,6 +389,7 @@ contains
         deallocate(device)
         call budget%kill
         call traffic%kill
+        call session%kill
     end subroutine test_device
 
 end module simple_ptcl_prep_device_tester

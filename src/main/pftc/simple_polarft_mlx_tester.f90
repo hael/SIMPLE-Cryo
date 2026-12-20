@@ -10,7 +10,7 @@ use simple_cmdline,                 only: cmdline
 use simple_compute_route,           only: gpu_route_built
 use simple_forked_process,          only: forked_process, FORK_STATUS_FAILED, FORK_STATUS_STOPPED
 use simple_gpu_budget,              only: gpu_budget, gpu_runtime_reserve
-use simple_gpu_device,              only: gpu_device
+use simple_gpu_device,              only: gpu_session, gpu_device
 use simple_gpu_traffic,             only: gpu_traffic
 use simple_gpu_array_device,        only: gpu_array
 use simple_pftc_device,             only: pftc_match_device, pftc_shift_lattice, pftc_match_setup, pftc_match_rim,&
@@ -227,15 +227,18 @@ contains
     subroutine test_factory_without_gpu_build()
         type(gpu_budget),         target      :: budget
         type(gpu_traffic),        target      :: traffic
+        type(gpu_session),        target      :: session
         class(pftc_match_device), allocatable :: device
         character(len=:),         allocatable :: message
         integer :: status
         if( gpu_route_built() ) return
         write(*,'(A)') 'test_factory_without_gpu_build'
         call traffic%new
-        call make_pftc_match_device(budget, traffic, device, status, message)
+        if( .not. session%is_open() ) call session%new(status, message)
+        call make_pftc_match_device(session, budget, traffic, device, status, message)
         call assert_true(status /= 0 .and. .not. allocated(device), 'without MLX the factory makes no device')
         call assert_char('built without MLX', message, 'and says why')
+        call session%kill
     end subroutine test_factory_without_gpu_build
 
     ! the matching device on the GPU against its stand-in of the double-precision reference, stage by stage, and
@@ -271,6 +274,7 @@ contains
         type(gpu_device)       :: gpu
         type(gpu_budget),  target      :: budget
         type(gpu_traffic), target      :: traffic
+        type(gpu_session), target      :: session
         character(len=:),  allocatable :: message, line
         integer(int64) :: work
         integer        :: status, i, imap, ishort, nrefs, nper
@@ -315,7 +319,8 @@ contains
         do ishort = 0, 1
             call budget%new(2_int64 * (work - ishort) + gpu_runtime_reserve(gpu%shares_host_memory()), gpu%largest_buffer_bytes(),&
                 &1, gpu%shares_host_memory())
-            call make_pftc_match_device(budget, traffic, device, status, message)
+            if( .not. session%is_open() ) call session%new(status, message)
+            call make_pftc_match_device(session, budget, traffic, device, status, message)
             call assert_int(0, status, 'the GPU matching device is made; '//label)
             call fx%calc%adopt_matcher(device)
             call fx%calc%load_matcher(nrefs, [(i, i=1,nrefs)], spec%nspace, spec%nstates, nper, PROJS_NS, sigma_px,&
@@ -333,7 +338,8 @@ contains
         ! a batch held on the device that leaves no room for one chunk beside the rows is refused at the load
         call budget%new(2_int64 * work + gpu_runtime_reserve(gpu%shares_host_memory()), gpu%largest_buffer_bytes(), 1,&
             &gpu%shares_host_memory())
-        call make_pftc_match_device(budget, traffic, device, status, message)
+        if( .not. session%is_open() ) call session%new(status, message)
+        call make_pftc_match_device(session, budget, traffic, device, status, message)
         call fx%calc%adopt_matcher(device)
         call fx%calc%expect_held(fx%calc%get_nptcls(), budget%work_bytes())
         call fx%calc%load_matcher(nrefs, [(i, i=1,nrefs)], spec%nspace, spec%nstates, nper, PROJS_NS, sigma_px,&
@@ -356,6 +362,7 @@ contains
         call gpu%kill
         call fx%kill
         deallocate(fx)
+        call session%kill
     end subroutine test_gpu_match_work
 
     ! cropped and not, one to three states, the three transfer-function modes, and the rotation counts the kernels
@@ -422,6 +429,7 @@ contains
         type(gpu_device)        :: gpu
         type(gpu_budget),  target      :: budget
         type(gpu_traffic), target      :: traffic
+        type(gpu_session), target      :: session
         character(len=:),  allocatable :: message
         integer :: status
         write(*,'(A)') 'test_gpu_match_ring_refusal'
@@ -434,7 +442,8 @@ contains
         call fx%new(spec, 1)
         call assert_true(fx%calc%get_nrots() > 2040, 'the fixture''s ring is larger than the kernels hold')
         call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
-        call make_pftc_match_device(budget, traffic, device, status, message)
+        if( .not. session%is_open() ) call session%new(status, message)
+        call make_pftc_match_device(session, budget, traffic, device, status, message)
         call assert_int(0, status, 'the factory makes the device')
         if( status == 0 )then
             call fx%calc%adopt_matcher(device)
@@ -447,6 +456,7 @@ contains
         call gpu%kill
         call fx%kill
         deallocate(fx)
+        call session%kill
     end subroutine test_gpu_match_ring_refusal
 
     ! the contract's fixture: the smallest planted calculator a pass loads and matches on, since the contract reads
@@ -496,6 +506,7 @@ contains
         type(gpu_device)         :: gpu
         type(gpu_budget),  target :: budget
         type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
         type(rnd_key) :: scope
         character(len=:), allocatable :: message
         integer,          allocatable :: kinds(:), irefs(:)
@@ -561,7 +572,8 @@ contains
         if( form == MATCH_FORM_ROWS_PLANT ) rec_host%lows = rec_host%dists
         call fx%calc%drop_matcher
         call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
-        call make_pftc_match_device(budget, traffic, device, status, message)
+        if( .not. session%is_open() ) call session%new(status, message)
+        call make_pftc_match_device(session, budget, traffic, device, status, message)
         if( status == 0 )then
             if( port_plant /= MATCH_PLANT_NONE )then
                 allocate(pftc_match_device_plant :: wrapped)
@@ -597,6 +609,7 @@ contains
         call gpu%kill
         call fx%kill
         deallocate(fx, rec_gpu, rec_host, kinds, priors, temps, irefs, norow)
+        call session%kill
     end subroutine run_gpu_match
 
     ! the device's stages within their bounds of the reference
@@ -680,6 +693,7 @@ contains
         type(gpu_device)      :: gpu
         type(gpu_budget),  target :: budget
         type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
         type(rnd_key) :: scope
         character(len=:), allocatable :: message
         integer,          allocatable :: irefs(:), iptcls(:), kinds(:)
@@ -704,7 +718,8 @@ contains
         radius_disk = min(3. * sigma_px, 0.5 * real(spec%box) - 1.)
         kf          = fx%calc%get_kfromto()
         call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
-        call make_pftc_match_device(budget, traffic, device, status, message)
+        if( .not. session%is_open() ) call session%new(status, message)
+        call make_pftc_match_device(session, budget, traffic, device, status, message)
         call assert_int(0, status, 'the matching device is made; '//label)
         if( status /= 0 ) return
         call fx%calc%adopt_matcher(device)
@@ -739,6 +754,7 @@ contains
         call budget%kill
         call traffic%kill
         call fx%kill
+        call session%kill
     end subroutine test_gpu_match_held
 
     ! The residuals a shell of poses on grid rotations, of particles held on the device: against the reference in
@@ -753,6 +769,7 @@ contains
         type(gpu_device)     :: gpu
         type(gpu_budget),  target :: budget
         type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
         type(rnd_key) :: scope
         character(len=:), allocatable :: message
         integer,          allocatable :: irefs(:), slots(:), iptcls(:), prefs(:), irots(:)
@@ -776,7 +793,8 @@ contains
         kf          = fx%calc%get_kfromto()
         nrots       = fx%calc%get_nrots()
         call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
-        call make_pftc_match_device(budget, traffic, device, status, message)
+        if( .not. session%is_open() ) call session%new(status, message)
+        call make_pftc_match_device(session, budget, traffic, device, status, message)
         call assert_int(0, status, 'the matching device is made; '//label)
         if( status /= 0 ) return
         call fx%calc%adopt_matcher(device)
@@ -826,6 +844,7 @@ contains
         call budget%kill
         call traffic%kill
         call fx%kill
+        call session%kill
     end subroutine test_gpu_residuals
 
     ! whether the GPU's tests run here: a build with MLX on a node whose GPU this process can use

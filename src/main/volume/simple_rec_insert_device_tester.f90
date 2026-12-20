@@ -4,7 +4,7 @@ use, intrinsic :: iso_fortran_env,    only: int64
 use simple_defs,                      only: sp, dp, DPI, OSMPL_PAD_FAC
 use simple_compute_route,             only: gpu_route_built
 use simple_gpu_budget,                only: gpu_budget
-use simple_gpu_device,                only: gpu_device
+use simple_gpu_device,                only: gpu_session, gpu_device
 use simple_gpu_traffic,               only: gpu_traffic
 use simple_linalg,                    only: rad2deg
 use simple_ori,                       only: ori
@@ -67,6 +67,7 @@ contains
         type(gpu_device) :: gpu
         type(gpu_budget),  target :: budget
         type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
         type(rec_insert_setup) :: setup
         type(oris)             :: os
         type(ori)              :: o
@@ -142,6 +143,7 @@ contains
         ! the device
         call traffic%new
         call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
+        if( .not. session%is_open() ) call session%new(status, message)
         call make_rec_insert_device(budget, traffic, device, status, message)
         call assert_int(0, status, 'the insertion device is made; '//label)
         if( status /= 0 ) return
@@ -246,6 +248,7 @@ contains
         call os%kill
         call o%kill
         call se%kill
+        call session%kill
     end subroutine test_insert_device
 
     ! Observations the preparation's device leaves on the GPU go into the lattice as the same observations fetched
@@ -260,6 +263,7 @@ contains
         type(gpu_device) :: gpu
         type(gpu_budget),  target :: budget
         type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
         type(rec_insert_setup) :: setup
         type(ptcl_prep_setup)  :: psetup
         type(oris)             :: os
@@ -281,6 +285,7 @@ contains
         n = OSMPL_PAD_FAC * nc
         call traffic%new
         call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
+        if( .not. session%is_open() ) call session%new(status, message)
         call make_ptcl_prep_device(budget, traffic, prep, status, message)
         if( failed('the preparation device is made') ) return
         call make_rec_insert_device(budget, traffic, device, status, message)
@@ -378,6 +383,7 @@ contains
                 call os%kill
                 call o%kill
             endif
+            call session%kill
         end subroutine cleanup
     end subroutine test_held_observations
 

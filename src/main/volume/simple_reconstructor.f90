@@ -3328,12 +3328,30 @@ contains
         integer,          intent(in) :: state
         character(len=256) :: error_message
         real               :: peak
-        if( any(.not. ieee_is_finite(x)) )then
+        integer            :: i, j, k
+        logical            :: l_nonfinite
+        ! one pass: a maximum and a disjunction do not depend on the order of their terms
+        peak        = 0.
+        l_nonfinite = .false.
+        !$omp parallel do collapse(2) default(shared) private(i,j,k) schedule(static) proc_bind(close)&
+        !$omp reduction(.or.:l_nonfinite) reduction(max:peak)
+        do k = 1,size(x,3)
+            do j = 1,size(x,2)
+                do i = 1,size(x,1)
+                    if( .not. ieee_is_finite(x(i,j,k)) )then
+                        l_nonfinite = .true.
+                    else
+                        peak = max(peak, abs(x(i,j,k)))
+                    endif
+                enddo
+            enddo
+        enddo
+        !$omp end parallel do
+        if( l_nonfinite )then
             error_message = 'PCG '//trim(execution_mode)//' solve produced a non-finite map; state='// &
                 &int2str(state)//' half='//trim(half)//' kind='//trim(solve_kind)
             THROW_HARD(error_message)
         endif
-        peak = maxval(abs(x))
         if( peak <= 0.0 )then
             error_message = 'PCG '//trim(execution_mode)//' solve produced an empty map; state='// &
                 &int2str(state)//' half='//trim(half)//' kind='//trim(solve_kind)

@@ -6,14 +6,14 @@
 module simple_rec_insert_device_mlx
 use, intrinsic :: iso_fortran_env, only: real32, real64, int64
 use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custom_kernel_spec, mlx_from, mlx_to, mlx_eval,&
-    &mlx_async_eval, mlx_last_error, mlx_set_default_device, mlx_default_device, mlx_peak_memory, mlx_active_memory,&
+    &mlx_async_eval, mlx_last_error, mlx_default_device, mlx_peak_memory, mlx_active_memory,&
     &mlx_cache_memory, MLX_DTYPES, MLX_DEVICES
 use simple_gpu_array_device,       only: gpu_array
 use simple_gpu_array_mlx,          only: held_array
 use simple_gpu_kernel_text,        only: GPU_KERNEL_PLAIN
 use simple_gpu_budget,             only: gpu_budget
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_POSES, GPU_SENT_PLANES, GPU_FETCHED_ACCUMS
-use simple_rec_insert_device,      only: rec_insert_device, rec_insert_setup, rec_insert_blocks, rec_insert_lattice_bytes,&
+use simple_rec_insert_device,      only: rec_insert_device, rec_insert_setup, rec_insert_blocks, rec_insert_fit,&
     &INSERT_NPOSE
 implicit none
 
@@ -162,7 +162,6 @@ type, extends(rec_insert_device) :: rec_insert_device_mlx
     type(mlx_custom_kernel)        :: kinsert
     integer                        :: r = 0, sqlp = 0, n = 0, nb = 0, ncos = 0, nlat = 0, x = 0, oy = 0, oz = 0
     integer                        :: nbx = 0, nby = 0, nbz = 0, npending = 0
-    integer                        :: previous_device = -1
     logical                        :: exists = .false., opened = .false.
   contains
     procedure          :: new
@@ -201,15 +200,15 @@ contains
         message = ''
         self%budget  => budget
         self%traffic => traffic
-        self%previous_device = mlx_default_device()
-        call mlx_set_default_device(MLX_DEVICES%gpu, status=status)
-        call traffic%called(2)
-        if( status /= 0 )then
-            message = 'the GPU cannot be selected: '//mlx_last_error()
-            self%previous_device = -1
+        ! the step's session holds the GPU as the default device; without it the kernels would not run there
+        call traffic%called(1)
+        if( mlx_default_device() /= MLX_DEVICES%gpu )then
+            status  = 1
+            message = 'no GPU session holds the GPU'
             call self%kill
             return
         endif
+        status = 0
         self%exists = .true.
     end subroutine new
 
@@ -221,8 +220,11 @@ contains
         type(mlx_custom_kernel_spec) :: s
         integer,      allocatable :: bl(:,:), look(:,:,:)
         real(real32), allocatable :: zero(:,:,:)
-        real(real32) :: w3(16)
-        integer      :: i, nb, r, st
+        real(real32)       :: w3(16)
+        integer(int64)     :: need
+        logical            :: l_fits
+        character(len=160) :: bytes_msg
+        integer            :: i, nb, r, st
         status  = 0
         message = ''
         if( .not. self%exists )then
@@ -255,9 +257,12 @@ contains
         self%nbz  = (self%oz + self%x) / 4 + 1
         self%ncos = size(self%cosets,3)
         self%nlat = size(self%lat,3)
-        if( rec_insert_lattice_bytes(r) > self%budget%work_bytes() )then
+        call rec_insert_fit(r, self%budget%work_bytes(), l_fits, need)
+        if( .not. l_fits )then
             status  = 1
-            message = 'the lattice does not fit the device''s work share'
+            write(bytes_msg,'(a,i0,a,i0)') 'the insertion (a part''s reconstruction) needs ', need, &
+                &' bytes of lattice against a work share of ', self%budget%work_bytes()
+            message = trim(bytes_msg)
             return
         endif
         call rec_insert_blocks(r, nb, bl)
@@ -523,10 +528,7 @@ contains
 
     subroutine kill( self )
         class(rec_insert_device_mlx), intent(inout) :: self
-        integer :: st
         call self%drop
-        if( self%previous_device >= 0 ) call mlx_set_default_device(self%previous_device, status=st)
-        self%previous_device = -1
         self%budget  => null()
         self%traffic => null()
         self%exists  = .false.

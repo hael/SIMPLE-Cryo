@@ -9,7 +9,7 @@ use simple_rnd,              only: rnd_key
 implicit none
 
 public :: polarft_calc
-public :: vol_pad2ref_pfts_opt
+public :: vol_pad2ref_pfts_opt, vol2ref_pfts_device
 public :: shift_ptcl2ref, shift_ref2ptcl, shiftmap_work_bytes, polarft_refs_bytes
 public :: match_screen_shell, hex_shift_count, hex_shift_lattice, match_shift_lattices, match_work_bytes
 public :: match_resident_bytes
@@ -494,6 +494,17 @@ interface
         logical,                           intent(in)    :: iseven
         class(projector_device), optional, intent(inout) :: device
     end subroutine vol_pad2ref_pfts_opt
+
+    module subroutine vol2ref_pfts_device(self, vol, padded, eulspace, state, iseven, device)
+        use simple_projector_device, only: projector_device
+        class(polarft_calc),     intent(inout) :: self
+        real,                    intent(in)    :: vol(:,:,:)
+        integer,                 intent(in)    :: padded
+        class(oris),             intent(in)    :: eulspace
+        integer,                 intent(in)    :: state
+        logical,                 intent(in)    :: iseven
+        class(projector_device), intent(inout) :: device
+    end subroutine vol2ref_pfts_device
 
     pure module function shift_ptcl2ref( u, rot ) result( s )
         real, intent(in) :: u(2), rot

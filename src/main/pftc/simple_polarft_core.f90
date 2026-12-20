@@ -350,7 +350,37 @@ contains
         logical,                           intent(in)    :: iseven
         class(projector_device), optional, intent(inout) :: device
         integer :: iref_from, iref_to, kproj(2), ieo
-        if( state < 1 .or. state > self%p_ptr%nstates ) THROW_HARD('state out of range in vol_pad2ref_pfts_opt')
+        call state_bank_range(self, state, iseven, 'vol_pad2ref_pfts_opt', iref_from, iref_to, kproj, ieo)
+        call fproject_polar_batch_opt(vol_pad, eulspace, self%p_ptr%nspace, self, &
+            &self%pfts_refs(:, kproj(1):kproj(2), iref_from:iref_to, ieo), trim(self%p_ptr%mirr_proj)=='yes', device)
+    end subroutine vol_pad2ref_pfts_opt
+
+    ! the bank of one state and half from its real volume (box_crop, real space): the device pads, transforms and
+    ! expands it to the box padded where it projects
+    module subroutine vol2ref_pfts_device(self, vol, padded, eulspace, state, iseven, device)
+        use simple_projector_device,    only: projector_device
+        use simple_projector_pft_batch, only: fproject_polar_batch_device
+        class(polarft_calc),     intent(inout) :: self
+        real,                    intent(in)    :: vol(:,:,:)
+        integer,                 intent(in)    :: padded
+        class(oris),             intent(in)    :: eulspace
+        integer,                 intent(in)    :: state
+        logical,                 intent(in)    :: iseven
+        class(projector_device), intent(inout) :: device
+        integer :: iref_from, iref_to, kproj(2), ieo
+        call state_bank_range(self, state, iseven, 'vol2ref_pfts_device', iref_from, iref_to, kproj, ieo)
+        call fproject_polar_batch_device(vol, padded, eulspace, self%p_ptr%nspace, self, &
+            &self%pfts_refs(:, kproj(1):kproj(2), iref_from:iref_to, ieo), trim(self%p_ptr%mirr_proj)=='yes', device)
+    end subroutine vol2ref_pfts_device
+
+    ! the references of one state's bank, its shells and its half; a state or bank the calculator does not hold stops
+    subroutine state_bank_range( self, state, iseven, caller, iref_from, iref_to, kproj, ieo )
+        class(polarft_calc), intent(in)  :: self
+        integer,             intent(in)  :: state
+        logical,             intent(in)  :: iseven
+        character(len=*),    intent(in)  :: caller
+        integer,             intent(out) :: iref_from, iref_to, kproj(2), ieo
+        if( state < 1 .or. state > self%p_ptr%nstates ) THROW_HARD('state out of range in '//caller)
         if( trim(self%p_ptr%mirr_proj) == 'yes' )then
             if( self%p_ptr%nspace < 1 ) THROW_HARD('mirrored reference banks require positive nspace')
             if( mod(self%nrefs,self%p_ptr%nspace) /= 0 ) THROW_HARD('mirrored references must contain complete nspace banks')
@@ -359,10 +389,8 @@ contains
         iref_to   = iref_from + self%p_ptr%nspace - 1
         kproj     = self%kfromto
         ieo       = merge(REF_EVEN, REF_ODD, iseven)
-        if( iref_to > self%nrefs ) THROW_HARD('reference range exceeds allocated bank in vol_pad2ref_pfts_opt')
-        call fproject_polar_batch_opt(vol_pad, eulspace, self%p_ptr%nspace, self, &
-            &self%pfts_refs(:, kproj(1):kproj(2), iref_from:iref_to, ieo), trim(self%p_ptr%mirr_proj)=='yes', device)
-    end subroutine vol_pad2ref_pfts_opt
+        if( iref_to > self%nrefs ) THROW_HARD('reference range exceeds allocated bank in '//caller)
+    end subroutine state_bank_range
 
     ! the bytes of the reference bank new allocates: both halves of nrefs references, pftsz rotations, shells kfrom to
     ! the interpolation limit of the cropped box

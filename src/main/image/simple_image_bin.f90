@@ -89,7 +89,6 @@ contains
         allocate(self%bimat(self%bldim(1),self%bldim(2),self%bldim(3)), source=self_in%bimat)
         self%bimat_is_set = self_in%bimat_is_set
         self%nccs = self_in%nccs
-        call self%copy(self_in) ! as an image
     end subroutine copy_bimg
 
     subroutine transfer2bimg( self, self_in )
@@ -286,7 +285,7 @@ contains
     function size_ccs( self ) result( sz )
         class(image_bin), intent(in) :: self
         integer, allocatable :: sz(:)
-        integer :: n_cc, imax
+        integer :: imax, i, j, k, label
         if( .not. any(self%bimat > 0) )then
             allocate(sz(1), source=0)
             ! THROW_WARN('Inputted non-existent cc; size_ccs')
@@ -295,8 +294,14 @@ contains
         if( allocated(sz) ) deallocate( sz )
         imax = maxval(self%bimat)
         allocate(sz(imax), source = 0)
-        do n_cc = 1, imax
-            sz(n_cc) = count(self%bimat == n_cc)
+        ! one pass, each voxel counted to its label
+        do k = 1, size(self%bimat,3)
+            do j = 1, size(self%bimat,2)
+                do i = 1, size(self%bimat,1)
+                    label = self%bimat(i,j,k)
+                    if( label > 0 ) sz(label) = sz(label) + 1
+                enddo
+            enddo
         enddo
     end function size_ccs
 
@@ -855,16 +860,21 @@ contains
         class(image_bin),       intent(inout) :: self    ! input
         integer,                intent(in)    :: falloff
         class(image), optional, intent(inout) :: cos_img ! output
-        real, allocatable :: rmat(:,:,:)
+        real, allocatable :: rmat(:,:,:), versine(:)
         real, pointer     :: prmat(:,:,:)
         real    :: rfalloff, scalefactor
         integer :: i, j, k, is, js, ks, ie, je, ke
-        integer :: il, ir, jl, jr, kl, kr, falloff_sq
+        integer :: il, ir, jl, jr, kl, kr, falloff_sq, d
         if( falloff<=0 ) THROW_HARD('only stictly positive values for edge fall-off allowed; cos_edge')
         if( .not. self%bimat_is_set ) call self%set_imat
         rfalloff    = real( falloff )
         falloff_sq  = falloff**2
         scalefactor = PI / rfalloff
+        ! the weight of every integer squared distance within the fall-off, by the same expression
+        allocate(versine(0:falloff_sq))
+        do d = 0, falloff_sq
+            versine(d) = local_versine(real(d))
+        enddo
         if( present(cos_img) )then
             call cos_img%new(self%bldim,self%bsmpd)
             call cos_img%get_rmat_ptr(prmat)
@@ -933,7 +943,7 @@ contains
                     dist_sq = di_sq + (jj-j)**2 ! 2D squared distance in x & y dim
                     if(dist_sq > falloff_sq)cycle
                     ! masked neighbour
-                    if( rmat(ii,jj,1)<1 ) rmat(ii,jj,1) = max(local_versine(real(dist_sq)), rmat(ii,jj,1))
+                    if( rmat(ii,jj,1)<1 ) rmat(ii,jj,1) = max(versine(dist_sq), rmat(ii,jj,1))
                 enddo
             enddo
         end subroutine update_mask_2d
@@ -948,7 +958,7 @@ contains
                     do kk=kl,kr
                         dist_sq = dij_sq + (kk-k)**2
                         if(dist_sq > falloff_sq) cycle
-                        if( rmat(ii,jj,kk)<1 ) rmat(ii,jj,kk) = max(local_versine(real(dist_sq)), rmat(ii,jj,kk))
+                        if( rmat(ii,jj,kk)<1 ) rmat(ii,jj,kk) = max(versine(dist_sq), rmat(ii,jj,kk))
                     enddo
                 enddo
             enddo

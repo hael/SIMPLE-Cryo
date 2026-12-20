@@ -99,9 +99,46 @@ the GPU route stops. A shared-memory run decides in its process, as a part does.
 Every route of a process is opened by one routine (`open_gpu_route`, beside `compute_route`): the route from the
 key, the look at the node (`gpu_device`: four checked calls of the library, and whether custom kernels compile and
 run) where the key asks for one, and on the GPU route the budget of the parts that share the device
-(`gpu_share_count`) with the plan's cache cap where the part was planned. Its callers are the matcher's pass, the
-lone residual device (`new_alone`), the reprojection model and the PCG master; a pass with no GPU form opens its
-route with the reason (`no_form`) and no look. Then the device is made and its references loaded. The matching
+(`gpu_share_count`) with the plan's cache cap where the part was planned. It fills the caller's route, budget and
+traffic and holds nothing itself. Its callers are the matcher's pass, the lone residual device (`new_alone`), the
+reprojection model and the PCG master; a pass with no GPU form opens its route with the reason (`no_form`) and no
+look. On the GPU route the caller then opens the step's session (below), the device is made and its references
+loaded.
+
+*The session of a GPU step* (`gpu_session` in `src/main/mlx/simple_gpu_device.f90`). The library's default device
+and its cache limit are the process's, not a device's. One owner a step opens a session before its first device and
+kills it after its last use of the card: `new` saves the default device in effect and selects the GPU, the first
+cache-limit change saves the limit in effect, and `kill`, once the work in flight has completed, puts the limit
+back, then the device; a second `kill` does nothing, and a second step finds the state the first found. The owners:
+the matcher's pass (`matcher_gpu_pass`, from before its first device to `release`, after the calculators' devices
+are killed and the insertion is done or skipped; its particles' devices borrow it), a reconstruction outside a pass
+(`gpu_ptcl_flow%new_alone`, its own), the reprojection model of shared-memory refine3D (`open_model_projector` to
+`close_model_projector`), the PCG master outside a refine3D master (`rec3D_master_exec`, through the sequential half
+solves; a device refused at its start-up trial closes it at once), the distributed refine3D master's pass (below)
+and each test or benchmark that makes a device.
+
+*The refine3D master's pass* (`master_gpu_pass` in `src/main/strategies/parallelization/simple_master_gpu_pass.f90`)
+is the only place the distributed master's devices are made. It opens the route once (one look, `nshare=1`), one
+session, one budget and one traffic record. Every device is lent and taken back: the pass owns it, the borrower holds
+it as an allocatable for the length of its call (`lend_rec_device`/`return_rec_device` around the state loop,
+`lend_nu_filter`/`return_nu_filter` around a state's filter, `lend_projector`/`return_projector` around the model), and
+a device that was not made is an absent argument. The filter's device and the projector are fitted to the share less
+the PCG's resident vectors (`gpu_budget%room_bytes`, `nu_filter_device_fit`, `projector_volume_fit`). The model, which
+comes first in an iteration, tells the pass that the assembly's PCG device will be asked for (`expect_rec_device`): a
+PCG that cannot fit decides the route there, for the model and the assembly alike (under `auto` the host, with the
+session closed at once; under `yes` a stop), and one that fits has its resident vectors held before the cube is
+fitted. The model closes the pass before the parts are dispatched: the projector, then the filter's and the PCG's
+devices killed, the library's cache given back (`release_gpu_cache`, its active and cached bytes logged), the session
+closed last. An iteration without an assembly opens it at the model; the strategy's clean-up closes one left open. The
+assembly reads the pass's memory at its end (`memory_now`: the larger of what its devices noted and the library's
+peak then) for its `PCG ALLOCATOR PEAK` line and bench record; the close reports the pass's peak, the master's
+`RESOURCES` peak. Under `mlx=no` the pass writes no line. The devices that change the cache limit (matching,
+view, PCG) borrow the session through their factories and change it only through it; the preparation, insertion
+and projector devices set nothing, and every device refuses to be made when no session holds the GPU. No device
+selects the default device, restores one, or sets the cache limit itself. The release points stay: a resident lane
+gives the library's cache back before DONE when its job held a session (a CPU job after a GPU job gives nothing
+back and reports -1), a pass that no lane runs gives it back itself, and the projector's kill gives back the buffers
+of its model (`release_gpu_buffers`). The matching
 device is refused at the load when the work share cannot hold two tiles' rows and one chunk of the screen, or the
 largest batch the pass will hold on the device beside one chunk (section 5), when the ring is no multiple of four
 or longer than 2,040 rotations, when the pass has more than 65,536 directions, when an upload fails or when a
@@ -191,7 +228,9 @@ The MLX code is apart from the CPU code, by objects:
   reads the texts from the device sources and checks them on a machine without a CUDA toolkit (section 6). Nothing
   is claimed for CUDA's speed or results until a CUDA host has run them (section 9).
 
-`scripts/simple_check.py mlx_seam` (in the fast gate) holds the seam with planted violations shown to fail:
+`scripts/simple_check.py mlx_seam` (in the fast gate) holds the seam with planted violations shown to fail
+(rule 8: the default device, the cache limit and the cache's release are changed only in the look, where the session
+owns them):
 `USE_MLX` only in factories and the look, each with both branches; `use mlxf` only in device folders and the look;
 a device folder imported only inside it and by its class's factory; a device file importing only intrinsic modules,
 mlx-fortran, its class's port, the general GPU classes, its own folder, the array holder's folder
@@ -278,7 +317,7 @@ cache, and `info_machine` the directory.
 | `unit_pftc_align2D3D`, suites `polar match`, `polar device`, `polar reference` and `fill flow` | fast gate, every build | the lattices' rules; the device's contract on the stand-in (its lifecycle, a refusal by status, and the stops of a second device, a match before a load, on other references and after a refusal, each a process of its own); the reference against the host; one case of the fill on the stand-in against the block fill |
 | `mlx_seam` check; the checker of handle lifetimes | fast gate (the checker in builds with MLX) | section 4's rules |
 | `test=gpu_route mlx=auto` or `mlx=yes` | CTest platform entry `mlx`, registered only with `USE_MLX=ON` | route selection, traffic, the matching device's stages against the reference with their planted errors, projector, continuous view, PCG reconstruction and node capability |
-| `test=gpu_route`, suites `particle preparation`, `insertion device`, `polar matching device` (residuals, held particles), `continuous view` (residuals) and `PCG reconstruction` (the pass without room) | as the row above | section 11's devices against the reference in double precision and against the host, with planted errors |
+| `test=gpu_route`, suites `particle preparation`, `insertion device`, `NU filter device`, `polar matching device` (residuals, held particles), `continuous view` (residuals) and `PCG reconstruction` (the pass without room) | as the row above | section 11's devices and the nonuniform filter's against the reference in double precision and against the host, with planted errors |
 | `test=lib_polar_matching` | nightly library entry, every build | the fill on the stand-in against the block fill at one to three states; the reference's matrix against the host; with a usable GPU the device's stages against the reference (cropped and not; one to three states; the three transfer-function modes; 224, 300, 324, 676, 704, 1,068 and 2,040 rotations; the refusal above), and the fill on the device against the fill on the stand-in: repeatable, the same at one thread and a team |
 | `scripts/mlx_cuda_text.py check` and `run` (steps `cuda-texts*` of `scripts/run_mlx_qualification.sh`) | by hand, where a clang is found | every kernel's text through clang's CUDA front end; the unit cases of the matching kernels on the host, a block's threads meeting at barriers and shuffles, the CUDA reading against the Metal reading on the same inputs; each with planted errors that must fail |
 | `scripts/run_mlx_qualification.sh cuda`, steps `kernel-cache-*` | by hand, CUDA | `test=gpu_route mlx=yes` on an empty cache named by MLX's variable and again on the cache it left: entries written, the same counts, nothing written by the second; the look's directory under the environment's `SIMPLE_PATH`, under the installation compiled in when it is unset or relative, and `none` with the reason where `mlx_kernels` is a file |
@@ -368,9 +407,8 @@ roughly. One run a column: no spread, and the resolutions judge nothing (section
 - Under `mlx=auto` a distributed master that chose the GPU route hands its parts `yes`: a part whose device is
   refused at its node stops, and nothing reruns its particles on the CPU. On a queue whose parts run on other nodes
   than the master's, the master's look judges their nodes by its own.
-- Every device sets the library's default device to the GPU at its making and puts the former one back at its
-  kill, and the devices of a pass are killed in the order their lifetimes end, not in the reverse of their making.
-  This is harmless while the default is the GPU throughout.
+- A device that borrows the session holds a pointer to its owner's; the order of the kills (the devices first, the
+  session last) is the owners', not enforced: no counter of borrowers is kept.
 
 ## 9. Not validated
 

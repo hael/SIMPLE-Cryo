@@ -97,7 +97,10 @@ Every estimate is written beside its measured value, and every measured value na
   or its resident set on Linux;
 - the master: the largest interval peak of its iteration's phases, each phase closed by a boundary marker;
 - the native final: its interval peak;
-- the GPU: MLX's allocator peak and the size of its cache of freed buffers, as the devices note them.
+- the GPU: MLX's allocator peak and the size of its cache of freed buffers, as the devices note them; for the
+  master, the larger peak of the iteration's reprojection model and assembly (each device resets the peak when it
+  is made) and the assembly's cache. The native final's record keeps -1: its assembly runs behind a commander and
+  its own `REC_ASSEMBLE` record holds the peak.
 
 A value that was not measured is -1 with the kind `missing`; a gate that needs it is unverified, never passed. On
 macOS the footprint counts MLX's buffers and keeps freed memory, so a footprint is compared with the host and
@@ -136,9 +139,31 @@ function beside its allocation, and remeasure; never raise S instead.
   (`match_work_bytes`) and, with the particles on the device, a held batch per particle (`ptcl_prep_held_bytes`
   through `pftc_match_flight_bytes`), each from the parameters through the size functions the devices size
   themselves by, never the work share's cap; a part's `RESOURCES` record charges the same routine beside its
-  measurement. The master's PCG device is charged its peak and cache by the port's functions
-  (`rec_device_peak_bytes`, `rec_device_cache_bytes`). Where the device or the headroom does not hold them, the
-  plan has fewer lanes with larger teams.
+  measurement. The master's PCG device is charged its peak, its resident vectors and the cache it may keep until
+  released, by the port's functions (`rec_device_peak_bytes`, `rec_device_resident_bytes`, `rec_device_cache_bytes`).
+  Where the device or the headroom does not hold them, the plan has fewer lanes with larger teams.
+- *One fit test from the plan to the device.* Where a device tests a size at its setup, the plan calls the same
+  predicate on the same plain numbers: the PCG's (`rec_device_fit`: the padded peak and the resident vectors within
+  the share, one complex padded volume within the largest buffer, the room left for the cache, zero at an exact
+  fit; a limit below zero is unknown and refuses nothing; a working set the byte counter cannot hold is refused
+  before it wraps), which `plan_rec_fft` takes at the device's setup and the plan takes for the master's step on
+  the device alone (the device less the runtime's reserve, the allowance's largest buffer); and the insertion's
+  (`rec_insert_fit`: the lattice of planes of the needed radius within the work share), which the insertion device
+  takes at its radius and the plan at the full band of the part's box, each lane count's work share as its budget
+  makes it; and the reprojection model's cube on the card (`projector_volume_fit`: one cube within the largest
+  buffer, its working set within the share less the PCG's resident vectors, which live on in the master's pass),
+  which the pass takes before it makes the projector and the plan takes for a refine3D master after the PCG's. The
+  master's device charge adds the cube only beyond the PCG's peak (`model cube beyond the PCG peak`): the two peaks
+  follow each other while the resident vectors and the kept cache stay. The nonuniform filter's bank on the card
+  (`nu_filter_device_fit`: one complex half spectrum within the largest buffer, four volumes a label and fourteen
+  working volumes within the share less the PCG's resident vectors) is fitted by the pass and charged the same way
+  (`NU bank beyond the PCG peak`). Under `yes` a plan whose master step or
+  lanes' insertion fails is refused before any part starts, with
+  the role, the phase and the requested and available bytes; under `auto` a master step that does not fit solves on
+  the host and is charged its host vectors, and lanes whose insertion does not fit at any count take the CPU route.
+  The charges of a plan and of each admission are one evaluation (`resource_plan%charges`): a lane's host bytes, on
+  the GPU with its device demand and cache limit where the memory is shared, and the master's host bytes with its
+  device steps where the memory is shared, at the start and at every admission.
 - The part count is one per lane admitted at the start, fixed for the run (a `solve3D` stage is one run). More
   parts than lanes, handed out as lanes free, wait for lanes that stay resident
   (`AI_notes/notes/completed/qsys_resident_lanes.md`).

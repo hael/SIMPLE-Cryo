@@ -88,14 +88,19 @@ contains
         use simple_defs,               only: OSMPL_PAD_FAC
         use simple_gpu_budget,         only: gpu_budget
         use simple_gpu_open,           only: open_gpu_route
+        use simple_gpu_device,         only: gpu_session
         character(len=*), intent(in) :: key
         class(rec_device), allocatable :: device
+        character(len=:),  allocatable :: message
         type(compute_route) :: route
         type(gpu_budget)    :: budget
         type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
+        integer :: status
         call test_rec_cache()
         call open_gpu_route(key, .false., 1, route, budget, traffic)
-        call make_rec_device(route, budget, OSMPL_PAD_FAC*FLEX_PHANTOM_BOX, traffic, device)
+        if( route%on_gpu() .and. .not. session%is_open() ) call session%new(status, message)
+        call make_rec_device(session, route, budget, OSMPL_PAD_FAC*FLEX_PHANTOM_BOX, traffic, device)
         if( .not. allocated(device) )then
             if( key == 'no' ) call assert_true(traffic%all_calls() == 0, 'CPU reconstruction made no GPU calls')
             write(*,'(A)') 'PCG GPU fixture: '//route%describe()
@@ -109,7 +114,8 @@ contains
             deallocate(device)
             call traffic%new()
             call open_gpu_route(key, .false., 1, route, budget, traffic)
-            call make_rec_device(route, budget, OSMPL_PAD_FAC*FLEX_PHANTOM_BOX, traffic, device)
+            if( route%on_gpu() .and. .not. session%is_open() ) call session%new(status, message)
+            call make_rec_device(session, route, budget, OSMPL_PAD_FAC*FLEX_PHANTOM_BOX, traffic, device)
             call assert_true(allocated(device), 'PCG device can be reopened after the footprint measurement')
             if( .not. allocated(device) ) return
         endif
@@ -121,6 +127,7 @@ contains
         deallocate(device)
         call test_gpu_phantom(key, 'GPU')
         call test_obs_without_room()
+        call session%kill
     end subroutine
 
     ! A pass keeps its batches' observations on the device for the insertion while its share has room. With room
@@ -307,9 +314,11 @@ contains
         use simple_defs,                   only: GIB
         use simple_gpu_budget,             only: gpu_budget
         use simple_rec_device_factory,     only: plan_rec_fft
+        use simple_rec_device,             only: rec_device_peak_bytes, rec_device_resident_bytes
         type(compute_route) :: route
         type(gpu_budget)    :: budget
-        integer(int64)      :: cache
+        integer(int64)      :: cache, need
+        need = rec_device_peak_bytes(512) + rec_device_resident_bytes(512)
         call route%new('auto',.true.)
         call route%look(.true.,.false.,.false.,'')
         call plan(256,128*GIB,64*GIB)
@@ -317,9 +326,15 @@ contains
         call plan(512,128*GIB,64*GIB)
         call assert_true(route%on_gpu() .and. cache == 32*GIB, '512-cubed FFT retains a 32 GiB cache')
         call plan(512,24*GIB,8*GIB)
-        call assert_true(cache == 4*GIB, 'live FFT and runtime leave 4 GiB for reuse')
-        call plan(512,20*GIB,8*GIB)
+        call assert_true(cache == 20*GIB - need, 'the live FFT, its resident vectors and the runtime leave the rest for reuse')
+        call plan(512,4*GIB + need,8*GIB)
         call assert_true(route%on_gpu() .and. cache == 0, 'a fitting FFT can run without caching freed buffers')
+        call route%new('auto',.true.)
+        call route%look(.true.,.false.,.false.,'')
+        call plan(512,20*GIB,8*GIB)
+        call assert_true(.not.route%on_gpu() .and. .not.route%refused(), 'a share of the live FFT alone does not hold its resident vectors')
+        call route%new('auto',.true.)
+        call route%look(.true.,.false.,.false.,'')
         call plan(512,-1_int64,-1_int64)
         call assert_true(cache == GIB/4, 'unreported device capacity uses the shared conservative cache floor')
         call plan(512,19*GIB,8*GIB)

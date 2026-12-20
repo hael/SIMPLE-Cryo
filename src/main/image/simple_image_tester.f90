@@ -73,6 +73,7 @@ contains
         call test_file_roundtrip()
         call test_file_roundtrip_sizes()
         call test_fproject()
+        call test_expanded_cube_addressing()
         call test_padding_query()
         call test_padding_after_transforms()
         call test_padding_after_entering_real_space()
@@ -1325,6 +1326,52 @@ contains
     end subroutine test_file_roundtrip_sizes
 
     !---------------- Fourier projector ----------------
+
+    ! the expanded cube at two boxes, made by a team of four, against each element's own logical address,
+    ! physical address and Friedel conjugation through the image's addressing routines
+    subroutine test_expanded_cube_addressing()
+        use simple_math_ft, only: cyci_1d
+        !$ use omp_lib,     only: omp_get_max_threads, omp_set_num_threads
+        integer, parameter   :: NS(2) = [24, 40]
+        real,    allocatable :: vmat(:,:,:)
+        type(projector) :: vproj
+        complex         :: ref
+        integer         :: lims(2,3), logi(3), phys(3), h, k, m, i, n, nbad, nthr_saved
+        write(*,'(A)') 'test_expanded_cube_addressing'
+        nthr_saved = 1
+        !$ nthr_saved = omp_get_max_threads()
+        !$ call omp_set_num_threads(4)
+        do i = 1,size(NS)
+            n = NS(i)
+            allocate(vmat(n,n,n))
+            call random_number(vmat)
+            call vproj%new([n,n,n], SMPD, wthreads=.true.)
+            call vproj%set_rmat(vmat, .false.)
+            call vproj%fft()
+            call vproj%expand_cmat()
+            lims = transpose(vproj%loop_lims(3))
+            nbad = 0
+            do m = lbound(vproj%cmat_exp,3),ubound(vproj%cmat_exp,3)
+                do k = lbound(vproj%cmat_exp,2),ubound(vproj%cmat_exp,2)
+                    do h = lbound(vproj%cmat_exp,1),ubound(vproj%cmat_exp,1)
+                        logi = [h,k,m]
+                        if( h < lims(1,1) .or. h > lims(2,1) ) logi(1) = cyci_1d(lims(:,1), h)
+                        if( k < lims(1,2) .or. k > lims(2,2) ) logi(2) = cyci_1d(lims(:,2), k)
+                        if( m < lims(1,3) .or. m > lims(2,3) ) logi(3) = cyci_1d(lims(:,3), m)
+                        phys = vproj%comp_addr_phys(logi(1),logi(2),logi(3))
+                        ref  = vproj%get_fcomp(logi, phys)
+                        if( real(vproj%cmat_exp(h,k,m)) /= real(ref) .or. aimag(vproj%cmat_exp(h,k,m)) /= aimag(ref) ) &
+                            &nbad = nbad + 1
+                    enddo
+                enddo
+            enddo
+            call assert_int(0, nbad, 'expanded cube element for element as its addresses give it, box '//int2str(n))
+            call vproj%kill_expanded
+            call vproj%kill
+            deallocate(vmat)
+        enddo
+        !$ call omp_set_num_threads(nthr_saved)
+    end subroutine test_expanded_cube_addressing
 
     ! projections of a centred isotropic Gaussian: the threaded fproject and fproject_serial give the
     ! same plane, every orientation gives the same projection, and the projection is centred

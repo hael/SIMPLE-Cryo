@@ -45,6 +45,90 @@ contains
         call test_label_field_threads(NREP_LIB)
     end subroutine run_all_nu_filter_lib_tests
 
+    ! the filter's device, where the build and the node have one
+    module subroutine run_all_nu_filter_device_tests()
+        write(logfhandle,'(A)') '**** running all nonuniform filter device tests ****'
+        call test_device_holds_ladder()
+        call test_device_against_reference()
+    end subroutine run_all_nu_filter_device_tests
+
+    ! the device's bank is sized for every rung of the ladder and one auxiliary pair
+    subroutine test_device_holds_ladder()
+        use simple_nu_filter_device, only: NU_DEVICE_LABELS
+        write(logfhandle,'(A)') '-- test_device_holds_ladder'
+        call assert_int(size(lowpass_limits) + 1, NU_DEVICE_LABELS, 'the device''s labels are the ladder''s rungs and the auxiliary pair')
+    end subroutine test_device_holds_ladder
+
+    ! The split phantom filtered on the device against the double-precision reference: candidates and labels within the
+    ! device's bounds, the composed halves within the candidates' (hard labels: a composed voxel is a candidate's);
+    ! then the reference with its tent a voxel too wide, and with a label off by one in the composition, each of which
+    ! must break its comparison
+    subroutine test_device_against_reference()
+        use simple_compute_route,            only: gpu_route_built
+        use simple_gpu_device,               only: gpu_device, gpu_session
+        use simple_gpu_traffic,              only: gpu_traffic
+        use simple_nu_filter_device_factory, only: make_nu_filter_device
+        use simple_test_master_ref_fixture,  only: REF_PLANT_NONE, REF_PLANT_TENT_WIDTH, REF_PLANT_COMPOSE_LABEL
+        use simple_test_nu_ref_fixture,      only: nu_ref_measures, measure_nu_against_ref, NU_DEVICE_CAND_TOL, &
+            &NU_DEVICE_LABEL_SHARE, NU_DEVICE_RUNG_STEP
+        real,                    parameter   :: RES = 6. ! A: the pair's resolution, which leaves the bank every rung of the ladder
+        class(nu_filter_device), allocatable :: device
+        character(len=:),        allocatable :: message
+        type(gpu_traffic),       target      :: traffic
+        type(gpu_session),       target      :: session
+        type(nu_ref_measures) :: m
+        type(gpu_device)      :: gpu
+        type(image)           :: even, odd
+        integer               :: status
+        write(logfhandle,'(A)') '-- test_device_against_reference'
+        if( .not. gpu_route_built() )then
+            write(logfhandle,'(A)') '   skipped, built without MLX'
+            return
+        endif
+        call gpu%new
+        if( .not. (gpu%is_usable() .and. gpu%has_kernels()) )then
+            write(logfhandle,'(A)') '   skipped, '//gpu%why_not()
+            call gpu%kill
+            return
+        endif
+        call traffic%new
+        call session%new(status, message)
+        if( status == 0 ) call make_nu_filter_device(gpu%largest_buffer_bytes(), traffic, device, status, message)
+        call assert_true(status == 0, 'the filter''s device is made: '//message)
+        if( status == 0 )then
+            call make_pair(.true., even, odd)
+            call measure_nu_against_ref(even, odd, MSKDIAM, RES, REF_PLANT_NONE, m, device=device)
+            write(logfhandle,'(A,I0,A,I0,A)') '   ', m%nlab, ' labels on ', m%nsupp, ' support voxels'
+            write(logfhandle,'(A,3ES10.3)') '   candidates, composed even and odd (relative rms): ', m%cand, m%comp_even, &
+                &m%comp_odd
+            write(logfhandle,'(A,ES10.3,A,I0)') '   labels differing from the reference: share ', m%label_share, &
+                &', largest rung step ', m%label_step
+            call assert_int(size(lowpass_limits), m%nlab, 'the phantom''s bank holds every rung')
+            call assert_true(m%cand <= real(NU_DEVICE_CAND_TOL, dp), 'the device''s candidates are the reference''s within the bound')
+            call assert_true(m%label_share <= NU_DEVICE_LABEL_SHARE, 'its labels are the reference''s but for the allowed share')
+            call assert_true(m%label_step <= NU_DEVICE_RUNG_STEP, 'and there by no more than a rung')
+            call assert_true(m%comp_even <= real(NU_DEVICE_CAND_TOL, dp), 'the composed even half is the reference''s within the bound')
+            call assert_true(m%comp_odd  <= real(NU_DEVICE_CAND_TOL, dp), 'the composed odd half is the reference''s within the bound')
+            call measure_nu_against_ref(even, odd, MSKDIAM, RES, REF_PLANT_TENT_WIDTH, m, device=device)
+            write(logfhandle,'(A,ES10.3,A,I0)') '   plant, the tent a voxel too wide: share ', m%label_share, &
+                &', largest rung step ', m%label_step
+            call assert_true(m%label_share > NU_DEVICE_LABEL_SHARE .or. m%label_step > NU_DEVICE_RUNG_STEP, &
+                &'plant: a tent a voxel too wide breaks the labels'' bound')
+            call measure_nu_against_ref(even, odd, MSKDIAM, RES, REF_PLANT_COMPOSE_LABEL, m, device=device)
+            write(logfhandle,'(A,ES10.3)') '   plant, a label off by one: composed even ', m%comp_even
+            call assert_true(m%comp_even > real(NU_DEVICE_CAND_TOL, dp), 'plant: a label off by one breaks the composition''s bound')
+            call even%kill
+            call odd%kill
+        endif
+        if( allocated(device) )then
+            call device%kill
+            deallocate(device)
+        endif
+        call session%kill
+        call traffic%kill
+        call gpu%kill
+    end subroutine test_device_against_reference
+
     subroutine set_nu_filter_report( l_report )
         logical, intent(in) :: l_report
         nu_l_report = l_report

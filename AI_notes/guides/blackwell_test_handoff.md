@@ -75,6 +75,31 @@ an NVIDIA card. On the Blackwell host, in this order:
    size in the matching and preparation devices, `SOLVE_THREADS` (128) of the view solves, the insertion's chunk
    of 512 poses.
 
+## The session and the fit tests on CUDA (after `master_gpu_flow` Phases 1 to 4, not yet run)
+
+Phases 1 to 4 of the run of 2026-12-19 gave every GPU step one owner of the default device and the cache limit
+(`gpu_session`) and made the plan and the devices' setup call the same fit tests (`rec_device_fit`,
+`rec_insert_fit`). The discrete-card cases ran on the M5 as synthetic inputs only; nothing of it has run on an NVIDIA
+card. On the Blackwell host, in this order:
+
+1. `bash scripts/run_mlx_qualification.sh cuda build`. `test=gpu_route mlx=yes` now holds the suite
+   `device_lifetime`: the GPU stays the default through the last device of a pass made in production and reverse
+   order, and the session's kill, and a second kill, put back the CPU default and the cache limit the job started
+   with (108 assertions on the M5). Its runs on the empty and the populated kernel cache (steps `kernel-cache-*`)
+   must give the same counts.
+2. `simple_test_exec test=unit_parallel suite=resource_plan` (284 assertions on the M5; host only, so the MLX-off
+   build runs it too): the 8 GiB card refused before any part starts (the final's PCG 15.0 GB against 7.5 GB), box
+   384 refused at 4,513,324,032 bytes of insertion against a 4 GiB work share, the 240-pixel case on the 47.8 GiB card
+   kept, admission beside the master's device work, and an exact PCG fit with zero cache.
+3. One `solve3D` on beta-galactosidase at `nparts=3 ncunits=3 nthr=10 mlx=yes` with `nvidia-smi --query-gpu=
+   memory.used --format=csv -lms 500` beside it: the samples against the `RESOURCES` device charge and each part's
+   MLX peak in its BENCH record, and the idle resident contexts (0.34 GB each when measured) inside the headroom.
+4. The 240-pixel native-box job that the plan refused on this host before: it now runs with the lanes the plan
+   prints, or is refused before any part starts with the role, the phase and the bytes needed against those available.
+5. PfCRT, `simple_exec prg=solve3D pgrp=c1 mskdiam=160 nparts=4 nthr=24 mlx=yes nsample=25000 nstarts=3 automsk=nu
+   envfsc=yes`, on the build before the run and on its final build, seed 1 twice each: walls, the final FSC check
+   and the device peaks.
+
 ## Results
 
 On 2026-12-12 the three configurations passed with MLX `0.32.4`, mlx-c `0.8.0` and mlx-fortran `f0c2ac227fda`: Metal on the M2 Ultra at `a685aafb`, and CUDA and the MLX-off build on the Blackwell workstation (RTX PRO 5000, 47.8 GiB, driver 580.105.08, CUDA 13.0) at `adc24812`. The two revisions differ only in `scripts/run_fast_gate.sh` and `scripts/profile_build.sh`.

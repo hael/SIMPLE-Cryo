@@ -44,6 +44,14 @@ Silent ones first: nothing reports these.
   `test_tent_smooth_exact` here.
 - A new timed phase follows `nu_rt_*` (reset in `init_nu_filter`); a new field also goes through
   `get_nu_filter_timings` and `nu_state_filter_timings` (`volume/`) into the `REC_ASSEMBLE` report.
+- The GPU route: `setup_nu_dmats`, `optimize_nu_cutoff_finds` and `nu_filter_vols` take the filter's device as an
+  optional argument (the port `simple_nu_filter_device.f90`, its implementation in `mlx/`; the distributed refine3D
+  master's pass lends it). The device does the bank, the level loop and the composition and leaves the module state
+  as the host route does; the host keeps the rungs, the support, the noise level and the Potts sweeps. The host
+  route is the definition: change it first, then the device, which is its arithmetic in float32. The device hands
+  back the own costs for the sweeps and the raw ones for the envelope's evidence, and the mean cost gap, which the
+  host scales by `NU_LABEL_SMOOTH_BETA_FRAC`. `NU_DEVICE_LABELS` is the ladder's rungs and one auxiliary pair: a
+  longer ladder raises it. A device call returns a status; the caller stops on it.
 
 ## Where to start
 
@@ -63,6 +71,10 @@ Silent ones first: nothing reports these.
 - `simple_exec prg=nu_filt3D` on a refined half-map pair before and after: `_nu_filt`, `_nu_locres`,
   the `>>> NU` lines. In refinement: the `REC_ASSEMBLE` NU split, `NU AUX MEMBER`, `NU HANDOFF`.
   `test=automask_modes` measures the refinement's density envelope.
+- The device: `test=gpu_route suite=nu_filter_device` (a GPU; about 2 s): the split phantom on the device against
+  the double-precision reference within the bounds of `simple_test_nu_ref_fixture`, two planted errors of the
+  reference, and the ladder against `NU_DEVICE_LABELS`. By hand, on a saved iteration:
+  `test=master_step_reference dir=<fixture> suite=nu` (and `suite=plants`), judged through the same routine.
 - Behaviour: `simulated_workflow_6vxx` (NU from solve3D stage 5; a robustness profile),
   `cont_refine3D_1jxy suite=nu_handoff`.
 

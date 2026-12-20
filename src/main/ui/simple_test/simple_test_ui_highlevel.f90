@@ -22,6 +22,7 @@ type(ui_program),          target    :: multistate_workflows
 type(ui_program),          target    :: state_fixture
 type(ui_program),          target    :: rec3D_solve
 type(ui_program),          target    :: rec3D_precond_bench
+type(ui_program),          target    :: master_step_reference
 type(ui_program),          target    :: rec3D_frac_update
 type(ui_program),          target    :: automask_modes
 type(ui_program),          target    :: single_atoms_stats
@@ -58,6 +59,7 @@ contains
         call new_simulated_workflow(tsttab)
         call new_rec3D_solve(tsttab)
         call new_rec3D_precond_bench(tsttab)
+        call new_master_step_reference(tsttab)
         call new_rec3D_frac_update(tsttab)
         call new_automask_modes(tsttab)
         call new_single_atoms_stats(tsttab)
@@ -93,6 +95,7 @@ contains
         write(logfhandle,'(A)') simulated_workflow%name%to_char()
         write(logfhandle,'(A)') rec3D_solve%name%to_char()
         write(logfhandle,'(A)') rec3D_precond_bench%name%to_char()
+        write(logfhandle,'(A)') master_step_reference%name%to_char()
         write(logfhandle,'(A)') rec3D_frac_update%name%to_char()
         write(logfhandle,'(A)') automask_modes%name%to_char()
         write(logfhandle,'(A)') single_atoms_stats%name%to_char()
@@ -546,6 +549,32 @@ contains
         ! add to ui_hash
         call add_ui_program('rec3D_precond_bench', rec3D_precond_bench, tsttab, UI_CATEGORY)
     end subroutine new_rec3D_precond_bench
+
+    subroutine new_master_step_reference( tsttab )
+        class(ui_hash), intent(inout) :: tsttab
+        ! PROGRAM SPECIFICATION
+        call master_step_reference%new(&
+            &'master_step_reference',& ! name
+            &'judge the master step''s host routines against the double-precision reference on a saved iteration',&
+            &'A fixture directory holds one state of one iteration as the distributed refine3D master saw it '//&
+            &'(params.txt: box, smpd, mskdiam, msk_crop, state, which_iter, res0143, tau, hp, ml; the volumes '//&
+            &'model.mrc, fsc_e.mrc, fsc_o.mrc, fsc_mask.mrc, e.mrc, o.mrc, env.mrc, aux_e.mrc, aux_o.mrc; the '//&
+            &'finalize inputs fin_even.bin and fin_odd.bin; fsc_curve.txt). The model''s expanded cube, the direct '//&
+            &'FSC, cFAR, the mask-corrected FSC, the PCG operator''s finalize (right-hand side, data scale, kernel, '//&
+            &'preconditioner, ML prior) and the NU filter''s stages (noise level, candidates, unaries, smoothed '//&
+            &'unaries, labels, composition) of the host are compared with the double-precision reference; '//&
+            &'suite=plants requires each planted error of the reference to be caught. No CTest entry: rows are '//&
+            &'written to ./metrics.tsv',&
+            &'simple_test_exec',& ! executable
+            &.false., display_name='Master Step Reference')
+        call master_step_reference%add_input(UI_PARM, 'dir', 'dir', 'Fixture', &
+            &'The directory of one saved iteration', 'directory', .true., '')
+        call master_step_reference%add_input(UI_PARM, 'suite', 'str', 'Suite', &
+            &'One step: cube, fsc, finalize, nu, or plants (the planted errors); default all steps', '', .false., '')
+        call master_step_reference%add_input(UI_COMP, nthr, required_override=.false.)
+        ! add to ui_hash
+        call add_ui_program('master_step_reference', master_step_reference, tsttab, UI_CATEGORY)
+    end subroutine new_master_step_reference
 
     subroutine new_rec3D_frac_update( tsttab )
         class(ui_hash), intent(inout) :: tsttab

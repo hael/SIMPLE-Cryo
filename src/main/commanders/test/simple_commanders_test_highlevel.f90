@@ -39,6 +39,11 @@ type, extends(commander_base) :: commander_test_rec3D_solve
     procedure :: execute      => exec_test_rec3D_solve
 end type commander_test_rec3D_solve
 
+type, extends(commander_base) :: commander_test_master_step_reference
+  contains
+    procedure :: execute      => exec_test_master_step_reference
+end type commander_test_master_step_reference
+
 type, extends(commander_base) :: commander_test_rec3D_precond_bench
   contains
     procedure :: execute      => exec_test_rec3D_precond_bench
@@ -199,6 +204,11 @@ interface
         class(commander_test_rec3D_solve), intent(inout) :: self
         class(cmdline),                    intent(inout) :: cline
     end subroutine exec_test_rec3D_solve
+
+    module subroutine exec_test_master_step_reference( self, cline )
+        class(commander_test_master_step_reference), intent(inout) :: self
+        class(cmdline),                              intent(inout) :: cline
+    end subroutine exec_test_master_step_reference
 
     module subroutine exec_test_rec3D_precond_bench( self, cline )
         class(commander_test_rec3D_precond_bench), intent(inout) :: self

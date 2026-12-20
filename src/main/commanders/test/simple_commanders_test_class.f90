@@ -103,7 +103,8 @@ use simple_volpft_symsrch,                    only: run_all_volpft_symsrch_tests
 use simple_fsc_tester,                        only: run_all_fsc_tests
 use simple_halfmap_diagnostics_tester,        only: run_all_halfmap_diagnostics_tests
 use simple_nu_state_filter_tester,            only: test_nu_envelope_fallback, test_density_cutoff_taper
-use simple_nu_filter,                         only: run_all_nu_filter_tests, run_all_nu_filter_lib_tests
+use simple_nu_filter,                         only: run_all_nu_filter_tests, run_all_nu_filter_lib_tests, &
+    &run_all_nu_filter_device_tests
 use simple_halfmap_enhancer_tester,           only: run_all_halfmap_enhancer_tests
 use simple_solve3D_addon_report,              only: run_all_solve3D_addon_dock_tests
 use simple_rec_halfset_tester,                only: run_all_rec_halfset_tests
@@ -126,6 +127,7 @@ use simple_projector_device_tester,           only: run_all_projector_device_tes
 use simple_polarft_cont_calc,                 only: run_gpu_view_tests
 use simple_compute_route_tester,              only: run_all_compute_route_tests, test_gpu_node
 use simple_gpu_traffic_tester,                only: run_all_gpu_traffic_tests
+use simple_gpu_lifetime_tester,               only: run_gpu_lifetime_tests
 use simple_strategy3D_inplane_tester,         only: run_all_strategy3D_inplane_tests, run_all_strategy3D_inplane_lib_tests
 use simple_refine3D_local_tester,             only: run_all_refine3D_local_tests, test_registration_pass_skips
 use simple_refine3D_startup,                  only: run_all_refine3D_startup_tests
@@ -1079,9 +1081,11 @@ contains
         call add_suite(s, n, 'projector device', run_all_projector_device_tests)
         call add_suite(s, n, 'particle preparation', run_all_ptcl_prep_tests)
         call add_suite(s, n, 'insertion device', run_all_rec_insert_device_tests)
+        call add_suite(s, n, 'NU filter device', run_all_nu_filter_device_tests)
         call add_suite(s, n, 'continuous view', with_arg=run_gpu_view_tests)
         if( key /= 'auto' .and. key /= 'yes' ) THROW_HARD('mlx must be yes or auto; test=gpu_route')
         call add_suite(s, n, 'PCG reconstruction', with_arg=test_rec_gpu)
+        call add_suite(s, n, 'device lifetime',    with_arg=run_gpu_lifetime_tests)
         call add_suite(s, n, 'GPU node',           with_arg=test_gpu_node)
         call run_unit_suites('gpu_route', cline, s(1:n), key%to_char())
     end subroutine exec_test_gpu_route

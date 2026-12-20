@@ -4995,6 +4995,7 @@ Uses:
 - `simple_ftiter_tester`
 - `simple_gauran_tester`
 - `simple_gmm_tester`
+- `simple_gpu_lifetime_tester`
 - `simple_gpu_traffic_tester`
 - `simple_gtk_tester`
 - `simple_gui_assembler_tester`
@@ -5247,6 +5248,7 @@ Files:
 - `main/commanders/test/simple_commanders_test_highlevel_fixture.f90`
 - `main/commanders/test/simple_commanders_test_highlevel_flex.f90`
 - `main/commanders/test/simple_commanders_test_highlevel_frac.f90`
+- `main/commanders/test/simple_commanders_test_highlevel_masterref.f90`
 - `main/commanders/test/simple_commanders_test_highlevel_matchbench.f90`
 - `main/commanders/test/simple_commanders_test_highlevel_msworkflows.f90`
 - `main/commanders/test/simple_commanders_test_highlevel_pose.f90`
@@ -5288,6 +5290,7 @@ Uses:
 - `simple_commanders_solve2d`
 - `simple_commanders_solve3d`
 - `simple_commanders_validate`
+- `simple_compute_route`
 - `simple_defs`
 - `simple_defs_fname`
 - `simple_defs_fsc`
@@ -5304,17 +5307,22 @@ Uses:
 - `simple_flex_pca_embedding_io`
 - `simple_frozen_accum`
 - `simple_fsc`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
 - `simple_gridding`
 - `simple_halfmap_diagnostics`
 - `simple_hhcnn`
 - `simple_image`
 - `simple_image_msk`
 - `simple_imghead`
+- `simple_kbinterpol`
 - `simple_linalg`
 - `simple_matcher_ptcl_io`
 - `simple_math`
 - `simple_math_ft`
 - `simple_molecule_data`
+- `simple_nu_filter_device`
+- `simple_nu_filter_device_factory`
 - `simple_nu_state_filter`
 - `simple_ori`
 - `simple_ori_utils`
@@ -5325,6 +5333,9 @@ Uses:
 - `simple_polarft_calc`
 - `simple_polarft_cont_calc`
 - `simple_postprocess_strategy`
+- `simple_projector`
+- `simple_projector_device`
+- `simple_projector_device_factory`
 - `simple_ptcl_sieve2`
 - `simple_qsys_resident`
 - `simple_qsys_resident_frame`
@@ -5356,8 +5367,11 @@ Uses:
 - `simple_test_gate`
 - `simple_test_identity`
 - `simple_test_mask_metrics_fixture`
+- `simple_test_master_ref_fixture`
 - `simple_test_molecule_fixture`
+- `simple_test_nu_ref_fixture`
 - `simple_test_profile_stats`
+- `simple_test_rec_capture_fixture`
 - `simple_test_rec_fixture`
 - `simple_test_registry`
 - `simple_test_state_fixture`
@@ -5378,6 +5392,7 @@ Public symbols:
 - `commander_test_cont_refine3D_bench` — type
 - `commander_test_flex_pca_blobs` — type
 - `commander_test_identity` — type
+- `commander_test_master_step_reference` — type
 - `commander_test_mini_stream` — type
 - `commander_test_multistate_workflows` — type
 - `commander_test_nightly` — type
@@ -5412,6 +5427,8 @@ Public symbols:
 - `exec_test_flex_pca_blobs` — subroutine
 - `exec_test_identity` — subroutine
 - `exec_test_identity` — subroutine
+- `exec_test_master_step_reference` — subroutine
+- `exec_test_master_step_reference` — subroutine
 - `exec_test_mini_stream_quantitative` — subroutine
 - `exec_test_mini_stream_quantitative` — subroutine
 - `exec_test_multistate_workflows` — subroutine
@@ -5457,8 +5474,15 @@ Private symbols:
 - `check_betagal` — subroutine
 - `check_blob_modes` — subroutine
 - `check_case` — subroutine
+- `check_cube` — subroutine
 - `check_dense_refinement` — subroutine
+- `check_device_cube` — subroutine
+- `check_finalize` — subroutine
+- `check_finalize_half` — subroutine
+- `check_fsc` — subroutine
 - `check_memberless_halves` — subroutine
+- `check_nu` — subroutine
+- `check_nu_device` — subroutine
 - `check_path` — subroutine
 - `copy_final_label_maps` — subroutine
 - `core_budget` — function
@@ -5469,12 +5493,15 @@ Private symbols:
 - `fields_equal` — function
 - `fills_case` — subroutine
 - `fixed` — function
+- `fixture_has` — function
 - `flex_gate_result` — type
 - `halfmap_resolution` — function
 - `identity_case` — subroutine
 - `inspect_eigenvolume` — subroutine
 - `inspect_flex_result` — subroutine
 - `inspect_states_cavgs` — subroutine
+- `judge` — subroutine
+- `judge_tol` — subroutine
 - `key_value` — function
 - `kill_result` — subroutine
 - `layout_name` — function
@@ -5482,14 +5509,18 @@ Private symbols:
 - `make_poses` — subroutine
 - `make_rec_planes` — subroutine
 - `map_pair_correlation` — subroutine
+- `masterref_fixture` — type
 - `match_truth_maps` — subroutine
 - `neigh_case` — subroutine
 - `output_root` — function
 - `prepare_labels_public` — subroutine
 - `prepare_states_cavgs_project` — subroutine
 - `read_bench_keys` — subroutine
+- `read_curve` — function
+- `read_fixture_params` — subroutine
 - `read_sweep_table` — subroutine
 - `read_truth_states` — function
+- `read_vol` — subroutine
 - `rec_bench_case` — subroutine
 - `refine_flex_state` — subroutine
 - `replay_sweep_state` — subroutine
@@ -11102,6 +11133,7 @@ Private symbols:
 - `new` — subroutine
 - `resident_bytes` — function
 - `resident_top_bytes` — function
+- `room_bytes` — function
 - `share_bytes` — function
 - `tile_bytes` — function
 - `work_bytes` — function
@@ -11122,8 +11154,13 @@ Uses:
 
 Public symbols:
 - `gpu_device` — type
+- `gpu_library_state` — subroutine
+- `gpu_memory_now` — subroutine
+- `gpu_session` — type
 - `gpu_support_built` — function
+- `release_gpu_buffers` — subroutine
 - `release_gpu_cache` — subroutine
+- `set_gpu_library_state` — subroutine
 
 Private symbols:
 - `describe` — subroutine
@@ -11133,11 +11170,15 @@ Private symbols:
 - `kernel_cache_line` — function
 - `kernel_cache_named` — function
 - `kill` — subroutine
+- `kill_session` — subroutine
 - `largest_buffer_bytes` — function
 - `library_calls` — function
 - `memory_bytes` — function
 - `new` — subroutine
+- `new_session` — subroutine
 - `probe` — subroutine
+- `session_is_open` — function
+- `set_cache_limit` — subroutine
 - `shares_host_memory` — function
 - `why_not` — function
 
@@ -11151,6 +11192,51 @@ Local symbols (enclosing procedure scope):
 
 Files:
 - `main/mlx/mlx/simple_gpu_kernel_text.f90`
+
+---
+## Module: simple_gpu_lifetime_tester
+
+Files:
+- `main/commanders/test/simple_gpu_lifetime_tester.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_compute_route`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
+- `simple_master_gpu_pass`
+- `simple_nu_filter_device`
+- `simple_pftc_device`
+- `simple_pftc_device_factory`
+- `simple_pftc_view_device`
+- `simple_pftc_view_device_factory`
+- `simple_projector_device`
+- `simple_ptcl_prep_device`
+- `simple_ptcl_prep_device_factory`
+- `simple_rec_device`
+- `simple_rec_device_factory`
+- `simple_rec_insert_device`
+- `simple_rec_insert_device_factory`
+- `simple_test_utils`
+
+Public symbols:
+- `run_gpu_lifetime_tests` — subroutine
+
+Private symbols:
+- `check_state` — subroutine
+- `name_of` — function
+- `test_alone` — subroutine
+- `test_master_pass` — subroutine
+- `test_master_pass_model_first` — subroutine
+- `test_master_pass_no_fit` — subroutine
+- `test_no_session` — subroutine
+- `test_pass` — subroutine
+- `test_pcg_alone` — subroutine
+- `test_release_nested` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `test_pass::kill_one` — subroutine
 
 ---
 ## Module: simple_gpu_open
@@ -13486,6 +13572,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `distance_transform::dt_1d` — subroutine
+- `new::zero_buffer` — subroutine
 - `NLmean2D::reflect_ind` — function
 - `nu_objective::squared_loss_scaled` — function
 - `warp_frames_and_sum::interp_bilin` — function
@@ -13731,6 +13818,7 @@ Private symbols:
 - `test_corr` — subroutine
 - `test_ctf_maps_box_check` — subroutine
 - `test_dose_weighing_modes` — subroutine
+- `test_expanded_cube_addressing` — subroutine
 - `test_fcorr_shift_cutoff` — subroutine
 - `test_fft_roundtrip_and_nyquist` — subroutine
 - `test_file_roundtrip` — subroutine
@@ -14854,6 +14942,46 @@ Public symbols:
 - `split_pairs_in_parts` — subroutine
 
 ---
+## Module: simple_master_gpu_pass
+
+Files:
+- `main/strategies/parallelization/simple_master_gpu_pass.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_compute_route`
+- `simple_defs`
+- `simple_error`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_open`
+- `simple_gpu_traffic`
+- `simple_nu_filter_device`
+- `simple_nu_filter_device_factory`
+- `simple_projector_device`
+- `simple_projector_device_factory`
+- `simple_rec_device`
+- `simple_rec_device_factory`
+
+Public symbols:
+- `master_gpu_pass` — type
+
+Private symbols:
+- `close` — subroutine
+- `expect_rec_device` — subroutine
+- `is_open` — function
+- `kill` — subroutine
+- `lend_nu_filter` — subroutine
+- `lend_projector` — subroutine
+- `lend_rec_device` — subroutine
+- `memory_now` — subroutine
+- `open` — subroutine
+- `return_nu_filter` — subroutine
+- `return_projector` — subroutine
+- `return_rec_device` — subroutine
+- `route_line` — function
+
+---
 ## Module: simple_master_layout
 
 Files:
@@ -14946,6 +15074,7 @@ Uses:
 - `simple_eul_prob_tab`
 - `simple_eul_prob_tab_neigh`
 - `simple_gpu_budget`
+- `simple_gpu_device`
 - `simple_gpu_open`
 - `simple_gpu_traffic`
 - `simple_matcher_gpu_ptcls`
@@ -14966,6 +15095,7 @@ Private symbols:
 - `new` — subroutine
 - `note_resident` — subroutine
 - `on_gpu` — function
+- `release` — subroutine
 
 ---
 ## Module: simple_matcher_gpu_ptcls
@@ -14983,6 +15113,7 @@ Uses:
 - `simple_error`
 - `simple_gpu_array_device`
 - `simple_gpu_budget`
+- `simple_gpu_device`
 - `simple_gpu_open`
 - `simple_gpu_traffic`
 - `simple_image`
@@ -15215,6 +15346,7 @@ Public symbols:
 - `read_filter_reproject_refvols` — subroutine
 - `read_reprojection_model` — subroutine
 - `remove_ref_section_files` — subroutine
+- `reproj_model_timings` — type
 
 Private symbols:
 - `calcrefvolshift_and_mapshifts2ptcls` — subroutine
@@ -15228,6 +15360,7 @@ Private symbols:
 Local symbols (enclosing procedure scope):
 - `read_filter_refvols::regularize_ref_with_noise` — subroutine
 - `read_filter_reproject_refvols::blend_lowres_eo_for_registration` — subroutine
+- `read_filter_reproject_refvols::lap` — subroutine
 
 ---
 ## Module: simple_matcher_smpl_and_lplims
@@ -16576,6 +16709,7 @@ Private symbols:
 - `allowance_device_bytes` — function
 - `allowance_gpus` — function
 - `allowance_host_bytes` — function
+- `allowance_largest_buffer_bytes` — function
 - `allowance_shares_host` — function
 - `allowance_team` — function
 - `gpu_memory_bytes` — function
@@ -16641,14 +16775,21 @@ Files:
 Uses:
 - `ieee_arithmetic`
 - `simple_butterworth`
+- `simple_compute_route`
 - `simple_core_module_api`
 - `simple_defs_nu_filter`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
 - `simple_image`
 - `simple_neighs`
+- `simple_nu_filter_device`
+- `simple_nu_filter_device_factory`
 - `simple_nu_filter_vars`
 - `simple_rnd`
 - `simple_string_utils`
 - `simple_tent_smooth`
+- `simple_test_master_ref_fixture`
+- `simple_test_nu_ref_fixture`
 - `simple_test_utils`
 
 Public symbols:
@@ -16677,6 +16818,8 @@ Public symbols:
 - `print_filtmap_lowpass_histogram` — subroutine
 - `print_nu_filtmap_lowpass_stats` — subroutine
 - `print_nu_filtmap_lowpass_stats` — subroutine
+- `run_all_nu_filter_device_tests` — subroutine
+- `run_all_nu_filter_device_tests` — subroutine
 - `run_all_nu_filter_lib_tests` — subroutine
 - `run_all_nu_filter_lib_tests` — subroutine
 - `run_all_nu_filter_tests` — subroutine
@@ -16784,6 +16927,8 @@ Private symbols:
 - `test_coarser_region` — subroutine
 - `test_composition_kept` — subroutine
 - `test_composition_per_label` — subroutine
+- `test_device_against_reference` — subroutine
+- `test_device_holds_ladder` — subroutine
 - `test_label_field_threads` — subroutine
 - `test_noise_scale` — subroutine
 - `test_nu_evidence_nulls` — subroutine
@@ -16797,14 +16942,87 @@ Private symbols:
 - `validate_aux_volumes` — subroutine
 
 Local symbols (enclosing procedure scope):
+- `nu_filter_vols::compose_on_device` — subroutine
+- `optimize_nu_cutoff_finds::labels_on_device` — subroutine
 - `optimize_nu_cutoff_finds::unpack_winners` — subroutine
 - `reference_tent_smooth::filter_1d` — subroutine
 - `reference_tent_smooth::pass` — subroutine
 - `refine_nu_candidate_map_ordered_labels::pack_color_voxels` — subroutine
+- `setup_nu_dmats::bank_on_device` — subroutine
 - `test_composition_kept::same_words` — function
 - `test_composition_per_label::count_label_diffs` — function
 - `test_objective_closed_form::new_from` — subroutine
 - `test_soft_cutoffs::check_half` — subroutine
+
+---
+## Module: simple_nu_filter_device
+
+Files:
+- `main/nu_filt/simple_nu_filter_device.f90`
+
+Uses:
+- `iso_fortran_env`
+
+Public symbols:
+- `nu_filter_device` — type
+- `nu_filter_device_bytes` — function
+- `nu_filter_device_fit` — subroutine
+
+Private symbols:
+- `bank_port` — subroutine
+- `compose_port` — subroutine
+- `describe_port` — function
+- `kill_port` — subroutine
+- `levels_port` — subroutine
+
+---
+## Module: simple_nu_filter_device_factory
+
+Files:
+- `main/nu_filt/simple_nu_filter_device_factory.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_gpu_traffic`
+- `simple_nu_filter_device`
+- `simple_nu_filter_device_mlx`
+
+Public symbols:
+- `make_nu_filter_device` — subroutine
+
+---
+## Module: simple_nu_filter_device_mlx
+
+Files:
+- `main/nu_filt/mlx/simple_nu_filter_device_mlx.f90`
+
+Uses:
+- `iso_fortran_env`
+- `mlxf`
+- `omp_lib`
+- `simple_defs`
+- `simple_gpu_device`
+- `simple_gpu_kernel_text`
+- `simple_gpu_traffic`
+- `simple_nu_filter_device`
+
+Public symbols:
+- `nu_filter_device_mlx` — type
+
+Private symbols:
+- `bank` — subroutine
+- `compose` — subroutine
+- `describe` — function
+- `kill` — subroutine
+- `levels` — subroutine
+- `make_box_kernel` — subroutine
+- `new` — subroutine
+- `release_bank` — subroutine
+- `smooth` — subroutine
+- `tent` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `bank::support_index` — subroutine
 
 ---
 ## Module: simple_nu_filter_vars
@@ -16828,6 +17046,7 @@ Uses:
 - `simple_image`
 - `simple_image_msk`
 - `simple_nu_filter`
+- `simple_nu_filter_device`
 - `simple_parameters`
 - `simple_refine3d_fnames`
 - `simple_string_utils`
@@ -18817,6 +19036,7 @@ Files:
 
 Uses:
 - `simple_gpu_budget`
+- `simple_gpu_device`
 - `simple_gpu_traffic`
 - `simple_pftc_device`
 - `simple_pftc_match_device_mlx`
@@ -18919,6 +19139,7 @@ Uses:
 - `simple_gpu_array_device`
 - `simple_gpu_array_mlx`
 - `simple_gpu_budget`
+- `simple_gpu_device`
 - `simple_gpu_kernel_text`
 - `simple_gpu_traffic`
 - `simple_pftc_device`
@@ -19087,6 +19308,7 @@ Files:
 
 Uses:
 - `simple_gpu_budget`
+- `simple_gpu_device`
 - `simple_gpu_traffic`
 - `simple_pftc_view_device`
 - `simple_pftc_view_device_mlx`
@@ -19108,6 +19330,7 @@ Uses:
 - `simple_gpu_array_device`
 - `simple_gpu_array_mlx`
 - `simple_gpu_budget`
+- `simple_gpu_device`
 - `simple_gpu_kernel_text`
 - `simple_gpu_traffic`
 - `simple_pftc_view_device`
@@ -19851,6 +20074,8 @@ Public symbols:
 - `shift_ref2ptcl` — function
 - `shiftmap_work_bytes` — function
 - `shiftmap_work_bytes` — function
+- `vol2ref_pfts_device` — subroutine
+- `vol2ref_pfts_device` — subroutine
 - `vol_pad2ref_pfts_opt` — subroutine
 - `vol_pad2ref_pfts_opt` — subroutine
 
@@ -20204,6 +20429,7 @@ Private symbols:
 - `shiftrows_joint_inpl_screen` — subroutine
 - `shiftrows_work` — type
 - `sigma_contrib_of_loaded_ref` — subroutine
+- `state_bank_range` — subroutine
 - `term_sums` — subroutine
 - `term_sums` — subroutine
 - `test_angular_nyquist` — subroutine
@@ -21019,12 +21245,18 @@ Uses:
 - `iso_fortran_env`
 
 Public symbols:
+- `projector_cube_reach` — function
 - `projector_device` — type
+- `projector_fit_refusal` — function
+- `projector_volume_bytes` — function
+- `projector_volume_fit` — subroutine
 
 Private symbols:
+- `cube_port` — subroutine
 - `describe_port` — function
 - `kill_port` — subroutine
 - `project_port` — subroutine
+- `volume_port` — subroutine
 
 ---
 ## Module: simple_projector_device_factory
@@ -21053,6 +21285,7 @@ Uses:
 - `mlxf`
 - `omp_lib`
 - `simple_defs`
+- `simple_gpu_device`
 - `simple_gpu_kernel_text`
 - `simple_gpu_traffic`
 - `simple_projector_device`
@@ -21061,17 +21294,23 @@ Public symbols:
 - `projector_device_mlx` — type
 
 Private symbols:
+- `build_cube` — subroutine
+- `check_bank` — subroutine
 - `default_window` — function
 - `describe` — function
+- `expanded_cube` — subroutine
 - `kernel_for` — subroutine
 - `kill` — subroutine
 - `new` — subroutine
 - `project` — subroutine
+- `project_cube` — subroutine
+- `project_volume` — subroutine
 - `trial` — subroutine
+- `wrap` — function
 
 Local symbols (enclosing procedure scope):
-- `project::release` — subroutine
-- `project::release_tile` — subroutine
+- `project_cube::release` — subroutine
+- `project_cube::release_tile` — subroutine
 
 ---
 ## Module: simple_projector_device_tester
@@ -21095,6 +21334,7 @@ Uses:
 - `simple_projector_device`
 - `simple_projector_device_factory`
 - `simple_sym`
+- `simple_test_master_ref_fixture`
 - `simple_test_utils`
 
 Public symbols:
@@ -21113,9 +21353,13 @@ Private symbols:
 - `test_feature_sections` — subroutine
 - `test_gpu_bank` — subroutine
 - `test_gpu_refusals` — subroutine
+- `test_gpu_volume` — subroutine
 - `test_host_bank` — subroutine
 - `window_series` — subroutine
 - `window_sum` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `test_gpu_volume::bank_of` — subroutine
 
 ---
 ## Module: simple_projector_pft_batch
@@ -21131,7 +21375,11 @@ Uses:
 - `simple_projector_device`
 
 Public symbols:
+- `fproject_polar_batch_device` — subroutine
 - `fproject_polar_batch_opt` — subroutine
+
+Private symbols:
+- `batch_geometry` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `fproject_polar_batch_opt::fproject_polar_batch_opt_kernel` — subroutine
@@ -22455,12 +22703,14 @@ Uses:
 - `simple_image`
 - `simple_image_msk`
 - `simple_imgarr_utils`
+- `simple_master_gpu_pass`
 - `simple_master_layout`
 - `simple_matcher_3drec`
 - `simple_matcher_gpu_ptcls`
 - `simple_matcher_ptcl_io`
 - `simple_memory_monitor`
 - `simple_nano_density`
+- `simple_nu_filter_device`
 - `simple_nu_state_filter`
 - `simple_ori_utils`
 - `simple_oris`
@@ -22941,6 +23191,7 @@ Uses:
 Public symbols:
 - `rec_device` — type
 - `rec_device_cache_bytes` — function
+- `rec_device_fit` — subroutine
 - `rec_device_peak_bytes` — function
 - `rec_device_resident_bytes` — function
 
@@ -22963,8 +23214,8 @@ Uses:
 - `iso_fortran_env`
 - `simple_compute_route`
 - `simple_defs`
-- `simple_defs_volume`
 - `simple_gpu_budget`
+- `simple_gpu_device`
 - `simple_gpu_traffic`
 - `simple_rec_device`
 - `simple_rec_device_mlx`
@@ -22972,6 +23223,9 @@ Uses:
 Public symbols:
 - `make_rec_device` — subroutine
 - `plan_rec_fft` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `plan_rec_fft::bytes_gb` — function
 
 ---
 ## Module: simple_rec_device_mlx
@@ -22982,6 +23236,7 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `mlxf`
+- `simple_gpu_device`
 - `simple_gpu_traffic`
 - `simple_rec_device`
 
@@ -23069,6 +23324,7 @@ Uses:
 Public symbols:
 - `rec_insert_blocks` — subroutine
 - `rec_insert_device` — type
+- `rec_insert_fit` — subroutine
 - `rec_insert_lattice_bytes` — function
 - `rec_insert_setup` — type
 - `rec_insert_work_bytes` — function
@@ -23805,14 +24061,17 @@ Uses:
 - `simple_defs`
 - `simple_defs_resources`
 - `simple_eul_prob_tab_utils`
+- `simple_gpu_budget`
 - `simple_matcher_memory`
 - `simple_matcher_ptcl_io`
 - `simple_math_ft`
 - `simple_node`
+- `simple_nu_filter_device`
 - `simple_parameters`
 - `simple_pcg_solver`
 - `simple_pftc_device`
 - `simple_polarft_calc`
+- `simple_projector_device`
 - `simple_ptcl_prep_device`
 - `simple_rec3d_exec`
 - `simple_rec_device`
@@ -23823,6 +24082,7 @@ Uses:
 - `simple_resource_plan`
 - `simple_sigma2_state`
 - `simple_stack_read_session`
+- `simple_string_utils`
 - `simple_sym`
 
 Public symbols:
@@ -23836,13 +24096,17 @@ Public symbols:
 
 Private symbols:
 - `add_assembly` — subroutine
+- `add_model_cube` — subroutine
+- `add_nu_bank` — subroutine
 - `add_rec_part` — subroutine
 - `add_reprojection` — subroutine
 - `add_sigma2` — subroutine
 - `children_part_demand` — subroutine
 - `gb_str` — function
 - `gpu_part_device` — subroutine
+- `lanes_insert_fit` — function
 - `looks_at_gpu` — function
+- `master_gpu_fit` — function
 - `pgrp_nsym` — function
 - `planned_demands` — subroutine
 - `updated_ptcls` — function
@@ -24182,12 +24446,14 @@ Uses:
 - `simple_forked_process`
 - `simple_fsc`
 - `simple_gpu_budget`
+- `simple_gpu_device`
 - `simple_gpu_open`
 - `simple_gpu_traffic`
 - `simple_halfmap_diagnostics`
 - `simple_image`
 - `simple_imghead`
 - `simple_magic_boxes`
+- `simple_master_gpu_pass`
 - `simple_master_layout`
 - `simple_matcher_ptcl_io`
 - `simple_matcher_refvol_utils`
@@ -24436,6 +24702,7 @@ Uses:
 - `iso_fortran_env`
 - `simple_allocation_record`
 - `simple_cmdline`
+- `simple_compute_route`
 - `simple_core_module_api`
 - `simple_defs`
 - `simple_defs_resources`
@@ -24443,10 +24710,14 @@ Uses:
 - `simple_gpu_budget`
 - `simple_master_layout`
 - `simple_node`
+- `simple_nu_filter_device`
 - `simple_parameters`
 - `simple_pcg_solver`
+- `simple_projector_device`
 - `simple_qsys_lanes`
 - `simple_rec3d_exec`
+- `simple_rec_device`
+- `simple_rec_device_factory`
 - `simple_rec_insert_device`
 - `simple_refine3d_demand`
 - `simple_resource_demand`
@@ -24470,6 +24741,7 @@ Private symbols:
 - `assert_shares_fit` — subroutine
 - `batch_size` — function
 - `charge` — function
+- `charges` — subroutine
 - `check_case` — subroutine
 - `describe` — function
 - `fill_lanes` — subroutine
@@ -24489,10 +24761,18 @@ Private symbols:
 - `plan_most` — subroutine
 - `refuse` — subroutine
 - `test_admission` — subroutine
+- `test_admission_master_device` — subroutine
+- `test_admission_sequence` — subroutine
 - `test_allocation_records` — subroutine
+- `test_children_insert_band` — subroutine
+- `test_children_pcg_card` — subroutine
 - `test_demand` — subroutine
 - `test_given_team` — subroutine
 - `test_master_layout` — subroutine
+- `test_model_cube_fit` — subroutine
+- `test_nu_bank_fit` — subroutine
+- `test_pcg_fit_agreement` — subroutine
+- `test_pcg_fit_limits` — subroutine
 - `test_plan_table` — subroutine
 - `test_planned_children` — subroutine
 - `test_planned_iteration` — subroutine
@@ -27616,6 +27896,7 @@ Uses:
 - `simple_ori`
 - `simple_oris`
 - `simple_parameters`
+- `simple_posix`
 - `simple_qsys_ctrl`
 - `simple_qsys_local`
 - `simple_strategy3d`
@@ -27626,7 +27907,6 @@ Uses:
 - `simple_test_sigma2_fixture`
 - `simple_test_utils`
 - `simple_type_defs`
-- `unix`
 
 Public symbols:
 - `run_all_strategy3D_cont_tests` — subroutine
@@ -30707,6 +30987,68 @@ Private symbols:
 - `test_signal_capture` — subroutine
 
 ---
+## Module: simple_test_master_ref_fixture
+
+Files:
+- `main/commanders/test/simple_test_master_ref_fixture.f90`
+
+Uses:
+- `iso_c_binding`
+- `iso_fortran_env`
+- `simple_defs`
+- `simple_rnd`
+
+Public symbols:
+- `max_abs_diff` — function
+- `ref_cfar` — subroutine
+- `ref_cube_rounding_bound` — function
+- `ref_fsc` — subroutine
+- `ref_nu_beta` — function
+- `ref_nu_butterworth` — function
+- `ref_nu_candidate` — function
+- `ref_nu_compose` — function
+- `ref_nu_levels` — function
+- `ref_nu_potts` — subroutine
+- `ref_nu_sigma0` — function
+- `ref_nu_smooth` — function
+- `ref_nu_taper` — subroutine
+- `ref_nu_unary` — function
+- `ref_pad_cube` — subroutine
+- `ref_phase_rand_fsc` — subroutine
+- `ref_real_from_half` — function
+- `ref_rec_deapod` — subroutine
+- `ref_rec_density` — subroutine
+- `ref_rec_fold_rhs` — function
+- `ref_rec_khat` — function
+- `ref_rec_ml_prior` — function
+- `ref_spectrum` — function
+- `rel_rms` — function
+- `rel_rms_c` — function
+
+Private symbols:
+- `box_axis` — subroutine
+- `dft3` — subroutine
+- `envelope` — function
+- `fftw_destroy_plan_dp` — subroutine
+- `fftw_execute_dft_dp` — subroutine
+- `fftw_plan_dft_3d_dp` — function
+- `inv_envelope` — function
+- `lfreq` — function
+- `pidx` — function
+- `shell_of` — function
+- `sort_dp` — subroutine
+- `spectrum_dp` — function
+- `tent` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `ref_nu_potts::colour_of` — function
+- `ref_nu_potts::neigh_cost` — function
+- `ref_nu_sigma0::median` — function
+- `ref_pad_cube::wrap` — function
+- `ref_phase_rand_fsc::masked` — subroutine
+- `ref_phase_rand_fsc::randomized` — function
+
+---
 ## Module: simple_test_molecule_fixture
 
 Files:
@@ -30740,6 +31082,24 @@ Public symbols:
 - `notch_kernel` — function
 - `render_notch` — subroutine
 - `rendered_transfer` — subroutine
+
+---
+## Module: simple_test_nu_ref_fixture
+
+Files:
+- `main/commanders/test/simple_test_nu_ref_fixture.f90`
+
+Uses:
+- `simple_defs`
+- `simple_image`
+- `simple_nu_filter`
+- `simple_nu_filter_device`
+- `simple_nu_filter_vars`
+- `simple_test_master_ref_fixture`
+
+Public symbols:
+- `measure_nu_against_ref` — subroutine
+- `nu_ref_measures` — type
 
 ---
 ## Module: simple_test_pftc_match_fixture
@@ -30917,6 +31277,36 @@ Public symbols:
 
 Private symbols:
 - `split_tabs` — subroutine
+
+---
+## Module: simple_test_rec_capture_fixture
+
+Files:
+- `main/commanders/test/simple_test_rec_capture_fixture.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_error`
+- `simple_rec_device`
+
+Public symbols:
+- `rec_capture_device` — type
+
+Private symbols:
+- `capture_advance` — subroutine
+- `capture_direction` — subroutine
+- `capture_filter` — subroutine
+- `capture_finalize_kernel` — subroutine
+- `capture_finish` — subroutine
+- `capture_fold_rhs` — subroutine
+- `capture_kill` — subroutine
+- `capture_load` — subroutine
+- `capture_norms` — subroutine
+- `capture_rescale` — subroutine
+- `capture_residual` — subroutine
+- `capture_scalar` — function
+- `capture_set_weights` — subroutine
+- `capture_zero` — subroutine
 
 ---
 ## Module: simple_test_rec_fixture
@@ -31242,6 +31632,7 @@ Public symbols:
 - `new_cont_refine3D_bench` — subroutine
 - `new_flex_pca_blobs` — subroutine
 - `new_identity` — subroutine
+- `new_master_step_reference` — subroutine
 - `new_mini_stream` — subroutine
 - `new_multistate_workflows` — subroutine
 - `new_nightly` — subroutine

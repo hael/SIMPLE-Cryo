@@ -392,7 +392,7 @@ contains
             &'simple_test_exec',&
             &.false., display_name='GPU Route Test')
         call gpu_route%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this suite to run alone (compute_route, gpu_traffic, polar_device, polar_matching_device, projector_device, particle_preparation, insertion_device, continuous_view, pcg_reconstruction, gpu_node)', '', .false., '')
+            &'One sub-suite of this suite to run alone (compute_route, gpu_traffic, polar_device, polar_matching_device, projector_device, particle_preparation, insertion_device, nu_filter_device, continuous_view, pcg_reconstruction, device_lifetime, gpu_node)', '', .false., '')
         call gpu_route%add_input(UI_PARM, 'mlx', 'multi', 'Key the node is looked at with', &
             &'auto = the CPU route with its reason passes where no GPU can be used, yes = a node without a usable GPU '//&
             &'fails(yes|auto){auto}', '', .false., 'auto', choices=ui_choices([character(len=4) :: 'yes', 'auto']))

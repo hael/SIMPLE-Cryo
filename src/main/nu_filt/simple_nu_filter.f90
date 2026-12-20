@@ -9,6 +9,7 @@ use simple_image, only: image
 use simple_butterworth
 use simple_tent_smooth,            only: tent_smooth_3d
 use simple_neighs,                 only: neigh_8_3D
+use simple_nu_filter_device,       only: nu_filter_device
 use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 ! the filter's working state, kept in its own module because only the submodules use it: declared
 ! here it would be unused private module state (gfortran -Wunused-value); imported whole so the
@@ -24,7 +25,7 @@ public :: setup_nu_dmats, optimize_nu_cutoff_finds, nu_filter_vols, cleanup_nu_f
           get_nu_local_resolution_map, write_nu_local_resolution_map, NU_DEV_OUTPUT,&
           NU_ALIGN_LP_MIN_ASSIGNED_PCT, NU_ALIGN_LP_MIN_POPULATED_PCT
 public :: segment_nu_evidence, taper_nu_cutoffs
-public :: run_all_nu_filter_tests, run_all_nu_filter_lib_tests
+public :: run_all_nu_filter_tests, run_all_nu_filter_lib_tests, run_all_nu_filter_device_tests
 private
 #include "simple_local_flags.inc"
 
@@ -192,13 +193,16 @@ interface
     end subroutine filter_nu_candidate
 
     ! In submodule: simple_nu_filter_bank.f90
-    module subroutine setup_nu_dmats( vol_even, vol_odd, mskdiam, aux_resolutions, aux_even, aux_odd, fsc_res, filtered )
+    ! with device, the candidates and their costs are made and kept on the device in place of the host's bank
+    module subroutine setup_nu_dmats( vol_even, vol_odd, mskdiam, aux_resolutions, aux_even, aux_odd, fsc_res, filtered, &
+        &device )
         class(image),                       intent(in)    :: vol_even, vol_odd
         real,                               intent(in)    :: mskdiam
         real,                               intent(in)    :: aux_resolutions(:)
         type(image),              optional, intent(in)    :: aux_even(:), aux_odd(:)
         real,                     optional, intent(in)    :: fsc_res  ! pair FSC=0.143 resolution in A; caps the bank
         type(nu_filtered_halves), optional, intent(inout) :: filtered ! the candidates kept for nu_filter_vols
+        class(nu_filter_device),  optional, intent(inout) :: device
     end subroutine setup_nu_dmats
 
     module subroutine new_nu_filtered_halves( self, ncand )
@@ -225,7 +229,9 @@ interface
     module real function get_nu_filter_bank_finest_lp()
     end function get_nu_filter_bank_finest_lp
 
-    module subroutine optimize_nu_cutoff_finds
+    ! with device, the bank setup_nu_dmats left there chooses the labels
+    module subroutine optimize_nu_cutoff_finds( device )
+        class(nu_filter_device), optional, intent(inout) :: device
     end subroutine optimize_nu_cutoff_finds
 
     module subroutine clamp_nu_filtmap_labels( n_base )
@@ -285,10 +291,11 @@ interface
     ! In submodule: simple_nu_filter_apply.f90
     ! Filtered even/odd references from the competition pair and current label field;
     ! the auxiliary label comes from the auxiliary pair; with filtered, composed from the candidates setup_nu_dmats kept
-    module subroutine nu_filter_vols( vol_even, vol_odd, vol_src_even, vol_src_odd, filtered )
-        class(image),                       intent(out) :: vol_even, vol_odd
-        class(image),                       intent(in)  :: vol_src_even, vol_src_odd
-        type(nu_filtered_halves), optional, intent(in)  :: filtered
+    module subroutine nu_filter_vols( vol_even, vol_odd, vol_src_even, vol_src_odd, filtered, device )
+        class(image),                       intent(out)   :: vol_even, vol_odd
+        class(image),                       intent(in)    :: vol_src_even, vol_src_odd
+        type(nu_filtered_halves), optional, intent(in)    :: filtered
+        class(nu_filter_device),  optional, intent(inout) :: device ! composes from the candidates it kept
     end subroutine nu_filter_vols
 
     ! In submodule: simple_nu_filter_stats.f90
@@ -338,6 +345,8 @@ interface
     end subroutine run_all_nu_filter_tests
     module subroutine run_all_nu_filter_lib_tests()
     end subroutine run_all_nu_filter_lib_tests
+    module subroutine run_all_nu_filter_device_tests()
+    end subroutine run_all_nu_filter_device_tests
 end interface
 
 end module simple_nu_filter

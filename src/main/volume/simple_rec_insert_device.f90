@@ -8,6 +8,7 @@ use simple_gpu_array_device,       only: gpu_array
 implicit none
 
 public :: rec_insert_setup, rec_insert_device, rec_insert_blocks, rec_insert_lattice_bytes, rec_insert_work_bytes
+public :: rec_insert_fit
 public :: INSERT_NPOSE, INSERT_PS_SHX, INSERT_PS_SHY, INSERT_PS_WL, INSERT_PS_CS, INSERT_PS_DFSUM, INSERT_PS_DFDIFF
 public :: INSERT_PS_ANGAST, INSERT_PS_PHSHIFT, INSERT_PS_AMP, INSERT_PS_CTF, INSERT_PS_WEIGHT, INSERT_PS_PLANE
 public :: INSERT_CTF_NONE, INSERT_CTF_SIGNED, INSERT_CTF_ABS
@@ -152,6 +153,18 @@ contains
         call rec_insert_blocks(r, nb, bl)
         nbytes = INSERT_BLOCK_BYTES * int(nb, int64)
     end function rec_insert_lattice_bytes
+
+    ! The insertion's fit, one predicate for the plan and the device's setup: the lattice of planes of radius r (need)
+    ! within the work share; a work share below zero is unknown and refuses nothing. The plan, which knows the box
+    ! alone, asks at the full band (r = box/2)
+    pure subroutine rec_insert_fit( r, work, l_fits, need )
+        integer,        intent(in)  :: r
+        integer(int64), intent(in)  :: work
+        logical,        intent(out) :: l_fits
+        integer(int64), intent(out) :: need
+        need   = rec_insert_lattice_bytes(r)
+        l_fits = work < 0_int64 .or. need <= work
+    end subroutine rec_insert_fit
 
     ! the device bytes an accumulation of observations of box pixels takes: planes of radius box/2, the most the
     ! reconstruction's band reaches

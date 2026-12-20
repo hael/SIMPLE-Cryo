@@ -19,8 +19,20 @@ public :: adopt_reprojection_model_range
 public :: read_reprojection_model, materialize_reprojection_model_from_volumes
 public :: read_cart_refvols, read_cart_refvols_view
 public :: remove_ref_section_files
+public :: reproj_model_timings
 private
 #include "simple_local_flags.inc"
+
+! a model's steps in seconds, summed over states and halves (taken when L_BENCH_GLOB)
+type :: reproj_model_timings
+    real(dp) :: setup       = 0. ! band-limit estimate, the polar calculator and the Cartesian store
+    real(dp) :: read_filter = 0. ! read, filter, blend, shift and back-transform of the pair
+    real(dp) :: pad         = 0. ! the padded volume and its transform
+    real(dp) :: expand      = 0. ! the expanded Fourier cube
+    real(dp) :: project     = 0. ! the polar sections
+    real(dp) :: polar_write = 0.
+    real(dp) :: cart_write  = 0.
+end type reproj_model_timings
 
 contains
 
@@ -230,20 +242,24 @@ contains
     ! every state and half when a Cartesian pass reads them (l_cart_refine or the in-matcher
     ! follow-up pose_cont=yes), with the band limit of the iteration in their header (6.6).
     ! A device, when handed one, interpolates the polar model's sections.
-    subroutine materialize_reprojection_model_from_volumes( params, build, cline, cleanup_pftc, device )
+    subroutine materialize_reprojection_model_from_volumes( params, build, cline, cleanup_pftc, device, timings )
         use simple_memory_monitor, only: mem_report
-        class(parameters),                 intent(inout) :: params
-        class(builder),                    intent(inout) :: build
-        class(cmdline),                    intent(in)    :: cline
-        logical,                 optional, intent(in)    :: cleanup_pftc
-        class(projector_device), optional, intent(inout) :: device
-        logical      :: l_cleanup
-        type(string) :: refs_even, refs_odd
-        call read_filter_reproject_refvols(params, build, cline, map_shift=.true., device=device)
+        class(parameters),                    intent(inout) :: params
+        class(builder),                       intent(inout) :: build
+        class(cmdline),                       intent(in)    :: cline
+        logical,                    optional, intent(in)    :: cleanup_pftc
+        class(projector_device),    optional, intent(inout) :: device
+        type(reproj_model_timings), optional, intent(out)   :: timings
+        type(reproj_model_timings) :: rt
+        logical                    :: l_cleanup
+        type(string)               :: refs_even, refs_odd
+        integer(timer_int_kind)    :: t_write
+        call read_filter_reproject_refvols(params, build, cline, map_shift=.true., device=device, timings=rt)
         call mem_report('reprojection.model.live')
         ! Replace the derived files only after their in-memory successors have been
         ! prepared successfully.
         call remove_ref_section_files
+        if( L_BENCH_GLOB ) t_write = tic()
         if( .not. params%l_cart_refine )then
             refs_even = refine3D_reproj_model_fname('even')
             refs_odd  = refine3D_reproj_model_fname('odd')
@@ -252,12 +268,17 @@ contains
             if( params%l_prob_post_diag )then
                 ! the pose-posterior diagnostic's model of the real halves, prepared like the
                 ! matcher's but from the independent even/odd maps, never the merged one
-                call read_filter_reproject_refvols(params, build, cline, map_shift=.false., diag_halves=.true., device=device)
+                call read_filter_reproject_refvols(params, build, cline, map_shift=.false., diag_halves=.true., device=device, &
+                    &timings=rt)
                 refs_even = refine3D_reproj_model_diag_fname('even')
                 refs_odd  = refine3D_reproj_model_diag_fname('odd')
                 call build%pftc%write_ref_pfts(refs_even, .true.)
                 call build%pftc%write_ref_pfts(refs_odd,  .false.)
             endif
+        endif
+        if( L_BENCH_GLOB )then
+            rt%polar_write = rt%polar_write + toc(t_write)
+            t_write = tic()
         endif
         if( cart_refs_needed(params) )then
             refs_even = refine3D_cart_refvols_fname('even')
@@ -265,6 +286,8 @@ contains
             call build%cftc%write(refs_even, refs_odd, params%kfromto, params%smpd_crop)
             call build%cftc%kill
         endif
+        if( L_BENCH_GLOB ) rt%cart_write = rt%cart_write + toc(t_write)
+        if( present(timings) ) timings = rt
         call refs_even%kill
         call refs_odd%kill
         l_cleanup = .false.
@@ -574,18 +597,23 @@ contains
     ! With diag_halves (after the matcher's model of the iteration has been prepared) the polar
     ! object is made again from the independent even/odd maps (read_filter_refvols) for the
     ! pose-posterior diagnostic: no band-limit estimation, no shift mapping, no Cartesian volumes.
-    ! A device, when handed one, interpolates the polar sections in place of the host's loop.
-    subroutine read_filter_reproject_refvols( params, build, cline, map_shift, diag_halves, device )
-        use simple_polarft_calc, only: vol_pad2ref_pfts_opt
-        class(parameters),                 intent(inout) :: params
-        class(builder),                    intent(inout) :: build
-        class(cmdline),                    intent(in)    :: cline
-        logical,                 optional, intent(in)    :: map_shift
-        logical,                 optional, intent(in)    :: diag_halves
-        class(projector_device), optional, intent(inout) :: device
-        real    :: xyz(3)
-        integer :: s, nrefs, state
-        logical :: do_center, l_map_shift, l_cartesian_only, l_cart_refs, l_diag_halves
+    ! A device, when handed one, pads, transforms and expands each filtered volume and interpolates its polar
+    ! sections in place of the host's steps. The steps' times are added to `timings`.
+    subroutine read_filter_reproject_refvols( params, build, cline, map_shift, diag_halves, device, timings )
+        use simple_polarft_calc, only: vol_pad2ref_pfts_opt, vol2ref_pfts_device
+        class(parameters),                    intent(inout) :: params
+        class(builder),                       intent(inout) :: build
+        class(cmdline),                       intent(in)    :: cline
+        logical,                    optional, intent(in)    :: map_shift
+        logical,                    optional, intent(in)    :: diag_halves
+        class(projector_device),    optional, intent(inout) :: device
+        type(reproj_model_timings), optional, intent(inout) :: timings
+        type(reproj_model_timings) :: rt
+        real                       :: xyz(3)
+        integer                    :: s, nrefs, state
+        logical                    :: do_center, l_map_shift, l_cartesian_only, l_cart_refs, l_diag_halves
+        integer(timer_int_kind)    :: t_step
+        if( present(timings) ) rt = timings
         l_map_shift = .true.
         if( present(map_shift) ) l_map_shift = map_shift
         l_diag_halves = .false.
@@ -603,6 +631,7 @@ contains
         if( .not. complete_volume_source_available(params) )then
             THROW_HARD('cannot prepare reference sections without complete volume source files')
         endif
+        if( L_BENCH_GLOB ) t_step = tic()
         if( .not. l_diag_halves )then
             call pick_lp_est_state(params, build, state)
             if( trim(params%filt_mode).eq.'uniform' .and. &
@@ -620,6 +649,7 @@ contains
             call build%pftc%new(params, nrefs, [1, 1], params%kfromto)
         endif
         if( l_cart_refs ) call build%cftc%new(params%nstates, params%box_crop, 1)
+        call lap(rt%setup)
         do s = 1, params%nstates
             call calcrefvolshift_and_mapshifts2ptcls(params, build, s, params%vols(s), &
                 & do_center, xyz, map_shift=l_map_shift)
@@ -631,14 +661,22 @@ contains
             endif
             call build%vol%ifft()
             if( l_cart_refs ) call build%cftc%set_refvol(s, .true., build%vol%get_rmat())
-            if( .not. l_cartesian_only )then
+            call lap(rt%read_filter)
+            if( .not. l_cartesian_only .and. present(device) )then
+                ! the device pads, transforms and expands the volume where it projects
+                call vol2ref_pfts_device(build%pftc, build%vol%get_rmat(), params%box_croppd, build%eulspace, s, .true., device)
+                call lap(rt%project)
+            else if( .not. l_cartesian_only )then
                 call build%vol_pad%new([params%box_croppd, params%box_croppd, params%box_croppd], &
                     &params%smpd_crop, wthreads=.true.)
                 call build%vol%pad_fft(build%vol_pad)
+                call lap(rt%pad)
                 call build%vol_pad%expand_cmat()
-                call vol_pad2ref_pfts_opt(build%pftc, build%vol_pad, build%eulspace, s, .true., device)
+                call lap(rt%expand)
+                call vol_pad2ref_pfts_opt(build%pftc, build%vol_pad, build%eulspace, s, .true.)
                 call build%vol_pad%kill
                 call build%vol_pad%kill_expanded
+                call lap(rt%project)
             endif
             if( do_center )then
                 call build%vol_odd%fft()
@@ -646,17 +684,34 @@ contains
             endif
             call build%vol_odd%ifft()
             if( l_cart_refs ) call build%cftc%set_refvol(s, .false., build%vol_odd%get_rmat())
-            if( .not. l_cartesian_only )then
+            call lap(rt%read_filter)
+            if( .not. l_cartesian_only .and. present(device) )then
+                call vol2ref_pfts_device(build%pftc, build%vol_odd%get_rmat(), params%box_croppd, build%eulspace, s, .false., &
+                    &device)
+                call lap(rt%project)
+            else if( .not. l_cartesian_only )then
                 call build%vol_odd_pad%new([params%box_croppd, params%box_croppd, params%box_croppd], &
                     &params%smpd_crop, wthreads=.true.)
                 call build%vol_odd%pad_fft(build%vol_odd_pad)
+                call lap(rt%pad)
                 call build%vol_odd_pad%expand_cmat()
-                call vol_pad2ref_pfts_opt(build%pftc, build%vol_odd_pad, build%eulspace, s, .false., device)
+                call lap(rt%expand)
+                call vol_pad2ref_pfts_opt(build%pftc, build%vol_odd_pad, build%eulspace, s, .false.)
                 call build%vol_odd_pad%kill
                 call build%vol_odd_pad%kill_expanded
+                call lap(rt%project)
             endif
         end do
+        if( present(timings) ) timings = rt
     contains
+
+        ! adds the time since the last lap to the step's timer and starts the next
+        subroutine lap( step )
+            real(dp), intent(inout) :: step
+            if( .not. L_BENCH_GLOB ) return
+            step   = step + toc(t_step)
+            t_step = tic()
+        end subroutine lap
 
         subroutine blend_lowres_eo_for_registration()
             type(image) :: vol_avg_blend

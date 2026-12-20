@@ -41,6 +41,7 @@ type :: resource_plan
     integer                       :: batch          = 0
     integer                       :: status         = PLAN_NO_CORES
     logical                       :: l_shared       = .false. ! the GPU's memory is the host's
+    logical                       :: l_unified      = .false. ! the allowance's GPU memory is the host's (a master's device steps too)
     logical                       :: l_team_given   = .false. ! the team is the command line's
     logical                       :: exists         = .false.
   contains
@@ -63,6 +64,7 @@ type :: resource_plan
     procedure :: fill_lanes
     procedure :: describe
     procedure :: kill
+    procedure, private :: charges
 end type resource_plan
 
 interface
@@ -98,7 +100,7 @@ contains
     subroutine new( self, allowed, nlanes, part_cpu, part_gpu, master, s_part, s_master, nptcls_part, l_gpu_route, team )
         use simple_defs_resources, only: RES_PARTS_PER_LANE
         use simple_defs,           only: BATCHTHRSZ
-        use simple_gpu_budget,     only: gpu_runtime_reserve, gpu_cache_cap
+        use simple_gpu_budget,     only: gpu_runtime_reserve
         use simple_string_utils,   only: int2str
         class(resource_plan), intent(inout) :: self
         class(allowance),     intent(in)    :: allowed
@@ -108,7 +110,7 @@ contains
         integer,              intent(in)    :: nptcls_part
         logical,              intent(in)    :: l_gpu_route
         integer, optional,    intent(in)    :: team
-        integer(int64) :: avail, dev_part, reserve
+        integer(int64) :: avail, reserve
         logical        :: l_gpu
         call self%kill
         self%exists   = .true.
@@ -131,25 +133,17 @@ contains
             self%why    = 'the GPU route without a usable GPU'
             return
         endif
-        l_gpu         = l_gpu_route
-        self%l_shared = l_gpu .and. allowed%shares_host()
-        reserve       = gpu_runtime_reserve(allowed%shares_host())
+        l_gpu          = l_gpu_route
+        self%l_gpu     = l_gpu
+        self%l_unified = allowed%shares_host()
+        self%l_shared  = l_gpu .and. self%l_unified
+        reserve        = gpu_runtime_reserve(allowed%shares_host())
         ! the batch: the route's preferred batch, at most the part's particles
-        self%batch    = max(1, min(nptcls_part, self%team * BATCHTHRSZ))
-        ! the master holds its memory while the parts run
-        self%charged_master = charge(s_master, master%host_bytes(0, self%ncores) + &
-            &merge(master%device_bytes(0), 0_int64, allowed%shares_host()))
+        self%batch     = max(1, min(nptcls_part, self%team * BATCHTHRSZ))
+        call self%charges(part_cpu, part_gpu, master, s_part, s_master, self%charged, self%charged_master, &
+            &self%charged_device, self%cache_limit)
         avail = self%headroom - self%charged_master
-        if( l_gpu )then
-            dev_part = part_gpu%device_bytes(self%batch)
-            self%cache_limit    = gpu_cache_cap(dev_part)
-            self%charged_device = charge(s_part, dev_part) + self%cache_limit
-            self%device_total   = allowed%device_bytes()
-            self%charged        = charge(s_part, part_gpu%host_bytes(self%batch, self%team))
-            if( self%l_shared ) self%charged = self%charged + self%charged_device
-        else
-            self%charged = charge(s_part, part_cpu%host_bytes(self%batch, self%team))
-        endif
+        if( l_gpu ) self%device_total = allowed%device_bytes()
         if( l_gpu )then
             ! every GPU lane's device share holds its charged device demand and its cache
             if( self%device_total / int(nlanes, int64) - reserve < self%charged_device )then
@@ -157,6 +151,7 @@ contains
                 self%why    = 'the GPU does not hold '//int2str(nlanes)//' part(s) at once: a part is charged '// &
                     &gb(self%charged_device)//' GB of its memory beside a reserve of '//gb(reserve)//' GB, against '// &
                     &gb(self%device_total)//' GB'
+                self%l_gpu  = .false.
                 return
             endif
         endif
@@ -171,6 +166,7 @@ contains
             endif
             self%why = self%why//' the largest term) beside the master''s '//gb(self%charged_master)// &
                 &' GB, against '//gb(self%headroom)//' GB'
+            self%l_gpu = .false.
             return
         endif
         self%status    = PLAN_FITS
@@ -201,14 +197,8 @@ contains
         integer(int64),       intent(in)    :: headroom
         class(demand),        intent(in)    :: part_cpu, part_gpu, master
         real,                 intent(in)    :: s_part, s_master
-        integer(int64) :: charged, charged_master
-        charged_master = charge(s_master, master%host_bytes(0, self%ncores))
-        if( self%on_gpu() )then
-            charged = charge(s_part, part_gpu%host_bytes(self%batch, self%team))
-            if( self%l_shared ) charged = charged + charge(s_part, part_gpu%device_bytes(self%batch)) + self%cache_limit
-        else
-            charged = charge(s_part, part_cpu%host_bytes(self%batch, self%team))
-        endif
+        integer(int64) :: charged, charged_master, charged_device, cache_limit
+        call self%charges(part_cpu, part_gpu, master, s_part, s_master, charged, charged_master, charged_device, cache_limit)
         admit = self%nlanes
         do while( admit > 0 )
             if( headroom - charged_master >= int(admit, int64) * charged ) exit
@@ -216,6 +206,32 @@ contains
         end do
         self%nadmitted = admit
     end function admit
+
+    ! The charged estimates at the route, batch and team chosen, one evaluation for the start and its admissions: a
+    ! lane's host bytes, on the GPU with its device demand and cache limit where the memory is shared; the master's
+    ! host bytes, with its device steps where the memory is shared (it holds them while the parts run)
+    subroutine charges( self, part_cpu, part_gpu, master, s_part, s_master, charged, charged_master, charged_device, &
+        &cache_limit )
+        use simple_gpu_budget, only: gpu_cache_cap
+        class(resource_plan), intent(in)  :: self
+        class(demand),        intent(in)  :: part_cpu, part_gpu, master
+        real,                 intent(in)  :: s_part, s_master
+        integer(int64),       intent(out) :: charged, charged_master, charged_device, cache_limit
+        integer(int64) :: dev_part
+        charged_master = charge(s_master, master%host_bytes(0, self%ncores) + &
+            &merge(master%device_bytes(0), 0_int64, self%l_unified))
+        charged_device = 0_int64
+        cache_limit    = 0_int64
+        if( self%l_gpu )then
+            dev_part       = part_gpu%device_bytes(self%batch)
+            cache_limit    = gpu_cache_cap(dev_part)
+            charged_device = charge(s_part, dev_part) + cache_limit
+            charged        = charge(s_part, part_gpu%host_bytes(self%batch, self%team))
+            if( self%l_shared ) charged = charged + charged_device
+        else
+            charged = charge(s_part, part_cpu%host_bytes(self%batch, self%team))
+        endif
+    end subroutine charges
 
     logical function fits( self )
         class(resource_plan), intent(in) :: self
@@ -341,6 +357,7 @@ contains
         self%batch          = 0
         self%status         = PLAN_NO_CORES
         self%l_shared       = .false.
+        self%l_unified      = .false.
         self%l_team_given   = .false.
         self%exists         = .false.
     end subroutine kill

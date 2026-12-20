@@ -42,6 +42,7 @@ type :: gpu_budget
     procedure :: tile_bytes
     procedure :: work_bytes
     procedure :: resident_bytes
+    procedure :: room_bytes
     procedure :: resident_top_bytes
     procedure :: cache_bytes
     procedure :: largest_buffer
@@ -148,6 +149,14 @@ contains
         class(gpu_budget), intent(in) :: self
         resident_bytes = self%resident
     end function resident_bytes
+
+    ! what the share leaves a device beside the resident bytes; -1 where the device does not report its memory (a
+    ! fit then refuses nothing)
+    integer(int64) function room_bytes( self )
+        class(gpu_budget), intent(in) :: self
+        room_bytes = -1_int64
+        if( self%device > 0 ) room_bytes = max(0_int64, self%share - self%resident)
+    end function room_bytes
 
     ! the most that stayed on the device at once since the budget was made: what a pass's record sets its peak against
     integer(int64) function resident_top_bytes( self )

@@ -13,6 +13,7 @@ use simple_eul_prob_fill_flow,       only: eul_prob_fill_flow
 use simple_eul_prob_tab,             only: eul_prob_tab, eul_prob_fill_base
 use simple_eul_prob_tab_neigh,       only: eul_prob_tab_neigh
 use simple_gpu_budget,               only: gpu_budget, gpu_share_count
+use simple_gpu_device,               only: gpu_session
 use simple_gpu_open,                 only: open_gpu_route
 use simple_gpu_traffic,              only: gpu_traffic
 use simple_matcher_gpu_ptcls,        only: gpu_ptcl_flow
@@ -31,6 +32,7 @@ type :: matcher_gpu_pass
     type(compute_route)               :: route                 ! CPU or GPU for the pass's steps that have both
     type(gpu_budget)                  :: budget                ! this part's share of the GPU (GPU route)
     type(gpu_traffic)                 :: traffic               ! what crossed to the GPU and back in this pass
+    type(gpu_session)                 :: session               ! the pass's hold on the GPU, from its first device to its release
     integer(int64)                    :: resident = 0_int64    ! the most the devices held resident at once in the pass
     logical                           :: l_match  = .false.    ! the table's match runs on the card
     logical                           :: l_view   = .false.    ! the continuous view solves' cost runs on the card
@@ -45,6 +47,7 @@ type :: matcher_gpu_pass
     procedure :: drop_particles
     procedure :: note_resident
     procedure :: on_gpu
+    procedure :: release
     procedure :: kill
 end type matcher_gpu_pass
 
@@ -82,14 +85,15 @@ contains
         call open_gpu_route(params%mlx, .true., nshare, self%route, self%budget, self%traffic, cache_cap=cache_cap,&
             &kernel_cache=kernel_cache)
         if( self%route%on_gpu() )then
-            status = 0
-            if( l_view )then
-                call make_pftc_view_device(self%budget, self%traffic, view_device, status, message)
+            ! the session is opened before the first device and closed by release, after the pass's last use of the card
+            call self%session%new(status, message)
+            if( status == 0 .and. l_view )then
+                call make_pftc_view_device(self%session, self%budget, self%traffic, view_device, status, message)
                 if( status == 0 ) call build%pcont%adopt_device(view_device, self%route%required(), status, message)
                 self%l_view = status == 0
             endif
             if( l_match .and. status == 0 )then
-                call make_pftc_match_device(self%budget, self%traffic, match_device, status, message)
+                call make_pftc_match_device(self%session, self%budget, self%traffic, match_device, status, message)
                 if( status == 0 ) call build%pftc%adopt_matcher(match_device)
                 self%l_match = status == 0
             endif
@@ -208,13 +212,23 @@ contains
         on_gpu = self%route%on_gpu()
     end function on_gpu
 
+    ! After the pass's last use of the card (the calculators' devices killed, the insertion done or skipped): the
+    ! particles' devices dropped and the session closed. The route, the budget and the traffic stay for the record
+    subroutine release( self )
+        class(matcher_gpu_pass), intent(inout) :: self
+        call self%drop_particles
+        call self%session%kill
+    end subroutine release
+
     subroutine kill( self )
         class(matcher_gpu_pass), intent(inout) :: self
+        call self%release
         call self%budget%kill
+        call self%route%kill
+        call self%traffic%kill
         self%resident = 0_int64
         self%l_match  = .false.
         self%l_view   = .false.
-        call self%drop_particles
     end subroutine kill
 
 end module simple_matcher_gpu_pass

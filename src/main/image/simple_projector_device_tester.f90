@@ -7,14 +7,14 @@ use, intrinsic :: iso_fortran_env,   only: int64
 use simple_defs,                     only: sp, dp, DPI, KBWINSZ, KBALPHA, OSMPL_PAD_FAC, nthr_glob
 use simple_cmdline,                  only: cmdline
 use simple_compute_route,            only: gpu_route_built
-use simple_gpu_device,               only: gpu_device
+use simple_gpu_device,               only: gpu_session, gpu_device
 use simple_gpu_traffic,              only: gpu_traffic, GPU_SENT_VOLUMES, GPU_FETCHED_BANKS, GPU_START_DEVICE
 use simple_image,                    only: image
 use simple_oris,                     only: oris
 use simple_parameters,               only: parameters
-use simple_polarft_calc,             only: polarft_calc, vol_pad2ref_pfts_opt
+use simple_polarft_calc,             only: polarft_calc, vol_pad2ref_pfts_opt, vol2ref_pfts_device
 use simple_projector,                only: projector
-use simple_projector_device,         only: projector_device, PROJECTOR_DEVICE_TILE_BYTES
+use simple_projector_device,         only: projector_device, PROJECTOR_DEVICE_TILE_BYTES, projector_cube_reach
 use simple_projector_device_factory, only: make_projector_device
 use simple_sym,                      only: sym
 use simple_test_utils,               only: assert_true, assert_false, assert_int, assert_char, set_fixed_seed
@@ -48,6 +48,7 @@ type :: bank_fixture
     class(oris),         allocatable :: dirs
     class(projector),    allocatable :: padded
     complex(sp),         allocatable :: base_exp(:,:,:)
+    real(sp),            allocatable :: vol(:,:,:) ! the volume before padding, real space
     real(sp),            allocatable :: hk(:,:,:), rots(:,:,:)
     integer                          :: pftsz = 0, kfromto(2) = 0, nspace = 0, nstates = 0, nproj = 0
 end type bank_fixture
@@ -76,6 +77,9 @@ contains
         call test_gpu_bank('small, two states',        SMALL,  2, .false., MIB,            saved_team)
         call test_gpu_bank('middle',                   MIDDLE, 1, .false., 32_int64 * MIB, saved_team)
         call test_gpu_bank('large',                    LARGE,  1, .false., 96_int64 * MIB, saved_team)
+        call test_gpu_volume('small',                  SMALL,  .false., saved_team)
+        call test_gpu_volume('small, mirrored',        SMALL,  .true.,  saved_team)
+        call test_gpu_volume('large',                  LARGE,  .false., saved_team)
         nthr_glob = saved_global
         !$ call omp_set_num_threads(saved_team)
     end subroutine run_all_projector_device_tests
@@ -132,6 +136,7 @@ contains
         call f%calc%new(f%p, f%nspace * nstates, [1,2], f%kfromto)
         call volume%new([box,box,box], 1., wthreads=.false.)
         call volume%gauran(0., 1.)
+        f%vol = volume%get_rmat()
         call f%padded%new([box,box,box] * OSMPL_PAD_FAC, 1., wthreads=.false.)
         call volume%pad_fft(f%padded)
         call f%padded%expand_cmat()
@@ -172,6 +177,7 @@ contains
         endif
         if( allocated(f%p)        ) deallocate(f%p)
         if( allocated(f%base_exp) ) deallocate(f%base_exp)
+        if( allocated(f%vol)      ) deallocate(f%vol)
         if( allocated(f%hk)       ) deallocate(f%hk)
         if( allocated(f%rots)     ) deallocate(f%rots)
     end subroutine kill_fixture
@@ -342,16 +348,19 @@ contains
     ! without MLX the factory makes no device and says why
     subroutine test_factory_without_gpu_build()
         type(gpu_traffic),       target      :: traffic
+        type(gpu_session),       target      :: session
         class(projector_device), allocatable :: device
         character(len=:),        allocatable :: message
         integer :: status
         if( gpu_route_built() ) return
         write(*,'(A)') 'test_factory_without_gpu_build'
         call traffic%new
+        if( .not. session%is_open() ) call session%new(status, message)
         call make_projector_device(KBWINSZ, KBALPHA, PROJECTOR_DEVICE_TILE_BYTES, -1_int64, traffic, device, status, message)
         call assert_true(status /= 0 .and. .not. allocated(device), 'without MLX the factory makes no projector device')
         call assert_char('built without MLX', message, 'and says why')
         call assert_true(traffic%all_calls() == 0_int64, 'and calls no library')
+        call session%kill
     end subroutine test_factory_without_gpu_build
 
     ! The host loop's bank, with no device handed down, is the double-precision sum of each sample's window within
@@ -423,6 +432,7 @@ contains
     subroutine test_gpu_refusals()
         type(gpu_device) :: gpu
         type(gpu_traffic),       target      :: traffic
+        type(gpu_session),       target      :: session
         class(projector_device), allocatable :: device
         character(len=:),        allocatable :: message
         complex(sp),             target      :: cube(-3:3,-3:3,-3:3)
@@ -432,6 +442,7 @@ contains
         call traffic%new
         if( .not. gpu_here(gpu, 'test_gpu_refusals') ) return
         write(*,'(A)') 'test_gpu_refusals'
+        if( .not. session%is_open() ) call session%new(status, message)
         call make_projector_device(2.0, KBALPHA, PROJECTOR_DEVICE_TILE_BYTES, gpu%largest_buffer_bytes(), traffic, device, status, message)
         call assert_true(status /= 0 .and. .not. allocated(device), 'a window other than the default has no device')
         call assert_char('the interpolation window has no device form', message, 'and the factory says so')
@@ -444,6 +455,7 @@ contains
             rots(2,2,i) = 1.
         end do
         hk = 0.4
+        if( .not. session%is_open() ) call session%new(status, message)
         call make_projector_device(KBWINSZ, KBALPHA, PROJECTOR_DEVICE_TILE_BYTES, gpu%largest_buffer_bytes(), traffic, device, status, message)
         call assert_true(status == 0 .and. allocated(device), 'the factory makes the projector device on the GPU')
         if( status == 0 )then
@@ -465,6 +477,7 @@ contains
             deallocate(device)
             call assert_true(traffic%active_bytes() == 0_int64, 'after its kill MLX''s active memory is zero')
         endif
+        if( .not. session%is_open() ) call session%new(status, message)
         call make_projector_device(KBWINSZ, KBALPHA, PROJECTOR_DEVICE_TILE_BYTES, 8_int64 * int(size(cube), int64) - 1_int64, traffic, device, status, message)
         call assert_true(status == 0 .and. allocated(device), 'a device whose largest buffer is under the volume is made')
         if( status == 0 )then
@@ -477,6 +490,7 @@ contains
             call assert_true(traffic%active_bytes() == 0_int64, 'and leaves nothing on the GPU')
         endif
         call gpu%kill
+        call session%kill
     end subroutine test_gpu_refusals
 
     ! A model's banks on the GPU against the host loop's, each state and half: the agreement sample by sample,
@@ -493,6 +507,7 @@ contains
         character(len=:),        allocatable         :: message
         type(gpu_device) :: gpu
         type(gpu_traffic), target :: traffic, traffic_small
+        type(gpu_session), target :: session
         type(bank_verdict) :: v
         integer(int64)     :: nties, nsamples, vol_bytes, bank_bytes, expect_sent, expect_fetched
         real(dp)           :: diff_proj, diff_mirr, norm_mirr
@@ -505,6 +520,7 @@ contains
         call make_fixture(f, sizes, nstates, mirr, nteam)
         nk = f%kfromto(2) - f%kfromto(1) + 1
         allocate(hostb(f%pftsz,nk,f%nspace), devb(f%pftsz,nk,f%nspace), againb(f%pftsz,nk,f%nspace))
+        if( .not. session%is_open() ) call session%new(status, message)
         call make_projector_device(KBWINSZ, KBALPHA, PROJECTOR_DEVICE_TILE_BYTES, gpu%largest_buffer_bytes(), traffic, device, status, message)
         call assert_true(status == 0 .and. allocated(device), 'the factory makes the projector device')
         if( status == 0 ) call make_projector_device(KBWINSZ, KBALPHA, small_tile, gpu%largest_buffer_bytes(), traffic_small, device_small, status, message)
@@ -573,6 +589,107 @@ contains
         deallocate(hostb, devb, againb)
         call kill_fixture(f)
         deallocate(f)
+        call session%kill
     end subroutine test_gpu_bank
+
+    ! The cube the device builds from the real volume, fetched, against the host's padded and expanded cube and the
+    ! double-precision reference; two planted errors (the volume one voxel off centre in the reference, the mates of
+    ! negative first indices left unconjugated) must exceed the bound. Then the bank the device projects from that
+    ! cube against the host loop's
+    subroutine test_gpu_volume( tag, sizes, mirr, nteam )
+        use simple_test_master_ref_fixture, only: ref_pad_cube, rel_rms_c, ref_cube_rounding_bound, REF_PLANT_NONE, &
+            &REF_PLANT_CUBE_CENTRE
+        character(len=*), intent(in) :: tag
+        integer,          intent(in) :: sizes(5), nteam
+        logical,          intent(in) :: mirr
+        type(bank_fixture),      allocatable, target :: f
+        class(projector_device), allocatable         :: device
+        complex(sp),             allocatable         :: cube(:,:,:), unconj(:,:,:), hostb(:,:,:), devb(:,:,:)
+        complex(dp),             allocatable         :: refc(:,:,:)
+        character(len=:),        allocatable         :: message
+        type(gpu_device) :: gpu
+        type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
+        type(bank_verdict) :: v
+        real(dp)           :: err_ref, err_host, err_centre, err_conj, cube_bound
+        integer            :: status, nk, n, nn, r, h, i
+        character(len=32)  :: num
+        call traffic%new
+        if( .not. gpu_here(gpu, 'test_gpu_volume ('//tag//')') ) return
+        write(*,'(A)') 'test_gpu_volume ('//tag//')'
+        allocate(f)
+        call make_fixture(f, sizes, 1, mirr, nteam)
+        n  = sizes(1)
+        nn = OSMPL_PAD_FAC * n
+        r  = projector_cube_reach(nn, KBWINSZ)
+        call session%new(status, message)
+        call make_projector_device(KBWINSZ, KBALPHA, PROJECTOR_DEVICE_TILE_BYTES, gpu%largest_buffer_bytes(), traffic, device, status, message)
+        call assert_true(status == 0 .and. allocated(device), 'the factory makes the projector device')
+        if( status /= 0 )then
+            call session%kill
+            call gpu%kill
+            call kill_fixture(f)
+            deallocate(f)
+            return
+        endif
+        call device%expanded_cube(f%vol, nn, KBWINSZ, cube, status, message)
+        call assert_true(status == 0, 'the device builds the expanded cube from the volume: '//message)
+        if( status == 0 )then
+            call assert_true(all(lbound(cube) == -r) .and. all(ubound(cube) == r), 'the cube spans the reach on every axis')
+            call assert_true(all(lbound(cube) == lbound(f%base_exp)) .and. all(ubound(cube) == ubound(f%base_exp)), &
+                &'as the host''s expanded cube')
+            ! the card's single-precision transform of the padded volume against the reference's
+            cube_bound = ref_cube_rounding_bound(nn)
+            call ref_pad_cube(f%vol, refc, REF_PLANT_NONE)
+            err_ref  = rel_rms_c(cube, refc)
+            err_host = rel_rms_c(f%base_exp, refc)
+            write(num,'(ES10.3,A,ES10.3)') err_ref, ' host ', err_host
+            write(*,'(A)') '  '//tag//': cube relative rms against the reference '//trim(num)
+            write(num,'(ES10.3)') cube_bound
+            write(*,'(A)') '  '//tag//': the transform''s rounding bound '//trim(num)
+            call assert_true(err_ref <= cube_bound, 'the device''s cube is the double-precision reference''s within the bound')
+            ! the plants
+            call ref_pad_cube(f%vol, refc, REF_PLANT_CUBE_CENTRE)
+            err_centre = rel_rms_c(cube, refc)
+            call ref_pad_cube(f%vol, refc, REF_PLANT_NONE)
+            unconj = cube
+            do h = -r, -1
+                unconj(h,:,:) = conjg(cube(h,:,:))
+            end do
+            err_conj = rel_rms_c(unconj, refc)
+            call assert_true(err_centre > cube_bound, 'plant: a volume one voxel off centre exceeds the bound')
+            call assert_true(err_conj   > cube_bound, 'plant: unconjugated mates exceed the bound')
+        endif
+        ! the bank from the volume against the host loop's from its cube
+        nk = f%kfromto(2) - f%kfromto(1) + 1
+        allocate(hostb(f%pftsz,nk,f%nspace), devb(f%pftsz,nk,f%nspace))
+        call project_bank(f, 1, 1, hostb)
+        call vol2ref_pfts_device(f%calc, f%vol, nn, f%dirs, 1, .true., device)
+        call bank_of(devb)
+        call judge_bank(f, hostb, v, devb)
+        call report_verdict(tag//', from the volume', v, .true.)
+        call assert_true(v%nfail == 0_int64, 'away from ties the bank from the card''s cube is within the bound of the host loop''s')
+        call assert_true(v%ntie_fail == 0_int64, 'at a tie it is within the bound of the double-precision sum over an adjacent window')
+        call assert_true(real(v%nties, dp) < TIE_SHARE_MAX * real(v%nsamples, dp), 'ties are under 0.5 % of the samples')
+        call device%kill
+        deallocate(device)
+        call session%kill
+        call gpu%kill
+        call kill_fixture(f)
+        deallocate(f)
+
+    contains
+
+        subroutine bank_of( bank )
+            complex(sp), intent(inout) :: bank(:,:,:)
+            complex(sp), allocatable :: pft(:,:)
+            allocate(pft(f%pftsz,f%kfromto(1):f%kfromto(2)))
+            do i = 1, f%nspace
+                call f%calc%get_ref_pft(i, .true., pft)
+                bank(:,:,i) = pft
+            end do
+        end subroutine bank_of
+
+    end subroutine test_gpu_volume
 
 end module simple_projector_device_tester

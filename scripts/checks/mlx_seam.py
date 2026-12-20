@@ -25,6 +25,8 @@ The rules:
   7  a device file imports mlxf with an only-list that names none of the library's procedures built on MLX's
      matrix product (MATRIX_PRODUCTS): on a GPU with matrix units those are not full float32 unless the
      environment says so, and SIMPLE sets no variable. The look may: it describes whether they are
+  8  the library's process state (the default device, the cache limit, the cache's release: PROCESS_STATE) is
+     changed only in the look, where a GPU step's session saves and restores it; no device sets or clears it
 
 The check's own plants (a small tree that holds, then one violation a plant) are checked on every run.
 usage: scripts/simple_check.py mlx_seam
@@ -52,6 +54,9 @@ MATRIX_PRODUCTS = {"matmul", "mlx_gather_mm", "mlx_block_masked_mm", "mlx_segmen
                    "mlx_tensordot", "mlx_einsum", "mlx_vecdot", "mlx_scaled_dot_product_attention", "mlx_conv1d",
                    "mlx_conv2d", "mlx_conv3d", "mlx_conv_general", "mlx_conv_transpose1d", "mlx_conv_transpose2d",
                    "mlx_conv_transpose3d"}
+# mlx-fortran's procedures that change the process's state a GPU session owns
+PROCESS_STATE = {"mlx_set_default_device", "mlx_set_cache_limit", "mlx_clear_cache"}
+PROCESS_STATE_RE = re.compile(r"\b(%s)\b" % "|".join(sorted(PROCESS_STATE)), re.I)
 
 
 def fortran_files(root):
@@ -154,6 +159,11 @@ def check(root):
                 port_import = owner is not None and kinds[owner][0] == "port"
                 if not (mod in INTRINSIC or (only and (mod in ("simple_defs", "simple_defs_" + cls) or port_import))):
                     bad.append((5, f, n, "import outside the port interface: " + text))
+        if kind != "look":
+            for i, line in enumerate(code):
+                m = PROCESS_STATE_RE.search(line)
+                if m:
+                    bad.append((8, f, i + 1, "the library's process state changed outside a session: " + m.group(1)))
         if kind == "device":
             for n, names, text in mlxf_imports(code):
                 if names is None:
@@ -307,6 +317,17 @@ def selftest():
           "module simple_pftc_view_device_mlx\nuse mlxf, only: mlx_array, mm => matmul\nend module simple_pftc_view_device_mlx\n"}),
         (7, "mlxf without an only-list in a device file",
          {"src/main/pftc/mlx/simple_pftc_view_device_mlx.f90": "module simple_pftc_view_device_mlx\nuse mlxf\nend module simple_pftc_view_device_mlx\n"}),
+        (8, "a device file that sets the cache limit",
+         {"src/main/pftc/mlx/simple_pftc_view_device_mlx.f90":
+          "module simple_pftc_view_device_mlx\nuse mlxf, only: mlx_array, mlx_set_cache_limit\ncontains\nsubroutine s\n"
+          "call mlx_set_cache_limit(0_8)\nend subroutine s\nend module simple_pftc_view_device_mlx\n"}),
+        (8, "a device file that selects the default device",
+         {"src/main/volume/mlx/simple_rec_device_mlx.f90":
+          "module simple_rec_device_mlx\nuse simple_rec_device, only: rec_device\nuse mlxf, only: mlx_set_default_device\n"
+          "end module simple_rec_device_mlx\n"}),
+        (8, "a device file that clears the library's cache",
+         {"src/main/pftc/mlx/simple_pftc_view_device_mlx.f90":
+          "module simple_pftc_view_device_mlx\nuse mlxf, only: mlx_array, mlx_clear_cache\nend module simple_pftc_view_device_mlx\n"}),
         (6, "a host file named *_mlx", {"src/main/pftc/simple_polarft_block_mlx.f90":
                                         "submodule (simple_polarft_calc) simple_polarft_block2\nend submodule\n"}),
     ]

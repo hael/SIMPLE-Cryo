@@ -27,8 +27,10 @@ use simple_strategy3D_cont,     only: check_cont_seeds
 use simple_refine3D_startup,    only: refine3D_startup
 use simple_string_utils,        only: log_item
 use simple_gpu_open,            only: parts_mlx_key
+use simple_gpu_device,          only: gpu_session
 use simple_gpu_traffic,         only: gpu_traffic
 use simple_projector_device,    only: projector_device
+use simple_master_gpu_pass,     only: master_gpu_pass
 implicit none
 
 public :: refine3D_strategy, refine3D_inmem_strategy, refine3D_distr_strategy
@@ -58,29 +60,30 @@ type, abstract :: refine3D_strategy
 end type refine3D_strategy
 
 type :: refine3D_bench_state
-    integer(timer_int_kind) :: t_init               = 0
-    integer(timer_int_kind) :: t_model              = 0
-    integer(timer_int_kind) :: t_sigma              = 0
-    integer(timer_int_kind) :: t_sigma_prep         = 0
-    integer(timer_int_kind) :: t_prob               = 0
-    integer(timer_int_kind) :: t_sched              = 0
-    integer(timer_int_kind) :: t_assemble           = 0
-    integer(timer_int_kind) :: t_tot                = 0
-    real(dp)                :: rt_init              = 0.
-    real(dp)                :: rt_model             = 0.
-    real(dp)                :: rt_sigma             = 0.
-    real(dp)                :: rt_sigma_prep        = 0.
-    real(dp)                :: rt_prob              = 0.
-    real(dp)                :: rt_sched             = 0.
-    real(dp)                :: rt_assemble          = 0.
-    real(dp)                :: rt_tot               = 0.
+    integer(timer_int_kind)    :: t_init        = 0
+    integer(timer_int_kind)    :: t_model       = 0
+    integer(timer_int_kind)    :: t_sigma       = 0
+    integer(timer_int_kind)    :: t_sigma_prep  = 0
+    integer(timer_int_kind)    :: t_prob        = 0
+    integer(timer_int_kind)    :: t_sched       = 0
+    integer(timer_int_kind)    :: t_assemble    = 0
+    integer(timer_int_kind)    :: t_tot         = 0
+    real(dp)                   :: rt_init       = 0.
+    real(dp)                   :: rt_model      = 0.
+    real(dp)                   :: rt_sigma      = 0.
+    real(dp)                   :: rt_sigma_prep = 0.
+    real(dp)                   :: rt_prob       = 0.
+    real(dp)                   :: rt_sched      = 0.
+    real(dp)                   :: rt_assemble   = 0.
+    real(dp)                   :: rt_tot        = 0.
+    type(reproj_model_timings) :: model ! the reprojection model's steps
     ! the canonical sigma2 store this iteration updated, and the rows its update replaced
-    integer                 :: sigma2_nptcls        = 0
-    integer                 :: sigma2_nshells       = 0
-    integer(int64)          :: sigma2_nbytes        = 0_int64
-    integer                 :: sigma2_nrows_updated = 0
+    integer                    :: sigma2_nptcls        = 0
+    integer                    :: sigma2_nshells       = 0
+    integer(int64)             :: sigma2_nbytes        = 0_int64
+    integer                    :: sigma2_nrows_updated = 0
     ! mean % of the search space scanned, as the convergence check reports it; negative without a check
-    real                    :: frac_srch            = -1.
+    real                       :: frac_srch            = -1.
 end type refine3D_bench_state
 
 ! ======================================================================
@@ -122,6 +125,8 @@ type, extends(refine3D_strategy) :: refine3D_distr_strategy
     type(convergence)                       :: conv
     ! the master's general toolbox, made on its builder at the first iteration's reprojection model
     logical                                 :: l_master_tbox = .false.
+    ! the master's GPU devices, from the assembly to the next iteration's model; made at the first model
+    type(master_gpu_pass),      allocatable :: gpu_pass
   contains
     procedure :: initialize         => distr_initialize
     procedure :: execute_iteration  => distr_execute_iteration
@@ -739,22 +744,27 @@ contains
 
     ! write: the NU matching low-pass handoff goes to the project file as well{.true.}; trail_store: the run's
     ! trailing chain, blended in memory
-    subroutine assemble_refine3D_rec( cline, params, build, write, trail_store )
+    ! dev_peak, dev_cache: the PCG device's MLX peak and cache bytes, -1 without a device
+    subroutine assemble_refine3D_rec( cline, params, build, write, trail_store, dev_peak, dev_cache, gpu_pass )
         use simple_rec3D_exec, only: filter_rec_nonuniform_maps
         type(cmdline),                    intent(inout) :: cline
         type(parameters),                 intent(inout) :: params
         type(builder),                    intent(inout) :: build
         logical,                optional, intent(in)    :: write
         class(rec_trail_store), optional, intent(inout) :: trail_store
+        integer(int64),         optional, intent(out)   :: dev_peak, dev_cache
+        class(master_gpu_pass), optional, intent(inout) :: gpu_pass
         type(rec_assemble_bench) :: bench
         integer(timer_int_kind)  :: t_tot, t_handoff
         real                     :: nu_align_lps(params%nstates)
         if( L_BENCH_GLOB ) t_tot = tic()
         ! the PCG master runs the assembly-owned NU competition and hands off the matching low-pass
         call rec3D_master_exec(params, build, cline, bench, .true., nu_align_lps=nu_align_lps, &
-            &refinement=.true., trail_store=trail_store)
+            &refinement=.true., trail_store=trail_store, gpu_pass=gpu_pass)
         if( L_BENCH_GLOB ) t_handoff = tic()
         call filter_rec_nonuniform_maps(params, build, nu_align_lps, write=write)
+        if( present(dev_peak) )  dev_peak  = bench%allocator_peak_bytes
+        if( present(dev_cache) ) dev_cache = bench%allocator_cache_bytes
         if( L_BENCH_GLOB )then
             bench%rt_nu_handoff = toc(t_handoff)
             bench%rt_tot        = toc(t_tot)
@@ -1052,29 +1062,33 @@ contains
         type(builder),    intent(inout) :: build
         class(projector_device), allocatable :: device
         type(gpu_traffic),       target      :: traffic
+        type(gpu_session) :: session
         call set_bp_range3D(params, build, cline)
-        call open_model_projector(params, traffic, device)
+        call open_model_projector(params, session, traffic, device)
         ! a device that was not made is an absent argument: the host's loop projects
         call materialize_reprojection_model_from_volumes(params, build, cline, cleanup_pftc=.true., device=device)
-        call close_model_projector(traffic, device)
+        call close_model_projector(session, traffic, device)
     end subroutine materialize_reprojection_model
 
     ! The device that interpolates an iteration's polar model, made when the key mlx asks for the GPU and this node
-    ! has one; none on the CPU route, where no call of the GPU library is made. A required route that cannot be
-    ! had stops. traffic must live until close_model_projector.
-    subroutine open_model_projector( params, traffic, device )
+    ! has one, inside the model's session; none on the CPU route, where no call of the GPU library is made. A
+    ! required route that cannot be had stops. session and traffic must live until close_model_projector.
+    subroutine open_model_projector( params, session, traffic, device )
         use simple_compute_route,            only: compute_route
         use simple_gpu_budget,               only: gpu_budget
         use simple_gpu_open,                 only: open_gpu_route
-        use simple_projector_device,         only: PROJECTOR_DEVICE_TILE_BYTES
+        use simple_projector_device,         only: PROJECTOR_DEVICE_TILE_BYTES, projector_volume_fit, projector_fit_refusal, &
+            &PROJ_FIT_OK
         use simple_projector_device_factory, only: make_projector_device
         type(parameters),                     intent(in)    :: params
+        type(gpu_session),                    intent(inout) :: session
         type(gpu_traffic),       target,      intent(inout) :: traffic
         class(projector_device), allocatable, intent(out)   :: device
         character(len=:), allocatable :: message
         type(compute_route) :: route
         type(gpu_budget)    :: budget
-        integer             :: status
+        integer(int64)      :: room, need
+        integer             :: status, fit
         call traffic%new
         ! the master projects alone: no part shares the device then; the projection is one custom kernel
         if( params%l_cart_refine )then
@@ -1083,9 +1097,21 @@ contains
             call open_gpu_route(params%mlx, .true., 1, route, budget, traffic)
         endif
         if( route%on_gpu() )then
-            call make_projector_device(KBWINSZ, KBALPHA, PROJECTOR_DEVICE_TILE_BYTES, budget%largest_buffer(), traffic,&
-                &device, status, message)
-            if( status /= 0 ) call route%fall_back(message)
+            call session%new(status, message)
+            if( status == 0 )then
+                ! the cube is built on the card: its working set is fitted to the share where the route is chosen
+                room = budget%room_bytes()
+                call projector_volume_fit(params%box_crop, params%box_croppd, KBWINSZ, room, budget%largest_buffer(), &
+                    &fit, need)
+                status  = merge(0, 1, fit == PROJ_FIT_OK)
+                message = projector_fit_refusal(fit, need, room)
+            endif
+            if( status == 0 ) call make_projector_device(KBWINSZ, KBALPHA, PROJECTOR_DEVICE_TILE_BYTES, &
+                &budget%largest_buffer(), traffic, device, status, message)
+            if( status /= 0 )then
+                call session%kill
+                call route%fall_back(message)
+            endif
         endif
         if( route%refused() ) THROW_HARD(route%why())
         write(logfhandle,'(A)') '>>> REPROJECTION COMPUTE ROUTE '//route%describe()
@@ -1093,8 +1119,9 @@ contains
         call route%kill
     end subroutine open_model_projector
 
-    ! Logs what the model's device did and releases it and its memory on the GPU.
-    subroutine close_model_projector( traffic, device )
+    ! Logs what the model's device did and releases it and its memory on the GPU, then closes the model's session.
+    subroutine close_model_projector( session, traffic, device )
+        type(gpu_session),                    intent(inout) :: session
         type(gpu_traffic),                    intent(inout) :: traffic
         class(projector_device), allocatable, intent(inout) :: device
         if( allocated(device) )then
@@ -1102,6 +1129,7 @@ contains
             call device%kill
             deallocate(device)
         endif
+        call session%kill
         call traffic%kill
     end subroutine close_model_projector
 
@@ -1110,14 +1138,14 @@ contains
     ! the search toolbox, the band and the model every iteration. The first iteration reads the segments the model uses
     ! as the file holds them (the start reconstruction may have written them); the master then holds its project and
     ! writes the particle field before the workers start and at the end of every iteration.
-    subroutine materialize_reprojection_model_master( self, params, cline, build )
+    subroutine materialize_reprojection_model_master( self, params, cline, build, dev_peak, dev_cache )
         use simple_matcher_smpl_and_lplims, only: set_bp_range3D
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(inout) :: params
         type(cmdline),                  intent(inout) :: cline
         type(builder),                  intent(inout) :: build
+        integer(int64),                 intent(out)   :: dev_peak, dev_cache
         class(projector_device), allocatable :: device
-        type(gpu_traffic),       target      :: traffic
         type(cmdline) :: cline_ref
         cline_ref = cline
         call cline_ref%set('nthr', self%nthr_master)
@@ -1140,10 +1168,23 @@ contains
         if( params%l_nonuniform_lpset .and. params%l_lpset .and. cline_ref%defined('lp') )then
             call cline%set('lp', params%lp)
         endif
-        call open_model_projector(params, traffic, device)
+        ! the pass the assembly opened, or a new one; closed after the model, before the parts start
+        if( .not. allocated(self%gpu_pass) ) allocate(self%gpu_pass)
+        call self%gpu_pass%open(params%mlx)
+        ! the assembly's PCG device decides the master's route: where it cannot fit, the first model is the host's too
+        if( trim(params%volrec) == 'yes' .and. trim(params%refine) /= 'eval' )then
+            call self%gpu_pass%expect_rec_device(OSMPL_PAD_FAC * params%box_crop)
+        endif
+        if( params%l_cart_refine )then
+            call self%gpu_pass%lend_projector(params%box_crop, params%box_croppd, device, no_form='a Cartesian pass''s model')
+        else
+            call self%gpu_pass%lend_projector(params%box_crop, params%box_croppd, device)
+        endif
         ! a device that was not made is an absent argument: the host's loop projects
-        call materialize_reprojection_model_from_volumes(params, build, cline_ref, cleanup_pftc=.true., device=device)
-        call close_model_projector(traffic, device)
+        call materialize_reprojection_model_from_volumes(params, build, cline_ref, cleanup_pftc=.true., device=device, &
+            &timings=self%bench%model)
+        call self%gpu_pass%return_projector(device)
+        call self%gpu_pass%close(dev_peak, dev_cache)
         call cline_ref%kill
     end subroutine materialize_reprojection_model_master
 
@@ -1165,6 +1206,7 @@ contains
         bench%rt_sched    = 0.
         bench%rt_assemble = 0.
         bench%rt_tot      = 0.
+        bench%model       = reproj_model_timings()
         bench%sigma2_nptcls  = 0
         bench%sigma2_nshells = 0
         bench%sigma2_nbytes  = 0_int64
@@ -1213,6 +1255,15 @@ contains
         write(fnr,'(a,1x,f0.2)') 'refine3D assembly/postprocess       :', bench%rt_assemble
         write(fnr,'(a,1x,f0.2)') 'refine3D total time                 :', bench%rt_tot
         write(fnr,'(a,1x,f0.2)') 'refine3D % accounted for            :', rt_accounted
+        write(fnr,'(a)') ''
+        write(fnr,'(a)') '*** SPLIT TIMINGS (s) ***'
+        write(fnr,'(a,1x,f0.3)') 'refine3D model setup                :', bench%model%setup
+        write(fnr,'(a,1x,f0.3)') 'refine3D model read and filter      :', bench%model%read_filter
+        write(fnr,'(a,1x,f0.3)') 'refine3D model pad and transform    :', bench%model%pad
+        write(fnr,'(a,1x,f0.3)') 'refine3D model expand               :', bench%model%expand
+        write(fnr,'(a,1x,f0.3)') 'refine3D model project              :', bench%model%project
+        write(fnr,'(a,1x,f0.3)') 'refine3D model polar write          :', bench%model%polar_write
+        write(fnr,'(a,1x,f0.3)') 'refine3D model Cartesian write      :', bench%model%cart_write
         call fclose(fnr)
     end subroutine write_strategy_bench_report
 
@@ -1950,6 +2001,7 @@ contains
         logical                 :: l_followup, l_force_full_first
         type(memory_sample)     :: smp
         integer(int64)          :: iter_peak, iter_held
+        integer(int64)          :: dev_peak, dev_cache, rec_peak, rec_cache
         if( L_BENCH_GLOB )then
             call reset_refine3D_bench(self%bench)
             self%bench%t_init = tic()
@@ -1973,7 +2025,7 @@ contains
         if( mem_monitor_is_enabled() ) call mem_report('iter.'//int2str(iter)//'.reprojection.begin', boundary=.true.)
         iter_peak = -1_int64
         iter_held = get_current_footprint_bytes()
-        call materialize_reprojection_model_master(self, params, cline, build)
+        call materialize_reprojection_model_master(self, params, cline, build, dev_peak, dev_cache)
         if( L_BENCH_GLOB ) self%bench%rt_model = toc(self%bench%t_model)
         call mem_report('reprojection.end.sample.begin', boundary=.true., sample=smp)
         iter_peak = max(iter_peak, smp%interval)
@@ -2101,7 +2153,10 @@ contains
                     t_recphase = tic()
                     call mem_report('assembly.begin', boundary=.true., sample=smp)
                     iter_peak = max(iter_peak, smp%interval)
-                    call assemble_refine3D_rec(cline, params, build, write=.false., trail_store=self%trail_store)
+                    call assemble_refine3D_rec(cline, params, build, write=.false., trail_store=self%trail_store, &
+                        &dev_peak=rec_peak, dev_cache=rec_cache, gpu_pass=self%gpu_pass)
+                    dev_peak = max(dev_peak, rec_peak)
+                    if( rec_cache >= 0_int64 ) dev_cache = rec_cache
                     call mem_report('assembly.end', boundary=.true., sample=smp)
                     iter_peak = max(iter_peak, smp%interval)
                     call report_rec_master_phase(params, t_recphase, rec3D_master_nthr(params))
@@ -2239,12 +2294,14 @@ contains
         endif
         call mem_report('iteration.end', boundary=.true., sample=smp)
         iter_peak = max(iter_peak, smp%interval)
-        call write_master_resources(params, iter_held, iter_peak, measured_kind(smp, .false.))
+        call write_master_resources(params, iter_held, iter_peak, measured_kind(smp, .false.), dev_peak, dev_cache)
         if( L_BENCH_GLOB ) self%bench%rt_tot = toc(self%bench%t_tot)
     end subroutine distr_execute_iteration
 
     ! the master's RESOURCES record of an iteration: its demand beside the largest interval peak of its phases
-    subroutine write_master_resources( params, held, peak, kind )
+    ! dev_peak, dev_cache: the larger of the MLX peaks of the iteration's model and assembly, and the assembly's cache
+    ! (the model's without one); -1 where no device ran
+    subroutine write_master_resources( params, held, peak, kind, dev_peak, dev_cache )
         use simple_refine3D_demand,  only: refine3D_master_demand
         use simple_resource_records, only: write_resources_record
         use simple_resource_demand,  only: demand
@@ -2253,12 +2310,13 @@ contains
         type(parameters), intent(in) :: params
         integer(int64),   intent(in) :: held, peak
         character(len=*), intent(in) :: kind
+        integer(int64),   intent(in) :: dev_peak, dev_cache
         type(demand) :: d
         logical      :: l_gpu
         l_gpu = trim(params%mlx) /= 'no' .and. gpu_route_built()
         call refine3D_master_demand(params, params%nptcls, l_gpu, params%l_trail_rec, max(0_int64, held), d)
         call write_resources_record(d, params%which_iter, params%nptcls, rec3D_master_nthr(params), &
-            &trim(params%refine)//'/'//int2str(params%box_crop), peak, kind, RES_SAFETY_MASTER, -1_int64, -1_int64)
+            &trim(params%refine)//'/'//int2str(params%box_crop), peak, kind, RES_SAFETY_MASTER, dev_peak, dev_cache)
         call d%kill
     end subroutine write_master_resources
 
@@ -2312,6 +2370,10 @@ contains
         ! stops and reaps the resident lanes
         call self%qenv%kill
         call self%job_descr%kill
+        if( allocated(self%gpu_pass) )then
+            call self%gpu_pass%kill
+            deallocate(self%gpu_pass)
+        endif
         self%l_master_tbox = .false.
         call self%startup%kill
         call kill_trail_store(self)

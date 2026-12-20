@@ -62,6 +62,7 @@ type :: allowance
     procedure :: gpus         => allowance_gpus
     procedure :: host_bytes   => allowance_host_bytes
     procedure :: device_bytes => allowance_device_bytes
+    procedure :: largest_buffer_bytes => allowance_largest_buffer_bytes
     procedure :: shares_host  => allowance_shares_host
     procedure :: print        => print_allowance
     procedure :: kill         => kill_allowance
@@ -320,6 +321,12 @@ contains
         class(allowance), intent(in) :: self
         allowance_device_bytes = self%device
     end function allowance_device_bytes
+
+    ! the GPU's largest single buffer; -1 where it is not known (a described node, no GPU)
+    integer(int64) function allowance_largest_buffer_bytes( self )
+        class(allowance), intent(in) :: self
+        allowance_largest_buffer_bytes = self%gpu_buffer
+    end function allowance_largest_buffer_bytes
 
     ! whether the GPU's memory is the host's: then a lane's device bytes come out of the host bytes too
     logical function allowance_shares_host( self )

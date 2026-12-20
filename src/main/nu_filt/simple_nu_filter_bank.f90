@@ -6,13 +6,15 @@ implicit none
 
 contains
 
-    module subroutine setup_nu_dmats( vol_even, vol_odd, mskdiam, aux_resolutions, aux_even, aux_odd, fsc_res, filtered )
+    module subroutine setup_nu_dmats( vol_even, vol_odd, mskdiam, aux_resolutions, aux_even, aux_odd, fsc_res, filtered, &
+        &device )
         class(image),                       intent(in)    :: vol_even, vol_odd
         real,                               intent(in)    :: mskdiam
         real,                               intent(in)    :: aux_resolutions(:)
         type(image),              optional, intent(in)    :: aux_even(:), aux_odd(:)
         real,                     optional, intent(in)    :: fsc_res
         type(nu_filtered_halves), optional, intent(inout) :: filtered
+        class(nu_filter_device),  optional, intent(inout) :: device
         real,    allocatable :: dmat_tmp(:,:,:), dmat_cand(:,:,:)
         real,    allocatable :: bwfilters_tmp(:,:)
         integer, allocatable :: cutoff_finds_tmp(:)
@@ -83,6 +85,10 @@ contains
             if( size(aux_resolutions) /= 0 ) THROW_HARD('Auxiliary resolutions supplied without auxiliary volumes; setup_nu_dmats')
             call cleanup_aux_bank
         end if
+        if( present(device) )then
+            call bank_on_device
+            return
+        endif
         ! every candidate pair is filtered from these transforms and scored at once
         if( L_BENCH_GLOB ) t0 = tic()
         call prepare_nu_candidate_fts(vol_even, vol_odd, vol_even_ft, vol_odd_ft, vol_even_filt, vol_odd_filt)
@@ -137,6 +143,55 @@ contains
         call vol_odd_ft%kill
         deallocate(dmat_tmp, dmat_cand)
         call release_nu_smooth_norm()
+
+    contains
+
+        ! The bank on the device: the tapered pair, each rung's weight by Fourier shell (the host's rule: the filter at
+        ! the shell's index, its maximum at the origin, zero beyond), each label's smoothing radius in pixels
+        subroutine bank_on_device
+            real, allocatable :: wtabs(:,:), radii(:)
+            type(image) :: even_tap, odd_tap
+            character(len=:), allocatable :: message
+            integer :: nrung, sh, st, winsz
+            real    :: edge_mean
+            if( L_BENCH_GLOB ) t0 = tic()
+            winsz = nint(COSMSKHALFWIDTH)
+            call even_tap%copy(vol_even)
+            call odd_tap%copy(vol_odd)
+            call even_tap%set_wthreads(.true.)
+            call odd_tap%set_wthreads(.true.)
+            call even_tap%taper_edges_vol(winsz, edge_mean)
+            call odd_tap%taper_edges_vol(winsz, edge_mean)
+            noise_scale  = vol_even%nu_objective_noise_scale(vol_odd, nu_lmask)
+            n_candidates = size(cutoff_finds)
+            if( n_candidates > NU_DMAT_CANDIDATE_CAP ) THROW_HARD('NU distance-matrix candidate cap exceeded in setup_nu_dmats')
+            call setup_nu_candidate_coords(n_candidates)
+            nrung = n_candidates
+            if( nu_aux_replacement_label > 0 ) nrung = nrung - 1
+            allocate(wtabs(0:box,nrung), radii(n_candidates))
+            do i = 1, nrung
+                wtabs(0,i) = maxval(bwfilters(:,i))
+                do sh = 1, box
+                    wtabs(sh,i) = bwfilters(sh,i)
+                end do
+            end do
+            do i = 1, n_candidates
+                radii(i) = real(nu_objective_smooth_radius_pixels(nu_label_lowpass_limit(i)))
+            end do
+            if( nu_aux_replacement_label > 0 )then
+                call device%bank(vol_even%get_rmat(), vol_odd%get_rmat(), even_tap%get_rmat(), odd_tap%get_rmat(), &
+                    &nu_lmask, wtabs, nrung, radii, noise_scale, 1. / epsilon(1.), st, message, &
+                    &aux_even=aux_even_bank(1)%get_rmat(), aux_odd=aux_odd_bank(1)%get_rmat())
+            else
+                call device%bank(vol_even%get_rmat(), vol_odd%get_rmat(), even_tap%get_rmat(), odd_tap%get_rmat(), &
+                    &nu_lmask, wtabs, nrung, radii, noise_scale, 1. / epsilon(1.), st, message)
+            endif
+            if( st /= 0 ) THROW_HARD('the nonuniform filter''s device: '//message)
+            call even_tap%kill
+            call odd_tap%kill
+            if( L_BENCH_GLOB ) nu_rt_filtering = nu_rt_filtering + toc(t0)
+        end subroutine bank_on_device
+
     end subroutine setup_nu_dmats
 
     ! room for ncand candidates, the auxiliary pair among them when it was admitted (it is never filtered)
@@ -222,13 +277,19 @@ contains
         get_nu_filter_bank_finest_lp = nu_label_lowpass_limit(size(cutoff_finds))
     end function get_nu_filter_bank_finest_lp
 
-    module subroutine optimize_nu_cutoff_finds
+    module subroutine optimize_nu_cutoff_finds( device )
+        class(nu_filter_device), optional, intent(inout) :: device
         integer, allocatable :: sel(:)
         real,    allocatable :: lvl(:,:), full(:,:,:), tmp(:,:,:)
         integer                 :: nx, ny, nz, icand, n_base, n_candidates, imask, ilevel
         real                    :: lp_level, beta
         integer(timer_int_kind) :: t0, t1
         if( L_BENCH_GLOB ) t0 = tic()
+        if( present(device) )then
+            call labels_on_device
+            if( L_BENCH_GLOB ) nu_rt_optimise = nu_rt_optimise + toc(t0)
+            return
+        endif
         if( .not.allocated(dmats_mask) ) THROW_HARD('dmats_mask not allocated; run setup_nu_dmats before nonuniform_filter_vol')
         if( .not.allocated(nu_lmask) ) THROW_HARD('nu_lmask not allocated; run setup_nu_dmats before nonuniform_filter_vol')
         if( .not.allocated(nu_mask_vox) ) THROW_HARD('nu_mask_vox not allocated; run setup_nu_dmats before nonuniform_filter_vol')
@@ -286,6 +347,40 @@ contains
         call clamp_nu_filtmap_labels(n_base)
         if( L_BENCH_GLOB ) nu_rt_optimise = nu_rt_optimise + toc(t0)
     contains
+
+        ! the device's level loop and mean cost gap, then the host's sweeps on the own costs it hands back
+        subroutine labels_on_device
+            integer,          allocatable :: levels(:,:,:)
+            character(len=:), allocatable :: message
+            real    :: mean_gap
+            integer :: st
+            if( .not.allocated(nu_lmask) .or. .not.allocated(candidate_coords) ) &
+                &THROW_HARD('no bank; run setup_nu_dmats with the device before optimize_nu_cutoff_finds')
+            if( allocated(soft_labels) ) deallocate(soft_labels)
+            if( allocated(filtmap)     ) deallocate(filtmap)
+            if( allocated(dmats_mask)  ) deallocate(dmats_mask)
+            if( allocated(raw_dmats_mask) ) deallocate(raw_dmats_mask)
+            n_base       = size(cutoff_finds)
+            n_candidates = size(candidate_coords)
+            ! the own costs for the sweeps, the raw ones for the envelope's evidence; released at the composition
+            allocate(levels(ldim(1),ldim(2),ldim(3)), dmats_mask(n_nu_mask,n_candidates), raw_dmats_mask(n_nu_mask,n_candidates))
+            if( L_BENCH_GLOB ) t1 = tic()
+            call device%levels(levels, mean_gap, dmats_mask, raw_dmats_mask, st, message)
+            if( st /= 0 ) THROW_HARD('the nonuniform filter''s device: '//message)
+            ! the host's Potts weight, from the device's mean gap
+            beta = NU_LABEL_SMOOTH_BETA_FRAC * mean_gap
+            allocate(filtmap(ldim(1),ldim(2),ldim(3)))
+            filtmap = int(levels, kind=NU_LABEL_KIND)
+            deallocate(levels)
+            if( L_BENCH_GLOB )then
+                nu_rt_opt_levels = nu_rt_opt_levels + toc(t1)
+                t1 = tic()
+            endif
+            call refine_nu_candidate_map_ordered_labels(filtmap, n_candidates, beta)
+            if( L_BENCH_GLOB ) nu_rt_opt_potts = nu_rt_opt_potts + toc(t1)
+            call clamp_nu_filtmap_labels(n_base)
+        end subroutine labels_on_device
+
         ! the winners on the grid; label 1 outside the NU sphere
         subroutine unpack_winners
             integer :: i, j, k, imask

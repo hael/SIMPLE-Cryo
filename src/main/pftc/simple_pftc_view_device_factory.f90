@@ -1,6 +1,7 @@
 !@descr: makes the continuous view cost's device behind its port; knows the build option
 module simple_pftc_view_device_factory
 use simple_pftc_view_device, only: pftc_view_device
+use simple_gpu_device,       only: gpu_session
 use simple_gpu_budget,       only: gpu_budget
 use simple_gpu_traffic,      only: gpu_traffic
 #ifdef USE_MLX
@@ -16,7 +17,8 @@ contains
     ! The view cost's device on the GPU, counting on the pass's budget and traffic, which must outlive it.
     ! status 0: device is allocated; otherwise it is not and message says why (a build without MLX, or the
     ! library's refusal)
-    subroutine make_pftc_view_device( budget, traffic, device, status, message )
+    subroutine make_pftc_view_device( session, budget, traffic, device, status, message )
+        type(gpu_session),       target,      intent(inout) :: session
         type(gpu_budget),        target,      intent(inout) :: budget
         type(gpu_traffic),       target,      intent(inout) :: traffic
         class(pftc_view_device), allocatable, intent(out)   :: device
@@ -25,7 +27,7 @@ contains
 #ifdef USE_MLX
         type(pftc_view_device_mlx), allocatable :: made
         allocate(made)
-        call made%new(budget, traffic, status, message)
+        call made%new(session, budget, traffic, status, message)
         if( status == 0 )then
             call move_alloc(made, device)
         else

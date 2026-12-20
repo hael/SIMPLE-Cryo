@@ -33,7 +33,7 @@ labels.
 | `fast` | 15 area suites `unit_<area>` | every `compile_*.sh` build (unless `--exclude-tests`), before installation | unit tests of the library: hermetic, in-process, one thread, seconds |
 | `library` | 6 library suites `lib_<area>` and the PCG entries `rec3D_solve` and `rec3D_frac_update` | nightly | longer numerical tests on generated data: realistic sizes, minutes |
 | `highlevel` | 23 high-level gates | explicit CTest command only | long simulated pipelines and commander integrations, including independent molecular and nanoparticle suites |
-| `platform` | `forked_process` (with the test dispatcher's own tests), plus `gtk` (a GTK window, skipped without a display; registered with `USE_GTK`, the default), `mlx` (`test=gpu_route` covers route selection, traffic, node probing, polar device rows, `polar device joint inpl screen`, `projector device` and `pcg_reconstruction`; registered with `USE_MLX`) | by hand, and nightly where the machine has the capability | tests that need child processes, a display or GPU hardware |
+| `platform` | `forked_process` (with the test dispatcher's own tests), plus `gtk` (a GTK window, skipped without a display; registered with `USE_GTK`, the default), `mlx` (`test=gpu_route` covers route selection, traffic, node probing, polar device rows, `polar device joint inpl screen`, `projector device`, `NU filter device` and `pcg_reconstruction`; registered with `USE_MLX`) | by hand, and nightly where the machine has the capability | tests that need child processes, a display or GPU hardware |
 
 The fast tier is the build-time gate. Library and supported platform tests may
 run overnight; high-level tests run only when explicitly selected with CTest.

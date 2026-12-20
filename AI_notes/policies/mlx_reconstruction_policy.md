@@ -20,13 +20,20 @@ Workers write raw accumulators. On the CPU route they scatter on the host; on th
 It checks the largest single GPU buffer and reserves 128 bytes per padded voxel for the live FFT and solve working set.
 The device's sizes are the port's (`rec_device_peak_bytes`, `rec_device_resident_bytes`, `rec_device_cache_bytes` in
 `simple_rec_device.f90`): the factory budgets the device by them and the resource plan charges the master's
-assembly the same peak and cache.
+assembly the same peak, resident vectors and cache. One test decides the fit in both places (`rec_device_fit`, on the
+padded side, the share and the largest buffer): one complex padded volume within the largest buffer, the padded peak
+and the resident vectors within the share, a size whose working set would overflow the byte counter refused; a
+negative limit is unknown and refuses nothing. The factory's setup (`plan_rec_fft`) takes the CPU route with the
+bytes needed and available when it fails; under `mlx=yes` the plan refuses the run before any part starts, under
+`mlx=auto` the master's step alone falls back to the host and is charged its host PCG memory.
 Before selecting the GPU it evaluates a forward and inverse transform at the requested size.
 
 The cache holds reusable allocations. Its target is twice the live estimate. The shared budget accounts for eight native float32 volumes
-and two padded real half-spectrum diagonals for one half. The cap also fits in the share left after the full live allowance.
+and two padded real half-spectrum diagonals for one half. The cap also fits in the room the fit test leaves in the share after the peak and the resident vectors.
 An exact fit permits zero cache. If capacity is unknown, the shared 256 MiB cache floor bounds the target.
-At native boxes 128 and 256 with twofold padding, the targets are 4 and 32 GiB. The master logs the padded side and chosen cap in bytes and restores the previous MLX cap at teardown.
+At native boxes 128 and 256 with twofold padding, the targets are 4 and 32 GiB. The master logs the padded side and chosen cap in bytes; the cap is set through the master's GPU session, which puts the previous cap and default device back when it closes after the half solves. The distributed refine3D master's PCG device is its pass's (`master_gpu_pass`, the [MLX backend policy](mlx_backend_policy.md)): made once a step at the first state, lent to the assembly and kept with its session until the next iteration's reprojection model has run, then killed before the parts are dispatched.
+
+What of the operator's finalize runs on the card: the right-hand side's inverse transform (`fold_rhs`: the packed half lattice up, the cropped volume back) and the kernel's deposition correction (`finalize_kernel`: the kernel up, its transform pair, the corrected kernel back). The packing, the deapodization and mask, the density's shell passes, the reciprocal and kernel pack, the calibration, the ML prior and the regularized half's finalize run on the host, and the solve's `load` uploads the right-hand side and kernel again. Measured on beta-galactosidase (G3, a run): the card's two steps 1.6 and 2.4 s with their transfers, the host's parts of a base half about 1.2 s, the regularized halves about 1.4 s. Moving every host part and keeping the vectors on the card until the solve could save at most about 40 % of the finalize; moving the base half alone about 26 %. Neither the finalize's host parts, a half-map device nor a holder for the solution is on the card: on the M5 a volume's transform on the host takes about 1.75 ms, so the half maps' transforms and shell sums gain nothing once their arrays cross. The solution comes back to the host after each solve (`finish`) for the writes, the checks and the diagnostics.
 
 ## Execution and diagnostics
 
