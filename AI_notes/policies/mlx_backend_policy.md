@@ -249,6 +249,12 @@ room for one chunk beside the tiles' rows.
 A kernel's on-chip memory is fixed (32 KiB a threadgroup), so the transforms' kernels are made by the ring: to
 508 rotations 16 columns a group, to 1,020 eight, and to 2,040 eight with the spectra in two passes, the screen's
 quarter turn in two halves and the rows' draw over two halves in three passes (1.5 times the transform's work).
+A group's threads are bounded too: a Metal pipeline admits fewer threads the more registers its kernel holds (the
+rows' draws 384 and 448 on an M1 at the largest ring of their tier, where the ring asked for 512, and the spectra
+832 where a wide band asked for 1,024), and MLX stops the process on a group above that bound. So the spectra, the
+copies and the rows' draws take at most eight simdgroups (`NSG_MAX`, 256 threads), each looping over the ring's
+strips of 16 rows; the spectra and the copies, which write their sums over their own input, hold the sums of all
+their strips (`SPS`) until every simdgroup has read. A new kernel sized by the ring keeps the same bound.
 
 A part logs `>>> COMPUTE ROUTE <route and reason>` and, on the GPU route, `>>> GPU BUDGET <share, tile, resident,
 cache cap>` and, on CUDA, `>>> GPU KERNEL CACHE <directory>` (`none:` and the reason where no directory is in

@@ -129,6 +129,9 @@ character(len=*), parameter :: HDR = &
 integer,          parameter :: TM = 32                                  ! particles a block of the rows' sums
 ! by the rotations a ring holds: the columns a group of the transforms, and the parts each is made in
 integer,          parameter :: NROTS_TIER(3) = [508, 1020, 2040], NC_TIER(3) = [16, 8, 8], NPART_TIER(3) = [1, 1, 2]
+! simdgroups a group of the transforms' kernels at most, which loop over the ring's strips: a Metal pipeline's
+! limit falls with the registers its kernel holds, below the 1024 threads of the device
+integer,          parameter :: NSG_MAX         = 8
 integer,          parameter :: TILE            = PFTC_MATCH_TILE        ! particles a tile
 integer,          parameter :: POOL_CHUNKS_MAX = 16                     ! chunks of a state's row in the pools' sort at most
 integer,          parameter :: NQ              = PFTC_NSCALARS          ! numbers a particle
@@ -143,10 +146,9 @@ character(len=*), parameter :: SPEC_SRC = &
     &'const uint k = tg % NK, qb = tg / NK;'//NL// &
     &'if (qb >= nnb) return;'//NL// &
     &'const uint lid = thread_index_in_threadgroup, nth = threads_per_threadgroup.x;'//NL// &
-    &'const uint sg = simdgroup_index_in_threadgroup, h = PF / 2;'//NL// &
+    &'const uint sg = simdgroup_index_in_threadgroup, nsg = nth / 32, h = PF / 2;'//NL// &
     &'const float sgn = par[0];'//NL// &
     &'threadgroup float F[4/NH][NJO][NC];'//NL// &
-    &'const uint m0 = sg * 16;'//NL// &
     &'for (uint hp = 0; hp < NH; ++hp) {'//NL// &
     &'  for (uint i = lid; i < NJP * NC; i += nth) {'//NL// &
     &'    uint m = i % NC, j = i / NC;'//NL// &
@@ -161,20 +163,27 @@ character(len=*), parameter :: SPEC_SRC = &
     &'    for (uint c = 0; c < 4/NH; ++c) F[c][j][m] = f[hp + c*NH];'//NL// &
     &'  }'//NL// &
     &'  threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
-    &'  simdgroup_float8x8 acc[4/NH][2][NC/8];'//NL// &
-    &'  for (uint c = 0; c < 4/NH; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p) acc[c][i][p] = simdgroup_float8x8(0.0f);'//NL// &
-    &'  if (2 * m0 < NB && k >= uint(kmin[min(2 * m0, NB - 1)])) {'//NL// &
+    &'  simdgroup_float8x8 acc[SPS][4/NH][2][NC/8];'//NL// &
+    &'  for (uint s = 0; s < SPS; ++s) for (uint c = 0; c < 4/NH; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
+    &'    acc[s][c][i][p] = simdgroup_float8x8(0.0f);'//NL// &
+    &'  for (uint s = 0; s < SPS; ++s) {'//NL// &
+    &'    const uint m0 = (s * nsg + sg) * 16;'//NL// &
+    &'    if (m0 >= NM || 2 * m0 >= NB || k < uint(kmin[min(2 * m0, NB - 1)])) continue;'//NL// &
     &'    for (uint j = 0; j < NJP; j += 8) for (uint c = 0; c < 4/NH; ++c) {'//NL// &
     &'      simdgroup_float8x8 w[2], f[NC/8];'//NL// &
     &'      for (uint i = 0; i < 2; ++i) simdgroup_load(w[i], tab + ((hp + c*NH)*NJP + j)*NM + m0 + i*8, NM, ulong2(0), true);'//NL// &
     &'      for (uint p = 0; p < NC/8; ++p) simdgroup_load(f[p], &F[c][j][p*8], NC);'//NL// &
     &'      for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
-    &'        simdgroup_multiply_accumulate(acc[c][i][p], w[i], f[p], acc[c][i][p]);'//NL// &
+    &'        simdgroup_multiply_accumulate(acc[s][c][i][p], w[i], f[p], acc[s][c][i][p]);'//NL// &
     &'    }'//NL// &
     &'  }'//NL// &
     &'  threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
-    &'  for (uint c = 0; c < 4/NH; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
-    &'    simdgroup_store(acc[c][i][p], &F[c][m0 + i*8][p*8], NC);'//NL// &
+    &'  for (uint s = 0; s < SPS; ++s) {'//NL// &
+    &'    const uint m0 = (s * nsg + sg) * 16;'//NL// &
+    &'    if (m0 >= NM) continue;'//NL// &
+    &'    for (uint c = 0; c < 4/NH; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
+    &'      simdgroup_store(acc[s][c][i][p], &F[c][m0 + i*8][p*8], NC);'//NL// &
+    &'  }'//NL// &
     &'  threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
     &'  for (uint i = lid; i < NB * NC; i += nth) {'//NL// &
     &'    uint m = i % NC, b = i / NC, k0 = uint(kmin[b]);'//NL// &
@@ -286,20 +295,22 @@ character(len=*), parameter :: RTAIL_SRC = &
     &'const size_t row = 2 * size_t(R) * T;'//NL// &
     &'const device float* S = spec + size_t(t) * 2 * R + pb * NC;'//NL// &
     &'threadgroup float Y[4*NJP*NC];'//NL// &
-    &'simdgroup_float8x8 acc[4][2][NC/8];'//NL// &
-    &'for (uint c = 0; c < 4; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p) acc[c][i][p] = simdgroup_float8x8(0.0f);'//NL// &
-    &'for (uint m = 0; m < NM; m += 8) {'//NL// &
-    &'  for (uint c = 0; c < 4; ++c) {'//NL// &
-    &'    simdgroup_float8x8 w[2], x[NC/8];'//NL// &
-    &'    for (uint i = 0; i < 2; ++i) simdgroup_load(w[i], tab + (c*NJP + sg*16 + i*8)*NM + m, NM);'//NL// &
-    &'    const device float* s = S + (2*m + (c & 1)) * row + (c >= 2 ? R : 0);'//NL// &
-    &'    for (uint p = 0; p < NC/8; ++p) simdgroup_load(x[p], s + p*8, 2*row);'//NL// &
-    &'    for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
-    &'      simdgroup_multiply_accumulate(acc[c][i][p], w[i], x[p], acc[c][i][p]);'//NL// &
+    &'for (uint j0 = sg * 16; j0 < NJP; j0 += nsg * 16) {'//NL// &
+    &'  simdgroup_float8x8 acc[4][2][NC/8];'//NL// &
+    &'  for (uint c = 0; c < 4; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p) acc[c][i][p] = simdgroup_float8x8(0.0f);'//NL// &
+    &'  for (uint m = 0; m < NM; m += 8) {'//NL// &
+    &'    for (uint c = 0; c < 4; ++c) {'//NL// &
+    &'      simdgroup_float8x8 w[2], x[NC/8];'//NL// &
+    &'      for (uint i = 0; i < 2; ++i) simdgroup_load(w[i], tab + (c*NJP + j0 + i*8)*NM + m, NM);'//NL// &
+    &'      const device float* s = S + (2*m + (c & 1)) * row + (c >= 2 ? R : 0);'//NL// &
+    &'      for (uint p = 0; p < NC/8; ++p) simdgroup_load(x[p], s + p*8, 2*row);'//NL// &
+    &'      for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
+    &'        simdgroup_multiply_accumulate(acc[c][i][p], w[i], x[p], acc[c][i][p]);'//NL// &
+    &'    }'//NL// &
     &'  }'//NL// &
+    &'  for (uint c = 0; c < 4; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
+    &'    simdgroup_store(acc[c][i][p], Y + (c*NJP + j0 + i*8)*NC + p*8, NC);'//NL// &
     &'}'//NL// &
-    &'for (uint c = 0; c < 4; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
-    &'  simdgroup_store(acc[c][i][p], Y + (c*NJP + sg*16 + i*8)*NC + p*8, NC);'//NL// &
     &'threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
     &'for (uint i = lid; i < NJ * NC; i += nth) {'//NL// &
     &'  float ee = Y[i], eo = Y[NJP*NC + i], oe = Y[2*NJP*NC + i], oo = Y[3*NJP*NC + i];'//NL// &
@@ -346,7 +357,7 @@ character(len=*), parameter :: RTAIL_WIDE_SRC = &
     &'const uint npb = R / NC, pb = tg % npb, t = tg / npb;'//NL// &
     &'if (t >= NPT) return;'//NL// &
     &'const uint lid = thread_index_in_threadgroup, nth = threads_per_threadgroup.x;'//NL// &
-    &'const uint sg = simdgroup_index_in_threadgroup, lane = thread_index_in_simdgroup;'//NL// &
+    &'const uint sg = simdgroup_index_in_threadgroup, lane = thread_index_in_simdgroup, nsg = nth / 32;'//NL// &
     &'const size_t row = 2 * size_t(R) * T;'//NL// &
     &'const device float* S = spec + size_t(t) * 2 * R + pb * NC;'//NL// &
     &'const uint NJH = NJP / 2, NCH = NJH / 32, q4 = NROT / 4, h = NROT / 2;'//NL// &
@@ -358,15 +369,17 @@ character(len=*), parameter :: RTAIL_WIDE_SRC = &
     &'uint rlo[2] = {NROT, NROT}, pick = NROT, hs = 2, ks = 0;'//NL// &
     &'for (uint pass = 0; pass < 3; ++pass) {'//NL// &
     &'  const uint jh = pass == 1 ? 1u : 0u, j0 = jh * NJH;'//NL// &
-    &'  simdgroup_float8x8 acc[4][2];'//NL// &
-    &'  for (uint c = 0; c < 4; ++c) for (uint i = 0; i < 2; ++i) acc[c][i] = simdgroup_float8x8(0.0f);'//NL// &
-    &'  for (uint m = 0; m < NM; m += 8) for (uint c = 0; c < 4; ++c) {'//NL// &
-    &'    simdgroup_float8x8 w[2], x;'//NL// &
-    &'    for (uint i = 0; i < 2; ++i) simdgroup_load(w[i], tab + (c*NJP + j0 + sg*16 + i*8)*NM + m, NM);'//NL// &
-    &'    simdgroup_load(x, S + (2*m + (c & 1)) * row + (c >= 2 ? R : 0), 2*row);'//NL// &
-    &'    for (uint i = 0; i < 2; ++i) simdgroup_multiply_accumulate(acc[c][i], w[i], x, acc[c][i]);'//NL// &
+    &'  for (uint s0 = sg * 16; s0 < NJH; s0 += nsg * 16) {'//NL// &
+    &'    simdgroup_float8x8 acc[4][2];'//NL// &
+    &'    for (uint c = 0; c < 4; ++c) for (uint i = 0; i < 2; ++i) acc[c][i] = simdgroup_float8x8(0.0f);'//NL// &
+    &'    for (uint m = 0; m < NM; m += 8) for (uint c = 0; c < 4; ++c) {'//NL// &
+    &'      simdgroup_float8x8 w[2], x;'//NL// &
+    &'      for (uint i = 0; i < 2; ++i) simdgroup_load(w[i], tab + (c*NJP + j0 + s0 + i*8)*NM + m, NM);'//NL// &
+    &'      simdgroup_load(x, S + (2*m + (c & 1)) * row + (c >= 2 ? R : 0), 2*row);'//NL// &
+    &'      for (uint i = 0; i < 2; ++i) simdgroup_multiply_accumulate(acc[c][i], w[i], x, acc[c][i]);'//NL// &
+    &'    }'//NL// &
+    &'    for (uint c = 0; c < 4; ++c) for (uint i = 0; i < 2; ++i) simdgroup_store(acc[c][i], Y + (c*NJH + s0 + i*8)*NC, NC);'//NL// &
     &'  }'//NL// &
-    &'  for (uint c = 0; c < 4; ++c) for (uint i = 0; i < 2; ++i) simdgroup_store(acc[c][i], Y + (c*NJH + sg*16 + i*8)*NC, NC);'//NL// &
     &'  threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
     &'  for (uint i = lid; i < NJH * NC; i += nth) {'//NL// &
     &'    float ee = Y[i], eo = Y[NJH*NC + i], oe = Y[2*NJH*NC + i], oo = Y[3*NJH*NC + i];'//NL// &
@@ -536,13 +549,12 @@ character(len=*), parameter :: COPIES_SRC = &
     &'const int qt = part[4*qc];'//NL// &
     &'if (qt < 0) return;'//NL// &
     &'const uint lid = thread_index_in_threadgroup, nth = threads_per_threadgroup.x;'//NL// &
-    &'const uint sg = simdgroup_index_in_threadgroup;'//NL// &
+    &'const uint sg = simdgroup_index_in_threadgroup, nsg = nth / 32;'//NL// &
     &'const uint h = PF / 2;'//NL// &
     &'const device float2* X = (const device float2*)x + (size_t(qt) * NK + k) * PF;'//NL// &
     &'const device float2* A = (const device float2*)ang + k * PF;'//NL// &
     &'const float2 c0 = float2(cen[2*qc], cen[2*qc+1]);'//NL// &
     &'threadgroup float F[4/NH][NJO][NC];'//NL// &
-    &'const uint m0 = sg * 16;'//NL// &
     &'for (uint hp = 0; hp < NH; ++hp) {'//NL// &
     &'  for (uint i = lid; i < NJP * NC; i += nth) {'//NL// &
     &'    uint m = i % NC, j = i / NC;'//NL// &
@@ -561,20 +573,27 @@ character(len=*), parameter :: COPIES_SRC = &
     &'    for (uint c = 0; c < 4/NH; ++c) F[c][j][m] = f[hp + c*NH];'//NL// &
     &'  }'//NL// &
     &'  threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
-    &'  simdgroup_float8x8 acc[4/NH][2][NC/8];'//NL// &
-    &'  for (uint c = 0; c < 4/NH; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p) acc[c][i][p] = simdgroup_float8x8(0.0f);'//NL// &
-    &'  if (2 * m0 < NB && k >= uint(kmin[min(2 * m0, NB - 1)])) {'//NL// &
+    &'  simdgroup_float8x8 acc[SPS][4/NH][2][NC/8];'//NL// &
+    &'  for (uint s = 0; s < SPS; ++s) for (uint c = 0; c < 4/NH; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
+    &'    acc[s][c][i][p] = simdgroup_float8x8(0.0f);'//NL// &
+    &'  for (uint s = 0; s < SPS; ++s) {'//NL// &
+    &'    const uint m0 = (s * nsg + sg) * 16;'//NL// &
+    &'    if (m0 >= NM || 2 * m0 >= NB || k < uint(kmin[min(2 * m0, NB - 1)])) continue;'//NL// &
     &'    for (uint j = 0; j < NJP; j += 8) for (uint c = 0; c < 4/NH; ++c) {'//NL// &
     &'      simdgroup_float8x8 w[2], f[NC/8];'//NL// &
     &'      for (uint i = 0; i < 2; ++i) simdgroup_load(w[i], tab + ((hp + c*NH)*NJP + j)*NM + m0 + i*8, NM, ulong2(0), true);'//NL// &
     &'      for (uint p = 0; p < NC/8; ++p) simdgroup_load(f[p], &F[c][j][p*8], NC);'//NL// &
     &'      for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
-    &'        simdgroup_multiply_accumulate(acc[c][i][p], w[i], f[p], acc[c][i][p]);'//NL// &
+    &'        simdgroup_multiply_accumulate(acc[s][c][i][p], w[i], f[p], acc[s][c][i][p]);'//NL// &
     &'    }'//NL// &
     &'  }'//NL// &
     &'  threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
-    &'  for (uint c = 0; c < 4/NH; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
-    &'    simdgroup_store(acc[c][i][p], &F[c][m0 + i*8][p*8], NC);'//NL// &
+    &'  for (uint s = 0; s < SPS; ++s) {'//NL// &
+    &'    const uint m0 = (s * nsg + sg) * 16;'//NL// &
+    &'    if (m0 >= NM) continue;'//NL// &
+    &'    for (uint c = 0; c < 4/NH; ++c) for (uint i = 0; i < 2; ++i) for (uint p = 0; p < NC/8; ++p)'//NL// &
+    &'      simdgroup_store(acc[s][c][i][p], &F[c][m0 + i*8][p*8], NC);'//NL// &
+    &'  }'//NL// &
     &'  threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
     &'  for (uint i = lid; i < NB * NC; i += nth) {'//NL// &
     &'    uint m = i % NC, b = i / NC, k0 = uint(kmin[b]);'//NL// &
@@ -1184,7 +1203,7 @@ contains
         type(mlx_custom_kernel_spec) :: s
         real(real32), allocatable :: tab(:,:,:), cs(:,:,:)
         integer,      allocatable :: hm(:), kh(:), km(:)
-        integer      :: st, njp, nth, b, k, j, i, nbh, nmp
+        integer      :: st, njp, nth, b, k, j, i, nbh, nmp, sps
         real(real64) :: th
         real(real64), parameter :: PI = acos(-1.d0)
         ncalls = 0
@@ -1236,7 +1255,7 @@ contains
         ! spectra
         njp = pad(self%pftsz/2 + 1, 16*self%npart**2)
         nmp = pad(self%nmc, 16)
-        nth = (nmp/16) * 32
+        call strip_groups(nmp/16, nth, sps)
         s%name               = 'simple_match_spec'
         s%source             = SPEC_SRC
         s%cuda_source        = SPEC_SRC
@@ -1246,8 +1265,8 @@ contains
         s%threadgroup        = [nth, 1, 1]
         s%output_ranks       = [3]
         s%output_dtypes      = [MLX_DTYPES%float32]
-        s%template_int_names = [character(len=3) :: 'NJP', 'NJO', 'NC', 'NH']
-        s%template_ints      = [njp, max(njp,nmp), self%nc, self%npart]
+        s%template_int_names = [character(len=3) :: 'NJP', 'NJO', 'NC', 'NH', 'SPS']
+        s%template_ints      = [njp, max(njp,nmp), self%nc, self%npart, sps]
         s%grid               = [(TILE/self%nc)*self%nk*nth, 1, 1]
         s%output_shapes      = [2, TILE, self%ne]
         call self%kspec_t%new(s, status=st)
@@ -1314,7 +1333,8 @@ contains
         if( failed(st, 'the rows'' sums kernel', status, message) ) return
         s = mlx_custom_kernel_spec()
         njp = pad(self%nrots/4 + 1, 16*self%npart**2)
-        nth = (njp/(16*self%npart)) * 32
+        call strip_groups(njp/(16*self%npart), nth, sps)
+        if( self%npart > 1 ) nth = max(nth, 32*self%nc)
         s%input_names        = [character(len=4) :: 'spec', 'tab', 'pq', 'u', 'dims']
         s%output_names       = [character(len=4) :: 'dist', 'irot', 'low']
         s%grid               = [(self%r/self%nc)*TILE*nth, 1, 1]
@@ -1456,7 +1476,7 @@ contains
         real(real32), allocatable :: tab(:,:,:), shm(:,:)
         integer,      allocatable :: koff(:), kmin(:)
         real(real32) :: fitpar(8)
-        integer      :: st, njp, nmp, nth, cb, iq
+        integer      :: st, njp, nmp, nth, cb, iq, sps
         associate( m => self%maps(imap) )
             m%nkb = lat%kstop - self%kfrom + 1
             m%nsh = lat%nsh
@@ -1500,7 +1520,7 @@ contains
             m%fitpar = mlx_from(fitpar)
             njp = pad(self%pftsz/2 + 1, 16*self%npart**2)
             nmp = pad(m%nmc, 16)
-            nth = (nmp/16) * 32
+            call strip_groups(nmp/16, nth, sps)
             s%name               = 'simple_match_copies'
             s%source             = COPIES_SRC
             s%cuda_source        = COPIES_SRC
@@ -1512,8 +1532,8 @@ contains
             s%output_shapes      = [2*m%s, QCAP, m%ne]
             s%output_ranks       = [3]
             s%output_dtypes      = [MLX_DTYPES%float32]
-            s%template_int_names = [character(len=4) :: 'NC', 'NJP', 'NJO', 'QCAP', 'NH']
-            s%template_ints      = [self%nc, njp, max(njp,nmp), QCAP, self%npart]
+            s%template_int_names = [character(len=4) :: 'NC', 'NJP', 'NJO', 'QCAP', 'NH', 'SPS']
+            s%template_ints      = [self%nc, njp, max(njp,nmp), QCAP, self%npart, sps]
             call m%copies%new(s, status=st)
             if( failed(st, 'the copies'' kernel', status, message) ) return
             s = mlx_custom_kernel_spec()
@@ -1994,6 +2014,16 @@ contains
     end subroutine screen
 
     ! the entries' starts of the bins for n of them, the added ones empty
+    ! the threads a group of a kernel over nstrips strips of 16 rows, and the strips each simdgroup takes
+    pure subroutine strip_groups( nstrips, nth, sps )
+        integer, intent(in)  :: nstrips
+        integer, intent(out) :: nth, sps
+        integer :: nsg
+        nsg = max(1, min(nstrips, NSG_MAX))
+        nth = 32 * nsg
+        sps = (nstrips + nsg - 1) / nsg
+    end subroutine strip_groups
+
     function padded_offsets( koff, n ) result( o )
         integer, intent(in) :: koff(:), n
         integer :: o(n+1), m

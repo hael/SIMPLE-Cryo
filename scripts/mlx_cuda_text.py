@@ -414,15 +414,17 @@ def rows_dims(T=0, R=0, NK=0, NPT=0, NJ=0, NM=0, NROT=0, R0=0, MINP=0, NSP=0, NS
     return ints([T, R, NK, NPT, NJ, NM, NROT, R0, MINP, NSP, NST, 0])
 
 
-def case_spec(NC, NH):
-    PF, NK, N, NM, NB = 24, 5, 32, 16, 20
+def case_spec(NC, NH, NM=16, NB=20, NSG=1):
+    # NSG simdgroups a group over NM // 16 strips: each takes SPS of them, the last ones past NM none
+    PF, NK, N = 24, 5, 32
     NJP = 16 * NH * NH
+    SPS = (NM // 16 + NSG - 1) // NSG
     kmin, koff = band(NB, NK, 6)
     return {'inputs': {'x': rnd([N, NK, PF, 2], -1., 1., 11), 'tab': rnd([4, NJP, NM], -1., 1., 12), 'kmin': ints(kmin),
                        'koff': ints(koff), 'par': ([8], [-1., 0., 0., 0., 0., 0., 0., 0.]),
                        'dims': ints([N, PF, NK, NB, NM, 0, 0, 0])},
-            'outputs': {'out': [koff[-1], N, 2]}, 'grid': (N // NC) * NK * 32, 'group': 32,
-            'ints': {'NJP': NJP, 'NJO': max(NJP, NM), 'NC': NC, 'NH': NH}}
+            'outputs': {'out': [koff[-1], N, 2]}, 'grid': (N // NC) * NK * 32 * NSG, 'group': 32 * NSG,
+            'ints': {'NJP': NJP, 'NJO': max(NJP, NM), 'NC': NC, 'NH': NH, 'SPS': SPS}}
 
 
 def case_pow(cplx):
@@ -449,11 +451,12 @@ def case_sums():
             'ints': {'TM': TM, 'RN': RN, 'NPB': NPB}}
 
 
-def case_rows(NC, wide):
-    # the wide form draws a pair a group of 32: its block holds at least NC of them
+def case_rows(NC, wide, NROT=None, NJP=None):
+    # the wide form draws a pair a group of 32: its block holds NC of them; a simdgroup loops over the ring's strips
     T, R, NM = 2, 32, 8
-    NROT, NJP = (600, 256) if wide else (48, 16)
-    nth = NJP if wide else 32
+    if NROT is None:
+        NROT, NJP = (600, 256) if wide else (48, 16)
+    nth = 32 * NC if wide else 32
     pq = [0.] * (T * NQ)
     for t in range(T):
         pq[t * NQ], pq[t * NQ + 1] = 0.05 + 0.01 * t, 6. + t
@@ -515,17 +518,18 @@ def case_best():
             'outputs': {'lst': [QCAP, NST * NPER]}, 'grid': QCAP * NST * 64, 'group': 64, 'ints': {'NS': 64, 'RN': RN}}
 
 
-def case_copies(NC, NH):
-    S, PF, NK, NKB, NB, NM, QCAP, T = 16, 24, 5, 3, 12, 16, 2, 3
+def case_copies(NC, NH, NM=16, NB=12, NSG=1):
+    S, PF, NK, NKB, QCAP, T = 16, 24, 5, 3, 2, 3
     NJP = 16 * NH * NH
+    SPS = (NM // 16 + NSG - 1) // NSG
     kmin, koff = band(NB, NKB, 5)
     return {'inputs': {'x': rnd([T, NK, PF, 2], -1., 1., 26), 'ang': rnd([NK, PF, 2], -0.3, 0.3, 27),
                        'shm': rnd([S, 4], -2., 2., 28), 'cen': rnd([QCAP, 2], -1., 1., 29),
                        'tab': rnd([4, NJP, NM], -1., 1., 30), 'kmin': ints(kmin), 'koff': ints(koff),
                        'part': ([QCAP, 4], [2, 0, 0, 0, -1, 0, 0, 0]),
                        'dims': map_dims(S=S, PF=PF, NK=NK, NKB=NKB, NB=NB, NM=NM)},
-            'outputs': {'out': [koff[-1], QCAP, S, 2]}, 'grid': (S // NC) * NKB * QCAP * 32, 'group': 32,
-            'ints': {'NC': NC, 'NJP': NJP, 'NJO': max(NJP, NM), 'QCAP': QCAP, 'NH': NH}}
+            'outputs': {'out': [koff[-1], QCAP, S, 2]}, 'grid': (S // NC) * NKB * QCAP * 32 * NSG, 'group': 32 * NSG,
+            'ints': {'NC': NC, 'NJP': NJP, 'NJO': max(NJP, NM), 'QCAP': QCAP, 'NH': NH, 'SPS': SPS}}
 
 
 def case_psum():
@@ -772,17 +776,18 @@ def case_view_solve():
 # a kernel's cases: the launches its template integers take, the larger rings' among them
 CASES = {
     'simple_gpu_usable_probe': [case_probe],
-    'simple_match_spec': [lambda: case_spec(16, 1), lambda: case_spec(8, 1), lambda: case_spec(8, 2)],
+    'simple_match_spec': [lambda: case_spec(16, 1), lambda: case_spec(8, 1), lambda: case_spec(8, 2),
+                          lambda: case_spec(8, 1, 48, 90), lambda: case_spec(8, 2, 48, 90, 2)],
     'simple_match_pow_real': [lambda: case_pow(False)],
     'simple_match_pow_cplx': [lambda: case_pow(True)],
     'simple_match_half': [case_half],
     'simple_match_sums': [case_sums],
-    'simple_match_rows': [lambda: case_rows(16, False), lambda: case_rows(8, False)],
-    'simple_match_rows_wide': [lambda: case_rows(8, True)],
+    'simple_match_rows': [lambda: case_rows(16, False), lambda: case_rows(8, False), lambda: case_rows(8, False, 240, 64)],
+    'simple_match_rows_wide': [lambda: case_rows(8, True), lambda: case_rows(8, True, 1200, 512)],
     'simple_match_pool_sort': [case_pool_sort, lambda: case_pool_sort(44, 96, 32)],
     'simple_match_pool_count': [case_pool_count, lambda: case_pool_count(44, 96, 32)],
     'simple_match_best': [case_best],
-    'simple_match_copies': [lambda: case_copies(16, 1), lambda: case_copies(8, 2)],
+    'simple_match_copies': [lambda: case_copies(16, 1), lambda: case_copies(8, 2), lambda: case_copies(8, 2, 32, 40)],
     'simple_match_psum': [case_psum],
     'simple_match_ssums': [case_ssums],
     'simple_match_screen': [lambda: case_screen(16, 1), lambda: case_screen(8, 1), lambda: case_screen(8, 2)],

@@ -366,6 +366,7 @@ contains
         character(len=4), parameter :: CTFS(3)      = ['yes ', 'flip', 'no  ']
         real,             parameter :: MSK_LARGE(4) = [108., 112., 172., 324.]
         integer,          parameter :: BOX_LARGE(4) = [224, 232, 352, 656]
+        real,             parameter :: MSK_MID_TOP  = 160.
         type(pftc_planted_spec) :: spec
         character(len=64)       :: label
         integer                 :: im, icrop, ns, ic
@@ -380,6 +381,12 @@ contains
                 enddo
             enddo
         enddo
+        ! the largest ring of the middle tier the matrix holds: its rows' draw is the heaviest of the one-part form
+        spec        = match_spec(MSK_MID_TOP, 352, 352, 1, CTFS(2))
+        spec%nspace = 8
+        spec%nptcls = 6
+        write(label,'(F4.0,A)') MSK_MID_TOP, ' px mask, box 352, 1008 rotations'
+        call test_gpu_match(spec, trim(label), MATCH_FORM_ALL)
         ! the larger rings: fewer columns a group of the transforms, then smaller matrices, up to the largest ring
         do im = 1, size(MSK_LARGE)
             spec        = match_spec(MSK_LARGE(im), BOX_LARGE(im), BOX_LARGE(im) + 16 * mod(im, 2), 1 + mod(im, 2), CTFS(1 + mod(im, 3)))
