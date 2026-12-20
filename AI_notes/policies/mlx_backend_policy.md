@@ -308,9 +308,9 @@ variates, candidate pairs; with the particles on the device also raw images, par
 kept theirs and those prepared again), MLX's peak and active memory, and the fill's route (`fill route: flow`), its tiles
 (`fill tiles`) and the seconds of the device's matches (`fill device match (s)`). `GPU device wait (s)` is the
 seconds the part's thread spent inside the library's evaluations (the device at work for this part, or queued
-behind another part's work), and `GPU device busy fraction` is that over the table fill's wall (the searches' wall
-in a pass without a table). The parts' waits summed over one fill say how full the device is: near 1 or above, it
-is the limit. The kernel cache adds no line to the record: the start-up's look and device seconds show a filled
+behind another part's work), summed over the whole pass (references, matching, insertion), and `GPU device busy
+fraction` is that over the pass's wall (`match3D total time`), so that it stays at or below 1. The parts' fractions
+summed over one pass say how full the device is: near 1 or above, it is the limit. The kernel cache adds no line to the record: the start-up's look and device seconds show a filled
 cache, and `info_machine` the directory.
 
 ## 6. Tests and where they run

@@ -115,15 +115,17 @@ contains
         close(fnr)
     end subroutine write_resources_cores
 
-    ! the run's survey and allowance, once, without looking at the GPU, under the caps ncpus and ngpus
-    subroutine write_resources_survey( ncpus, ngpus )
+    ! the run's survey and allowance, once, under the caps ncpus and ngpus; look_gpu where the run's plan looked at the
+    ! GPU, so that the record shows the device and the device memory the plan divided
+    subroutine write_resources_survey( ncpus, ngpus, look_gpu )
         use simple_bench_io, only: open_bench_report
         use simple_node,     only: node, allowance
         integer, intent(in) :: ncpus, ngpus
+        logical, intent(in) :: look_gpu
         type(node)      :: survey
         type(allowance) :: allowed
         integer         :: fnr
-        call survey%new(look_gpu=.false.)
+        call survey%new(look_gpu=look_gpu)
         call allowed%new(survey, ncpus, ngpus)
         call open_bench_report(fnr, FAMILY)
         write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'

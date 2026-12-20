@@ -1451,7 +1451,11 @@ static double memory_monitor_elapsed(const struct timespec *timestamp)
 
 #ifdef __linux__
 static int64_t monitor_rss_carry;
-static int64_t bench_rss_carry = -1;
+/* Open benchmarks nest: one carry each, innermost last, -1 where its reset failed; past
+ * RSS_BENCH_DEPTH a benchmark is counted but unmeasured, so begin and end stay paired. */
+#define RSS_BENCH_DEPTH 8
+static int64_t bench_rss_carry[RSS_BENCH_DEPTH];
+static int bench_rss_depth;
 
 static int64_t linux_interval_rss(void)
 {
@@ -1482,7 +1486,8 @@ static int reset_rss_locked(void)
         if (interval > lifetime) lifetime = interval;
         __atomic_store_n(&rss_peak_before_reset, lifetime, __ATOMIC_RELAXED);
         if (memory_monitor.interval_valid && monitor_rss_carry < interval) monitor_rss_carry = interval;
-        if (bench_rss_carry >= 0 && bench_rss_carry < interval) bench_rss_carry = interval;
+        for (int i = 0; i < bench_rss_depth && i < RSS_BENCH_DEPTH; ++i)
+            if (bench_rss_carry[i] >= 0 && bench_rss_carry[i] < interval) bench_rss_carry[i] = interval;
         reset = write(fd, "5", 1) == 1;
     }
     close(fd);
@@ -1627,7 +1632,7 @@ static void memory_monitor_atfork_child(void)
 {
 #ifdef __linux__
     __atomic_store_n(&rss_peak_before_reset, 0, __ATOMIC_RELAXED);
-    bench_rss_carry = -1;
+    bench_rss_depth = 0;
     monitor_rss_carry = 0;
     memory_monitor.interval_valid = 0;
 #endif
@@ -1647,13 +1652,17 @@ static void memory_monitor_register_atfork(void)
                    memory_monitor_atfork_child);
 }
 
-/* An independent benchmark can span any number of monitor boundaries. */
+/* An independent benchmark can span any number of monitor boundaries and enclose other
+ * benchmarks; each begin is paired with one end. */
 void simple_begin_rss_benchmark(void)
 {
 #ifdef __linux__
     pthread_once(&memory_monitor_atfork_once, memory_monitor_register_atfork);
     pthread_mutex_lock(&memory_monitor.mutex);
-    bench_rss_carry = reset_rss_locked() ? 0 : -1;
+    /* the reset first carries the open benchmarks' peaks so far, then the new one starts from it */
+    int reset = reset_rss_locked();
+    if (bench_rss_depth < RSS_BENCH_DEPTH) bench_rss_carry[bench_rss_depth] = reset ? 0 : -1;
+    ++bench_rss_depth;
     pthread_mutex_unlock(&memory_monitor.mutex);
 #endif
 }
@@ -1663,10 +1672,13 @@ int64_t simple_end_rss_benchmark(void)
     int64_t peak = -1;
 #ifdef __linux__
     pthread_mutex_lock(&memory_monitor.mutex);
-    if (bench_rss_carry >= 0) {
-        peak = linux_interval_rss();
-        if (peak >= 0 && bench_rss_carry > peak) peak = bench_rss_carry;
-        bench_rss_carry = -1;
+    if (bench_rss_depth > 0) {
+        --bench_rss_depth;
+        /* the counter was last reset at this benchmark's begin or later, and every later reset carried */
+        if (bench_rss_depth < RSS_BENCH_DEPTH && bench_rss_carry[bench_rss_depth] >= 0) {
+            peak = linux_interval_rss();
+            if (peak >= 0 && bench_rss_carry[bench_rss_depth] > peak) peak = bench_rss_carry[bench_rss_depth];
+        }
     }
     pthread_mutex_unlock(&memory_monitor.mutex);
 #endif

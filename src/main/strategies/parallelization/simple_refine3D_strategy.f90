@@ -1690,6 +1690,7 @@ contains
         use simple_matcher_smpl_and_lplims, only: adopt_run_seed
         use simple_eul_prob_tab_utils,      only: start_shift_state
         use simple_resource_records,        only: write_resources_survey
+        use simple_refine3D_demand,         only: looks_at_gpu
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(inout) :: params
         type(builder),                  intent(inout) :: build
@@ -1700,6 +1701,7 @@ contains
         integer          :: state, box
         logical          :: fall_over, vol_defined
         character(len=8) :: recorded
+        logical          :: l_survey_gpu
         ! deal with #threads for the master process
         call set_master_threads(cline, 'REFINE3D', self%nthr_master)
         ! Local options / flags
@@ -1721,8 +1723,11 @@ contains
         end select
         if( fall_over ) THROW_HARD('no particles found! refine3D distributed master')
         call check_cls3D_field(params, build)
-        ! the node and the run's allowance, once, beside the iterations' records
-        call write_resources_survey(params%ncpus, params%ngpus)
+        ! the node and the run's allowance, once, beside the iterations' records; with the GPU only where the plan
+        ! looked at it (a layout of the command line never opens the device)
+        l_survey_gpu = .false.
+        if( allocated(self%plan) ) l_survey_gpu = looks_at_gpu(params)
+        call write_resources_survey(params%ncpus, params%ngpus, l_survey_gpu)
         ! the run's seed of the keyed draws (the probabilistic routes), before any part is scheduled: continue=yes
         ! reuses the recorded one
         if( params%l_prob_align_mode ) call adopt_run_seed(params, build)
@@ -1976,7 +1981,8 @@ contains
     end subroutine ensure_canonical_sigma2
 
     subroutine distr_execute_iteration(self, params, build, cline, converged)
-        use simple_memory_monitor,          only: mem_report, mem_monitor_is_enabled, memory_sample
+        use simple_memory_monitor,          only: mem_report, mem_monitor_is_enabled, memory_sample, mem_span_begin, &
+            &mem_span_end
         use simple_resource_records,        only: measured_kind
         use simple_syslib,                  only: get_current_footprint_bytes
         use simple_eul_prob_tab_utils,      only: merge_prob_readouts, prob_insert_cone, insert_cone_from_fsc, prob_readout
@@ -1999,7 +2005,7 @@ contains
         real                    :: lp_cone
         integer                 :: state, iter, nptcls_smpl, nthr_here, nthr_glob_here, nthr_commit
         logical                 :: l_followup, l_force_full_first
-        type(memory_sample)     :: smp
+        type(memory_sample)     :: smp, iter_span
         integer(int64)          :: iter_peak, iter_held
         integer(int64)          :: dev_peak, dev_cache, rec_peak, rec_cache
         if( L_BENCH_GLOB )then
@@ -2025,6 +2031,7 @@ contains
         if( mem_monitor_is_enabled() ) call mem_report('iter.'//int2str(iter)//'.reprojection.begin', boundary=.true.)
         iter_peak = -1_int64
         iter_held = get_current_footprint_bytes()
+        call mem_span_begin
         call materialize_reprojection_model_master(self, params, cline, build, dev_peak, dev_cache)
         if( L_BENCH_GLOB ) self%bench%rt_model = toc(self%bench%t_model)
         call mem_report('reprojection.end.sample.begin', boundary=.true., sample=smp)
@@ -2294,7 +2301,14 @@ contains
         endif
         call mem_report('iteration.end', boundary=.true., sample=smp)
         iter_peak = max(iter_peak, smp%interval)
-        call write_master_resources(params, iter_held, iter_peak, measured_kind(smp, .false.), dev_peak, dev_cache)
+        iter_span = mem_span_end()
+        ! the iteration's interval peak where the system keeps one (Linux), else the largest of the monitor's phases
+        if( iter_span%kind /= 0 )then
+            call write_master_resources(params, iter_held, iter_span%interval, measured_kind(iter_span, .false.), &
+                &dev_peak, dev_cache)
+        else
+            call write_master_resources(params, iter_held, iter_peak, measured_kind(smp, .false.), dev_peak, dev_cache)
+        endif
         if( L_BENCH_GLOB ) self%bench%rt_tot = toc(self%bench%t_tot)
     end subroutine distr_execute_iteration
 

@@ -82,9 +82,12 @@ gave.
 
 The `RESOURCES` bench family puts every estimate beside its measured value and names the value's kind: an
 interval footprint (or resident set) high-water mark, a lifetime high-water mark, a sampled maximum of the node,
-or MLX's allocator peak and cache. A value that was not measured is written as -1 and its kind as `missing`; a
-gate that needs it is unverified, never passed. On macOS the footprint keeps freed memory, so a later phase's
-peak includes what an earlier phase freed; compare a part's lifetime peak with the sum of its phases.
+or MLX's allocator peak and cache. On Linux a part's peak is its pass's, the master's its iteration's and the
+native final's its reconstruction's, each over a span (`mem_span_begin`, `mem_span_end`) with `memreport` on or off;
+elsewhere they come from the monitor under `memreport=yes`. A value that was not measured is written as -1 and
+its kind as `missing`; a gate that needs it is unverified, never passed. On macOS the footprint keeps freed
+memory, so a later phase's peak includes what an earlier phase freed; compare a part's lifetime peak with the sum
+of its phases.
 
 ## Rules
 

@@ -1,6 +1,6 @@
 !@descr: the shared final all-particle reconstruction at native sampling
 module simple_final_rec
-use simple_memory_monitor,         only: mem_report, memory_sample
+use simple_memory_monitor,         only: mem_report, memory_sample, mem_span_begin, mem_span_end
 use simple_syslib,                 only: get_current_footprint_bytes
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_commanders_api
@@ -44,7 +44,7 @@ contains
         type(state_weight_set) :: wset
         type(string)           :: vol_name, stkname, automsk, final_automsk
         integer(int64)         :: wset_generation, wset_digest
-        type(memory_sample)    :: final_sample
+        type(memory_sample)    :: final_sample, final_span
         integer(int64)         :: final_held
         real                   :: smpd, mass, ess
         integer                :: ldim(3), state, pop, stkind, ind_in_stk, nptcls, reg_box, iptcl
@@ -93,8 +93,12 @@ contains
         write(logfhandle,'(A,I0)') '>>> FINAL PCG COLD-SOLVE ITERATION BUDGET: ', cline_final%get_iarg('maxits_rec')
         final_held = get_current_footprint_bytes()
         call mem_report('final.native.begin', boundary=.true.)
+        call mem_span_begin
         call xrec3D%execute(cline_final)
         call mem_report('final.native.end', boundary=.true., sample=final_sample)
+        final_span = mem_span_end()
+        ! the final's interval peak where the system keeps one (Linux), else the monitor's
+        if( final_span%kind /= 0 ) final_sample = final_span
         call write_final_resources(params, final_held, final_sample)
         if( .not. l_postprocess .or. params%postprocess == 'no' )then
             do state = 1, params%nstates

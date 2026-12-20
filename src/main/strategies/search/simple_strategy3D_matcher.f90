@@ -69,7 +69,7 @@ contains
     ! file); empty in the other modes
     subroutine refine3D_exec( params, build, cline, which_iter, converged, l_write_partial_recs, readout )
         use simple_cartft_calc,    only: cartft_calc
-        use simple_memory_monitor, only: mem_report
+        use simple_memory_monitor, only: mem_report, mem_span_begin, mem_span_end
         class(parameters),  target,   intent(inout) :: params
         class(builder),     target,   intent(inout) :: build
         class(cmdline),               intent(inout) :: cline
@@ -104,6 +104,7 @@ contains
         integer                 :: nbatches, batchsz_max, batch_start, batch_end, batchsz
         integer                 :: iptcl, fnr, ithr, iptcl_batch, iptcl_map, ibatch, nptcls2update, alloc_status
         type(memory_sample)     :: rec_sample
+        type(memory_sample)     :: pass_sample    ! a part's resident-set peak over its pass
         type(allocation_record) :: alloc          ! a planned part's allocation
         character(len=:), allocatable :: launch_cores ! the cores the process may run on before its first region
         logical        :: l_alloc
@@ -153,6 +154,8 @@ contains
         rt_cart_refs   = 0.
         cart_ref_bytes = 0_int64
         held_start = get_current_footprint_bytes()
+        ! a resident lane runs many passes: its part's peak is the pass's, not the process's
+        if( p_ptr%l_distr_worker ) call mem_span_begin
         call init_ctrl()
         converged = .false.
         l_card_resid = .false.
@@ -210,6 +213,7 @@ contains
             if( ctrl%do_pipeline .and. p_ptr%l_distr_worker ) call write_empty_readout()
             converged = .true.
             call b_ptr%cftc%kill
+            if( p_ptr%l_distr_worker ) pass_sample = mem_span_end()
             call qsys_declare_part_finished(p_ptr, string('simple_strategy3D_matcher :: refine3D_exec'))
             return
         endif
@@ -425,7 +429,10 @@ contains
         ! a resident lane returns the library's cache when its part is done; a pass no lane runs returns it here
         if( .not. p_ptr%l_distr_worker .and. gpu_pass%on_gpu() ) call release_gpu_cache(gpu_cache_active, gpu_cache_left)
         call mem_report('match.rec.end', boundary=.true., sample=rec_sample)
-        if( p_ptr%l_distr_worker ) call write_part_resources
+        if( p_ptr%l_distr_worker )then
+            pass_sample = mem_span_end()
+            call write_part_resources
+        endif
         if( ctrl%do_bench ) rss_after_reconstruction = get_current_rss_bytes()
         call qsys_declare_part_finished(p_ptr, string('simple_strategy3D_matcher :: refine3D_exec'))
         if( ctrl%do_bench )then
@@ -457,9 +464,10 @@ contains
             use simple_resource_demand,  only: demand
             use simple_defs_resources,   only: RES_SAFETY_PART
             type(demand)   :: d
-            integer(int64) :: cache
+            integer(int64) :: cache, measured
             integer        :: band_cmd(2)
             logical        :: l_neigh
+            character(len=:), allocatable :: kind
             ! the device terms are those the plan charges a GPU part (gpu_part_device), the measurement beside them;
             ! the cache is the one the part's budget set
             cache   = gpu_pass%budget%cache_bytes()
@@ -471,15 +479,23 @@ contains
                 &(.not. l_neigh .or. trim(p_ptr%prob_neigh_mode) == 'state'), .not. l_neigh, ctrl%do_buffer_records, &
                 &gpu_pass%on_gpu(), cache, max(0_int64, held_start), gpu_pass%l_particles, d)
             p_ptr%kfromto = band_cmd
+            ! the pass's interval peak where the system keeps one (Linux), else the monitor's lifetime peak
+            if( pass_sample%kind /= 0 )then
+                measured = pass_sample%interval
+                kind     = measured_kind(pass_sample, .false.)
+            else
+                measured = rec_sample%lifetime
+                kind     = measured_kind(rec_sample, .true.)
+            endif
             if( .not. l_alloc )then
                 call write_resources_record(d, p_ptr%which_iter, batchsz_max, nthr_team, &
-                    &trim(ctrl%refine_mode)//'/'//int2str(p_ptr%box_crop), rec_sample%lifetime, &
-                    &measured_kind(rec_sample, .true.), RES_SAFETY_PART, gpu_pass%traffic%peak_bytes(), gpu_pass%traffic%cache_bytes(), &
+                    &trim(ctrl%refine_mode)//'/'//int2str(p_ptr%box_crop), measured, &
+                    &kind, RES_SAFETY_PART, gpu_pass%traffic%peak_bytes(), gpu_pass%traffic%cache_bytes(), &
                     &part=p_ptr%part, numlen=p_ptr%numlen)
             else
                 call write_resources_record(d, p_ptr%which_iter, batchsz_max, nthr_team, &
-                    &trim(ctrl%refine_mode)//'/'//int2str(p_ptr%box_crop), rec_sample%lifetime, &
-                    &measured_kind(rec_sample, .true.), RES_SAFETY_PART, gpu_pass%traffic%peak_bytes(), gpu_pass%traffic%cache_bytes(), &
+                    &trim(ctrl%refine_mode)//'/'//int2str(p_ptr%box_crop), measured, &
+                    &kind, RES_SAFETY_PART, gpu_pass%traffic%peak_bytes(), gpu_pass%traffic%cache_bytes(), &
                     &part=p_ptr%part, numlen=p_ptr%numlen, allocation=alloc%to_text())
                 call write_resources_cores(p_ptr%which_iter, 'process at launch', launch_cores, part=p_ptr%part, &
                     &numlen=p_ptr%numlen)
@@ -528,9 +544,9 @@ contains
                 write(fnr,'(a,i0)') 'match3D GPU batches with kept observations: ', gpu_pass%kept_batches
                 write(fnr,'(a,i0)') 'match3D GPU batches prepared again  : ', gpu_pass%kept_refused
             endif
-            ! the device works inside the table fill of a pass with a table and inside the searches of one without:
-            ! its busy fraction is of that wall
-            call gpu_pass%traffic%write_bench(fnr, 'match3D', wall=real(merge(rt_fill_tab, rt_align, ctrl%do_pipeline), real64))
+            ! the wait is summed over the whole pass (references, matching, insertion): its busy fraction is of the
+            ! pass's wall
+            call gpu_pass%traffic%write_bench(fnr, 'match3D', wall=real(rt_tot, real64))
             write(fnr,'(a,i0)') 'match3D particle buffer budget (bytes): ', buffer_budget
             write(fnr,'(a,i0)') 'match3D particle buffer (bytes)     : ', buffer_bytes
             write(fnr,'(a,a)')  'match3D particle buffer             : ', pass_buffer_status_name(buffer_status)

@@ -44,7 +44,7 @@ threads that were given, or `nthr=0` with its `ncpus` for a count that was left 
 the cores as its parent did (`final_rec_layout`, the final reconstruction). With `nparts=0` the planned layout
 below makes the lanes instead. With `nparts` given the plan
 decides nothing: the survey (without looking at the GPU), the estimates and the records run, and no estimate stops
-or shrinks a layout the command line gave.
+or shrinks a layout the command line gave. The survey's record looks at the GPU only where the plan did.
 
 The master's layout has one owner on both paths, `simple_master_layout.f90`. A distributed master and its parts
 compute in turn, so the master's team is every core of the allowance (`master_threads`: the processors the process
@@ -93,10 +93,12 @@ bytes the part reports, the observations it kept. A new client adds its estimato
 
 Every estimate is written beside its measured value, and every measured value names its kind:
 
-- a part: the lifetime high-water mark of its process (a worker lives one iteration), of its footprint on macOS
-  or its resident set on Linux;
-- the master: the largest interval peak of its iteration's phases, each phase closed by a boundary marker;
-- the native final: its interval peak;
+- a part: on Linux the resident-set peak of its pass (a resident lane runs many passes), measured over a span
+  (`mem_span_begin`, `mem_span_end`) with `memreport` on or off; elsewhere the lifetime footprint high-water mark
+  of its process under `memreport=yes`;
+- the master: on Linux the resident-set peak over its iteration's span; elsewhere the largest interval peak of its
+  iteration's phases under `memreport=yes`, each phase closed by a boundary marker;
+- the native final: its interval peak, the same way;
 - the GPU: MLX's allocator peak and the size of its cache of freed buffers, as the devices note them; for the
   master, the larger peak of the iteration's reprojection model and assembly (each device resets the peak when it
   is made) and the assembly's cache. The native final's record keeps -1: its assembly runs behind a commander and

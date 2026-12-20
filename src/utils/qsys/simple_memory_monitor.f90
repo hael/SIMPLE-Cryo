@@ -5,12 +5,13 @@ use simple_cmdline,              only: cmdline
 use simple_defs,                 only: STDLEN, logfhandle
 use simple_string,               only: string
 use simple_syslib,               only: get_current_rss_bytes, get_peak_rss_bytes, get_process_id, &
-    &memory_monitor_start_c, memory_monitor_report_c, memory_monitor_stop_c, memory_sample
+    &memory_monitor_start_c, memory_monitor_report_c, memory_monitor_stop_c, memory_sample, begin_rss_benchmark, &
+    &end_rss_benchmark
 implicit none
 private
 
 public :: mem_monitor_init, mem_monitor_finish, mem_monitor_is_enabled
-public :: mem_report, memory_sample, run_all_memory_monitor_tests
+public :: mem_report, memory_sample, mem_span_begin, mem_span_end, run_all_memory_monitor_tests
 
 interface
     module subroutine run_all_memory_monitor_tests()
@@ -78,6 +79,24 @@ contains
         if( present(sample) ) sample = reading
         call log_sample(trim(phase), reading%elapsed, reading%current_rss, reading%peak_rss)
     end subroutine mem_report
+
+    ! opens a span of this process whose resident-set peak mem_span_end returns, with the monitor on or off;
+    ! spans nest, and every begin is paired with one end on every path
+    subroutine mem_span_begin
+        call begin_rss_benchmark()
+    end subroutine mem_span_begin
+
+    ! closes the innermost span: its peak as an interval resident-set sample, kind missing where the system keeps no
+    ! peak it can reset (Linux keeps one)
+    function mem_span_end() result( sample )
+        type(memory_sample) :: sample
+        sample             = memory_sample()
+        sample%interval    = end_rss_benchmark()
+        sample%current_rss = get_current_rss_bytes()
+        sample%peak_rss    = get_peak_rss_bytes()
+        sample%lifetime    = sample%peak_rss
+        if( sample%interval >= 0_c_int64_t ) sample%kind = 2_c_int
+    end function mem_span_end
 
     ! Stop periodic sampling, emit the final sample, and close telemetry.
     subroutine mem_monitor_finish

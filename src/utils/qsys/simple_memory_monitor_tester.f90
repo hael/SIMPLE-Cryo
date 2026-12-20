@@ -156,7 +156,40 @@ contains
             endif
         endif
         call leave_fixture(cwd, root, failures)
+#ifdef __linux__
+        call test_nested_spans
+#endif
     end subroutine
+
+#ifdef __linux__
+    ! an inner span resets the kernel's peak: the outer span still returns the plant made before it, the inner one
+    ! does not, and an end without a begin is missing
+    subroutine test_nested_spans
+        type(memory_sample) :: inner, outer, unpaired
+        type(c_ptr)         :: plant
+        integer(int64)      :: planted, base
+        integer             :: stat
+        write(*,'(A)') 'test_nested_spans'
+        planted = 64_int64 * 1024_int64**2
+        base    = get_current_rss_bytes()
+        call mem_span_begin
+        plant = map_plant(int(planted,c_size_t))
+        call assert_true(c_associated(plant), 'span calibration pages were mapped and touched')
+        if( c_associated(plant) )then
+            stat = unmap_plant(plant, int(planted,c_size_t))
+            call assert_true(stat == 0, 'span calibration pages were unmapped')
+        endif
+        call mem_span_begin
+        inner = mem_span_end()
+        outer = mem_span_end()
+        unpaired = mem_span_end()
+        call assert_true(outer%kind == 2 .and. outer%interval >= base + planted - planted / 20, &
+            'the outer span keeps the plant made before the inner span reset the peak')
+        call assert_true(inner%kind == 2 .and. inner%interval < base + planted / 2, &
+            'the inner span holds only what it saw')
+        call assert_true(unpaired%kind == 0 .and. unpaired%interval == -1, 'an end without a begin is missing')
+    end subroutine test_nested_spans
+#endif
 
     subroutine read_row(line, row)
         character(len=*),  intent(in)  :: line
