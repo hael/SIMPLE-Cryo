@@ -71,6 +71,8 @@ Claude Code drops a broken import without a word, and `scripts/simple_check.py g
 - `simple-modern-fortran`: SIMPLE's own Fortran rules, generated sources, OpenMP, testers.
 - `simple-utils` maps the owners of shared utilities and test support under `src/utils/`.
 - `simple-fortran-style`: declaration layout and `scripts/house/align_fortran_decls.py`.
+- `verify`: how a change is built and run before it is handed over; it takes the place of Claude Code's own
+  `/verify`.
 - Workflow skills: `simple-solve2d`, `simple-refine3d`, `simple-solve3d-importance-sampling`,
   `simple-cluster-cavgs-quality`, `simple-frac-update-trailing`, `simple-nonuniform-regularization`,
   `simple-dead-code`, `simple-docs-site`.
