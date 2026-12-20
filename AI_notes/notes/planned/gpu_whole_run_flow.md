@@ -119,6 +119,10 @@ each scaling point.
 12. (2026-12-20, revised) Track repeated bgal outcomes at fixed seeds 1, 6 and 9 alongside R9. Report the
     lower tail and time to a satisfactory solution. Preserve failures and investigate a divergence before
     attributing it to scheduling. No change to R9 or to scientific convergence criteria.
+13. (2026-12-20, Hans) Phase 3 keeps the continuous view solver's reference cube on the card as well as the polar
+    model. In `solve3D`'s late stages (`cont_view=lm` by default) every part reads the Cartesian references, builds
+    the view calculator and uploads the cube each pass; there a part's reference preparation rose from at most 0.31
+    to 0.76–1.01 s on PorF ([Blackwell report](../completed/blackwell_porf_solve3D_bench_report.md), section 4).
 
 Run defaults for review include the equal 30-thread budget, the simpler implementation on a timing tie,
 the SHC timing scope, repeat counts and diagnostic threshold in section 6. These are experimental choices for the M5.
@@ -324,10 +328,13 @@ tree, identity and the S1 reliability check. Do not carry two schedulers into Ph
 
 ### Phase 3. Keep references on the card
 
-Feed the model's polar references directly to matching. List consumers outside the pass before removing any
-intermediate file. Preserve required writes at project and stage boundaries.
-Exit requires zero reference file reads and zero redundant reference uploads in a resident pass, reference
-agreement against the file route, and section 5's runs.
+Feed the model's polar references directly to matching. Under `cont_view` feed the view solver its reference
+cube the same way (decision 13): today a pass reads the Cartesian references (`read_cart_refvols_view`), builds
+`cftc_view` and `pcont`, and uploads the cube in `polarft_cont_calc%adopt_device` (8 × (lw+1)(2lw+1)² bytes for
+each state and half, lw = padf × kmax + 1). List consumers outside the pass before removing any intermediate
+file. Preserve required writes at project and stage boundaries.
+Exit requires zero reference file reads and zero redundant reference uploads, polar and view, in a resident pass,
+agreement of both against the file route, and section 5's runs.
 
 ### Phase 4. Keep reconstruction sums on the card
 
@@ -390,6 +397,7 @@ Paths below are relative to `src/main/` unless they start with a repository-leve
 | `strategies/search/simple_strategy3D_matcher.f90`, `simple_matcher_refvol_utils.f90`, `simple_matcher_gpu_pass.f90` | Pass routing, batches, references and sums | 0–4 |
 | `strategies/search/simple_strategy3D_shc.f90`, `simple_strategy3D_srch.f90`, `simple_strategy3D_utils.f90`, `simple_strategy3D_alloc.f90` | Coverage, walk and host scratch | 0–2 |
 | `pftc/simple_pftc_device.f90`, `pftc/mlx/simple_pftc_match_device_mlx.f90` | Scores, queue, references and accounting | 0–3, 7 |
+| `pftc/simple_polarft_cont_calc.f90`, `pftc/simple_pftc_view_device.f90`, `pftc/mlx/simple_pftc_view_device_mlx.f90`, `cftc/simple_cartft_calc.f90` | The view solver's reference cube | 3 |
 | `pftc/mlx/` kernel texts | SHC scores only if needed | 1 |
 | `volume/` | Records, sums, finalize, half maps, holder and peaks. Kernel edits only in Phase 5 | 0, 4, 5, 7 |
 | `nu_filt/` | NU from the holder and envelope passes | 5, 6 |
