@@ -131,8 +131,8 @@ def selftest():
 def run(ctx):
     if selftest():
         return 1
-    found = {rule: {} for rule in ADVICE}
-    for rel in ctx.sources():
-        for rule, hits in forms(ctx.read(rel)).items():
+    found, rels = {rule: {} for rule in ADVICE}, ctx.sources()
+    for rel, hits_of in zip(rels, ctx.map_sources(forms, rels)):
+        for rule, hits in hits_of.items():
             found[rule][rel] = hits
     return max([ctx.judge(rule, found[rule], ADVICE[rule]) for rule in LEDGER_RULES])

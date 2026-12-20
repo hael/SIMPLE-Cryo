@@ -76,13 +76,17 @@ def private_procedures(lines):
     return {n for n in plain if n not in public and n not in bound and n not in KEYWORDS}
 
 
-def findings(sources):
-    """['path:line calls name, ...'] over {path: text}"""
-    lines = {rel: code_lines(sources[rel]) for rel in sources}
+MODULE_LINE = re.compile(r"\s*module\s+(\w+)\s*$")
+
+
+def findings(sources, lines=None):
+    """['path:line calls name, ...'] over {path: text}, or over {path: code_lines(text)} given as lines"""
+    if lines is None:
+        lines = {rel: code_lines(sources[rel]) for rel in sources}
     modfile = {}
     for rel in lines:
         for l in lines[rel]:
-            m = re.match(r"\s*module\s+(\w+)\s*$", l)
+            m = MODULE_LINE.match(l)
             if m and m.group(1) not in ("procedure", "subroutine", "function"):
                 modfile[m.group(1)] = rel
     bad, private = [], {}
@@ -141,7 +145,8 @@ def selftest():
 def run(ctx):
     if selftest():
         return 1
-    bad = findings({rel: ctx.read(rel) for rel in ctx.sources()})
+    rels = ctx.sources()
+    bad = findings(None, dict(zip(rels, ctx.map_sources(code_lines, rels))))
     for b in bad:
         print("submodule_linkage:", b)
     if bad:

@@ -1,4 +1,7 @@
-"""Exercise the build entry points in a disposable checkout without a compiler."""
+"""Exercise the build entry points in a disposable checkout without a compiler, and the parallel runner of the
+static gate's checks."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +12,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from house import check
+from house.fsrc import depth0, strip_comment
 FRESH = ('compile_clean.sh', 'compile_debug.sh', 'compile_gui.sh')
 
 
@@ -177,6 +183,38 @@ step() {
         self.assertEqual(self.build_with(*args, fail='configure', status=17), ['static', 'configure'])
         cache.write_text('BUILD_TESTS:BOOL=OFF\n')
         self.assertEqual(self.build_with(*args), ['static', 'configure', 'compile', 'install'])
+
+
+class HouseCheckRunner(unittest.TestCase):
+    """check.py spreads file loops over processes and runs `all` a check a process; both give what one process gives"""
+
+    def test_map_keeps_the_order_in_place_and_spread(self):
+        ctx = check.Context(str(ROOT), jobs=2)
+        lines = ['x = %d ! note %d' % (i, i) for i in range(3 * check.MAP_ITEMS_PER_JOB)]
+        for items in (lines[:5], lines):
+            self.assertEqual(ctx.map(strip_comment, items), ['x = %d ' % i for i in range(len(items))])
+        calls = ['f(a, b), %d' % i for i in range(3 * check.MAP_ITEMS_PER_JOB)]
+        self.assertEqual(ctx.map(depth0, calls, ','), [7] * len(calls))
+
+    def test_map_sources_reads_where_it_runs(self):
+        parent = os.environ.get('TMPDIR') or (ROOT if os.access(ROOT, os.W_OK) else None)
+        with tempfile.TemporaryDirectory(prefix='SIMPLE_TEST_house_', dir=parent) as tmp:
+            rels = ['f%03d.f90' % i for i in range(3 * check.MAP_ITEMS_PER_JOB)]
+            for i, rel in enumerate(rels):
+                Path(tmp, rel).write_text('!' * i)
+            self.assertEqual(check.Context(tmp, jobs=2).map_sources(len, rels), list(range(len(rels))))
+
+    def test_checks_apart_report_what_one_process_reports(self):
+        err = StringIO()
+        with redirect_stdout(StringIO()), redirect_stderr(err):
+            statuses, counts, below = check.run_apart(str(ROOT), False, ['visibility', 'no_such_check'], 2)
+        ctx = check.Context(str(ROOT), jobs=1)
+        with redirect_stdout(StringIO()):
+            status = check.run_check('visibility', ctx)
+        self.assertEqual(statuses, [status, 2])
+        self.assertEqual(counts, ctx.counts)
+        self.assertEqual(below, ctx.below)
+        self.assertIn('unknown check no_such_check', err.getvalue())
 
 
 if __name__ == '__main__':

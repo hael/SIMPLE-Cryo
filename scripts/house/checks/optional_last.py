@@ -59,6 +59,10 @@ def header(stmt):
     return m.group(2), [a.strip().lower() for a in m.group(3).split(',') if a.strip()]
 
 
+def misordered_in(text):
+    return misordered(text.split('\n'))
+
+
 def misordered(lines):
     """[(line, procedure, [required dummies after an optional])]"""
     out, cur = [], None
@@ -105,9 +109,7 @@ def run(ctx):
     if selftest():
         return 1
     prefixes = tuple(a.rstrip('/') for a in ctx.args)
-    found = {}
-    for rel in ctx.sources():
-        if not prefixes or any(rel == p or rel.startswith(p + '/') for p in prefixes):
-            found[rel] = [(line, '%s: required after an optional: %s' % (name, ', '.join(late)))
-                          for line, name, late in misordered(ctx.read(rel).split('\n'))]
+    rels = [rel for rel in ctx.sources() if not prefixes or any(rel == p or rel.startswith(p + '/') for p in prefixes)]
+    found = {rel: [(line, '%s: required after an optional: %s' % (name, ', '.join(late))) for line, name, late in hits]
+             for rel, hits in zip(rels, ctx.map_sources(misordered_in, rels))}
     return ctx.judge('optional_last', found, 'move the required dummies ahead of the optional ones and update the callers')

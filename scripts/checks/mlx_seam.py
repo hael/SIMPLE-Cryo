@@ -80,9 +80,9 @@ def kind_of(rel):
     return "host", None
 
 
-def read(root, rel):
+def read_path(path):
     """the raw lines, and the lines without comments and strings"""
-    with open(os.path.join(root, rel), errors="replace") as fh:
+    with open(path, errors="replace") as fh:
         raw = fh.read().split("\n")
     code = []
     for line in raw:
@@ -94,9 +94,42 @@ def read(root, rel):
     return raw, code
 
 
-def check(root):
-    """the violations found in the tree under root, as (rule, file, line number, text)"""
+def scan(path):
+    """what the rules need of one file, read without the rest of the tree: the modules and submodules it defines,
+    its imports as (line, module, only-list, text), its USE_MLX tests and whether it has an #else, its changes of the
+    library's process state, its first name ending in _mlx and its imports of mlxf"""
+    raw, code = read_path(path)
+    defines, uses, state, named = [], [], [], None
+    for i, line in enumerate(code):
+        m = MODULE_RE.match(line)
+        if m:
+            defines.append(m.group(1).lower())
+        m = SUBMODULE_RE.match(line)
+        if m:
+            defines.append(m.group(2).lower())
+            # a submodule sees all of its parent: the parent counts as imported whole
+            uses.append((i + 1, m.group(1).split(":")[0].lower(), False, line.strip()))
+        m = USE_RE.match(line)
+        if m:
+            uses.append((i + 1, m.group(1).lower(), bool(m.group(2)), line.strip()))
+        m = PROCESS_STATE_RE.search(line)
+        if m:
+            state.append((i + 1, m.group(1)))
+        if named is None:
+            m = NAME_MLX_RE.search(line)
+            if m:
+                named = (i + 1, m.group(1))
+    tests = [i + 1 for i, l in enumerate(raw) if re.match(r"\s*#\s*if.*\bUSE_MLX\b", l)]
+    has_else = any(re.match(r"\s*#\s*else\b", l) for l in raw)
+    return defines, uses, tests, has_else, state, named, mlxf_imports(code)
+
+
+def check(root, each=None):
+    """the violations found in the tree under root, as (rule, file, line number, text); each(fn, paths) maps
+    scan over the files where the caller wants it spread"""
     files = list(fortran_files(root))
+    paths = [os.path.join(root, f) for f in files]
+    scans = dict(zip(files, each(scan, paths) if each else [scan(p) for p in paths]))
     kinds = {f: kind_of(f) for f in files}
     workspace = "src/main/opt/simple_pcg_workspace.f90"
     if workspace in kinds:
@@ -107,38 +140,19 @@ def check(root):
         m = re.match(r"src/main/(\w+)/simple_\w+_device\.[fF]90$", f)
         if m and m.group(1) in device_classes and kinds[f][0] == "host":
             kinds[f] = ("port", m.group(1))
-    defines, uses, raws = {}, {}, {}
+    defines = {}
     for f in files:
-        raw, code = read(root, f)
-        raws[f] = raw
-        uses[f] = []
-        for i, line in enumerate(code):
-            m = MODULE_RE.match(line)
-            if m:
-                defines[m.group(1).lower()] = f
-            m = SUBMODULE_RE.match(line)
-            if m:
-                defines[m.group(2).lower()] = f
-                # a submodule sees all of its parent: the parent counts as imported whole
-                uses[f].append((i + 1, m.group(1).split(":")[0].lower(), False, line.strip()))
-            m = USE_RE.match(line)
-            if m:
-                uses[f].append((i + 1, m.group(1).lower(), bool(m.group(2)), line.strip()))
-        # the names for rule 6, where the file is host code
-        uses[f].append(None)
-        uses[f].append(code)
+        for name in scans[f][0]:
+            defines[name] = f
     bad = []
     general = {m for m, f in defines.items() if f.startswith("src/main/mlx/")}
     for f in files:
         kind, cls = kinds[f]
-        raw = raws[f]
-        code = uses[f][-1]
-        file_uses = uses[f][:-2]
-        tests = [i + 1 for i, l in enumerate(raw) if re.match(r"\s*#\s*if.*\bUSE_MLX\b", l)]
+        _, file_uses, tests, has_else, state, named, mlxf = scans[f]
         if tests:
             if kind not in ("factory", "look"):
                 bad.append((1, f, tests[0], "USE_MLX tested outside a factory and the look at the node"))
-            elif not any(re.match(r"\s*#\s*else\b", l) for l in raw):
+            elif not has_else:
                 bad.append((1, f, tests[0], "USE_MLX tested without an #else branch"))
         for n, mod, only, text in file_uses:
             if mod == "mlxf" and kind not in ("device", "look"):
@@ -160,12 +174,10 @@ def check(root):
                 if not (mod in INTRINSIC or (only and (mod in ("simple_defs", "simple_defs_" + cls) or port_import))):
                     bad.append((5, f, n, "import outside the port interface: " + text))
         if kind != "look":
-            for i, line in enumerate(code):
-                m = PROCESS_STATE_RE.search(line)
-                if m:
-                    bad.append((8, f, i + 1, "the library's process state changed outside a session: " + m.group(1)))
+            for n, name in state:
+                bad.append((8, f, n, "the library's process state changed outside a session: " + name))
         if kind == "device":
-            for n, names, text in mlxf_imports(code):
+            for n, names, text in mlxf:
                 if names is None:
                     bad.append((7, f, n, "a device file imports mlxf without an only-list: " + text))
                 else:
@@ -175,11 +187,8 @@ def check(root):
         if kind in ("host", "port", "look"):
             if re.search(r"_mlx\.[fF](90|08)$", f):
                 bad.append((6, f, 1, "a host file named *_mlx"))
-            for i, line in enumerate(code):
-                m = NAME_MLX_RE.search(line)
-                if m:
-                    bad.append((6, f, i + 1, "a name ending in _mlx in a host file: " + m.group(1)))
-                    break
+            if named is not None:
+                bad.append((6, f, named[0], "a name ending in _mlx in a host file: " + named[1]))
     return bad
 
 
@@ -362,7 +371,7 @@ def selftest():
 def run(ctx):
     if selftest():
         return 1
-    bad = check(ctx.root)
+    bad = check(ctx.root, ctx.map)
     if bad:
         report(bad)
         print("mlx_seam: %d violation(s) of the MLX seam" % len(bad))

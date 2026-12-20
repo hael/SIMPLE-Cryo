@@ -32,15 +32,18 @@ def self_test():
     return 0
 
 
+def breaks_layout(path):
+    with open(path, encoding='utf-8', errors='surrogateescape', newline='') as fh:
+        text = fh.read()
+    return reformat(text) != text
+
+
 def run(ctx):
     if self_test():
         return 1
-    bad = []
-    for rel in ctx.sources():
-        with open(os.path.join(ctx.root, rel), encoding='utf-8', errors='surrogateescape', newline='') as fh:
-            text = fh.read()
-        if reformat(text) != text:
-            bad.append(rel)
+    rels = ctx.sources()
+    bad = [rel for rel, broken in zip(rels, ctx.map(breaks_layout, [os.path.join(ctx.root, rel) for rel in rels]))
+           if broken]
     if bad:
         print('decl_layout: %d file(s) break the layout rule; run scripts/house/align_fortran_decls.py on them:'
               % len(bad))

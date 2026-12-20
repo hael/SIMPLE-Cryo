@@ -193,10 +193,12 @@ def run(ctx):
     if selftest():
         return 1
     prefixes = tuple(a.rstrip('/') for a in ctx.args)
-    comments, code_names = {}, set()
-    for rel in ctx.sources():
-        comments[rel], names = split_source(ctx.read(rel))
+    rels, code_names = ctx.sources(), set()
+    comments = dict(zip(rels, ctx.map_sources(split_source, rels)))
+    for rel in rels:
+        comments[rel], names = comments[rel]
         code_names.update(names)
-    found = {rel: [(n, '%s: %s' % ('/'.join(classes), comment)) for n, classes, comment in hits_in(comments[rel], code_names)]
-             for rel in comments if not prefixes or any(rel == p or rel.startswith(p + '/') for p in prefixes)}
+    rels = [rel for rel in rels if not prefixes or any(rel == p or rel.startswith(p + '/') for p in prefixes)]
+    found = {rel: [(n, '%s: %s' % ('/'.join(classes), comment)) for n, classes, comment in hits]
+             for rel, hits in zip(rels, ctx.map(hits_in, [comments[rel] for rel in rels], code_names))}
     return ctx.judge('comment_refs', found, 'say what the reader needs in the comment and cite nothing')

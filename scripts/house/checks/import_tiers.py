@@ -113,16 +113,22 @@ def declared(stmts):
     return names
 
 
-class Tree(object):
-    """the modules of a set of sources {path: text} and what they import"""
+def parse(text):
+    """[(unit name, parent module or None, index of its first line, its statements)] of a source text"""
+    lines = text.split('\n')
+    return [(name, parent, lines.index(body[0]) if body else 0, list(statements(body)))
+            for name, parent, body in Tree.units_of(text)]
 
-    def __init__(self, sources, tiers):
+
+class Tree(object):
+    """the modules of a set of sources {path: text} and what they import; parsed holds parse() of each source
+    where the caller has it already"""
+
+    def __init__(self, sources, tiers, parsed=None):
         self.tiers = tiers
         self.sources, self.home, self.stmts, self.units = sources, {}, {}, []
         for rel in sorted(sources):
-            for name, parent, body in self.units_of(sources[rel]):
-                stmts = list(statements(body))
-                first = sources[rel].split('\n').index(body[0]) if body else 0
+            for name, parent, first, stmts in (parsed[rel] if parsed else parse(sources[rel])):
                 self.units.append((rel, parent or name, first, stmts))
                 if parent is None:
                     self.home[name], self.stmts[name] = rel, stmts
@@ -181,9 +187,9 @@ class Tree(object):
                     yield rel, first + line, module, owner
 
 
-def findings(sources, tiers):
+def findings(sources, tiers, parsed=None):
     """(problems, upward imports met, modules read)"""
-    tree, problems, met = Tree(sources, tiers), [], {}
+    tree, problems, met = Tree(sources, tiers, parsed), [], {}
     place = {m: tiers.of(rel, m) for m, rel in tree.home.items()}
     for module in sorted(place):
         if place[module] is None and not tiers.is_test(tree.home[module]):
@@ -279,8 +285,9 @@ def run(ctx):
     if '--table' in ctx.args:
         table(tiers)
         return 0
-    sources = {rel: ctx.read(rel) for rel in ctx.sources() if not rel.startswith('scripts/')}
-    problems, met, nmodules = findings(sources, tiers)
+    rels = [rel for rel in ctx.sources() if not rel.startswith('scripts/')]
+    parsed = dict(zip(rels, ctx.map_sources(parse, rels)))
+    problems, met, nmodules = findings(dict.fromkeys(rels), tiers, parsed)
     if problems:
         print('import_tiers: %d problem(s). A module imports from its own tier or a lower one: move the module to '
               'the tier of what it needs, or call the routine below the one imported:' % len(problems))

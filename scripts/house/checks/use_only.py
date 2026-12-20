@@ -44,5 +44,6 @@ def selftest():
 def run(ctx):
     if selftest():
         return 1
-    return ctx.judge('use_only', {rel: bare_uses(ctx.read(rel)) for rel in ctx.sources()},
+    rels = ctx.sources()
+    return ctx.judge('use_only', dict(zip(rels, ctx.map_sources(bare_uses, rels))),
                      'name what the module takes: use <module>, only: <names>')

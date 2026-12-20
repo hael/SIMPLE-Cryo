@@ -23,15 +23,24 @@ own:
 on after a failure so that one run reports everything, and exits with the worst status. A check is a module with
 NAME, SUMMARY and run(ctx); it prints what it found and returns 0 (consistent), 1 (a problem found) or 2 (a source
 it reads is missing). Python 3.7, standard library only.
+
+`all` runs each check in a process of its own, at the same time, and prints their reports in the order above. A check
+that loops over the sources hands its per-file work to ctx.map or ctx.map_sources, which spread it over processes.
+--jobs N bounds the processes (default: the CPUs this process may use); --jobs 1 runs everything in one process.
 """
 import argparse
+import concurrent.futures
 import hashlib
 import importlib
 import importlib.util
+import json
+import multiprocessing
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(HERE)
@@ -41,6 +50,9 @@ SHARED = ['house_copy', 'instructions', 'agent_env', 'descr', 'guide_imports', '
           'doc_layout', 'human_docs']
 LEDGER = os.path.join('scripts', 'house_ledger.txt')
 PROFILE = os.path.join('scripts', 'house_profile.py')
+# the processes of one check's file loop, at most; and the items each must have, below which the loop runs in place
+MAP_JOBS = 16
+MAP_ITEMS_PER_JOB = 32
 
 
 def use_scripts_path():
@@ -56,6 +68,24 @@ def load_profile(root):
     profile = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(profile)
     return profile
+
+
+def cpus():
+    """the CPUs this process may run on"""
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+def _run_chunk(task):
+    fn, chunk, shared = task
+    return [fn(item, *shared) for item in chunk]
+
+
+def _on_text(path, fn, *shared):
+    from house.fsrc import read_text
+    return fn(read_text(path), *shared)
 
 
 def read_ledger(root):
@@ -88,8 +118,9 @@ def write_ledger(root, table):
 class Context(object):
     """one run over one tree: its profile, its sources and its ledger"""
 
-    def __init__(self, root, verbose=False, args=(), profile=None):
+    def __init__(self, root, verbose=False, args=(), profile=None, jobs=None):
         self.root, self.verbose, self.args = root, verbose, list(args)
+        self.jobs = min(MAP_JOBS, cpus()) if jobs is None else max(1, jobs)
         self._profile, self._ledger, self._files, self._sources, self._texts = profile, None, None, None, {}
         self.counts = {}          # rule -> {path: findings}, what judge() has seen
         self.below = []           # the rules with a ledger entry above what the tree holds
@@ -128,6 +159,23 @@ class Context(object):
             from house.fsrc import read_text
             self._texts[rel] = read_text(os.path.join(self.root, rel))
         return self._texts[rel]
+
+    def map(self, fn, items, *shared):
+        """[fn(item, *shared) for item in items], spread over up to self.jobs processes when there are enough items.
+        fn is a module-level function; items, shared and the results are picklable. shared travels once a chunk."""
+        items = list(items)
+        jobs = min(self.jobs, len(items) // MAP_ITEMS_PER_JOB)
+        if jobs < 2:
+            return [fn(item, *shared) for item in items]
+        size = -(-len(items) // (4 * jobs))
+        tasks = [(fn, items[i:i + size], shared) for i in range(0, len(items), size)]
+        with multiprocessing.Pool(jobs) as pool:
+            parts = pool.map(_run_chunk, tasks, chunksize=1)
+        return [result for part in parts for result in part]
+
+    def map_sources(self, fn, rels, *shared):
+        """[fn(text of rel, *shared) for rel in rels], the texts read where fn runs; see map"""
+        return self.map(_on_text, [os.path.join(self.root, rel) for rel in rels], fn, *shared)
 
     def is_test(self, rel):
         return any(re.search(p, rel) for p in self.profile.TEST_CODE)
@@ -172,23 +220,69 @@ def run_check(name, ctx):
         return stop.code if isinstance(stop.code, int) and stop.code else 1
 
 
-def run_all(root, verbose):
-    ctx = Context(root, verbose)
-    names = SHARED + list(ctx.profile.LOCAL)
-    failed, worst = [], 0
-    for name in names:
-        ctx.args = []
-        status = run_check(name, ctx)
-        if status:
-            failed.append(name)
-            worst = max(worst, status)
+def run_all(root, verbose, jobs=None):
+    profile = load_profile(root)
+    names = SHARED + list(profile.LOCAL)
+    jobs = cpus() if jobs is None else max(1, jobs)
+    if jobs == 1:
+        ctx, results = Context(root, verbose, profile=profile, jobs=1), []
+        for name in names:
+            ctx.args = []
+            results.append(run_check(name, ctx))
+        counts, below = ctx.counts, ctx.below
+    else:
+        results, counts, below = run_apart(root, verbose, names, jobs)
+    failed = [name for name, status in zip(names, results) if status]
     if failed:
         sys.stderr.write('check: %d of %d checks failed: %s\n' % (len(failed), len(names), ', '.join(failed)))
     else:
         print('check: %d checks passed, %d finding(s) left in the ledger%s'
-              % (len(names), sum(sum(c.values()) for c in ctx.counts.values()),
-                 '; lower its entries of %s with --lower' % ', '.join(ctx.below) if ctx.below else ''))
-    return worst
+              % (len(names), sum(sum(c.values()) for c in counts.values()),
+                 '; lower its entries of %s with --lower' % ', '.join(below) if below else ''))
+    return max(results + [0])
+
+
+def _pass_on(path, stream):
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    if not data:
+        return
+    stream.flush()
+    if hasattr(stream, 'buffer'):
+        stream.buffer.write(data)
+        stream.buffer.flush()
+    else:
+        stream.write(data.decode('utf-8', 'replace'))
+
+
+def run_apart(root, verbose, names, jobs):
+    """the checks run at the same time, each in a process of its own: (statuses, counts, ledger rules below the
+    tree), their output printed in the order of names. The slow checks outlast the others, and their file loops
+    share the jobs: half of them each, measured the fastest on 4 to 80 CPUs."""
+    inner = max(1, min(MAP_JOBS, jobs // 2))
+    flags = [f for f, on in (('-I', sys.flags.isolated), ('-B', sys.dont_write_bytecode)) if on]
+    counts, below, statuses = {}, [], []
+    with tempfile.TemporaryDirectory(prefix='house_check_') as tmp:
+        def one(name):
+            out, err, report = (os.path.join(tmp, name + ext) for ext in ('.out', '.err', '.json'))
+            command = [sys.executable] + flags + [os.path.join(HERE, 'check.py'), '--root', root, '--jobs', str(inner),
+                                                  '--report', report] + (['--verbose'] if verbose else []) + [name]
+            with open(out, 'wb') as fo, open(err, 'wb') as fe:
+                status = subprocess.call(command, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe)
+            return (status if status > 0 else 1 if status else 0), out, err, report
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(names))) as pool:
+            for future in [pool.submit(one, name) for name in names]:
+                status, out, err, report = future.result()
+                _pass_on(out, sys.stdout)
+                _pass_on(err, sys.stderr)
+                if os.path.isfile(report):
+                    with open(report, encoding='utf-8') as fh:
+                        done = json.load(fh)
+                    counts.update(done['counts'])
+                    below += done['below']
+                statuses.append(status)
+    return statuses, counts, below
 
 
 def rule_counts(root):
@@ -306,6 +400,8 @@ def main(argv, default_root=None):
     ap.add_argument('--freeze', metavar='RULE', help="enter today's findings of a rule new to the ledger")
     ap.add_argument('--stamp', action='store_true', help='write MANIFEST (master copy only)')
     ap.add_argument('--copy-to', metavar='ROOT', help='copy this folder into another checkout (master copy only)')
+    ap.add_argument('--jobs', type=int, metavar='N', help='processes to use (default: the CPUs available; 1: one)')
+    ap.add_argument('--report', help=argparse.SUPPRESS)
     ap.add_argument('check', nargs='?', help='a check name, or all')
     ap.add_argument('args', nargs=argparse.REMAINDER, help='arguments of the check')
     a = ap.parse_args(argv)
@@ -331,11 +427,16 @@ def main(argv, default_root=None):
         a.verbose = True
         a.args = [x for x in a.args if x != '--verbose']
     if a.check == 'all':
-        return run_all(root, a.verbose)
+        return run_all(root, a.verbose, a.jobs)
     if a.check not in known:
         sys.stderr.write('check: unknown check %s (see --list)\n' % a.check)
         return 2
-    return run_check(a.check, Context(root, a.verbose, a.args, profile))
+    ctx = Context(root, a.verbose, a.args, profile, a.jobs)
+    status = run_check(a.check, ctx)
+    if a.report:
+        with open(a.report, 'w', encoding='utf-8') as fh:
+            json.dump({'counts': ctx.counts, 'below': ctx.below}, fh)
+    return status
 
 
 if __name__ == '__main__':

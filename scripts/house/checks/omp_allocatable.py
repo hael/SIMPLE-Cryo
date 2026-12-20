@@ -316,9 +316,9 @@ def selftest():
 def run(ctx):
     if selftest():
         return 1
-    bad = 0
-    for rel in ctx.sources():
-        for dline, proc, tname, name, use in sites(ctx.read(rel)):
+    bad, rels = 0, ctx.sources()
+    for rel, found in zip(rels, ctx.map_sources(sites, rels)):
+        for dline, proc, tname, name, use in found:
             print("omp_allocatable: %s:%d: %s: type(%s), allocatable :: %s is named in an OpenMP construct (line %d)"
                   % (rel, dline, proc, tname, name, use))
             bad += 1
