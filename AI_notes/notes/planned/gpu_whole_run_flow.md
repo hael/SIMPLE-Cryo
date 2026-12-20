@@ -391,12 +391,12 @@ Paths below are relative to `src/main/` unless they start with a repository-leve
 | File | Work | Phases |
 | --- | --- | --- |
 | `scripts/tools/plot_refine3d_bench.py` | Scaling table and diagnostics | 0 |
-| `strategies/parallelization/simple_refine3D_strategy.f90` | Records, scheduling, loop, writer and strategy selection | 0, 2–6, 8 |
-| `strategies/parallelization/simple_master_gpu_pass.f90` | Devices and holder | 2–7 |
-| `strategies/parallelization/simple_rec3D_exec.f90` | Records, sums, finalize and overlap | 0, 4–6 |
-| `strategies/search/simple_strategy3D_matcher.f90`, `simple_matcher_refvol_utils.f90`, `simple_matcher_gpu_pass.f90` | Pass routing, batches, references and sums | 0–4 |
-| `strategies/search/simple_strategy3D_shc.f90`, `simple_strategy3D_srch.f90`, `simple_strategy3D_utils.f90`, `simple_strategy3D_alloc.f90` | Coverage, walk and host scratch | 0–2 |
-| `pftc/simple_pftc_device.f90`, `pftc/mlx/simple_pftc_match_device_mlx.f90` | Scores, queue, references and accounting | 0–3, 7 |
+| `strategies/parallelization/simple_refine3D_strategy.f90` | Records, scheduling, loop, writer and strategy selection | 0, 2, 3, 4, 5, 6, 8 |
+| `strategies/parallelization/simple_master_gpu_pass.f90` | Devices and holder | 2, 3, 4, 5, 6, 7 |
+| `strategies/parallelization/simple_rec3D_exec.f90` | Records, sums, finalize and overlap | 0, 4, 5, 6 |
+| `strategies/search/simple_strategy3D_matcher.f90`, `simple_matcher_refvol_utils.f90`, `simple_matcher_gpu_pass.f90` | Pass routing, batches, references and sums | 0, 1, 2, 3, 4 |
+| `strategies/search/simple_strategy3D_shc.f90`, `simple_strategy3D_srch.f90`, `simple_strategy3D_utils.f90`, `simple_strategy3D_alloc.f90` | Coverage, walk and host scratch | 0, 1, 2 |
+| `pftc/simple_pftc_device.f90`, `pftc/mlx/simple_pftc_match_device_mlx.f90` | Scores, queue, references and accounting | 0, 1, 2, 3, 7 |
 | `pftc/simple_polarft_cont_calc.f90`, `pftc/simple_pftc_view_device.f90`, `pftc/mlx/simple_pftc_view_device_mlx.f90`, `cftc/simple_cartft_calc.f90` | The view solver's reference cube | 3 |
 | `pftc/mlx/` kernel texts | SHC scores only if needed | 1 |
 | `volume/` | Records, sums, finalize, half maps, holder and peaks. Kernel edits only in Phase 5 | 0, 4, 5, 7 |
@@ -405,10 +405,10 @@ Paths below are relative to `src/main/` unless they start with a repository-leve
 | `resources/simple_refine3D_demand.f90`, `resources/simple_resource_plan.f90` | Demand and planning | 7, 8 |
 | `commanders/simple/simple_commanders_refine3D.f90`, `solve/simple_solve3D_utils.f90` | Planner dispatch and child contract if needed | 8 |
 | `scripts/mlx_cuda_text.py` | New kernels and plants | 1, 5, 6 |
-| Adjacent testers, existing suite registrations and `scripts/checks/mlx_seam.py` | Tests and enforceable rules | Owning phase |
-| `AI_notes/policies/` | MLX backend, reconstruction, reprojection, NU, resources and project ownership contracts | Owning phase |
+| Adjacent testers, existing suite registrations and `scripts/checks/mlx_seam.py` | Tests and enforceable rules | each (the owning phase) |
+| `AI_notes/policies/` | MLX backend, reconstruction, reprojection, NU, resources and project ownership contracts | each (the owning phase) |
 | `docs/guides/project_workflows.md`, `docs/installation.md` | A0 behavior | 8 |
-| `AI_notes/notes/planned/` | This note and its report | All, report in 9 |
+| `AI_notes/notes/planned/` | This note and its report | each (the report in 9) |
 
 ## Progress
 
