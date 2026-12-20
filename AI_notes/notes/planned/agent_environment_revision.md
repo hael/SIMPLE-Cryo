@@ -218,8 +218,8 @@ pushed, and a commit that needs his reading says so):
   are out of its own passages, and their emphasis in capitals and bold is plain sentences now. Its 39 deny rules
   are replaced by the shared 86, and `Bash(find:*)` left its allow list. Its developer guide has the mark and the
   install, its history an entry. The skill first said that a subcommand `agent_cycle.sh` refuses (six of the
-  eighteen) is verified by its in-process test in `unit_cli`, which no XEMA document states; it now says that the
-  tests are all there is and that the report names the subcommand as not run.
+  eighteen) is verified by its in-process test in `unit_cli`, which no XEMA document states. The maintainer had
+  the six added to the script, so the skill has no exception left to state.
 - mlx-fortran: `REVIEW.md` (56 lines) and the skill `verify` (80 lines) of its own, and `AGENTS.md` from 237 to
   192 lines. Its `.claude/hooks/stop_gate.sh` is retired for the shared hook, its rule `scriptargs` got an entry
   for the hook's `CLAUDE_PROJECT_DIR`, `docs/guides/set_up_dev.md` has the mark and the install, and its history an
