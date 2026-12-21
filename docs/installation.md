@@ -573,6 +573,14 @@ Keep the build folder because NICE runs from it.
     `build-nice` builds, tests and installs SIMPLE with NICE, with the environment's Python 3.12. A later
     `pixi run build` builds without NICE again.
 
+    For a hosted NICE server, pass its server prefix to the server task. The task sets
+    `NICE=YES`, `USE_ARCHOPT=OFF` and `NICE_FQDN=<server>.ncifcrf.gov` during the build.
+
+    ```shell
+    pixi run build-nice-server server
+    source build/add2.bashrc
+    ```
+
 === "Without Pixi"
 
     NICE needs CMake 3.26 or newer, because its asset preparation uses a copy command introduced in

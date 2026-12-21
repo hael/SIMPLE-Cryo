@@ -77,6 +77,10 @@ cmd = "./recompile.sh"
 description = "Configure, compile, test and install SIMPLE with NICE in a fresh build/"
 cmd = "./compile_gui.sh -DFORTLS=OFF"
 
+[feature.nice.tasks.build-nice-server]
+description = "Configure, compile, test and install NICE for SERVER.ncifcrf.gov"
+cmd = "./scripts/nice_server_build.sh"
+
 # The GPU route on Linux: MLX with CUDA, which SIMPLE's build compiles once on a host with an NVIDIA driver (580 or
 # newer for CUDA 13). The newest CUDA conda-forge has: SIMPLE's MLX build takes 12.8 or newer up to 13.x but not 13.1,
 # with the newest GCC the toolkit's nvcc accepts (scripts/mlx_cuda_preflight.py, which also checks the driver).
