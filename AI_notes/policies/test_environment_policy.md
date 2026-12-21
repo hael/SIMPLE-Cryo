@@ -59,8 +59,10 @@ Standalone calls include the static gate. In a build with MLX the fast gate runs
 `scripts/simple_check.py ctest_budget`, which
 fails the build when an entry fails and only warns when the gate takes more
 than 60 s of real time (`scripts/run_fast_gate.sh`, `scripts/simple_check.py ctest_budget`).
-It also reads the fifteen suites' reports and lists, as a warning that never fails the build, every
-sub-suite above 1 s with its suite and seconds, slowest first (section 3.2: well under a second).
+It also reads the fifteen suites' reports and adds to its table every sub-suite above 5 s with its suite and
+seconds, slowest first; the build shows the table only when the gate fails or exceeds its budget, since a gate
+within budget has nothing to cut. Section 3.2 keeps a sub-suite well under a second; the list starts higher
+because the suites run in parallel and a sub-suite's wall time includes the contention.
 A budget warning allows installation to continue. A failed gate installs nothing. The per-entry timings are kept in
 `build/test_runs/ctest_fast.log.timing.txt`. The gate also lists, as a warning
 that never fails it, the source files under `src/` and `production/` that git

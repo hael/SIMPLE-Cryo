@@ -16,12 +16,14 @@ only when there is something to fix. Exits 1 on a failed entry,
 when all entries pass.
 
 It also reads each suite's latest report beside the log
-(<log dir>/unit_<area>/SIMPLE_TEST_*/simple_test_*_report.txt) and lists, as a
-warning that never fails the check, every sub-suite slower than
---subsuite-seconds (1 s), slowest first: the policy keeps a fast sub-suite well
-under a second.
+(<log dir>/unit_<area>/SIMPLE_TEST_*/simple_test_*_report.txt) and adds to the
+table every sub-suite slower than --subsuite-seconds (5 s), slowest first. It
+never fails the check and, with --quiet, shows only with the table: a gate within
+budget has nothing to cut. The policy keeps a fast sub-suite well under a
+second, but the suites run in parallel and contend for the cores, so a
+sub-suite's wall time is only an outlier well above that.
 
-usage: scripts/simple_check.py ctest_budget LOG [--budget 60] [--no-budget] [--quiet] [--subsuite-seconds 1]
+usage: scripts/simple_check.py ctest_budget LOG [--budget 60] [--no-budget] [--quiet] [--subsuite-seconds 5]
 """
 import argparse
 import glob
@@ -60,8 +62,8 @@ def run(ctx):
     ap.add_argument('--budget', type=float, default=60.0, help='seconds of real time for the whole run (default 60)')
     ap.add_argument('--no-budget', action='store_true', help='report times without warning on the budget (only failed entries count)')
     ap.add_argument('--quiet', action='store_true', help='print nothing when the run passes within budget (the table still goes to <log>.timing.txt)')
-    ap.add_argument('--subsuite-seconds', type=float, default=1.0,
-                    help='warn about every sub-suite slower than this, from the suites\' reports beside the log (default 1)')
+    ap.add_argument('--subsuite-seconds', type=float, default=5.0,
+                    help='list every sub-suite slower than this, from the suites\' reports beside the log (default 5)')
     a = ap.parse_args(ctx.args)
     text = open(a.log, errors='replace').read()
     tests = [(name, status.strip(), float(secs)) for name, status, secs in RE_TEST.findall(text)]
@@ -89,17 +91,13 @@ def run(ctx):
     slow = slow_subsuites(os.path.dirname(os.path.abspath(a.log)), a.subsuite_seconds)
     if slow:
         lines.append('')
-        lines.append('sub-suites above %g s (the policy keeps each well under a second):' % a.subsuite_seconds)
+        lines.append('sub-suites above %g s (the policy keeps each well under a second; times under load):' % a.subsuite_seconds)
         lines.extend('%8.2f  %s / %s' % t for t in slow)
     out = '\n'.join(lines)
     with open(a.log + '.timing.txt', 'w') as fh:
         fh.write(out + '\n')
     if problems or over or not a.quiet:
         print(out)
-    elif slow:
-        print('ctest_budget: WARNING: %d sub-suite(s) above %g s, slowest first:' % (len(slow), a.subsuite_seconds))
-        for t in slow:
-            print('%8.2f  %s / %s' % t)
     if over:
         print('\nctest_budget: WARNING: total real time %.1f s exceeds the %.0f s budget' % (total, a.budget))
     if problems:
