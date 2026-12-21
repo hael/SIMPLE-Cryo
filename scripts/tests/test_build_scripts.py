@@ -177,7 +177,8 @@ step() {
         prefix = self.cwd / 'prefix'
         (build / 'production').mkdir(parents=True)
         (prefix / 'bin').mkdir(parents=True)
-        stale = (build / 'production' / 'simple_test_exec', prefix / 'bin' / 'simple_test_exec')
+        stale = (build / 'production' / 'simple_test_exec', prefix / 'bin' / 'simple_test_exec',
+                 build / 'CTestTestfile.cmake')
         cache = build / 'CMakeCache.txt'
 
         def tree(tests):
@@ -208,6 +209,20 @@ step() {
         self.assertEqual(self.build_with(*args, fail='configure', status=17), ['configure'])
         self.assertTrue(all(path.exists() for path in stale))
 
+
+    def test_run_tests_refuses_a_tree_without_tests(self):
+        shutil.copy(ROOT / 'run_tests.sh', self.root)
+        self.stub('ctest', 'step ctest "$@"')
+        (self.build / 'CTestTestfile.cmake').touch()
+        cache = self.build / 'CMakeCache.txt'
+        cache.write_text('BUILD_TESTS:BOOL=OFF\n')
+        result = subprocess.run([str(self.root / 'run_tests.sh'), 'list'], cwd=self.cwd, env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('recompile.sh --with-tests', result.stdout)
+        self.assertFalse(self.log.exists() and self.log.read_text())
+        cache.write_text('BUILD_TESTS:BOOL=ON\n')
+        self.assertEqual(self.build_with('run_tests.sh', 'list'), ['ctest'])
 
     def test_pixi_reruns_the_script_inside_its_environment(self):
         # The stub enters the "environment" as pixi run does: it names the checkout and runs the command after --.

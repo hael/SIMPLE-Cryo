@@ -194,8 +194,9 @@ simple_build() {
     fi
     make -C "$build" --no-print-directory -j"$jobs" install
     # A tree without tests neither builds nor installs simple_test_exec: an earlier one left behind would run old code.
+    # CMake also keeps the earlier test list, which CTest would run against the missing executable.
     if [[ $tests == OFF ]]; then
         prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:[A-Z]*=//p' "$build/CMakeCache.txt" 2>/dev/null || true)
-        rm -f "$build/production/simple_test_exec" ${prefix:+"$prefix/bin/simple_test_exec"}
+        rm -f "$build/production/simple_test_exec" ${prefix:+"$prefix/bin/simple_test_exec"} "$build/CTestTestfile.cmake"
     fi
 }

@@ -51,6 +51,12 @@ case "$BUILD" in
     *) BUILD="$ROOT/$BUILD" ;;
 esac
 
+# recompile.sh builds without the tests by default; CMake then leaves the old test list behind.
+if [ -f "$BUILD/CMakeCache.txt" ] && ! grep -Eiq '^BUILD_TESTS:[A-Z]+=(ON|1|YES|TRUE)$' "$BUILD/CMakeCache.txt"; then
+    echo "run_tests: $BUILD is built without the tests (./recompile.sh leaves them out by default)" >&2
+    echo "run_tests: build them with ./recompile.sh --with-tests, which also runs the fast gate" >&2
+    exit 2
+fi
 [ -f "$BUILD/CTestTestfile.cmake" ] || {
     echo "run_tests: no CTest configuration in $BUILD" >&2
     echo "run_tests: compile once with tests enabled, then rerun this script" >&2

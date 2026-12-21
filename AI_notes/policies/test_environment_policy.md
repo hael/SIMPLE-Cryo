@@ -240,7 +240,8 @@ compiling; it runs the fast gate when given no mode, and takes
 as the compile scripts. For day-to-day work in an existing `build/`, use
 `./recompile.sh`. By default it is the fastest build: `make -C build -j<n>` and `make -C build -j<n> install`,
 without the tests, the static checks or the fast gate. It reconfigures a tree that has the tests with
-`BUILD_TESTS=OFF` and removes `simple_test_exec` from `build/production/` and the install. `--with-tests`, the form
+`BUILD_TESTS=OFF` and removes `simple_test_exec` from `build/production/` and the install, and the stale CTest list;
+`./run_tests.sh` then stops and asks for `--with-tests`. `--with-tests`, the form
 before a handover or a commit, builds the tests and runs the static checks, `make -C build -j<n>`,
 `scripts/run_fast_gate.sh build --after-static`, then the install; `--no-gate` leaves the gate out of it. It reruns
 CMake before compilation when a source file under `src/` was added or removed (the library globs its sources at
