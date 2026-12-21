@@ -8,6 +8,9 @@
 module simple_flex_pca_application
 use simple_core_module_api,          only: del_file, dp, dtiny, fdim, int2str_pad, kbwinsz, logfhandle, mrc_ext, &
     &simple_exception, string, tic, timer_int_kind, tiny, toc
+use simple_flex_bench,               only: flex_bench
+use simple_defs,                     only: L_BENCH_GLOB
+use simple_fileio,                   only: fclose
 use simple_flex_pca_records,         only: flex_fit_model, flex_selection
 use simple_builder,                  only: builder
 use simple_cmdline,                  only: cmdline
@@ -41,6 +44,7 @@ public :: run_all_flex_pca_application_tests
 integer, parameter :: MIN_NSTATES = 3
 
 type :: flex_pca_application
+    type(flex_bench)                            :: bench
     type(flex_run_session),         allocatable :: sess
     type(flex_plane_store),         allocatable :: plane_store
     type(flex_support_environment), allocatable :: rec_env
@@ -67,16 +71,43 @@ contains
         type(parameters),            intent(inout) :: params
         type(builder),               intent(inout) :: build
         class(cmdline),              intent(inout) :: cline
+        integer :: u, particles, ncomp, nstates
+        logical :: cached, resumed, maps
+        call self%bench%new
         if( .not. allocated(self%sess) ) allocate(self%sess)
         if( .not. allocated(self%plane_store) ) allocate(self%plane_store)
         if( .not. allocated(self%rec_env) ) allocate(self%rec_env)
         call self%rec_env%new(params%mskfile, params%box, params%smpd, &
             &params%mskdiam, params%box_crop, params%smpd_crop)
+        call self%bench%lap('support')
         call self%prepare(params, build, cline, rounds)
+        cached = self%plane_store%cache_in_use()
+        call self%bench%lap('plane cache and settings')
         call self%obtain_embedding(params, build, rounds)
+        call self%bench%lap('deconvolved readouts')
         call self%infer_states(params, build, cline)
+        call self%bench%lap('placement and pruning')
         call self%publish(params, build, rounds)
+        call self%bench%lap('manifest')
+        particles = self%sess%sel%nptcls
+        ncomp = self%sess%model%ncomp
+        nstates = self%sess%states%nstates
+        resumed = self%sess%l_resume
+        maps = self%sess%l_state_rec
         call self%kill
+        call self%bench%stop('release')
+        if( L_BENCH_GLOB )then
+            call self%bench%report(u, 'FLEX_PCA', params, rounds)
+            write(u,'(a,i0)') 'particles : ', particles
+            write(u,'(a,i0)') 'components : ', ncomp
+            write(u,'(a,i0)') 'states : ', nstates
+            write(u,'(a,l1)') 'resume : ', resumed
+            write(u,'(a,l1)') 'plane cache : ', cached
+            write(u,'(a,l1)') 'UMAP : ', params%l_umap
+            write(u,'(a,l1)') 'state reconstruction : ', maps
+            call fclose(u)
+        endif
+        call self%bench%kill
     end subroutine app_run
 
     subroutine app_kill( self )
@@ -110,7 +141,9 @@ contains
             sess%l_pop_floor     = .false.
             ! distributed master: one particle-index list per part, shipped as pindfile= (no-op otherwise)
             call rounds%plan_partitions(params, sess%sel%pinds)
+            call self%bench%lap('selection and partitioning')
             call load_and_validate_sigma(params, build, cline, sess%sigma_loaded, rounds=rounds)
+            call self%bench%lap('sigma')
             ! a shared-memory run keeps its prepped planes across every pass; the distributed master
             ! never runs a pass itself and a worker is a fresh process per round
             ! cache=yes: the plane cache is built once by the process that owns the run (workers adopt it)
@@ -163,9 +196,11 @@ contains
                 ! the basis and embedding dominate runtime and do not depend on the state stage, so
                 ! infile= re-runs only that stage
                 call self%resume_from_cache(params)
+                call self%bench%lap('resume embedding')
             else
                 call estimate_covariance_mean(params, build, self%plane_store, sess%model%mean_vol, &
                     &sess%sel%pinds, sess%sel%nptcls, rounds=rounds)
+                call self%bench%lap('mean')
                 ! two disjoint mod-4-half fits advanced by one shared loop, merged, axis-weighted
                 ! and refit over the full set (combine-then-refit: no restart, frozen rank and axes). The
                 ! full-selection mean built above is not consumed: each fit scales its own.
@@ -175,12 +210,13 @@ contains
                     call flush(logfhandle)
                 endif
                 call run_flex_pca_paired(params, build, self%plane_store, self%rec_env, sess%sel, sess%col_sep, &
-                    &sess%neigs_req, sess%model, rounds=rounds)
+                    &sess%neigs_req, sess%model, rounds, self%bench)
                 sess%l_paired_states = .true.
                 call sess%clamp_state_axis
                 call self%embed_all(params, build, rounds)
                 ! nothing after the embedding reads planes: free the resident ones, delete the disk cache
                 call self%plane_store%release
+                call self%bench%lap('raw cache and readouts')
             endif
             ! resuming skips the split-half solve: fall back to the spread-over-posterior-variance proxy
             if( .not. allocated(sess%latent%comp_rho) )then
@@ -194,6 +230,7 @@ contains
             call apply_latent_deconvolution(sess%latent, sess%model, sess%sel, &
                 &sess%l_deconv_applied, sess%deconv_labels, sess%l_resume, sess%l_deconv_adopted, &
                 &infile_path(params, sess%l_resume), sess%deconv_resp)
+            call self%bench%lap('reliability and deconvolution')
             if( sess%l_deconv_applied )then
                 ! a resume that adopted the cache already has the readouts from the original run
                 if( .not. sess%l_deconv_adopted )then
@@ -267,6 +304,7 @@ contains
                         &sess%sel, sess%latent, rounds, l_zhalf=.true.)
                 endif
             endif
+            call self%bench%lap('contrast embedding')
             write(logfhandle,'(A,F7.3,A,F7.3)') '>>> FLEX_PCA per-particle contrast: mean=', &
                 &real(sum(sess%latent%contrast)/real(sess%sel%nptcls,dp)),' sd=', &
                 &real(sqrt(max(sum((sess%latent%contrast-sum(sess%latent%contrast)/sess%sel%nptcls)**2)/real(sess%sel%nptcls,dp),DTINY)))
@@ -342,7 +380,11 @@ contains
                 call write_state_weight_set(params, build, sess%sel%pinds, sess%states%weights, sess%states%labels)
                 call register_embedding_artifact(params, build, 'flex_pca_embedding.bin')
                 call write_discrete_state_project(build%spproj, sess%sel%pinds, sess%states%labels, sess%states%nstates, params%projfile)
-                if( sess%l_state_rec ) call deliver_state_maps(params, build, sess%states%nstates, rounds%nparts())
+                call self%bench%lap('tables and project')
+                if( sess%l_state_rec )then
+                    call deliver_state_maps(params, build, sess%states%nstates, rounds%nparts())
+                    call self%bench%lap('state map delivery')
+                endif
             endif
             call write_covariance_manifest(params, sess%sel%nptcls, sess%model%ncomp, sess%states%nstates, sess%state_axis, sess%min_neff, sess%sigma_loaded)
         end associate

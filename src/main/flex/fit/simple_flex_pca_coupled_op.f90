@@ -8,6 +8,7 @@ use, intrinsic :: ieee_arithmetic,        only: ieee_is_finite
 !$ use omp_lib,                           only: omp_get_thread_num, omp_get_max_threads
 use simple_core_module_api,               only: dp, dtiny, find_ldim_nptcls, fplane_type, logfhandle, ori, osmpl_pad_fac, pi, &
     &simple_exception, sp, string, sym, tic, timer_int_kind, tiny, toc
+use simple_flex_bench,                    only: flex_bench
 use simple_image,                         only: image
 use simple_pcg_solver,                    only: pcg_operator, pcg_solver_options, pcg_solve, &
     &flex_mstep_outcome_t => pcg_solver_outcome, FLEX_MSTEP_STOP_INDEFINITE => PCG_STOP_INDEFINITE, &
@@ -51,47 +52,48 @@ end type flex_support_environment
 ! rec_lattice
 type, extends(rec_lattice) :: flex_coupled_op
     private
-    integer                  :: ncomp = 0, npairs = 0
+    type(flex_bench), public      :: bench
+    integer                       :: ncomp = 0, npairs = 0
     ! persistent apply_operator scratch: this runs once per CG iteration, so allocating it per
     ! call made the solve mmap- and page-fault-bound rather than arithmetic-bound
-    complex,     allocatable :: op_cq(:,:,:,:)      ! per-component transforms on the padded lattice
+    complex,          allocatable :: op_cq(:,:,:,:)      ! per-component transforms on the padded lattice
     ! ---- band-ball index lists (memory): the accumulators and the packed kernels live only on the
     ! lattice points the band can reach. nband is the plane band in native units (set_band); the
     ! expanded list holds every expanded-lattice point within R = pf*(nband+1/2) + sqrt(3)*iwinsz + 1
     ! of a wrap image of the origin, the physical list every physical point the fold reads into.
     ! Slot maps are 0 outside the lists. eorder/efold replay fold_accum's (m,k,h>=0) loop order, so
     ! the fold is bitwise the fold of the dense arrays.
-    integer                  :: nband    = 0, nexp = 0, npk = 0, nfold = 0
-    integer,     allocatable :: emap(:,:,:)         ! (expanded index triple) -> expanded slot
-    integer,     allocatable :: pmap(:,:,:)         ! (physical i,j,k) -> physical slot
-    integer,     allocatable :: eijk(:,:)           ! (3,nexp) expanded slot -> index triple
-    integer,     allocatable :: pijk(:,:)           ! (3,npk)  physical slot -> (i,j,k)
-    integer,     allocatable :: eorder(:), efold(:) ! (nfold) fold pairs: kpk(:,efold(t)) += kacc(:,eorder(t))
-    logical                  :: l_lists = .false.
-    real,        allocatable :: dep_c(:,:,:)        ! the 2x-lattice deposition envelope cropped to the native box (RHS deapodization)
-    real,        allocatable :: khat(:,:,:,:)       ! (npairs, cdim) finalized pair kernels
-    real,        allocatable :: ridge(:,:)          ! (ncomp, nshell) optional Fourier shell ridge in the operator
-    real,        allocatable :: rhofl(:,:)          ! (ncomp, 0:padf*Rnat) preconditioner floors per padded shell
-    real,        allocatable :: rhothr(:,:)         ! (ncomp, 0:padf*Rnat) measured thresholds per padded shell
-    real,        allocatable :: pdens(:,:)          ! (npairs, npk) the preconditioner density, kpk x FLEX_MSTEP_KSCALE
-    real,        allocatable :: pinv(:,:)           ! (npairs, npk) packed per-slot inverses of the preconditioner
-    real,        allocatable :: lam(:)              ! (ncomp) Tikhonov term of the operator and preconditioner
-    real                     :: lam_rel = FLEX_MSTEP_LAMBDA_REL_DEFAULT ! lam = lam_rel x low-band mean of the diagonal density
-    integer                  :: verbose = 0         ! CG iteration log level (set_verbose; 0 = outcome lines only)
-    logical                  :: l_kernel = .false., l_ridge = .false., l_floor = .false.
-    type(image)              :: wimg                ! persistent boxpd^3 work image (keeps its plans)
-    type(image)              :: nimg                ! persistent box^3 work image (band limit, ridge, precond)
+    integer                       :: nband    = 0, nexp = 0, npk = 0, nfold = 0
+    integer,          allocatable :: emap(:,:,:)         ! (expanded index triple) -> expanded slot
+    integer,          allocatable :: pmap(:,:,:)         ! (physical i,j,k) -> physical slot
+    integer,          allocatable :: eijk(:,:)           ! (3,nexp) expanded slot -> index triple
+    integer,          allocatable :: pijk(:,:)           ! (3,npk)  physical slot -> (i,j,k)
+    integer,          allocatable :: eorder(:), efold(:) ! (nfold) fold pairs: kpk(:,efold(t)) += kacc(:,eorder(t))
+    logical                       :: l_lists = .false.
+    real,             allocatable :: dep_c(:,:,:)        ! the 2x-lattice deposition envelope cropped to the native box (RHS deapodization)
+    real,             allocatable :: khat(:,:,:,:)       ! (npairs, cdim) finalized pair kernels
+    real,             allocatable :: ridge(:,:)          ! (ncomp, nshell) optional Fourier shell ridge in the operator
+    real,             allocatable :: rhofl(:,:)          ! (ncomp, 0:padf*Rnat) preconditioner floors per padded shell
+    real,             allocatable :: rhothr(:,:)         ! (ncomp, 0:padf*Rnat) measured thresholds per padded shell
+    real,             allocatable :: pdens(:,:)          ! (npairs, npk) the preconditioner density, kpk x FLEX_MSTEP_KSCALE
+    real,             allocatable :: pinv(:,:)           ! (npairs, npk) packed per-slot inverses of the preconditioner
+    real,             allocatable :: lam(:)              ! (ncomp) Tikhonov term of the operator and preconditioner
+    real                          :: lam_rel = FLEX_MSTEP_LAMBDA_REL_DEFAULT ! lam = lam_rel x low-band mean of the diagonal density
+    integer                       :: verbose = 0         ! CG iteration log level (set_verbose; 0 = outcome lines only)
+    logical                       :: l_kernel = .false., l_ridge = .false., l_floor = .false.
+    type(image)                   :: wimg                ! persistent boxpd^3 work image (keeps its plans)
+    type(image)                   :: nimg                ! persistent box^3 work image (band limit, ridge, precond)
     ! Per-thread transform pool: independent transforms run one per thread on single-threaded FFTW plans
     ! (the image%construct_thread_safe_tmp_imgs idiom); threaded plans stalled in os_sem_down. Width nthr.
-    type(image), allocatable :: wpool(:)            ! per-thread boxpd^3 images
-    type(image), allocatable :: npool(:)            ! per-thread box^3 images (band limit)
-    real,        allocatable :: tp_work(:,:,:,:)    ! (box,box,box,nthr_pool)
-    real,        allocatable :: tp_emb(:,:,:,:)     ! (boxpd,boxpd,boxpd,nthr_pool)
-    complex,     allocatable :: tp_acc(:,:,:,:)     ! (cdim,nthr_pool)
-    integer                  :: nthr_pool = 0
-    complex,     allocatable :: op_hq(:,:,:,:)      ! coupled-multiply output, one plane set per component
-    integer,     allocatable :: pidx(:,:)           ! pair_index(min(q,r),max(q,r)) lookup, built once
-    logical                  :: exists = .false.
+    type(image),      allocatable :: wpool(:)            ! per-thread boxpd^3 images
+    type(image),      allocatable :: npool(:)            ! per-thread box^3 images (band limit)
+    real,             allocatable :: tp_work(:,:,:,:)    ! (box,box,box,nthr_pool)
+    real,             allocatable :: tp_emb(:,:,:,:)     ! (boxpd,boxpd,boxpd,nthr_pool)
+    complex,          allocatable :: tp_acc(:,:,:,:)     ! (cdim,nthr_pool)
+    integer                       :: nthr_pool = 0
+    complex,          allocatable :: op_hq(:,:,:,:)      ! coupled-multiply output, one plane set per component
+    integer,          allocatable :: pidx(:,:)           ! pair_index(min(q,r),max(q,r)) lookup, built once
+    logical                       :: exists = .false.
   contains
     procedure          :: new
     procedure          :: kill
@@ -219,6 +221,7 @@ contains
     subroutine kill( self )
         class(flex_coupled_op), intent(inout) :: self
         integer :: i_pool
+        call self%bench%kill
         call self%kill_lattice
         if( allocated(self%dep_c)  ) deallocate(self%dep_c)
         if( allocated(self%khat)   ) deallocate(self%khat)
@@ -1031,6 +1034,7 @@ contains
             call self%wpool(tid)%get_cmat_sub(self%op_cq(:,:,:,q))
         end do
         !$omp end parallel do
+        call self%bench%lap('operator forward FFT and window')
         ! Coupled multiply, VOXEL-OUTER. Component-outer made each of the ncomp threads stream the
         ! whole khat array independently -- 1.86 GB at rank 10, so ~18.6 GB of reads per call -- and
         ! used only ncomp of nthr threads. Voxel-outer reads khat's contiguous npairs triangle once
@@ -1053,6 +1057,7 @@ contains
             end do
         end do
         !$omp end parallel do
+        call self%bench%lap('operator coupled multiply')
         !$omp parallel do default(shared) private(q,tid,rp) schedule(static)
         do q = 1, self%ncomp
             tid = 1
@@ -1075,6 +1080,7 @@ contains
             endif
         end do
         !$omp end parallel do
+        call self%bench%lap('operator inverse FFT and window')
         ! Fourier shell ridge on the native lattice (the cross-FSC precision, optional)
         if( self%l_ridge )then
             nsh = size(self%ridge,2)
@@ -1114,6 +1120,7 @@ contains
                 hx(:,:,:,q) = hx(:,:,:,q) + self%tp_work(:,:,:,tid)
             end do
             !$omp end parallel do
+            call self%bench%lap('operator shell ridge')
         endif
     end subroutine apply_operator
 
@@ -1391,6 +1398,7 @@ contains
         if( maxits > 0 .and. .not. self%l_kernel ) THROW_HARD('kernels are not finalized; cg_core')
         call self%prep_floor
         call self%prep_precond
+        call self%bench%lap('floor and preconditioner setup')
         if( self%verbose > 0 ) call audit_terms
         op%client => self
         b_flat(1:size(b)) => b
@@ -1406,6 +1414,7 @@ contains
         options%verbose = self%verbose
         options%tag = tag
         call pcg_solve(op, b_flat, x_flat, options, outcome)
+        call self%bench%lap('PCG recurrence')
         ! a vanishing curvature means the search direction has reached the operator's null space (the
         ! unregularised masked problem is only positive semi-definite): the iterate so far is the answer
         if( trim(outcome%stop_reason) == FLEX_MSTEP_STOP_INDEFINITE ) write(logfhandle,'(A,A,A,I0,A)') '>>> ', tag, &
@@ -1461,6 +1470,7 @@ contains
         real, pointer :: x4(:,:,:,:), y4(:,:,:,:)
         x4(1:self%client%box,1:self%client%box,1:self%client%box,1:self%client%ncomp) => x
         y4(1:self%client%box,1:self%client%box,1:self%client%box,1:self%client%ncomp) => y
+        call self%client%bench%lap('PCG recurrence')
         call self%client%apply_operator(x4, y4)
     end subroutine flex_vector_apply
 
@@ -1471,7 +1481,9 @@ contains
         real, pointer :: r4(:,:,:,:), z4(:,:,:,:)
         r4(1:self%client%box,1:self%client%box,1:self%client%box,1:self%client%ncomp) => r
         z4(1:self%client%box,1:self%client%box,1:self%client%box,1:self%client%ncomp) => z
+        call self%client%bench%lap('PCG recurrence')
         call self%client%apply_precond(r4, z4)
+        call self%client%bench%lap('PCG precondition')
     end subroutine flex_vector_precond
 
     real(dp) function flex_vector_dot( self, a, b ) result(value)
@@ -1480,7 +1492,9 @@ contains
         real, pointer :: a4(:,:,:,:), b4(:,:,:,:)
         a4(1:self%client%box,1:self%client%box,1:self%client%box,1:self%client%ncomp) => a
         b4(1:self%client%box,1:self%client%box,1:self%client%box,1:self%client%ncomp) => b
+        call self%client%bench%lap('PCG recurrence')
         value = self%client%dot_all(a4,b4)
+        call self%client%bench%lap('PCG dot reduction')
     end function flex_vector_dot
 
     ! M-step solve on one half: CG on the 2x right-hand sides rpk from zero, maxits iterations at most (the
@@ -1506,10 +1520,12 @@ contains
         allocate(b(self%box,self%box,self%box,self%ncomp))
         allocate(x(self%box,self%box,self%box,self%ncomp), source=0.0)
         call self%finalize_rhs(rpk, b)
+        call self%bench%lap('allocate and finalize RHS')
         call self%cg_core(b, x, maxits, rtol, outcome, ttag)
         u = x
         outcome%seconds = real(toc(t0))
         deallocate(b, x)
+        call self%bench%lap('return solution')
     end subroutine solve
 
     ! ---------------- envelope support (mskfile) ----------------

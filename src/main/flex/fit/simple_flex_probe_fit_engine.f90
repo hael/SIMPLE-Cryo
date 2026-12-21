@@ -1,13 +1,15 @@
 !@descr: flex_pca: the fit engine: one master loop for single, paired and worker fits, the distributed round, the probe part codec and its reduces
 submodule (simple_flex_probe_fit) simple_flex_probe_fit_engine
-!$ use omp_lib,                only: omp_get_max_threads
-use simple_core_module_api,    only: del_file, dtiny, fclose, file_exists, fileiochk, fopen, logfhandle, &
+!$ use omp_lib,                    only: omp_get_max_threads
+use simple_core_module_api,        only: del_file, dtiny, fclose, file_exists, fileiochk, fopen, logfhandle, &
     &simple_rename, tic, timer_int_kind, toc
-use simple_flex_pca_stages,    only: flex_stage_request, PCA_STAGE_PROBE, PCA_STAGE_FULLSET
-use simple_flex_pca_artifacts, only: FLEX_PCA_PART_MAGIC
-use simple_flex_pca_basis,     only: save_probe_state, COV_PROBE_META
-use simple_flex_pca_util,      only: cov_stage_subsample
-use simple_flex_pca_fit_types, only: probe_part_borrow, probe_part_restore
+use, intrinsic :: iso_fortran_env, only: int64
+use simple_defs,                   only: L_BENCH_GLOB
+use simple_flex_pca_stages,        only: flex_stage_request, PCA_STAGE_PROBE, PCA_STAGE_FULLSET
+use simple_flex_pca_artifacts,     only: FLEX_PCA_PART_MAGIC
+use simple_flex_pca_basis,         only: save_probe_state, COV_PROBE_META
+use simple_flex_pca_util,          only: cov_stage_subsample
+use simple_flex_pca_fit_types,     only: probe_part_borrow, probe_part_restore
 implicit none
 #include "simple_local_flags.inc"
 
@@ -387,6 +389,8 @@ contains
         type(xfsc_ctx_t)        :: xfctx
         integer                 :: it, it_eff, niters_eff, f, nthr
         logical                 :: l_distr
+        type(fit_bench)         :: bench
+        integer                 :: ranks(nfits)
         integer(timer_int_kind) :: t_it
         nthr = omp_get_max_threads()
         ! ---- per-fit stage config: the E-step formulation and every per-fit policy value ----
@@ -422,23 +426,30 @@ contains
             it_eff = it
             if( it_glob > 0 ) it_eff = it_glob
             t_it = tic()
+            call bench%new
+            ranks = fits%model%ncomp
             do f = 1, nfits
                 call fits(f)%iter_begin(params, means(f)%p, it_eff, niters_eff, nthr)
                 fits(f)%model%z = 0.d0
             end do
+            call bench%lap('iteration setup')
             ! ---- ACCUMULATE: distributed when the master has parts, in-process otherwise ----
             if( l_distr )then
-                call dispatch_round(params, fits, nfits, it_eff, niters_eff, rounds)
+                call dispatch_round(params, fits, nfits, it_eff, niters_eff, rounds, bench)
+                call bench%lap('reduce worker parts')
             else
-                call fit_estep_pass(params, build, plane_store, fits, means, nfits, it_eff, nthr)
+                call fit_estep_pass(params, build, plane_store, fits, means, nfits, it_eff, nthr, bench)
                 ! fold the thread accumulators (the distributed reduce above sums every worker's
                 ! contribution into the fit accumulators instead)
                 do f = 1, nfits
                     call fits(f)%iter_reduce(it_eff, nthr, rounds=rounds)
                 end do
+                call bench%lap('local reduction')
                 if( rounds%is_worker() )then
                     ! a worker ships its accumulators and stops: no master tail runs here
                     call write_worker_parts(params, fits, nfits, nthr, rounds)
+                    call bench%stop('write worker part')
+                    call report_iteration
                     call xfsc_teardown(xfctx)
                     return
                 endif
@@ -464,7 +475,9 @@ contains
                 ! solves the numerators in place / frees the accumulators. Every iteration
                 ! overwrites -- any iteration can turn out to be the last.
                 if( l_merge_stash ) call fits(f)%merge_stash
+                call bench%lap('cross FSC and merge snapshot')
                 call fits(f)%iter_finish(params, it_eff, nthr)
+                call bench%lap('solve and basis update')
                 if( nfits == 2 )then
                     write(logfhandle,'(A,A,A,I0,A,I0,A,ES12.4)') '>>> FLEX_PCA PAIRED FIT ', &
                         &merge('A','B',f==1), ' it=', it_eff, '  refined dim=', fits(f)%model%ncomp, &
@@ -483,6 +496,8 @@ contains
                     &' refined dim=',real(fits(1)%model%ncomp),' max var=',maxval(fits(1)%model%eigvals),' seconds=',toc(t_it)
             endif
             call flush(logfhandle)
+            call bench%stop('cross fit diagnostics')
+            call report_iteration
             ! exit when EVERY fit has converged (a converged fit keeps updating until then)
             if( all(fits(1:nfits)%history%l_converged) )then
                 if( nfits == 2 )then
@@ -497,6 +512,69 @@ contains
             endif
         end do
         call xfsc_teardown(xfctx)
+
+    contains
+
+        subroutine report_iteration
+            integer          :: j, u
+            character(len=6) :: stage
+            if( .not. L_BENCH_GLOB ) return
+            stage = 'paired'
+            if( nfits == 1 )then
+                stage = 'probe'
+                ! A worker receives the stage stamp and loads the basis before the fit is constructed.
+                if( rounds%is_worker() )then
+                    if( params%stage == PCA_STAGE_FULLSET ) stage = 'joint'
+                else if( fits(1)%spec%fprefix%to_char() == 'flex_pca_fullset_pc' )then
+                    stage = 'joint'
+                endif
+            endif
+            call bench%report(u, 'FLEX_FIT', params, rounds, it_eff)
+            write(u,'(a)') 'stage : '//trim(stage)
+            write(u,'(a)') 'fit backend : CPU'
+            write(u,'(a,i0)') 'fits : ', nfits
+            write(u,'(a,i0)') 'particles : ', sum(fits%spec%npp)
+            write(u,'(a,i0)') 'valid particles : ', sum(fits%iter%nval)
+            write(u,'(a,l1)') 'plane cache : ', plane_store%cache_in_use()
+            call plane_store%write_bench(u)
+            if( .not. l_distr )then
+                write(u,'(a,f0.6)') 'nested plane read (s) : ', bench%read_sec
+                write(u,'(a,f0.6)') 'nested plane preparation (s) : ', bench%prep_sec
+                write(u,'(a)') '*** THREAD-SECONDS (E-step) ***'
+                do j = 1, nfits
+                    associate( diag => fits(j)%diag )
+                        write(u,'(a,i0,a,f0.6)') 'fit ', j, ' bank : ', sum(diag%sec_bank_thr)
+                        write(u,'(a,i0,a,f0.6)') 'fit ', j, ' ring : ', sum(diag%sec_ring_thr)
+                        write(u,'(a,i0,a,f0.6)') 'fit ', j, ' exact low k : ', sum(diag%sec_exact_thr)
+                        write(u,'(a,i0,a,f0.6)') 'fit ', j, ' solve and residual : ', sum(diag%sec_solve_thr)
+                    end associate
+                end do
+            endif
+            call fclose(u)
+            do j = 1, nfits
+                associate( fit => fits(j), op => fits(j)%mstep%pcg )
+                    call op%bench%report(u, 'FLEX_MSTEP', params, rounds, it_eff)
+                    write(u,'(a)') 'stage : '//trim(stage)
+                    write(u,'(a,i0)') 'fit : ', j
+                    write(u,'(a,i0)') 'components : ', ranks(j)
+                    write(u,'(a,i0)') 'pairs : ', op%get_npairs()
+                    write(u,'(a,i0)') 'particles : ', fit%spec%npp
+                    write(u,'(a,i0)') 'valid particles : ', fit%iter%nval
+                    write(u,'(a,i0)') 'packed sums (bytes) : ', int(2.d0*(op%bytes_packed()+op%bytes_rhs_packed()),kind=int64)
+                    if( .not. rounds%is_worker() )then
+                        write(u,'(a,i0)') 'even PCG iterations : ', fit%mstep%pcg_iters(1)
+                        write(u,'(a,i0)') 'odd PCG iterations : ', fit%mstep%pcg_iters(2)
+                        write(u,'(a,es14.6)') 'even relative residual : ', fit%mstep%pcg_residual(1)
+                        write(u,'(a,es14.6)') 'odd relative residual : ', fit%mstep%pcg_residual(2)
+                    endif
+                    if( .not. l_distr )then
+                        write(u,'(a,i0)') 'accumulators (bytes) : ', int(2.d0*(op%bytes_accum()+op%bytes_rhs_accum()),kind=int64)
+                    endif
+                    call fclose(u)
+                end associate
+            end do
+        end subroutine report_iteration
+
     end subroutine fit_engine_iterate
 
     ! One distributed E-step round on the master: stamp the probe-state file(s) a relaunched
@@ -505,7 +583,8 @@ contains
     ! budget and the fit count in job_descr, then fold every worker's part into the fits'
     ! accumulators. A single fit always stamps the default meta (the worker reads that one; the
     ! FULLSET stage selects the full-set basis namespace); the paired fits stamp their own.
-    subroutine dispatch_round( params, fits, nfits, it_eff, niters_eff, rounds )
+    subroutine dispatch_round( params, fits, nfits, it_eff, niters_eff, rounds, bench )
+        type(fit_bench),        intent(inout) :: bench
         class(flex_pca_rounds), intent(inout) :: rounds
         class(parameters),      intent(inout) :: params
         integer,                intent(in)    :: nfits, it_eff, niters_eff
@@ -518,6 +597,7 @@ contains
             end do
             call rounds%run_stage(params, flex_stage_request(stage=PCA_STAGE_PROBE, &
                 &label='paired probe iteration', which_iter=it_eff, maxits=niters_eff, nfits=2))
+            call bench%lap('dispatch and wait')
             call paired_reduce_parts(params, fits, rounds=rounds)
         else
             call save_probe_state(fits(1)%model%ncomp, fits(1)%model%eigvals, fits(1)%model%sig2_eff)
@@ -529,6 +609,7 @@ contains
                 call rounds%run_stage(params, flex_stage_request(stage=PCA_STAGE_PROBE, &
                     &label='probe iteration', which_iter=it_eff, maxits=niters_eff, nfits=1))
             endif
+            call bench%lap('dispatch and wait')
             call reduce_single_fit_parts(params, fits(1), rounds)
         endif
     end subroutine dispatch_round

@@ -2,6 +2,9 @@
 module simple_flex_pca_fit_driver
 use simple_core_module_api,     only: del_file, dp, dtiny, file_exists, int2str_pad, logfhandle, mrc_ext, &
     &simple_exception, string
+use simple_defs,                only: L_BENCH_GLOB
+use simple_fileio,              only: fclose
+use simple_flex_bench,          only: flex_bench
 use simple_defs_flex,           only: FLEX_FSC_SIGNAL_THRESHOLD
 use simple_flex_pca_records,    only: flex_fit_model, flex_selection, flex_latent
 use simple_builder,             only: builder
@@ -28,7 +31,8 @@ contains
     ! Paired engine: two resident probe fits over the mod-4 halves of the selection, advanced by one
     ! shared loop (fit_engine_iterate with nfits=2) from identical data-free bases, then merged by
     ! probe_paired_merge. Fit A writes flex_pca_pc*/flex_pca_probe.txt, fit B flex_pca_fitB_pc*/flex_pca_probe_fitB.txt.
-    subroutine run_flex_pca_paired( params, build, plane_store, rec_env, sel, col_sep, neigs_req, model, rounds )
+    subroutine run_flex_pca_paired( params, build, plane_store, rec_env, sel, col_sep, neigs_req, model, rounds, bench )
+        type(flex_bench),                intent(inout) :: bench
         type(flex_selection),            intent(in)    :: sel
         type(flex_fit_model),            intent(inout) :: model ! the merged product: basis, prior variances, rank, noise level
         class(flex_pca_rounds),          intent(inout) :: rounds
@@ -106,7 +110,9 @@ contains
         do f = 1, 2
             means(f)%p => fits(f)%model%mean_vol
         end do
+        call bench%lap('paired setup')
         call fit_engine_iterate(params, build, plane_store, fits, means, 2, params%n_probe_iters, 0, 0, .true., rounds)
+        call bench%lap('paired iterations')
         ! ---- delivery (v1, probe-only): both fits' probe metas + eigenvalue tables; the
         ! eigenvolumes are already on disk from the last iteration under each fit's prefix ----
         do f = 1, 2
@@ -130,7 +136,15 @@ contains
         call flush(logfhandle)
         ! ---- final stage: frame-align, accumulator merge and one joint solve; the merged eigenvolumes,
         ! meta and manifest lines are an additional product next to the fits' own delivery ----
+        call bench%lap('paired output')
         call probe_paired_merge(params, fits, model, mergecos)
+        if( L_BENCH_GLOB )then
+            call fits(1)%mstep%pcg%bench%report(u, 'FLEX_MSTEP', params, rounds)
+            write(u,'(a)') 'stage : merge'
+            write(u,'(a,i0)') 'components : ', model%ncomp
+            write(u,'(a,i0)') 'pairs : ', fits(1)%mstep%pcg%get_npairs()
+            call fclose(u)
+        endif
         if( .not. allocated(model%basis_vols) .or. model%ncomp < 1 ) THROW_HARD('paired merge returned no merged basis')
         ! Axis weight from cross-half match cosine c: prior variance x 2c/(1+c), ~0 below 0.143.
         block
@@ -164,7 +178,9 @@ contains
         ! Full-set fit: one unmonitored full-selection EM iteration from the merged basis, written
         ! under the full-set namespace so the per-fit deliveries stay intact.
         block
+
             integer, parameter :: NFULLSET = 1
+            call bench%lap('pair merge and weighting')
             write(logfhandle,'(A,I0,A,I0,A)') '>>> FLEX_PCA MERGE FULL-SET FIT: ', &
                 &NFULLSET,' full-selection EM iteration(s) over ',sel%nptcls, &
                 &' particles from the merged basis'
@@ -202,6 +218,7 @@ contains
         do f = 1, 2
             call fits(f)%kill
         end do
+        call bench%lap('joint fit and output')
     end subroutine run_flex_pca_paired
 
     ! Per-fit eigenvalue table (the paired-local equivalent of write_covariance_eigenvolumes'

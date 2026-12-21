@@ -1,6 +1,7 @@
 !@descr: flex_pca probe-fit parent; E-step, update, cross-FSC and engine bodies live in four submodule files
 module simple_flex_probe_fit
 use simple_core_module_api,     only: dp, fplane_type, ori, simple_exception, string
+use simple_flex_bench,          only: flex_bench
 use simple_flex_pca_records,    only: flex_fit_model, flex_selection
 use simple_builder,             only: builder
 use simple_parameters,          only: parameters
@@ -19,6 +20,10 @@ public :: flex_probe_fit, flex_mean_ref, probe_subspace_iteration, fit_engine_it
 public :: fit_estep_former_polar, polar_ring_gram, polar_ring_selfpower
 public :: xfsc_paired_record
 public :: run_all_flex_probe_fit_tests
+
+type, extends(flex_bench) :: fit_bench
+    real(dp) :: read_sec, prep_sec
+end type fit_bench
 
 ! Mean principal-angle cosine vs the previous basis at which a rank-1 fit stops early. Higher ranks
 ! run the full n_probe_iters budget (the paired merge needs the last two iterations' frames).
@@ -114,7 +119,8 @@ interface
         integer,                intent(in)    :: it_eff, nthr
     end subroutine fit_iter_reduce
 
-    module subroutine fit_estep_pass( params, build, plane_store, fits, means, nfits, it_eff, nthr )
+    module subroutine fit_estep_pass( params, build, plane_store, fits, means, nfits, it_eff, nthr, bench )
+        type(fit_bench),         intent(inout) :: bench
         class(parameters),       intent(inout) :: params
         type(builder),           intent(inout) :: build
         class(flex_plane_store), intent(inout) :: plane_store

@@ -37,6 +37,7 @@ type :: flex_plane_store
     procedure, public :: enable            => plane_store_enable
     procedure, public :: fetch             => plane_store_fetch
     procedure, public :: store             => plane_store_store
+    procedure, public :: write_bench
     procedure, public :: kill              => plane_store_kill
     procedure, public :: release           => plane_store_release
 end type flex_plane_store
@@ -220,6 +221,15 @@ contains
         self%l_resident = .false.
         self%nheld = 0; self%nserved = 0; self%nprepped = 0; self%gb_held = 0.d0; self%gb_budget = 0.d0
     end subroutine plane_store_kill
+
+    subroutine write_bench( self, u )
+        class(flex_plane_store), intent(in) :: self
+        integer,                 intent(in) :: u
+        write(u,'(a,i0)') 'resident planes : ', self%nheld
+        write(u,'(a,f0.6)') 'resident planes (GB) : ', self%gb_held
+        write(u,'(a,i0)') 'resident hits (cumulative batches) : ', self%nserved
+        write(u,'(a,i0)') 'prepared (cumulative batches) : ', self%nprepped
+    end subroutine write_bench
 
     ! Release the store once the embedding exists: the resident planes are freed and the disk cache this
     ! run built is deleted (the caller owns the cache: the master or the shared-memory run)

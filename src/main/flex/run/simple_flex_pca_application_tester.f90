@@ -106,11 +106,48 @@ contains
         started = tic()
         call flex_pca%execute(cline)
         result%seconds = real(toc(started))
+        if( L_BENCH_GLOB )then
+            ! Two paired iterations and a joint pass. Each pair shares the pass and owns two systems.
+            call check_records('FLEX_PCA', 1, 'paired iterations : ', 1)
+            call check_records('FLEX_FIT', 3, 'stage : paired', 2)
+            call check_records('FLEX_MSTEP', 6, 'Gram accumulation : ', 5)
+        endif
         !$ call assert_int(2, omp_get_max_active_levels(), 'flex_pca leaves the OpenMP nesting level as found')
         !$ call omp_set_max_active_levels(levels_saved)
         call cline%kill
         deallocate(flex_pca, cline)
     end subroutine run_application_arm
+
+    ! Check the report structure and multiplicity, independently of the machine's speed.
+    subroutine check_records( family, expected, key, matches )
+        use simple_bench_io, only: bench_report_fname
+        character(len=*), intent(in) :: family, key
+        integer,          intent(in) :: expected, matches
+        type(string)          :: fname
+        character(len=STDLEN) :: line
+        integer               :: u, ios, records, hits, totals
+        logical               :: timing
+        fname = bench_report_fname(family)
+        open(newunit=u, file=fname%to_char(), action='read', status='old', iostat=ios)
+        call assert_int(0, ios, family//' report opens')
+        if( ios /= 0 ) return
+        records = 0
+        totals = 0
+        hits = 0
+        timing = .false.
+        do
+            read(u,'(a)',iostat=ios) line
+            if( ios /= 0 ) exit
+            if( index(line,'***') == 1 ) timing = line == '*** TIMINGS (s) ***'
+            if( line == '*** BENCHMARK RECORD ***' ) records = records + 1
+            if( timing .and. index(line,'total wall : ') == 1 ) totals = totals + 1
+            if( index(line,key) == 1 .and. (timing .or. index(key,'stage') == 1) ) hits = hits + 1
+        end do
+        close(u)
+        call assert_int(expected, records, family//' complete record count')
+        call assert_int(expected, totals, family//' one wall total per record')
+        call assert_int(matches, hits, family//' occurrences of '//key)
+    end subroutine check_records
 
     subroutine validate_arm( tag, truth_a, truth_b, truth_diff, result )
         character(len=*), intent(in)    :: tag

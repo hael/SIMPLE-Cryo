@@ -418,7 +418,8 @@ contains
     ! what the paired engine doubles is basis memory, the per-fit accumulators, the master's
     ! per-voxel solves and the per-iteration bank build). Owns its read/prep buffers; the caller
     ! owns the fits' accumulators (iter_begin / iter_reduce).
-    module subroutine fit_estep_pass( params, build, plane_store, fits, means, nfits, it_eff, nthr )
+    module subroutine fit_estep_pass( params, build, plane_store, fits, means, nfits, it_eff, nthr, bench )
+        type(fit_bench),         intent(inout) :: bench
         class(parameters),       intent(inout) :: params
         type(builder),           intent(inout) :: build
         class(flex_plane_store), intent(inout) :: plane_store
@@ -470,11 +471,13 @@ contains
             call prepimgbatch(params, build, MAXIMGBATCHSZ)
         endif
         call reads%new(params)
+        call bench%lap('pass setup')
         do ibatch = 1, nmrg, MAXIMGBATCHSZ
             batchlims = [ibatch, min(nmrg, ibatch + MAXIMGBATCHSZ - 1)]
             batchsz   = batchlims(2) - batchlims(1) + 1
             call planes_batch_load(plane_store, params, build, nmrg, mrg_pinds, batchlims, fpls, &
                 &l_pcache, reads, sec_read, sec_prep)
+            call bench%lap('plane load and preparation')
             do i = 1, batchsz
                 call build%spproj_field%get_ori(mrg_pinds(batchlims(1)+i-1), orientations(i))
                 eo(i) = build%spproj_field%get_eo(mrg_pinds(batchlims(1)+i-1))
@@ -487,6 +490,7 @@ contains
                 call fits(f)%estep_bank_prepare(params, build, means(f)%p, fpls(1), nthr, it_eff, btag)
                 call fits(f)%estep_batch_begin(batchsz)
             end do
+            call bench%lap('orientations and polar banks')
             t_sec = tic()
             ! interleaved owners: each particle is formed against the basis of the fit that owns it
             !$omp parallel do default(shared) schedule(dynamic) proc_bind(close) private(i,f,row,ithr)
@@ -499,6 +503,7 @@ contains
             end do
             !$omp end parallel do
             sec_estep = sec_estep + toc(t_sec)
+            call bench%lap('projection and latent solve')
             t_sec = tic()
             ! M-step by halfset: Y_q += sum_i z_iq * backproject(r_i), and the coupled normal matrix
             ! rho(q,r) += sum_i |CTF|^2 E[z_iq z_ir]   (batched KB)
@@ -506,6 +511,7 @@ contains
                 call fits(f)%mstep_insert_batch(build, orientations, fpls, eo, batchsz)
             end do
             sec_ins = sec_ins + toc(t_sec)
+            call bench%lap('insertion')
             if( mod(batchlims(2), 5*MAXIMGBATCHSZ) == 0 .or. batchlims(2) == nmrg )then
                 write(logfhandle,'(A,I0,A,I0)') '>>> FLEX_PCA '//pfx//' PASS PARTICLES: ', &
                     &batchlims(2), ' / ', nmrg
@@ -513,6 +519,8 @@ contains
             endif
         end do
         call reads%kill
+        bench%read_sec = sec_read
+        bench%prep_sec = sec_prep
         write(logfhandle,'(A,F7.1,A,F7.1,A,F7.1,A,F7.1)') '>>> FLEX_PCA '//pfx//' E-STEP WALL &
             &(wall-seconds): read=', sec_read, '  prep=', sec_prep, '  project+solve=', sec_estep, &
             &'  insert=', sec_ins
@@ -525,8 +533,8 @@ contains
                 &'  ring=', sum(fits(f)%diag%sec_ring_thr), &
                 &'  exact_lowk=', sum(fits(f)%diag%sec_exact_thr), &
                 &'  solve+moments+residual=', sum(fits(f)%diag%sec_solve_thr)
-            write(logfhandle,'(A,I0,A,A,F7.1,A,F7.1)') '>>> FLEX_PCA POLAR ESTEP it=', it_eff, ftag, &
-                &'  bank build seconds=', fits(f)%estep%sec_bank, '  estep seconds=', sec_estep
+            write(logfhandle,'(A,I0,A,A,F7.1)') '>>> FLEX_PCA POLAR ESTEP it=', it_eff, ftag, &
+                &'  bank build seconds=', fits(f)%estep%sec_bank
         end do
         call flush(logfhandle)
         do i = 1, size(orientations)
@@ -534,6 +542,7 @@ contains
         end do
         call cleanup_rec_buffers(build, fpls)
         deallocate(orientations, eo, mrg_pinds, mrg_owner, mrg_row)
+        call bench%lap('pass teardown')
     end subroutine fit_estep_pass
 
     ! Is the polar (shared-direction) E-step former requested? Always on.

@@ -29,6 +29,9 @@ output goes to OUTPUT_DIRECTORY, by default bench_summary/ beside the reports:
     bench_iterations2D.csv, bench_profile2D.svg
                           the same for the refine2D iterations (solve2D's
                           stages), from the REFINE2D_STRATEGY reports
+    bench_flex.csv, bench_flex.svg
+                          paired and joint FLEX passes in execution order,
+                          with the worker times separate from the master's wait
 
 Only the Python standard library is used.
 
@@ -658,7 +661,7 @@ def write_rec_assembly(records: Sequence[Record], rows: Sequence[Iteration], add
 
 TABLE_FAMILIES = (("PROB_TAB", "prob"), ("PROB_TAB_NEIGH", "prob_neigh"), ("PROB_TAB2D", "2D"))
 THREAD_FAMILIES = TABLE_FAMILIES + (("REFINE2D", "2D search and class sums"), ("REFINE3D", "3D search"),
-                                    ("CAVGSUMS", "offline class sums"))
+                                    ("CAVGSUMS", "offline class sums"), ("FLEX_FIT", "FLEX E-step"))
 
 
 def write_thread_seconds(records: Sequence[Record], add) -> None:
@@ -771,6 +774,75 @@ def write_2D_tables(records: Sequence[Record], add) -> None:
     add("")
 
 
+FLEX_PHASES = (
+    ("plane load and preparation", "planes", "#477699"),
+    ("orientations and polar banks", "orientations and banks", "#61b3c2"),
+    ("projection and latent solve", "projection and latent solve", "#226054"),
+    ("insertion", "insertion", "#ca642c"),
+    ("dispatch and wait", "dispatch and wait", "#64748b"),
+    ("reduce worker parts", "reduce parts", "#bd8f4e"),
+    ("solve and basis update", "solve and basis update", "#7354a1"),
+    ("other", "other", "#cbd5e1"),
+)
+
+
+def flex_iterations(records: Sequence[Record]) -> List[Iteration]:
+    """One shared or master wall per pass. Both paired and joint stages start at iteration one."""
+    fits = by_family(records, "FLEX_FIT")
+    workers = defaultdict(list)
+    occurrences = defaultdict(int)
+    for rec in fits:
+        if rec.partition is None or "total wall" not in rec.seconds:
+            continue
+        key = rec.context.get("stage"), rec.iteration
+        occurrences[key, rec.partition] += 1
+        workers[key, occurrences[key, rec.partition]].append(rec.seconds["total wall"])
+    rows = []
+    for rec in fits:
+        if rec.partition is not None or "total wall" not in rec.seconds:
+            continue
+        stage = rec.context.get("stage", "")
+        row = Iteration(len(rows) + 1, mode=stage, total=rec.seconds["total wall"])
+        row.extra["iteration"] = rec.iteration
+        row.path = {key: rec.seconds.get(key, 0.0) for key, _, _ in FLEX_PHASES[:-1]}
+        row.path["other"] = max(0.0, row.total - sum(row.path.values()))
+        key = stage, rec.iteration
+        occurrences[key, None] += 1
+        parts = workers.get((key, occurrences[key, None]))
+        if parts:
+            row.extra.update(worker_max=max(parts), worker_mean=statistics.mean(parts), worker_nparts=len(parts))
+        rows.append(row)
+    return rows
+
+
+def write_flex_report(records: Sequence[Record], add) -> None:
+    for rec in by_family(records, "FLEX_PCA"):
+        total = rec.seconds.get("total wall", 0.0)
+        c = rec.context
+        add(f"FLEX PCA   {total:.3f} s   particles {c.get('particles')}   components {c.get('components')}   "
+            f"states {c.get('states')}   reconstruct {c.get('state reconstruction')}")
+        for key, value in rec.seconds.items():
+            if key != "total wall":
+                add(f"  {key:36s} {value:9.3f} s   {pct(value, total)}")
+        add("")
+    for family in ("FLEX_FIT", "FLEX_MSTEP"):
+        groups = defaultdict(list)
+        for rec in by_family(records, family):
+            groups[rec.context.get("role"), rec.context.get("stage")].append(rec)
+        if not groups:
+            continue
+        add(f"{family} phases within the application. Worker sums include concurrent work.")
+        for (role, stage), group in groups.items():
+            add(f"  {role} {stage}   {len(group)} records")
+            sums = defaultdict(float)
+            for rec in group:
+                for key, value in rec.seconds.items():
+                    sums[key] += value
+            for key, value in sorted(sums.items(), key=lambda item: -item[1]):
+                add(f"    {key:36s} {value:9.3f} s   {pct(value, sums.get('total wall', 0.0))}")
+        add("")
+
+
 def write_report(records: Sequence[Record], rows: Sequence[Iteration], rows2D: Sequence[Iteration], layout: str,
                  nfiles: int, indir: Path, outpath: Path) -> None:
     lines: List[str] = []
@@ -783,7 +855,7 @@ def write_report(records: Sequence[Record], rows: Sequence[Iteration], rows2D: S
     keys: Dict[Tuple[str, Optional[int], Optional[int]], int] = defaultdict(int)
     for rec in records:
         counts[rec.family] += 1
-        if rec.family != "REC3D" and rec.iteration is not None:
+        if rec.family not in ("REC3D", "FLEX_FIT", "FLEX_MSTEP") and rec.iteration is not None:
             keys[(rec.family, rec.iteration, rec.partition)] += 1
     duplicates = sum(1 for n in keys.values() if n > 1)
     add("families: " + ", ".join(f"{fam} {n}" for fam, n in sorted(counts.items())))
@@ -806,10 +878,11 @@ def write_report(records: Sequence[Record], rows: Sequence[Iteration], rows2D: S
             add(f"  {key.replace('solve3D ', ''):34s} {value:9.1f} s  {pct(value, total)}")
         add("")
 
-    if not rows:
+    write_flex_report(records, add)
+    if not rows and not (counts.get("FLEX_PCA") or counts.get("FLEX_FIT")):
         add("No refine3D strategy records: the critical path and the figure need REFINE3D_STRATEGY reports.")
         add("")
-    else:
+    elif rows:
         its = [row.it for row in rows]
         missing = sorted(set(range(its[0], its[-1] + 1)) - set(its))
         total = sum(row.total for row in rows)
@@ -967,7 +1040,9 @@ def legend(items: Sequence[Tuple[str, str, str]], x: float, y: float, width: flo
 
 
 def axes(out: List[str], plot_l: float, plot_r: float, top: float, bottom: float, limit: float,
-         first: int, last: int, rows: Sequence[Iteration], ylabel: str) -> None:
+         first: int, last: int, rows: Sequence[Iteration], ylabel: str, flex: bool = False) -> None:
+    left, right = (first - 0.5, last + 0.5) if flex else (first, last)
+    stride = 1 if flex and last <= 25 else 10
     step = tick_step(limit)
     tick = 0.0
     while tick <= limit + 1e-9:
@@ -979,13 +1054,13 @@ def axes(out: List[str], plot_l: float, plot_r: float, top: float, bottom: float
     out.append(f'<line class="axis" x1="{plot_l}" y1="{bottom}" x2="{plot_r}" y2="{bottom}"/>')
     out.append(svg_vertical_text(plot_l - 70, (top + bottom) / 2, ylabel, 20))
     for it in range(first, last + 1):
-        if (it - first) % 10 != 0:
+        if (it - first) % stride != 0:
             continue
-        x = linear(it, first, last, plot_l, plot_r)
+        x = linear(it, left, right, plot_l, plot_r)
         out.append(f'<line class="axis" x1="{x:.1f}" y1="{bottom}" x2="{x:.1f}" y2="{bottom + 6}"/>')
         out.append(svg_text(x, bottom + 28, str(it), 18, "middle"))
     for block in stages_of(rows)[1:]:
-        x = linear(block[0].it - 0.5, first, last, plot_l, plot_r)
+        x = linear(block[0].it - 0.5, left, right, plot_l, plot_r)
         out.append(f'<line x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{bottom}" stroke="#1a202c" '
                    f'stroke-width="1.5" stroke-dasharray="5 4"/>')
 
@@ -993,7 +1068,16 @@ def axes(out: List[str], plot_l: float, plot_r: float, top: float, bottom: float
 def write_figure(rows: Sequence[Iteration], outpath: Path, title: str,
                  components: Sequence[Tuple[str, str, str]] = PATH_COMPONENTS, workflow: str = "refine3D") -> None:
     first, last = rows[0].it, rows[-1].it
+    flex = workflow == "FLEX"
+    workers = any("worker_max" in row.extra for row in rows)
+    xlabel = "fit pass in execution order" if flex else "refinement iteration"
+    left, right = (first - 0.5, last + 0.5) if flex else (first, last)
+    subtitle = ("Each bar is one fit pass. A paired pass advances both fits together." if flex else
+                "A: the strategy's wall time per iteration, split into the slowest partition's work and "
+                "the master's time around it. B: the slowest and the mean partition.")
     width, height = 1800, 1500
+    if flex and not workers:
+        height = 970
     plot_l, plot_r = 130, width - 60
     top_a, bottom_a = 200, 760
     top_b, bottom_b = 1070, 1380
@@ -1004,23 +1088,23 @@ def write_figure(rows: Sequence[Iteration], outpath: Path, title: str,
         '<style>text{font-family:Arial,Helvetica,sans-serif;fill:#17202a}'
         '.axis{stroke:#4a5568;stroke-width:2}.grid{stroke:#e2e8f0;stroke-width:1}</style>',
         svg_text(plot_l, 55, title, 34, weight=600),
-        svg_text(plot_l, 92, "A: the strategy's wall time per iteration, split into the slowest partition's work and "
-                 "the master's time around it. B: the slowest and the mean partition.", 20),
+        svg_text(plot_l, 92, subtitle, 20),
     ]
     # panel A: stacked critical path
-    limit_a = nice_limit(row.total for row in rows)
-    out.append(svg_text(plot_l, top_a - 50, "A  Critical path of each iteration", 24, weight=600))
+    limit_a = nice_limit(row.total * (1.08 if flex else 1.0) for row in rows)
+    heading = "Fit pass wall time" if flex else "A  Critical path of each iteration"
+    out.append(svg_text(plot_l, top_a - 50, heading, 24, weight=600))
     for block in stages_of(rows):
-        x = linear(block[0].it - 0.5, first, last, plot_l, plot_r)
+        x = linear(block[0].it - 0.5, left, right, plot_l, plot_r)
         label = f"{block[0].mode} {block[0].nspace}"
         if x + 6 + 9 * len(label) > plot_r:
             out.append(svg_text(plot_r, top_a - 14, label, 16, "end"))
         else:
             out.append(svg_text(x + 6, top_a - 14, label, 16))
-    axes(out, plot_l, plot_r, top_a, bottom_a, limit_a, first, last, rows, "wall time (s)")
+    axes(out, plot_l, plot_r, top_a, bottom_a, limit_a, first, last, rows, "wall time (s)", flex)
     bar_w = max(2.0, (plot_r - plot_l) / max(1, last - first + 1) * 0.8)
     for row in rows:
-        x = linear(row.it, first, last, plot_l, plot_r)
+        x = linear(row.it, left, right, plot_l, plot_r)
         y = bottom_a
         for key, _, color in components:
             h = bottom_a - linear(row.path[key], 0, limit_a, bottom_a, top_a)
@@ -1029,7 +1113,9 @@ def write_figure(rows: Sequence[Iteration], outpath: Path, title: str,
             y -= h
             out.append(f'<rect x="{x - bar_w / 2:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{h:.1f}" '
                        f'fill="{color}"/>')
-    out.append(svg_text((plot_l + plot_r) / 2, bottom_a + 58, "refinement iteration", 20, "middle"))
+        if flex and bar_w >= 90:
+            out.append(svg_text(x, y - 9, f"{row.total:.2f} s", 18, "middle", weight=600))
+    out.append(svg_text((plot_l + plot_r) / 2, bottom_a + 58, xlabel, 20, "middle"))
     items, next_y = legend([(label, color, "box") for _, label, color in components],
                            plot_l, bottom_a + 95, plot_r - plot_l)
     out += items
@@ -1038,18 +1124,21 @@ def write_figure(rows: Sequence[Iteration], outpath: Path, title: str,
               ("tables_mean", "probability tables, mean part", "#2b6cb0", "6 5"),
               ("worker_max", "search, slowest worker", "#c05621", ""),
               ("worker_mean", "search, mean worker", "#c05621", "6 5"))
+    if flex:
+        series = (("worker_max", "fit, slowest worker", "#c05621", ""),
+                  ("worker_mean", "fit, mean worker", "#c05621", "6 5"))
     present = [s for s in series if any(s[0] in row.extra for row in rows)]
     if present:
         limit_b = nice_limit(row.extra.get(key, 0.0) for row in rows for key, _, _, _ in present)
         out.append(svg_text(plot_l, top_b - 50, "B  Partition wall time: slowest against mean", 24, weight=600))
-        axes(out, plot_l, plot_r, top_b, bottom_b, limit_b, first, last, rows, "wall time per part (s)")
+        axes(out, plot_l, plot_r, top_b, bottom_b, limit_b, first, last, rows, "wall time per part (s)", flex)
         for key, _, color, dash in present:
-            points = [f"{linear(row.it, first, last, plot_l, plot_r):.1f},"
+            points = [f"{linear(row.it, left, right, plot_l, plot_r):.1f},"
                       f"{linear(row.extra[key], 0, limit_b, bottom_b, top_b):.1f}" for row in rows if key in row.extra]
             dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
             out.append(f'<polyline fill="none" stroke="{color}" stroke-width="2.5"{dash_attr} '
                        f'points="{" ".join(points)}"/>')
-        out.append(svg_text((plot_l + plot_r) / 2, bottom_b + 58, "refinement iteration", 20, "middle"))
+        out.append(svg_text((plot_l + plot_r) / 2, bottom_b + 58, xlabel, 20, "middle"))
         items, _ = legend([(label, color, "line") for _, label, color, _ in present], plot_l, top_b - 18,
                           plot_r - plot_l)
         out += items
@@ -1075,9 +1164,25 @@ def main(argv: List[str]) -> int:
     rows = build_iterations(records)
     rows2D = build_iterations_2D(records)
     write_records_csv(records, outdir / "bench_records.csv")
-    write_iterations_csv(rows, outdir / "bench_iterations.csv")
     write_report(records, rows, rows2D, layout, nfiles, indir, outdir / "bench_report.txt")
-    written = ["bench_records.csv", "bench_iterations.csv", "bench_report.txt"]
+    written = ["bench_records.csv", "bench_report.txt"]
+    flex = flex_iterations(records)
+    if rows or not (flex or by_family(records, "FLEX_PCA")):
+        write_iterations_csv(rows, outdir / "bench_iterations.csv")
+        written.insert(1, "bench_iterations.csv")
+    if flex:
+        with (outdir / "bench_flex.csv").open("w", newline="") as handle:
+            writer = csv.writer(handle)
+            fields = ("worker_nparts", "worker_max", "worker_mean")
+            writer.writerow(["pass", "stage", "iteration", "wall_s"] +
+                            [slug(key) + "_s" for key, _, _ in FLEX_PHASES] + list(fields))
+            for row in flex:
+                writer.writerow([row.it, row.mode, row.extra["iteration"], row.total] +
+                                [round(row.path[key], 6) for key, _, _ in FLEX_PHASES] +
+                                [row.extra.get(key, "") for key in fields])
+        active = [phase for phase in FLEX_PHASES if any(row.path[phase[0]] > 0 for row in flex)]
+        write_figure(flex, outdir / "bench_flex.svg", f"FLEX fit profile · {indir.name}", active, "FLEX")
+        written += ["bench_flex.csv", "bench_flex.svg"]
     if rows:
         write_figure(rows, outdir / "bench_profile.svg", f"refine3D benchmark profile: {indir.name}",
                      path_components(rows))

@@ -272,6 +272,7 @@ contains
         ! ---- step 2a: the merged sums, the four quarter-sets summed: pair kernels (K' = R^T K R) and
         ! right-hand sides (b' = b.R) on the merged rank's operator ----
         call fits(1)%mstep%pcg%new(params%box_crop, params%smpd_crop, ncm)
+        call fits(1)%mstep%pcg%bench%new
         kfr_rec = projected_model_kfromto(params%box_crop, params%smpd_crop, params%lp)
         call fits(1)%mstep%env%install_window(fits(1)%mstep%pcg, kfr_rec(2), params%msk_crop)
         call fits(1)%mstep%pcg%alloc_packed(kpk_m)
@@ -321,10 +322,13 @@ contains
         end do
         call flush(logfhandle)
         allocate(u_m(params%box_crop,params%box_crop,params%box_crop,ncm))
+        call fits(1)%mstep%pcg%bench%lap('rotate and merge statistics')
         call fits(1)%mstep%pcg%finalize(kpk_m)
         call fits(1)%mstep%pcg%set_ridge(invtau2)
+        call fits(1)%mstep%pcg%bench%lap('finalize Gram kernels')
         call fits(1)%mstep%pcg%solve(rpk_m, params%maxits_rec, params%rtol, u_m, rec_out, 'FLEX_PCA PCG MERGE')
         call fits(1)%mstep%pcg%clear_ridge
+        call fits(1)%mstep%pcg%bench%stop('clear ridge')
         write(logfhandle,'(A,I0,A,ES10.3,A,ES10.3,A,ES10.3,A,A,A,F8.1)') '>>> FLEX_PCA PCG MERGE joint solve: iters=', &
             &rec_out%iteration_count, '  init=', rec_out%initial_rel_residual, '  resid=', rec_out%final_rel_residual, &
             &'  update=', rec_out%final_rel_update, '  stop=', trim(rec_out%stop_reason), '  seconds=', rec_out%seconds

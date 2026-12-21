@@ -16,6 +16,8 @@ private
 ! the M-step system: the PCG operator, its packed pair kernels and right-hand sides per half, the solved
 ! halves and the paired-merge snapshot
 type :: flex_fit_mstep
+    integer                                     :: pcg_iters(2)
+    real(dp)                                    :: pcg_residual(2)
     integer                                     :: npairs     = 0
     logical                                     :: l_mg_stash = .false.          ! stash present (driver-gated)
     integer                                     :: mg_ncomp   = 0, mg_npairs = 0 ! entry rank of the stashed iteration
@@ -64,6 +66,7 @@ contains
         if( allocated(self%rpk_e) ) deallocate(self%rpk_e)
         if( allocated(self%rpk_o) ) deallocate(self%rpk_o)
         call self%pcg%new(params%box_crop, params%smpd_crop, ncomp)
+        call self%pcg%bench%new
         kfr_rec = projected_model_kfromto(params%box_crop, params%smpd_crop, params%lp)
         call self%env%install_window(self%pcg, kfr_rec(2), params%msk_crop)
         call self%pcg%alloc_packed(self%kpk_e)
@@ -75,6 +78,7 @@ contains
             &' GB; right-hand sides: packed ', 2.d0*self%pcg%bytes_rhs_packed()/1.d9, ' GB, accumulators ', &
             &2.d0*self%pcg%bytes_rhs_accum()/1.d9, ' GB'
         call flush(logfhandle)
+        call self%pcg%bench%stop('window and packed storage')
     end subroutine mstep_begin_iteration
 
     ! One batch's pair-weighted Gram kernels and right-hand sides at doubled coordinates, per half
@@ -87,28 +91,35 @@ contains
         real(dp),              intent(in)    :: zbatch(:,:), dens(:,:,:)
         logical,               intent(in)    :: valid_e(:), valid_o(:)
         integer,               intent(in)    :: batchsz
+        call self%pcg%bench%resume
         if( .not. allocated(self%kacc_e) ) call self%pcg%alloc_accum(self%kacc_e)
         if( .not. allocated(self%kacc_o) ) call self%pcg%alloc_accum(self%kacc_o)
         if( .not. allocated(self%racc_e) ) call self%pcg%alloc_rhs_accum(self%racc_e)
         if( .not. allocated(self%racc_o) ) call self%pcg%alloc_rhs_accum(self%racc_o)
+        call self%pcg%bench%lap('accumulator setup')
         call self%pcg%accumulate(self%kacc_e, build%pgrpsyms, orientations(:batchsz), fpls(:batchsz), &
             &dens(:,:,:batchsz), valid_e(:batchsz), batchsz)
         call self%pcg%accumulate(self%kacc_o, build%pgrpsyms, orientations(:batchsz), fpls(:batchsz), &
             &dens(:,:,:batchsz), valid_o(:batchsz), batchsz)
+        call self%pcg%bench%lap('Gram accumulation')
         call self%pcg%accumulate_rhs(self%racc_e, build%pgrpsyms, orientations(:batchsz), fpls(:batchsz), &
             &zbatch(:,:batchsz), valid_e(:batchsz), batchsz)
         call self%pcg%accumulate_rhs(self%racc_o, build%pgrpsyms, orientations(:batchsz), fpls(:batchsz), &
             &zbatch(:,:batchsz), valid_o(:batchsz), batchsz)
+        call self%pcg%bench%stop('RHS accumulation')
     end subroutine mstep_accumulate_batch
 
     ! Fold this process's kernel and right-hand-side accumulators into the packed sums (adds; the
     ! distributed master has no accumulators and receives the parts' packed sums instead)
     subroutine mstep_reduce_local( self )
         class(flex_fit_mstep), intent(inout) :: self
+        call self%pcg%bench%resume
         if( allocated(self%kacc_e) ) call self%pcg%fold_accum(self%kacc_e, self%kpk_e)
         if( allocated(self%kacc_o) ) call self%pcg%fold_accum(self%kacc_o, self%kpk_o)
+        call self%pcg%bench%lap('Gram fold')
         if( allocated(self%racc_e) ) call self%pcg%fold_rhs(self%racc_e, self%rpk_e)
         if( allocated(self%racc_o) ) call self%pcg%fold_rhs(self%racc_o, self%rpk_o)
+        call self%pcg%bench%stop('RHS fold')
     end subroutine mstep_reduce_local
 
     ! The cross-fit SSNR shrinkage ridge: per component and shell in the operator and its preconditioner
@@ -125,18 +136,28 @@ contains
         class(parameters),     intent(in)    :: params
         integer,               intent(in)    :: ncomp, it_eff
         type(flex_mstep_outcome_t) :: rec_out
+        call self%pcg%bench%resume
         if( allocated(self%u_e) ) deallocate(self%u_e)
         if( allocated(self%u_o) ) deallocate(self%u_o)
         allocate(self%u_e(params%box_crop,params%box_crop,params%box_crop,ncomp))
         allocate(self%u_o, mold=self%u_e)
+        call self%pcg%bench%lap('allocate halves')
         ! each half from zero on its own kernels, on the support
         call self%pcg%finalize(self%kpk_e)
+        call self%pcg%bench%lap('finalize Gram kernels')
         call self%pcg%solve(self%rpk_e, params%maxits_rec, params%rtol, self%u_e, rec_out, 'FLEX_PCA PCG MSTEP even')
         call log_rec_outcome('even', rec_out)
+        self%pcg_iters(1) = rec_out%iteration_count
+        self%pcg_residual(1) = rec_out%final_rel_residual
+        call self%pcg%bench%lap('solver diagnostics')
         call self%pcg%finalize(self%kpk_o)
+        call self%pcg%bench%lap('finalize Gram kernels')
         call self%pcg%solve(self%rpk_o, params%maxits_rec, params%rtol, self%u_o, rec_out, 'FLEX_PCA PCG MSTEP odd')
         call log_rec_outcome('odd', rec_out)
+        self%pcg_iters(2) = rec_out%iteration_count
+        self%pcg_residual(2) = rec_out%final_rel_residual
         call self%pcg%clear_ridge
+        call self%pcg%bench%stop('solver diagnostics')
 
     contains
 

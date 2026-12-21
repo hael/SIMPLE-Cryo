@@ -477,6 +477,28 @@ adequate particles and views across the trajectory, and coherent changes in
 the reconstructed volumes. A smooth-looking sequence by itself is not proof
 of continuous biology.
 
+### Reading the flex_pca timings
+
+Start with `BENCH/FLEX_PCA_BENCH.txt` for the time spent in each application
+phase. The state map delivery time includes reconstruction and assembly.
+Use `rec_states=no` to measure the workflow through label and table output
+without making maps.
+
+For a slow fit, open `FLEX_FIT_BENCH.txt` in the same directory. Each paired
+iteration has one wall time because both fits share a particle pass. The
+joint fit starts its own iteration count. `FLEX_MSTEP_BENCH.txt` breaks down
+the work of each fit and the merge, including accumulation and the coupled
+solver. These times are already included in the application phases.
+
+On a distributed run, compare the master's wait with the slowest matching
+`_PART` record. Workers run concurrently. Keep thread-seconds separate from
+wall time and compare runs with the same particle count, working box,
+component count, cache settings and number of reconstructed states.
+
+Run `plot_refine3d_bench.py <RUN_DIRECTORY>` for a phase summary, a
+per-pass table (`bench_flex.csv`) and a chart (`bench_flex.svg`) in
+`BENCH/bench_summary/`.
+
 ### Optional: refine one state with its flex_pca weights
 
 A state found by `flex_pca` can be refined on its own, with every particle
