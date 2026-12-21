@@ -113,12 +113,12 @@ simple_build() {
         printf '%s\n' "$sources" > "$stamp"
     fi
 
-    make -C "$build" -j"$jobs"
+    make -C "$build" --no-print-directory -j"$jobs"
     if [[ $mode == incremental ]] && ! grep -Eiq '^BUILD_TESTS:[A-Z]+=(ON|1|YES|TRUE)$' "$build/CMakeCache.txt"; then
         gate=no
     fi
     if [[ $tests == ON && $gate == yes ]]; then
         "$root/scripts/run_fast_gate.sh" "$build" --after-static
     fi
-    make -C "$build" -j"$jobs" install
+    make -C "$build" --no-print-directory -j"$jobs" install
 }
