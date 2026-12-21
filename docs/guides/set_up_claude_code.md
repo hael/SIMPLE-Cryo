@@ -14,12 +14,11 @@ recipe covers interactive work, in a terminal or in the VS Code extension.
 ## How the setup is layered
 
 A Claude Code session in a SIMPLE checkout reads its instructions and settings
-from four places. Only the first one comes with `git clone`.
+from three places. Only the first one comes with `git clone`.
 
 | Layer | Where | What it holds | Who sets it up |
 | --- | --- | --- | --- |
 | Repository | `AGENTS.md` (which `CLAUDE.md` imports), the folder `CLAUDE.md` files, `.claude/skills` (a link to `.github/skills`), `.claude/settings.json` | How to work in SIMPLE: skill routing, layering, Fortran and compile-time rules, the build and test cycle, the permissions for build and test commands, the Git commands that discard, rewrite or publish work denied (`git push` among them), and a hook that runs the static checks when a session ends a turn on a changed tree | Tracked; nothing to do |
-| Build tree | `build/tools/fortls`, `build/claude-plugins`, `.claude/settings.local.json` | The Fortran language server plugin (diagnostics after edits, go-to-definition) | The first build (step 5) |
 | Machine | `~/.bashrc`, `~/.claude/CLAUDE.md`, `~/.claude/settings.json` | Toolchain, disks, version-control policy, things the agent must not do, the default model | You and the session (steps 2, 3, 6) |
 | Memory | `~/.claude/projects/<checkout path>/memory/` | Facts sessions learn on this machine (timings, quirks, run state) | Sessions write it themselves |
 
@@ -145,14 +144,7 @@ only when the gate passes. Use `./compile_debug.sh` for a debug build. If
 `find_package(Python3)` picks an interpreter older than 3.7, pass
 `-DPython3_EXECUTABLE=<a newer python3>` to CMake.
 
-The first build also sets up the Fortran language server (option `FORTLS`, on
-by default; see `scripts/CMakeLists.txt` and `cmake/InstallFortls.cmake`). It
-installs a pinned fortls in `build/tools/fortls` and registers the plugin
-`fortls-lsp@simple-build` for this checkout in `.claude/settings.local.json`.
-That file is never committed: Claude Code keeps it in your global git ignore
-file. Registration needs network access and the `claude` CLI on `PATH` (or
-`CLAUDE_CLI` set). Without them the build only warns. **Start a new session
-after the first build** to load the plugin. `/plugin` then lists it.
+If you want a Fortran language server, configure it separately in your editor.
 
 Then check that the installed programs run:
 
@@ -303,10 +295,6 @@ session without the line is refused, and your own commits are not asked for one.
 - **The agent compiles with the wrong compiler, or `make` cannot find
   `gfortran`.** The toolchain lines are after the interactive-shell check in
   `~/.bashrc`. Move them up and start a new session.
-- **No Fortran diagnostics after edits.** The session started before the first
-  build registered the plugin. Start a new one. If the build warned that
-  `fortls-lsp` was not registered, set `CLAUDE_CLI` to the `claude`
-  executable and run `make -C build fortls`.
 - **The fast gate fails on `guide_imports`.** A folder `CLAUDE.md`
   names a skill that does not exist. Claude Code silently drops a broken
   import, so the gate is what catches it.

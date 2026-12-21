@@ -2,6 +2,7 @@
 static gate's checks."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,13 +10,40 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import mlx_cuda_preflight as preflight
 from house import check
 from house.fsrc import depth0, strip_comment
 FRESH = ('compile_clean.sh', 'compile_debug.sh', 'compile_gui.sh')
+
+
+class MetalToolchain(unittest.TestCase):
+    def selection(self):
+        output = StringIO()
+        with patch.object(sys, 'platform', 'darwin'), patch.object(sys, 'argv', ['preflight', '--json']), \
+                redirect_stdout(output):
+            self.assertEqual(preflight.main(), 0)
+        return json.loads(output.getvalue()).get('developer_dir', '')
+
+    def test_xcode_fallback(self):
+        xcode = '/Applications/Xcode.app/Contents/Developer'
+        tools = '/Library/Developer/CommandLineTools'
+        with patch.dict(os.environ, {}, clear=True), patch.object(preflight, 'run', return_value=tools) as select, \
+                patch.object(Path, 'is_dir', return_value=True) as installed:
+            self.assertEqual(self.selection(), xcode)
+            select.assert_called_once_with(['xcode-select', '-p'])
+            installed.return_value = False
+            self.assertEqual(self.selection(), '')
+            installed.return_value = True
+            select.return_value = '/Applications/Xcode-beta.app/Contents/Developer'
+            self.assertEqual(self.selection(), '')
+            select.return_value = tools
+            os.environ['DEVELOPER_DIR'] = '/custom/Xcode.app'
+            self.assertEqual(self.selection(), '')
 
 
 class BuildScripts(unittest.TestCase):

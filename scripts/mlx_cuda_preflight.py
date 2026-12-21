@@ -392,8 +392,18 @@ def check_package(prefix, expected_toolkit, expected_version, device):
             break
 
 
+def metal_developer_dir():
+    """Override only the standalone tools, and only for MLX's own build."""
+    xcode = Path("/Applications/Xcode.app/Contents/Developer")
+    if os.environ.get("DEVELOPER_DIR") or not xcode.is_dir():
+        return ""
+    if run(["xcode-select", "-p"]) == "/Library/Developer/CommandLineTools":
+        return str(xcode)
+    return ""
+
+
 def print_summary(selection):
-    if selection:
+    if "cuda" in selection:
         print("CUDA {} and cuDNN {} are compatible with NVIDIA driver {} on {}.".format(
             selection["cuda_version"], cudnn_release(selection["cudnn_version"]),
             selection["driver"], selection["arch"]))
@@ -406,17 +416,19 @@ def print_summary(selection):
             return
         print("Apple silicon detected. SIMPLE uses Metal for GPU support.")
         # The build compiles its pinned MLX with Metal once, which needs Xcode's Metal compiler.
+        env = os.environ.copy()
+        if selection["developer_dir"]:
+            env["DEVELOPER_DIR"] = selection["developer_dir"]
         try:
             metal = subprocess.run(["xcrun", "-sdk", "macosx", "metal", "--version"], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+                                   stderr=subprocess.DEVNULL, env=env, timeout=30).returncode == 0
         except (OSError, subprocess.SubprocessError):
             metal = False
         if metal:
             print("Xcode's Metal compiler is installed: the build compiles MLX with Metal once.")
         else:
-            print("Install Xcode (the App Store), open it once, then run:\n"
-                  "  sudo xcode-select -s /Applications/Xcode.app/Contents/Developer\n"
-                  "  xcodebuild -downloadComponent MetalToolchain")
+            print("Open Xcode and install Metal Toolchain in Settings > Components. "
+                  "For a custom Xcode location, select it in Settings > Locations > Command Line Tools.")
     else:
         print("No NVIDIA CUDA device is visible. SIMPLE defaults to a CPU build here.")
 
@@ -436,13 +448,16 @@ def main():
         if args.runtime:
             check_runtime(args.runtime)
         else:
-            device = gpu()
             result = {}
-            if device:
-                if args.package:
-                    check_package(args.package, args.expected_toolkit, args.expected_version, device)
-                else:
-                    result = choose_cuda(device, check_active_toolkit=not args.json)
+            if sys.platform == "darwin":
+                result["developer_dir"] = metal_developer_dir()
+            else:
+                device = gpu()
+                if device:
+                    if args.package:
+                        check_package(args.package, args.expected_toolkit, args.expected_version, device)
+                    else:
+                        result = choose_cuda(device, check_active_toolkit=not args.json)
             if args.json or args.package:
                 print(json.dumps(result, sort_keys=True))
             else:

@@ -37,9 +37,8 @@ function(simple_mlxf_stop what detail)
         "  mlx-fortran: ${what}\n"
         "================================================================================\n"
         "${detail}\n"
-        "  On a Mac, the build compiles MLX with Metal once: it needs Xcode (the App Store), selected\n"
-        "  (sudo xcode-select -s /Applications/Xcode.app/Contents/Developer), and its Metal toolchain\n"
-        "  (xcodebuild -downloadComponent MetalToolchain).\n"
+        "  On a Mac, open Xcode and install Metal Toolchain in Settings > Components. For a custom\n"
+        "  Xcode location, select it in Settings > Locations > Command Line Tools.\n"
         "  On Linux with NVIDIA's driver, a CUDA MLX is built once: it needs the CUDA toolkit\n"
         "  (12.8 or newer up to 13.x, not 13.1) and cuDNN 9 (the log above says what was not found), or an\n"
         "  mlx-c already built, named by MLXC_ROOT in the environment.\n"
@@ -71,12 +70,12 @@ function(simple_mlxf_step name)
 endfunction()
 
 # Check before configuring the dependency, which can spend minutes compiling CUDA kernels.
-function(simple_mlxf_cuda_preflight output)
+function(simple_mlxf_preflight output)
     execute_process(COMMAND "${SIMPLE_PYTHON3}" -I "${CMAKE_SOURCE_DIR}/scripts/mlx_cuda_preflight.py" --json ${ARGN}
         RESULT_VARIABLE _status OUTPUT_VARIABLE _selection ERROR_VARIABLE _diagnostic
         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_STRIP_TRAILING_WHITESPACE)
     if(NOT _status STREQUAL "0")
-        message(FATAL_ERROR "MLX CUDA preflight failed\n${_diagnostic}\n"
+        message(FATAL_ERROR "MLX preflight failed\n${_diagnostic}\n"
             "For a CPU-only build, use ./compile_clean.sh --exclude-mlx or -DUSE_MLX=OFF.")
     elseif(NOT _diagnostic STREQUAL "")
         message(NOTICE "${_diagnostic}")
@@ -96,9 +95,9 @@ set(_simple_mlxf_cuda "")
 set(_simple_mlxf_cuda_key "")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
     if(_simple_mlxf_named_prefix)
-        simple_mlxf_cuda_preflight(_checked --package "${_simple_mlxf_named_prefix}")
+        simple_mlxf_preflight(_checked --package "${_simple_mlxf_named_prefix}")
     else()
-        simple_mlxf_cuda_preflight(_selection)
+        simple_mlxf_preflight(_selection)
         if(NOT _selection STREQUAL "{}")
             foreach(_field IN ITEMS cuda cuda_version arch driver cudnn_dir cudnn_version cxx cc gcc_version)
                 string(JSON _simple_mlxf_${_field} GET "${_selection}" "${_field}")
@@ -182,7 +181,14 @@ set(_simple_mlxf_prefix  "${_simple_mlxf_root}/install")
 # the steps' environment: off macOS a temporary directory in the cache, unless the shell names one
 set(_simple_mlxf_env_vars "")
 set(_simple_mlxf_tmp_shown "TMPDIR of the shell, or /tmp")
-if(NOT APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_CROSSCOMPILING AND NOT _simple_mlxf_named_prefix)
+    simple_mlxf_preflight(_selection)
+    string(JSON _simple_mlxf_developer_dir GET "${_selection}" developer_dir)
+    if(_simple_mlxf_developer_dir)
+        list(APPEND _simple_mlxf_env_vars "DEVELOPER_DIR=${_simple_mlxf_developer_dir}")
+        message(STATUS "mlx-fortran: using ${_simple_mlxf_developer_dir} for Metal")
+    endif()
+elseif(NOT APPLE)
     if("$ENV{TMPDIR}" STREQUAL "")
         set(_simple_mlxf_tmp "${SIMPLE_MLX_CACHE_ROOT}/tmp")
         file(MAKE_DIRECTORY "${_simple_mlxf_tmp}")
@@ -323,7 +329,7 @@ function(simple_mlxf_install refresh_target cache_root)
             endif()
         elseif(_simple_mlxf_cuda)
             get_filename_component(_selected_mlxc_prefix "${MLXC_DIR}/../../.." ABSOLUTE)
-            simple_mlxf_cuda_preflight(_checked --package "${_selected_mlxc_prefix}"
+            simple_mlxf_preflight(_checked --package "${_selected_mlxc_prefix}"
                 --expected-toolkit "${_simple_mlxf_cuda}" --expected-version "${_simple_mlxf_cuda_version}")
         endif()
     endif()

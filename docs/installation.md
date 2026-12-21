@@ -32,8 +32,8 @@ section says otherwise.
     - About 5 GB of disk for the environment, the build, SIMPLE's caches and Pixi's package cache.
     - A network connection for the first build: it downloads the environment from conda-forge, and SIMPLE's pinned
       OpenBLAS and gtk-fortran from GitHub.
-    - On Apple silicon, [Homebrew](https://brew.sh)'s `mlx` and `mlx-c`: the build includes the GPU route there by
-      default and stops without them, unless you turn the route off (see [The GPU route](#the-gpu-route-mlx)).
+    - On Apple silicon, [set up Xcode and Metal](#the-gpu-route-mlx) before building, or run
+      `pixi run build --exclude-mlx` for a CPU-only build.
 
 ### Install Pixi
 
@@ -128,8 +128,7 @@ keeps them.
 pixi run build -DUSE_GTK=OFF
 ```
 
-The options are listed under [Build options](#build-options). The Pixi tasks turn off `FORTLS`, the Fortran
-language server for editors; `pixi run build -DFORTLS=ON` turns it on. `pixi run build-nice` builds SIMPLE with
+The options are listed under [Build options](#build-options). `pixi run build-nice` builds SIMPLE with
 the [NICE web interface](#nice-the-web-interface), and `pixi run -e cuda build` builds it in a second environment
 with NVIDIA's CUDA compiler and libraries, for [the GPU route](#the-gpu-route-mlx) on Linux.
 
@@ -243,7 +242,7 @@ cd SIMPLE-Cryo
 From the checkout:
 
 ```shell
-cmake -S . -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DFORTLS=OFF
+cmake -S . -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 8
 scripts/run_fast_gate.sh build
 cmake --install build
@@ -255,9 +254,7 @@ prefix is the build folder unless you choose another, so the programs land in `b
 
 The tests are built by default. A manual build runs the fast gate only when you call `scripts/run_fast_gate.sh build`
 (or build the `check` target). The gate runs the static checks of the sources and registrations and the fast test
-suites, and returns a nonzero status when a check fails; the longer workflow tests are separate. `FORTLS=OFF` skips
-the optional Fortran language server and its editor plug-in; its default is `ON`, which suits a development
-installation that wants them.
+suites. It returns a nonzero status when a check fails. The longer workflow tests are separate.
 
 For a clean Release build in one command, the repository also provides:
 
@@ -357,7 +354,7 @@ for an incremental update, and use a new build folder when you change compilers.
 To install the command-line programs outside the build folder:
 
 ```shell
-cmake -S . -B build -DCMAKE_INSTALL_PREFIX="$HOME/.local/simple" -DFORTLS=OFF
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX="$HOME/.local/simple"
 cmake --build build --parallel 8
 scripts/run_fast_gate.sh build
 cmake --install build
@@ -376,8 +373,7 @@ cmake -S . -B build-custom -G "Unix Makefiles" \
   -DCMAKE_C_COMPILER=/path/to/gcc \
   -DCMAKE_CXX_COMPILER=/path/to/g++ \
   -DCMAKE_PREFIX_PATH=/path/to/dependencies \
-  -DFFTW_ROOT=/path/to/fftw \
-  -DFORTLS=OFF
+  -DFFTW_ROOT=/path/to/fftw
 ```
 
 Then build, check and install `build-custom` in place of `build`. CMake caches the compilers, so use a new build
@@ -428,7 +424,6 @@ OpenMP-threaded FFTW the upstream option is `--enable-openmp`; see the
 | `USE_GTK` | `ON` | Build the desktop viewer and the bundled gtk-fortran |
 | `USE_MLX` | `ON` on Apple silicon and on Linux with an NVIDIA driver, otherwise `OFF` | Fetch and build mlx-fortran for the GPU route; `simple_exec prg=info_machine` reports the GPU |
 | `NICE` | `OFF` | Prepare the NICE web interface and its Python environment |
-| `FORTLS` | `ON` (`OFF` in the Pixi tasks) | Set up the optional Fortran language server and its editor plug-in |
 | `USE_ARCHOPT` | `ON` | Tune the code for the processor that builds it |
 
 With Pixi, pass an option to `pixi run build`, as under [Options with Pixi](#options-with-pixi); without it, to
@@ -463,7 +458,7 @@ pixi run build -DUSE_GTK=OFF -DUSE_ARCHOPT=OFF
 Without Pixi:
 
 ```shell
-cmake -S . -B build -DUSE_GTK=OFF -DUSE_ARCHOPT=OFF -DFORTLS=OFF
+cmake -S . -B build -DUSE_GTK=OFF -DUSE_ARCHOPT=OFF
 cmake --build build --parallel 8
 scripts/run_fast_gate.sh build
 cmake --install build
@@ -509,19 +504,14 @@ route needs.
 
 === "macOS"
 
-    On Apple silicon the build compiles MLX and its C interface itself, the versions SIMPLE pins, with Apple's
-    compilers and Metal, on both routes. That needs Xcode (from the App Store; the Command Line Tools alone do not
-    have the Metal compiler) and its Metal toolchain. Open Xcode once after installing it, then select it and
-    download the toolchain:
+    On Apple silicon, install and open [Xcode](https://apps.apple.com/us/app/xcode/id497799835).
+    In **Xcode → Settings → Components**, click **Get** next to
+    [Metal Toolchain](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components).
+    Then run `pixi run build`. SIMPLE finds `/Applications/Xcode.app` automatically when the standalone tools
+    are selected. For another location, select Xcode under **Settings → Locations** →
+    [Command Line Tools](https://developer.apple.com/documentation/xcode/configuring-command-line-tools-settings).
 
-    ```shell
-    sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-    xcodebuild -downloadComponent MetalToolchain
-    ```
-
-    Install them before the first build: on Apple silicon the build stops if it does not find the Metal compiler.
-    The first build then compiles MLX once, for several minutes, into `.deps/mlx/`; later builds reuse it. MLX or
-    mlx-c installed by Homebrew are not used.
+    SIMPLE builds MLX and mlx-c once and reuses them from `.deps/mlx/`.
 
 The route is chosen at run time by the key `mlx` of `refine3D` and `solve3D`, for every part of a run alike:
 
@@ -589,7 +579,7 @@ Keep the build folder because NICE runs from it.
     selected interpreter:
 
     ```shell
-    cmake -S . -B build -DNICE=ON -DFORTLS=OFF \
+    cmake -S . -B build -DNICE=ON \
       -DPython3_EXECUTABLE="$(command -v python3.12)"
     cmake --build build --parallel 8
     scripts/run_fast_gate.sh build
@@ -619,7 +609,7 @@ platform and the toolchain; with `USE_MLX=ON`, mlx-fortran's clone, build and in
 builds reuse compatible cached libraries.
 
 For an offline core build without Pixi, install the system dependencies and copy the matching source archives from a
-connected machine into the same `.deps/downloads/` paths. Keep `FORTLS=OFF` to skip its package download. NICE also
+connected machine into the same `.deps/downloads/` paths. NICE also
 needs its Python packages and its web-asset tooling, so the archive cache alone does not give an offline NICE
 installation. With Pixi, the environment comes from conda-forge, and Pixi needs the network whenever it installs or
 updates an environment that its cache does not hold.

@@ -63,10 +63,10 @@ SIMPLE_CMAKE_ARGS = "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_Fortran_FLAGS=-
 
 # The tasks are the build scripts of the checkout's root, which run in this environment whenever Pixi is installed:
 # one build/ for every route. Arguments after the task name reach the script (pixi run build --exclude-gtk or
-# -DNAME=VALUE for CMake). FORTLS, the editors' language server, stays off for the tasks.
+# -DNAME=VALUE for CMake).
 [tasks.build]
 description = "Configure, compile, test and install SIMPLE in a fresh build/: the one command"
-cmd = "./compile_clean.sh -DFORTLS=OFF"
+cmd = "./compile_clean.sh"
 
 [tasks.recompile]
 description = "Compile what changed in the existing build/ and install, no tests (--with-tests adds them, and the gate)"
@@ -75,7 +75,7 @@ cmd = "./recompile.sh"
 # NICE, the web interface: the same build with NICE=ON. Its Python packages come from PyPI during the build.
 [feature.nice.tasks.build-nice]
 description = "Configure, compile, test and install SIMPLE with NICE in a fresh build/"
-cmd = "./compile_gui.sh -DFORTLS=OFF"
+cmd = "./compile_gui.sh"
 
 [feature.nice.tasks.build-nice-server]
 description = "Configure, compile, test and install NICE for SERVER.ncifcrf.gov"

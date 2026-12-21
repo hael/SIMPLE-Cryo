@@ -26,7 +26,6 @@ option(BUILD_TESTS  "Build test executables" ON)
 option(NICE         "Install NICE" OFF)
 # OFF builds SIMPLE without GTK 3 (HPC hosts): no simple_viewer, no pkg-config, GTK 3 or gtk-fortran needed
 option(USE_GTK      "Build the GTK 3 viewer simple_viewer (needs GTK 3 and pkg-config; builds the pinned gtk-fortran)" ON)
-option(FORTLS       "Install the fortls Fortran language server and its Claude Code plugin in the build tree" ON)
 # The interpreter of the build's scripts and of the fast gate (scripts/run_fast_gate.sh reads
 # SIMPLE_PYTHON3), not the python3 on PATH; the floor is the newest Python those scripts need.
 find_package(Python3 3.7 REQUIRED COMPONENTS Interpreter)

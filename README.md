@@ -28,7 +28,10 @@ the microscope while it collects data, and NICE, a web interface, drives them fr
 ## Install
 
 [Pixi](https://pixi.prefix.dev/latest/) installs the compilers and libraries SIMPLE needs into the checkout, so the
-build needs no administrator rights. On Linux or macOS:
+build needs no administrator rights. On Apple silicon, first install and open
+[Xcode](https://apps.apple.com/us/app/xcode/id497799835), then get the
+[Metal Toolchain](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components)
+under **Xcode → Settings → Components**. For a CPU-only build, use `pixi run build --exclude-mlx`.
 
 ```shell
 curl -fsSL https://pixi.sh/install.sh | bash   # installs Pixi; open a new terminal afterwards

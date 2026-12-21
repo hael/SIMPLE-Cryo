@@ -604,3 +604,22 @@ cuBLAS 13.11; cuDNN and GCC 15.3.0 unchanged; the default environment's lock unt
 CUDA 12 (dell: 550, 12.4) cannot install that environment (Pixi's `__cuda >=13`) and the preflight passes over the
 site's 13.x there by its runtime probe, keeping 12.8. The site's `cuda/13.2` module lacks the `include` and `lib64`
 links beside `targets/`: CMake 3.26 does not find it, CMake 4.5 (Pixi's) does.
+
+### Editor setup (2026-12-21)
+
+SIMPLE no longer installs fortls or registers a Claude Code plugin. The CMake option, target and installer are
+gone. The Pixi tasks call the root scripts without an editor flag. Keep `-DFORTLS=OFF` in `cmake/MLXF.cmake`
+while mlx-fortran enables its own installer by default. Existing editor settings stay with the user.
+
+### Xcode selection (2026-12-21)
+
+With the standalone Command Line Tools selected, `xcrun` missed Metal even after Xcode installed the component.
+On native macOS the MLX preflight now selects the standard Xcode installation for the nested build only.
+An explicit `DEVELOPER_DIR`, a selected Xcode and a supplied `MLXC_ROOT` take precedence. No system setting changes.
+
+On macOS the regression test failed before the change and passed after it. With the standalone tools selected and
+`DEVELOPER_DIR` unset, fresh CPU and Metal configurations passed using cached dependencies. Pixi reconfigured,
+rebuilt and installed with all 15 fast tests passing. The separate `mlx` test passed 11 of 12 groups. The small
+and mirrored projector cubes both gave a relative RMS error of 1.606e-6 against a bound of 1.334e-6. Running
+`test=gpu_route suite=projector_device` with Xcode selected explicitly reproduced both errors using the checkout's
+MLX and mlx-c. The cause remains open.
