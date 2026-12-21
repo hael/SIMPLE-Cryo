@@ -11,6 +11,14 @@ SIMPLE's, this one is to be corrected first and the other follows.
 Ruled by Hans, 2026-11-29: decision 4 (two runs in flight) and that the M5 Ultra is the master machine, where
 plans are written. Decisions 1 to 3 and 5 to 9 are recommended, not ruled.
 
+Closed, 2026-12-21, and moved to `completed/`: the toy phase this note divides is over. In mlx-fortran the joint
+search was the last toy work (its rank 2r, 2026-12-06), followed by the toys' last cross-check against SIMPLE
+(`c7f3058`, 2026-12-07); its modes note had ruled out further toy kernels as a condition of integration. The port
+then went into SIMPLE under SIMPLE's own plans (the matching flow in `3a1a91f19`, the particle flow in `5a218c85d`,
+the master's flow), and the device code, its kernels and its tests live in SIMPLE. New GPU work follows
+`AI_notes/guides/how2port_to_gpu.md` and builds no toy; the toys stay in mlx-fortran's tests. Decisions 1 to 3 and
+5 to 9 were never ruled. The note is kept for its reasoning and the crossings it records.
+
 ## 1. Why
 
 mlx-fortran (`~/src/mlx-fortran`, MIT) is a Fortran interface to MLX, Apple's array framework, through its C
@@ -20,12 +28,12 @@ route. They exist so that GPU forms of SIMPLE's kernels can be developed and mea
 SIMPLE.
 
 Release 4 of SIMPLE is CPU-only by ruling, and the GPU port belongs to the next release
-(`next_release/apple_silicon_gpu_port.md`). Even so, work already crosses between the two repositories:
+(`planned/next_release/apple_silicon_gpu_port.md`). Even so, work already crosses between the two repositories:
 
 - A loop form found in a toy became a SIMPLE plan and a run: the batch-threaded plane insertion
   (`batch_threaded_plane_insertion.md`, run `rec_slabs`).
 - Observations from the toys became a second SIMPLE plan and run: float32 partial sums and the preconditioner
-  comparison ([float32_kernels_and_pcg_precond.md](../completed/float32_kernels_and_pcg_precond.md), run `f32_pcg`).
+  comparison ([float32_kernels_and_pcg_precond.md](float32_kernels_and_pcg_precond.md), run `f32_pcg`).
 - SIMPLE's own development changes classes the toys model, and the toys must follow.
 - What SIMPLE's runs find comes back: `f32_pcg` showed that one toy observation does not hold in SIMPLE and
   that the toys' CPU baselines plan their transforms differently from SIMPLE's production code.
@@ -182,10 +190,10 @@ order of work, which is its roadmap's.
 
 ## 11. Files
 
-This draft adds one file: `AI_notes/notes/planned/mlx_fortran_division_of_work.md` (untracked).
+This draft added one file, now `AI_notes/notes/completed/mlx_fortran_division_of_work.md`.
 
 For a SIMPLE session or Hans, once the note is read: its row in `AI_notes/notes/README.md`; the
-status line of decision 8 in `next_release/apple_silicon_gpu_port.md`; on the ruling of decisions 2, 3 and
+status line of decision 8 in `planned/next_release/apple_silicon_gpu_port.md`; on the ruling of decisions 2, 3 and
 6, a sentence each in `AI_notes/guides/how2write_agent_plans.md` (a plan whose form comes from a toy; the report's
 section "For mlx-fortran").
 
@@ -194,3 +202,5 @@ section "For mlx-fortran").
 - 2026-11-29: drafted from the mlx-fortran session on the M5 Ultra after Hans's rulings of that day, from
   SIMPLE at `0267ace9e`, the two plans in flight, the mirrors of their runs and the port note. Nothing was
   built or run for it, and no other file of SIMPLE was touched.
+- 2026-12-21: closed on Hans's word ("move it") after the review of `AI_notes/guides/how2port_to_gpu.md`, whose
+  link was rewritten in the same change; the other SIMPLE notes cite this one by file name only.

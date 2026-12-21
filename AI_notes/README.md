@@ -11,7 +11,7 @@ serves and how each is written; the checks `doc_layout` and `human_docs` hold it
 | [policies/](policies/README.md) | the contracts the code keeps, by subject, with an index of what to read before changing what |
 | [specification/](specification/) | the code as built: [the register](specification/architecture_principles.md) of the rules SIMPLE, XEMA and mlx-fortran share, [the glossary](specification/glossary.md), and the generated code map, test inventory and Fortran indexes |
 | [notes/](notes/README.md) | one note per piece of work, in `planned/`, `completed/` or `rejected/`, with the index of open work |
-| [guides/](guides/) | how work is done here: [plans for agents](guides/how2write_agent_plans.md), [unattended runs](guides/how2run_autonomous_agents.md), the code inventory, hand-offs to other machines |
+| [guides/](guides/) | how work is done here: [plans for agents](guides/how2write_agent_plans.md), [unattended runs](guides/how2run_autonomous_agents.md), [porting SIMPLE to Metal and CUDA with MLX](guides/how2port_to_gpu.md), the code inventory, hand-offs to other machines |
 
 Policies and the specification describe the software as it is; a note describes one change and keeps its history.
 Read before changing:
