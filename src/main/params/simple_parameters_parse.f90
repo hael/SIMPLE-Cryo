@@ -134,6 +134,7 @@ contains
         call reg%add_yesno('pose_cont', self%pose_cont)
         call reg%add_yesno('omit_neg', self%omit_neg)
         call reg%add_char('optics_dir', self%optics_dir)
+        call reg%add_char('consensus', self%consensus)
         call reg%add_char('oritype', self%oritype)
         call reg%add_char('outdir', self%outdir)
         call reg%add_yesno('outside', self%outside)

@@ -1326,6 +1326,11 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
 
 **`multistate_assignment`**
 
+- The entry also runs the particle consensus command fixture. Run it alone with
+  `simple_test_exec test=multistate_workflows suite=ptcl_consensus nthr=1`.
+  It launches the sibling `simple_exec` in a temporary directory and checks
+  legacy vote report bytes, command failures, project publication and pose coverage.
+
 - Claim: one production multi-state refinement block preserves a valid three-state handoff. The
   fixture is 1 500 particles from the compositional beta-galactosidase states at SNR 2 and exact
   50/30/20 populations. Their planted poses and labels reconstruct one fixed reference per state;

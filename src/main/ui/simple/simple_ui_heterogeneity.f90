@@ -1,7 +1,8 @@
 !@descr: module defining the user interfaces for heterogeneity-analysis programs in the simple_exec suite
 module simple_ui_heterogeneity
 use simple_ui_modules
-use simple_defs_flex, only: COV_LP_DEFAULT
+use simple_defs_flex,      only: COV_LP_DEFAULT
+use simple_defs_consensus, only: DEFAULT_CONSENSUS
 implicit none
 
 type(category_descriptor), parameter :: UI_CATEGORY = &
@@ -10,7 +11,7 @@ type(ui_program),          target    :: flex_pca
 type(ui_program),          target    :: refine3D_states
 type(ui_program),          target    :: refine3D_states_cavgs
 type(ui_program),          target    :: classify3D_refs
-type(ui_program),          target    :: ptcl3D_state_consensus
+type(ui_program),          target    :: ptcl_consensus
 
 contains
 
@@ -20,7 +21,7 @@ contains
         call new_refine3D_states(prgtab)
         call new_refine3D_states_cavgs(prgtab)
         call new_classify3D_refs(prgtab)
-        call new_ptcl3D_state_consensus(prgtab)
+        call new_ptcl_consensus(prgtab)
     end subroutine construct_heterogeneity_programs
 
     subroutine new_flex_pca( prgtab )
@@ -314,47 +315,40 @@ contains
         call add_ui_program('classify3D_refs', classify3D_refs, prgtab, UI_CATEGORY)
     end subroutine new_classify3D_refs
 
-    subroutine new_ptcl3D_state_consensus( prgtab )
+    subroutine new_ptcl_consensus( prgtab )
         class(ui_hash), intent(inout) :: prgtab
+        type(ui_param) :: inferred_states
         ! PROGRAM SPECIFICATION
-        call ptcl3D_state_consensus%new(&
-            &'ptcl3D_state_consensus', & ! name
-            &'Build consensus particle-state assignments across projects',& ! summary
-            &'is a program that builds a consensus particle state assignment from a file table of SIMPLE projects &
-        &and writes it to the target project ptcl3D field', & ! help
-            &'simple_exec',& ! executable
-            &.true., &
-            &display_name='Particle State Consensus') ! requires sp_project
-        ! INPUT PARAMETER SPECIFICATIONS
-        ! image input/output
-        call ptcl3D_state_consensus%add_input(UI_FILE, projtab,&
-            &help_override        = 'Text file listing SIMPLE project files (*.simple) containing ptcl3D state assignments',&
-            &placeholder_override = 'e.g. projtab.txt',&
-            &required_override          = .true.,&
-            &group="data", visibility=UI_VIS_STANDARD)
-        ! parameter input/output
-        call ptcl3D_state_consensus%add_input(UI_FILE, projfile,&
-            &help_override        = 'Target SIMPLE project file that receives the consensus ptcl3D state assignment',&
-            &required_override          = .true.,&
-            &group="data", visibility=UI_VIS_STANDARD)
-        call ptcl3D_state_consensus%add_input(UI_SRCH, nstates,&
-            &help_override        = 'Number of state labels to match; inferred from projtab when omitted',&
-            &required_override          = .false.,&
-            &group="state", visibility=UI_VIS_ADVANCED)
-        call ptcl3D_state_consensus%add_input(UI_PARM, prune,&
-            &group="data", visibility=UI_VIS_ADVANCED)
-        ! <no additional inputs>
-        ! <empty>
-        ! search controls
-        ! <empty>
-        ! filter controls
-        ! <empty>
-        ! mask controls
-        ! <empty>
-        ! computer controls
-        ! <empty>
-        ! add to ui_hash
-        call add_ui_program('ptcl3D_state_consensus', ptcl3D_state_consensus, prgtab, UI_CATEGORY)
-    end subroutine new_ptcl3D_state_consensus
+        call ptcl_consensus%new('ptcl_consensus', 'Combine corresponding particle solutions', &
+            &'Match labels and register orientations and shifts from projects with the same particles and halves. &
+            &Use the first project as frame and hand reference. Fallback poses remain active for search.', &
+            &'simple_exec', .true., display_name='Particle consensus')
+        call ptcl_consensus%add_input(UI_FILE, projtab, required_override=.true., &
+            &help_override='Ordered table of SIMPLE projects. Relative paths start at the table directory.', &
+            &group='data', visibility=UI_VIS_STANDARD)
+        call ptcl_consensus%add_input(UI_FILE, projfile, required_override=.false., &
+            &label_override='Target project (defaults to first entry in projtab)', &
+            &help_override='Copy the first listed project or specify another target. An in-place run needs a separate target.', &
+            &group='data', visibility=UI_VIS_STANDARD)
+        call ptcl_consensus%add_input(UI_PARM, 'consensus', 'multi', 'Consensus quantity', &
+            &'3D state vote, fixed-label poses or joint labels and poses', '', .false., DEFAULT_CONSENSUS, &
+            &choices=ui_choices([character(len=5) :: 'state','pose','joint']), group='data', visibility=UI_VIS_STANDARD)
+        call ptcl_consensus%add_input(UI_PARM, 'oritype', 'multi', 'Particle field', &
+            &'Particle orientations(ptcl2D|ptcl3D){ptcl3D}', '', .false., 'ptcl3D', &
+            &choices=ui_choices([character(len=6) :: 'ptcl2D','ptcl3D']), group='data', visibility=UI_VIS_STANDARD)
+        call inferred_states%set_param('nstates', 'num', 'Number of 3D states (inferred from particle labels if omitted)', &
+            &'Omit to use the highest active state label. Up to eight states are supported.', '', .false., 0.)
+        inferred_states%has_default = .false.
+        call inferred_states%set_placeholder('', '2')
+        call ptcl_consensus%add_input(UI_SRCH, inferred_states, preserve_default=.true., &
+            &group='state', visibility=UI_VIS_STANDARD, activation=ui_activation_equals_any('oritype', ['ptcl3D']))
+        call ptcl_consensus%add_input(UI_SRCH, pgrp, required_override=.false., preserve_default=.true., &
+            &label_override='Point-group symmetry (required for 3D poses)', &
+            &help_override='For 3D poses specify the group shared by all runs and states. Use c1 for no symmetry. Leave blank for 2D.', &
+            &group='state', visibility=UI_VIS_STANDARD, activation=ui_activation_equals_any('consensus', [character(len=5) :: 'pose','joint']))
+        call ptcl_consensus%add_input(UI_PARM, prune, group='data', visibility=UI_VIS_ADVANCED)
+        call ptcl_consensus%add_input(UI_COMP, nthr, group='compute', visibility=UI_VIS_STANDARD)
+        call add_ui_program('ptcl_consensus', ptcl_consensus, prgtab, UI_CATEGORY)
+    end subroutine new_ptcl_consensus
 
 end module simple_ui_heterogeneity

@@ -16,10 +16,159 @@ particle poses:
 - [`classify3D_refs`](classify3d_refs.md) classifies particles against a complete
   external reference set, then reconstructs data-derived state maps before
   continuing refinement.
-- `ptcl3D_state_consensus` is a metadata utility in the same category: it
-  combines the per-particle state assignments from a file table of projects
-  (for example several `refine3D_states` runs) into one consensus `ptcl3D`
-  field. It has no algorithm chapter.
+- [`ptcl_consensus`](#particle-consensus) combines state assignments or particle
+  poses from repeated runs on the same images.
+
+## Particle consensus
+
+Put one project path per line in `runs.txt`. Relative paths start in the
+table's directory. List the reference run first. Every project must have
+the same ordered images, sampling and box. Pose fits also require matching
+even/odd assignments and matching active selections in both target fields.
+
+By default SIMPLE copies the **first project in `projtab`** into a new
+run directory and writes the consensus there. Use `projfile=target.simple`
+to select a different target. Its selection determines which rows are
+eligible. Only runs in the table contribute observations. With `mkdir=no`
+supply a separate target outside the table for the in-place update.
+An in-place run replaces the reports in the working directory and removes
+consensus reports that no longer apply. For example, a state-only vote removes
+the earlier pose CSVs. Keep separate run directories to retain both sets.
+
+~~~sh
+simple_exec prg=ptcl_consensus projtab=runs.txt pgrp=d2 nthr=4
+~~~
+
+The default `consensus=joint` votes on 3D states or 2D classes and combines
+the corresponding poses. Use `consensus=state` for a 3D state vote alone.
+
+| Desired result | Options |
+| --- | --- |
+| Vote on 3D states only | `consensus=state` |
+| Combine 3D poses within existing states | `consensus=pose pgrp=d2` |
+| Vote and combine poses in two independently oriented states | `consensus=joint nstates=2 pgrp=c4` |
+| Combine in-plane angles and shifts within existing classes | `oritype=ptcl2D consensus=pose` |
+| Vote on classes and combine in-plane poses | `oritype=ptcl2D consensus=joint` |
+
+**The default 3D run requires `projtab`, `nthr` and `pgrp`.** For joint or
+pose consensus, specify the point group used in every run and state. Use
+`pgrp=c1` for asymmetric particles. Cyclic orders range from 1 to 99 and
+dihedral orders from 2 to 99. State-only voting needs no point group.
+For 2D consensus, leave the point-group field blank or omit `pgrp` on the
+command line.
+For example, `pgrp=d2` gives four equivalent orientations per pose. SIMPLE
+uses the nearest symmetry mate when fitting, averaging and reporting angular
+differences. The group also determines which frame rotations and origin
+corrections preserve symmetry.
+
+Omit `nstates` to infer the number of 3D states from the highest active
+particle label. For example, labels 1, 2 and 3 give three states. An explicit
+`nstates=1` stops the run if any eligible label exceeds 1. SIMPLE supports up
+to eight states and fits each state's rotation, hand and origin independently
+in every project. The first listed run anchors each state, even when you
+supply a different target.
+
+Each half is fitted independently. Inconsistent label mappings or
+hands, insufficient 3D overlap with the first run and missing 3D coverage
+stop the fit. Each 3D frame needs at least six shared rows per half. The
+maximum median frame error depends on symmetry, from 30° for C1 and D2
+down to 14.35° for I.
+Two subsets of the shared rows must agree on the hand and frame choice.
+The continuous rotation is then fitted to all shared rows in that half
+before testing individual particles for agreement.
+
+Several 3D runs can inherit a single 2D solution. SIMPLE reports shared
+class-average stacks and shared `solve3D` run identifiers. It rejects two
+3D contributions when the matched states, rotations and shifts coincide on
+every common usable particle, even if the files or state numbers differ.
+List each independently estimated solution once. For a 2D consensus,
+list each independently estimated alignment once. If two runs have identical
+classes, angles and shifts on all their common usable rows, the 2D fit stops.
+Different stack names alone cannot establish independence.
+
+The state vote replaces `ptcl3D_state_consensus`. It copies the winning
+state to both particle fields and retains zero for unanimous rejection.
+State-only voting accepts different target selections and uses the 3D
+selection. It always matches labels on the full table, regardless of half
+assignments. If the match is tied or weak, SIMPLE logs a warning and uses
+the first permutation with the highest overlap. Pose and joint fits still
+require unambiguous mappings that agree across halves.
+Keep the default `prune=no` to preserve particle row numbers. State-only
+voting also accepts `prune=yes` to remove deselected rows from the output
+project after voting. The image stacks remain intact. The vote report
+`ptcl3D_state_consensus.txt` uses the original row numbers.
+
+In 2D, several source classes can map to the same reference class. Class-zero rows stay active and keep their angles
+and shifts. If one half lacks a class or its registration fails, both halves
+retain the target poses for that class. **The retained class will be
+absent from the initial `make_cavgs` averages.** Its particles stay active
+for `refine2D`. Run a fresh alignment before rebuilding averages if you
+need those classes. See `consensus_classes.csv` for counts and reasons. A conflict between two resolved class mappings still
+stops the run. At least one supported pose is required for publication.
+
+Inspect `consensus_frames.csv` for each half's registration. The
+`changed_sets` count gives the number of particles whose supporting runs
+changed on the last pass with fixed frames and origins. The same count is
+repeated on each frame of the fit. See
+`consensus_particles.csv` for pose support. Status 1 means at least two
+observations supported the pose. A strict majority must agree within 10°
+(tighter for high-order symmetry) and 2 pixels. Status 2 selects an
+observed pose, 3 flags an uncertain shift, 4 supplies a search seed and
+5 retains the target pose of an unresolved class.
+These fallback rows remain active with `updatecnt=0` and are excluded from
+the initial reconstruction or class sums. Rebuild maps or averages before
+using the new solution. Runs on the same images can share errors even when
+their poses agree.
+
+### Finding inconsistent orientations
+
+For a 3D pose or joint fit, open **`consensus_consistency.csv`**. The first
+row has the largest RMS angle across distinct pairs of runs. Sort by
+`rank_consistent` ascending, ignoring zero, to find the most reproducible
+particles. Use `particle` for the project row or `stkind` and `indstk` for the
+stack and image. `project_a` and `project_b` identify the most discrepant
+pair by position in the input list. Check `n_poses` and `n_pairs` when
+comparing particles. Rows with fewer than two observations have rank zero.
+
+Angles measure the full rotation in degrees after frame, hand and symmetry
+registration. Each pair uses actual poses assigned to the selected state,
+including outliers and available measurements on fallback rows. A small
+majority can support a pose even if the other runs disagree sharply.
+
+### Comparing projects with the fitted consensus
+
+In **`consensus_projects.csv`**, compare each run's `consensus_mean_deg`,
+`consensus_median_deg` and `consensus_p95_deg` with the pooled `ALL` row
+(project zero). A large median suggests widespread disagreement. A large
+RMS with a small median can come from a few severe outliers. Check
+`consensus_n_gt_10_deg` against `consensus_n` to see how often the deviation
+exceeds 10°. This count is diagnostic and does not change the fit.
+
+Each run, including the medoid, contributes its measured poses in the
+selected state wherever the particle has an accepted consensus. This includes
+measurements outside the agreeing set. Project zero pools those individual
+angles, so runs with greater coverage contribute more measurements. The
+angles measure reproducibility against a fit that can include the run itself.
+Shared errors can make all runs agree on an incorrect orientation.
+
+To identify individual discrepancies, **`consensus_angles.csv`** gives the
+same summary per particle and an angle for each run in `consensus_project_N_deg`.
+Fallback rows have zero fitted comparisons. Blank fields indicate unavailable
+values. The separate `medoid_project_N_deg` columns compare measured poses
+with the medoid, including on fallback rows, and omit self-comparisons.
+
+The medoid minimizes `mean_to_other_projects_deg` over the `common_n`
+accepted particles with measurements in every project. Each run is compared
+with all other runs. Two runs always tie. Ties within 0.00001° favour the
+first listed run. A medoid of zero means there were no common supported
+rows. The fitted statistics remain available even in this case.
+
+For development tests, build a reference once from baseline restarts and
+keep the new run out of the reference table. The Fortran routine
+`simple_ptcl_consensus::compare_orientations` registers a candidate
+`ptcl3D` field against that saved reference without changing either field.
+Compare the same particle rows across candidates and check coverage along
+with the angles.
 
 ## Shared discrete-state model
 

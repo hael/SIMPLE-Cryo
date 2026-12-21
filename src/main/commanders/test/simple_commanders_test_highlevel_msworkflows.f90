@@ -187,7 +187,7 @@ integer,          parameter :: ASSIGNMENT_NPARTS     = 2
 real,             parameter :: ASSIGNMENT_SNR        = 2.0
 real,             parameter :: ASSIGNMENT_LP         = 8.0
 integer,          parameter :: STATES_NSPACE         = 2500  ! directions a state of refine3D_states' discrete march (cont_view=no)
-character(len=*), parameter :: SUITES = 'assignment, labels, cavgs, shc, states, consensus, labels_identical, '//&
+character(len=*), parameter :: SUITES = 'assignment, ptcl_consensus, labels, cavgs, shc, states, consensus, labels_identical, '//&
     &'cavgs_identical, shc_identical, states_identical, consensus_identical, hard_labels, hard_cavgs, hard_shc, '//&
     &'hard_states, hard_consensus, cavgs_single, cavgs_as_particles, labels_prepare, labels_public, labels_public_named, '//&
     &'labels_lane_reset'
@@ -236,7 +236,7 @@ contains
             case('list')
                 write(logfhandle,'(a)') 'Available suites for multistate_workflows: '//SUITES
                 return
-            case('', 'assignment', 'labels', 'cavgs', 'shc', 'states', 'consensus', 'labels_identical', 'cavgs_identical', &
+            case('', 'assignment', 'ptcl_consensus', 'labels', 'cavgs', 'shc', 'states', 'consensus', 'labels_identical', 'cavgs_identical', &
                 &'shc_identical', 'states_identical', 'consensus_identical', 'hard_labels', 'hard_cavgs', 'hard_shc', &
                 &'hard_states', 'hard_consensus', 'cavgs_single', 'cavgs_as_particles', 'labels_prepare', 'labels_public',&
                 &'labels_public_named', 'labels_lane_reset')
@@ -281,6 +281,7 @@ contains
         root = filepath(cwd_saved, 'test_multistate_workflows_'//int2str(get_process_id()))
         if( dir_exists(root) ) call simple_rmdir(root)
         call simple_mkdir(root)
+        if( suite=='assignment' .or. suite=='ptcl_consensus' ) call test_consensus_command(gate)
         select case(suite)
             case('assignment')
                 if( solver_requested )then
@@ -335,6 +336,284 @@ contains
             THROW_HARD('TEST_MULTISTATE_WORKFLOWS FAILED')
         endif
     end subroutine exec_test_multistate_workflows
+
+    subroutine test_consensus_command( gate )
+        use simple_test_utils, only: enter_fixture, leave_fixture, tests_failed, assert_true, assert_false, assert_int
+        use simple_syslib,     only: self_exe_path
+        use simple_sp_project, only: sp_project
+        type(test_gate), intent(inout) :: gate
+        real,              parameter   :: TOL = 1.e-6
+        class(sp_project), allocatable :: proj
+        type(string) :: cwd,root,bin
+        character(len=:), allocatable :: cmd
+        integer :: nfail,u,i,stat
+        nfail = tests_failed
+        call enter_fixture('ptcl_consensus',cwd,root)
+        allocate(proj)
+        bin = get_fpath(self_exe_path())
+        open(newunit=u,file='list.txt',status='replace')
+        write(u,'(a)') 'a.simple','b.simple'
+        close(u)
+        call fixture(4,.false.)
+        call simple_mkdir(string('table'))
+        open(newunit=u,file='table/relative.txt',status='replace')
+        write(u,'(a)') '../b.simple','../a.simple'
+        close(u)
+        call execute_command_line('cp b.simple source.simple',exitstat=stat)
+        call assert_int(0,stat,'save first listed project')
+        cmd = '"'//bin%to_char()//'simple_exec" prg=ptcl_consensus projtab=table/relative.txt nthr=1 '
+        call run_case('mkdir=no',.false.)
+        call run_case('consensus=state',.true.)
+        if( stat==0 )then
+            call assert_true(file_exists('1_ptcl_consensus/b.simple'),'first entry supplies the output project name')
+            call execute_command_line('cmp b.simple source.simple',exitstat=stat)
+            call assert_int(0,stat,'default target is copied before voting')
+        endif
+        cmd = '"'//bin%to_char()//'simple_exec" prg=ptcl_consensus projfile=test.simple projtab=list.txt mkdir=no nthr=1 '
+        call run_case('consensus=state',.true.)
+        if( stat==0 )then
+            call check_legacy_report()
+            call proj%read(string('test.simple'))
+            call assert_true(all(proj%os_ptcl2D%get_all_asint('state')==[1,1,2,2]),'copy vote to differing 2D selection')
+            call assert_true(all(proj%os_ptcl3D%get_all_asint('state')==[1,1,2,2]),'legacy vote without halves')
+        endif
+        call fixture(4,.true.)
+        call run_case('consensus=state',.true.)
+        if( stat==0 ) call check_legacy_report()
+        ! The two halves prefer opposite permutations. The pooled tie keeps
+        ! the first permutation, whereas a joint fit must fail.
+        call fixture(4,.true.)
+        call proj%read(string('b.simple'))
+        call proj%os_ptcl3D%set_all('state',[2,1,1,2])
+        call proj%write(string('b.simple'))
+        call run_case('consensus=joint pgrp=d2',.false.)
+        call execute_command_line('grep -q "Halves disagree on label mapping" run.log',exitstat=stat)
+        call assert_int(0,stat,'pose modes require consistent half mappings')
+        call run_case('consensus=state',.true.)
+        if( stat==0 )then
+            call execute_command_line('grep -q "Ambiguous pooled label" run.log && '// &
+                &'grep -q "^# state_map_project_2_raw_to_consensus=1,2$" ptcl3D_state_consensus.txt',exitstat=stat)
+            call assert_int(0,stat,'pooled tie warns and uses the legacy permutation')
+            call proj%read(string('test.simple'))
+            call assert_true(all(proj%os_ptcl3D%get_all_asint('state')==[1,1,2,2]),'anchor wins tied state vote')
+        endif
+        call fixture(48,.true.)
+        call run_case('consensus=pose',.false.)
+        call execute_command_line('grep -q "pgrp is required for 3D poses" run.log',exitstat=stat)
+        call assert_int(0,stat,'fixed-state orientations require explicit symmetry')
+        call run_case('',.false.)
+        call execute_command_line('grep -q "pgrp is required for 3D poses" run.log',exitstat=stat)
+        call assert_int(0,stat,'default joint consensus requires explicit 3D symmetry')
+        call run_case('pgrp=d2 nstates=1',.false.)
+        call execute_command_line('grep -q "Positive label exceeds nstates" run.log',exitstat=stat)
+        call assert_int(0,stat,'explicit state count cannot discard the second state')
+        call run_case('pgrp=c100',.false.)
+        call execute_command_line('grep -q "Invalid point group" run.log',exitstat=stat)
+        call assert_int(0,stat,'oversized point group refused before registration')
+        ! The swapped state names alone do not make the two 3D searches distinct.
+        call run_case('pgrp=d2',.false.)
+        call execute_command_line('grep -q "Repeated ptcl3D solution" run.log',exitstat=stat)
+        call assert_int(0,stat,'duplicate 3D measurements after label mapping')
+        call proj%read(string('b.simple'))
+        call proj%os_ptcl3D%e3set(1,114.)
+        call proj%write(string('b.simple'))
+        call run_case('pgrp=d2',.true.)
+        if( stat==0 )then
+            call check_joint()
+            call execute_command_line('grep -q "INFERRED STATES 2" run.log',exitstat=stat)
+            call assert_int(0,stat,'joint consensus infers both states when nstates is omitted')
+            call execute_command_line('grep -q "SHARE SOLVE3D RUN ID common_start" run.log',exitstat=stat)
+            call assert_int(0,stat,'shared provenance is reported but distinct poses are allowed')
+        endif
+        call fixture(48,.true.)
+        ! Mirror only the second state. A six-degree in-plane difference
+        ! leaves each run three degrees from the fitted D2 consensus.
+        call proj%read(string('b.simple'))
+        do i=1,48
+            call proj%os_ptcl3D%e3set(i,modulo(proj%os_ptcl3D%e3get(i)+merge(186.,6.,i>24),360.))
+        enddo
+        call proj%write(string('b.simple'))
+        call run_case('consensus=joint pgrp=d2',.true.)
+        if( stat==0 )then
+            call check_joint()
+            call check_project_angles()
+        endif
+        call execute_command_line('cp test.simple saved.simple && cp consensus_frames.csv saved.csv && '// &
+            &'mv consensus_projects.csv previous.csv && mkdir consensus_projects.csv',exitstat=stat)
+        call assert_int(0,stat,'block a late report destination')
+        call run_case('consensus=pose pgrp=d2',.false.)
+        call execute_command_line('grep -q "Invalid report destination consensus_projects.csv" run.log',exitstat=stat)
+        call assert_int(0,stat,'invalid report destination fails before publication')
+        call execute_command_line('cmp test.simple saved.simple && cmp consensus_frames.csv saved.csv && '// &
+            &'test -f ptcl3D_state_consensus.txt',exitstat=stat)
+        call assert_int(0,stat,'publication failure preserves project and previous reports')
+        call execute_command_line('rmdir consensus_projects.csv && mv previous.csv consensus_projects.csv',exitstat=stat)
+        call assert_int(0,stat,'restore the project report')
+        call run_case('consensus=pose pgrp=d2',.true.)
+        call assert_false(file_exists('ptcl3D_state_consensus.txt'),'pose-only fit retires the state vote')
+        if( stat==0 ) call check_project_angles()
+        call run_case('consensus=state',.true.)
+        call assert_true(file_exists('ptcl3D_state_consensus.txt'),'state report remains')
+        call assert_false(file_exists('consensus_frames.csv'),'state vote retires frames report')
+        call assert_false(file_exists('consensus_particles.csv'),'state vote retires particles report')
+        call assert_false(file_exists('consensus_projects.csv'),'state vote retires projects report')
+        call assert_false(file_exists('consensus_angles.csv'),'state vote retires angles report')
+        call assert_false(file_exists('consensus_consistency.csv'),'state vote retires consistency report')
+        call fixture(48,.true.)
+        call run_case('oritype=ptcl2D',.true.)
+        if( stat==0 )then
+            call assert_false(file_exists('ptcl3D_state_consensus.txt'),'2D fit retires the state report')
+            call proj%read(string('test.simple'))
+            associate( os=>proj%os_ptcl2D )
+                call assert_int(1,os%get_int(1,'updatecnt'),'supported class')
+                do i=43,48
+                    call assert_int(0,os%get_int(i,'updatecnt'),'class withheld from reconstruction')
+                    call assert_true(abs(os%e3get(i)-real(i))<TOL,'retained target angle')
+                    call assert_true(maxval(abs(os%get_2Dshift(i)-[1.,-2.]))<TOL,'retained target shift')
+                enddo
+            end associate
+            call execute_command_line('grep -q "^2,4," consensus_classes.csv && grep -q "^3,1," consensus_classes.csv',exitstat=stat)
+            call assert_int(0,stat,'insufficient support and absent half reported separately')
+            call assert_true(proj%projinfo%isthere(1,'consensus2D'),'consensus coverage marker')
+            call proj%retire_consensus2D(string('test.simple'))
+            call proj%read(string('test.simple'))
+            call assert_false(proj%projinfo%isthere(1,'consensus2D'),'fresh alignment retires coverage marker')
+        endif
+        call fixture(48,.true.)
+        call run_case('consensus=state',.true.)
+        call assert_false(file_exists('consensus_classes.csv'),'state vote retires the 2D class report')
+        call execute_command_line('cp test.simple before.simple',exitstat=stat)
+        call assert_int(0,stat,'save target before failed registration')
+        call proj%read(string('b.simple'))
+        do i=1,48,2
+            call proj%os_ptcl3D%e3set(i,modulo(proj%os_ptcl3D%e3get(i)+180.,360.))
+        enddo
+        call proj%write(string('b.simple'))
+        call run_case('consensus=joint pgrp=d2',.false.)
+        call execute_command_line('grep -q "disagree on relative hand" run.log && cmp before.simple test.simple',exitstat=stat)
+        call assert_int(0,stat,'conflicting half hands leave target byte-identical')
+        call execute_command_line('cp a.simple b.simple',exitstat=stat)
+        call assert_int(0,stat,'prepare duplicate alignment')
+        call run_case('consensus=pose pgrp=d2',.false.)
+        call execute_command_line('grep -q "Repeated ptcl3D solution" run.log && cmp before.simple test.simple',exitstat=stat)
+        call assert_int(0,stat,'copied 3D project cannot manufacture consensus')
+        call run_case('consensus=pose oritype=ptcl2D',.false.)
+        call execute_command_line('cmp before.simple test.simple',exitstat=stat)
+        call assert_int(0,stat,'failed command leaves target byte-identical')
+        call proj%kill
+        call leave_fixture(cwd,root,nfail)
+        call gate%check('ptcl_consensus_command',tests_failed==nfail)
+    contains
+        subroutine fixture( n, halves )
+            integer, intent(in) :: n
+            logical, intent(in) :: halves
+            character(len=11), parameter :: FILES(0:2) = [character(len=11):: 'test.simple','a.simple','b.simple']
+            integer :: j,k,label
+            do j=0,2
+                call proj%kill
+                call proj%update_projinfo(string(trim(FILES(j))))
+                if( j>0 ) call proj%projinfo%set(1,'solve3D_run_id','common_start')
+                call proj%os_stk%new(1,is_ptcl=.false.)
+                associate( os=>proj%os_stk )
+                    call os%set(1,'stk','/data/consensus.mrc')
+                    call os%set(1,'ctf','no')
+                    call os%set(1,'smpd',1.25)
+                    call os%set(1,'box',64)
+                    call os%set(1,'nptcls',n)
+                    call os%set(1,'nptcls_stk',n)
+                    call os%set(1,'fromp',1)
+                    call os%set(1,'top',n)
+                    call os%set_state(1,1)
+                    if( halves ) call os%set(1,'eo_byindex',1)
+                end associate
+                call proj%os_ptcl2D%new(n,is_ptcl=.true.)
+                do k=1,n
+                    associate( os=>proj%os_ptcl2D )
+                        call os%set_stkind(k,1)
+                        call os%set(k,'indstk',k)
+                        call os%set_state(k,1)
+                        if( halves ) call os%set(k,'eo',mod(k,2))
+                        call os%set(k,'updatecnt',1)
+                        call os%set_class(k,merge(1,2,k<44))
+                        if( k==43 ) call os%set_class(k,3)
+                        if( k==48 ) call os%set_class(k,0)
+                        call os%e3set(k,real(k+merge(27,0,j==2)))
+                        call os%set_shift(k,[1.,-2.])
+                    end associate
+                enddo
+                proj%os_ptcl3D = proj%os_ptcl2D
+                if( .not.halves ) call proj%os_ptcl2D%set_state(1,0)
+                do k=1,n
+                    label = merge(1,2,k<=n/2)
+                    if( j==2 ) label = 3-label
+                    call proj%os_ptcl3D%set_state(k,merge(1,label,j==0))
+                    call proj%os_ptcl3D%set_euler(k,real([mod(53*k,360),mod(43*k,173),mod(113*k,360)]))
+                enddo
+                if( j==0 )then
+                    call proj%os_out%new(2,is_ptcl=.false.)
+                    call proj%os_out%set(1,'imgkind','vol')
+                    call proj%os_out%set(2,'imgkind','fsc')
+                    call proj%os_out%set_state(1,1)
+                    call proj%os_out%set_state(2,1)
+                    call proj%projinfo%set(1,'solve3D_manifest','stale')
+                endif
+                call del_file(string(trim(FILES(j))))
+                call proj%write(string(trim(FILES(j))))
+            enddo
+            call proj%kill
+        end subroutine fixture
+
+        subroutine run_case( args, success )
+            character(len=*), intent(in) :: args
+            logical,          intent(in) :: success
+            call execute_command_line(cmd//args//' > run.log 2>&1',exitstat=stat)
+            call assert_true((stat==0).eqv.success,'ptcl_consensus '//args)
+            if( (stat==0).neqv.success ) call execute_command_line('cat run.log')
+        end subroutine run_case
+
+        subroutine check_joint()
+            call proj%read(string('test.simple'))
+            call assert_int(2,proj%os_ptcl3D%get_state(48),'joint mapped second state')
+            call assert_int(2,proj%os_ptcl2D%get_state(48),'joint copies vote')
+            call assert_int(0,proj%os_out%get_noris(),'cleared old volume and FSC')
+            call assert_false(proj%projinfo%isthere(1,'solve3D_manifest'),'cleared old manifest')
+            call assert_true(file_exists('consensus_consistency.csv'),'particle rankings published')
+        end subroutine check_joint
+
+        subroutine check_project_angles()
+            integer :: j,project,n,ios
+            real    :: mean_deg
+            open(newunit=u,file='consensus_projects.csv',status='old',action='read')
+            read(u,*)
+            do j=1,3
+                read(u,*,iostat=ios) project,n,mean_deg
+                call assert_int(0,ios,'read project consensus statistics')
+                if( ios/=0 ) exit
+                call assert_int(mod(j,3),project,'project order and pooled row')
+                call assert_int(merge(48,96,j<3),n,'both projects contribute, including the medoid')
+                call assert_true(abs(mean_deg-3.)<1.e-4,'deviation from fitted consensus')
+            enddo
+            close(u)
+        end subroutine check_project_angles
+
+        subroutine check_legacy_report()
+            type(string) :: dir
+            character(len=:), allocatable :: prefix
+            call simple_getcwd(dir)
+            prefix = dir%to_char()//'/'
+            open(newunit=u,file='expected.txt',status='replace')
+            write(u,'(a)') '# ptcl3D_state_consensus report','# target_projfile='//prefix//'test.simple', &
+                &'# projtab='//prefix//'list.txt','# nprojects=2','# nstates=2','# project_1='//prefix//'a.simple', &
+                &'# state_map_project_1_raw_to_consensus=1,2','# project_2='//prefix//'b.simple', &
+                &'# state_map_project_2_raw_to_consensus=2,1', &
+                &'particle,original_state,consensus_state,votes_state_1,votes_state_2,project_raw_1,project_raw_2,'// &
+                &'project_mapped_1,project_mapped_2','1,1,1,2,0,1,2,1,1','2,1,1,2,0,1,2,1,1', &
+                &'3,1,2,0,2,2,1,2,2','4,1,2,0,2,2,1,2,2'
+            close(u)
+            call execute_command_line('cmp expected.txt ptcl3D_state_consensus.txt',exitstat=stat)
+            call assert_int(0,stat,'legacy state report byte for byte')
+        end subroutine check_legacy_report
+    end subroutine test_consensus_command
 
     ! The deterministic multi-state assignment gate.  Both executions start from the same planted
     ! poses and labels and fixed distinct reconstructed maps.  The shared run owns the full truth evaluation;

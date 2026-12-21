@@ -840,7 +840,7 @@ contains
         if( .not. file_exists(projfile) )then
             THROW_HARD('file: '// projfile%to_char() //' does not exist; read')
         endif
-        call self%bos%open(projfile)
+        call self%bos%open(projfile, readonly=.true.)
         do isegment=1,self%bos%get_n_segments()
             call self%segreader(isegment, wthreads=wthreads)
         end do

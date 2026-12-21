@@ -16,6 +16,7 @@ public :: RND_KEYED_VERSION
 public :: rnd_run_seed, ensure_run_seed, set_run_seed, unset_run_seed, rnd_scope_key, rnd_draw_key
 public :: RND_FAM_SAMPLE, RND_FAM_INPL, RND_FAM_DISK, RND_FAM_CAND, RND_FAM_ASSIGN, RND_FAM_DIAG, RND_FAM_INPLQ
 public :: RND_PROG_REFINE3D, RND_PROG_REFINE2D, RND_PROG_FSC, RND_PASS_ALIGN, RND_PASS_CONT, RND_PASS_FINAL, RND_PASS_DIAG
+public :: RND_PROG_CONSENSUS, RND_FAM_CONSENSUS_POSE
 public :: RND_PROG_WAVE, RND_PASS_CALIBRATE, RND_FAM_PROBE
 public :: run_all_rnd_tests
 public :: rnd_keyed_bits, rnd_key_lanes, rnd_bits_to_unit, rnd_scope
@@ -102,6 +103,9 @@ integer,        parameter :: RND_PASS_FINAL     = 3 ! the final full-population 
 integer,        parameter :: RND_PASS_DIAG      = 4 ! a diagnostic evaluation
 integer,        parameter :: RND_PASS_CALIBRATE = 5 ! wave prior and preconditioner
 integer,        parameter :: RND_SCOPE_STRIDE   = 16
+
+! Consensus uses its own scope and family for unobserved active particles.
+integer, parameter :: RND_FAM_CONSENSUS_POSE = 9, RND_PROG_CONSENSUS = 5
 
 ! the key of one draw; a field the family has no use for stays 0
 type :: rnd_key

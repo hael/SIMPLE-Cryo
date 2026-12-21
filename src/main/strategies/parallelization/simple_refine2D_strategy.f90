@@ -181,6 +181,7 @@ contains
         startit = 1
         if( cline%defined('startit') )startit = params%startit
         if( startit == 1 )then
+            if( params%oritype=='ptcl2D' .and. .not.cline%defined('part') ) call build%spproj%retire_consensus2D(params%projfile)
             call build%spproj_field%clean_entry('updatecnt', 'sampled')
             ! the dynamic centring's state (shift_sigma > 0): a workflow's first run marks every particle as not
             ! yet centred (the sentinel), whatever the key's state in this run
@@ -327,6 +328,7 @@ contains
         call init_refine2D_refs(cline, params, build)
         call ensure_canonical_sigma2(params, build, cline)
         if( params%startit == 1 )then
+            if( params%oritype=='ptcl2D' .and. .not.cline%defined('part') ) call build%spproj%retire_consensus2D(params%projfile)
             call build%spproj_field%clean_entry('updatecnt', 'sampled')
             ! the dynamic centring's state (shift_sigma > 0): a workflow's first run marks every particle as not
             ! yet centred (the sentinel), which the workers read from the project

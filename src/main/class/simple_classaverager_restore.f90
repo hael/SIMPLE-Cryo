@@ -1,14 +1,15 @@
 !@descr: Routines to perform the classes restoration and processing
 submodule (simple_classaverager) simple_classaverager_restore
-use simple_imgarr_utils,  only: alloc_imgarr, dealloc_imgarr
-use simple_gridding,      only: prep2D_inv_instrfun4mul
-use simple_oris,          only: population_blend_weights
-use simple_cavg_sums,     only: cavg_sums, CAVG_SUMS_STATE, CAVG_SUMS_CONTRIB, CAVG_SUMS_OK,&
+use simple_defs_consensus, only: COVERAGE_2D
+use simple_imgarr_utils,   only: alloc_imgarr, dealloc_imgarr
+use simple_gridding,       only: prep2D_inv_instrfun4mul
+use simple_oris,           only: population_blend_weights
+use simple_cavg_sums,      only: cavg_sums, CAVG_SUMS_STATE, CAVG_SUMS_CONTRIB, CAVG_SUMS_OK,&
     &cavg_contrib_fname
-use simple_euclid_sigma2, only: sigma2_half
-use simple_fplane_grid,   only: fplane_grid
-use simple_bench_io,      only: open_bench_report
-use simple_string_utils,  only: fmt_dec, log_item
+use simple_euclid_sigma2,  only: sigma2_half
+use simple_fplane_grid,    only: fplane_grid
+use simple_bench_io,       only: open_bench_report
+use simple_string_utils,   only: fmt_dec, log_item
 implicit none
 #include "simple_local_flags.inc"
 
@@ -122,6 +123,15 @@ contains
         end if
     end subroutine cavger_read_euclid_sigma2
 
+    ! A new sample supersedes the coverage of the initial particle consensus.
+    logical function consensus_coverage()
+        consensus_coverage = .false.
+        if( p_ptr%oritype /= 'ptcl2D' ) return
+        if( b_ptr%spproj%projinfo%get_noris() == 0 ) return
+        if( b_ptr%spproj%projinfo%get_int(1,COVERAGE_2D) /= 1 ) return
+        consensus_coverage = .not.b_ptr%spproj%os_ptcl2D%has_been_sampled()
+    end function consensus_coverage
+
     ! prepares a 2D class document with class index, resolution,
     ! population and average correlation
     module subroutine cavger_gen2Dclassdoc()
@@ -130,6 +140,8 @@ contains
         real(dp) :: corrs(p_ptr%ncls)
         real     :: frc05, frc0143
         integer  :: iptcl, icls, pop, nptcls
+        logical  :: covered_only
+        covered_only = consensus_coverage()
         select case(trim(p_ptr%oritype))
             case('ptcl2D')
                 ptcl_field => b_ptr%spproj%os_ptcl2D
@@ -147,6 +159,9 @@ contains
         !$omp proc_bind(close) reduction(+:pops,corrs)
         do iptcl=1,nptcls
             if( ptcl_field%get_state(iptcl) == 0 ) cycle
+            if( covered_only )then
+                if( ptcl_field%get_updatecnt(iptcl)==0 ) cycle
+            endif
             icls = ptcl_field%get_class(iptcl)
             if( icls<1 .or. icls>p_ptr%ncls )cycle
             pops(icls)  = pops(icls)  + 1
@@ -422,6 +437,8 @@ contains
         integer(timer_int_kind) :: t_tot, t
         real(dp)                :: rt_init, rt_transf, rt_sums
         real(dp)                :: ts_sums, wall_sums
+        logical                 :: covered_only
+        covered_only = consensus_coverage()
         ts_sums   = 0.d0
         wall_sums = 0.d0
         if( L_BENCH_GLOB )then
@@ -463,6 +480,9 @@ contains
                     iptcl = fromp + i - 1 ! Global particle index
                     if( (iptcl < p_ptr%fromp).or.(iptcl > p_ptr%top) ) cycle
                     if( (spproj_field%get_state(iptcl)==0)  )          cycle
+                    if( covered_only )then
+                        if( spproj_field%get_updatecnt(iptcl)==0 ) cycle
+                    endif
                     batchind        = batchind + 1 ! index in batch
                     pinds(batchind) = iptcl
                 enddo

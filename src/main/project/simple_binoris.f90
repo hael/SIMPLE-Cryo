@@ -78,13 +78,18 @@ contains
 
     ! I/O
 
-    subroutine open( self, fname, del_if_exists )
+    subroutine open( self, fname, del_if_exists, readonly )
         class(binoris),    intent(inout) :: self          ! instance
         class(string),     intent(in)    :: fname         ! filename
         logical, optional, intent(in)    :: del_if_exists ! If the file already exists on disk, replace
+        logical, optional, intent(in)    :: readonly
+        logical                    :: l_readonly
         integer(kind=8)            :: filesz
         integer(kind(ENUM_ORISEG)) :: isegment
+        l_readonly = .false.
+        if( present(readonly) ) l_readonly = readonly
         if( present(del_if_exists) )then
+            if( l_readonly .and. del_if_exists ) THROW_HARD('Cannot replace read-only project')
             if( del_if_exists )then
                 call del_file(fname)
             endif
@@ -121,8 +126,13 @@ contains
         subroutine open_local
             integer :: io_stat, tmpunit
             if( .not. self%l_open )then
-                call fopen(tmpunit, fname, access='STREAM', action='READWRITE',&
-                    &status='UNKNOWN', form='UNFORMATTED', iostat=io_stat)
+                if( l_readonly )then
+                    call fopen(tmpunit, fname, access='STREAM', action='READ',&
+                        &status='OLD', form='UNFORMATTED', iostat=io_stat)
+                else
+                    call fopen(tmpunit, fname, access='STREAM', action='READWRITE',&
+                        &status='UNKNOWN', form='UNFORMATTED', iostat=io_stat)
+                endif
                 call fileiochk('binoris ; open_local '//fname%to_char(), io_stat)
                 self%funit  = tmpunit
                 self%l_open = .true.

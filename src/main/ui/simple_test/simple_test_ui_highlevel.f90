@@ -427,9 +427,9 @@ contains
             &'simple_test_exec',& ! executable
             &.false., display_name='Multi-State Workflow Validation') ! requires sp_project
         call multistate_workflows%add_input(UI_PARM, 'suite', 'str', 'Sub-suite', &
-            &'Run one workflow: cavgs, shc or states; <workflow>_identical runs it on identical states (a control), '//&
-            &'hard_<workflow> on the conformational states (a robustness profile); list prints them. '//&
-            &'Default (the CTest entry) runs shc, the route held to floors', '', .false., '')
+            &'Select ptcl_consensus for the particle consensus command or a workflow such as cavgs, shc or states. '//&
+            &'Use <workflow>_identical for controls or hard_<workflow> for conformational states. Use list to see all suites. '//&
+            &'The assignment suite also runs the particle consensus command checks.', '', .false., '')
         call multistate_workflows%add_input(UI_COMP, nthr, required_override=.false.)
         ! add to ui_hash
         call multistate_workflows%add_input(UI_COMP, mlx, required_override=.false.)

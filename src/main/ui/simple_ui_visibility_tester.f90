@@ -14,7 +14,7 @@ use simple_ui,                  only: make_ui, make_test_ui, get_prg_ptr, get_te
 use simple_ui_param,            only: UI_PLACEHOLDER_MAX_LEN, ui_param
 use simple_ui_program,          only: UI_DISPLAY_NAME_MAX_LEN, UI_FILE, UI_PARM, UI_SUMMARY_MAX_LEN, &
     &category_descriptor, ui_cli_param_choices, ui_cli_param_summary, ui_program, ui_program_input, &
-    &ui_activation_equals_any
+    &ui_activation, ui_activation_equals_any
 use simple_ui_default_values,   only: get_ui_default
 use simple_ui_descriptor_types, only: ui_choices
 use simple_ui_visibility,       only: UI_VIS_STANDARD, UI_VIS_ADVANCED, UI_VIS_DEVELOPER, &
@@ -168,7 +168,8 @@ contains
             &visibility=UI_VIS_STANDARD, activation=ui_activation_equals_any('mode', &
             &[character(len=8) :: 'standard', 'expert']))
         call assert_input_visibility(ui_prg%parm_ios, 'visibility_param', UI_VIS_STANDARD)
-        call assert_input_binding(ui_prg%parm_ios, 'visibility_param')
+        call assert_input_binding(ui_prg%parm_ios, 'visibility_param', 'test controls', 1, &
+            &ui_activation_equals_any('mode', [character(len=8) :: 'standard', 'expert']))
         call ui_prg%add_input(UI_PARM, 'developer_param', 'num', 'Developer parameter', &
             &'Developer parameter help', 'e.g. 1', .false., 1., visibility=UI_VIS_DEVELOPER)
         call assert_input_visibility(ui_prg%parm_ios, 'developer_param', UI_VIS_DEVELOPER)
@@ -205,7 +206,14 @@ contains
         call assert_registered_category('refine3D_states', 'heterogeneity', 'Heterogeneity Analysis', 65)
         call assert_registered_category('refine3D_states_cavgs', 'heterogeneity', 'Heterogeneity Analysis', 65)
         call assert_registered_category('classify3D_refs', 'heterogeneity', 'Heterogeneity Analysis', 65)
-        call assert_registered_category('ptcl3D_state_consensus', 'heterogeneity', 'Heterogeneity Analysis', 65)
+        call assert_registered_category('ptcl_consensus', 'heterogeneity', 'Heterogeneity Analysis', 65)
+        call assert_registered_required_keys('ptcl_consensus', [character(len=7) :: 'projtab', 'nthr'])
+        if( associated(registered_prg) )then
+            call assert_ui_param(registered_prg%parm_ios, 'consensus', 'ptcl_consensus', &
+                &expected_type='multi', expected_default='joint')
+            call assert_input_binding(registered_prg%srch_ctrls, 'pgrp', 'state', 2, &
+                &ui_activation_equals_any('consensus', [character(len=5) :: 'pose', 'joint']))
+        endif
         call assert_registered_category('reconstruct3D', 'reconstruct3d', 'Reconstruct 3D Workflows', 68)
         call assert_program_not_registered('bootstrap_rec3D')
         call assert_registered_category('reconstruct3D_wave', 'reconstruct3d', 'Reconstruct 3D Workflows', 68)
@@ -741,11 +749,14 @@ contains
         call assert_int(1, 0, 'UI input placeholder exists')
     end subroutine assert_input_placeholder
 
-    subroutine assert_input_binding( inputs, key )
-        type(linked_list), intent(in) :: inputs
-        character(len=*),  intent(in) :: key
+    subroutine assert_input_binding( inputs, key, group, group_order, activation )
+        type(linked_list),   intent(in) :: inputs
+        character(len=*),    intent(in) :: key, group
+        integer,             intent(in) :: group_order
+        type(ui_activation), intent(in) :: activation
         class(*), allocatable :: value
         type(list_iterator) :: iterator
+        integer             :: i
 
         iterator = inputs%begin()
         do while( iterator%has_value() )
@@ -753,11 +764,16 @@ contains
             select type( input => value )
                 type is( ui_program_input )
                     if( input%param%key%to_char() == key )then
-                        call assert_char('test controls', input%group%id%to_char(), 'input group id')
-                        call assert_int(1, input%group%order, 'first input group order')
-                        call assert_char('mode', input%activation%key%to_char(), 'activation key')
-                        call assert_int(2, size(input%activation%equals_any), 'activation value count')
-                        call assert_char('expert', input%activation%equals_any(2)%to_char(), 'activation value')
+                        call assert_char(group, input%group%id%to_char(), key//' input group id')
+                        call assert_int(group_order, input%group%order, key//' input group order')
+                        call assert_char(activation%key%to_char(), input%activation%key%to_char(), key//' activation key')
+                        call assert_true(allocated(input%activation%equals_any), key//' activation values exist')
+                        if( .not.allocated(input%activation%equals_any) ) return
+                        call assert_int(size(activation%equals_any), size(input%activation%equals_any), key//' activation value count')
+                        do i=1,min(size(activation%equals_any),size(input%activation%equals_any))
+                            call assert_char(activation%equals_any(i)%to_char(), input%activation%equals_any(i)%to_char(), &
+                                &key//' activation value')
+                        enddo
                         if( allocated(value) ) deallocate(value)
                         return
                     endif

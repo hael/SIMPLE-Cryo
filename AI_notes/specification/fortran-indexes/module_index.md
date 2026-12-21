@@ -2794,6 +2794,7 @@ Uses:
 - `simple_cavg_sums`
 - `simple_core_module_api`
 - `simple_ctf`
+- `simple_defs_consensus`
 - `simple_euclid_sigma2`
 - `simple_fftw3`
 - `simple_fplane_grid`
@@ -2864,6 +2865,7 @@ Private symbols:
 - `cavgs2sums` — subroutine
 - `cavgs_set` — type
 - `commit_carryover` — subroutine
+- `consensus_coverage` — function
 - `copy_fast` — subroutine
 - `copy_fast` — subroutine
 - `ctf_dens_correct` — subroutine
@@ -4022,6 +4024,7 @@ Uses:
 - `simple_gui_communicator`
 - `simple_imgarr_utils`
 - `simple_projfile_utils`
+- `simple_ptcl_consensus_strategy`
 - `simple_srch_sort_loc`
 - `simple_strategy2d_utils`
 
@@ -4034,7 +4037,7 @@ Public symbols:
 - `commander_print_project_field` — type
 - `commander_print_project_info` — type
 - `commander_print_project_vals` — type
-- `commander_ptcl3D_state_consensus` — type
+- `commander_ptcl_consensus` — type
 - `commander_replace_project_field` — type
 - `commander_selection` — type
 - `commander_update_project` — type
@@ -4046,21 +4049,12 @@ Public symbols:
 - `exec_print_project_field` — subroutine
 - `exec_print_project_info` — subroutine
 - `exec_print_project_vals` — subroutine
-- `exec_ptcl3D_state_consensus` — subroutine
+- `exec_ptcl_consensus` — subroutine
 - `exec_replace_project_field` — subroutine
 - `exec_selection` — subroutine
 - `exec_update_project` — subroutine
 
 Local symbols (enclosing procedure scope):
-- `exec_ptcl3D_state_consensus::apply_consensus` — subroutine
-- `exec_ptcl3D_state_consensus::best_state_mapping` — subroutine
-- `exec_ptcl3D_state_consensus::build_agreement` — subroutine
-- `exec_ptcl3D_state_consensus::build_consensus` — subroutine
-- `exec_ptcl3D_state_consensus::cleanup` — subroutine
-- `exec_ptcl3D_state_consensus::generate_mapping` — subroutine
-- `exec_ptcl3D_state_consensus::map_state_correspondence` — subroutine
-- `exec_ptcl3D_state_consensus::sanitize_source_labels` — subroutine
-- `exec_ptcl3D_state_consensus::write_consensus_report` — subroutine
 - `exec_selection::perform_states_selection` — subroutine
 
 ---
@@ -5062,6 +5056,7 @@ Uses:
 - `simple_project_merge_tester`
 - `simple_project_superset_tester`
 - `simple_projector_device_tester`
+- `simple_ptcl_consensus_tester`
 - `simple_ptcl_prep_device_tester`
 - `simple_ptcl_sieve`
 - `simple_ptcl_sieve2`
@@ -5561,6 +5556,7 @@ Private symbols:
 - `states_march_nspace` — function
 - `sweep_expected_states` — function
 - `sweep_states` — subroutine
+- `test_consensus_command` — subroutine
 - `thread_args` — function
 - `thread_list` — function
 - `time_case` — subroutine
@@ -5700,6 +5696,11 @@ Local symbols (enclosing procedure scope):
 - `run_solve3D_addon_gate::dock_and_compare` — subroutine
 - `run_solve3D_addon_gate::shuffled_cohort_control` — subroutine
 - `run_solve3D_addon_nu_final::run_case` — subroutine
+- `test_consensus_command::check_joint` — subroutine
+- `test_consensus_command::check_legacy_report` — subroutine
+- `test_consensus_command::check_project_angles` — subroutine
+- `test_consensus_command::fixture` — subroutine
+- `test_consensus_command::run_case` — subroutine
 - `validate_rec3D_rec_fractional_updates::accumulate_raw` — subroutine
 - `validate_rec3D_rec_fractional_updates::add_weighted` — subroutine
 - `validate_rec3D_rec_fractional_updates::build_blend` — subroutine
@@ -6473,6 +6474,28 @@ Files:
 
 Files:
 - `defs/simple_defs_center.f90`
+
+---
+## Module: simple_defs_consensus
+
+Files:
+- `defs/simple_defs_consensus.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_defs`
+
+Public symbols:
+- `angle_summary` — type
+- `angular_spread` — type
+- `comparison_report` — type
+- `consensus_fit` — type
+- `consensus_frame` — type
+- `consensus_problem` — type
+- `consensus_result` — type
+- `orientation_comparison` — type
+- `origin_solution` — type
+- `pose_observation` — type
 
 ---
 ## Module: simple_defs_conv
@@ -14513,6 +14536,7 @@ Public symbols:
 - `gemm_tn` — subroutine
 - `plane_from_points` — function
 - `projz` — subroutine
+- `proper_rotation_3x3` — subroutine
 - `qr_solve` — subroutine
 - `sgemm` — subroutine
 - `spd_inverse` — subroutine
@@ -15602,6 +15626,8 @@ Public symbols:
 - `mem_monitor_init` — subroutine
 - `mem_monitor_is_enabled` — function
 - `mem_report` — subroutine
+- `mem_span_begin` — subroutine
+- `mem_span_end` — function
 - `run_all_memory_monitor_tests` — subroutine
 - `run_all_memory_monitor_tests` — subroutine
 
@@ -15611,6 +15637,7 @@ Private symbols:
 - `map_plant` — function
 - `read_row` — subroutine
 - `start_monitor` — subroutine
+- `test_nested_spans` — subroutine
 - `unmap_plant` — function
 
 ---
@@ -18442,6 +18469,7 @@ Uses:
 - `simple_core_module_api`
 - `simple_decay_funs`
 - `simple_defs`
+- `simple_defs_consensus`
 - `simple_fileio`
 - `simple_magic_boxes`
 - `simple_parameters_registry`
@@ -21495,6 +21523,134 @@ Private symbols:
 - `new` — subroutine
 
 ---
+## Module: simple_ptcl_consensus
+
+Files:
+- `main/ori/simple_ptcl_consensus.f90`
+
+Uses:
+- `ieee_arithmetic`
+- `simple_defs`
+- `simple_defs_consensus`
+- `simple_linalg`
+- `simple_ori_utils`
+- `simple_oris`
+- `simple_rnd`
+- `simple_srch_sort_loc`
+- `simple_stat`
+- `simple_sym`
+
+Public symbols:
+- `compare_orientations` — subroutine
+- `compare_projects` — subroutine
+- `deviation_stats` — subroutine
+- `fit_consensus` — subroutine
+- `label_mapping` — subroutine
+- `read_pose` — subroutine
+- `register_for_comparison` — subroutine
+- `same_alignment` — function
+- `shift_se` — function
+- `solve_origins` — subroutine
+- `vote_labels` — subroutine
+
+Private symbols:
+- `append_row` — subroutine
+- `branch` — function
+- `compare_particle` — subroutine
+- `design` — function
+- `deviation_deg` — function
+- `distance` — function
+- `fit_geometry` — type
+- `particle_mean` — subroutine
+- `prepare_geometry` — subroutine
+- `project_frame` — subroutine
+- `register_frame` — subroutine
+- `seed_origins` — subroutine
+- `z_rotation` — function
+
+Local symbols (enclosing procedure scope):
+- `compare_projects::less_consistent` — function
+- `label_mapping::assign` — subroutine
+- `register_frame::fit_branch` — subroutine
+
+---
+## Module: simple_ptcl_consensus_strategy
+
+Files:
+- `main/strategies/parallelization/simple_ptcl_consensus_strategy.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_builder`
+- `simple_cmdline`
+- `simple_defs`
+- `simple_defs_consensus`
+- `simple_eo_partition`
+- `simple_error`
+- `simple_fileio`
+- `simple_ori_utils`
+- `simple_oris`
+- `simple_parameters`
+- `simple_ptcl_consensus`
+- `simple_rnd`
+- `simple_sp_project`
+- `simple_string`
+- `simple_string_utils`
+- `simple_sym`
+- `simple_syslib`
+- `simple_timer`
+
+Public symbols:
+- `run_ptcl_consensus` — subroutine
+
+Private symbols:
+- `consensus_exec` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `consensus_exec::check_paths` — subroutine
+- `consensus_exec::check_rows` — subroutine
+- `consensus_exec::failed_group` — subroutine
+- `consensus_exec::publish` — subroutine
+- `consensus_exec::publish_files` — subroutine
+- `consensus_exec::read_source` — subroutine
+- `consensus_exec::report_agreement` — subroutine
+- `consensus_exec::report_consistency` — subroutine
+- `consensus_exec::resolve_labels` — subroutine
+- `consensus_exec::save_poses` — subroutine
+- `consensus_exec::solve_group` — subroutine
+- `consensus_exec::write_angle_columns` — subroutine
+- `consensus_exec::write_angle_summary` — subroutine
+- `consensus_exec::write_consensus_report` — subroutine
+
+---
+## Module: simple_ptcl_consensus_tester
+
+Files:
+- `main/ori/simple_ptcl_consensus_tester.f90`
+
+Uses:
+- `simple_defs`
+- `simple_defs_consensus`
+- `simple_linalg`
+- `simple_ori`
+- `simple_ori_utils`
+- `simple_oris`
+- `simple_ptcl_consensus`
+- `simple_sym`
+- `simple_test_utils`
+
+Public symbols:
+- `run_all_ptcl_consensus_tests` — subroutine
+
+Private symbols:
+- `check_fixed_reference` — subroutine
+- `check_frame` — subroutine
+- `check_frame_order` — subroutine
+- `check_frozen_pass` — subroutine
+- `check_medoid` — subroutine
+- `check_partial_origin` — subroutine
+
+---
 ## Module: simple_ptcl_layout
 
 Files:
@@ -24095,6 +24251,7 @@ Uses:
 
 Public symbols:
 - `admit_refine3D` — function
+- `looks_at_gpu` — function
 - `plan_allowed` — subroutine
 - `plan_children` — subroutine
 - `plan_refine3D` — subroutine
@@ -24113,7 +24270,6 @@ Private symbols:
 - `gb_str` — function
 - `gpu_part_device` — subroutine
 - `lanes_insert_fit` — function
-- `looks_at_gpu` — function
 - `master_gpu_fit` — function
 - `pgrp_nsym` — function
 - `planned_demands` — subroutine
@@ -26025,6 +26181,7 @@ Uses:
 - `simple_cmdline`
 - `simple_core_module_api`
 - `simple_defs`
+- `simple_defs_consensus`
 - `simple_defs_ori`
 - `simple_discrete_stack_io`
 - `simple_gui_utils`
@@ -26229,6 +26386,8 @@ Private symbols:
 - `report_state2mic` — subroutine
 - `report_state2stk` — subroutine
 - `report_state2stk` — subroutine
+- `retire_consensus2D` — subroutine
+- `retire_consensus2D` — subroutine
 - `scale_projfile` — subroutine
 - `scale_projfile` — subroutine
 - `segment2info` — function
@@ -30314,6 +30473,7 @@ Uses:
 - `simple_oris`
 
 Public symbols:
+- `closest_pose_mate` — subroutine
 - `is_valid_pointgroup` — function
 - `sym` — type
 
@@ -30351,6 +30511,7 @@ Private symbols:
 - `nearest_proj_neighbors_k` — subroutine
 - `nearest_proj_neighbors_thres` — subroutine
 - `new` — subroutine
+- `pose_frames` — subroutine
 - `rnd_euler_full` — subroutine
 - `rnd_euler_near` — subroutine
 - `rnd_euler_near_projinpl` — subroutine
@@ -32143,6 +32304,7 @@ Files:
 - `main/ui/simple/simple_ui_heterogeneity.f90`
 
 Uses:
+- `simple_defs_consensus`
 - `simple_defs_flex`
 - `simple_ui_modules`
 
@@ -32150,7 +32312,7 @@ Public symbols:
 - `construct_heterogeneity_programs` — subroutine
 - `new_classify3D_refs` — subroutine
 - `new_flex_pca` — subroutine
-- `new_ptcl3D_state_consensus` — subroutine
+- `new_ptcl_consensus` — subroutine
 - `new_refine3D_states` — subroutine
 - `new_refine3D_states_cavgs` — subroutine
 

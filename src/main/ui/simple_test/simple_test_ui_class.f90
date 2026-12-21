@@ -96,7 +96,7 @@ contains
             &'simple_test_exec',&
             &.false., display_name='Unit Tests: Orientations')
         call unit_ori%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this area to run alone (orientation, orientation_collection, symmetry, euler_shift)', '', .false., '')
+            &'One sub-suite of this area to run alone (orientation, orientation_collection, ptcl_consensus, symmetry, euler_shift)', '', .false., '')
         call add_ui_program('unit_ori', unit_ori, tsttab, UI_CATEGORY)
     end subroutine new_unit_ori
 

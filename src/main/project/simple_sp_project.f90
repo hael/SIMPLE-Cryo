@@ -55,6 +55,7 @@ type sp_project
     procedure, private :: update_projinfo_2
     procedure          :: set_sigma2_state_path
     procedure          :: get_sigma2_state_path
+    procedure          :: retire_consensus2D
     procedure          :: set_rnd_seed
     procedure          :: get_rnd_seed
     procedure          :: update_compenv
@@ -241,6 +242,11 @@ interface
         type(string),      intent(inout) :: state_path
         logical,           intent(out)   :: found
     end subroutine get_sigma2_state_path
+
+    module subroutine retire_consensus2D( self, projfile )
+        class(sp_project), intent(inout) :: self
+        class(string),     intent(in)    :: projfile
+    end subroutine retire_consensus2D
 
     module subroutine set_rnd_seed( self, seed, version )
         class(sp_project), intent(inout) :: self

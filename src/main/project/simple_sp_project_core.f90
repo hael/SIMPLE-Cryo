@@ -180,6 +180,17 @@ contains
         call state_name%kill
     end subroutine set_sigma2_state_path
 
+    ! The project owner retires the initial class-sum coverage when a search takes over.
+    module subroutine retire_consensus2D( self, projfile )
+        use simple_defs_consensus, only: COVERAGE_2D
+        class(sp_project), intent(inout) :: self
+        class(string),     intent(in)    :: projfile
+        if( self%projinfo%get_noris()==0 ) return
+        if( .not.self%projinfo%isthere(1,COVERAGE_2D) ) return
+        call self%projinfo%delete_entry(1,COVERAGE_2D)
+        call self%write_segment_inside('projinfo',projfile)
+    end subroutine retire_consensus2D
+
     ! The run's restart metadata of the keyed random draws: the seed every part and every draw of the run reads
     ! (SIMPLE_SEED) and the generator's schema version, written by the project owner at the run's start; a run
     ! that continues reuses them (get_rnd_seed). The 64-bit seed is stored as four 16-bit words (rnd_seed_w1,

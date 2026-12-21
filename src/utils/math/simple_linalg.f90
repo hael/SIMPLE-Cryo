@@ -9,7 +9,7 @@ public :: arg, eigsrt, eigh, euclid, fit_lsq_plane, fit_straight_line
 public :: hyp, jacobi, matinv, myacos, norm_2
 public :: plane_from_points, projz, pythag, rad2deg, deg2rad
 public :: svbksb, svdcmp, svdfit, svd_multifit
-public :: qr_solve
+public :: qr_solve, proper_rotation_3x3
 public :: cholesky, chol_forward, chol_backward, spd_inverse, spd_logdet, spd_solve_rel
 public :: trace, vabs, vector_angle_norm, vox2ang, ang2vox
 public :: gemm_tn, cgemm, sgemm, cdotc_sub, SGEMM_ONE_THREAD_MNK
@@ -193,6 +193,73 @@ interface
 end interface
 
 contains
+
+    ! Horn projection maximizing trace(transpose(q) H), with a scale-free eigengap.
+    pure subroutine proper_rotation_3x3( h, q, gap, ok )
+        use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+        real(dp), intent(in)  :: h(3,3)
+        real(dp), intent(out) :: q(3,3), gap
+        logical,  intent(out) :: ok
+        real(dp) :: a(4,4), k(4,4), v(4,4), u(4), x(4), y(4), d(4), b(3,3), t, c, s, f
+        integer  :: i,j,l,it
+        ok = .false.
+        q = 0._dp
+        gap = 0._dp
+        if( .not.all(ieee_is_finite(h)) ) return
+        f = maxval(abs(h))
+        if( f <= 1.e-290_dp ) return
+        b = h/f
+        t = b(1,1)+b(2,2)+b(3,3)
+        k(1,1) = t
+        k(2:4,1) = [b(3,2)-b(2,3),b(1,3)-b(3,1),b(2,1)-b(1,2)]
+        k(1,2:4) = k(2:4,1)
+        k(2:4,2:4) = b+transpose(b)
+        v = 0._dp
+        v(1,1) = 1._dp
+        do i=2,4
+            k(i,i) = k(i,i)-t
+            v(i,i) = 1._dp
+        enddo
+        a = k
+        do it=1,8
+            do i=1,3
+                do j=i+1,4
+                    if( abs(a(i,j)) <= epsilon(1._dp) ) cycle
+                    t = 0.5_dp*atan2(2._dp*a(i,j),a(j,j)-a(i,i))
+                    c = cos(t)
+                    s = sin(t)
+                    x = a(:,i)
+                    y = a(:,j)
+                    a(:,i) = c*x-s*y
+                    a(:,j) = s*x+c*y
+                    x = a(i,:)
+                    y = a(j,:)
+                    a(i,:) = c*x-s*y
+                    a(j,:) = s*x+c*y
+                    x = v(:,i)
+                    y = v(:,j)
+                    v(:,i) = c*x-s*y
+                    v(:,j) = s*x+c*y
+                enddo
+            enddo
+        enddo
+        d = [(a(i,i),i=1,4)]
+        l = maxloc(d,dim=1)
+        t = d(l)
+        d(l) = -huge(t)
+        gap = t-maxval(d)
+        if( gap <= 1.e-10_dp ) return
+        u = v(:,l)/norm2(v(:,l))
+        if( norm2(matmul(k,u)-t*u) > 1.e-11_dp ) return
+        do i=1,3
+            q(:,i) = 2._dp*u(i+1)*u(2:4)
+            q(i,i) = q(i,i)+2._dp*u(1)**2-1._dp
+        enddo
+        q(:,1) = q(:,1)+2._dp*u(1)*[0._dp,u(4),-u(3)]
+        q(:,2) = q(:,2)+2._dp*u(1)*[-u(4),0._dp,u(2)]
+        q(:,3) = q(:,3)+2._dp*u(1)*[u(3),-u(2),0._dp]
+        ok = .true.
+    end subroutine proper_rotation_3x3
 
     subroutine gemm_tn(a, b, c)
         real(kind=4), contiguous, intent(in)  :: a(:,:), b(:,:)

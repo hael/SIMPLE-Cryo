@@ -9,6 +9,7 @@ use simple_ui_program, only: ui_program
 use simple_ui,         only: get_prg_ptr, get_test_prg_ptr
 use simple_atoms,      only: atoms
 use simple_decay_funs
+use simple_defs_consensus,      only: DEFAULT_CONSENSUS
 use simple_parameters_registry, only: param_registry
 implicit none
 
@@ -283,6 +284,8 @@ type :: parameters
     character(len=STDLEN)          :: multi_moldiams   = ''          ! list of molecular diameters to be used for multiple gaussian pick
     character(len=7)               :: objfun           = 'euclid'    ! objective function(euclid|cc){euclid}
     character(len=4)               :: pose_cont        = 'no'        ! continuous Cartesian pose refinement(no|yes){no}
+    ! Particle consensus (state|pose|joint)
+    character(len=STDLEN)          :: consensus        = DEFAULT_CONSENSUS
     character(len=STDLEN)          :: oritype          = 'ptcl3D'    ! SIMPLE project orientation type(stk|ptcl2D|cls2D|cls3D|ptcl3D)
     character(len=STDLEN)          :: m_estimator      = 'no'        ! reconstruction M-estimator: flex weighs particles by the project's state weight set(no|flex){no}
     character(len=STDLEN)          :: mode             = 'single'    ! flex_pca: one fit, or the FLEX state tree(single|tree){single}

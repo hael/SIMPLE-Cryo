@@ -182,6 +182,7 @@ contains
         ! prep particles field
         if( start_stage == 1 )then
             call spproj_field%delete_2Dclustering
+            if( params%oritype=='ptcl2D' ) call spproj%retire_consensus2D(params%projfile)
             call spproj_field%clean_entry('updatecnt', 'sampled')
             call ensure_field_halves(spproj, params%oritype, params%projfile)
             call spproj%write_segment_inside(params%oritype, params%projfile)
@@ -512,6 +513,7 @@ contains
             if( size(clsinds) == 0 ) THROW_HARD('cls_init=prev: no accepted class holds enough active particles (MINCLSPOPLIM)')
             ! the seed partition
             call spproj_field%reseed_classes(clsinds, params%ncls, seed_parent, seed_pops, ndropped)
+            if( params%oritype=='ptcl2D' ) call spproj%retire_consensus2D(params%projfile)
             call spproj_field%clean_entry('updatecnt', 'sampled')
             call spproj%write_segment_inside(params%oritype, params%projfile)
             nunassigned = 0

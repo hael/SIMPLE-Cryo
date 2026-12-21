@@ -5,7 +5,7 @@ use simple_ori,  only: ori
 use simple_oris, only: oris
 implicit none
 
-public :: sym, is_valid_pointgroup
+public :: sym, is_valid_pointgroup, closest_pose_mate
 private
 #include "simple_local_flags.inc"
 
@@ -26,6 +26,7 @@ type sym
     procedure          :: new
     ! getters
     procedure          :: get_eullims
+    procedure          :: pose_frames
     procedure          :: get_nsym
     procedure          :: get_pgrp
     procedure          :: get_symori
@@ -90,6 +91,87 @@ real,             parameter :: ico_theta_lim = 37.37736814064969
 
 contains
 
+    ! Score right mates of a relative rotation in detector-frame convention.
+    pure subroutine closest_pose_mate( relative, ops, mate, best, second )
+        real(dp), intent(in)  :: relative(3,3), ops(:,:,:)
+        integer,  intent(out) :: mate
+        real(dp), intent(out) :: best, second
+        integer  :: j
+        real(dp) :: tr
+        best = -huge(best)
+        second = best
+        mate = 0
+        do j=1,size(ops,3)
+            tr = sum(relative*transpose(ops(:,:,j)))
+            if( tr > best )then
+                second = best
+                best = tr
+                mate = j
+            else
+                second = max(second,tr)
+            endif
+        enddo
+    end subroutine closest_pose_mate
+
+    ! Representatives of the proper normalizer modulo the group in SIMPLE's setting.
+    ! For cyclic groups each axis sense also has a continuous axial twist.
+    subroutine pose_frames( self, ops, frames, nfree, cyclic )
+        class(sym),            intent(in)  :: self
+        real(dp), allocatable, intent(out) :: ops(:,:,:), frames(:,:,:)
+        integer,               intent(out) :: nfree
+        logical,               intent(out) :: cyclic
+        real(dp) :: base(3,3,6), angle
+        real     :: r(3,3)
+        integer  :: i,j,nf
+        allocate(ops(3,3,self%n))
+        do i=1,self%n
+            call self%get_sym_rmat(i,r)
+            ops(:,:,i) = real(r,dp)
+        enddo
+        base = 0._dp
+        do i=1,3
+            base(i,i,1) = 1._dp
+        enddo
+        ops(:,:,1) = base(:,:,1)
+        nf = 1
+        nfree = 0
+        cyclic = .false.
+        select case(self%pgrp(1:1))
+            case('c')
+                nfree = 3
+                if( self%n > 1 )then
+                    nfree = 1
+                    cyclic = .true.
+                    nf = 2
+                    base(:,:,2) = base(:,:,1)
+                    base(2,2,2) = -1._dp
+                    base(3,3,2) = -1._dp
+                endif
+            case('d')
+                if( self%n == 4 )then
+                    nf = 6
+                    do i=1,3
+                        j = 2*i-1
+                        base(:,:,j) = cshift(base(:,:,1),i-1,dim=2)
+                        base(:,:,j+1) = base(:,[2,1,3],j)
+                        base(:,3,j+1) = -base(:,3,j)
+                    enddo
+                else
+                    nf = 2
+                    angle = dpi/real(self%ncsym,dp)
+                    base(:,1,2) = [cos(angle),sin(angle),0._dp]
+                    base(:,2,2) = [-sin(angle),cos(angle),0._dp]
+                    base(3,3,2) = 1._dp
+                endif
+            case('t')
+                ! z is a threefold axis. A half-turn about y exchanges the two tetrahedra.
+                nf = 2
+                base(:,:,2) = -base(:,:,1)
+                base(2,2,2) = 1._dp
+        end select
+        frames = base(:,:,:nf)
+    end subroutine pose_frames
+
     ! is a constructor
     function constructor( pgrp ) result( self )
         character(len=*), intent(in) :: pgrp ! sym group string
@@ -101,6 +183,7 @@ contains
     subroutine new( self, pgrp )
         class(sym),       intent(inout) :: self
         character(len=*), intent(in)    :: pgrp ! sym group string
+        if( len_trim(pgrp)>len(self%pgrp) ) THROW_HARD('Point group exceeds three characters: '//trim(pgrp))
         call self%kill
         self%c_or_d = .false.
         self%n      = 1
@@ -1281,6 +1364,11 @@ contains
         integer :: l,s,i
         is_valid_pointgroup = .false.
         l = len_trim(pgrp)
+        ! The stored group name and the constructor allow two digits of order.
+        if( l<1 .or. l>3 ) return
+        if( l>1 )then
+            if( verify(pgrp(2:l),'0123456789')/=0 ) return
+        endif
         select case(uppercase(pgrp(1:1)))
             case('C')
                 if( l < 2 )return
