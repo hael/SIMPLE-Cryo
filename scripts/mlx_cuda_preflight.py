@@ -382,12 +382,18 @@ def print_summary(selection):
             print("SIMPLE's Metal backend requires an Apple silicon build.")
             return
         print("Apple silicon detected. SIMPLE uses Metal for GPU support.")
-        brew = shutil.which("brew") or "/opt/homebrew/bin/brew"
-        packages = [run([brew, "list", "--versions", name]) for name in ("mlx", "mlx-c")]
-        if all(packages):
-            print("Installed Homebrew packages: " + ", ".join(packages))
+        # The build compiles its pinned MLX with Metal once, which needs Xcode's Metal compiler.
+        try:
+            metal = subprocess.run(["xcrun", "-sdk", "macosx", "metal", "--version"], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            metal = False
+        if metal:
+            print("Xcode's Metal compiler is installed: the build compiles MLX with Metal once.")
         else:
-            print("Install the Metal dependencies with: brew install mlx mlx-c")
+            print("Install Xcode (the App Store), open it once, then run:\n"
+                  "  sudo xcode-select -s /Applications/Xcode.app/Contents/Developer\n"
+                  "  xcodebuild -downloadComponent MetalToolchain")
     else:
         print("No NVIDIA CUDA device is visible. SIMPLE defaults to a CPU build here.")
 

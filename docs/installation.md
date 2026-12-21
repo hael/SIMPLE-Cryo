@@ -171,7 +171,7 @@ requirements below.
 | FFTW 3 | Development headers, double-precision `fftw3`, single-precision `fftw3f`, and single-precision threading support (`fftw3f_threads` or `fftw3f_omp`) |
 | Image and network libraries | Development headers and libraries for TIFF, JPEG, zlib, and libcurl |
 | Desktop viewer | GTK 3 and pkg-config when `USE_GTK=ON` (the default) |
-| GPU route (MLX) | When `USE_MLX=ON` (the default on Apple silicon and on Linux with an NVIDIA driver): Homebrew's `mlx` and `mlx-c` on macOS; the CUDA toolkit (12.8, 12.9 or 13.0) and cuDNN 9 on Linux |
+| GPU route (MLX) | When `USE_MLX=ON` (the default on Apple silicon and on Linux with an NVIDIA driver): Xcode and its Metal toolchain on macOS; the CUDA toolkit (12.8, 12.9 or 13.0) and cuDNN 9 on Linux |
 | NICE web interface | Python 3.10–3.13 with `sqlite3` and `venv`; Python 3.12 is the build helper's first choice |
 
 On first configuration, SIMPLE checks `gfortran-16`, `gfortran-15`, `gfortran-14` and `gfortran` and selects
@@ -502,15 +502,19 @@ route needs.
 
 === "macOS"
 
-    On Apple silicon, MLX and its C interface come from Homebrew, on both routes:
+    On Apple silicon the build compiles MLX and its C interface itself, the versions SIMPLE pins, with Apple's
+    compilers and Metal, on both routes. That needs Xcode (from the App Store; the Command Line Tools alone do not
+    have the Metal compiler) and its Metal toolchain. Open Xcode once after installing it, then select it and
+    download the toolchain:
 
     ```shell
-    brew install mlx mlx-c
+    sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+    xcodebuild -downloadComponent MetalToolchain
     ```
 
-    Install them before the first build: on Apple silicon the build stops if it does not find them. To build without
-    the GPU route instead, run `pixi run build --exclude-mlx`, or pass `-DUSE_MLX=OFF` to
-    CMake.
+    Install them before the first build: on Apple silicon the build stops if it does not find the Metal compiler.
+    The first build then compiles MLX once, for several minutes, into `.deps/mlx/`; later builds reuse it. MLX or
+    mlx-c installed by Homebrew are not used.
 
 The route is chosen at run time by the key `mlx` of `refine3D` and `solve3D`, for every part of a run alike:
 

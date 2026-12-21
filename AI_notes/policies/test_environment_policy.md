@@ -1027,7 +1027,7 @@ be started by hand (`workflow_dispatch`). The three that compile take the compil
 and libraries from `pixi.lock` (`prefix-dev/setup-pixi`, Pixi 0.87.0, the lock
 installed as it is, never re-solved) and run the build scripts, the tests and CTest under
 `pixi run`; apt and Homebrew add only what the environment lacks (gnuplot,
-ghostscript, and on Apple silicon `mlx` and `mlx-c`).
+ghostscript, and on Apple silicon Xcode's Metal toolchain, with which each macOS job builds the pinned MLX).
 
 **On every push and pull request**, whatever files it changes,
 `.github/workflows/static_gate.yml` runs `scripts/check_tree.sh` under Python 3.7,

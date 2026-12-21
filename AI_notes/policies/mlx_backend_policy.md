@@ -74,9 +74,11 @@ The [MLX reprojection policy](mlx_reprojection_policy.md) describes the GPU rout
   time with SIMPLE's compilers under `.deps/mlx/<system-processor-compiler>/`, and finds it as a package. Every
   `make` refreshes the library from its source first (nothing is rebuilt when nothing changed). Nothing is pinned;
   the configure and each part's log name the commit built.
-- On macOS SIMPLE links Homebrew's `mlx-c`; a `brew upgrade` of MLX changes the library under SIMPLE, and the
-  library stops at its first call asking for a rebuild: rebuild SIMPLE. On Linux the library builds its own CUDA
-  MLX (the CUDA toolkit and cuDNN 9 are needed).
+- MLX and mlx-c are the library's pinned build on every platform (`MLXF_OWN_MLX`, which SIMPLE sets unless
+  `MLXC_ROOT` names an mlx-c on purpose): built once into `.deps/mlx/deps`, never taken from Homebrew or another
+  prefix. On macOS a Metal MLX, which needs Xcode and its Metal toolchain; on Linux a CUDA MLX (the CUDA toolkit
+  and cuDNN 9 are needed). A Mac without the Metal compiler stops the configure with a banner; Apple silicon is
+  never built without MLX by default.
 - BLAS: `libmlx` brings the BLAS it was built with (Accelerate on macOS); SIMPLE's own BLAS and LAPACK calls still
   reach the bundled OpenBLAS (`blas_policy.md`, its exception).
 - Two build trees of one source with MLX must not be configured at the same time (they share `.deps/mlx`).

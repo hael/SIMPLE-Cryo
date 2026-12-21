@@ -50,17 +50,25 @@ jobs:
           cache: true
 
       # What Pixi does not bring: gnuplot and ghostscript, which programs call at run time, and on Apple silicon
-      # MLX and mlx-c.
+      # Xcode's Metal compiler.
       - name: Install run-time tools (Ubuntu)
         if: runner.os == 'Linux'
         run: |
              sudo apt-get update
              sudo apt-get -y install gnuplot ghostscript
 
-      - name: Install run-time tools and MLX (macOS)
+      - name: Install run-time tools (macOS)
         if: runner.os == 'macOS'
         run: |
-             brew install ghostscript mlx mlx-c
+             brew install ghostscript
+
+      - name: Install the Metal toolchain (macOS)
+        if: runner.os == 'macOS'
+        # The build compiles its pinned MLX with Metal once a job: Xcode's Metal compiler, downloaded if the image's
+        # Xcode lacks it.
+        run: |
+             xcrun -sdk macosx metal --version >/dev/null 2>&1 || sudo xcodebuild -downloadComponent MetalToolchain
+             xcrun -sdk macosx metal --version
 
       - name: Install SIMPLE (Linux/MacOS)
         id: build
