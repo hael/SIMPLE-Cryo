@@ -849,7 +849,7 @@ contains
     ! then the next unstarted part goes to the first lane whose DONE arrives; a fresh pass identity per call. With a
     ! planner's lanes only the admitted ones take parts, each with the run's allocation record in its JOB.
     ! ok is .false. (the pool stopped, failure saying which lane, part and log) on a lane's failure or a rejected
-    ! part; one line sums up the lanes' busy fractions and the longest idle time after a lane's last part
+    ! part; each part's times are in the bench record, not the log
     subroutine schedule_resident( self, pool, job_descr, ok, failure, outfile_body, part_params )
         class(qsys_ctrl),              intent(inout) :: self
         class(qsys_resident),          intent(inout) :: pool
@@ -859,12 +859,9 @@ contains
         class(string),    optional,    intent(in)    :: outfile_body
         class(chash),     optional,    intent(in)    :: part_params(:)
         type(qsys_resident_frame) :: done
-        integer(int64), allocatable :: busy_ns(:), t_last(:)
-        real,           allocatable :: busy(:), idle(:)
-        character(len=16) :: busy_min, busy_max, busy_mean, idle_max
-        integer(int64)    :: t_start, t_end, seed
-        integer           :: next, ndone, nparts, ilane, ipart, kind, nlanes, nuse
-        logical           :: seed_present
+        integer(int64)            :: t_start, t_end, seed
+        integer                   :: next, ndone, nparts, ilane, ipart, kind, nlanes, nuse
+        logical                   :: seed_present
         ok      = .false.
         failure = ''
         if( job_descr%isthere('prg') ) self%phase_label = job_descr%get('prg')
@@ -878,7 +875,6 @@ contains
         if( seed_present ) seed = rnd_run_seed()
         if( allocated(self%res_parts) ) deallocate(self%res_parts)
         allocate(self%res_parts(self%fromto_part(1):self%fromto_part(2)))
-        allocate(busy_ns(nlanes), t_last(nlanes), source=0_int64)
         self%jobs_done      = .false.
         self%jobs_submitted = .false.
         t_start = monotonic_ns()
@@ -926,8 +922,6 @@ contains
                     self%res_parts(ipart)%rss_end   = done%get_rss_end()
                     self%res_parts(ipart)%gpu_active = done%get_gpu_active()
                     self%res_parts(ipart)%gpu_cached = done%get_gpu_cached()
-                    busy_ns(ilane) = busy_ns(ilane) + (self%res_parts(ipart)%t_done - self%res_parts(ipart)%t_sent)
-                    t_last(ilane)  = self%res_parts(ipart)%t_done
                     ndone          = ndone + 1
                     ! a lane that ended right after its DONE is not given another part: its failure comes next
                     if( next <= self%fromto_part(2) .and. ilane <= nuse .and. pool%is_idle(ilane) )then
@@ -937,15 +931,6 @@ contains
             end select
         enddo
         t_end = monotonic_ns()
-        busy  = 100. * real(busy_ns) / real(max(1_int64, t_end - t_start))
-        idle  = real(t_end - max(t_last, t_start)) * 1.e-9
-        write(busy_min,  '(f8.1)') minval(busy)
-        write(busy_max,  '(f8.1)') maxval(busy)
-        write(busy_mean, '(f8.1)') sum(busy) / real(nlanes)
-        write(idle_max,  '(f8.2)') maxval(idle)
-        write(logfhandle,'(A)') log_item('RESIDENT LANES', int2str(nlanes)//' lanes, busy '//trim(adjustl(busy_min))//' to '//&
-            &trim(adjustl(busy_max))//' % (mean '//trim(adjustl(busy_mean))//' %), at most '//trim(adjustl(idle_max))//&
-            &' s idle after a lane''s last part (lane '//int2str(maxloc(idle, 1))//')')
         call report_phase_completion(self, real(t_end - t_start) * 1.e-9)
         if( L_BENCH_GLOB ) call write_resident_bench(self, nlanes, seed_present, seed, t_start, t_end)
         ok = .true.

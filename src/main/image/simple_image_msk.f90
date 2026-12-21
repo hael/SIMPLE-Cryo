@@ -169,8 +169,6 @@ contains
         minsz = 1
         if( minvol_frac > 0. ) minsz = max(1, nint(minvol_frac * real(maxval(ccsizes))))
         n_ccs_kept = count(ccsizes >= minsz)
-        write(logfhandle,'(A,I7,A,I7,A,I10,A)') '>>> ENVELOPE COMPONENTS: ', n_ccs, ' FOUND, ', &
-            &n_ccs_kept, ' KEPT (min size ', minsz, ' voxels)'
         call ccimage%get_imat(imat)
         call ccimage%kill_bimg
         !$omp parallel do collapse(3) schedule(static) default(shared) private(i,j,k,icc) proc_bind(close)

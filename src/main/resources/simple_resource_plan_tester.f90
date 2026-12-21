@@ -244,7 +244,7 @@ contains
                 call allowed%new(described, 0, -1)
                 call plan_allowed(params, allowed, 2_int64 * GB, .false., plan, described%gpu_why_not())
                 if( plan%fits() )then
-                    write(*,'(A)') 'mlx='//trim(keys(ikey))//' '//plan%describe(icard)
+                    write(*,'(A)') 'mlx='//trim(keys(ikey))//' '//plan%describe()
                 else
                     write(*,'(A)') 'mlx='//trim(keys(ikey))//' no plan: '//plan%why_not()
                 endif
@@ -275,7 +275,7 @@ contains
         call described%new_described(112, 256_int64 * GB, 0_int64, 0, 0_int64, .false.)
         call allowed%new(described, 0, -1)
         call plan_allowed(params, allowed, 2_int64 * GB, .false., plan)
-        write(*,'(A)') 'nthr=10 '//plan%describe(1)
+        write(*,'(A)') 'nthr=10 '//plan%describe()
         call assert_true(plan%fits(), 'nthr=10: the workstation holds the iteration')
         call assert_int(11, plan%lanes(), 'nthr=10: eleven lanes')
         call assert_int(10, plan%lane_threads(), 'nthr=10: of the ten threads given')
@@ -317,7 +317,7 @@ contains
         call described%new_described(112, 256_int64 * GB, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
         call plan_allowed(params, allowed, 2_int64 * GB, .true., plan, described%gpu_why_not())
-        write(*,'(A)') 'children '//plan%describe(1)
+        write(*,'(A)') 'children '//plan%describe()
         call assert_true(plan%fits(), 'the card holds the children''s reconstruction')
         call assert_int(plan%lanes(), plan%gpu_lanes(), 'every child lane is on the GPU')
         call budget%new(CARD, -1_int64, plan%gpu_lanes(), .false.)
@@ -538,7 +538,7 @@ contains
         call described%new_described(112, 256_int64 * GB, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
         call plan_allowed(params, allowed, 2_int64 * GB, .true., plan, described%gpu_why_not())
-        if( plan%fits() ) write(*,'(A)') 'children on 8 GiB '//plan%describe(1)
+        if( plan%fits() ) write(*,'(A)') 'children on 8 GiB '//plan%describe()
         call assert_false(plan%fits(), 'mlx=yes: a card whose share cannot hold the PCG gets no plan')
         call plan%kill
         call allowed%kill
@@ -572,7 +572,7 @@ contains
         call allowed%new(described, 0, -1)
         call plan_allowed(params, allowed, 2_int64 * GB, .true., plan, described%gpu_why_not())
         if( plan%fits() )then
-            write(*,'(A)') 'children at 384 '//plan%describe(1)
+            write(*,'(A)') 'children at 384 '//plan%describe()
             call budget%new(CARD, -1_int64, plan%gpu_lanes(), .false.)
             call assert_true(budget%work_bytes() >= rec_insert_work_bytes(params%box), &
                 &'a planned part''s work share holds the insertion at the full band')
@@ -693,7 +693,7 @@ contains
             call assert_int(nlanes0, plan%lanes(), 'admission '//int2str(i)//': the lanes stay')
             call plan%fill_lanes(table)
             call assert_int(n, table%admitted(), 'admission '//int2str(i)//': the lane table admits as the plan')
-            call assert_true(index(plan%describe(1), 'admitted '//int2str(n)//',') > 0, &
+            call assert_true(index(plan%describe(), 'admitted '//int2str(n)//',') > 0, &
                 &'admission '//int2str(i)//': the log line says it')
         end do
         call table%kill

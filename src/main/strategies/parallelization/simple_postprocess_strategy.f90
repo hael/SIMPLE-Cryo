@@ -320,20 +320,25 @@ contains
         integer,           intent(in) :: state
         logical,           intent(in) :: mirror, write_lp, ml_shrunk
         real, optional,    intent(in) :: fsc(:)
-        real, allocatable :: res(:)
+        real,             allocatable :: res(:)
+        character(len=:), allocatable :: how
         type(image_msk) :: fit_envelope
         type(string)    :: bfac_source
         real            :: cutoff, fsc05, bfac
         logical         :: explicit_bfac
+        ! one line: the cutoff is the FSC=0.143 resolution, named apart only where it is not
         if( present(fsc) )then
             res = get_resarr(avg%get_box(),avg%get_smpd())
             call get_resolution(fsc,res,fsc05,cutoff)
-            write(logfhandle,'(A)') log_item('POSTPROCESS','state '//int2str(state)//': FSC=0.5/0.143 at '// &
-                &fmt_dec(fsc05,2)//'/'//fmt_dec(cutoff,2)//' A')
-            if( cutoff < TINY ) cutoff = res(1)
+            how = 'FSC=0.5/0.143 at '//fmt_dec(fsc05,2)//'/'//fmt_dec(cutoff,2)//' A'
+            if( cutoff < TINY )then
+                cutoff = res(1)
+                how    = how//', cutoff '//fmt_dec(cutoff,2)//' A'
+            endif
         else
             if( .not. cline%defined('lp') ) THROW_HARD('postprocess requires an FSC, prior-free pair or explicit lp')
             cutoff = params%lp
+            how    = 'cutoff '//fmt_dec(cutoff,2)//' A'
         endif
         bfac = params%bfac
         explicit_bfac = cline%defined('bfac')
@@ -342,8 +347,8 @@ contains
             &call fit_envelope%automask3D(params,avg,.false.,lp_override=params%envmsklp,l_report=.false.)
         if( .not. explicit_bfac ) bfac = envelope_guinier_bfac(avg,fit_envelope,cutoff,bfac_source)
         call fit_envelope%kill_bimg
-        write(logfhandle,'(A)') log_item('POSTPROCESS','state '//int2str(state)//': cutoff '//fmt_dec(cutoff,2)// &
-            &' A, B-factor '//fmt_dec(bfac,2)//' A^2 ('//bfac_source%to_char()//'), no mask')
+        write(logfhandle,'(A)') log_item('POSTPROCESS','state '//int2str(state)//': '//how//', B-factor '// &
+            &fmt_dec(bfac,2)//' A^2 ('//bfac_source%to_char()//'), no mask')
         call write_classical_display(stem,avg,cutoff,bfac,ml_shrunk,mirror,write_lp,fsc)
     end subroutine write_state_display
 

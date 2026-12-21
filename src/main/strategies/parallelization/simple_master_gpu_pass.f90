@@ -34,13 +34,14 @@ type :: master_gpu_pass
     integer                              :: rec_padded   = 0
     logical                              :: l_open       = .false.
     logical                              :: l_log        = .false. ! the key asks for the GPU: the pass writes its lines
+    logical                              :: l_told       = .false. ! the pass has logged its fall back to the host
     logical                              :: l_rec_made   = .false. ! the PCG's device was asked for in this pass
     logical                              :: l_proj_tried = .false. ! the projector was asked for in this pass
     logical                              :: l_nu_tried   = .false. ! the filter's device was asked for in this pass
   contains
     procedure :: open
     procedure :: is_open
-    procedure :: route_line
+    procedure :: log_fallback
     procedure :: expect_rec_device
     procedure :: lend_rec_device
     procedure :: return_rec_device
@@ -73,9 +74,9 @@ contains
         endif
         if( self%route%refused() ) THROW_HARD(self%route%why())
         self%l_open = .true.
-        ! a key that asks for no GPU leaves the log as it was
+        ! a key that asks for no GPU leaves the log as it was; the key itself is in the iteration's settings
         self%l_log  = trim(key) /= 'no'
-        if( self%l_log ) write(logfhandle,'(A)') '>>> MASTER GPU PASS '//self%route%describe()
+        call self%log_fallback('MASTER')
     end subroutine open
 
     logical function is_open( self )
@@ -83,12 +84,17 @@ contains
         is_open = self%l_open
     end function is_open
 
-    ! the pass's route and its reason, as a step logs it
-    function route_line( self ) result( line )
-        class(master_gpu_pass), intent(in) :: self
-        character(len=:), allocatable :: line
-        line = self%route%describe()
-    end function route_line
+    ! The route with its reason, once per pass and only when the key asked for the GPU and the step runs on the
+    ! host: the route the key asked for is the iteration's settings, not a line of each step
+    subroutine log_fallback( self, what )
+        class(master_gpu_pass), intent(inout) :: self
+        character(len=*),       intent(in)    :: what
+        if( .not. self%l_log ) return
+        if( self%l_told ) return
+        if( self%route%on_gpu() ) return
+        write(logfhandle,'(A)') '>>> '//what//' COMPUTE ROUTE '//self%route%describe()
+        self%l_told = .true.
+    end subroutine log_fallback
 
     ! The PCG's device of the padded box will be asked of this run's passes: where it does not fit the device alone
     ! the route falls back now (a required route stops), so the model and the assembly take one route from the first
@@ -109,7 +115,7 @@ contains
         ! no device of the pass lives yet: nothing holds the GPU
         call self%session%kill
         if( self%route%refused() ) THROW_HARD(self%route%why())
-        write(logfhandle,'(A)') '>>> MASTER GPU PASS '//self%route%describe()
+        call self%log_fallback('MASTER')
     end subroutine expect_rec_device
 
     ! The PCG's device of the padded box, moved to device: made at the pass's first request, kept across the
@@ -166,8 +172,7 @@ contains
         if( .not. self%l_open ) THROW_HARD('the master''s GPU pass is not open; lend_projector')
         if( allocated(device) ) THROW_HARD('a projector is already lent; lend_projector')
         if( .not. self%route%on_gpu() )then
-            ! every model logs its route, the host's with its reason
-            write(logfhandle,'(A)') '>>> REPROJECTION COMPUTE ROUTE '//self%route%describe()
+            call self%log_fallback('REPROJECTION')
             return
         endif
         if( present(no_form) )then
@@ -189,10 +194,7 @@ contains
                 return
             endif
         endif
-        if( allocated(self%proj) )then
-            write(logfhandle,'(A)') '>>> REPROJECTION COMPUTE ROUTE '//self%route%describe()
-            call move_alloc(self%proj, device)
-        endif
+        if( allocated(self%proj) ) call move_alloc(self%proj, device)
     end subroutine lend_projector
 
     subroutine return_projector( self, device )
@@ -233,7 +235,6 @@ contains
                 write(logfhandle,'(A)') '>>> NU FILTER COMPUTE ROUTE CPU (the device was refused: '//message//')'
                 return
             endif
-            write(logfhandle,'(A)') '>>> NU FILTER COMPUTE ROUTE GPU (the master''s pass)'
         endif
         if( allocated(self%nu) ) call move_alloc(self%nu, device)
     end subroutine lend_nu_filter
@@ -267,8 +268,8 @@ contains
         if( present(dev_peak) )  dev_peak  = -1_int64
         if( present(dev_cache) ) dev_cache = -1_int64
         if( .not. self%l_open ) return
+        ! the devices' transfers are in the assembly's record (tally), not in the log
         if( allocated(self%proj) )then
-            write(logfhandle,'(A)') '>>> REPROJECTION DEVICE '//self%proj%describe()
             call self%proj%kill()
             deallocate(self%proj)
         endif
@@ -283,9 +284,6 @@ contains
         endif
         call release_gpu_cache(active, cached)
         call self%session%kill
-        ! what the library still holds when the parts are dispatched: nothing of the master's
-        if( self%l_log ) write(logfhandle,'(A,I0,A,I0)') '>>> MASTER GPU PASS CLOSED  MLX active bytes ', active, &
-            &', cached bytes ', cached
         if( present(dev_peak) )  dev_peak  = self%traffic%peak_bytes()
         if( present(dev_cache) ) dev_cache = self%traffic%cache_bytes()
         call self%budget%kill
@@ -297,6 +295,7 @@ contains
         self%l_proj_tried = .false.
         self%l_nu_tried   = .false.
         self%l_log        = .false.
+        self%l_told       = .false.
         self%l_open       = .false.
     end subroutine close
 

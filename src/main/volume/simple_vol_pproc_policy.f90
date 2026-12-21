@@ -72,7 +72,6 @@ contains
         if( ml_shrunk )then
             write(logfhandle,'(A)') log_item('POSTPROCESS','classical FSC weighting carried by the ML prior')
         else if( present(fsc) )then
-            write(logfhandle,'(A)') log_item('POSTPROCESS','applying FSC weighting to the classical map')
             res = source%get_res()
             curve = fsc2cref(fsc)
             where( res < TINY ) curve = 0.

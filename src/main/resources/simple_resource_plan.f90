@@ -324,13 +324,12 @@ contains
         call rec%kill
     end subroutine fill_lanes
 
-    ! the plan in one log line
-    function describe( self, iter ) result( line )
+    ! the plan in one line, without its label: lanes x team, the parts, the admitted ones, host and device memory
+    function describe( self ) result( line )
         use simple_string_utils, only: int2str
         class(resource_plan), intent(in) :: self
-        integer,              intent(in) :: iter
         character(len=:), allocatable :: line
-        line = 'RESOURCES '//int2str(iter)//': '//int2str(self%nlanes)//'x'//int2str(self%team)// &
+        line = int2str(self%nlanes)//'x'//int2str(self%team)// &
             &merge(' GPU', ' CPU', self%l_gpu)//', parts '//int2str(self%nparts)//', admitted '// &
             &int2str(self%nadmitted)//', host '//gb(self%charged_master + int(self%nadmitted, int64) * self%charged)//'/'// &
             &gb(self%headroom)//' GB, device '//gb(int(merge(self%nadmitted, 0, self%l_gpu), int64) * self%charged_device)// &

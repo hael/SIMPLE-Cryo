@@ -14,9 +14,11 @@ the device stops the run under either GPU key.
 
 The refine3D strategy selects the route once a model: shared memory through `open_model_projector` in
 `simple_refine3D_strategy.f90`, the distributed master through its pass (`master_gpu_pass%lend_projector`, the
-[MLX backend policy](mlx_backend_policy.md)); both log
-`>>> REPROJECTION COMPUTE ROUTE <route and reason>`; on the GPU route it logs
-`>>> REPROJECTION DEVICE <banks, bytes and seconds>` after the model. Only these two entries hand a device down.
+[MLX backend policy](mlx_backend_policy.md)). Shared memory logs `>>> REPROJECTION COMPUTE ROUTE <route and reason>`
+and, on the GPU route, `>>> REPROJECTION DEVICE <banks, bytes and seconds>` after the model. The distributed
+master's iteration log has the key in its SETTINGS block (`MLX GPU ROUTE`) and a route line only where a step fell
+back to the host (`master_gpu_pass%log_fallback`, once a pass); its devices' transfers are in the assembly's record.
+Only these two entries hand a device down.
 The pose students and the testers that make a model project on the host under any key, and a Cartesian pass
 makes no polar model.
 

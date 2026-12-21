@@ -163,7 +163,7 @@ contains
         end do
         write(logfhandle,'(A)') log_item('NU LOW-PASS (A)', trim(lps(2:)))
         if( allocated(soft_labels) )then
-            write(logfhandle,'(A)') log_item('NU WINNERS BEFORE TAPER (%)', trim(pcts(2:)))
+            write(logfhandle,'(A)') log_item('NU WINNERS  (%)', trim(pcts(2:)))
         else
             write(logfhandle,'(A)') log_item('NU VOXELS (%)', trim(pcts(2:)))
         endif

@@ -1,7 +1,6 @@
 !@descr: constructs the reconstruction master's device behind the PCG port within the route and budget opened for it
 module simple_rec_device_factory
 use, intrinsic :: iso_fortran_env, only: int64
-use simple_defs,                   only: logfhandle
 use simple_compute_route,          only: compute_route
 use simple_gpu_device,             only: gpu_session
 use simple_gpu_traffic,            only: gpu_traffic
@@ -41,7 +40,6 @@ contains
         call made%new(session, padded, cache, traffic, status, message)
         if( status == 0 )then
             call move_alloc(made, device)
-            write(logfhandle,'(A,I0,A,I0)') '>>> PCG GPU padded FFT side=', padded, ' cache bytes=', cache
         else
             call made%kill()
             call route%fall_back(message)

@@ -541,6 +541,8 @@ contains
             write(logfhandle,609) '>>> | AUTOMASKING                   | off'
         endif
         write(logfhandle,609) '>>> | FILTER MODE                   | '//trim(params%filt_mode)
+        ! the key as the run applies it: a distributed plan without a GPU lane has set it to no
+        write(logfhandle,609) '>>> | MLX GPU ROUTE                 | '//trim(params%mlx)
         if( params%l_update_frac )then
             if( params%l_ufrac_trec_defined )then
                 if( params%nstates == 1 )then

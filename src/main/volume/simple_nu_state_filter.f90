@@ -67,7 +67,6 @@ contains
         l_time = L_BENCH_GLOB .and. present(timings)
         if( params%automsk == 'density' .and. present(density_window) )then
             call taper_nu_cutoffs(density_window)
-            write(logfhandle,'(A)') log_item('NU CUTOFF ENVELOPE', fname%to_char()//' from density')
             return
         endif
         smpd = even%get_smpd()
@@ -84,7 +83,7 @@ contains
         call average%kill
         if( l_time ) timings%env_automask = timings%env_automask + toc(t_step)
         if( params%automsk == 'density' )then
-            call apply_and_write(density, ' from spherical bootstrap density')
+            call apply_and_write(density, ' from spherical bootstrap density', .true.)
             call density%kill_bimg
             return
         endif
@@ -101,25 +100,27 @@ contains
             valid = kept > 0
         endif
         if( valid )then
-            call apply_and_write(envelope, ' from half-map evidence')
+            call apply_and_write(envelope, ' from half-map evidence', .false.)
         else
-            call apply_and_write(density, ' from density (insufficient NU evidence)')
+            call apply_and_write(density, ' from density (insufficient NU evidence)', .true.)
         endif
         call density%kill_bimg
         call envelope%kill_bimg
 
     contains
 
-        subroutine apply_and_write( mask, source )
+        ! l_report: the envelope is not the one the mode asks for (automsk=density's window, automsk=nu's evidence)
+        subroutine apply_and_write( mask, source, l_report )
             class(image),     intent(inout) :: mask
             character(len=*), intent(in)    :: source
+            logical,          intent(in)    :: l_report
             integer(timer_int_kind) :: t_write
             if( l_time ) t_write = tic()
             call taper_nu_cutoffs(mask)
             call mask%write(fname, del_if_exists=.true.)
             call wait_for_closure(fname)
             if( l_time ) timings%env_write = timings%env_write + toc(t_write)
-            write(logfhandle,'(A)') log_item('NU CUTOFF ENVELOPE', fname%to_char()//source)
+            if( l_report ) write(logfhandle,'(A)') log_item('NU CUTOFF ENVELOPE', fname%to_char()//source)
         end subroutine apply_and_write
 
     end subroutine prepare_nu_reference_envelope

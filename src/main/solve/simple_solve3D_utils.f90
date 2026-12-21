@@ -282,7 +282,7 @@ contains
         call set_layout(cline_symmap)
         call set_layout(cline_reconstruct3D)
         call set_layout(cline_reproject)
-        write(logfhandle,'(A)') '>>> SOLVE3D CHILDREN '//plan%describe(0)
+        write(logfhandle,'(A)') '>>> SOLVE3D CHILDREN '//plan%describe()
         call plan%kill
 
     contains

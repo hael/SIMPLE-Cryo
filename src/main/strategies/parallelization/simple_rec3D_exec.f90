@@ -9,7 +9,7 @@ use simple_parameters,           only: parameters
 use simple_timer,                only: clock_count, clock_seconds_since
 use simple_rec_device,           only: rec_device
 use simple_reconstructor,        only: reconstructor, pcg_solver_outcome, REC_OP_KERNEL, REC_LAMBDA, &
-    &rec_raw_accum_compatible, measure_closed_form_agreement, handle_cold_restart_outcome, report_rec_solve, &
+    &rec_raw_accum_compatible, measure_closed_form_agreement, handle_cold_restart_outcome, &
     &report_closed_form_agreement, write_closed_form_diagnostics, validate_solved_map, read_rec_raw_accum_header
 use simple_matcher_ptcl_io,      only: prepimgbatch, ptcl_read_session, killimgbatch, &
     &ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since, rec_state_half, rec_obs_arrays, &
@@ -843,8 +843,8 @@ contains
             ! the pass's session, budget and traffic; its device kept for the next iteration's model
             call gpu_pass%open(params%mlx)
             call gpu_pass%lend_rec_device(OSMPL_PAD_FAC*params%box_crop, device)
-            ! the route after the device's setup, with the reason of a fallback
-            write(logfhandle,'(A)') '>>> PCG COMPUTE ROUTE '//gpu_pass%route_line()
+            ! the route after the device's setup: logged only when it fell back to the host
+            call gpu_pass%log_fallback('PCG')
         else
             ! the master solves alone: no part shares the device then; the PCG device runs no custom kernel
             call open_gpu_route(params%mlx, .false., 1, rec_route, rec_budget, rec_traffic)
@@ -2319,8 +2319,6 @@ contains
                         &THROW_HARD('the atomicity-prior re-solve needs its output pair; reduce_solve_state_pair')
                     call validate_solved_map(even_job%x, 'distributed', state_here, 'even', 'base')
                     call validate_solved_map(odd_job%x,  'distributed', state_here, 'odd',  'base')
-                    call report_rec_solve('DISTRIBUTED', state_here, 'even', 'base', even_job%nptcls, even_job%time_solve)
-                    call report_rec_solve('DISTRIBUTED', state_here, 'odd',  'base', odd_job%nptcls,  odd_job%time_solve)
                     call write_distributed_diagnostics(even_job)
                     call write_distributed_diagnostics(odd_job)
                     call even%new([params%box_crop,params%box_crop,params%box_crop], params%smpd_crop)
@@ -2818,7 +2816,6 @@ contains
             call volume%set_rmat(job%x, .false.)
             call report_beyond_band_excess(volume, params, job%state, job%half, job%solve_kind)
             call write_distributed_diagnostics(job)
-            call report_rec_solve('DISTRIBUTED', job%state, job%half, job%solve_kind, job%nptcls, job%time_solve)
             call report_closed_form_agreement('DISTRIBUTED', job%state, job%half, job%result)
             if( .not. job%l_keep_op ) call job%recop%kill
             if( allocated(job%x) ) deallocate(job%x)

@@ -1938,8 +1938,8 @@ contains
         nthr_glob = self%nthr_master
         allocate(self%lanes)
         call self%plan%fill_lanes(self%lanes)
-        write(logfhandle,'(A)') '>>> '//self%plan%describe(params%startit)
-        call write_resources_plan(params%startit, self%plan%describe(params%startit), self%plan%master_threads())
+        write(logfhandle,'(A)') log_item('RESOURCES', self%plan%describe())
+        call write_resources_plan(params%startit, self%plan%describe(), self%plan%master_threads())
     end subroutine apply_plan
 
     ! the lanes of iteration iter: as many as its demands fit in the node's headroom now, never more than at the
@@ -1955,8 +1955,8 @@ contains
             THROW_HARD(why)
         endif
         call self%plan%fill_lanes(self%lanes)
-        write(logfhandle,'(A)') '>>> '//self%plan%describe(iter)
-        call write_resources_plan(iter, self%plan%describe(iter), self%plan%master_threads())
+        write(logfhandle,'(A)') log_item('RESOURCES', self%plan%describe())
+        call write_resources_plan(iter, self%plan%describe(), self%plan%master_threads())
     end subroutine admit_lanes
 
     ! The canonical sigma2 state at refinement entry, through the one rebuild entry; a rebuild

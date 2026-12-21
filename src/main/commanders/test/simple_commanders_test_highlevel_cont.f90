@@ -1923,6 +1923,7 @@ contains
         ! average of the spherical pair it was measured on crosses FSC=0.5 to the truth in the particle sphere
         subroutine run_calibration
             type(string) :: lagged
+            logical      :: l_nu_ran, l_fallback
             lagged = filepath(final_root, refine3D_state_vol_fname(1))
             call simple_mkdir('calib_density')
             call simple_chdir(string('calib_density'), status)
@@ -1933,10 +1934,12 @@ contains
             call simple_mkdir('calib_nu')
             call simple_chdir(string('calib_nu'), status)
             if( status /= 0 ) THROW_HARD('could not enter calib_nu')
-            ! one NU iteration publishes its envelope, the next is measured in it
+            ! one NU iteration publishes its envelope, the next is measured in it; the log names the envelope's
+            ! source only where it is not the half-map evidence
             call calib_rec('nu', 'nonuniform', 'no', lagged, 2, 'calib_nu_publisher.log')
-            call gate%report('calib_nu_envelope_from_evidence', &
-                &merge(1., 0., log_has_line('calib_nu_publisher.log', 'NU CUTOFF ENVELOPE', 'from half-map evidence')))
+            l_nu_ran   = log_has_line('calib_nu_publisher.log', 'NU HANDOFF', '')
+            l_fallback = log_has_line('calib_nu_publisher.log', 'NU CUTOFF ENVELOPE', '')
+            call gate%report('calib_nu_envelope_from_evidence', merge(1., 0., l_nu_ran .and. .not. l_fallback))
             call calib_rec('nu', 'nonuniform', 'yes', simple_abspath(refine3D_state_vol_fname(1)), 3, '')
             call report_calibration('nu')
             call simple_chdir(final_root, status)
@@ -2012,7 +2015,7 @@ contains
             character(len=*), parameter :: NU_LOG   = 'nu_planted.log'
             type(commander_refine3D) :: xrefine
             real, allocatable :: curve(:)
-            logical            :: l_evidence(NITERS), l_measured(NITERS), l_consumed
+            logical            :: l_evidence(NITERS), l_fallback(NITERS), l_measured(NITERS), l_consumed
             character(len=512) :: line
             real               :: r05, r0143, excess_sum, excess_max
             integer            :: saved, unit, ios, iter, k, k0, nexcess, run, longest
@@ -2044,8 +2047,10 @@ contains
             call fclose(unit)
             logfhandle = saved
             call cl%kill
-            ! the NU step of each iteration and the source of the envelope it published
+            ! the NU step of each iteration and the source of the envelope it published: the half-map evidence unless
+            ! the log names another
             l_evidence = .false.
+            l_fallback = .false.
             iter = 0
             call fopen(unit, string(NU_LOG), status='old', action='read')
             do
@@ -2053,10 +2058,11 @@ contains
                 if( ios /= 0 ) exit
                 if( index(line, '>>> ITERATION ') == 1 ) read(line(15:),*,iostat=ios) iter
                 if( iter < 1 .or. iter > NITERS ) cycle
-                if( index(line, 'NU CUTOFF ENVELOPE') > 0 .and. index(line, 'from half-map evidence') > 0 ) &
-                    &l_evidence(iter) = .true.
+                if( index(line, 'NU HANDOFF') > 0 )         l_evidence(iter) = .true.
+                if( index(line, 'NU CUTOFF ENVELOPE') > 0 ) l_fallback(iter) = .true.
             enddo
             call fclose(unit)
+            l_evidence = l_evidence .and. .not. l_fallback
             l_consumed = .false.
             do iter = 1, NITERS
                 l_measured(iter) = index(fsc_mode_of(refine3D_resolution_txt_fbody(1, iter)), &
