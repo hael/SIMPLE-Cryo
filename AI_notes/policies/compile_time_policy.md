@@ -178,7 +178,8 @@ code; they cost nothing at run time.
 - **Builds use a bounded job count.** The four scripts take `--jobs N` or
   `-j N`, then fall back to `CMAKE_BUILD_PARALLEL_LEVEL` or the available cores.
 - **Day-to-day builds leave out the tests** (`./recompile.sh` by default,
-  `./compile_clean.sh --exclude-tests`). Test code is about a fifth of the summed compile time.
+  `./compile_clean.sh --exclude-tests`). Test code is 38 % of the summed compile time (782 of
+  2,034 CPU-s on the build host, 2026-12-21).
   Builds that precede a commit include the tests and the fast gate.
 
 ## Measuring
