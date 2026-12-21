@@ -2,6 +2,7 @@
 static gate's checks."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,13 +10,40 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import mlx_cuda_preflight as preflight
 from house import check
 from house.fsrc import depth0, strip_comment
 FRESH = ('compile_clean.sh', 'compile_debug.sh', 'compile_gui.sh')
+
+
+class MetalToolchain(unittest.TestCase):
+    def selection(self):
+        output = StringIO()
+        with patch.object(sys, 'platform', 'darwin'), patch.object(sys, 'argv', ['preflight', '--json']), \
+                redirect_stdout(output):
+            self.assertEqual(preflight.main(), 0)
+        return json.loads(output.getvalue()).get('developer_dir', '')
+
+    def test_xcode_fallback(self):
+        xcode = '/Applications/Xcode.app/Contents/Developer'
+        tools = '/Library/Developer/CommandLineTools'
+        with patch.dict(os.environ, {}, clear=True), patch.object(preflight, 'run', return_value=tools) as select, \
+                patch.object(Path, 'is_dir', return_value=True) as installed:
+            self.assertEqual(self.selection(), xcode)
+            select.assert_called_once_with(['xcode-select', '-p'])
+            installed.return_value = False
+            self.assertEqual(self.selection(), '')
+            installed.return_value = True
+            select.return_value = '/Applications/Xcode-beta.app/Contents/Developer'
+            self.assertEqual(self.selection(), '')
+            select.return_value = tools
+            os.environ['DEVELOPER_DIR'] = '/custom/Xcode.app'
+            self.assertEqual(self.selection(), '')
 
 
 class BuildScripts(unittest.TestCase):
@@ -39,7 +67,9 @@ class BuildScripts(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.cwd), STEP_LOG=str(self.log),
                         PATH=str(self.cwd) + os.pathsep + os.environ['PATH'],
                         NICE_PYTHON3=str(self.cwd / 'nice-python'), CMAKE_BUILD_PARALLEL_LEVEL='3')
-        self.env.pop('SIMPLE_BUILD_DIR', None)
+        for name in ('SIMPLE_BUILD_DIR', 'SIMPLE_NO_PIXI', 'SIMPLE_PIXI_ENV', 'SIMPLE_CMAKE_ARGS', 'PIXI_PROJECT_ROOT',
+                     'PIXI_ENVIRONMENT_NAME', 'CONDA_PREFIX', 'FC'):
+            self.env.pop(name, None)
         self.stub('nice-python', 'echo 3.12')
         self.stub('cmake', '''step configure "$@"
 while [[ $1 != -B && $# -gt 0 ]]; do shift; done
@@ -160,30 +190,124 @@ step() {
         python = self.cwd / 'nice-python'
         cache = self.build / 'CMakeCache.txt'
         cache.write_text('BUILD_TESTS:BOOL=ON\nSIMPLE_PYTHON3:INTERNAL=' + str(python) + '\n')
-        self.build_with('recompile.sh')
+        self.build_with('recompile.sh', '--with-tests')
         self.assertEqual(self.commands[0], 'static ' + str(python))
         self.assertNotIn('USE_ARCHOPT', self.commands[1])
-        self.assertEqual(self.build_with('recompile.sh', '--exclude-archopt'),
+        self.assertEqual(self.build_with('recompile.sh', '--with-tests', '--exclude-archopt'),
                          ['static', 'configure', 'compile', 'gate', 'install'])
         self.assertIn('-DUSE_ARCHOPT=OFF', self.commands[1])
         python.unlink()
-        self.build_with('recompile.sh')
+        self.build_with('recompile.sh', '--with-tests')
         self.assertEqual(self.commands[0], 'static')
 
     def test_incremental_build(self):
         build = self.cwd / 'other build'
-        build.mkdir()
+        prefix = self.cwd / 'prefix'
+        (build / 'production').mkdir(parents=True)
+        (prefix / 'bin').mkdir(parents=True)
+        stale = (build / 'production' / 'simple_test_exec', prefix / 'bin' / 'simple_test_exec',
+                 build / 'CTestTestfile.cmake')
         cache = build / 'CMakeCache.txt'
-        cache.write_text('BUILD_TESTS:BOOL=ON\n')
-        args = ('recompile.sh', '--build-dir', build.name)
-        self.assertEqual(self.build_with(*args), ['static', 'configure', 'compile', 'gate', 'install'])
-        self.assertIn(str(build), self.commands[2])
-        self.assertEqual(self.build_with(*args, '--no-gate'), ['static', 'compile', 'install'])
-        (self.root / 'src' / 'extra.f90').touch()
-        self.assertEqual(self.build_with(*args, fail='configure', status=17), ['static', 'configure'])
-        cache.write_text('BUILD_TESTS:BOOL=OFF\n')
-        self.assertEqual(self.build_with(*args), ['static', 'configure', 'compile', 'install'])
 
+        def tree(tests):
+            cache.write_text('BUILD_TESTS:BOOL=' + tests + '\nCMAKE_INSTALL_PREFIX:PATH=' + str(prefix) + '\n')
+            for path in stale:
+                path.touch()
+        args = ('recompile.sh', '--build-dir', build.name)
+        # By default the tests leave the tree, with no static checks and no gate, and their executables go too.
+        tree('ON')
+        self.assertEqual(self.build_with(*args), ['configure', 'compile', 'install'])
+        self.assertIn('-DBUILD_TESTS=OFF', self.commands[0])
+        self.assertIn(str(build), self.commands[1])
+        self.assertFalse(any(path.exists() for path in stale))
+        tree('OFF')
+        self.assertEqual(self.build_with(*args), ['compile', 'install'])
+        self.assertEqual(self.build_with(*args, '--no-gate'), ['compile', 'install'])
+        # --with-tests is the form before a commit: the tests come back with the static checks and the gate.
+        self.assertEqual(self.build_with(*args, '--with-tests'), ['static', 'configure', 'compile', 'gate', 'install'])
+        self.assertIn('-DBUILD_TESTS=ON', self.commands[1])
+        tree('ON')
+        self.assertEqual(self.build_with(*args, '--with-tests'), ['static', 'compile', 'gate', 'install'])
+        self.assertEqual(self.build_with(*args, '--with-tests', '--no-gate'), ['static', 'compile', 'install'])
+        self.assertEqual(self.build_with(*args, '--with-tests', '--exclude-tests'), ['configure', 'compile', 'install'])
+        self.assertFalse(any(path.exists() for path in stale))
+        tree('ON')
+        (self.root / 'src' / 'extra.f90').touch()
+        self.assertEqual(self.build_with(*args, '--with-tests', fail='configure', status=17), ['static', 'configure'])
+        self.assertEqual(self.build_with(*args, fail='configure', status=17), ['configure'])
+        self.assertTrue(all(path.exists() for path in stale))
+
+
+    def test_run_tests_refuses_a_tree_without_tests(self):
+        shutil.copy(ROOT / 'run_tests.sh', self.root)
+        self.stub('ctest', 'step ctest "$@"')
+        (self.build / 'CTestTestfile.cmake').touch()
+        cache = self.build / 'CMakeCache.txt'
+        cache.write_text('BUILD_TESTS:BOOL=OFF\n')
+        result = subprocess.run([str(self.root / 'run_tests.sh'), 'list'], cwd=self.cwd, env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('recompile.sh --with-tests', result.stdout)
+        self.assertFalse(self.log.exists() and self.log.read_text())
+        cache.write_text('BUILD_TESTS:BOOL=ON\n')
+        self.assertEqual(self.build_with('run_tests.sh', 'list'), ['ctest'])
+
+    def test_pixi_reruns_the_script_inside_its_environment(self):
+        # The stub enters the "environment" as pixi run does: it names the checkout and runs the command after --.
+        (self.root / 'pixi.toml').touch()
+        self.stub('pixi', '''step pixi "$@"
+while [[ $# -gt 0 && $1 != -- ]]; do
+    if [[ $1 == --manifest-path ]]; then manifest=$2; fi
+    shift
+done
+shift
+PIXI_PROJECT_ROOT=$(dirname "$manifest") CONDA_PREFIX=/env exec "$@"''')
+        self.assertEqual(self.build_with('compile_clean.sh', '--exclude-gtk'),
+                         ['pixi', 'static', 'configure', 'compile', 'gate', 'install'])
+        self.assertIn('--manifest-path ' + str(self.root / 'pixi.toml') + ' --environment default -- '
+                      + str(self.root / 'compile_clean.sh') + ' --exclude-gtk', self.commands[0])
+        self.assertIn('-DUSE_GTK=OFF', self.commands[2])
+        self.assertIn('-DPython3_EXECUTABLE:FILEPATH=/env/bin/python3', self.commands[2])
+        self.env['SIMPLE_PIXI_ENV'] = 'cuda'
+        self.build_with('compile_debug.sh')
+        self.assertIn('--environment cuda', self.commands[0])
+        self.assertEqual(self.build_with('compile_clean.sh', '--help'), [])
+        self.env['SIMPLE_NO_PIXI'] = '1'
+        self.assertEqual(self.build_with('compile_clean.sh'), ['static', 'configure', 'compile', 'gate', 'install'])
+
+    def test_inside_pixi_the_platform_arguments_reach_cmake(self):
+        (self.root / 'pixi.toml').touch()
+        self.env.update(PIXI_PROJECT_ROOT=str(self.root), CONDA_PREFIX='/env', SIMPLE_CMAKE_ARGS='-DA=1 -DB=two')
+        self.build_with('compile_clean.sh', '-DB=three')
+        configure = self.commands[1]
+        self.assertIn('-DA=1 -DB=two', configure)
+        self.assertLess(configure.index('-DB=two'), configure.index('-DB=three'))
+        self.build_with('compile_gui.sh')
+        self.assertNotIn('/env/bin/python3', self.commands[1])
+
+    def test_cmake_definitions_pass_through(self):
+        self.build_with('compile_clean.sh', '-DUSE_GTK=OFF', '-DSIMPLE_MLXF_SOURCE_DIR=/a b')
+        self.assertTrue(self.commands[1].endswith('-DUSE_GTK=OFF -DSIMPLE_MLXF_SOURCE_DIR=/a b'), self.commands[1])
+        self.assertIn('-G Unix Makefiles', self.commands[1])
+        (self.build / 'CMakeCache.txt').write_text('BUILD_TESTS:BOOL=OFF\n')
+        self.build_with('recompile.sh', '-DUSE_MLX=OFF')
+        self.assertEqual(self.commands[0].split()[0], 'configure')
+        self.assertIn('-DUSE_MLX=OFF', self.commands[0])
+        self.assertNotIn('BUILD_TESTS', self.commands[0])
+        self.assertEqual(self.build_with('compile_clean.sh', '-D', status=1), [])
+
+    def test_incremental_stops_on_another_toolchain(self):
+        cache = self.build / 'CMakeCache.txt'
+        cache.write_text('BUILD_TESTS:BOOL=ON\nCMAKE_Fortran_COMPILER:FILEPATH=/opt/a/bin/gfortran\n')
+        self.env['FC'] = '/opt/b/bin/gfortran'
+        result = subprocess.run([str(self.root / 'recompile.sh')], cwd=self.cwd, env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('/opt/a/bin/gfortran', result.stdout)
+        self.assertIn('compile_clean.sh', result.stdout)
+        self.assertFalse(self.log.exists() and self.log.read_text())
+        self.env['FC'] = '/opt/a/bin/gfortran'
+        self.assertEqual(self.build_with('recompile.sh'), ['configure', 'compile', 'install'])
 
 class HouseCheckRunner(unittest.TestCase):
     """check.py spreads file loops over processes and runs `all` a check a process; both give what one process gives"""

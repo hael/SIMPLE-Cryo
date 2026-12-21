@@ -437,6 +437,7 @@ contains
         if( stat==0 )then
             call check_joint()
             call check_project_angles()
+            call check_reference_report()
         endif
         call execute_command_line('cp test.simple saved.simple && cp consensus_frames.csv saved.csv && '// &
             &'mv consensus_projects.csv previous.csv && mkdir consensus_projects.csv',exitstat=stat)
@@ -445,7 +446,7 @@ contains
         call execute_command_line('grep -q "Invalid report destination consensus_projects.csv" run.log',exitstat=stat)
         call assert_int(0,stat,'invalid report destination fails before publication')
         call execute_command_line('cmp test.simple saved.simple && cmp consensus_frames.csv saved.csv && '// &
-            &'test -f ptcl3D_state_consensus.txt',exitstat=stat)
+            &'test -f ptcl3D_state_consensus.txt && test -f consensus_reference.txt',exitstat=stat)
         call assert_int(0,stat,'publication failure preserves project and previous reports')
         call execute_command_line('rmdir consensus_projects.csv && mv previous.csv consensus_projects.csv',exitstat=stat)
         call assert_int(0,stat,'restore the project report')
@@ -459,6 +460,7 @@ contains
         call assert_false(file_exists('consensus_projects.csv'),'state vote retires projects report')
         call assert_false(file_exists('consensus_angles.csv'),'state vote retires angles report')
         call assert_false(file_exists('consensus_consistency.csv'),'state vote retires consistency report')
+        call assert_false(file_exists('consensus_reference.txt'),'state vote retires the consensus reference')
         call fixture(48,.true.)
         call run_case('oritype=ptcl2D',.true.)
         if( stat==0 )then
@@ -579,6 +581,62 @@ contains
             call assert_false(proj%projinfo%isthere(1,'solve3D_manifest'),'cleared old manifest')
             call assert_true(file_exists('consensus_consistency.csv'),'particle rankings published')
         end subroutine check_joint
+
+        ! Each run is three degrees from the fitted consensus. The second run names the states the other
+        ! way round and mirrors one of them. The target holds the consensus itself.
+        subroutine check_reference_report()
+            real,             parameter   :: ANGLE_TOL = 1.e-3
+            character(len=:), allocatable :: report
+            integer :: j,label,raw,hand,nref,unmeasured,relabelled,rejected,within,n,ios
+            real    :: share,mean_deg
+            call assert_true(file_exists('consensus_reference.txt'),'joint fit publishes the consensus reference')
+            report = '"'//bin%to_char()//'simple_exec" prg=ptcl_consensus_report infile=consensus_reference.txt mkdir=no nthr=1 '
+            call execute_command_line('cp b.simple b_saved.simple',exitstat=stat)
+            call execute_command_line(report//'projfile=b.simple > report.log 2>&1',exitstat=stat)
+            call assert_int(0,stat,'score an input run against the consensus reference')
+            if( stat/=0 )then
+                call execute_command_line('cat report.log')
+                return
+            endif
+            call execute_command_line('cmp b.simple b_saved.simple',exitstat=stat)
+            call assert_int(0,stat,'the scored project is unchanged')
+            open(newunit=u,file='consensus_agreement.csv',status='old',action='read')
+            read(u,*)
+            do j=1,3
+                read(u,*,iostat=ios) label,raw,hand,nref,unmeasured,relabelled,rejected,within,share,n,mean_deg
+                call assert_int(0,ios,'read the agreement of one state')
+                if( ios/=0 ) exit
+                call assert_int(mod(j,3),label,'states in order, then the pooled row')
+                if( j<3 )then
+                    call assert_int(3-j,raw,'the run names the states the other way round')
+                    call assert_int(j-1,hand,'only the second state is mirrored')
+                endif
+                call assert_int(merge(24,48,j<3),nref,'every particle has a reference pose')
+                call assert_true(unmeasured+relabelled+rejected==0 .and. within==nref .and. n==nref,'all poses are scored')
+                call assert_true(abs(mean_deg-3.)<ANGLE_TOL,'the run is three degrees from the consensus')
+            enddo
+            close(u)
+            call execute_command_line('grep -q "^1,1,1,1,scored,[23]\\." consensus_agreement_particles.csv',exitstat=stat)
+            call assert_int(0,stat,'a particle row gives its mapped state and angle')
+            call execute_command_line(report//'projfile=test.simple > report.log 2>&1',exitstat=stat)
+            call assert_int(0,stat,'score the consensus target')
+            if( stat==0 )then
+                open(newunit=u,file='consensus_agreement.csv',status='old',action='read')
+                do j=1,3
+                    read(u,*)
+                enddo
+                read(u,*,iostat=ios) label,raw,hand,nref,unmeasured,relabelled,rejected,within,share,n,mean_deg
+                close(u)
+                call assert_true(ios==0 .and. n==48 .and. mean_deg<ANGLE_TOL,'the consensus target agrees with its reference')
+            endif
+            call proj%read(string('b.simple'))
+            call proj%os_stk%set(1,'stk','/data/other.mrc')
+            call proj%write(string('other.simple'))
+            call execute_command_line(report//'projfile=other.simple > report.log 2>&1',exitstat=stat)
+            call assert_true(stat/=0,'a project of other images is refused')
+            call execute_command_line('grep -q "not the images of the consensus reference" report.log',exitstat=stat)
+            call assert_int(0,stat,'the refusal names the images')
+        end subroutine check_reference_report
 
         subroutine check_project_angles()
             integer :: j,project,n,ios

@@ -45,15 +45,18 @@ transforms back to every rotation, draws, pools, screens and fits, and returns t
 Every draw is keyed on the particle and the reference, so a table is the same bytes at one thread and at any team,
 and the same again.
 
-*What takes the route.* A pass's steps are named by its object (`matcher_gpu_pass`, `l_match` and `l_view`): the
+*What takes the route.* A pass's steps are named by its object (`matcher_gpu_pass`, `l_match`, `l_view` and `l_rows`): the
 map path of the dense 3D table (shifts on, `shift_sigma > 0`, `objfun=euclid`); the neighbourhood table's fill
 in the `state` mode and, without `cont_view`, the `geom` mode on the map path (every reference of every state
 scored, in `geom` those of the particle's cone alone), and in the modes `shc` and `snhc` without shifts (every
 reference's row and least loss from the device, the keyed walk on the host: a pass of rows alone, loaded without
-lattices); and the cost of the neighbourhood table's continuous view solves (`prob_neigh` with `cont_view`,
-section 10). The [refine3D policy](3D/refine3D_policy.md), section 8, has the table of what each route scores.
+lattices); the cost of the neighbourhood table's continuous view solves (`prob_neigh` with `cont_view`,
+section 10); and the reference scores of the classic climb over several states (`refine=shc`, `nstates > 1`,
+`objfun=euclid`, a particle pass: `l_rows`, the same pass of rows alone on the particles the host prepared, the
+climb on the host). The [refine3D policy](3D/refine3D_policy.md), section 8, has the table of what each route scores.
 Other matching paths stay on the CPU route under any key: the seeded path (`shift_sigma = 0`), `shc` and `snhc`
-with shifts, the 2D tables, `prob_post_diag`, `objfun=cc` and the classic strategies. Several states, cropped and uncropped passes and rings of up to
+with shifts, the 2D tables, `prob_post_diag`, `objfun=cc` and the other classic strategies (`refine=shc` over one
+state among them). Several states, cropped and uncropped passes and rings of up to
 2,040 rotations run on the device; a larger ring is refused at the load by a status and the pass takes the CPU
 route under `mlx=auto`.
 The separate [MLX reconstruction policy](mlx_reconstruction_policy.md) describes the GPU route of the PCG master.
@@ -71,9 +74,11 @@ The [MLX reprojection policy](mlx_reprojection_policy.md) describes the GPU rout
   time with SIMPLE's compilers under `.deps/mlx/<system-processor-compiler>/`, and finds it as a package. Every
   `make` refreshes the library from its source first (nothing is rebuilt when nothing changed). Nothing is pinned;
   the configure and each part's log name the commit built.
-- On macOS SIMPLE links Homebrew's `mlx-c`; a `brew upgrade` of MLX changes the library under SIMPLE, and the
-  library stops at its first call asking for a rebuild: rebuild SIMPLE. On Linux the library builds its own CUDA
-  MLX (the CUDA toolkit and cuDNN 9 are needed).
+- MLX and mlx-c are the library's pinned build on every platform (`MLXF_OWN_MLX`, which SIMPLE sets unless
+  `MLXC_ROOT` names an mlx-c on purpose): built once into `.deps/mlx/deps`, never taken from Homebrew or another
+  prefix. On macOS a Metal MLX, which needs Xcode and its Metal toolchain; on Linux a CUDA MLX (the CUDA toolkit
+  and cuDNN 9 are needed). A Mac without the Metal compiler stops the configure with a banner; Apple silicon is
+  never built without MLX by default.
 - BLAS: `libmlx` brings the BLAS it was built with (Accelerate on macOS); SIMPLE's own BLAS and LAPACK calls still
   reach the bundled OpenBLAS (`blas_policy.md`, its exception).
 - Two build trees of one source with MLX must not be configured at the same time (they share `.deps/mlx`).
@@ -135,7 +140,12 @@ opened, with the larger of the peak they noted and the library's peak then) for 
 `REC_ASSEMBLE` record; the close reports the pass's peak, the master's `RESOURCES` peak. The PCG's device counts its
 uploads (accumulators, operators, weights, vectors) as volumes sent, its fetches as volumes and its line sums as
 `solve line sums`, its evaluations as the wait and its copies alone as `GPU host-device copies (s)` (-1 in a record
-whose devices time no copy); the filter's device counts its fetches as volumes. Under `mlx=no` the pass writes no line. The devices that change the cache limit (matching,
+whose devices time no copy); the filter's device counts its fetches as volumes and each of its calls' seconds
+(bank, levels, composition: uploads, evaluations and fetches together) as the wait; the projector counts its upload
+and its tiles' copies as copies and its kernel's evaluations as the wait; the insertion's fetch of a half, which
+evaluates what the insertion left queued, is a wait. The assembly reads the pass's record at each step of a state
+(`master_gpu_pass%tally`, `gpu_traffic%since`) and writes the steps' parts beside the totals; the model's part goes
+to the strategy's record ([refine3D policy](3D/refine3D_policy.md), section 11.1). Under `mlx=no` the pass writes no line. The devices that change the cache limit (matching,
 view, PCG) borrow the session through their factories and change it only through it; the preparation, insertion
 and projector devices set nothing, and every device refuses to be made when no session holds the GPU. No device
 selects the default device, restores one, or sets the cache limit itself. The release points stay: a resident lane
@@ -318,6 +328,7 @@ cache, and `info_machine` the directory.
 | What | Where | Holds |
 | --- | --- | --- |
 | `unit_pftc_align2D3D`, suites `polar match`, `polar device`, `polar reference` and `fill flow` | fast gate, every build | the lattices' rules; the device's contract on the stand-in (its lifecycle, a refusal by status, and the stops of a second device, a match before a load, on other references and after a refusal, each a process of its own); the reference against the host; one case of the fill on the stand-in against the block fill |
+| `unit_pftc_align2D3D`, suite `refine3D in-plane state` | fast gate, every build; the device's cases with a usable GPU | the classic climb on a batch's rows: the walk against what the rows and the order say (improvements, ties, no improvement, an empty state), the climb on rows that hold the host's scores against the host's climb bit for bit with the shift search on, and a batch's rows through the pass from the stand-in and from the device (two tiles a half, a batch order that is not the tiles', an empty state) against the host's scores |
 | `mlx_seam` check; the checker of handle lifetimes | fast gate (the checker in builds with MLX) | section 4's rules |
 | `test=gpu_route mlx=auto` or `mlx=yes` | CTest platform entry `mlx`, registered only with `USE_MLX=ON` | route selection, traffic, the matching device's stages against the reference with their planted errors, projector, continuous view, PCG reconstruction and node capability |
 | `test=gpu_route`, suites `particle preparation`, `insertion device`, `NU filter device`, `polar matching device` (residuals, held particles), `continuous view` (residuals) and `PCG reconstruction` (the pass without room) | as the row above | section 11's devices and the nonuniform filter's against the reference in double precision and against the host, with planted errors |
@@ -333,7 +344,9 @@ changed-draw rule, the pools, the refined pairs, their modes and rotations the s
 its width within 3e-3 pixels, the fitted losses' root mean square within 1e-4 nats and a fitted shift within 2e-5
 pixels. The fill on the device against the fill on the stand-in: distances, assignments and extras within 2e-6,
 refined shifts within 2e-5 pixels, widths within 3e-3 pixels. The CUDA reading against the Metal reading on the
-host: 1e-5. With the key off every result is byte for byte the CPU route's. The fixtures' references are
+host: 1e-5. The classic climb's rows against the host's scores and against the stand-in's rows: the bound of a
+pair's least loss, 4e-4 nats, for the score and for the host's score at the row's rotation against its best.
+With the key off every result is byte for byte the CPU route's. The fixtures' references are
 transforms of point scatterers inside the mask: random rings hold angular orders no masked object has, which the
 device leaves out by design.
 

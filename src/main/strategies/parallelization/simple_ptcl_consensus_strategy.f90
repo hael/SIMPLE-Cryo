@@ -1,30 +1,33 @@
 !@descr: collect matching particle rows, fit independent half solutions and publish a consensus project
 module simple_ptcl_consensus_strategy
-use, intrinsic :: iso_fortran_env, only: int64
-use simple_defs,                   only: dp, dpi, logfhandle
-use simple_defs_consensus,         only: pose_observation, consensus_result, MAX_EXACT_STATES, POSE_ACCEPTED, COVERAGE_2D, &
+use, intrinsic :: iso_fortran_env,   only: int64
+use simple_defs,                     only: dp, dpi, logfhandle
+use simple_defs_consensus,           only: pose_observation, consensus_result, MAX_EXACT_STATES, POSE_ACCEPTED, COVERAGE_2D, &
     & consensus_problem, consensus_fit, angular_spread, comparison_report, POSE_RETAINED, SAMPLING_TOL, DEFAULT_CONSENSUS, &
-    & angle_summary
-use simple_rnd,                    only: ensure_run_seed, RND_KEYED_VERSION
-use simple_string,                 only: string
-use simple_timer,                  only: tic, toc, timer_int_kind
-use simple_error,                  only: simple_exception
-use simple_fileio,                 only: read_filetable, get_fpath
-use simple_syslib,                 only: simple_file_stat, simple_atomic_replace, simple_abspath, simple_rmfile, &
+    & angle_summary, orientation_comparison, CONSENSUS_REFERENCE_FNAME, CONSENSUS_AGREEMENT_FNAME, &
+    & CONSENSUS_AGREEMENT_PTCLS_FNAME, COMPARE_SCORED, COMPARE_UNMEASURED, COMPARE_RELABELLED, COMPARE_REJECTED, &
+    & COMPARE_OUTCOMES, REPORT_OUTLIER_DEG
+use simple_rnd,                      only: ensure_run_seed, RND_KEYED_VERSION
+use simple_string,                   only: string
+use simple_timer,                    only: tic, toc, timer_int_kind
+use simple_error,                    only: simple_exception
+use simple_fileio,                   only: read_filetable, get_fpath
+use simple_syslib,                   only: simple_file_stat, simple_atomic_replace, simple_abspath, simple_rmfile, &
     &file_exists, get_process_id
-use simple_string_utils,           only: int2str
-use simple_parameters,             only: parameters
-use simple_builder,                only: builder
-use simple_cmdline,                only: cmdline
-use simple_sp_project,             only: sp_project
-use simple_eo_partition,           only: eo_partition_status, EO_COMPLETE
-use simple_oris,                   only: oris
-use simple_ori_utils,              only: dm2euler
-use simple_sym,                    only: sym, is_valid_pointgroup
-use simple_ptcl_consensus,         only: label_mapping, vote_labels, fit_consensus, same_alignment, &
-    &register_for_comparison, compare_projects, deviation_stats, read_pose
+use simple_string_utils,             only: int2str
+use simple_parameters,               only: parameters
+use simple_builder,                  only: builder
+use simple_cmdline,                  only: cmdline
+use simple_sp_project,               only: sp_project
+use simple_eo_partition,             only: eo_partition_status, EO_COMPLETE
+use simple_oris,                     only: oris
+use simple_ori_utils,                only: dm2euler
+use simple_sym,                      only: sym, is_valid_pointgroup
+use simple_ptcl_consensus,           only: label_mapping, vote_labels, fit_consensus, same_alignment, &
+    &register_for_comparison, compare_projects, deviation_stats, read_pose, compare_orientations
+use simple_ptcl_consensus_reference, only: write_consensus_reference, read_consensus_reference
 implicit none
-public :: run_ptcl_consensus
+public :: run_ptcl_consensus, run_ptcl_consensus_report
 private
 #include "simple_local_flags.inc"
 character(len=*),  parameter :: CONSENSUS_REPORT = 'ptcl3D_state_consensus.txt', &
@@ -32,7 +35,8 @@ character(len=*),  parameter :: CONSENSUS_REPORT = 'ptcl3D_state_consensus.txt',
     & PROJECT_REPORT = 'consensus_projects.csv', ANGLE_REPORT = 'consensus_angles.csv', &
     & RANK_REPORT = 'consensus_consistency.csv', CLASS_REPORT = 'consensus_classes.csv'
 character(len=32), parameter :: REPORTS(*) = [character(len=32) :: CONSENSUS_REPORT, FRAME_REPORT, POSE_REPORT, &
-    &PROJECT_REPORT, ANGLE_REPORT, RANK_REPORT, CLASS_REPORT]
+    &PROJECT_REPORT, ANGLE_REPORT, RANK_REPORT, CLASS_REPORT, CONSENSUS_REFERENCE_FNAME]
+character(len=*),  parameter :: SUMMARY_COLUMNS = 'n,mean_deg,median_deg,rms_deg,p95_deg,max_deg,n_gt_10_deg'
 
 contains
 
@@ -514,40 +518,6 @@ contains
             write(logfhandle,'(a,i0,a,f10.5)') '>>> MOST CONSISTENT PARTICLE ',order(n),' PAIR RMS (deg) ',spreads(order(n))%rms
         end subroutine report_consistency
 
-        ! The same summary columns describe individual particles, whole projects
-        ! and the pooled observations. Empty measurements are blank in both CSVs.
-        subroutine write_angle_summary( unit, values, pooled )
-            integer,  intent(in) :: unit
-            real(dp), intent(in) :: values(:)
-            logical,  intent(in) :: pooled
-            type(angle_summary) :: stats
-            call deviation_stats(values,stats)
-            if( stats%n==0 )then
-                write(unit,'(a)',advance='no') '0,,,,,,'
-                if( pooled ) write(logfhandle,'(a)') '>>> NO MEASURED ANGLES TO FITTED CONSENSUS'
-                return
-            endif
-            write(unit,'(i0,5(",",g0),",",i0)',advance='no') stats%n,stats%mean,stats%median,stats%rms, &
-                &stats%p95,stats%maximum,stats%n_gt_10
-            if( pooled )then
-                write(logfhandle,'(a,i0,a,5f10.5)') '>>> ANGLES TO FITTED CONSENSUS (deg) N ',size(values), &
-                    &' MEAN MEDIAN RMS P95 MAX ',stats%mean,stats%median,stats%rms,stats%p95,stats%maximum
-            endif
-        end subroutine write_angle_summary
-
-        subroutine write_angle_columns( unit, values )
-            integer,  intent(in) :: unit
-            real(dp), intent(in) :: values(:)
-            integer :: k
-            do k=1,size(values)
-                if( values(k)<0 )then
-                    write(unit,'(a)',advance='no') ','
-                else
-                    write(unit,'(a,g0)',advance='no') ',',values(k)
-                endif
-            enddo
-        end subroutine write_angle_columns
-
         subroutine report_agreement
             character(len=*), parameter :: COLUMNS = 'consensus_n,consensus_mean_deg,consensus_median_deg,'// &
                 &'consensus_rms_deg,consensus_p95_deg,consensus_max_deg,consensus_n_gt_10_deg'
@@ -679,6 +649,8 @@ contains
                     call target_proj%projinfo%delete_entry(1,'solve3D_run_id')
                     call target_proj%projinfo%delete_entry(1,'sigma2_state')
                 endif
+                if( poses ) call write_consensus_reference(CONSENSUS_REFERENCE_FNAME//pending,target_proj,field, &
+                    &consensus_states,solutions%status==POSE_ACCEPTED,params%pgrp,params%consensus,nprojs)
             endif
             if( params%prune=='yes' ) call target_proj%prune_particles
             call publish_files()
@@ -692,7 +664,7 @@ contains
             logical :: requested(size(REPORTS)),saved(size(REPORTS)),installed(size(REPORTS)),angles
             integer :: j,stat
             angles = poses .and. .not.planar
-            requested = [voting .and. .not.planar, poses, poses, angles, angles, angles, planar]
+            requested = [voting .and. .not.planar, poses, poses, angles, angles, angles, planar, angles]
             saved = .false.
             installed = .false.
             stat = 0
@@ -782,4 +754,134 @@ contains
         end subroutine write_consensus_report
 
     end subroutine consensus_exec
+
+    ! Score a project's ptcl3D poses against the consensus reference of the same images. The name holds 'report',
+    ! so simple_exec appends no job description: the scored project stays unchanged.
+    subroutine run_ptcl_consensus_report( cline )
+        class(cmdline), intent(inout) :: cline
+        type(parameters) :: params
+        type(builder)    :: build
+        if( .not.cline%defined('projfile') ) THROW_HARD('ptcl_consensus_report requires projfile, the project to score')
+        if( .not.cline%defined('infile') ) THROW_HARD('ptcl_consensus_report requires infile, a consensus reference')
+        if( .not.cline%defined('mkdir') ) call cline%set('mkdir','yes')
+        call params%new(cline)
+        call consensus_report_exec(params,build)
+    end subroutine run_ptcl_consensus_report
+
+    subroutine consensus_report_exec( params, build )
+        class(parameters),      intent(inout) :: params
+        class(builder), target, intent(inout) :: build
+        character(len=*), parameter :: HANDS(0:1) = [character(len=8) :: 'direct','mirrored']
+        type(oris)                   :: reference
+        type(orientation_comparison) :: result
+        type(sym)                    :: group
+        character(len=512)           :: msg
+        character(len=32)            :: pgrp
+        integer, allocatable :: states(:),raw(:),eo(:),mapped(:)
+        integer :: s,ns,u,row,k
+        call build%spproj%read(params%projfile)
+        call read_consensus_reference(params%infile,build%spproj,reference,pgrp,msg)
+        if( len_trim(msg)>0 ) THROW_HARD(trim(msg))
+        if( .not.is_valid_pointgroup(trim(pgrp)) ) THROW_HARD('Invalid point group in the consensus reference')
+        call group%new(trim(pgrp))
+        call compare_orientations(reference,build%spproj%os_ptcl3D,group,result,msg)
+        if( len_trim(msg)>0 ) THROW_HARD(trim(msg))
+        states = reference%get_all_asint('state')
+        eo     = reference%get_all_asint('eo')
+        raw    = build%spproj%os_ptcl3D%get_all_asint('state')
+        allocate(mapped(size(raw)),source=0)
+        do row=1,size(raw)
+            if( raw(row)>0 ) mapped(row) = result%state_map(raw(row))
+        enddo
+        ns = size(result%state_map)
+        write(logfhandle,'(4a)') '>>> CONSENSUS REFERENCE ',params%infile%to_char(),' POINT GROUP ',trim(pgrp)
+        open(newunit=u,file=CONSENSUS_AGREEMENT_FNAME,status='replace',action='write')
+        write(u,'(a)') 'state,candidate_state,hand,reference_n,unmeasured_n,relabelled_n,rejected_n,'// &
+            &'within_10_deg_n,within_10_deg_fraction,'//SUMMARY_COLUMNS
+        do s=1,ns
+            if( .not.any(result%outcome>0 .and. states==s) ) cycle
+            k = findloc(result%state_map,s,dim=1)
+            write(logfhandle,'(a,i0,a,i0,2a)') '>>> STATE ',s,' CANDIDATE STATE ',k,' HAND ',trim(HANDS(result%frames(0,s)%hand))
+            write(u,'(2(i0,","),i0,",")',advance='no') s,k,result%frames(0,s)%hand
+            call write_agreement(states==s,.false.)
+        enddo
+        write(u,'(a)',advance='no') '0,,,'
+        call write_agreement(states>0,.true.)
+        close(u)
+        open(newunit=u,file=CONSENSUS_AGREEMENT_PTCLS_FNAME,status='replace',action='write')
+        write(u,'(a)') 'particle,half,state,candidate_state,outcome,angle_deg'
+        do row=1,size(states)
+            if( result%outcome(row)<=0 ) cycle
+            write(u,'(4(i0,","),a)',advance='no') row,eo(row),states(row),mapped(row),trim(COMPARE_OUTCOMES(result%outcome(row)))
+            call write_angle_columns(u,result%angles(row:row))
+            write(u,*)
+        enddo
+        close(u)
+        write(logfhandle,'(4a)') '>>> WROTE ',CONSENSUS_AGREEMENT_FNAME,' AND ',CONSENSUS_AGREEMENT_PTCLS_FNAME
+        call group%kill
+        call reference%kill
+        call build%spproj%kill
+    contains
+
+        ! Coverage counts each reference pose once. Angles come from the scored rows only.
+        subroutine write_agreement( selected, pooled )
+            logical, intent(in) :: selected(:)
+            logical, intent(in) :: pooled
+            integer :: counts(4),nref,within,outcome
+            do outcome=1,4
+                counts(outcome) = count(selected .and. result%outcome==outcome)
+            enddo
+            nref   = sum(counts)
+            within = count(selected .and. result%outcome==COMPARE_SCORED .and. result%angles<=REPORT_OUTLIER_DEG)
+            write(u,'(5(i0,","),g0,",")',advance='no') nref,counts(COMPARE_UNMEASURED),counts(COMPARE_RELABELLED), &
+                &counts(COMPARE_REJECTED),within,real(within,dp)/max(1,nref)
+            call write_angle_summary(u,pack(result%angles,selected .and. result%outcome==COMPARE_SCORED),.false.)
+            write(u,*)
+            if( .not.pooled ) return
+            write(logfhandle,'(4(a,i0))') '>>> SCORED ',counts(COMPARE_SCORED),' UNMEASURED ',counts(COMPARE_UNMEASURED), &
+                &' RELABELLED ',counts(COMPARE_RELABELLED),' REJECTED ',counts(COMPARE_REJECTED)
+            write(logfhandle,'(a,i0,a,i0,a,f8.5)') '>>> WITHIN 10 DEG ',within,' OF ',nref,' REFERENCE POSES, FRACTION ', &
+                &real(within,dp)/max(1,nref)
+            associate( stats=>result%summary )
+                if( stats%n>0 ) write(logfhandle,'(a,i0,a,5f10.5)') '>>> ANGLES TO CONSENSUS (deg) N ',stats%n, &
+                    &' MEAN MEDIAN RMS P95 MAX ',stats%mean,stats%median,stats%rms,stats%p95,stats%maximum
+            end associate
+        end subroutine write_agreement
+
+    end subroutine consensus_report_exec
+
+    ! The same summary columns describe individual particles, whole projects
+    ! and the pooled observations. Empty measurements are blank in every CSV.
+    subroutine write_angle_summary( unit, values, pooled )
+        integer,  intent(in) :: unit
+        real(dp), intent(in) :: values(:)
+        logical,  intent(in) :: pooled
+        type(angle_summary) :: stats
+        call deviation_stats(values,stats)
+        if( stats%n==0 )then
+            write(unit,'(a)',advance='no') '0,,,,,,'
+            if( pooled ) write(logfhandle,'(a)') '>>> NO MEASURED ANGLES TO FITTED CONSENSUS'
+            return
+        endif
+        write(unit,'(i0,5(",",g0),",",i0)',advance='no') stats%n,stats%mean,stats%median,stats%rms, &
+            &stats%p95,stats%maximum,stats%n_gt_10
+        if( pooled )then
+            write(logfhandle,'(a,i0,a,5f10.5)') '>>> ANGLES TO FITTED CONSENSUS (deg) N ',size(values), &
+                &' MEAN MEDIAN RMS P95 MAX ',stats%mean,stats%median,stats%rms,stats%p95,stats%maximum
+        endif
+    end subroutine write_angle_summary
+
+    subroutine write_angle_columns( unit, values )
+        integer,  intent(in) :: unit
+        real(dp), intent(in) :: values(:)
+        integer :: k
+        do k=1,size(values)
+            if( values(k)<0 )then
+                write(unit,'(a)',advance='no') ','
+            else
+                write(unit,'(a,g0)',advance='no') ',',values(k)
+            endif
+        enddo
+    end subroutine write_angle_columns
+
 end module simple_ptcl_consensus_strategy

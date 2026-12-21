@@ -5,6 +5,7 @@
 ! goes in once a coset of their subgroup.
 module simple_rec_insert_device_mlx
 use, intrinsic :: iso_fortran_env, only: real32, real64, int64
+use omp_lib,                       only: omp_get_wtime
 use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custom_kernel_spec, mlx_from, mlx_to, mlx_eval,&
     &mlx_async_eval, mlx_last_error, mlx_default_device, mlx_peak_memory, mlx_active_memory,&
     &mlx_cache_memory, MLX_DTYPES, MLX_DEVICES
@@ -464,6 +465,7 @@ contains
         type(mlx_custom_kernel_spec) :: s
         type(mlx_array), allocatable :: a(:)
         type(mlx_array) :: d
+        real(real64)    :: t0
         integer         :: st, n
         status  = 0
         message = ''
@@ -490,8 +492,11 @@ contains
         if( failed(st, 'the fold''s kernel', status, message) ) return
         call kfold%apply([self%grid, self%mlook, self%mlat, d], a, st)
         if( failed(st, 'the fold', status, message) ) return
+        t0 = omp_get_wtime()
         call mlx_to(half, a(1), status=st)
         if( failed(st, 'the half lattice''s fetch', status, message) ) return
+        ! the fetch evaluates the fold and what the insertion left queued, then copies: one wait
+        call self%traffic%add_wait(omp_get_wtime() - t0)
         call self%traffic%called(4)
         call self%traffic%add_fetched(GPU_FETCHED_ACCUMS, 12_int64 * int(n/2 + 1, int64) * int(n, int64)**2)
         call self%traffic%note_memory(mlx_peak_memory(), mlx_active_memory(), cache=mlx_cache_memory())

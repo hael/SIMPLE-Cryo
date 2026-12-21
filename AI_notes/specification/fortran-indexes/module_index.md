@@ -4038,6 +4038,7 @@ Public symbols:
 - `commander_print_project_info` — type
 - `commander_print_project_vals` — type
 - `commander_ptcl_consensus` — type
+- `commander_ptcl_consensus_report` — type
 - `commander_replace_project_field` — type
 - `commander_selection` — type
 - `commander_update_project` — type
@@ -4050,6 +4051,7 @@ Public symbols:
 - `exec_print_project_info` — subroutine
 - `exec_print_project_vals` — subroutine
 - `exec_ptcl_consensus` — subroutine
+- `exec_ptcl_consensus_report` — subroutine
 - `exec_replace_project_field` — subroutine
 - `exec_selection` — subroutine
 - `exec_update_project` — subroutine
@@ -5056,6 +5058,7 @@ Uses:
 - `simple_project_merge_tester`
 - `simple_project_superset_tester`
 - `simple_projector_device_tester`
+- `simple_ptcl_consensus_reference_tester`
 - `simple_ptcl_consensus_tester`
 - `simple_ptcl_prep_device_tester`
 - `simple_ptcl_sieve`
@@ -5699,6 +5702,7 @@ Local symbols (enclosing procedure scope):
 - `test_consensus_command::check_joint` — subroutine
 - `test_consensus_command::check_legacy_report` — subroutine
 - `test_consensus_command::check_project_angles` — subroutine
+- `test_consensus_command::check_reference_report` — subroutine
 - `test_consensus_command::fixture` — subroutine
 - `test_consensus_command::run_case` — subroutine
 - `validate_rec3D_rec_fractional_updates::accumulate_raw` — subroutine
@@ -11294,6 +11298,7 @@ Public symbols:
 - `gpu_traffic` — type
 
 Private symbols:
+- `absorb` — subroutine
 - `active_bytes` — function
 - `add_copies` — subroutine
 - `add_fetched` — subroutine
@@ -11313,7 +11318,10 @@ Private symbols:
 - `new` — subroutine
 - `note_memory` — subroutine
 - `peak_bytes` — function
+- `since` — function
 - `startup_seconds` — function
+- `total_fetched` — function
+- `total_sent` — function
 - `wait_seconds` — function
 - `write_bench` — subroutine
 
@@ -11340,6 +11348,7 @@ Private symbols:
 - `count_lines` — function
 - `test_budget` — subroutine
 - `test_counters` — subroutine
+- `test_steps` — subroutine
 
 ---
 ## Module: simple_gridding
@@ -15000,11 +15009,11 @@ Private symbols:
 - `lend_nu_filter` — subroutine
 - `lend_projector` — subroutine
 - `lend_rec_device` — subroutine
+- `log_fallback` — subroutine
 - `open` — subroutine
 - `return_nu_filter` — subroutine
 - `return_projector` — subroutine
 - `return_rec_device` — subroutine
-- `route_line` — function
 - `tally` — function
 
 ---
@@ -15091,10 +15100,12 @@ Files:
 
 Uses:
 - `iso_fortran_env`
+- `omp_lib`
 - `simple_allocation_record`
 - `simple_builder`
 - `simple_compute_route`
 - `simple_defs`
+- `simple_defs_pftc`
 - `simple_error`
 - `simple_eul_prob_fill_flow`
 - `simple_eul_prob_tab`
@@ -15109,6 +15120,8 @@ Uses:
 - `simple_pftc_device_factory`
 - `simple_pftc_view_device`
 - `simple_pftc_view_device_factory`
+- `simple_polarft_calc`
+- `simple_strategy3d_alloc`
 
 Public symbols:
 - `matcher_gpu_pass` — type
@@ -15118,10 +15131,14 @@ Private symbols:
 - `kill` — subroutine
 - `load_match` — subroutine
 - `load_particles` — subroutine
+- `load_rows` — subroutine
 - `new` — subroutine
 - `note_resident` — subroutine
 - `on_gpu` — function
 - `release` — subroutine
+- `rows_batch` — type
+- `rows_gather` — subroutine
+- `score_rows` — subroutine
 
 ---
 ## Module: simple_matcher_gpu_ptcls
@@ -21574,6 +21591,62 @@ Local symbols (enclosing procedure scope):
 - `register_frame::fit_branch` — subroutine
 
 ---
+## Module: simple_ptcl_consensus_reference
+
+Files:
+- `main/project/simple_ptcl_consensus_reference.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_defs_consensus`
+- `simple_error`
+- `simple_oris`
+- `simple_ptcl_layout`
+- `simple_sp_project`
+- `simple_string`
+- `simple_string_utils`
+
+Public symbols:
+- `read_consensus_reference` — subroutine
+- `write_consensus_reference` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `read_consensus_reference::refuse` — subroutine
+
+---
+## Module: simple_ptcl_consensus_reference_tester
+
+Files:
+- `main/project/simple_ptcl_consensus_reference_tester.f90`
+
+Uses:
+- `simple_defs`
+- `simple_defs_consensus`
+- `simple_oris`
+- `simple_ptcl_consensus`
+- `simple_ptcl_consensus_reference`
+- `simple_sp_project`
+- `simple_string`
+- `simple_sym`
+- `simple_test_utils`
+
+Public symbols:
+- `run_all_ptcl_consensus_reference_tests` — subroutine
+
+Private symbols:
+- `make_project` — subroutine
+- `supported_rows` — function
+- `test_moved_data` — subroutine
+- `test_refusals` — subroutine
+- `test_round_trip` — subroutine
+- `test_scored_project` — subroutine
+- `test_truncated_file` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `test_refusals::assert_accepted` — subroutine
+- `test_refusals::assert_refused` — subroutine
+
+---
 ## Module: simple_ptcl_consensus_strategy
 
 Files:
@@ -21592,6 +21665,7 @@ Uses:
 - `simple_oris`
 - `simple_parameters`
 - `simple_ptcl_consensus`
+- `simple_ptcl_consensus_reference`
 - `simple_rnd`
 - `simple_sp_project`
 - `simple_string`
@@ -21602,9 +21676,13 @@ Uses:
 
 Public symbols:
 - `run_ptcl_consensus` — subroutine
+- `run_ptcl_consensus_report` — subroutine
 
 Private symbols:
 - `consensus_exec` — subroutine
+- `consensus_report_exec` — subroutine
+- `write_angle_columns` — subroutine
+- `write_angle_summary` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `consensus_exec::check_paths` — subroutine
@@ -21618,9 +21696,8 @@ Local symbols (enclosing procedure scope):
 - `consensus_exec::resolve_labels` — subroutine
 - `consensus_exec::save_poses` — subroutine
 - `consensus_exec::solve_group` — subroutine
-- `consensus_exec::write_angle_columns` — subroutine
-- `consensus_exec::write_angle_summary` — subroutine
 - `consensus_exec::write_consensus_report` — subroutine
+- `consensus_report_exec::write_agreement` — subroutine
 
 ---
 ## Module: simple_ptcl_consensus_tester
@@ -21647,6 +21724,7 @@ Private symbols:
 - `check_frame` — subroutine
 - `check_frame_order` — subroutine
 - `check_frozen_pass` — subroutine
+- `check_many_frames` — subroutine
 - `check_medoid` — subroutine
 - `check_partial_origin` — subroutine
 
@@ -21658,10 +21736,14 @@ Files:
 
 Uses:
 - `iso_fortran_env`
+- `simple_fileio`
 - `simple_oris`
 - `simple_sigma2_state_file`
 - `simple_sp_project`
 - `simple_string`
+
+Public symbols:
+- `ptcl_image_digest` — function
 
 Private symbols:
 - `ptcl_layout_digest_arrays` — function
@@ -22937,6 +23019,7 @@ Local symbols (enclosing procedure scope):
 - `rec3D_master_exec::correct_pair_fsc` — subroutine
 - `rec3D_master_exec::count_first_time` — function
 - `rec3D_master_exec::count_full_state_half` — function
+- `rec3D_master_exec::devices_record` — function
 - `rec3D_master_exec::discard_stale_trail_chain_pair` — subroutine
 - `rec3D_master_exec::field_value` — function
 - `rec3D_master_exec::final_raw_file` — function
@@ -22946,6 +23029,7 @@ Local symbols (enclosing procedure scope):
 - `rec3D_master_exec::finish_distributed_half_job` — subroutine
 - `rec3D_master_exec::full_state_half` — subroutine
 - `rec3D_master_exec::iteration_nu_envelope` — subroutine
+- `rec3D_master_exec::mark_transfers` — subroutine
 - `rec3D_master_exec::nfields` — function
 - `rec3D_master_exec::prepare_atomic_prior_on_pair` — subroutine
 - `rec3D_master_exec::prepare_distributed_half_job` — subroutine
@@ -22970,6 +23054,7 @@ Local symbols (enclosing procedure scope):
 - `rec3D_master_exec::run_half_pair::simple_run_thread_pair` — function
 - `rec3D_worker_exec::accumulate_worker_state_half` — subroutine
 - `rec3D_worker_exec::collect_weighted_state_half` — subroutine
+- `write_rec_assemble_bench::write_state_transfers` — subroutine
 
 ---
 ## Module: simple_rec3D_service
@@ -23373,7 +23458,6 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `simple_compute_route`
-- `simple_defs`
 - `simple_gpu_budget`
 - `simple_gpu_device`
 - `simple_gpu_traffic`
@@ -23528,6 +23612,7 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `mlxf`
+- `omp_lib`
 - `simple_gpu_array_device`
 - `simple_gpu_array_mlx`
 - `simple_gpu_budget`
@@ -24684,6 +24769,7 @@ Private symbols:
 - `check_followup_request` — subroutine
 - `cleanup_interface` — subroutine
 - `close_model_projector` — subroutine
+- `collect_shc_coverage` — subroutine
 - `continuous_pass_follows` — function
 - `distr_cleanup` — subroutine
 - `distr_execute_iteration` — subroutine
@@ -27931,6 +28017,7 @@ Files:
 - `main/strategies/search/simple_strategy3D_alloc.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_builder`
 - `simple_eul_prob_tab_utils`
 - `simple_pftc_srch_api`
@@ -28221,11 +28308,16 @@ Uses:
 - `iso_fortran_env`
 - `simple_builder`
 - `simple_cmdline`
+- `simple_compute_route`
 - `simple_core_module_api`
 - `simple_defs`
 - `simple_forked_process`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
 - `simple_image`
 - `simple_matcher_2dprep`
+- `simple_matcher_gpu_pass`
 - `simple_matcher_ptcl_batch`
 - `simple_matcher_ptcl_io`
 - `simple_matcher_smpl_and_lplims`
@@ -28234,18 +28326,25 @@ Uses:
 - `simple_ori_utils`
 - `simple_oris`
 - `simple_parameters`
+- `simple_pftc_device`
+- `simple_pftc_device_factory`
 - `simple_pftc_shsrch_grad`
 - `simple_polarft_calc`
+- `simple_polarft_mlx_tester`
 - `simple_projector_pft_batch`
 - `simple_refine3d_strategy`
 - `simple_rnd`
+- `simple_shiftmap_srch`
 - `simple_strategy3d_alloc`
 - `simple_strategy3d_greedy_inpl`
+- `simple_strategy3d_shc`
 - `simple_strategy3d_srch`
 - `simple_strategy3d_utils`
 - `simple_string`
 - `simple_sym`
 - `simple_syslib`
+- `simple_test_pftc_match_fixture`
+- `simple_test_pftc_ref_fixture`
 - `simple_test_polar_fixture`
 - `simple_test_utils`
 - `simple_ui`
@@ -28276,6 +28375,9 @@ Private symbols:
 - `test_rec_state_half_stops_on_eo` — subroutine
 - `test_refine_shift` — subroutine
 - `test_resolve_inplane_e3` — subroutine
+- `test_search_rows_from_device` — subroutine
+- `test_shc_rows_equal_host` — subroutine
+- `test_shc_walk_on_rows` — subroutine
 - `test_store_discrete_solution` — subroutine
 - `test_table_increment_axes` — subroutine
 - `test_view_recovery` — subroutine
@@ -28283,6 +28385,8 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `test_rec_observation_mask::record_and_reread` — subroutine
+- `test_search_rows_from_device::rows_against_host` — subroutine
+- `test_search_rows_from_device::score_batch` — subroutine
 - `test_view_recovery::recover` — subroutine
 
 ---
@@ -28412,6 +28516,7 @@ Files:
 - `main/strategies/search/simple_strategy3D_shc.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_builder`
 - `simple_core_module_api`
 - `simple_oris`
@@ -28463,6 +28568,7 @@ Private symbols:
 - `finish_view_lane` — subroutine
 - `get_disk_rejects` — function
 - `get_view_solution` — subroutine
+- `has_row` — function
 - `inpl_srch` — subroutine
 - `inpl_srch_first` — subroutine
 - `inpl_srch_peaks` — subroutine
@@ -28470,10 +28576,12 @@ Private symbols:
 - `map_srch` — subroutine
 - `new` — subroutine
 - `note_origin_best` — subroutine
+- `note_origin_score` — subroutine
 - `prep4prob` — subroutine
 - `prep4srch` — subroutine
 - `record_shift` — subroutine
 - `refine_extra_pose_continuously` — subroutine
+- `row_best` — subroutine
 - `set_view` — subroutine
 - `store_solution` — subroutine
 - `view_pose` — function
@@ -32313,6 +32421,7 @@ Public symbols:
 - `new_classify3D_refs` — subroutine
 - `new_flex_pca` — subroutine
 - `new_ptcl_consensus` — subroutine
+- `new_ptcl_consensus_report` — subroutine
 - `new_refine3D_states` — subroutine
 - `new_refine3D_states_cavgs` — subroutine
 

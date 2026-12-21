@@ -579,3 +579,47 @@ failure. Both routes still reuse compatible dependencies in `.deps/`. The README
 now use `source build-pixi/add2.bashrc` for Pixi. Removed `scripts/pixi_configure.sh`, which targeted `build/` and
 disabled MLX without a Pixi-provided nvcc. The `build` and `build-nice` task graphs both configure directly
 through `pixi.toml`, leaving CUDA selection to the existing preflight.
+
+### One build folder (2026-12-21)
+
+Hans: one build folder, and the root scripts everyone uses stay. `build-pixi/` is gone. The dependencies were already
+outside `build/` (`.deps/`, keyed by toolchain); the conflict was the CMake cache, which keeps the compilers of its
+first configure. `scripts/simple_build.sh` now reruns the calling root script under `pixi run` (environment
+`SIMPLE_PIXI_ENV`, default `default`) when the checkout has `pixi.toml` and Pixi is installed, unless
+`SIMPLE_NO_PIXI` is set or the shell is already in this checkout's environment; without Pixi it builds with the
+compilers on `PATH` (CI's apt route). `recompile.sh` stops on a tree whose cached Fortran compiler is not the one it
+would use, which also covers the stale cached `USE_MLX=OFF` concern of `1aba016f2`: a fresh build starts from no
+cache. The tasks are `build` (`./compile_clean.sh -DFORTLS=OFF`), `recompile` and `build-nice`
+(`./compile_gui.sh -DFORTLS=OFF`); the scripts take `-DNAME=VALUE` for CMake, which replaces `pixi run configure`.
+The default environment builds the CUDA MLX against the site's CUDA through the preflight (dell, CUDA 12.8 with a
+GCC 14 host compiler), so the scripts do not switch to the `cuda` environment by themselves.
+
+### The latest CUDA (2026-12-21)
+
+Hans: "We need to support the latest cuda." MLX 0.32.4 (and 0.33.0) refuses exactly 13.1, so the limit was our own
+list (12.8, 12.9, 13.0) in `scripts/mlx_cuda_preflight.py` and mlx-fortran's `build_mlx_deps.sh`. Both now take 12.8
+or newer up to 13.x except 13.1, and read the host GCC limit from the toolkit's `crt/host_config.h` (14 for 12.8,
+15 for 13.0 and 13.2, 16 for conda-forge's 13.5). The `cuda` environment moves to `cuda-version` 13.5 (nvcc 13.5.79,
+cuBLAS 13.11; cuDNN and GCC 15.3.0 unchanged; the default environment's lock untouched). A driver that runs only
+CUDA 12 (dell: 550, 12.4) cannot install that environment (Pixi's `__cuda >=13`) and the preflight passes over the
+site's 13.x there by its runtime probe, keeping 12.8. The site's `cuda/13.2` module lacks the `include` and `lib64`
+links beside `targets/`: CMake 3.26 does not find it, CMake 4.5 (Pixi's) does.
+
+### Editor setup (2026-12-21)
+
+SIMPLE no longer installs fortls or registers a Claude Code plugin. The CMake option, target and installer are
+gone. The Pixi tasks call the root scripts without an editor flag. Keep `-DFORTLS=OFF` in `cmake/MLXF.cmake`
+while mlx-fortran enables its own installer by default. Existing editor settings stay with the user.
+
+### Xcode selection (2026-12-21)
+
+With the standalone Command Line Tools selected, `xcrun` missed Metal even after Xcode installed the component.
+On native macOS the MLX preflight now selects the standard Xcode installation for the nested build only.
+An explicit `DEVELOPER_DIR`, a selected Xcode and a supplied `MLXC_ROOT` take precedence. No system setting changes.
+
+On macOS the regression test failed before the change and passed after it. With the standalone tools selected and
+`DEVELOPER_DIR` unset, fresh CPU and Metal configurations passed using cached dependencies. Pixi reconfigured,
+rebuilt and installed with all 15 fast tests passing. The separate `mlx` test passed 11 of 12 groups. The small
+and mirrored projector cubes both gave a relative RMS error of 1.606e-6 against a bound of 1.334e-6. Running
+`test=gpu_route suite=projector_device` with Xcode selected explicitly reproduced both errors using the checkout's
+MLX and mlx-c. The cause remains open.

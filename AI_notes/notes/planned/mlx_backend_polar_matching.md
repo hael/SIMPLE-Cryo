@@ -442,6 +442,15 @@ Recommended when written; all ruled since 2026-12-08 (decision 42), some replace
     carry over. This is not SIMPLE's rule for BLAS, and the policy page of Phase 5 says what follows from it: a
     `brew upgrade` changes the library under SIMPLE, mlx-fortran then stops at its first call with a message
     that asks for a rebuild, and SIMPLE is rebuilt.
+    **Revised 2026-12-21** (Hans: "why are we having a different route to mlx-c on linux and macs ... It would
+    require xcode + stuff on the macs"; of a Mac without the Metal compiler, "We cannot build without MLX. MLX is
+    the whole reason for using the mac"): the build's own on every platform. mlx-fortran gains `MLXF_OWN_MLX`
+    (its search takes only the prefixes in `MLXF_DEPS_ROOT` and builds the pinned MLX 0.32.4 and mlx-c 0.8.0 when
+    absent); `cmake/MLXF.cmake` sets it unless `MLXC_ROOT` names an mlx-c, and no longer passes
+    `MLXF_BUILD_MLX=OFF` on Apple. A Mac without Xcode's Metal toolchain stops with a banner. Owed before the
+    change reaches a Mac: the library's own Metal build has never run (the M5 had no Metal toolchain); on the M5,
+    install Xcode and the toolchain, build, and compare the toys' numbers and SIMPLE's MLX qualification on the
+    own build with those measured on Homebrew's 0.32.4.
 13. **The BLAS exception and its check; the check waits for Linux. Ruled** (2026-12-07, with decision 9: the
     check is left until MLX is turned on on Linux; on macOS each library's symbols are bound in its own
     namespace, so `libmlx`'s calls cannot reach SIMPLE's OpenBLAS nor SIMPLE's reach Accelerate). `AI_notes/policies/blas_policy.md` gains the exception: `libmlx` brings the

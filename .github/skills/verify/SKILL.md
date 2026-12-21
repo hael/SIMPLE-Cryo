@@ -19,11 +19,16 @@ It needs no compiler and takes seconds. The build scripts run it first and stop 
 ## 2. Build what changed
 
 ```bash
-./recompile.sh            # static gate, make, the fast gate, make install; --no-gate leaves the tests out
+./recompile.sh --with-tests   # the tests built, static gate, make, the fast gate, make install
 ```
 
-It keeps the configuration of `build/` and reruns CMake when a source under `src/` was added or removed. A fresh
-tree is built by `./compile_debug.sh` or `./compile_clean.sh`.
+`--with-tests` is the form for verifying: plain `./recompile.sh`, the developers' everyday build, compiles without
+the tests, the static gate and the fast gate, and removes `simple_test_exec`. `--no-gate` leaves the fast gate out.
+It keeps the configuration of `build/` and its build type, and reruns CMake when a source under `src/` was added or
+removed. A fresh tree, or another build type, is built by `./compile_debug.sh` or `./compile_clean.sh`. With Pixi
+installed every script builds inside the checkout's Pixi environment (a scratch copy creates its own `.pixi/` on
+first use); `recompile.sh` stops on a tree configured with other compilers, and `SIMPLE_NO_PIXI=1` keeps a script on
+the compilers on `PATH`.
 
 `make -C build` alone links the executables into `build/production/`. `build/bin/` changes only on
 `make -C build install`, so a run from `build/bin/` after a bare `make` tests the previous build and reports no

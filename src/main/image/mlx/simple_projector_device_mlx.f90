@@ -244,6 +244,7 @@ contains
         call c_f_pointer(c_loc(cmat_exp), parts, [2, dims(1), dims(2), dims(3)])
         cube = mlx_from(parts)
         call self%traffic%called(1)
+        call self%traffic%add_copies(omp_get_wtime() - t0)
         call self%project_cube(cube, lb, ub, vol_bytes, t0, pftsz, nk, hkcoords, nproj, rotmats, refs, status, message)
         call cube%kill()
     end subroutine project
@@ -349,6 +350,7 @@ contains
         character(len=:), allocatable, intent(out)   :: message
         integer(int32), allocatable :: hsel(:), kpos(:), kneg(:)
         type(mlx_array) :: v, box, spec, hsel_a, kpos_a, kneg_a, pos, neg, both, merged, re, im
+        real(real64)    :: t_up, t_eval
         integer(int64)  :: need
         integer         :: n, lo, hi, h, hl, kl, nh, fit
         status  = 1
@@ -380,7 +382,10 @@ contains
         end do
         lo  = (padded - n)/2
         hi  = padded - n - lo
+        t_up   = omp_get_wtime()
         v      = mlx_from(vol)
+        t_eval = omp_get_wtime()
+        call self%traffic%add_copies(t_eval - t_up)
         box    = mlx_fftshift(mlx_pad(v, [lo,lo,lo], [hi,hi,hi]))
         spec   = mlx_rfftn(box, norm=MLX_FFT_NORMS%forward)
         hsel_a = mlx_from(hsel)
@@ -394,6 +399,7 @@ contains
         im     = aimag(merged)
         cube   = mlx_stack([re, im], dim=1)
         call mlx_eval(cube, status=status)
+        call self%traffic%add_wait(omp_get_wtime() - t_eval)
         call self%traffic%called(16)
         if( status /= 0 ) message = 'the expanded volume''s build failed: '//mlx_last_error()
         call v%kill()
@@ -486,8 +492,10 @@ contains
                 return
             endif
             self%seconds(2) = self%seconds(2) + (tb - ta)
+            call self%traffic%add_wait(tb - ta)
             ta = omp_get_wtime()
             self%seconds(3) = self%seconds(3) + (ta - tb)
+            call self%traffic%add_copies(ta - tb)
             !$omp parallel do collapse(2) default(shared) private(d,k,i) schedule(static) proc_bind(close)
             do d = 1, tn
                 do k = 1, nk

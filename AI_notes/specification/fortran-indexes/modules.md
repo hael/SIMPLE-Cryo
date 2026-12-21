@@ -105,7 +105,7 @@
 | `simple_commanders_postprocess_tester` | main/commanders/simple/simple_commanders_postprocess_tester.f90 | 15 |
 | `simple_commanders_preprocess` | main/commanders/simple/simple_commanders_preprocess.f90 | 4 |
 | `simple_commanders_project_cls` | main/commanders/simple/simple_commanders_project_cls.f90 | 3 |
-| `simple_commanders_project_core` | main/commanders/simple/simple_commanders_project_core.f90 | 13 |
+| `simple_commanders_project_core` | main/commanders/simple/simple_commanders_project_core.f90 | 14 |
 | `simple_commanders_project_mov` | main/commanders/simple/simple_commanders_project_mov.f90 | 2 |
 | `simple_commanders_project_ptcl` | main/commanders/simple/simple_commanders_project_ptcl.f90 | 12 |
 | `simple_commanders_ptcl_subset` | main/commanders/simple/simple_commanders_ptcl_subset.f90 | 1 |
@@ -131,7 +131,7 @@
 | `simple_commanders_stream_p06_pool2D` | main/commanders/stream/simple_commanders_stream_p06_pool2D.f90 | 2 |
 | `simple_commanders_stream_p07_solve3D_multistate` | main/commanders/stream/simple_commanders_stream_p07_solve3D_multistate.f90 | 2 |
 | `simple_commanders_test_class` | main/commanders/test/simple_commanders_test_class.f90 | 54 |
-| `simple_commanders_test_highlevel` | main/commanders/test/simple_commanders_test_highlevel.f90<br>main/commanders/test/simple_commanders_test_highlevel_addon.f90<br>main/commanders/test/simple_commanders_test_highlevel_automask.f90<br>main/commanders/test/simple_commanders_test_highlevel_center.f90<br>main/commanders/test/simple_commanders_test_highlevel_class_student.f90<br>main/commanders/test/simple_commanders_test_highlevel_cont.f90<br>main/commanders/test/simple_commanders_test_highlevel_fixture.f90<br>main/commanders/test/simple_commanders_test_highlevel_flex.f90<br>main/commanders/test/simple_commanders_test_highlevel_frac.f90<br>main/commanders/test/simple_commanders_test_highlevel_masterref.f90<br>main/commanders/test/simple_commanders_test_highlevel_matchbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_msworkflows.f90<br>main/commanders/test/simple_commanders_test_highlevel_pose.f90<br>main/commanders/test/simple_commanders_test_highlevel_rec.f90<br>main/commanders/test/simple_commanders_test_highlevel_recbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_refinement_loop.f90<br>main/commanders/test/simple_commanders_test_highlevel_sieve2.f90<br>main/commanders/test/simple_commanders_test_highlevel_stream.f90<br>main/commanders/test/simple_commanders_test_highlevel_suite.f90<br>main/commanders/test/simple_commanders_test_highlevel_workflow.f90 | 302 |
+| `simple_commanders_test_highlevel` | main/commanders/test/simple_commanders_test_highlevel.f90<br>main/commanders/test/simple_commanders_test_highlevel_addon.f90<br>main/commanders/test/simple_commanders_test_highlevel_automask.f90<br>main/commanders/test/simple_commanders_test_highlevel_center.f90<br>main/commanders/test/simple_commanders_test_highlevel_class_student.f90<br>main/commanders/test/simple_commanders_test_highlevel_cont.f90<br>main/commanders/test/simple_commanders_test_highlevel_fixture.f90<br>main/commanders/test/simple_commanders_test_highlevel_flex.f90<br>main/commanders/test/simple_commanders_test_highlevel_frac.f90<br>main/commanders/test/simple_commanders_test_highlevel_masterref.f90<br>main/commanders/test/simple_commanders_test_highlevel_matchbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_msworkflows.f90<br>main/commanders/test/simple_commanders_test_highlevel_pose.f90<br>main/commanders/test/simple_commanders_test_highlevel_rec.f90<br>main/commanders/test/simple_commanders_test_highlevel_recbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_refinement_loop.f90<br>main/commanders/test/simple_commanders_test_highlevel_sieve2.f90<br>main/commanders/test/simple_commanders_test_highlevel_stream.f90<br>main/commanders/test/simple_commanders_test_highlevel_suite.f90<br>main/commanders/test/simple_commanders_test_highlevel_workflow.f90 | 303 |
 | `simple_commanders_test_single` | main/commanders/test/simple_commanders_test_single.f90 | 47 |
 | `simple_commanders_test_stream` | main/commanders/test/simple_commanders_test_stream.f90 | 6 |
 | `simple_commanders_validate` | main/commanders/simple/simple_commanders_validate.f90 | 3 |
@@ -300,8 +300,8 @@
 | `simple_gpu_kernel_text` | main/mlx/mlx/simple_gpu_kernel_text.f90 | 0 |
 | `simple_gpu_lifetime_tester` | main/commanders/test/simple_gpu_lifetime_tester.f90 | 12 |
 | `simple_gpu_open` | main/mlx/simple_gpu_open.f90 | 2 |
-| `simple_gpu_traffic` | main/mlx/simple_gpu_traffic.f90 | 23 |
-| `simple_gpu_traffic_tester` | main/mlx/simple_gpu_traffic_tester.f90 | 4 |
+| `simple_gpu_traffic` | main/mlx/simple_gpu_traffic.f90 | 27 |
+| `simple_gpu_traffic_tester` | main/mlx/simple_gpu_traffic_tester.f90 | 5 |
 | `simple_gridding` | main/interp/simple_gridding.f90 | 3 |
 | `simple_gtk_display_panel` | main/gtk/simple_gtk_display_panel.f90 | 20 |
 | `simple_gtk_draw` | main/gtk/simple_gtk_draw.f90 | 10 |
@@ -390,7 +390,7 @@
 | `simple_master_layout` | main/resources/simple_master_layout.f90 | 4 |
 | `simple_matcher_2Dprep` | main/strategies/search/simple_matcher_2Dprep.f90 | 6 |
 | `simple_matcher_3Drec` | main/volume/simple_matcher_3Drec.f90 | 5 |
-| `simple_matcher_gpu_pass` | main/strategies/search/simple_matcher_gpu_pass.f90 | 8 |
+| `simple_matcher_gpu_pass` | main/strategies/search/simple_matcher_gpu_pass.f90 | 11 |
 | `simple_matcher_gpu_ptcls` | main/strategies/search/simple_matcher_gpu_ptcls.f90 | 15 |
 | `simple_matcher_memory` | main/strategies/search/simple_matcher_memory.f90 | 4 |
 | `simple_matcher_memory_tester` | main/strategies/search/simple_matcher_memory_tester.f90 | 2 |
@@ -538,9 +538,11 @@
 | `simple_pspec_thumb_iter` | main/preprocess/simple_pspec_thumb_iter.f90 | 1 |
 | `simple_pspecs` | main/class/simple_pspecs.f90 | 5 |
 | `simple_ptcl_consensus` | main/ori/simple_ptcl_consensus.f90 | 26 |
-| `simple_ptcl_consensus_strategy` | main/strategies/parallelization/simple_ptcl_consensus_strategy.f90 | 16 |
-| `simple_ptcl_consensus_tester` | main/ori/simple_ptcl_consensus_tester.f90 | 7 |
-| `simple_ptcl_layout` | main/project/simple_ptcl_layout.f90 | 2 |
+| `simple_ptcl_consensus_reference` | main/project/simple_ptcl_consensus_reference.f90 | 3 |
+| `simple_ptcl_consensus_reference_tester` | main/project/simple_ptcl_consensus_reference_tester.f90 | 10 |
+| `simple_ptcl_consensus_strategy` | main/strategies/parallelization/simple_ptcl_consensus_strategy.f90 | 19 |
+| `simple_ptcl_consensus_tester` | main/ori/simple_ptcl_consensus_tester.f90 | 8 |
+| `simple_ptcl_layout` | main/project/simple_ptcl_layout.f90 | 3 |
 | `simple_ptcl_prep_device` | main/image/simple_ptcl_prep_device.f90 | 10 |
 | `simple_ptcl_prep_device_factory` | main/image/simple_ptcl_prep_device_factory.f90 | 1 |
 | `simple_ptcl_prep_device_mlx` | main/image/mlx/simple_ptcl_prep_device_mlx.f90 | 13 |
@@ -569,7 +571,7 @@
 | `simple_qsys_slurm` | utils/qsys/simple_qsys_slurm.f90 | 4 |
 | `simple_quality_logistic` | main/quality/simple_quality_logistic.f90<br>main/quality/simple_quality_logistic_tester.f90 | 25 |
 | `simple_ran_tabu` | utils/math/simple_ran_tabu.f90 | 14 |
-| `simple_rec3D_exec` | main/strategies/parallelization/simple_rec3D_exec.f90 | 73 |
+| `simple_rec3D_exec` | main/strategies/parallelization/simple_rec3D_exec.f90 | 76 |
 | `simple_rec3D_service` | main/strategies/parallelization/simple_rec3D_service.f90 | 12 |
 | `simple_rec3D_service_tester` | main/strategies/parallelization/simple_rec3D_service_tester.f90 | 45 |
 | `simple_rec3D_strategy` | main/strategies/parallelization/simple_rec3D_strategy.f90<br>main/strategies/parallelization/simple_rec3D_strategy_tester.f90 | 22 |
@@ -603,7 +605,7 @@
 | `simple_refine3D_stage_plan` | main/refine3D/simple_refine3D_stage_plan.f90 | 1 |
 | `simple_refine3D_startup` | main/refine3D/simple_refine3D_startup.f90<br>main/refine3D/simple_refine3D_startup_tester.f90 | 9 |
 | `simple_refine3D_states_controller` | main/refine3D/simple_refine3D_states_controller.f90 | 32 |
-| `simple_refine3D_strategy` | main/strategies/parallelization/simple_refine3D_strategy.f90<br>main/strategies/parallelization/simple_refine3D_strategy_tester.f90 | 76 |
+| `simple_refine3D_strategy` | main/strategies/parallelization/simple_refine3D_strategy.f90<br>main/strategies/parallelization/simple_refine3D_strategy_tester.f90 | 77 |
 | `simple_refine3D_workflow_controller` | main/refine3D/simple_refine3D_workflow_controller.f90 | 10 |
 | `simple_relion` | main/star/simple_relion.f90 | 12 |
 | `simple_resource_demand` | main/resources/simple_resource_demand.f90 | 13 |
@@ -684,12 +686,12 @@
 | `simple_strategy3D_greedy` | main/strategies/search/simple_strategy3D_greedy.f90 | 4 |
 | `simple_strategy3D_greedy_inpl` | main/strategies/search/simple_strategy3D_greedy_inpl.f90 | 4 |
 | `simple_strategy3D_greedy_sub` | main/strategies/search/simple_strategy3D_greedy_sub.f90 | 4 |
-| `simple_strategy3D_inplane_tester` | main/strategies/search/simple_strategy3D_inplane_tester.f90 | 27 |
+| `simple_strategy3D_inplane_tester` | main/strategies/search/simple_strategy3D_inplane_tester.f90 | 32 |
 | `simple_strategy3D_matcher` | main/strategies/search/simple_strategy3D_matcher.f90 | 18 |
 | `simple_strategy3D_pftc` | main/strategies/search/simple_strategy3D_pftc.f90 | 0 |
 | `simple_strategy3D_prob` | main/strategies/search/probabilistic/simple_strategy3D_prob.f90 | 7 |
 | `simple_strategy3D_shc` | main/strategies/search/simple_strategy3D_shc.f90 | 4 |
-| `simple_strategy3D_srch` | main/strategies/search/simple_strategy3D_srch.f90 | 21 |
+| `simple_strategy3D_srch` | main/strategies/search/simple_strategy3D_srch.f90 | 24 |
 | `simple_strategy3D_utils` | main/strategies/search/simple_strategy3D_utils.f90 | 5 |
 | `simple_strategy_class_student` | main/strategies/parallelization/simple_strategy_class_student.f90 | 19 |
 | `simple_strategy_pose_student` | main/strategies/parallelization/simple_strategy_pose_student.f90 | 32 |
@@ -787,7 +789,7 @@
 | `simple_ui_filter` | main/ui/simple/simple_ui_filter.f90 | 6 |
 | `simple_ui_hash` | main/ui/simple_ui_hash.f90 | 2 |
 | `simple_ui_hash_tester` | main/ui/simple_ui_hash_tester.f90 | 8 |
-| `simple_ui_heterogeneity` | main/ui/simple/simple_ui_heterogeneity.f90 | 6 |
+| `simple_ui_heterogeneity` | main/ui/simple/simple_ui_heterogeneity.f90 | 7 |
 | `simple_ui_image` | main/ui/simple/simple_ui_image.f90 | 11 |
 | `simple_ui_mask` | main/ui/simple/simple_ui_mask.f90 | 5 |
 | `simple_ui_modules` | main/ui/simple_ui_modules.f90 | 0 |

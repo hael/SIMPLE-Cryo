@@ -93,6 +93,9 @@ string(APPEND CMAKE_Fortran_FLAGS
        # SIMPLE consistently uses kill for lifecycle methods; the GNU signal
        # intrinsic is not intended at those declaration sites.
        " -Wno-intrinsic-shadow"
+       # An internal procedure passed as an argument needs a trampoline (json-fortran's callbacks, two in SIMPLE).
+       # On the heap, not the stack, so the executables need no executable stack (GCC 14; the default on macOS).
+       " -ftrampoline-impl=heap"
        " -D__FILENAME__='\"\\$(notdir \\$<)\"'")
 
 # Release flags for Fortran

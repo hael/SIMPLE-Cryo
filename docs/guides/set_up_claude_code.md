@@ -14,12 +14,11 @@ recipe covers interactive work, in a terminal or in the VS Code extension.
 ## How the setup is layered
 
 A Claude Code session in a SIMPLE checkout reads its instructions and settings
-from four places. Only the first one comes with `git clone`.
+from three places. Only the first one comes with `git clone`.
 
 | Layer | Where | What it holds | Who sets it up |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Repository | `AGENTS.md` (which `CLAUDE.md` imports), the folder `CLAUDE.md` files, `.claude/skills` (a link to `.github/skills`), `.claude/settings.json` | How to work in SIMPLE: skill routing, layering, Fortran and compile-time rules, the build and test cycle, the permissions for build and test commands, the Git commands that discard, rewrite or publish work denied (`git push` among them), and a hook that runs the static checks when a session ends a turn on a changed tree | Tracked; nothing to do |
-| Build tree | `build/tools/fortls`, `build/claude-plugins`, `.claude/settings.local.json` | The Fortran language server plugin (diagnostics after edits, go-to-definition) | The first build (step 5) |
 | Machine | `~/.bashrc`, `~/.claude/CLAUDE.md`, `~/.claude/settings.json` | Toolchain, disks, version-control policy, things the agent must not do, the default model | You and the session (steps 2, 3, 6) |
 | Memory | `~/.claude/projects/<checkout path>/memory/` | Facts sessions learn on this machine (timings, quirks, run state) | Sessions write it themselves |
 
@@ -73,9 +72,9 @@ sudo dnf install -y gcc-toolset-15 gcc-toolset-15-gcc-gfortran gcc-toolset-15-gc
 sudo dnf install -y ripgrep     # from EPEL on enterprise Linux
 ```
 
-On macOS, follow the "New Mac Installation" section of
-[docs/installation.md](../installation.md) (Homebrew GCC, make and FFTW;
-SIMPLE builds its own OpenBLAS).
+On macOS, select the macOS tab under
+[Install the dependencies](../installation.md#install-the-dependencies) for the Homebrew toolchain and libraries.
+SIMPLE builds its own OpenBLAS.
 
 ## Step 3. Make the toolchain visible to every shell (the session proposes, you approve)
 
@@ -145,14 +144,7 @@ only when the gate passes. Use `./compile_debug.sh` for a debug build. If
 `find_package(Python3)` picks an interpreter older than 3.7, pass
 `-DPython3_EXECUTABLE=<a newer python3>` to CMake.
 
-The first build also sets up the Fortran language server (option `FORTLS`, on
-by default; see `scripts/CMakeLists.txt` and `cmake/InstallFortls.cmake`). It
-installs a pinned fortls in `build/tools/fortls` and registers the plugin
-`fortls-lsp@simple-build` for this checkout in `.claude/settings.local.json`.
-That file is never committed: Claude Code keeps it in your global git ignore
-file. Registration needs network access and the `claude` CLI on `PATH` (or
-`CLAUDE_CLI` set). Without them the build only warns. **Start a new session
-after the first build** to load the plugin. `/plugin` then lists it.
+If you want a Fortran language server, configure it separately in your editor.
 
 Then check that the installed programs run:
 
@@ -231,7 +223,7 @@ Make a trivial edit, for example to a comment in a module of `src/main/ori`,
 and run the day-to-day loop:
 
 ```bash
-./recompile.sh                                  # make -C build, fast gate, make install
+./recompile.sh --with-tests                     # tests built, make -C build, fast gate, make install
 build/bin/simple_test_exec test=unit_ori        # the touched area's suite
 git diff --stat                                 # the change is in the working tree, uncommitted
 ```
@@ -252,8 +244,9 @@ policies. This section only shows how the cycle maps onto them.
 2. **Code.** Choose the narrowest workflow skill (routing in `AGENTS.md`);
    the folder guides load by themselves as files are read. Follow
    the layering and compile-time policies that `AGENTS.md` names.
-3. **Compile.** Run `./recompile.sh`, which is `make -C build -j<n>`, the fast
-   gate, then install. A new source file under `src/` triggers a CMake rerun
+3. **Compile.** Run `./recompile.sh --with-tests`, which builds the tests,
+   runs `make -C build -j<n>`, the fast gate, then installs. Plain
+   `./recompile.sh` is faster and leaves the tests out. A new source file under `src/` triggers a CMake rerun
    by itself.
 4. **Test.** Run the touched area's `simple_test_exec test=unit_<area>`, then
    the high-level entries the change affects (`simple_test_exec test=list`
@@ -302,10 +295,6 @@ session without the line is refused, and your own commits are not asked for one.
 - **The agent compiles with the wrong compiler, or `make` cannot find
   `gfortran`.** The toolchain lines are after the interactive-shell check in
   `~/.bashrc`. Move them up and start a new session.
-- **No Fortran diagnostics after edits.** The session started before the first
-  build registered the plugin. Start a new one. If the build warned that
-  `fortls-lsp` was not registered, set `CLAUDE_CLI` to the `claude`
-  executable and run `make -C build fortls`.
 - **The fast gate fails on `guide_imports`.** A folder `CLAUDE.md`
   names a skill that does not exist. Claude Code silently drops a broken
   import, so the gate is what catches it.

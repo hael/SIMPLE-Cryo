@@ -8,7 +8,7 @@ use simple_sigma2_state_file,      only: sigma2_state_digest_begin, sigma2_state
 implicit none
 private
 
-public :: ptcl_layout_digest
+public :: ptcl_layout_digest, ptcl_image_digest
 
 ! Digest of (lineage, stack reference and index of every row); 0 when the layout is undefined
 interface ptcl_layout_digest
@@ -85,5 +85,37 @@ contains
         call stack_refs(:)%kill
         deallocate(stack_refs, stack_ids, stack_indices)
     end function ptcl_layout_digest_project
+
+    ! Images of every row: the stack file name without its directory, and the index in that stack. A copied or moved
+    ! project keeps this digest, so a record kept apart from the project can name its particles; 0 when undefined
+    function ptcl_image_digest( project, particles ) result( digest )
+        use simple_fileio, only: basename
+        type(sp_project), intent(in) :: project
+        class(oris),      intent(in) :: particles
+        character(len=*), parameter   :: IMAGE_LINEAGE = 'particle images'
+        type(string),     allocatable :: stack_refs(:)
+        integer,          allocatable :: stack_ids(:), stack_indices(:)
+        integer(int64) :: digest
+        type(string)   :: stack_ref
+        integer        :: i, nptcls, nstks
+        digest = 0_int64
+        nptcls = particles%get_noris(consider_state=.false.)
+        nstks  = project%os_stk%get_noris(consider_state=.false.)
+        if( nptcls < 1 .or. nstks < 1 ) return
+        allocate(stack_refs(nstks), stack_ids(nptcls), stack_indices(nptcls))
+        do i = 1, nstks
+            stack_ref     = project%os_stk%get_str(i, 'stk')
+            stack_ref     = trim(adjustl(stack_ref%to_char()))
+            stack_refs(i) = basename(stack_ref)
+        enddo
+        do i = 1, nptcls
+            stack_ids(i)     = particles%get_int(i, 'stkind')
+            stack_indices(i) = particles%get_int(i, 'indstk')
+        enddo
+        digest = ptcl_layout_digest_arrays(IMAGE_LINEAGE, stack_refs, stack_ids, stack_indices)
+        call stack_ref%kill
+        call stack_refs(:)%kill
+        deallocate(stack_refs, stack_ids, stack_indices)
+    end function ptcl_image_digest
 
 end module simple_ptcl_layout

@@ -15,8 +15,46 @@ contains
     subroutine run_all_gpu_traffic_tests()
         write(*,'(A)') '**** running all GPU traffic tests ****'
         call test_counters()
+        call test_steps()
         call test_budget()
     end subroutine run_all_gpu_traffic_tests
+
+    ! A step's record is what crossed between two readings of a pass's record: calls, bytes by kind and seconds are
+    ! differences, the memory figures are not carried, and copies stay unknown until the pass has timed one; steps
+    ! added up give the pass's totals back
+    subroutine test_steps()
+        type(gpu_traffic) :: pass, before, step1, step2, total
+        write(*,'(A)') 'test_steps'
+        call pass%new
+        call pass%called(2)
+        call pass%add_sent(GPU_SENT_REFS, 100_int64)
+        call pass%add_wait(0.5_real64)
+        before = pass
+        step1  = pass%since(total)
+        call assert_true(step1%calls() == 2_int64 .and. step1%total_sent() == 100_int64, 'against a new record a step is the pass so far')
+        call assert_true(step1%copy_seconds() < 0._real64, 'a step of a pass without a timed copy has none')
+        call pass%called(3)
+        call pass%add_sent(GPU_SENT_PTCLS, 40_int64)
+        call pass%add_fetched(GPU_FETCHED_DENSE, 12_int64)
+        call pass%add_wait(0.25_real64)
+        call pass%add_copies(0.125_real64)
+        call pass%note_memory(700_int64, 300_int64)
+        step2 = pass%since(before)
+        call assert_true(step2%calls() == 3_int64, 'a step counts the calls since the earlier reading')
+        call assert_true(step2%bytes_sent(GPU_SENT_REFS) == 0_int64 .and. step2%bytes_sent(GPU_SENT_PTCLS) == 40_int64, 'and the bytes sent by kind')
+        call assert_true(step2%total_sent() == 40_int64 .and. step2%total_fetched() == 12_int64, 'the totals are over the kinds')
+        call assert_true(pass%total_sent() == 140_int64, 'the pass''s total is untouched by a reading')
+        call assert_true(abs(step2%wait_seconds() - 0.25_real64) < 1.e-12_real64, 'the wait is the step''s')
+        call assert_true(abs(step2%copy_seconds() - 0.125_real64) < 1.e-12_real64, 'the first timed copy is the step''s whole')
+        call assert_true(step2%peak_bytes() == -1_int64 .and. step2%active_bytes() == -1_int64, 'a step carries no memory figure')
+        call total%absorb(step1)
+        call assert_true(total%copy_seconds() < 0._real64, 'a sum of steps without a timed copy has none')
+        call total%absorb(step2)
+        call assert_true(total%calls() == pass%calls() .and. total%total_sent() == pass%total_sent() .and. &
+            &total%total_fetched() == pass%total_fetched(), 'the steps add up to the pass')
+        call assert_true(abs(total%wait_seconds() - pass%wait_seconds()) < 1.e-12_real64 .and. &
+            &abs(total%copy_seconds() - pass%copy_seconds()) < 1.e-12_real64, 'in seconds too')
+    end subroutine test_steps
 
     ! The budget's arithmetic on devices of 80, 16 and unknown bytes: the share is the device over the parts less
     ! the runtime's reserve (4 GiB of memory shared with the host, 1 GiB of a card's own), a tile is half of it

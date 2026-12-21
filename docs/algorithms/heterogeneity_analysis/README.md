@@ -17,7 +17,8 @@ particle poses:
   external reference set, then reconstructs data-derived state maps before
   continuing refinement.
 - [`ptcl_consensus`](#particle-consensus) combines state assignments or particle
-  poses from repeated runs on the same images.
+  poses from repeated runs on the same images, and `ptcl_consensus_report`
+  scores a later run against the saved consensus.
 
 ## Particle consensus
 
@@ -163,12 +164,52 @@ with all other runs. Two runs always tie. Ties within 0.00001° favour the
 first listed run. A medoid of zero means there were no common supported
 rows. The fitted statistics remain available even in this case.
 
-For development tests, build a reference once from baseline restarts and
-keep the new run out of the reference table. The Fortran routine
-`simple_ptcl_consensus::compare_orientations` registers a candidate
-`ptcl3D` field against that saved reference without changing either field.
-Compare the same particle rows across candidates and check coverage along
-with the angles.
+### Scoring a later run against a saved consensus
+
+A 3D pose or joint fit also writes **`consensus_reference.txt`**, a small text
+file that holds the consensus without the project. It lists one line per
+particle with a supported pose: the project row, half, state, Euler angles in
+degrees and shift in pixels. Fallback rows are left out. The header gives the
+point group, box, pixel size and a checksum of the particle images, computed
+from the stack file names without their directories and the image index in
+each stack. The file stays valid when the data move to another directory or
+machine, so it can be kept beside test data and reused.
+
+To ask how far another run on the same particles is from that consensus, run
+`ptcl_consensus_report` on its project:
+
+~~~shell
+simple_exec prg=ptcl_consensus_report projfile=run6.simple infile=consensus_reference.txt
+~~~
+
+The project must hold the same images in the same order, with the same halves,
+box and pixel size, and must have been solved with the reference's point group.
+A project of other images is refused. The command reads the project and changes
+nothing in it. It registers the run to the reference separately for each state
+and half, allowing a different state numbering, frame and hand, as the
+consensus fit does. It then measures the full rotation angle of every particle
+modulo the point group. Shifts are not compared.
+
+The results go to two files in the run directory. **`consensus_agreement.csv`**
+has one row per reference state and a final row with state zero for all states.
+`candidate_state` and `hand` give the run's label for that state and whether
+the state is mirrored. `reference_n` counts the reference poses. Of these,
+`unmeasured_n` have no pose in the run, `relabelled_n` are in another state and
+`rejected_n` are deselected. The angle columns `n`, `mean_deg`, `median_deg`,
+`rms_deg`, `p95_deg`, `max_deg` and `n_gt_10_deg` summarize the scored
+particles. `within_10_deg_fraction` divides the scored particles within 10° by
+all reference poses, so a run cannot improve it by dropping difficult particles.
+**`consensus_agreement_particles.csv`** gives each reference particle's half,
+state, the run's state in the reference numbering, the outcome and the angle.
+
+Agreement with a consensus measures reproducibility, not accuracy: runs on the
+same images can share errors. Build the reference from baseline runs and keep
+the run being judged out of its table. In Fortran tests,
+`simple_ptcl_consensus_reference::read_consensus_reference` reads the file into
+a reference field for a project, and
+`simple_ptcl_consensus::compare_orientations` registers the project's `ptcl3D`
+field against it without changing either. Compare the same particle rows across
+candidates and check coverage along with the angles.
 
 ## Shared discrete-state model
 

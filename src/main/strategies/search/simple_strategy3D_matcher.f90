@@ -4,7 +4,7 @@ use, intrinsic :: iso_fortran_env, only: int64, real64
 use simple_pftc_srch_api
 use simple_matcher_refvol_utils
 use simple_matcher_ptcl_batch
-use simple_strategy3D_alloc,        only: clean_strategy3D, prep_strategy3D, closest_direction
+use simple_strategy3D_alloc,        only: clean_strategy3D, prep_strategy3D, closest_direction, s3D
 use simple_matcher_gpu_ptcls,       only: gpu_ptcl_flow
 use simple_gpu_array_device,        only: gpu_array
 use simple_gpu_device,              only: release_gpu_cache
@@ -82,7 +82,7 @@ contains
         class(eul_prob_tab),     allocatable, target :: eulprob_obj_part ! the part's assignment (a neighbourhood table on the pipeline's prob_neigh route)
         type(prob_insert_poses), target              :: extra_poses      ! the weighted insertion's poses of this part (topk > 1)
         type(matcher_gpu_pass),  target              :: gpu_pass         ! the pass's route, budget and traffic, and its steps on the card
-        logical        :: l_match_step, l_view_step, l_card_resid, l_card_view_resid
+        logical        :: l_match_step, l_view_step, l_rows_step, l_card_resid, l_card_view_resid
         integer(int64) :: gpu_cache_active, gpu_cache_left
         type :: strategy3D_per_ptcl
             class(strategy3D), pointer :: ptr => null()
@@ -141,6 +141,11 @@ contains
         integer(timer_int_kind) :: t_fill_tab, t_assign
         real                    :: lp_cone
         integer                 :: neff_nglob, neff_rank0
+        ! refine=shc: the greedy scans and the climbs of the pass, the references the climbs evaluated, the climbs that
+        ! evaluated all, the active references of one search, and the climbs' thread-seconds by step
+        integer(int64) :: shc_counts(4)
+        integer        :: shc_nrefs_active
+        real(dp)       :: shc_secs(3)
         p_ptr => params
         b_ptr => build
         call check_pass_team('refine3D_exec')
@@ -250,6 +255,9 @@ contains
             t_prep_orisrch  = tic()
         endif
         call prep_strategy3D(p_ptr, b_ptr)
+        ! the classic climb's scores from the card: its references are loaded once the search knows which states exist
+        call gpu_pass%load_rows(p_ptr, b_ptr%pftc, batchsz_max)
+        gpu_resident = max(gpu_resident, gpu_pass%resident)
         ! the polar shift map of the classic modes under the key
         l_map_classic = p_ptr%l_centring .and. p_ptr%l_doshift .and. .not. str_has_substr(p_ptr%refine, 'prob')
         if( l_map_classic ) call setup_shiftmap_srch(p_ptr, b_ptr)
@@ -307,6 +315,7 @@ contains
             call build_batch_particles_local()
             if( ctrl%do_pipeline ) call pipeline_batch()
             if( ctrl%do_bench ) t_align = tic()
+            call gpu_pass%score_rows(b_ptr%pftc, pinds(batch_start:batch_end), batch_start)
             t_region = omp_get_wtime()
             ! a particle's cost varies, so the schedule is dynamic: a particle is searched whole by one thread, so the
             ! order changes only which thread, and so which random draws, it meets
@@ -365,6 +374,14 @@ contains
         frac_greedy = 0.0
         if( any(cnt_greedy > 0) .and. any(cnt_all > 0) )then
             frac_greedy = real(sum(cnt_greedy)) / real(sum(cnt_all))
+        endif
+        shc_counts = 0_int64
+        shc_secs   = 0._dp
+        shc_nrefs_active = 0
+        if( allocated(s3D%shc_walks) )then
+            shc_counts = [int(sum(cnt_greedy), int64), sum(s3D%shc_walks), sum(s3D%shc_refs_eval), sum(s3D%shc_full)]
+            shc_secs   = sum(s3D%shc_secs, dim=2)
+            shc_nrefs_active = p_ptr%nspace * count(s3D%state_exists)
         endif
         ! a continuous followup pass leaves the greedy fraction of the discrete search it follows
         if( .not. p_ptr%l_cont_followup ) call b_ptr%spproj_field%set_all2single('frac_greedy', frac_greedy)
@@ -531,6 +548,16 @@ contains
             write(fnr,'(a,i0)') 'match3D RSS after reconstruction (bytes): ', rss_after_reconstruction
             write(fnr,'(a,f0.3)') 'match3D RSS after reconstruction (GiB)  : ', rss_after_reconstruction_gib
             write(fnr,'(a,i0)') 'match3D node memory in use (bytes)  : ', get_node_mem_in_use_bytes()
+            if( trim(ctrl%refine_mode) == 'shc' )then
+                write(fnr,'(a,i0)') 'match3D shc active references       : ', shc_nrefs_active
+                write(fnr,'(a,i0)') 'match3D shc greedy scans            : ', shc_counts(1)
+                write(fnr,'(a,i0)') 'match3D shc climbs                  : ', shc_counts(2)
+                write(fnr,'(a,i0)') 'match3D shc climb references evaluated: ', shc_counts(3)
+                write(fnr,'(a,i0)') 'match3D shc climbs without improvement: ', shc_counts(4)
+                write(fnr,'(a,i0)') 'match3D shc scores from the GPU     : ', gpu_pass%rows_scored
+                write(fnr,'(a,i0)') 'match3D shc scores the search read  : ', shc_counts(3) + shc_counts(1) * int(shc_nrefs_active, int64)
+                write(fnr,'(a,f0.3)') 'match3D shc GPU scoring wall (s)    : ', gpu_pass%rows_secs
+            endif
             call write_sigma2_bench_context(fnr, 'match3D', nptcls2update)
             write(fnr,'(a,a)') 'match3D compute route               : ', gpu_pass%route%describe()
             if( gpu_pass%on_gpu() )then
@@ -574,38 +601,43 @@ contains
             endif
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** TIMINGS (s) ***'
-            write(fnr,'(a,1x,f0.2)') 'match3D startup/setup              :', rt_startup
-            write(fnr,'(a,1x,f0.2)') 'match3D particle buffer fill       :', rt_fill
-            write(fnr,'(a,1x,f0.2)') 'match3D particle reading           :', reads_srch%rt_read
-            write(fnr,'(a,1x,f0.2)') 'match3D particle preparation       :', &
+            write(fnr,'(a,1x,f0.3)') 'match3D startup/setup              :', rt_startup
+            write(fnr,'(a,1x,f0.3)') 'match3D particle buffer fill       :', rt_fill
+            write(fnr,'(a,1x,f0.3)') 'match3D particle reading           :', reads_srch%rt_read
+            write(fnr,'(a,1x,f0.3)') 'match3D particle preparation       :', &
                 &rt_build_batch_ptcls + rt_alloc_ptcl_imgs - reads_srch%rt_read
-            write(fnr,'(a,1x,f0.2)') 'match3D reference preparation      :', rt_prep_refs + rt_memoize_refs + rt_cart_refs
+            write(fnr,'(a,1x,f0.3)') 'match3D reference preparation      :', rt_prep_refs + rt_memoize_refs + rt_cart_refs
             if( ctrl%do_pipeline )then
                 write(fnr,'(a,i0)') 'match3D pipeline context (bytes)    : ', pipeline_bytes
                 write(fnr,'(a,i0)') 'match3D pipeline budget (bytes)     : ', pipeline_budget
-                write(fnr,'(a,1x,f0.2)') 'match3D table fill                 :', rt_fill_tab
-                write(fnr,'(a,1x,f0.2)') 'match3D assignment                 :', rt_assign
+                write(fnr,'(a,1x,f0.3)') 'match3D table fill                 :', rt_fill_tab
+                write(fnr,'(a,1x,f0.3)') 'match3D assignment                 :', rt_assign
                 call write_fill_profile_bench(fnr, 'match3D', fill_prof, p_ptr%nstates)
             endif
-            write(fnr,'(a,1x,f0.2)') 'match3D orientation search         :', rt_prep_orisrch + rt_align
-            write(fnr,'(a,1x,f0.2)') 'match3D project metadata I/O       :', rt_projio
-            write(fnr,'(a,1x,f0.2)') 'match3D partial reconstruction     :', rt_rec
-            write(fnr,'(a,1x,f0.2)') 'match3D partial rec particle reading:', reads_rec%rt_read
-            write(fnr,'(a,1x,f0.2)') 'match3D partial reconstruction thread-s:', rt_rec * real(p_ptr%nthr, kind(rt_rec))
+            write(fnr,'(a,1x,f0.3)') 'match3D orientation search         :', rt_prep_orisrch + rt_align
+            write(fnr,'(a,1x,f0.3)') 'match3D project metadata I/O       :', rt_projio
+            write(fnr,'(a,1x,f0.3)') 'match3D partial reconstruction     :', rt_rec
+            write(fnr,'(a,1x,f0.3)') 'match3D partial rec particle reading:', reads_rec%rt_read
+            write(fnr,'(a,1x,f0.3)') 'match3D partial reconstruction thread-s:', rt_rec * real(p_ptr%nthr, kind(rt_rec))
             call write_sigma2_bench_timings(fnr, 'match3D', rt_sigma2_write)
-            write(fnr,'(a,1x,f0.2)') 'match3D total time                 :', rt_tot
-            write(fnr,'(a,1x,f0.2)') 'match3D total thread-s             :', rt_tot * real(p_ptr%nthr, kind(rt_tot))
-            write(fnr,'(a,1x,f0.2)') 'match3D % accounted for            :', &
+            write(fnr,'(a,1x,f0.3)') 'match3D total time                 :', rt_tot
+            write(fnr,'(a,1x,f0.3)') 'match3D total thread-s             :', rt_tot * real(p_ptr%nthr, kind(rt_tot))
+            write(fnr,'(a,1x,f0.3)') 'match3D % accounted for            :', &
                 &((rt_startup + rt_fill + rt_build_batch_ptcls + rt_alloc_ptcl_imgs + rt_prep_refs + rt_cart_refs + &
                 &  rt_memoize_refs + rt_prep_orisrch + rt_fill_tab + rt_assign + rt_align + rt_projio + rt_rec + &
                 &  rt_sigma2_write) / rt_tot) * 100.
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** THREAD-SECONDS (summed over threads; not wall time) ***'
-            write(fnr,'(a,1x,f0.2)') 'match3D search                     :', ts_search
-            write(fnr,'(a,1x,f0.2)') 'match3D search region wall time    :', wall_search
+            write(fnr,'(a,1x,f0.3)') 'match3D search                     :', ts_search
+            write(fnr,'(a,1x,f0.3)') 'match3D search region wall time    :', wall_search
             write(fnr,'(a,1x,i0)')   'match3D search threads             :', nthr_team
             if( wall_search > 0._dp )then
                 write(fnr,'(a,1x,f0.3)') 'match3D search load balance        :', ts_search / (wall_search * real(nthr_team,dp))
+            endif
+            if( trim(ctrl%refine_mode) == 'shc' )then
+                write(fnr,'(a,1x,f0.3)') 'match3D shc climb first shift search:', shc_secs(1)
+                write(fnr,'(a,1x,f0.3)') 'match3D shc climb reference walk   :', shc_secs(2)
+                write(fnr,'(a,1x,f0.3)') 'match3D shc climb in-plane and shift:', shc_secs(3)
             endif
             if( p_ptr%l_cart_refine )then
                 write(fnr,'(a)') ''
@@ -750,10 +782,14 @@ contains
                 l_view_step  = trim(ctrl%refine_mode) == 'prob_neigh' .and. p_ptr%l_cont_view
                 if( trim(ctrl%refine_mode) == 'prob_neigh' ) l_match_step = neigh_match_form(p_ptr) /= NEIGH_MATCH_NONE
             endif
+            ! the classic climb over several states scores every reference at the stored shift: those scores have a
+            ! form on the card (one state may search a shift first and score at what it finds)
+            l_rows_step = trim(ctrl%refine_mode) == 'shc' .and. p_ptr%nstates > 1 .and. p_ptr%cc_objfun == OBJFUN_EUCLID .and.&
+                &.not. p_ptr%l_cart_refine .and. trim(ctrl%oritype) == 'ptcl3D'
             if( l_alloc )then
-                call gpu_pass%new(p_ptr, b_ptr, l_match_step, l_view_step, alloc)
+                call gpu_pass%new(p_ptr, b_ptr, l_match_step, l_view_step, l_rows_step, alloc)
             else
-                call gpu_pass%new(p_ptr, b_ptr, l_match_step, l_view_step)
+                call gpu_pass%new(p_ptr, b_ptr, l_match_step, l_view_step, l_rows_step)
             endif
             ! particles prepared on the card keep their observations there: the host makes no records
             if( allocated(gpu_pass%ptcls) )then

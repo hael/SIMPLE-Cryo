@@ -59,8 +59,10 @@ Standalone calls include the static gate. In a build with MLX the fast gate runs
 `scripts/simple_check.py ctest_budget`, which
 fails the build when an entry fails and only warns when the gate takes more
 than 60 s of real time (`scripts/run_fast_gate.sh`, `scripts/simple_check.py ctest_budget`).
-It also reads the fifteen suites' reports and lists, as a warning that never fails the build, every
-sub-suite above 1 s with its suite and seconds, slowest first (section 3.2: well under a second).
+It also reads the fifteen suites' reports and adds to its table every sub-suite above 5 s with its suite and
+seconds, slowest first; the build shows the table only when the gate fails or exceeds its budget, since a gate
+within budget has nothing to cut. Section 3.2 keeps a sub-suite well under a second; the list starts higher
+because the suites run in parallel and a sub-suite's wall time includes the contention.
 A budget warning allows installation to continue. A failed gate installs nothing. The per-entry timings are kept in
 `build/test_runs/ctest_fast.log.timing.txt`. The gate also lists, as a warning
 that never fails it, the source files under `src/` and `production/` that git
@@ -221,7 +223,7 @@ running tests using `simple_test_exec test=<entry> suite=list`; for example,
 
 ```text
 ./compile_debug.sh                                      # build, run the fast gate, install
-./recompile.sh                                          # the same in the existing build, only what changed
+./recompile.sh --with-tests                             # the same in the existing build, only what changed
 simple_test_exec test=list                              # every test program
 simple_test_exec test=unit_image                        # one area suite
 simple_test_exec test=unit_image suite=masks            # one sub-suite of it
@@ -238,11 +240,15 @@ simple_test_exec test=nightly                           # the whole high-level s
 compiling; it runs the fast gate when given no mode, and takes
 `--build-dir <dir>`. `make check` in the build directory runs the same fast gate
 as the compile scripts. For day-to-day work in an existing `build/`, use
-`./recompile.sh`. It runs the static checks, `make -C build -j<n>`, `scripts/run_fast_gate.sh build --after-static`, then
-`make -C build -j<n> install`. It reruns CMake before compilation when a source file under
-`src/` was added or removed (the library globs its sources at configure time).
-`--no-gate` skips the post-build tests and keeps the static checks. The compile scripts run that sequence from a
-fresh directory. `simple_test_exec` parses its command line against the
+`./recompile.sh`. By default it is the fastest build: `make -C build -j<n>` and `make -C build -j<n> install`,
+without the tests, the static checks or the fast gate. It reconfigures a tree that has the tests with
+`BUILD_TESTS=OFF` and removes `simple_test_exec` from `build/production/` and the install, and the stale CTest list;
+`./run_tests.sh` then stops and asks for `--with-tests`. `--with-tests`, the form
+before a handover or a commit, builds the tests and runs the static checks, `make -C build -j<n>`,
+`scripts/run_fast_gate.sh build --after-static`, then the install; `--no-gate` leaves the gate out of it. It reruns
+CMake before compilation when a source file under `src/` was added or removed (the library globs its sources at
+configure time). The compile scripts run the sequence with the tests from a fresh directory, and are the way to
+change the build type. `simple_test_exec` parses its command line against the
 generated argument vocabulary, so a key that only the front door reads
 (`seed_offset`, `target`, `nseeds`, `dir1`, `dir2`, `keep_outputs`) is also
 listed in `scripts/simple_args_generator.pl`; a new such key not listed there
@@ -821,7 +827,7 @@ Before asking for a build:
   same change. An entry is never raised, and a rule enters the ledger once (`--freeze`).
 - The configured build and fast gate use the interpreter CMake found
   (`find_package(Python3 3.7 ...)` in the top-level `CMakeLists.txt`,
-  `SIMPLE_PYTHON3` in the build's cache). `recompile.sh` passes that interpreter
+  `SIMPLE_PYTHON3` in the build's cache). `recompile.sh --with-tests` passes that interpreter
   to the static gate if it is executable. Before configuration, or when the
   cached interpreter is missing, the static gate uses `python3` if it is at
   least 3.7, otherwise the newest usable `python3.N` on `PATH`.
@@ -1023,7 +1029,11 @@ their data reaches the machine (section 6.6).
 ### 6.3 The GitHub Actions runs
 
 Four workflows check, build and test SIMPLE on GitHub-hosted runners; each can also
-be started by hand (`workflow_dispatch`).
+be started by hand (`workflow_dispatch`). The three that compile take the compilers
+and libraries from `pixi.lock` (`prefix-dev/setup-pixi`, Pixi 0.87.0, the lock
+installed as it is, never re-solved) and run the build scripts, the tests and CTest under
+`pixi run`; apt and Homebrew add only what the environment lacks (gnuplot,
+ghostscript, and on Apple silicon Xcode's Metal toolchain, with which each macOS job builds the pinned MLX).
 
 **On every push and pull request**, whatever files it changes,
 `.github/workflows/static_gate.yml` runs `scripts/check_tree.sh` under Python 3.7,
@@ -1034,10 +1044,10 @@ the same in XEMA and mlx-fortran.
 
 **On every push**, `.github/workflows/ci_push.yml` builds a push to `master`
 that touches code (`src/`, `production/`, `cmake/`, `scripts/`, the CMake
-files, `compile_clean.sh`) on Linux: a clean checkout and `./compile_clean.sh`,
+files, the build scripts, `pixi.toml`, `pixi.lock`) on Linux: a clean checkout and `./compile_clean.sh`,
 so the Release build and the fast gate, in about 8 minutes. It catches a commit
 that leaves out a file the local build compiled (the library globs its
-sources), a compile error under Ubuntu's gfortran and a fast-gate failure
+sources), a compile error under the toolchain of `pixi.lock` and a fast-gate failure
 minutes after the push. A newer push cancels the build of an older one.
 
 **Nightly**, two scheduled workflows run at midnight (America/New_York):
@@ -1329,7 +1339,8 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
 - The entry also runs the particle consensus command fixture. Run it alone with
   `simple_test_exec test=multistate_workflows suite=ptcl_consensus nthr=1`.
   It launches the sibling `simple_exec` in a temporary directory and checks
-  legacy vote report bytes, command failures, project publication and pose coverage.
+  legacy vote report bytes, command failures, project publication and pose coverage,
+  and scores input runs, the target and a project of other images with `ptcl_consensus_report`.
 
 - Claim: one production multi-state refinement block preserves a valid three-state handoff. The
   fixture is 1 500 particles from the compositional beta-galactosidase states at SNR 2 and exact

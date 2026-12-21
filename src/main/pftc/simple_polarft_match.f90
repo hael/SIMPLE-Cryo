@@ -160,7 +160,9 @@ contains
             call self%check_ptcl_memo
         endif
         call self%check_euclid_weights
-        if( .not. self%l_rnd_scope ) THROW_HARD('the draws need the calculator''s scope (set_rnd_scope); polarft_calc%match_terms')
+        if( nrefs > 0 .and. .not. self%l_rnd_scope )then
+            THROW_HARD('the draws need the calculator''s scope (set_rnd_scope); polarft_calc%match_terms')
+        endif
         nkx = merge(self%nk, 0, size(x,4) >= n)
         !$omp parallel do default(shared) private(b,i,ih,k,kk,j,r,w,w2,wsq,ctfv) proc_bind(close) schedule(static)
         do b = 1, n

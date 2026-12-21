@@ -13,12 +13,12 @@
 # second build tree of SIMPLE can reuse them.
 # Every make refreshes the library from its source before SIMPLE's own files compile.
 #
-# mlx-c is the library's to find (mlx-fortran's cmake/Dependencies.cmake): on a Mac, Homebrew's (decision 12);
-# on Apple the library is told never to build MLX itself, so a Mac without Homebrew's mlx-c stops here with a
-# banner. On Linux the library builds MLX into the cache once when it finds no mlx-c: a CUDA MLX with NVIDIA's
-# driver (it needs the CUDA toolkit and cuDNN 9), a CPU-only one without. On a GPU host the preflight selects a
-# compatible toolchain and separates the CUDA caches by toolchain and GPU architecture. MLXC_ROOT names an
-# mlx-c already built instead.
+# MLX and mlx-c are the library's pinned build, on every platform alike (decision 12, revised 2026-12-21): SIMPLE
+# asks the library for its own MLX alone (MLXF_OWN_MLX), which it builds into the cache once and never takes from
+# Homebrew or another prefix. On a Mac that is a Metal MLX (it needs Xcode and its Metal toolchain); on Linux a CUDA
+# MLX with NVIDIA's driver (the CUDA toolkit and cuDNN 9), a CPU-only one without. On a GPU host the preflight
+# selects a compatible toolchain and separates the CUDA caches by toolchain and GPU architecture. MLXC_ROOT names
+# an mlx-c already built instead, on purpose.
 #
 # Off macOS the library's steps run with TMPDIR=<SIMPLE_MLX_CACHE_ROOT>/tmp unless the shell sets TMPDIR: the
 # compilers' temporary files of an MLX build at full width do not fit a small /tmp.
@@ -37,10 +37,10 @@ function(simple_mlxf_stop what detail)
         "  mlx-fortran: ${what}\n"
         "================================================================================\n"
         "${detail}\n"
-        "  On a Mac, MLX and mlx-c come from Homebrew:\n"
-        "    brew install mlx mlx-c\n"
+        "  On a Mac, open Xcode and install Metal Toolchain in Settings > Components. For a custom\n"
+        "  Xcode location, select it in Settings > Locations > Command Line Tools.\n"
         "  On Linux with NVIDIA's driver, a CUDA MLX is built once: it needs the CUDA toolkit\n"
-        "  (12.8, 12.9 or 13.0) and cuDNN 9 (the log above says what was not found), or an\n"
+        "  (12.8 or newer up to 13.x, not 13.1) and cuDNN 9 (the log above says what was not found), or an\n"
         "  mlx-c already built, named by MLXC_ROOT in the environment.\n"
         "  Or build SIMPLE without MLX (no GPU route; everything else is unchanged):\n"
         "    ./compile_clean.sh --exclude-mlx (every compile_*.sh takes it)\n"
@@ -70,12 +70,12 @@ function(simple_mlxf_step name)
 endfunction()
 
 # Check before configuring the dependency, which can spend minutes compiling CUDA kernels.
-function(simple_mlxf_cuda_preflight output)
+function(simple_mlxf_preflight output)
     execute_process(COMMAND "${SIMPLE_PYTHON3}" -I "${CMAKE_SOURCE_DIR}/scripts/mlx_cuda_preflight.py" --json ${ARGN}
         RESULT_VARIABLE _status OUTPUT_VARIABLE _selection ERROR_VARIABLE _diagnostic
         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_STRIP_TRAILING_WHITESPACE)
     if(NOT _status STREQUAL "0")
-        message(FATAL_ERROR "MLX CUDA preflight failed\n${_diagnostic}\n"
+        message(FATAL_ERROR "MLX preflight failed\n${_diagnostic}\n"
             "For a CPU-only build, use ./compile_clean.sh --exclude-mlx or -DUSE_MLX=OFF.")
     elseif(NOT _diagnostic STREQUAL "")
         message(NOTICE "${_diagnostic}")
@@ -95,9 +95,9 @@ set(_simple_mlxf_cuda "")
 set(_simple_mlxf_cuda_key "")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
     if(_simple_mlxf_named_prefix)
-        simple_mlxf_cuda_preflight(_checked --package "${_simple_mlxf_named_prefix}")
+        simple_mlxf_preflight(_checked --package "${_simple_mlxf_named_prefix}")
     else()
-        simple_mlxf_cuda_preflight(_selection)
+        simple_mlxf_preflight(_selection)
         if(NOT _selection STREQUAL "{}")
             foreach(_field IN ITEMS cuda cuda_version arch driver cudnn_dir cudnn_version cxx cc gcc_version)
                 string(JSON _simple_mlxf_${_field} GET "${_selection}" "${_field}")
@@ -181,7 +181,14 @@ set(_simple_mlxf_prefix  "${_simple_mlxf_root}/install")
 # the steps' environment: off macOS a temporary directory in the cache, unless the shell names one
 set(_simple_mlxf_env_vars "")
 set(_simple_mlxf_tmp_shown "TMPDIR of the shell, or /tmp")
-if(NOT APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_CROSSCOMPILING AND NOT _simple_mlxf_named_prefix)
+    simple_mlxf_preflight(_selection)
+    string(JSON _simple_mlxf_developer_dir GET "${_selection}" developer_dir)
+    if(_simple_mlxf_developer_dir)
+        list(APPEND _simple_mlxf_env_vars "DEVELOPER_DIR=${_simple_mlxf_developer_dir}")
+        message(STATUS "mlx-fortran: using ${_simple_mlxf_developer_dir} for Metal")
+    endif()
+elseif(NOT APPLE)
     if("$ENV{TMPDIR}" STREQUAL "")
         set(_simple_mlxf_tmp "${SIMPLE_MLX_CACHE_ROOT}/tmp")
         file(MAKE_DIRECTORY "${_simple_mlxf_tmp}")
@@ -283,9 +290,9 @@ function(simple_mlxf_install refresh_target cache_root)
     if(_simple_mlxf_named_prefix)
         list(APPEND _simple_mlxf_args "-DMLXC_ROOT:PATH=${_simple_mlxf_named_prefix}")
     endif()
-    if(APPLE)
-        # Homebrew's mlx-c (decision 12); a Mac without it stops with the banner instead of building MLX
-        list(APPEND _simple_mlxf_args -DMLXF_BUILD_MLX=OFF)
+    if(NOT _simple_mlxf_named_prefix)
+        # the library's pinned MLX alone, built into the cache, on every platform (decision 12, revised 2026-12-21)
+        list(APPEND _simple_mlxf_args -DMLXF_OWN_MLX=ON)
     endif()
     string(JOIN " " _simple_mlxf_recipe "source=${_simple_mlxf_source}" ${_simple_mlxf_args})
     set(_simple_mlxf_stamp "${cache_root}/simple-mlxf-recipe.txt")
@@ -322,7 +329,7 @@ function(simple_mlxf_install refresh_target cache_root)
             endif()
         elseif(_simple_mlxf_cuda)
             get_filename_component(_selected_mlxc_prefix "${MLXC_DIR}/../../.." ABSOLUTE)
-            simple_mlxf_cuda_preflight(_checked --package "${_selected_mlxc_prefix}"
+            simple_mlxf_preflight(_checked --package "${_selected_mlxc_prefix}"
                 --expected-toolkit "${_simple_mlxf_cuda}" --expected-version "${_simple_mlxf_cuda_version}")
         endif()
     endif()
@@ -349,7 +356,7 @@ simple_mlxf_install(simple_mlxf_refresh "${_simple_mlxf_root}")
 set(mlxf_DIR "${_simple_mlxf_prefix}/lib/cmake/mlxf")
 # the fast gate runs the library's own checker of its consumers from this install (scripts/run_fast_gate.sh)
 set(SIMPLE_MLXF_PREFIX "${_simple_mlxf_prefix}" CACHE INTERNAL "the mlx-fortran install this build links")
-# Homebrew symlinks the package into its common prefix. Import it from the
+# An mlx-c that MLXC_ROOT names in Homebrew's common prefix is a symlink there. Import it from the
 # formula so only mlx-c's directory enters the run path ahead of Pixi's libraries.
 if(APPLE AND IS_SYMLINK "${MLXC_DIR}")
     get_filename_component(_mlxc_prefix "${MLXC_DIR}/../../.." ABSOLUTE)

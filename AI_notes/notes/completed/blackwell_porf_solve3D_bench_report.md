@@ -2,6 +2,8 @@
 
 Measured 2026-12-20 for the agent that runs the [GPU whole-run flow](../planned/gpu_whole_run_flow.md) on the M5
 Ultra, as a discrete-card comparison point. One run of each kind; no repeats, so run-to-run noise is not known.
+Sections 2, 4–8 and 10 were corrected, and sections 11–12 added, on 2026-12-20 from the code at `cc8a4341b` and
+MLX v0.32.4's CUDA allocator, without a new run.
 
 ## 1. Run and machine
 
@@ -23,13 +25,15 @@ Ultra, as a discrete-card comparison point. One run of each kind; no repeats, so
    sample draw 60 s (6 %), time between iterations and stages 101 s (10 %), final reconstruction 47 s (5 %).
 2. **The master overtakes the workers at box 150–160** (master/workers 0.93 and 1.02), with NU filtering, its
    envelope and the masked FSC switched on. At box 88–120 the master is half the workers.
-3. **The card is shared to saturation in every stage but stage 4**: the parts' device waits summed over a pass
-   are 1.0–2.5 times its wall. But each part waits on the card for only 8–9 % of its time at box 88–120, 26–30 %
-   at 140–160 and 52 % in the dense stage (box 130, `nspace=2500`). The rest of a part is host work.
-4. **From box 108 on the lane count is set by the card's memory, and in the late stages about half of a part's
-   charge is MLX's buffer cache.** Each part's cache fills to its 4.0 GiB limit, so the planner's device charge is
-   close to real use. Shrinking the cache limit is the lever for more lanes. Whether a smaller cache costs time is
-   not measured.
+3. **The parts' device waits summed over a pass are 1.0–2.5 times its wall in every stage but stage 4.** This
+   does not show the card full: without MPS a wait includes the time other processes hold the card, and under
+   CUDA the migration of managed pages (sections 5, 11). Each part waits on the card for only 8–9 % of its time at
+   box 88–120, 26–30 % at 140–160 and 52 % in the dense stage (box 130, `nspace=2500`). The rest of a part is host
+   work.
+4. **From box 108 on the lane count is set by the card's memory, and about half of a part's device charge is MLX's
+   buffer cache by the planner's rule**: a part's cache is capped at its device demand (`gpu_cache_cap`). The cache
+   fills to that cap in the late stages, which shows buffer churn, not that the charge equals the process's use.
+   A smaller cache and a smaller runtime reserve are the levers for more lanes; neither is measured (section 7).
 5. **Fixed costs**: about 0.2–0.3 s of every part's job lies outside its own timer (≈35 s over the run). Each new
    lane's first iteration takes 3.6–6.1 s against 1.6–5.3 s steady. The first run on this card paid a one-off
    30 s cold start (kernel cache), absent here.
@@ -65,11 +69,22 @@ Steady medians over the parts, seconds per iteration:
 | 150 | 0.35 | 0.75 | 0.90 | 1.26 | 0.43 | 0.25 | 0.81 | 4.82 | 1.48 | 0.30 |
 | 160 | 0.40 | 0.85 | 1.01 | 1.23 | 0.45 | 0.26 | 0.97 | 5.30 | 1.48 | 0.28 |
 
-- Reference preparation jumps from 0.09–0.31 s to 0.76–1.01 s at box 140 (the late `prob_neigh` stages) and is
-  repeated by every part. Assignment grows from 0.02 to 0.45 s in the same stages. Neither cause was traced.
+- Reference preparation jumps from 0.09–0.31 s to 0.76–1.01 s at box 140, and assignment from 0.02 to 0.45 s.
+  Both jumps come with the continuous view solver, which `solve3D` turns on in its late `prob_neigh` stages
+  (`cont_view=lm` when the key is not given, `simple_commanders_solve3D.f90`), and both timers hold its work (from
+  the code; the record does not split reference preparation):
+  - Reference preparation: besides the polar model, every part reads the Cartesian reference volumes
+    (`read_cart_refvols_view`), builds the view calculator and uploads its reference cube to the view device
+    (`polarft_cont_calc%adopt_device`). The cube holds 8 × (lw+1)(2lw+1)² bytes for each state and half, with
+    lw = padf × kmax + 1. At padf 2 and kmax 79 that is the 248 MiB of volumes each part sends at box 160 (below).
+    Five parts upload the same 1.2 GiB every iteration.
+  - Assignment: `assign_batch_neigh` runs the batch's view solves (`fill_batch_views`, the device's rounds) before
+    the draw, and the matcher times both as assignment. The part's record splits them out
+    (`match3D view pass wall seconds`, `thread seconds`).
 - Spread inside a pass, (slowest − fastest)/slowest: 25–33 % with 22 lanes, 10–13 % with 10–12, 6–8 % with 5–7.
   Parts hold equal particle counts. Unpinned threads on two NUMA nodes and hyperthread siblings are a likely cause;
-  not tested.
+  not tested. Lanes cannot be pinned without code: the launcher gives no lane its own CPU set, and an inherited
+  OpenMP binding would put every lane's threads on the same places (`inherited_omp_binding` warns).
 - The queue adds nothing measurable: dispatch takes milliseconds, and a pass's wall equals its slowest part.
 - Bytes crossing per part at box 160 (iteration 108, 5 parts, about 2,060 particles each): sent 454 MiB raw
   images, 248 MiB volumes, 171 MiB reference terms; fetched 377 MiB accumulators, 18 MiB dense results, 13 MiB view
@@ -84,9 +99,11 @@ The MLX policy reads the parts' waits summed over one pass, divided by the pass'
 | Σ wait / wall | 1.7 | 1.5 | 1.0 | 0.9 | 2.5 | 1.8 | 1.8 | 1.4 |
 
 Above 1, parts queue behind each other on the card. Without MPS, CUDA runs one context at a time, so with 22
-processes this partly measures taking turns, not only work. For the plan's one-process routes (I1, I3) this is the
-quantity they remove: one context, no turns between processes. Whether Metal on the M5 serialises processes the
-same way was not tested here.
+processes this partly measures taking turns, not only work. Under CUDA a wait also holds the migration of the
+managed pages a kernel touches first (section 11). A ratio above 1 therefore fits a full card and a card idle
+between switches alike; how much of the wall the card computes needs `utilization.gpu` sampled beside the run, or a
+run under MPS (section 12). For the plan's one-process routes (I1, I3) the turns are what they remove: one context,
+no turns between processes. Whether Metal on the M5 serialises processes the same way was not tested here.
 
 ## 6. Master assembly
 
@@ -103,9 +120,12 @@ Steady medians, seconds per iteration:
 
 - The doubling at box 150 is the envelope stage: the NU envelope (its growth and edge step alone 0.57–0.71 s, the
   automask 0.25–0.31 s), solve support (0.24–0.30 s), the masked FSC correction (0.16–0.17 s) and 0.37–0.43 s of
-  the base solve spent outside the two half solves.
+  the base solve spent outside the two half solves. That last part is, from the code, mostly a second pair solve:
+  once the support is constrained, `reduce_solve_state_pair` solves the base pair on the sphere first (the
+  iteration's FSC and the display's source) and then on the density window, and only the second pair's halves are
+  timed as half solves. The two are not recorded apart.
 - The card is busy 5–6 % of the assembly. At box 160 the assembly sends 1.39 GiB of volumes and fetches 0.32 GiB
-  per iteration over PCIe (0.70 s of copies), and reads 1.0 GiB of part files.
+  per iteration over PCIe (0.70 s of copies, about 2.6 GB/s; section 11), and reads 1.0 GiB of part files.
 - The reprojection model at box 160 takes 0.55 s: project 0.14, Cartesian write 0.13, polar write 0.08, read and
   filter 0.07.
 
@@ -127,7 +147,16 @@ resident peak / host estimate, whose `held at start` term is the process's footp
   start-up term is missing. It limits nothing here (host plans use 14.5–19.5 of 229 GB); on the M5's shared memory
   it would count against the card too.
 - On the device side, the MLX cache fills to its limit in the late stages (4.0 GiB a part, 4.8 GiB the master).
-  A part's peak plus cache is 82–89 % of its device estimate at box 130–160, the master's 68 %.
+  A part's peak plus cache is 82–89 % of its device estimate at box 130–160, the master's 68 %. The agreement is
+  partly by construction: the plan caps a part's cache at its device demand (`gpu_cache_cap`), so the charge is
+  about twice the demand. The process's own use on the card also holds its CUDA context and what the driver's pool
+  keeps, which MLX does not count; `nvidia-smi --query-compute-apps` gives it (section 12).
+- Two levers would admit more lanes at box 108–160, neither measured: a smaller cache, and a smaller runtime
+  reserve (1 GiB a lane, against 0.4–0.7 GiB measured for a context; at 12 lanes it holds 12 GiB of the card).
+  More lanes pay only if a part's host work scales poorly over its threads: at box 130–160 the 5–7 lanes already
+  use 110 threads. Without MPS more processes also take more turns on the card, and under CUDA a buffer evicted
+  from MLX's cache is freed to the driver, a managed one with `cudaFree`, which waits for the device. The
+  one-process route has one context, one cache and one reserve.
 - Every stage from box 108 on is bound by the card's memory: 12 and 10 lanes book 36.6 and 37.7 of 51.3 GB and
   one more lane, with its 1 GiB runtime reserve, would not fit; five to seven lanes book 41.2–44.8 GB. Stages 1–2
   run 22 lanes on 10.6–17.4 GB, capped by cores, not memory. The earlier reading that the device estimate was three
@@ -142,7 +171,7 @@ resident peak / host estimate, whose `held at start` term is the process's footp
   first iteration takes 3.6–6.1 s (mean over the parts) against 1.6–5.3 s steady; the iterations' excess is about
   20–25 s over the run.
 - **Between stages**: 101 s outside the strategy's iterations, of which 31 s are the reconstruct3D passes at
-  stage starts and 12 s the final's reconstruct3D pass.
+  stage starts and 12 s the final's reconstruct3D pass. The other 58 s (6 % of the run) have no record.
 - **Final reconstruction**: 47.5 s, against 31.5 s in the first run on this card. Its raw read took 16.6 s for
   11.4 GB (0.69 GB/s) against 1.1 s before, which means the earlier read came from the page cache. Cause unknown
   from one sample of each.
@@ -168,10 +197,55 @@ against 11.85 s at box 160). Without repeats, the measurement's own cost cannot 
 - The whole-run plan's premise holds on a discrete card: at the largest stage box the master's step equals the
   workers', and the master's step is host work (card busy 6 %) plus PCIe crossings of about 1.7 GiB an iteration.
   The envelope stage alone doubles the assembly.
-- On the M5 the crossings are not PCIe copies, but the same steps (NU envelope growth and edge, the base solve
-  outside its halves, solve support) remain host work. They will show in the M5's master as they do here.
+- On the M5 the crossings are not PCIe copies, but the same steps (NU envelope growth and edge, the second pair
+  solve on the sphere, solve support) stay in the master's step. They will show in the M5's master as they do here.
 - The per-part fixed cost outside the timer (0.2–0.3 s) and the repeated reference preparation (up to 1 s a part)
-  are what a one-process route (I1) avoids, besides the contexts' turns on the card.
+  are what a one-process route (I1) avoids, besides the contexts' turns on the card. In the late stages that
+  preparation also holds the view solver's: the Cartesian read, the calculator and the cube upload (section 4).
+  The plan's Phase 3 names the view cube beside the polar model, or I1 would still read and upload it every pass.
+  S1 (beta-galactosidase `solve3D`) runs `cont_view` in its late stages too.
+- The envelope stage's doubling has two causes for the Phase 5 and 6 ledgers: the envelope itself and the second
+  pair solve on the sphere (section 6).
 - Memory: plan the MLX cache as a real tenant. Here it is 4 GiB a part and nearly half of a lane's device charge.
+- Crossings cost more on this host than their bytes say (section 11), so Phases 3–5 should gain more on a discrete
+  card than on the M5.
 - Not measured here: a smaller MLX cache limit, pinned lanes, MPS, `refine3D` at the particles' box, and more than
   one state.
+
+## 11. Reading the records under CUDA
+
+From MLX v0.32.4's CUDA allocator (`mlx/backend/cuda/allocator.cpp`) and mlx-fortran's transfers at `4bc79cd`:
+
+- An array made from host data (`mlx_from`, through `mlx_array_new_data`) is allocated without a stream, which
+  MLX places in managed memory (`cudaMallocManaged`), with no prefetch. Its pages cross the link when a kernel
+  first touches them, inside the evaluation: the time counts as device wait, not as a copy.
+- A fetch (`mlx_to`) evaluates, then reads the array's data pointer. For a buffer in device memory that allocates a
+  new managed buffer, copies into it synchronously (`move_to_unified_memory`) and frees the device buffer;
+  mlx-fortran then copies the data out on the host.
+- So under CUDA `host-device copies` holds host copies and the synchronous device-to-managed copy, and device wait
+  holds the managed pages' migration besides the kernels and the other processes' turns. The records cannot tell
+  these apart.
+- The host's Xeon Gold 6258R is a Cascade Lake part, whose PCIe is generation 3: the card's link probably runs at
+  Gen3 x16, about 12 GB/s usable, a quarter of the card's own. The master's crossings at box 160 run at about
+  2.6 GB/s (1.71 GiB in 0.70 s). The link's generation and width are not recorded (section 12).
+- Each of the five parts at box 160 crosses about 1.25 GiB an iteration (section 4), the master 1.7 GiB.
+
+All of this belongs to MLX and mlx-fortran, outside the whole-run plan (its decision 2 keeps one code path); the
+plan's reductions in crossings are what this host gains from.
+
+## 12. Tests on this host without code
+
+Each is a measurement for one reading above; none was run.
+
+- The card's occupancy and its link, sampled beside a run:
+  `nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,pcie.link.gen.current,pcie.link.width.current --format=csv -l 1`.
+- Each process's use of the card, context and pool included:
+  `nvidia-smi --query-compute-apps=pid,used_memory --format=csv -l 5`.
+- Which socket the card hangs on: `nvidia-smi topo -m`. Lanes and the master on the other socket cross the
+  interconnect for every transfer.
+- One run under MPS (`nvidia-cuda-mps-control -d`), compared stage by stage, above all the dense stage at box 130
+  (summed waits 2.5 times the wall). Check first that MLX starts under MPS: it allocates managed memory.
+- One `nsys` trace of a part's iteration with the managed-memory page-fault options on, to split device wait into
+  kernels, page migration and turns.
+- Before the final reconstruction, whether the particle stacks are in the page cache (`fincore`), for the raw
+  read of section 8.

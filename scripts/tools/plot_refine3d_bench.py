@@ -26,6 +26,22 @@ output goes to OUTPUT_DIRECTORY, by default bench_summary/ beside the reports:
                           directions, and the worker phases
     bench_profile.svg     the per-iteration critical path (stacked) and the
                           slowest and mean partition times
+    bench_scaling.csv     one row per refine3D iteration for comparing runs
+                          that differ in box, states or layout: the run of
+                          refine3D it belongs to (a solve3D stage), its
+                          mode, states, directions, band and box, the
+                          master's model and assembly, the slowest part's
+                          reference preparation, partial reconstruction,
+                          table fill and search, the loop (model, assembly
+                          and the slowest part's reference preparation and
+                          partial reconstruction), and what crossed between
+                          host and GPU: bytes, wait and copy seconds, peaks
+    bench_transfers.csv   the master's crossings by iteration, state and
+                          step (a pair's finalize and solve, the NU filter,
+                          the rest), and the model's
+    bench_shc.csv         refine=shc: by iteration and state the share of
+                          the references the searched particles' climbs
+                          evaluated, beside the parts' counts and seconds
     bench_iterations2D.csv, bench_profile2D.svg
                           the same for the refine2D iterations (solve2D's
                           stages), from the REFINE2D_STRATEGY reports
@@ -564,6 +580,278 @@ def write_iterations_csv(rows: Sequence[Iteration], outpath: Path) -> None:
             writer.writerow(values)
 
 
+# ---------------------------------------------------------------- scaling
+
+SENT_RE = re.compile(r"GPU bytes sent(?:, .*)?$")
+FETCHED_RE = re.compile(r"GPU bytes fetched(?:, .*)?$")
+STATE_STEP_RE = re.compile(r"^rec_assemble state (\d+) (.+?) GPU (bytes sent|bytes fetched|device wait \(s\)|"
+                           r"host-device copies \(s\))$")
+SHC_STATE_RE = re.compile(r"^refine3D shc state (\d+) (searched particles|% scanned median|% scanned p90|full scans|"
+                          r"scans summed)$")
+SCALING_COLUMNS = (
+    "iteration", "run", "run_startit", "execution_mode", "refine_mode", "nstates", "nspace", "kto", "box_crop", "nparts",
+    "total_s", "model_s", "assembly_s", "part_refprep_s", "part_partial_rec_s", "loop_s", "part_table_fill_s",
+    "part_search_s", "part_total_s", "part_buffer_fill_s", "part_ptcl_prep_s",
+    "master_sent_bytes", "master_fetched_bytes", "master_wait_s", "master_copies_s", "master_gpu_peak_bytes",
+    "model_sent_bytes", "model_fetched_bytes", "model_wait_s", "model_copies_s",
+    "parts_sent_bytes", "parts_fetched_bytes", "parts_refs_sent_bytes", "parts_accums_fetched_bytes",
+    "part_wait_s", "part_gpu_peak_bytes", "part_gpu_resident_bytes", "part_route")
+
+
+def context_number(rec: Optional[Record], key: str) -> Optional[float]:
+    return None if rec is None else as_number(rec.context.get(key, ""))
+
+
+def context_bytes(rec: Optional[Record], prefix: str, pattern) -> float:
+    """The sum of the record's context values whose key is prefix followed by what pattern matches."""
+    if rec is None:
+        return 0.0
+    total = 0.0
+    for key, text in rec.context.items():
+        if key.startswith(prefix + " ") and pattern.match(key[len(prefix) + 1:]):
+            total += as_number(text) or 0.0
+    return total
+
+
+def build_scaling(records: Sequence[Record]) -> List[Dict[str, object]]:
+    """One row per refine3D iteration (the first pass of each): see SCALING_COLUMNS. A run is the iterations of
+    one refine3D start (one startit), numbered in order; without the start in the records, a block of one mode,
+    number of directions, states and box."""
+    strategy = first_pass_by_iteration(by_family(records, "REFINE3D_STRATEGY"))
+    rec_asm = first_pass_by_iteration(by_family(records, "REC_ASSEMBLE"))
+    parts: Dict[int, List[Record]] = defaultdict(list)
+    for rec in by_family(records, "REFINE3D"):
+        if rec.iteration is not None and rec.npass == 1:
+            parts[rec.iteration].append(rec)
+    rows: List[Dict[str, object]] = []
+    run, last_key = 0, None
+    for it in sorted(strategy):
+        srec, arec, prec = strategy[it], rec_asm.get(it), parts.get(it, [])
+        first = prec[0] if prec else None
+        box = srec.context.get("refine3D box_crop") or (first.context.get("match3D box_crop") if first else None) or \
+            (arec.context.get("rec_assemble box_crop") if arec else "") or ""
+        startit = srec.context.get("refine3D startit", "")
+        key = startit or (srec.context.get("refine3D refine mode"), srec.context.get("refine3D nspace"),
+                          srec.context.get("refine3D nstates"), box)
+        if key != last_key:
+            run, last_key = run + 1, key
+
+        def slowest(*names: str) -> float:
+            return max((sum(rec.seconds.get(f"match3D {name}", 0.0) for name in names) for rec in prec), default=0.0)
+
+        model = srec.seconds.get("refine3D reprojection model", 0.0)
+        assembly = srec.seconds.get("refine3D assembly/postprocess", 0.0)
+        refprep, partial = slowest("reference preparation"), slowest("partial reconstruction")
+        row: Dict[str, object] = {
+            "iteration": it, "run": run, "run_startit": startit,
+            "execution_mode": srec.context.get("refine3D execution mode", ""),
+            "refine_mode": srec.context.get("refine3D refine mode", ""),
+            "nstates": srec.context.get("refine3D nstates", ""), "nspace": srec.context.get("refine3D nspace", ""),
+            "kto": srec.context.get("refine3D kto", ""), "box_crop": box, "nparts": len(prec),
+            "total_s": srec.seconds.get("refine3D total time", 0.0), "model_s": model, "assembly_s": assembly,
+            "part_refprep_s": refprep, "part_partial_rec_s": partial,
+            # the loop: the master's step and the slowest part's reference preparation with its partial reconstruction
+            "loop_s": model + assembly + slowest("reference preparation", "partial reconstruction"),
+            "part_table_fill_s": slowest("table fill"), "part_search_s": slowest("orientation search"),
+            "part_total_s": slowest("total time"), "part_buffer_fill_s": slowest("particle buffer fill"),
+            "part_ptcl_prep_s": slowest("particle preparation"),
+            "master_sent_bytes": context_bytes(arec, "rec_assemble", SENT_RE),
+            "master_fetched_bytes": context_bytes(arec, "rec_assemble", FETCHED_RE),
+            "master_wait_s": context_number(arec, "rec_assemble GPU device wait (s)"),
+            "master_copies_s": context_number(arec, "rec_assemble GPU host-device copies (s)"),
+            "master_gpu_peak_bytes": context_number(arec, "rec_assemble GPU peak memory (bytes)"),
+            "model_sent_bytes": context_bytes(srec, "refine3D model", SENT_RE),
+            "model_fetched_bytes": context_bytes(srec, "refine3D model", FETCHED_RE),
+            "model_wait_s": context_number(srec, "refine3D model GPU device wait (s)"),
+            "model_copies_s": context_number(srec, "refine3D model GPU host-device copies (s)"),
+            "parts_sent_bytes": sum(context_bytes(rec, "match3D", SENT_RE) for rec in prec),
+            "parts_fetched_bytes": sum(context_bytes(rec, "match3D", FETCHED_RE) for rec in prec),
+            "parts_refs_sent_bytes": sum(context_number(rec, "match3D GPU bytes sent, reference terms") or 0.0
+                                         for rec in prec),
+            "parts_accums_fetched_bytes": sum(context_number(rec, "match3D GPU bytes fetched, accumulators") or 0.0
+                                              for rec in prec),
+            "part_wait_s": max((context_number(rec, "match3D GPU device wait (s)") or 0.0 for rec in prec), default=0.0),
+            "part_gpu_peak_bytes": max((context_number(rec, "match3D GPU peak memory (bytes)") or 0.0 for rec in prec),
+                                       default=0.0),
+            "part_gpu_resident_bytes": max((context_number(rec, "match3D GPU resident (bytes)") or 0.0 for rec in prec),
+                                           default=0.0),
+            "part_route": (first.context.get("match3D compute route", "") if first else "").split(" ")[0],
+        }
+        rows.append(row)
+    return rows
+
+
+def scaling_cell(value: object) -> object:
+    if value is None:
+        return ""
+    if isinstance(value, float):
+        return f"{value:.4f}" if abs(value) < 1.0e6 else f"{value:.0f}"
+    return value
+
+
+def write_scaling_csv(rows: Sequence[Dict[str, object]], outpath: Path) -> None:
+    with outpath.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(SCALING_COLUMNS)
+        for row in rows:
+            writer.writerow([scaling_cell(row[col]) for col in SCALING_COLUMNS])
+
+
+def build_transfers(records: Sequence[Record]) -> List[List[object]]:
+    """The master's crossings: per iteration, state and step of the assembly, and the model's (state 0)."""
+    rows: List[List[object]] = []
+    strategy = first_pass_by_iteration(by_family(records, "REFINE3D_STRATEGY"))
+    rec_asm = first_pass_by_iteration(by_family(records, "REC_ASSEMBLE"))
+    for it in sorted(set(strategy) | set(rec_asm)):
+        srec = strategy.get(it)
+        if srec is not None and context_number(srec, "refine3D model GPU library calls (pass)"):
+            rows.append([it, 0, "model", context_bytes(srec, "refine3D model", SENT_RE),
+                         context_bytes(srec, "refine3D model", FETCHED_RE),
+                         context_number(srec, "refine3D model GPU device wait (s)"),
+                         context_number(srec, "refine3D model GPU host-device copies (s)")])
+        if it not in rec_asm:
+            continue
+        steps: Dict[Tuple[int, str], Dict[str, float]] = {}
+        for key, text in rec_asm[it].context.items():
+            match = STATE_STEP_RE.match(key)
+            if match:
+                steps.setdefault((int(match.group(1)), match.group(2)), {})[match.group(3)] = as_number(text) or 0.0
+        for (state, step), v in steps.items():
+            rows.append([it, state, step, v.get("bytes sent", 0.0), v.get("bytes fetched", 0.0),
+                         v.get("device wait (s)"), v.get("host-device copies (s)")])
+    return rows
+
+
+def write_transfers_csv(rows: Sequence[Sequence[object]], outpath: Path) -> None:
+    with outpath.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["iteration", "state", "step", "sent_bytes", "fetched_bytes", "wait_s", "copies_s"])
+        for row in rows:
+            writer.writerow([scaling_cell(v) for v in row])
+
+
+SHC_PART_KEYS = (("active_refs", "match3D shc active references", max), ("greedy_scans", "match3D shc greedy scans", sum),
+                 ("climbs", "match3D shc climbs", sum), ("climb_refs_evaluated", "match3D shc climb references evaluated", sum),
+                 ("climbs_without_improvement", "match3D shc climbs without improvement", sum))
+SHC_PART_SECONDS = (("first_shift_thread_s", "match3D shc climb first shift search"),
+                    ("walk_thread_s", "match3D shc climb reference walk"),
+                    ("inpl_shift_thread_s", "match3D shc climb in-plane and shift"),
+                    ("search_thread_s", "match3D search"))
+SHC_COLUMNS = (["iteration", "run", "state", "searched", "scanned_median_pct", "scanned_p90_pct", "full_scans",
+                "scans_summed", "refs_visited_from_frac"] + [name for name, _, _ in SHC_PART_KEYS]
+               + [name for name, _ in SHC_PART_SECONDS])
+
+
+def build_shc(records: Sequence[Record], scaling: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
+    """refine=shc: one row per iteration and state from the owner's record (the particles the iteration searched),
+    with the iteration's part counts and thread-seconds repeated on each. The references visited follow from the
+    scans summed and the active references of a search; the parts counted the climbs' evaluations directly."""
+    strategy = first_pass_by_iteration(by_family(records, "REFINE3D_STRATEGY"))
+    run_of = {row["iteration"]: row["run"] for row in scaling}
+    parts: Dict[int, List[Record]] = defaultdict(list)
+    for rec in by_family(records, "REFINE3D"):
+        if rec.iteration is not None and rec.npass == 1:
+            parts[rec.iteration].append(rec)
+    rows: List[Dict[str, object]] = []
+    for it in sorted(strategy):
+        states: Dict[int, Dict[str, float]] = {}
+        for key, text in strategy[it].context.items():
+            match = SHC_STATE_RE.match(key)
+            if match:
+                states.setdefault(int(match.group(1)), {})[match.group(2)] = as_number(text) or 0.0
+        if not states:
+            continue
+        shared: Dict[str, object] = {}
+        for name, key, fold in SHC_PART_KEYS:
+            shared[name] = fold([context_number(rec, key) or 0.0 for rec in parts.get(it, [])] or [0.0])
+        for name, key in SHC_PART_SECONDS:
+            shared[name] = sum(rec.thread_seconds.get(key, 0.0) for rec in parts.get(it, []))
+        for state in sorted(states):
+            v = states[state]
+            row: Dict[str, object] = {"iteration": it, "run": run_of.get(it, ""), "state": state,
+                                      "searched": v.get("searched particles", 0.0),
+                                      "scanned_median_pct": v.get("% scanned median"),
+                                      "scanned_p90_pct": v.get("% scanned p90"), "full_scans": v.get("full scans", 0.0),
+                                      "scans_summed": v.get("scans summed", 0.0),
+                                      "refs_visited_from_frac": v.get("scans summed", 0.0) * float(shared["active_refs"])}
+            row.update(shared)
+            rows.append(row)
+    return rows
+
+
+def write_shc_csv(rows: Sequence[Dict[str, object]], outpath: Path) -> None:
+    with outpath.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(SHC_COLUMNS)
+        for row in rows:
+            writer.writerow([scaling_cell(row[col]) for col in SHC_COLUMNS])
+
+
+def write_scaling_report(scaling: Sequence[Dict[str, object]], shc: Sequence[Dict[str, object]], add) -> None:
+    """The scaling table by run of refine3D: medians per iteration, and megabytes crossed per iteration."""
+    if not scaling:
+        return
+    runs: Dict[int, List[Dict[str, object]]] = defaultdict(list)
+    for row in scaling:
+        runs[int(row["run"])].append(row)
+
+    def med(rows: Sequence[Dict[str, object]], col: str) -> float:
+        return statistics.median([float(row[col] or 0.0) for row in rows])
+
+    add("Scaling table by run of refine3D (a solve3D stage), medians per iteration in seconds. loop = model + assembly")
+    add("+ the slowest part's reference preparation and partial reconstruction; MB a master and the parts crossed")
+    add("between host and GPU per iteration (sent+fetched):")
+    add(f"  {'run':>3s} {'its':>4s} {'mode':10s} {'st':>2s} {'nspace':>6s} {'box':>4s} {'total':>7s} {'model':>7s} "
+        f"{'assem':>7s} {'refprep':>7s} {'partrec':>7s} {'loop':>7s} {'fill':>7s} {'search':>7s} {'masterMB':>9s} "
+        f"{'partsMB':>9s}")
+    for run in sorted(runs):
+        rows = runs[run]
+        first = rows[0]
+        master_mb = (med(rows, "master_sent_bytes") + med(rows, "master_fetched_bytes")
+                     + med(rows, "model_sent_bytes") + med(rows, "model_fetched_bytes")) / 1.0e6
+        parts_mb = (med(rows, "parts_sent_bytes") + med(rows, "parts_fetched_bytes")) / 1.0e6
+        add(f"  {run:3d} {len(rows):4d} {str(first['refine_mode']):10s} {str(first['nstates']):>2s} "
+            f"{str(first['nspace']):>6s} {str(first['box_crop']):>4s} {med(rows, 'total_s'):7.3f} "
+            f"{med(rows, 'model_s'):7.3f} {med(rows, 'assembly_s'):7.3f} {med(rows, 'part_refprep_s'):7.3f} "
+            f"{med(rows, 'part_partial_rec_s'):7.3f} {med(rows, 'loop_s'):7.3f} {med(rows, 'part_table_fill_s'):7.3f} "
+            f"{med(rows, 'part_search_s'):7.3f} {master_mb:9.1f} {parts_mb:9.1f}")
+    add("")
+    if not shc:
+        return
+    add("refine=shc coverage by run and state: the particles searched, the % of the active references a search")
+    add("evaluated (median and 90th percentile over the run's iterations' values), full scans, the references visited")
+    add("(from the particles' fractions) of those available; then the parts' own counts and thread-seconds a run:")
+    add(f"  {'run':>3s} {'state':>5s} {'searched':>9s} {'median%':>8s} {'p90%':>8s} {'full':>8s} {'visited':>12s} "
+        f"{'available':>12s}")
+    by_run: Dict[Tuple[int, int], List[Dict[str, object]]] = defaultdict(list)
+    for row in shc:
+        by_run[(int(row["run"] or 0), int(row["state"]))].append(row)
+    for (run, state) in sorted(by_run):
+        rows = by_run[(run, state)]
+        searched = sum(float(row["searched"]) for row in rows)
+        available = sum(float(row["searched"]) * float(row["active_refs"]) for row in rows)
+        add(f"  {run:3d} {state:5d} {searched:9.0f} {med(rows, 'scanned_median_pct'):8.2f} "
+            f"{med(rows, 'scanned_p90_pct'):8.2f} {sum(float(row['full_scans']) for row in rows):8.0f} "
+            f"{sum(float(row['refs_visited_from_frac']) for row in rows):12.0f} {available:12.0f}")
+    add(f"  {'run':>3s} {'greedy':>9s} {'climbs':>9s} {'no gain':>9s} {'climb refs':>12s} {'first shift':>11s} "
+        f"{'walk':>9s} {'inpl+shift':>10s} {'search':>9s}  (thread-seconds)")
+    seen = set()
+    totals: Dict[int, Dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for row in shc:
+        if (row["run"], row["iteration"]) in seen:
+            continue
+        seen.add((row["run"], row["iteration"]))
+        for name in ("greedy_scans", "climbs", "climbs_without_improvement", "climb_refs_evaluated",
+                     "first_shift_thread_s", "walk_thread_s", "inpl_shift_thread_s", "search_thread_s"):
+            totals[int(row["run"] or 0)][name] += float(row[name])
+    for run in sorted(totals):
+        t = totals[run]
+        add(f"  {run:3d} {t['greedy_scans']:9.0f} {t['climbs']:9.0f} {t['climbs_without_improvement']:9.0f} "
+            f"{t['climb_refs_evaluated']:12.0f} {t['first_shift_thread_s']:11.1f} {t['walk_thread_s']:9.1f} "
+            f"{t['inpl_shift_thread_s']:10.1f} {t['search_thread_s']:9.1f}")
+    add("")
+
+
 # ---------------------------------------------------------------- report
 
 def stages_of(rows: Sequence[Iteration]) -> List[List[Iteration]]:
@@ -844,7 +1132,8 @@ def write_flex_report(records: Sequence[Record], add) -> None:
 
 
 def write_report(records: Sequence[Record], rows: Sequence[Iteration], rows2D: Sequence[Iteration], layout: str,
-                 nfiles: int, indir: Path, outpath: Path) -> None:
+                 nfiles: int, indir: Path, outpath: Path, scaling: Sequence[Dict[str, object]] = (),
+                 shc: Sequence[Dict[str, object]] = ()) -> None:
     lines: List[str] = []
     add = lines.append
     add("SIMPLE benchmark summary")
@@ -900,6 +1189,7 @@ def write_report(records: Sequence[Record], rows: Sequence[Iteration], rows2D: S
         add(f"  slowest-partition and assembly compute {compute:.1f} s ({pct(compute, total).strip()}); "
             f"master time around it {overhead:.1f} s ({pct(overhead, total).strip()})")
         add("")
+        write_scaling_report(scaling, shc, add)
         add("By stage (contiguous iterations with one refine mode and nspace), seconds per iteration; scan% is the")
         add("mean percentage of the search space scanned at the stage's last iteration:")
         header = (f"  {'iterations':>10s} {'mode':>10s} {'nspace':>6s} {'total':>7s} {'setup':>6s} {'tables':>7s} "
@@ -1163,8 +1453,11 @@ def main(argv: List[str]) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     rows = build_iterations(records)
     rows2D = build_iterations_2D(records)
+    scaling = build_scaling(records)
+    transfers = build_transfers(records)
+    shc = build_shc(records, scaling)
     write_records_csv(records, outdir / "bench_records.csv")
-    write_report(records, rows, rows2D, layout, nfiles, indir, outdir / "bench_report.txt")
+    write_report(records, rows, rows2D, layout, nfiles, indir, outdir / "bench_report.txt", scaling, shc)
     written = ["bench_records.csv", "bench_report.txt"]
     flex = flex_iterations(records)
     if rows or not (flex or by_family(records, "FLEX_PCA")):
@@ -1183,6 +1476,15 @@ def main(argv: List[str]) -> int:
         active = [phase for phase in FLEX_PHASES if any(row.path[phase[0]] > 0 for row in flex)]
         write_figure(flex, outdir / "bench_flex.svg", f"FLEX fit profile · {indir.name}", active, "FLEX")
         written += ["bench_flex.csv", "bench_flex.svg"]
+    if scaling:
+        write_scaling_csv(scaling, outdir / "bench_scaling.csv")
+        written.append("bench_scaling.csv")
+    if transfers:
+        write_transfers_csv(transfers, outdir / "bench_transfers.csv")
+        written.append("bench_transfers.csv")
+    if shc:
+        write_shc_csv(shc, outdir / "bench_shc.csv")
+        written.append("bench_shc.csv")
     if rows:
         write_figure(rows, outdir / "bench_profile.svg", f"refine3D benchmark profile: {indir.name}",
                      path_components(rows))

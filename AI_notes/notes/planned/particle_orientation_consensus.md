@@ -5,6 +5,7 @@
 [Review findings and remaining risks](#9-critical-review-before-implementation).
 See [implementation and validation](#implementation-and-validation) for the delivered scope, checks and remaining experiments. The design below records the original acceptance targets.
 The [stage comparison plan](#planned-validation-of-orientation-search-across-solve3d-stages) describes future tester work.
+The [stored reference and `ptcl_consensus_report`](#stored-reference-and-ptcl_consensus_report) (2026-12-21) score a later run against a saved consensus.
 
 ## 1. Goal
 
@@ -396,11 +397,14 @@ zero along z and three pixels along x for a first matrix row (0,0,1).
    as agreement. A tied label goes to fallback.
 4. Use the equal-weight proper mean Cᵢ = proper(Σⱼ Bᵢⱼ) on the agreeing set,
    including eligible anchor observations. Refit free frames and origins on that
-   support, update mates and u, then recheck support and shift precision. Freeze when maximum component changes in Q and t
+   support, update mates and u, then recheck support and shift precision. Refit the
+   anchor frame with the others and turn every frame back by it, so the anchor stays
+   the identity; unless it has fewer than six supporting rows, when the frames keep
+   their registration to it. Freeze when maximum component changes in Q and t
    fall below 1e−5 and 0.001 pixel respectively. In a planar class of n particles,
    from sweep two, if exactly one row changes membership, use the larger of each
-   tolerance and the corresponding agreement radius divided by n (radians for the
-   rotation component bound, pixels for the origin). Allow 40 updates. Re-evaluate all
+   tolerance and the agreement radius divided by the smallest frame support of the
+   sweep (radians, the rotation component bound) or by n (pixels, the origin). Allow 40 updates. Re-evaluate all
    particles once without refitting. Report changed supporting sets relative to the
    previous pass, counting each row once per fit. Membership changes do not veto
    convergence. Stop a required 3D fit if it loses support or fails to converge.
@@ -989,6 +993,14 @@ measurements blank. The original pairwise medoid selection is unchanged.
 The maintainer also requested an independent comparison routine so test
 cases can reuse an established consensus across candidate developments.
 
+2026-12-21 — At the maintainer's request, 3D pose fits publish a stored
+reference and `ptcl_consensus_report` scores a later run against it. See
+[stored reference](#stored-reference-and-ptcl_consensus_report).
+
+2026-12-21 — Twenty C1 runs stopped with "Particle consensus did not converge".
+Each sweep now refits the anchor frame too and the planar one-row tolerance divides
+by the frame support. See [convergence with many projects](#convergence-with-many-projects).
+
 ## Implementation and validation
 
 2026-12-20. The production entry is `simple_exec prg=ptcl_consensus`. The standard
@@ -1126,6 +1138,112 @@ state-mismatched rows using the same measurement rules as the command.
 For comparisons across candidates with different coverage, take the
 intersection of nonnegative entries and call `deviation_stats` on each
 packed vector. Never let dropping difficult rows count as an improvement.
+
+### Stored reference and `ptcl_consensus_report`
+
+2026-12-21, on `3f7c4ebcd`. Maintainer request: a minimal text file of the
+consensus to keep in the repository for validation workflows, and a command
+that tells how far a completed project on the same particles is from it.
+
+**The file.** A 3D `pose` or `joint` fit publishes `consensus_reference.txt`
+with the other reports (`REPORTS` in the strategy, so an in-place `state` or
+2D run retires it and a failed publication restores it). Format 1:
+
+```text
+# ptcl_consensus reference
+# format=1
+# pgrp=d2
+# consensus=joint
+# nprojects=5
+# nptcls=5513
+# box=...
+# smpd=...            6 decimals
+# images=<int64>      ptcl_image_digest of the target's ptcl3D rows
+# active=4825         rows with a positive consensus state
+# supported=4793      data rows that follow
+particle,half,state,e1,e2,e3,x,y
+```
+
+One row per particle with `POSE_ACCEPTED` and a positive consensus state:
+project row, `eo`, consensus state, the written Euler angles to 1e-4 degree
+and the shift to 1e-3 pixel (`fmt_dec`). Fallback rows are omitted, as the
+fixed-reference plan above asks; `active` keeps their number. About 45 bytes
+per row. The writer and the reader are `simple_ptcl_consensus_reference`
+(`src/main/project/`), the one owner of the format.
+
+`ptcl_image_digest` (in `simple_ptcl_layout`, beside `ptcl_layout_digest`)
+hashes, per row, the stack file name without its directory and `indstk`, under
+a fixed lineage. Unlike the layout digest it has no project name or path, so
+the file stays valid for a copied project or data moved to another machine.
+It does not detect a renamed stack file holding the same images.
+
+The reader refuses, with a message and no partial field: an unknown format,
+an incomplete header, another particle count, another image digest or a zero
+digest, another box or a pixel size beyond `SAMPLING_TOL`, rows that do not
+increase within the project, an invalid half or state, and a row count that
+differs from `supported` (a truncated file). It returns a `ptcl3D`-like `oris`
+over the project's rows: listed rows carry state, half, pose and `updatecnt=1`,
+all others state 0; `stkind` and `indstk` are copied from the project after the
+digest has matched.
+
+**The comparison.** `compare_orientations` is unchanged in what it scores. It
+now also returns `outcome(:)` per row: 0 outside the reference set (no
+reference state or measured reference pose), `COMPARE_SCORED`,
+`COMPARE_UNMEASURED` (same state, no measured candidate pose),
+`COMPARE_RELABELLED` (the candidate's mapped state differs) and
+`COMPARE_REJECTED` (candidate state 0). The four codes partition the reference
+set, which is the coverage denominator of the plan above.
+
+**The command.** `simple_exec prg=ptcl_consensus_report projfile=<run>
+infile=<consensus_reference.txt>` (`run_ptcl_consensus_report` and
+`consensus_report_exec` in `simple_ptcl_consensus_strategy`, the thin
+`commander_ptcl_consensus_report`, Heterogeneity Analysis). It reads the file,
+builds the group from its `pgrp`, calls `compare_orientations` with the
+project's `ptcl3D` field and writes `consensus_agreement.csv` (one row per
+reference state with the candidate's label and hand, then state 0 for all:
+`reference_n`, `unmeasured_n`, `relabelled_n`, `rejected_n`,
+`within_10_deg_n`, `within_10_deg_fraction` over all reference poses, and the
+angle summary of the scored rows) and `consensus_agreement_particles.csv`.
+The project is read only: the name holds `report`, so
+`update_job_descriptions_in_project` appends no job description; the UI has
+`sp_required=.false.`, so `mkdir=yes` (the run routine's default) makes a run
+directory without copying the project.
+
+**Choices made without a ruling.** A separate program rather than a fourth
+`consensus=` mode (it reads one project and no table). The existing key
+`infile` for the file, no new parameter. Rotations only: the shift error needs
+an origin fit per state and half for Cn and C1 (`solve_origins` on a two-run
+problem) and is left open. No reference for 2D fits, since the comparison is
+3D. Euler angles to 1e-4 degree match the single precision of the project at
+360 degrees.
+
+**Evidence.** Linux (RHEL 8, gfortran 15.2.1), incremental Release build and
+install: static gate 21 of 21 checks, 15 of 15 fast CTest entries. The tree
+also held another session's uncommitted diagnostic edits to `fit_consensus`,
+which these runs included.
+
+- `unit_ori` (1,499 assertions, reverse order) with `suite=ptcl_consensus`
+  checking the outcome of an excluded, an unmeasured, a relabelled and a
+  rejected row, and that coverage keeps the last two.
+- `unit_project` (3,347 assertions, reverse order) with the new
+  `suite=consensus_reference` (19 checks): round trip within the written
+  precision on 41 rows over two stacks, moved stack directories accepted,
+  another stack file, two exchanged images and another pixel size refused, a
+  truncated file refused, the source project scored at under 3e-4 degree.
+  With the image comparison removed from the reader, the two image refusals
+  failed.
+- `multistate_workflows suite=ptcl_consensus nthr=1` passes. A planted 4 degree
+  expectation failed only that check and printed the report of the second run:
+  reference state 1 is its state 2 (direct), state 2 its state 1 (mirrored),
+  48 of 48 reference poses scored, mean 2.99999 and maximum 3.00005 degrees, as
+  the fixture's 6 degree split predicts. The target scores under 1e-3 degree, a
+  project naming another stack file is refused, and the scored project is
+  byte-identical afterwards. The fixture's rows are 43 bytes.
+- Not run: the five D2 projects (not on this machine), macOS, a Debug build.
+
+**Open.** Shift error against the reference after the origin fit. A report
+over a `pgrp_start` stage that differs from the reference group (the
+mixed-symmetry item above).
 
 ### Planned validation of orientation search across solve3D stages
 
@@ -1323,6 +1441,46 @@ The two CSV reports were byte-identical across all twelve runs. The fit was
 original five projects one four-thread invocation took 0.3 s including
 0.025 s fitting. These measurements compare thread counts on the same
 algorithm. They do not compare with volume docking.
+
+### Convergence with many projects
+
+2026-12-21, on `3f7c4ebcd` with the uncommitted reference work in the tree. Twenty
+C1 `solve3D` runs of PfCRT (16,787 particles, one state, `nthr=20`) stopped in label 1,
+half 1 with "Particle consensus did not converge". A trace of every sweep showed that
+membership had settled by sweep 4, after which every frame turned by the same rotation
+in each sweep. The step shrank by 0.951 a sweep, which is (nf−1)/nf for 20 projects.
+The anchor, held at the identity, has weight 1/nf in each consensus mean, so the
+frames' common offset from their direct registrations decayed slowly. Outlier rows of
+the anchor bias all those registrations alike. Half 0 froze at sweep 39 and half 1
+needed about 70. D groups have no free frame rotation, so the five-run D2 validation
+never iterated frames, and with two frames the offset halves every sweep.
+
+Each sweep now also refits the anchor to the consensus means and turns every frame
+back by it. This step is skipped when the anchor has fewer than six supporting rows.
+The fixed point is unchanged, and the common rotation goes in one sweep. On PfCRT,
+half 0 froze at sweep 4 and half 1 at sweep 5. The fit took 7 s and the run 11 s.
+The old scheme run to 400 permitted sweeps converged at 39 and 70 and was compared
+with the new one:
+
+- The same 9,058 rows were accepted, no row changed status and the origins were identical.
+- Frames differed by at most 1.9e−4 per matrix component. That is the old scheme's
+  residual, about 19 times its last step.
+- Accepted poses differed by a median of 0.0122° and at most 0.0135°.
+- Ten observed fallbacks with near-tied medoid costs chose another source; one moved 9.4°.
+
+With two frames the old scheme moved each frame half-way per sweep, and the planar
+one-row tolerance of radius/n relied on that. A full step can move a frame by the
+radius over its support, which is below n, so that tolerance now divides by the
+smallest frame support of the sweep. The origin bound is unchanged. The planar
+frozen-pass fixture was retuned to the full step (row 4 at 0.015° and row 8 at
+−10.015°, then 5° and −15°) and keeps its assertions. A new check in the same
+suite has twenty exactly agreeing projects and the anchor 30° off on four of 48 rows.
+It fails with "did not converge" when the anchor refit is disabled. With the refit it
+converges in at most five sweeps to the true frames.
+
+Checked on the Linux Release build: the fast gate (15 of 15),
+`unit_ori suite=ptcl_consensus` (366 assertions) and
+`multistate_workflows suite=ptcl_consensus nthr=1`.
 
 ### Remaining evidence
 

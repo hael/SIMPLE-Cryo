@@ -278,10 +278,15 @@ def collect_callers(tests):
             for f in fs:
                 if f.endswith(('.yml', '.yaml', '.sh', '.py', '.pl', '.md', '.txt')):
                     files.append(os.path.join(dp, f))
-    texts = {f: read(f) for f in files}
+    # one pass a file for all the tests: a pattern a test took 11 s of the build's 13 s
+    names = sorted((t.name for t in tests.values()), key=len, reverse=True)
+    pat = re.compile(r'(?:simple_test_|test=)(%s)\b' % '|'.join(re.escape(n) for n in names))
+    named = collections.defaultdict(list)
+    for f in files:
+        for n in set(m.group(1) for m in pat.finditer(read(f))):
+            named[n].append(os.path.relpath(f, ROOT))
     for t in tests.values():
-        pat = re.compile(r'simple_test_%s\b|test=%s\b' % (re.escape(t.name), re.escape(t.name)))
-        t.callers = sorted(os.path.relpath(f, ROOT) for f, s in texts.items() if pat.search(s))
+        t.callers = sorted(named.get(t.name, []))
 
 
 def analyse(tests):

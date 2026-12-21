@@ -1,5 +1,5 @@
 #!/bin/bash
-# scripts/profile_build.sh — compile-time profiling harness for SIMPLE (Make generator).
+# scripts/profile_build.sh — compile-time profiling harness for SIMPLE (the library through scripts/simple_lib_build.py, the rest through make).
 #
 # Records per-file compile times through a compiler launcher, plus the
 # whole-build numbers listed in AI_notes/notes/planned/
@@ -12,15 +12,18 @@
 #       rm -rf build; cmake; make -jN. Full clean-build profile.
 #
 #   scripts/profile_build.sh touch  <file> [--label NAME] [-j N]
-#       touch <file> in an existing profiled build tree, make -jN, and report
-#       exactly which sources recompiled and how long it took.
+#       Body edit: append a comment line to <file> in an existing profiled build
+#       tree, make -jN, and report exactly which sources recompiled and how long
+#       it took; then restore <file> and rebuild quietly. The library build
+#       (scripts/simple_lib_build.py) compiles a source again when its text
+#       changes, not its time stamp, so a plain `touch` compiles nothing.
 #
 #   scripts/profile_build.sh probe  <file> [--label NAME] [-j N]
 #       Interface change: insert a public named constant into the module that
 #       <file> declares (after its first `implicit none`), rebuild, and report
 #       exactly which sources recompiled; then restore <file> and rebuild
-#       quietly so the tree is back in its original state. A plain `touch`
-#       never changes a .mod and so never cascades; this does.
+#       quietly so the tree is back in its original state. A body edit never
+#       changes a .mod and so never cascades; this does.
 #
 #   scripts/profile_build.sh report <profile_dir>
 #       Recompute summary.txt from a profile directory's compile.tsv.
@@ -162,7 +165,7 @@ cmd_clean() {
         > "$prof/cmake.log" 2>&1 ) || { cat "$prof/cmake.log"; die "cmake failed"; }
     : > "$LIVELOG"    # drop anything the configure probes logged
 
-    timed_make "$jobs" "$prof" '^\[|[Ee]rror'
+    timed_make "$jobs" "$prof" '^\[|^simple_lib_build|[Ee]rror'
     cp "$LIVELOG" "$prof/compile.tsv"
     write_meta "$prof" "clean" "$WALL" "$jobs" ""
     write_summary "$prof"
@@ -201,9 +204,13 @@ cmd_touch() {
     : > "$LIVELOG"
 
     echo "build_profile: touch ${file#$ROOT/} -> $prof (make -j$jobs)"
-    touch "$file"
-    timed_make "$jobs" "$prof" 'Building|Linking|[Ee]rror'
+    cp -p "$file" "$prof/touch_original.f90"
+    echo '! profile_build.sh: body edit' >> "$file"
+    timed_make "$jobs" "$prof" 'Compiling|Linking|[Ee]rror'
     cp "$LIVELOG" "$prof/compile.tsv"
+    cp -p "$prof/touch_original.f90" "$file"
+    echo "build_profile: restoring ${file#$ROOT/} and rebuilding"
+    ( cd "$BUILD" && make -j"$jobs" > "$prof/make_restore.log" 2>&1 ) || echo "build_profile: WARNING restore build failed (see $prof/make_restore.log)"
     write_meta "$prof" "touch" "$WALL" "$jobs" "touched:     ${file#$ROOT/}"
     write_summary "$prof"
     echo
@@ -242,7 +249,7 @@ cmd_probe() {
     : > "$LIVELOG"
 
     echo "build_profile: probe ${file#$ROOT/} -> $prof (make -j$jobs)"
-    timed_make "$jobs" "$prof" 'Building|Linking|[Ee]rror'
+    timed_make "$jobs" "$prof" 'Compiling|Linking|[Ee]rror'
     cp "$LIVELOG" "$prof/compile.tsv"
     cp -p "$prof/probe_original.f90" "$file"
     touch "$file"

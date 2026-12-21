@@ -1,6 +1,6 @@
 !@descr: refine3D execution strategies: shared memory and distributed master
 module simple_refine3D_strategy
-use, intrinsic :: iso_fortran_env, only: int64, real64
+use, intrinsic :: iso_fortran_env, only: int32, int64, real64
 use simple_core_module_api
 use simple_refine3D_fnames
 use simple_matcher_refvol_utils
@@ -45,6 +45,8 @@ private
 #include "simple_local_flags.inc"
 
 integer, parameter :: PROB_MULTISTATE_MIN_POP = 5
+real,    parameter :: SHC_FULL_SCAN_FRAC      = 99.999 ! a search that evaluated every active reference, in %
+integer, parameter :: POSE_RECORD_NCOLS       = 16     ! the numbers of a sampled particle's row in an iteration's pose record
 
 ! Minimal strategy interface - only divergent operations
 type, abstract :: refine3D_strategy
@@ -84,6 +86,14 @@ type :: refine3D_bench_state
     integer                    :: sigma2_nrows_updated = 0
     ! mean % of the search space scanned, as the convergence check reports it; negative without a check
     real                       :: frac_srch            = -1.
+    ! what the reprojection model's device sent, fetched and took
+    type(gpu_traffic)          :: model_traffic
+    ! refine=shc, by assigned state, over the particles this iteration searched: their number, the median and the
+    ! 90th percentile of the % of the active references a search evaluated, the searches that evaluated them all,
+    ! and the evaluated fractions summed (whole scans)
+    integer,  allocatable      :: shc_nptcls(:), shc_nfull(:)
+    real,     allocatable      :: shc_median(:), shc_p90(:)
+    real(dp), allocatable      :: shc_scans(:)
 end type refine3D_bench_state
 
 ! ======================================================================
@@ -1055,18 +1065,23 @@ contains
         end do
     end subroutine assert_multistate_populations
 
-    subroutine materialize_reprojection_model( params, cline, build )
+    ! shared memory's reprojection model, its steps timed and its device's crossings handed back
+    subroutine materialize_reprojection_model( params, cline, build, timings, model_traffic )
         use simple_matcher_smpl_and_lplims, only: set_bp_range3D
-        type(parameters), intent(inout) :: params
-        type(cmdline),    intent(inout) :: cline
-        type(builder),    intent(inout) :: build
+        type(parameters),           intent(inout) :: params
+        type(cmdline),              intent(inout) :: cline
+        type(builder),              intent(inout) :: build
+        type(reproj_model_timings), intent(inout) :: timings
+        type(gpu_traffic),          intent(out)   :: model_traffic
         class(projector_device), allocatable :: device
         type(gpu_traffic),       target      :: traffic
         type(gpu_session) :: session
         call set_bp_range3D(params, build, cline)
         call open_model_projector(params, session, traffic, device)
         ! a device that was not made is an absent argument: the host's loop projects
-        call materialize_reprojection_model_from_volumes(params, build, cline, cleanup_pftc=.true., device=device)
+        call materialize_reprojection_model_from_volumes(params, build, cline, cleanup_pftc=.true., device=device, &
+            &timings=timings)
+        model_traffic = traffic
         call close_model_projector(session, traffic, device)
     end subroutine materialize_reprojection_model
 
@@ -1146,7 +1161,8 @@ contains
         type(builder),                  intent(inout) :: build
         integer(int64),                 intent(out)   :: dev_peak, dev_cache
         class(projector_device), allocatable :: device
-        type(cmdline) :: cline_ref
+        type(gpu_traffic) :: before, after
+        type(cmdline)     :: cline_ref
         cline_ref = cline
         call cline_ref%set('nthr', self%nthr_master)
         if( self%l_master_tbox )then
@@ -1170,6 +1186,9 @@ contains
         endif
         ! the pass the assembly opened, or a new one; closed after the model, before the parts start
         if( .not. allocated(self%gpu_pass) ) allocate(self%gpu_pass)
+        ! the pass's record holds the assembly before it: the model's part is what is added from here, the look of
+        ! a pass the model opens included
+        before = self%gpu_pass%tally()
         call self%gpu_pass%open(params%mlx)
         ! the assembly's PCG device decides the master's route: where it cannot fit, the first model is the host's too
         if( trim(params%volrec) == 'yes' .and. trim(params%refine) /= 'eval' )then
@@ -1184,6 +1203,8 @@ contains
         call materialize_reprojection_model_from_volumes(params, build, cline_ref, cleanup_pftc=.true., device=device, &
             &timings=self%bench%model)
         call self%gpu_pass%return_projector(device)
+        after = self%gpu_pass%tally()
+        self%bench%model_traffic = after%since(before)
         call self%gpu_pass%close(dev_peak, dev_cache)
         call cline_ref%kill
     end subroutine materialize_reprojection_model_master
@@ -1212,6 +1233,9 @@ contains
         bench%sigma2_nbytes  = 0_int64
         bench%sigma2_nrows_updated = 0
         bench%frac_srch      = -1.
+        call bench%model_traffic%new
+        if( allocated(bench%shc_nptcls) ) deallocate(bench%shc_nptcls, bench%shc_nfull, bench%shc_median, bench%shc_p90, &
+            &bench%shc_scans)
     end subroutine reset_refine3D_bench
 
     ! Context of the sigma2 transaction for the strategy bench file: the committed store's
@@ -1223,7 +1247,8 @@ contains
         type(parameters),           intent(in) :: params
         type(refine3D_bench_state), intent(in) :: bench
         character(len=*),           intent(in) :: execution_mode
-        integer  :: fnr
+        character(len=:), allocatable :: label
+        integer  :: fnr, state
         real(dp) :: rt_accounted
         if( .not. L_BENCH_GLOB ) return
         rt_accounted = 0.
@@ -1238,23 +1263,36 @@ contains
         write(fnr,'(a,i0)') 'refine3D nstates                    : ', params%nstates
         write(fnr,'(a,i0)') 'refine3D kfrom                      : ', params%kfromto(1)
         write(fnr,'(a,i0)') 'refine3D kto                        : ', params%kfromto(2)
+        write(fnr,'(a,i0)') 'refine3D box_crop                   : ', params%box_crop
+        write(fnr,'(a,i0)') 'refine3D startit                    : ', params%startit
         write(fnr,'(a,i0)') 'refine3D sigma2 store particles     : ', bench%sigma2_nptcls
         write(fnr,'(a,i0)') 'refine3D sigma2 store shells        : ', bench%sigma2_nshells
         write(fnr,'(a,i0)') 'refine3D sigma2 store bytes         : ', bench%sigma2_nbytes
         write(fnr,'(a,i0)') 'refine3D sigma2 rows updated        : ', bench%sigma2_nrows_updated
         if( bench%frac_srch >= 0. ) write(fnr,'(a,f0.3)') 'refine3D % search space scanned     : ', bench%frac_srch
+        if( allocated(bench%shc_nptcls) )then
+            do state = 1, size(bench%shc_nptcls)
+                label = 'refine3D shc state '//int2str(state)
+                write(fnr,'(a,i0)')   label//' searched particles: ', bench%shc_nptcls(state)
+                write(fnr,'(a,f0.3)') label//' % scanned median: ',   bench%shc_median(state)
+                write(fnr,'(a,f0.3)') label//' % scanned p90: ',      bench%shc_p90(state)
+                write(fnr,'(a,i0)')   label//' full scans: ',         bench%shc_nfull(state)
+                write(fnr,'(a,f0.3)') label//' scans summed: ',       bench%shc_scans(state)
+            end do
+        endif
+        call bench%model_traffic%write_bench(fnr, 'refine3D model')
         call write_mem_bench_context(fnr, 'refine3D')
         write(fnr,'(a)') ''
         write(fnr,'(a)') '*** TIMINGS (s) ***'
-        write(fnr,'(a,1x,f0.2)') 'refine3D strategy setup/init        :', bench%rt_init
-        write(fnr,'(a,1x,f0.2)') 'refine3D reprojection model         :', bench%rt_model
+        write(fnr,'(a,1x,f0.3)') 'refine3D strategy setup/init        :', bench%rt_init
+        write(fnr,'(a,1x,f0.3)') 'refine3D reprojection model         :', bench%rt_model
         write(fnr,'(a,1x,f0.3)') 'refine3D sigma2 candidate prep      :', bench%rt_sigma_prep
         write(fnr,'(a,1x,f0.3)') 'refine3D sigma2 commit              :', bench%rt_sigma
-        write(fnr,'(a,1x,f0.2)') 'refine3D sample draw                :', bench%rt_prob
-        write(fnr,'(a,1x,f0.2)') 'refine3D matcher/scheduler          :', bench%rt_sched
-        write(fnr,'(a,1x,f0.2)') 'refine3D assembly/postprocess       :', bench%rt_assemble
-        write(fnr,'(a,1x,f0.2)') 'refine3D total time                 :', bench%rt_tot
-        write(fnr,'(a,1x,f0.2)') 'refine3D % accounted for            :', rt_accounted
+        write(fnr,'(a,1x,f0.3)') 'refine3D sample draw                :', bench%rt_prob
+        write(fnr,'(a,1x,f0.3)') 'refine3D matcher/scheduler          :', bench%rt_sched
+        write(fnr,'(a,1x,f0.3)') 'refine3D assembly/postprocess       :', bench%rt_assemble
+        write(fnr,'(a,1x,f0.3)') 'refine3D total time                 :', bench%rt_tot
+        write(fnr,'(a,1x,f0.3)') 'refine3D % accounted for            :', rt_accounted
         write(fnr,'(a)') ''
         write(fnr,'(a)') '*** SPLIT TIMINGS (s) ***'
         write(fnr,'(a,1x,f0.3)') 'refine3D model setup                :', bench%model%setup
@@ -1284,11 +1322,16 @@ contains
         deallocate(share)
     end subroutine store_state_readout
 
+    ! print_states=yes: every particle's state after this iteration (text), and what the search gave the iteration's
+    ! sample (binary: the numbers of rows and columns as 4-byte integers, then POSE_RECORD_NCOLS 4-byte reals a row
+    ! in particle order: project row, pind, state, updatecnt, eo, proj, inpl, e1 to e3, x, y, corr, dist, dist_inpl, frac)
     subroutine write_iteration_states( params, build )
-        type(parameters), intent(in) :: params
-        type(builder),    intent(in) :: build
+        type(parameters), intent(in)    :: params
+        type(builder),    intent(inout) :: build
+        integer, allocatable :: rep_rows(:), smp_rows(:), rec_rows(:)
+        real,    allocatable :: records(:,:)
         type(string) :: fname
-        integer      :: fnr, iptcl
+        integer      :: fnr, iptcl, i
         if( params%print_states /= 'yes' ) return
         fname = 'states_iter'//int2str_pad(params%which_iter, 3)//'.txt'
         call fopen(fnr, file=fname, status='replace', action='write')
@@ -1299,8 +1342,64 @@ contains
                 &build%spproj_field%get_updatecnt(iptcl)
         enddo
         call fclose(fnr)
+        ! the rows of the latest sample
+        call build%spproj_field%get_update_rows(rep_rows, smp_rows, rec_rows)
+        allocate(records(POSE_RECORD_NCOLS,size(smp_rows)))
+        do i = 1, size(smp_rows)
+            iptcl = smp_rows(i)
+            records(1:7,i)   = real([iptcl, build%spproj_field%get_int(iptcl, 'pind'), build%spproj_field%get_state(iptcl), &
+                &build%spproj_field%get_updatecnt(iptcl), build%spproj_field%get_eo(iptcl), &
+                &build%spproj_field%get_int(iptcl, 'proj'), build%spproj_field%get_int(iptcl, 'inpl')])
+            records(8:10,i)  = build%spproj_field%get_euler(iptcl)
+            records(11:12,i) = build%spproj_field%get_2Dshift(iptcl)
+            records(13:16,i) = [build%spproj_field%get(iptcl, 'corr'), build%spproj_field%get(iptcl, 'dist'), &
+                &build%spproj_field%get(iptcl, 'dist_inpl'), build%spproj_field%get(iptcl, 'frac')]
+        enddo
+        fname = 'poses_iter'//int2str_pad(params%which_iter, 3)//'.bin'
+        call fopen(fnr, file=fname, status='replace', action='write', access='stream', form='unformatted')
+        write(fnr) int(size(smp_rows), int32), int(POSE_RECORD_NCOLS, int32)
+        write(fnr) records
+        call fclose(fnr)
+        deallocate(rep_rows, smp_rows, rec_rows, records)
         call fname%kill
     end subroutine write_iteration_states
+
+    ! refine=shc: how much of the search space the particles of this iteration's sample scanned, by the state the
+    ! search assigned, from the % of the active references each search evaluated (frac)
+    subroutine collect_shc_coverage( params, build, bench )
+        type(parameters),           intent(in)    :: params
+        type(builder),              intent(inout) :: build
+        type(refine3D_bench_state), intent(inout) :: bench
+        integer, allocatable :: rep_rows(:), smp_rows(:), rec_rows(:)
+        real,    allocatable :: fracs(:), fracs_state(:)
+        integer, allocatable :: states(:)
+        integer :: state, i, n
+        if( .not. L_BENCH_GLOB ) return
+        if( trim(params%refine) /= 'shc' ) return
+        call build%spproj_field%get_update_rows(rep_rows, smp_rows, rec_rows)
+        n = size(smp_rows)
+        allocate(fracs(n), states(n))
+        do i = 1, n
+            fracs(i)  = build%spproj_field%get(smp_rows(i), 'frac')
+            states(i) = build%spproj_field%get_state(smp_rows(i))
+        end do
+        allocate(bench%shc_nptcls(params%nstates), bench%shc_nfull(params%nstates), source=0)
+        allocate(bench%shc_median(params%nstates), bench%shc_p90(params%nstates), source=0.)
+        allocate(bench%shc_scans(params%nstates), source=0._dp)
+        do state = 1, params%nstates
+            fracs_state = pack(fracs, states == state)
+            n = size(fracs_state)
+            bench%shc_nptcls(state) = n
+            if( n < 1 ) cycle
+            call hpsort(fracs_state)
+            ! the middle and the nearest rank at nine tenths of the sorted fractions
+            bench%shc_median(state) = 0.5 * (fracs_state((n + 1) / 2) + fracs_state(n / 2 + 1))
+            bench%shc_p90(state)    = fracs_state(max(1, ceiling(0.9 * real(n))))
+            bench%shc_nfull(state)  = count(fracs_state >= SHC_FULL_SCAN_FRAC)
+            bench%shc_scans(state)  = sum(real(fracs_state, dp)) / 100._dp
+        end do
+        deallocate(rep_rows, smp_rows, rec_rows, fracs, states)
+    end subroutine collect_shc_coverage
 
     ! ======================================================================
     ! SHARED-MEMORY STRATEGY METHODS
@@ -1451,7 +1550,7 @@ contains
             write(logfhandle,601) '>>> LAMBDA, MAP CONNECTIVITY ANNEALING        ', params%lambda
         endif
         if( L_BENCH_GLOB ) self%bench%t_model = tic()
-        call materialize_reprojection_model(params, cline, build)
+        call materialize_reprojection_model(params, cline, build, self%bench%model, self%bench%model_traffic)
         if( L_BENCH_GLOB ) self%bench%rt_model = toc(self%bench%t_model)
         ! the probabilistic modes run their pipeline inside refine3D_exec on this project (the sample, the fill, the
         ! draws, the continuous pass); the matching low-pass limit the matcher starts from is the command line's, as it was
@@ -1510,6 +1609,7 @@ contains
         endif
 
         call write_iteration_states(params, build)
+        call collect_shc_coverage(params, build, self%bench)
         if( L_BENCH_GLOB )then
             self%bench%rt_sched   = toc(self%bench%t_sched)
             self%bench%t_assemble = tic()
@@ -2137,6 +2237,7 @@ contains
             call build%spproj%merge_algndocs(params%nptcls, params%nparts, params%oritype, ALGN_FBODY, write=.false.)
         endif
         call write_iteration_states(params, build)
+        call collect_shc_coverage(params, build, self%bench)
         call job_descr_pass%kill
         ! A residual-only sigma pass does not own orientation artifacts.
         if( trim(params%refine) /= 'sigma' )then

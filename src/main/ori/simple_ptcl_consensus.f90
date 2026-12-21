@@ -9,7 +9,8 @@ use simple_defs_consensus,         only: pose_observation, consensus_frame, cons
     & ROT_TOL, ORIGIN_TOL, MEDOID_TIE_DEG, MIN_RESULTANT, AXIS_TOL, QR_TOL, UNCERTAIN_COST, &
     & consensus_problem, consensus_fit, origin_solution, angular_spread, comparison_report, &
     & orientation_comparison, angle_summary, REPORT_OUTLIER_DEG, &
-    & POSE_ACCEPTED, POSE_OBSERVED, POSE_UNCERTAIN, POSE_SEED, MAX_EXACT_STATES
+    & POSE_ACCEPTED, POSE_OBSERVED, POSE_UNCERTAIN, POSE_SEED, MAX_EXACT_STATES, &
+    & COMPARE_SCORED, COMPARE_UNMEASURED, COMPARE_RELABELLED, COMPARE_REJECTED
 use simple_sym,                    only: sym, closest_pose_mate
 use simple_linalg,                 only: proper_rotation_3x3, svdcmp
 use simple_stat,                   only: median, percentile
@@ -867,6 +868,23 @@ contains
                 return
             endif
         enddo
+        ! Coverage counts every measured reference pose, so a candidate cannot
+        ! improve its angles by rejecting or relabelling difficult particles.
+        allocate(result%outcome(n),source=0)
+        do i=1,n
+            if( labels(i)<=0 ) cycle
+            call read_pose(reference,i,ref_updates,.false.,a)
+            if( .not.a%valid ) cycle
+            if( raw(i)<=0 )then
+                result%outcome(i) = COMPARE_REJECTED
+            else if( mapping(raw(i),eo(i))/=labels(i) )then
+                result%outcome(i) = COMPARE_RELABELLED
+            else if( angles(i)>=0 )then
+                result%outcome(i) = COMPARE_SCORED
+            else
+                result%outcome(i) = COMPARE_UNMEASURED
+            endif
+        enddo
         call deviation_stats(pack(angles,angles>=0),result%summary)
         result%state_map = mapping(:,0)
         call move_alloc(frames,result%frames)
@@ -880,11 +898,11 @@ contains
         type(consensus_fit),     intent(inout) :: sol
         character(len=*),        intent(out)   :: msg
         type(fit_geometry) :: geometry
-        real(dp), allocatable :: raw(:,:,:),ref(:,:,:),prev_offsets(:,:)
+        real(dp), allocatable :: raw(:,:,:),ref(:,:,:),prev_offsets(:,:),fitted(:,:,:)
         logical,  allocatable :: mask(:,:),previous(:,:)
         real(dp) :: h(3,3),b(3,3),q(3,3),best,second,change,origin_change
-        logical  :: ok,frozen
-        integer  :: dim,nr,n,nf,f,i,j,k,m,p,it,mate
+        logical  :: ok,frozen,regauge
+        integer  :: dim,nr,n,nf,f,i,j,k,m,p,it,mate,support
         msg = ''
         nr = size(data%obs,1)
         n = size(data%obs,2)
@@ -901,7 +919,7 @@ contains
         associate( obs=>data%obs, tied=>data%tied, frames=>sol%frames,poses=>sol%poses, &
             &ops=>geometry%ops,bases=>geometry%bases,axial=>geometry%axial,continuous=>geometry%continuous )
         p = dim*(nf-1)
-        allocate(raw(3,3,n),ref(3,3,n),mask(nr,n),previous(nr,n),prev_offsets(dim,nf))
+        allocate(raw(3,3,n),ref(3,3,n),mask(nr,n),previous(nr,n),prev_offsets(dim,nf),fitted(3,3,nf))
         associate( o=>sol%origins )
             allocate(o%offsets(dim,nf),o%inv(p,p),o%nullspace(p,p))
         end associate
@@ -949,8 +967,11 @@ contains
             if( it>MAX_SWEEPS ) exit
             sol%sweeps = it
             change = 0
+            support = n
             if( continuous )then
-                do f=2,nf
+                ! Refit the anchor too and turn every frame back to it: held fixed, it lets the
+                ! frames' common rotation decay only by (nf-1)/nf a sweep. The fixed point is the same.
+                do f=1,nf
                     j = frames(f)%project
                     h = 0
                     m = 0
@@ -963,11 +984,19 @@ contains
                     enddo
                     k = 1
                     if( axial .and. frames(f)%q(3,3) < 0 ) k = 2
-                    call project_frame(h,bases(:,:,k),axial,q,ok)
-                    if( .not.ok .or. m < MIN_COMMON )then
+                    call project_frame(h,bases(:,:,k),axial,fitted(:,:,f),ok)
+                    if( f == 1 )then
+                        regauge = ok .and. m >= MIN_COMMON
+                        if( .not.regauge ) cycle
+                    else if( .not.ok .or. m < MIN_COMMON )then
                         msg = 'Frame lost consensus support'
                         return
                     endif
+                    support = min(support,m)
+                enddo
+                do f=2,nf
+                    q = fitted(:,:,f)
+                    if( regauge ) q = matmul(q,transpose(fitted(:,:,1)))
                     change = max(change,maxval(abs(q-frames(f)%q)))
                     frames(f)%q = q
                 enddo
@@ -979,11 +1008,11 @@ contains
                 origin_change = max(origin_change,maxval(abs(prev_offsets-sol%origins%offsets)))
             endif
             frozen = change<ROT_TOL .and. origin_change<ORIGIN_TOL
-            ! One boundary row can move a small class by its share of the
-            ! agreement radius. Still evaluate every row with the fit frozen.
+            ! One boundary row can turn a frame by the agreement radius over the frame's
+            ! support in a small class. Still evaluate every row with the fit frozen.
             if( data%planar .and. it>1 .and. .not.frozen )then
                 if( count(any(previous.neqv.mask,dim=1))==1 )then
-                    frozen = change<max(ROT_TOL,geometry%radius/n) .and. origin_change<max(ORIGIN_TOL,RADIUS_PIXELS/n)
+                    frozen = change<max(ROT_TOL,geometry%radius/support) .and. origin_change<max(ORIGIN_TOL,RADIUS_PIXELS/n)
                 endif
             endif
         enddo

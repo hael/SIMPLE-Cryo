@@ -217,6 +217,8 @@ contains
         endif
         self%nbanks     = self%nbanks + 1
         self%seconds(1) = self%seconds(1) + (omp_get_wtime() - t0)
+        ! a call's uploads, evaluations and fetches are not told apart: its seconds are the pass's wait
+        call self%traffic%add_wait(omp_get_wtime() - t0)
 
     contains
 
@@ -345,6 +347,7 @@ contains
         end do
         if( nvox > 0_int64 ) mean_gap = real(gsum / real(nvox, real64), real32)
         self%seconds(2) = self%seconds(2) + (omp_get_wtime() - t0)
+        call self%traffic%add_wait(omp_get_wtime() - t0)
     end subroutine levels
 
     subroutine compose( self, soft, even, odd, status, message )
@@ -397,6 +400,7 @@ contains
         call at%kill()
         call nx%kill()
         self%seconds(3) = self%seconds(3) + (omp_get_wtime() - t0)
+        call self%traffic%add_wait(omp_get_wtime() - t0)
     end subroutine compose
 
     ! the tent of radius r: two box means an axis of widths r+1, the first r/2 to the left, the second r/2 to the right.

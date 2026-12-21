@@ -21,6 +21,7 @@ use simple_rec_list_tester,                   only: run_all_rec_list_tests
 use simple_ori_tester,                        only: run_all_ori_tests
 use simple_oris_tester,                       only: run_all_oris_tests
 use simple_ptcl_consensus_tester,             only: run_all_ptcl_consensus_tests
+use simple_ptcl_consensus_reference_tester,   only: run_all_ptcl_consensus_reference_tests
 use simple_sym_tester,                        only: run_all_sym_tests
 use simple_stat_tester,                       only: run_all_stat_tests
 use simple_linalg_tester,                     only: run_all_linalg_tests
@@ -498,6 +499,7 @@ contains
         call add_suite(s, n, 'project superset',        run_all_project_superset_tests)
         call add_suite(s, n, 'solve3D addon report', run_all_solve3D_addon_report_tests)
         call add_suite(s, n, 'state weight set',        run_all_state_weight_set_tests)
+        call add_suite(s, n, 'consensus reference',     run_all_ptcl_consensus_reference_tests)
         call add_suite(s, n, 'class candidates',        run_all_class_candidates_tests)
         call add_suite(s, n, 'cavgs work project',      run_all_cavgs_work_project_tests)
         call add_suite(s, n, 'eo partition',            run_all_eo_partition_tests)
