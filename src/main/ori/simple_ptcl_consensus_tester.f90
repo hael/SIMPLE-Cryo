@@ -3,7 +3,8 @@ module simple_ptcl_consensus_tester
 use simple_test_utils,     only: assert_true, assert_false
 use simple_defs,           only: dp
 use simple_defs_consensus, only: pose_observation, consensus_frame, consensus_result, ID_ROT, POSE_ACCEPTED, POSE_SEED, &
-    &consensus_fit, consensus_problem, comparison_report, origin_solution, angle_summary, orientation_comparison
+    &consensus_fit, consensus_problem, comparison_report, origin_solution, angle_summary, orientation_comparison, &
+    &COMPARE_SCORED, COMPARE_UNMEASURED, COMPARE_RELABELLED, COMPARE_REJECTED
 use simple_linalg,         only: proper_rotation_3x3
 use simple_ori,            only: ori
 use simple_oris,           only: oris
@@ -32,6 +33,7 @@ contains
         call assert_false(is_valid_pointgroup('D100'),'dihedral order must fit the stored group name')
         call check_partial_origin()
         call check_frozen_pass()
+        call check_many_frames()
         call check_frame('c4',.false.)
         call check_frame('d7',.false.)
         call check_frame('t',.false.)
@@ -165,7 +167,21 @@ contains
             call assert_true(result%summary%n_gt_10==1 .and. abs(result%angles(3)-30)<1.e-4_dp,'retain measured outlier')
             call assert_true(maxval(abs(result%angles(4:)-6))<1.e-4_dp,'candidate never moves the fixed reference')
             call assert_true(abs(result%summary%mean-(6._dp+24._dp/(N-2)))<1.e-4_dp,'fixed reference mean')
+            call assert_true(result%outcome(1)==0 .and. result%outcome(2)==COMPARE_UNMEASURED,'reference set and missing candidate pose')
+            call assert_true(count(result%outcome==COMPARE_SCORED)==N-2,'every other reference pose is scored')
         endif
+        ! A candidate that drops one particle and moves another to the other state keeps both in the reference set.
+        call trial%set_state(5,1)
+        call trial%set_state(6,0)
+        call compare_orientations(ref,trial,group,result,msg)
+        call assert_true(len_trim(msg)==0,'compare a candidate with fewer usable rows '//trim(msg))
+        if( len_trim(msg)==0 )then
+            call assert_true(result%outcome(5)==COMPARE_RELABELLED .and. result%angles(5)<0,'relabelled row is not scored')
+            call assert_true(result%outcome(6)==COMPARE_REJECTED .and. result%angles(6)<0,'rejected row is not scored')
+            call assert_true(count(result%outcome>0)==N-1 .and. result%summary%n==N-4,'coverage keeps the dropped rows')
+        endif
+        call trial%set_state(5,2)
+        call trial%set_state(6,2)
         call trial%set(4,'eo',1)
         call compare_orientations(ref,trial,group,result,msg)
         call assert_true(len_trim(msg)>0 .and. .not.allocated(result%angles),'half mismatch returns no stale comparison')
@@ -261,9 +277,9 @@ contains
         ! The small residual moves the fitted frame by 0.00033 degrees. Row 2
         ! enters the agreeing set on the frozen pass, below the frame tolerance.
         data%obs(2,2)%r = euler2m([0.,0.,10.00015])
-        data%obs(2,4)%r = euler2m([0.,0.,0.03])
+        data%obs(2,4)%r = euler2m([0.,0.,0.015])
         ! Balance the initial all-row fit with a negative outlier outside the gate.
-        data%obs(2,8)%r = euler2m([0.,0.,-10.03])
+        data%obs(2,8)%r = euler2m([0.,0.,-10.015])
         data%obs(:,6)%valid = .false.
         data%seed = 231
         call fit_consensus(data,group,sol,msg)
@@ -276,15 +292,56 @@ contains
         call fit_consensus(data,group,sol,msg)
         call assert_true(maxval(abs(seed_pose-sol%poses(6)%r))>1.e-4_dp,'search fallback uses run seed')
         ! Row 2 enters on sweep two. Its effect exceeds the absolute frame
-        ! tolerance but is smaller than one particle's share of the radius.
+        ! tolerance but stays within the radius over the frame's support.
         data%obs(2,2)%r = euler2m([0.,0.,10.01])
-        data%obs(2,4)%r = euler2m([0.,0.,2.])
-        data%obs(2,8)%r = euler2m([0.,0.,-12.])
+        data%obs(2,4)%r = euler2m([0.,0.,5.])
+        data%obs(2,8)%r = euler2m([0.,0.,-15.])
         call fit_consensus(data,group,sol,msg)
         call assert_true(len_trim(msg)==0 .and. sol%sweeps==2,'single boundary row in a small planar class')
         call assert_true(sol%poses(2)%status==POSE_ACCEPTED,'small class remains supported')
         call group%kill
     end subroutine check_frozen_pass
+
+    ! Twenty projects agree exactly; the anchor is 30 degrees off on four rows. Every direct
+    ! registration takes the same 2.4 degree bias from those rows, which the sweeps must remove.
+    subroutine check_many_frames()
+        integer, parameter :: N = 48, NP = 20
+        type(consensus_problem) :: data
+        type(consensus_fit)     :: sol
+        type(sym)               :: group
+        character(len=256)      :: msg
+        real(dp)                :: truth(3,3,NP),b(3,3),err
+        integer                 :: i,j
+        call group%new('c1')
+        allocate(data%obs(NP,N),data%tied(N),sol%frames(NP))
+        data%rows = [(i,i=1,N)]
+        data%tied = .false.
+        data%seed = 233
+        truth(:,:,1) = ID_ROT
+        do j=2,NP
+            truth(:,:,j) = euler2m(real([mod(37*j,360),3+mod(29*j,170),mod(71*j,360)]))
+        enddo
+        sol%frames%project = [(j,j=1,NP)]
+        do i=1,N
+            b = euler2m(real([mod(53*i,360),mod(43*i,173),mod(113*i,360)]))
+            do j=1,NP
+                data%obs(j,i)%r = matmul(b,transpose(truth(:,:,j)))
+                data%obs(j,i)%frame = j
+                data%obs(j,i)%valid = .true.
+            enddo
+            if( mod(i,12)==0 ) data%obs(1,i)%r = matmul(b,real(euler2m([0.,30.,0.]),dp))
+        enddo
+        call fit_consensus(data,group,sol,msg)
+        call assert_true(len_trim(msg)==0,'twenty frames converge '//trim(msg))
+        if( len_trim(msg)==0 )then
+            call assert_true(sol%sweeps<=5,'common frame rotation removed within a few sweeps')
+            err = maxval([(maxval(abs(sol%frames(j)%q-truth(:,:,j))),j=2,NP)])
+            call assert_true(err<1.e-5_dp,'frames free of the anchor outliers')
+            call assert_true(all(sol%poses%status==POSE_ACCEPTED),'all rows accepted')
+            call assert_true(sol%poses(12)%support==NP-1,'anchor outlier left out of its row')
+        endif
+        call group%kill
+    end subroutine check_many_frames
 
     subroutine check_partial_origin()
         type(consensus_problem) :: data

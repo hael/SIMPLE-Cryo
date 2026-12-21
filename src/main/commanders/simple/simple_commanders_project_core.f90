@@ -40,6 +40,11 @@ type, extends(commander_base) :: commander_ptcl_consensus
     procedure :: execute      => exec_ptcl_consensus
 end type commander_ptcl_consensus
 
+type, extends(commander_base) :: commander_ptcl_consensus_report
+  contains
+    procedure :: execute      => exec_ptcl_consensus_report
+end type commander_ptcl_consensus_report
+
 type, extends(commander_base) :: commander_fix_projfile
   contains
     procedure :: execute      => exec_fix_projfile
@@ -409,6 +414,14 @@ contains
         call run_ptcl_consensus(cline)
         call simple_end('**** SIMPLE_PTCL_CONSENSUS NORMAL STOP ****')
     end subroutine exec_ptcl_consensus
+
+    subroutine exec_ptcl_consensus_report( self, cline )
+        use simple_ptcl_consensus_strategy, only: run_ptcl_consensus_report
+        class(commander_ptcl_consensus_report), intent(inout) :: self
+        class(cmdline),                         intent(inout) :: cline
+        call run_ptcl_consensus_report(cline)
+        call simple_end('**** SIMPLE_PTCL_CONSENSUS_REPORT NORMAL STOP ****')
+    end subroutine exec_ptcl_consensus_report
 
     subroutine exec_fix_projfile( self, cline )
         use simple_projfile_utils, only: fix_project_file

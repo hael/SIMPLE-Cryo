@@ -12,6 +12,7 @@ type(ui_program),          target    :: refine3D_states
 type(ui_program),          target    :: refine3D_states_cavgs
 type(ui_program),          target    :: classify3D_refs
 type(ui_program),          target    :: ptcl_consensus
+type(ui_program),          target    :: ptcl_consensus_report
 
 contains
 
@@ -22,6 +23,7 @@ contains
         call new_refine3D_states_cavgs(prgtab)
         call new_classify3D_refs(prgtab)
         call new_ptcl_consensus(prgtab)
+        call new_ptcl_consensus_report(prgtab)
     end subroutine construct_heterogeneity_programs
 
     subroutine new_flex_pca( prgtab )
@@ -350,5 +352,23 @@ contains
         call ptcl_consensus%add_input(UI_COMP, nthr, group='compute', visibility=UI_VIS_STANDARD)
         call add_ui_program('ptcl_consensus', ptcl_consensus, prgtab, UI_CATEGORY)
     end subroutine new_ptcl_consensus
+
+    subroutine new_ptcl_consensus_report( prgtab )
+        class(ui_hash), intent(inout) :: prgtab
+        ! PROGRAM SPECIFICATION
+        call ptcl_consensus_report%new('ptcl_consensus_report', 'Score a project against a particle consensus reference', &
+            &'Register the 3D poses of a project on the same images to the consensus_reference.txt of a 3D pose or &
+            &joint ptcl_consensus run. Report coverage and full rotation angles to the consensus. The project is &
+            &not changed.', 'simple_exec', .false., display_name='Particle consensus report')
+        call ptcl_consensus_report%add_input(UI_FILE, projfile, &
+            &help_override='Project with the same ordered particle images, halves and point group as the consensus', &
+            &group='data', visibility=UI_VIS_STANDARD)
+        call ptcl_consensus_report%add_input(UI_FILE, 'infile', 'file', 'Consensus reference', &
+            &'consensus_reference.txt written by ptcl_consensus with consensus=pose or joint', &
+            &'e.g. consensus_reference.txt', .true., '', group='data', visibility=UI_VIS_STANDARD)
+        call ptcl_consensus_report%add_input(UI_COMP, nthr, required_override=.false., group='compute', &
+            &visibility=UI_VIS_ADVANCED)
+        call add_ui_program('ptcl_consensus_report', ptcl_consensus_report, prgtab, UI_CATEGORY)
+    end subroutine new_ptcl_consensus_report
 
 end module simple_ui_heterogeneity

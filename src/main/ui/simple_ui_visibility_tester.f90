@@ -214,6 +214,8 @@ contains
             call assert_input_binding(registered_prg%srch_ctrls, 'pgrp', 'state', 2, &
                 &ui_activation_equals_any('consensus', [character(len=5) :: 'pose', 'joint']))
         endif
+        call assert_registered_category('ptcl_consensus_report', 'heterogeneity', 'Heterogeneity Analysis', 65)
+        call assert_registered_required_keys('ptcl_consensus_report', [character(len=8) :: 'projfile', 'infile'])
         call assert_registered_category('reconstruct3D', 'reconstruct3d', 'Reconstruct 3D Workflows', 68)
         call assert_program_not_registered('bootstrap_rec3D')
         call assert_registered_category('reconstruct3D_wave', 'reconstruct3d', 'Reconstruct 3D Workflows', 68)
