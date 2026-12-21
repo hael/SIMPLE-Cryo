@@ -171,7 +171,7 @@ requirements below.
 | FFTW 3 | Development headers, double-precision `fftw3`, single-precision `fftw3f`, and single-precision threading support (`fftw3f_threads` or `fftw3f_omp`) |
 | Image and network libraries | Development headers and libraries for TIFF, JPEG, zlib, and libcurl |
 | Desktop viewer | GTK 3 and pkg-config when `USE_GTK=ON` (the default) |
-| GPU route (MLX) | When `USE_MLX=ON` (the default on Apple silicon and on Linux with an NVIDIA driver): Xcode and its Metal toolchain on macOS; the CUDA toolkit (12.8, 12.9 or 13.0) and cuDNN 9 on Linux |
+| GPU route (MLX) | When `USE_MLX=ON` (the default on Apple silicon and on Linux with an NVIDIA driver): Xcode and its Metal toolchain on macOS; the CUDA toolkit (12.8 or newer up to 13.x, not 13.1) and cuDNN 9 on Linux |
 | NICE web interface | Python 3.10–3.13 with `sqlite3` and `venv`; Python 3.12 is the build helper's first choice |
 
 On first configuration, SIMPLE checks `gfortran-16`, `gfortran-15`, `gfortran-14` and `gfortran` and selects
@@ -479,8 +479,9 @@ route needs.
 
 === "Linux"
 
-    The GPU route needs NVIDIA's driver, the CUDA toolkit (12.8, 12.9 or 13.0) and cuDNN 9. With Pixi, the `cuda`
-    environment supplies CUDA 13.0 and cuDNN 9 from conda-forge; on a node with the driver, build there:
+    The GPU route needs NVIDIA's driver, the CUDA toolkit (12.8 or newer up to 13.x, except 13.1, which MLX refuses)
+    and cuDNN 9. CUDA 13 needs driver 580 or newer. With Pixi, the `cuda` environment supplies CUDA 13.5 and cuDNN 9
+    from conda-forge; on a node with the driver, build there:
 
     ```shell
     pixi run -e cuda build
@@ -489,9 +490,11 @@ route needs.
     The `cuda` environment downloads about 2 GB and sets `CUDA_HOME` to its own toolkit, even if your shell
     points to another installation. You can leave your shell settings unchanged.
 
-    Without Pixi, load the toolkit and cuDNN from your site's modules or install them from NVIDIA. For GCC 15
-    as the CUDA host compiler, use CUDA 13.0 with the cuDNN 9 development package for CUDA 13. SIMPLE can also
-    select a separate host GCC up to version 14 for CUDA 12.8 or 12.9.
+    Without Pixi, load the toolkit and cuDNN from your site's modules or install them from NVIDIA, with the cuDNN 9
+    development package for that CUDA major. SIMPLE takes the newest toolkit the driver can run and, as the CUDA
+    host compiler, the newest GCC that toolkit's nvcc accepts (GCC 14 for CUDA 12.8 and 12.9, 15 for 13.0 and
+    13.2, 16 for 13.5), separate from the Fortran compiler if needed. A toolkit without the usual `include/` and
+    `lib64/` links beside `targets/` needs CMake 4 to be found, as the Pixi environments have.
 
     To check the GPU setup before starting a native build, run the following from the checkout.
     If the toolkit is outside the usual search paths, set `CUDA_HOME` to the directory containing `bin/nvcc`.

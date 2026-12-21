@@ -41,7 +41,7 @@ function(simple_mlxf_stop what detail)
         "  (sudo xcode-select -s /Applications/Xcode.app/Contents/Developer), and its Metal toolchain\n"
         "  (xcodebuild -downloadComponent MetalToolchain).\n"
         "  On Linux with NVIDIA's driver, a CUDA MLX is built once: it needs the CUDA toolkit\n"
-        "  (12.8, 12.9 or 13.0) and cuDNN 9 (the log above says what was not found), or an\n"
+        "  (12.8 or newer up to 13.x, not 13.1) and cuDNN 9 (the log above says what was not found), or an\n"
         "  mlx-c already built, named by MLXC_ROOT in the environment.\n"
         "  Or build SIMPLE without MLX (no GPU route; everything else is unchanged):\n"
         "    ./compile_clean.sh --exclude-mlx (every compile_*.sh takes it)\n"

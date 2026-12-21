@@ -13,11 +13,34 @@ import subprocess
 import sys
 
 
-# The toolkits accepted by the bundled MLX build recipe and their nvcc host GCC limits.
-TOOLKITS = {"12.8": 14, "12.9": 14, "13.0": 15}
+# The toolkits the bundled MLX build recipe takes: CUDA 12.8 or newer up to 13.x, except 13.1, which MLX 0.32.4
+# refuses. The newest host GCC a toolkit's nvcc accepts is read from its crt/host_config.h (nvcc_gcc_limit).
+CUDA_FIRST = (12, 8)
+CUDA_LAST_MAJOR = 13
+CUDA_REFUSED = {(13, 1)}
+CUDA_RANGE = "12.8 or newer up to 13.x, not 13.1"
+GCC_LIMIT = re.compile(r"gcc versions later than (\d+) are not supported")
 # The variables that name a toolkit, the first one set winning.
 TOOLKIT_VARIABLES = ("CUDA_HOME", "CUDA_PATH", "CUDAToolkit_ROOT")
 NVCC_RELEASE = re.compile(r"release (\d+\.\d+)")
+
+
+def supported_cuda(version):
+    """Whether the MLX build takes CUDA release `version` (major.minor, a module name such as 13.2.1 too)."""
+    key = tuple(int(number) for number in re.findall(r"\d+", version))[:2]
+    return len(key) == 2 and key >= CUDA_FIRST and key[0] <= CUDA_LAST_MAJOR and key not in CUDA_REFUSED
+
+
+def nvcc_gcc_limit(cuda):
+    """The newest GCC major the toolkit's nvcc accepts, as its crt/host_config.h says."""
+    for header in (cuda / "include/crt/host_config.h", *sorted(cuda.glob("targets/*/include/crt/host_config.h"))):
+        try:
+            match = GCC_LIMIT.search(header.read_text(errors="replace"))
+        except OSError:
+            continue
+        if match:
+            return int(match[1])
+    raise ValueError("no crt/host_config.h in {} names the newest GCC its nvcc accepts".format(cuda))
 
 
 def run(args, env=None):
@@ -91,12 +114,12 @@ def cuda_search():
     """The places searched when no toolkit is named, each with the toolkit roots found there."""
     path_nvcc = shutil.which("nvcc")
     module_dirs = dict.fromkeys(str(path) for path in directories(os.environ.get("MODULEPATH", "")))
-    modules = "modules {} on MODULEPATH {}".format(", ".join("cuda/" + version for version in TOOLKITS),
-                                                   os.pathsep.join(module_dirs) or "(no readable directory)")
+    modules = "modules cuda/<version> (CUDA {}) on MODULEPATH {}".format(
+        CUDA_RANGE, os.pathsep.join(module_dirs) or "(no readable directory)")
     return {
         "/usr/local/cuda*": list(Path("/usr/local").glob("cuda*")),
         "nvcc on PATH": [Path(path_nvcc).resolve().parent.parent] if path_nvcc else [],
-        modules: [path.parent for version in module_names("cuda") if version in TOOLKITS
+        modules: [path.parent for version in module_names("cuda") if supported_cuda(version)
                   for path in module_paths("cuda/" + version) if (path / "nvcc").is_file()],
         # Some sites keep packages next to a tool already loaded from <root>/<package>/<version>/bin.
         "<root>/cuda/* beside a <root>/<package>/<version>/bin on PATH": [
@@ -113,7 +136,7 @@ def cuda_candidates(explicit):
 
 def search_report():
     """Say where a toolkit was looked for and what each place held."""
-    lines = ["No supported nvcc found (CUDA {}). Looked at:".format(", ".join(TOOLKITS)),
+    lines = ["No supported nvcc found (CUDA {}). Looked at:".format(CUDA_RANGE),
              "{}: not set".format(", ".join(TOOLKIT_VARIABLES))]
     for place, roots in cuda_search().items():
         held = []
@@ -243,11 +266,11 @@ def find_cuda(roots, architecture, driver, problems, explicit=False):
     for cuda in roots:
         release = run([str(cuda / "bin/nvcc"), "--version"])
         match = NVCC_RELEASE.search(release)
-        if match and match[1] in TOOLKITS:
+        if match and supported_cuda(match[1]):
             candidates.append((version_key(match[1]), cuda, match[1], release.splitlines()[-1]))
         elif explicit and match:
             problems.append("CUDA {} at {} is outside the supported releases ({})"
-                            .format(match[1], cuda, ", ".join(TOOLKITS)))
+                            .format(match[1], cuda, CUDA_RANGE))
         elif explicit and (cuda / "bin/nvcc").exists():
             problems.append("Could not read the CUDA release at {}".format(cuda))
 
@@ -259,7 +282,7 @@ def find_cuda(roots, architecture, driver, problems, explicit=False):
             if probe.returncode:
                 raise ValueError(probe.stderr.strip() or "CUDA runtime probe exited with {}".format(probe.returncode))
             cudnn_dir, cudnn_version, cudnn_mismatch = matching_cudnn(cuda, version)
-            cxx, cc, gcc_version = host_gcc(TOOLKITS[version])
+            cxx, cc, gcc_version = host_gcc(nvcc_gcc_limit(cuda))
             # --list-gpu-code omits architecture-specific targets such as sm_90a and sm_120a.
             target = subprocess.run([str(cuda / "bin/nvcc"), "--dryrun", "-arch=" + architecture,
                                      "-ccbin", cxx, "-x", "cu", "-c", os.devnull, "-o", os.devnull],
