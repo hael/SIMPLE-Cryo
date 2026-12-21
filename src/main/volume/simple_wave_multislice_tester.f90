@@ -2,8 +2,10 @@
 ! The chain alone, on cube spectra built here (no lattice interpolation in the way).
 ! - The transpose of the linearisation at a random point of about half a radian: Re<J dC, q> = Re<dC, J^T q> to
 !   1e-5 (single-precision chains, double-precision dot products), both curvature signs.
-! - The gradient of 1/2 |y - ihat(C)|^2 by the adjoint against a fourth-order central difference at 3e-2 of the
-!   point's scale, to 1e-3, both signs.
+! - The gradient of 1/2 |y - ihat(C)|^2 by the adjoint against a fourth-order central difference at 1e-1 of the
+!   point's scale, to 1e-3, both signs. The single-precision chains make the difference's error rounding, falling
+!   with the step: at 3e-2 a Debug build reached 1.05e-3; at 1e-1, 4.3e-4 and 1.7e-5, and the truncation is still
+!   below that at 3e-1.
 ! - A weak sheet (random in the plane, band-limited to half the native Nyquist; a Gaussian of 1.5 sections along
 !   the beam), centred on the midplane, images as SIMPLE's weak-phase model of a thick object: each section j
 !   at its own defocus df + z_j a, -2 sigma a sum_j sin(eval_phase + atan(fraca/sqrt(1-fraca^2))) s_j: the signs
@@ -84,7 +86,7 @@ contains
         allocate(cg, mold=c)
         call ms%adjoint(-(y - ihat), cg)
         an = redot3(cg, dc)
-        h  = 3.0e-2 * maxval(abs(c)) / maxval(abs(dc))
+        h  = 1.0e-1 * maxval(abs(c)) / maxval(abs(dc))
         fd = 8.0_dp * (misfit(ms, y, c + h*dc) - misfit(ms, y, c - h*dc)) - (misfit(ms, y, c + 2.*h*dc) - &
             &misfit(ms, y, c - 2.*h*dc))
         fd = fd / (12.0_dp * real(h,dp))
