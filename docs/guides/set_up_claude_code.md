@@ -17,7 +17,7 @@ A Claude Code session in a SIMPLE checkout reads its instructions and settings
 from four places. Only the first one comes with `git clone`.
 
 | Layer | Where | What it holds | Who sets it up |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Repository | `AGENTS.md` (which `CLAUDE.md` imports), the folder `CLAUDE.md` files, `.claude/skills` (a link to `.github/skills`), `.claude/settings.json` | How to work in SIMPLE: skill routing, layering, Fortran and compile-time rules, the build and test cycle, the permissions for build and test commands, the Git commands that discard, rewrite or publish work denied (`git push` among them), and a hook that runs the static checks when a session ends a turn on a changed tree | Tracked; nothing to do |
 | Build tree | `build/tools/fortls`, `build/claude-plugins`, `.claude/settings.local.json` | The Fortran language server plugin (diagnostics after edits, go-to-definition) | The first build (step 5) |
 | Machine | `~/.bashrc`, `~/.claude/CLAUDE.md`, `~/.claude/settings.json` | Toolchain, disks, version-control policy, things the agent must not do, the default model | You and the session (steps 2, 3, 6) |
@@ -73,9 +73,9 @@ sudo dnf install -y gcc-toolset-15 gcc-toolset-15-gcc-gfortran gcc-toolset-15-gc
 sudo dnf install -y ripgrep     # from EPEL on enterprise Linux
 ```
 
-On macOS, follow the "New Mac Installation" section of
-[docs/installation.md](../installation.md) (Homebrew GCC, make and FFTW;
-SIMPLE builds its own OpenBLAS).
+On macOS, select the macOS tab under
+[Install the dependencies](../installation.md#install-the-dependencies) for the Homebrew toolchain and libraries.
+SIMPLE builds its own OpenBLAS.
 
 ## Step 3. Make the toolchain visible to every shell (the session proposes, you approve)
 
