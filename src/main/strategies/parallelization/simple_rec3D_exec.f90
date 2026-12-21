@@ -50,35 +50,42 @@ public :: remove_rec_raw_files, filter_rec_nonuniform_maps
 private
 #include "simple_local_flags.inc"
 
-integer, parameter :: REC_MASTER_NTHR_CAP = 32 ! master-phase thread-boost ceiling
-logical, parameter :: DEBUG               = .false.
+integer,          parameter :: REC_MASTER_NTHR_CAP = 32 ! master-phase thread-boost ceiling
+logical,          parameter :: DEBUG               = .false.
 ! atomicity prior: fitted B/occupancy/posterior intensity with a species table; otherwise free amplitudes
-integer, parameter :: ATM_AMP_MAXITS      = 30
-real,    parameter :: ATM_AMP_RTOL        = 1.0e-3
+integer,          parameter :: ATM_AMP_MAXITS      = 30
+real,             parameter :: ATM_AMP_RTOL        = 1.0e-3
+! the steps of a state's assembly whose crossings to and from the master's devices are recorded apart: a pair's
+! reduction and operator finalize, its solves with their finish, the nonuniform filter, and what is left
+integer,          parameter :: REC_XFER_BASE_FINALIZE = 1, REC_XFER_BASE_SOLVE = 2, REC_XFER_ML_FINALIZE = 3
+integer,          parameter :: REC_XFER_ML_SOLVE = 4, REC_XFER_NU = 5, REC_XFER_REST = 6, REC_NXFER = 6
+character(len=*), parameter :: REC_XFER_NAMES(REC_NXFER) = [character(len=13) :: 'base finalize', 'base solve', &
+    &'ml finalize', 'ml solve', 'nu filter', 'rest']
 
 ! wall-clock phases of one distributed PCG master assembly (BENCH/REC_ASSEMBLE_BENCH.txt); index
 ! 1 of the pairs is the base solve kind, 2 the regularized (ml); the caller times the handoff and total
 type :: rec_assemble_bench
-    real(dp)                      :: rt_init            = 0._dp, rt_support = 0._dp, rt_op_setup = 0._dp, rt_chain = 0._dp
-    real(dp)                      :: rt_read            = 0._dp, rt_sum = 0._dp, rt_finalize(2) = 0._dp, rt_solve(2) = 0._dp
-    real(dp)                      :: rt_prior_resolve   = 0._dp, rt_finish = 0._dp
-    real(dp)                      :: rt_fsc             = 0._dp, rt_map_output = 0._dp, rt_nu_filter = 0._dp
-    real(dp)                      :: rt_fsc_correct     = 0._dp ! the iteration's mask-corrected FSC: mask, draw, curves
-    real(dp)                      :: rt_proj_write      = 0._dp, rt_cleanup = 0._dp, rt_nu_handoff = 0._dp, rt_tot = 0._dp
-    real(dp)                      :: rt_chain_check     = 0._dp ! stale-chain check, chain lookup and blend weights
-    real(dp)                      :: rt_display_clear   = 0._dp, rt_display = 0._dp, rt_support_write = 0._dp
-    real(dp)                      :: rt_pair_avg        = 0._dp ! the half-map averages of the shipped and sphere maps
-    real(dp)                      :: rt_refset          = 0._dp, rt_out_diag = 0._dp, rt_state_close = 0._dp
-    real(dp)                      :: rt_refset_read     = 0._dp ! of the mask correction: the previous set's record and digests
-    real(dp)                      :: rt_final_measure   = 0._dp ! a final's mask, measurement and record staging
-    real(dp)                      :: rt_final_snapshot  = 0._dp ! a final's full-box raw snapshot write
-    real(dp)                      :: rt_half_solve(2,2) = 0._dp ! (even/odd, kind): each half's own solve time
-    type(nu_state_filter_timings) :: nu
-    type(gpu_traffic)             :: traffic                    ! what the master's devices sent, fetched and took
-    integer(int64)                :: final_pair_scratch_bytes = 0_int64
-    integer                       :: final_replay_pairs       = 0
-    integer(int64)                :: raw_bytes                = 0_int64
-    integer                       :: nraw = 0, niters(2,2) = 0, nstates_solved = 0, nthr_master = 0, nthr_half = 0
+    real(dp)                       :: rt_init            = 0._dp, rt_support = 0._dp, rt_op_setup = 0._dp, rt_chain = 0._dp
+    real(dp)                       :: rt_read            = 0._dp, rt_sum = 0._dp, rt_finalize(2) = 0._dp, rt_solve(2) = 0._dp
+    real(dp)                       :: rt_prior_resolve   = 0._dp, rt_finish = 0._dp
+    real(dp)                       :: rt_fsc             = 0._dp, rt_map_output = 0._dp, rt_nu_filter = 0._dp
+    real(dp)                       :: rt_fsc_correct     = 0._dp ! the iteration's mask-corrected FSC: mask, draw, curves
+    real(dp)                       :: rt_proj_write      = 0._dp, rt_cleanup = 0._dp, rt_nu_handoff = 0._dp, rt_tot = 0._dp
+    real(dp)                       :: rt_chain_check     = 0._dp ! stale-chain check, chain lookup and blend weights
+    real(dp)                       :: rt_display_clear   = 0._dp, rt_display = 0._dp, rt_support_write = 0._dp
+    real(dp)                       :: rt_pair_avg        = 0._dp ! the half-map averages of the shipped and sphere maps
+    real(dp)                       :: rt_refset          = 0._dp, rt_out_diag = 0._dp, rt_state_close = 0._dp
+    real(dp)                       :: rt_refset_read     = 0._dp ! of the mask correction: the previous set's record and digests
+    real(dp)                       :: rt_final_measure   = 0._dp ! a final's mask, measurement and record staging
+    real(dp)                       :: rt_final_snapshot  = 0._dp ! a final's full-box raw snapshot write
+    real(dp)                       :: rt_half_solve(2,2) = 0._dp ! (even/odd, kind): each half's own solve time
+    type(nu_state_filter_timings)  :: nu
+    type(gpu_traffic)              :: traffic                    ! what the master's devices sent, fetched and took
+    type(gpu_traffic), allocatable :: xfer(:,:)                  ! (step, state): the part of it each state's steps took
+    integer(int64)                 :: final_pair_scratch_bytes = 0_int64
+    integer                        :: final_replay_pairs       = 0
+    integer(int64)                 :: raw_bytes                = 0_int64
+    integer                        :: nraw = 0, niters(2,2) = 0, nstates_solved = 0, nthr_master = 0, nthr_half = 0
 end type rec_assemble_bench
 
 ! one reconstruction pass of a part (BENCH/REC3D_BENCH_PART*.txt)
@@ -781,7 +788,8 @@ contains
         character(len=16)        :: state_support_kind, base_support_kind, shipped_support_kind
         integer(timer_int_kind)  :: t_state_phase, t_bench, t_extra
         real(dp)                 :: time_map_output, time_fsc_output, time_nu_filter
-        type(rec_assemble_bench) :: bt ! this assembly's phases, handed to bench
+        type(rec_assemble_bench) :: bt        ! this assembly's phases, handed to bench
+        type(gpu_traffic)        :: xfer_last ! the devices' record at the last step boundary
         ! the iteration's mask-corrected FSC: its time in this state, the part of it inside the FSC phase, the raw crossing
         real(dp)         :: time_fsc_correct, time_fsc_excluded, time_last_correct
         real             :: raw_res0143_here
@@ -922,6 +930,9 @@ contains
             bt%rt_init     = toc(t_bench)
             bt%nthr_master = rec_master_nthreads
             bt%nthr_half   = rec_half_nthreads
+            allocate(bt%xfer(REC_NXFER,params%nstates))
+            ! what the devices took before the first state (their making) is no state's
+            xfer_last = devices_record()
         endif
         do state = 1, params%nstates
             ! state= reconstructs that state alone: the other states' parts are empty by construction
@@ -1228,12 +1239,14 @@ contains
                 if( l_base_support_constrained .or. (params%automsk == 'density' .and. l_state_support) ) &
                     &nu_density_window => state_support_msk
                 call mem_report('assembly.nu.begin', boundary=.true.)
+                call mark_transfers(state, REC_XFER_REST)
                 ! the pass lends the filter's device; one that was not made is an absent argument: the host filters
                 if( present(gpu_pass) ) call gpu_pass%lend_nu_filter(params%box_crop, NU_DEVICE_LABELS, nu_device)
                 call nonuniform_filter_state(params, state, prior_free_even, prior_free_odd, &
                     &regularized_even, regularized_odd, nu_aux_member(params), res0143s(state), fname_vol, eonames, &
                     &align_lps(state), timings=bt%nu, density_window=nu_density_window, device=nu_device)
                 if( present(gpu_pass) ) call gpu_pass%return_nu_filter(nu_device)
+                call mark_transfers(state, REC_XFER_NU)
                 call mem_report('assembly.nu.end', boundary=.true.)
                 time_nu_filter = real(toc(t_state_phase),dp)
             endif
@@ -1322,6 +1335,7 @@ contains
             call fname_vol%kill
             call fname_fsc%kill
             if( allocated(fsc) ) deallocate(fsc)
+            call mark_transfers(state, REC_XFER_REST)
             if( L_BENCH_GLOB ) bt%rt_state_close = bt%rt_state_close + toc(t_extra)
         enddo
         if( present(nu_align_lps) ) nu_align_lps = align_lps
@@ -2241,6 +2255,7 @@ contains
             integer                 :: ikind
             ikind = merge(2, 1, present(fsc_prior))
             rt_corr_pair = 0._dp
+            call mark_transfers(state_here, REC_XFER_REST)
             if( present(fsc_prior) )then
                 ! regularized pair: closed form of the base pair (warm_even/odd
                 ! are the base solutions it is derived from)
@@ -2276,6 +2291,7 @@ contains
                         l_final_snapshot = .true.
                         n_even_here = even_job%nptcls + even_job%nfrozen
                         n_odd_here  = odd_job%nptcls  + odd_job%nfrozen
+                        call mark_transfers(state_here, REC_XFER_BASE_FINALIZE)
                         return
                     endif
                 endif
@@ -2283,6 +2299,7 @@ contains
             ! with a frozen term: the union's contributors
             n_even_here = even_job%nptcls + even_job%nfrozen
             n_odd_here  = odd_job%nptcls  + odd_job%nfrozen
+            call mark_transfers(state_here, merge(REC_XFER_ML_FINALIZE, REC_XFER_BASE_FINALIZE, ikind == 2))
             if( L_BENCH_GLOB ) t_pair = tic()
             if( solve_kind == 'base' .and. sphere_replay .and. even_job%ready .and. odd_job%ready )then
                 ! the same observations on the sphere first: the iteration's FSC and the display's source
@@ -2342,6 +2359,7 @@ contains
                     call finish_distributed_half_job(odd_job, atm_odd)
                     l_atm_resolved = .true.
                     if( L_BENCH_GLOB ) bt%rt_prior_resolve = bt%rt_prior_resolve + toc(t_pair)
+                    call mark_transfers(state_here, REC_XFER_BASE_SOLVE)
                     return
                 endif
             endif
@@ -2357,7 +2375,28 @@ contains
                 call finish_distributed_half_job(odd_job, odd)
             endif
             if( L_BENCH_GLOB ) bt%rt_finish = bt%rt_finish + toc(t_pair)
+            call mark_transfers(state_here, merge(REC_XFER_ML_SOLVE, REC_XFER_BASE_SOLVE, ikind == 2))
         end subroutine reduce_solve_state_pair
+
+        ! what the master's devices sent, fetched and took so far: the pass's record, or this assembly's own
+        function devices_record() result( now )
+            type(gpu_traffic) :: now
+            if( present(gpu_pass) )then
+                now = gpu_pass%tally()
+            else
+                now = rec_traffic
+            endif
+        end function devices_record
+
+        ! what crossed since the last boundary goes on the record of this state's step
+        subroutine mark_transfers( state_here, step )
+            integer, intent(in) :: state_here, step
+            type(gpu_traffic) :: now
+            if( .not. L_BENCH_GLOB ) return
+            now = devices_record()
+            call bt%xfer(step,state_here)%absorb(now%since(xfer_last))
+            xfer_last = now
+        end subroutine mark_transfers
 
         ! Set-up, trail writes, finalization, prior attachment and initial-guess construction are deliberately
         ! serial: they own mask memoization, FFTW planning and the log. Only the raw reduction of the base pair
@@ -3080,6 +3119,7 @@ contains
         write(fnr,'(a,i0)') 'rec_assemble box_crop                   : ', params%box_crop
         write(fnr,'(a,i0)') 'rec_assemble nstates                    : ', params%nstates
         call bench%traffic%write_bench(fnr, 'rec_assemble', wall=bench%rt_tot)
+        call write_state_transfers
         write(fnr,'(a,i0)') 'rec_assemble states solved              : ', bench%nstates_solved
         write(fnr,'(a,i0)') 'rec_assemble nparts                     : ', params%nparts
         write(fnr,'(a,i0)') 'rec_assemble master threads             : ', bench%nthr_master
@@ -3157,6 +3197,26 @@ contains
             &bench%rt_prior_resolve + bench%rt_finish + bench%rt_fsc + bench%rt_map_output, &
             &bench%rt_nu_filter + bench%rt_nu_handoff, bench%rt_proj_write, bench%rt_tot)
         call fclose(fnr)
+
+    contains
+
+        ! each state's steps that crossed to or from a device: the bytes of every kind and the seconds
+        subroutine write_state_transfers
+            character(len=:), allocatable :: label
+            integer :: istate, istep
+            if( .not. allocated(bench%xfer) ) return
+            do istate = 1, size(bench%xfer, 2)
+                do istep = 1, REC_NXFER
+                    if( bench%xfer(istep,istate)%calls() < 1_int64 ) cycle
+                    label = 'rec_assemble state '//int2str(istate)//' '//trim(REC_XFER_NAMES(istep))
+                    write(fnr,'(a,i0)')   label//' GPU bytes sent: ',    bench%xfer(istep,istate)%total_sent()
+                    write(fnr,'(a,i0)')   label//' GPU bytes fetched: ', bench%xfer(istep,istate)%total_fetched()
+                    write(fnr,'(a,f0.4)') label//' GPU device wait (s): ', bench%xfer(istep,istate)%wait_seconds()
+                    write(fnr,'(a,f0.4)') label//' GPU host-device copies (s): ', bench%xfer(istep,istate)%copy_seconds()
+                end do
+            end do
+        end subroutine write_state_transfers
+
     end subroutine write_rec_assemble_bench
 
     logical function rec_trail_seed_requested( cline ) result(l_seed)

@@ -38,7 +38,8 @@ contains
         class(oris),              intent(inout) :: os
         integer,                  intent(in)    :: ithr
         integer :: iref, isample, loc(1)
-        real    :: inpl_corrs(self%s%nrots)
+        real    :: inpl_corrs(self%s%nrots), corr
+        logical :: l_row
         if( os%get_state(self%s%iptcl) > 0 )then
             ! set thread index
             self%s%ithr = ithr
@@ -46,19 +47,27 @@ contains
             call self%s%prep4srch
             ! shift search on previous best reference
             call self%s%inpl_srch_first
+            ! the scores at the stored shift come from the batch's rows where the card made them
+            l_row = self%s%has_row()
             ! search
             do isample=1,self%s%nrefs
                 iref = s3D%srch_order(isample,self%s%ithr) ! set the reference index
                 if( s3D%state_exists(ref_state_from_index(iref,self%s%nprojs)) )then
                     ! identify the top scoring in-plane angle
-                    if( self%s%l_sh_first )then
-                        call self%s%b_ptr%pftc%gen_objfun_vals(iref, self%s%iptcl, self%s%xy_first, inpl_corrs)
+                    if( l_row )then
+                        call self%s%row_best(iref, loc(1), corr)
+                        call self%s%note_origin_score(iref, corr)
                     else
-                        call self%s%b_ptr%pftc%gen_objfun_vals(iref, self%s%iptcl, [0.,0.],         inpl_corrs)
-                        call self%s%note_origin_best(iref, [0.,0.], inpl_corrs)
+                        if( self%s%l_sh_first )then
+                            call self%s%b_ptr%pftc%gen_objfun_vals(iref, self%s%iptcl, self%s%xy_first, inpl_corrs)
+                        else
+                            call self%s%b_ptr%pftc%gen_objfun_vals(iref, self%s%iptcl, [0.,0.],         inpl_corrs)
+                            call self%s%note_origin_best(iref, [0.,0.], inpl_corrs)
+                        endif
+                        loc  = maxloc(inpl_corrs)
+                        corr = inpl_corrs(loc(1))
                     endif
-                    loc = maxloc(inpl_corrs)
-                    call self%s%store_solution(iref, loc(1), inpl_corrs(loc(1)))
+                    call self%s%store_solution(iref, loc(1), corr)
                 endif
             end do
             ! in greedy mode, we evaluate all refs

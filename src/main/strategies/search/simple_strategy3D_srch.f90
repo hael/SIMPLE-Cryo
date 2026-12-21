@@ -99,6 +99,9 @@ type strategy3D_srch
     procedure          :: set_view
     procedure          :: store_solution
     procedure          :: note_origin_best
+    procedure          :: has_row
+    procedure          :: row_best
+    procedure          :: note_origin_score
     procedure          :: get_disk_rejects
     procedure          :: kill
 end type strategy3D_srch
@@ -204,7 +207,7 @@ contains
     subroutine prep4srch( self )
         class(strategy3D_srch), intent(inout) :: self
         real    :: corrs(self%nrots), corr, euls_prev(3)
-        integer :: ipeak, iref_sub, iref_sub_rand, prev_proj_sub
+        integer :: ipeak, iref_sub, iref_sub_rand, prev_proj_sub, irot_prev
         ! previous parameters
         call self%b_ptr%spproj_field%get_ori(self%iptcl, self%o_prev) ! previous ori
         self%prev_state = self%o_prev%get_state() ! state index
@@ -250,15 +253,25 @@ contains
             if( self%prev_state > self%nstates )          THROW_HARD('previous best state outside boundary; prep4srch')
             if( .not. s3D%state_exists(self%prev_state) ) THROW_HARD('empty previous state; prep4srch')
         endif
-        ! prep corr
-        call self%b_ptr%pftc%gen_objfun_vals(self%prev_ref, self%iptcl, [0.,0.], corrs)
-        corr = max(0.,maxval(corrs))
+        ! prep corr: from the batch's rows where the card scored them, so that the walk compares scores of one source
+        ! (the shift search after it scores on the host, which the rows equal to rounding)
+        if( self%has_row() )then
+            call self%row_best(self%prev_ref, irot_prev, corr)
+        else
+            call self%b_ptr%pftc%gen_objfun_vals(self%prev_ref, self%iptcl, [0.,0.], corrs)
+            corr      = max(0.,maxval(corrs))
+            irot_prev = maxloc(corrs, dim=1)
+        endif
         self%prev_corr = corr
         if( self%l_map )then
             call self%smap%prep(self%iptcl)
             ! the previous reference competes in the joint in-plane screen at its stored-shift score
-            call self%store_solution(self%prev_ref, maxloc(corrs, dim=1), corr)
-            call self%note_origin_best(self%prev_ref, [0.,0.], corrs)
+            call self%store_solution(self%prev_ref, irot_prev, corr)
+            if( self%has_row() )then
+                call self%note_origin_score(self%prev_ref, corr)
+            else
+                call self%note_origin_best(self%prev_ref, [0.,0.], corrs)
+            endif
         endif
     end subroutine prep4srch
 
@@ -410,6 +423,38 @@ contains
         if( any(shift /= 0.) ) return
         s3D%proj_space_best0(ref,self%ithr) = max(s3D%proj_space_best0(ref,self%ithr), maxval(row))
     end subroutine note_origin_best
+
+    ! whether the batch's rows from the card hold this particle's scores: scores at the stored shift, so never those
+    ! of a search that scores at a shift it found first
+    logical function has_row( self )
+        class(strategy3D_srch), intent(in) :: self
+        has_row = .false.
+        if( self%l_sh_first ) return
+        if( .not. allocated(s3D%row_corrs) ) return
+        has_row = self%iptcl_map >= s3D%row_first .and. self%iptcl_map < s3D%row_first + s3D%row_n
+    end function has_row
+
+    ! reference ref's best score over the rotations at the stored shift and the first rotation that has it, from
+    ! the batch's rows
+    subroutine row_best( self, ref, inpl, corr )
+        class(strategy3D_srch), intent(in)  :: self
+        integer,                intent(in)  :: ref
+        integer,                intent(out) :: inpl
+        real,                   intent(out) :: corr
+        integer :: j
+        j    = self%iptcl_map - s3D%row_first + 1
+        corr = s3D%row_corrs(ref,j)
+        inpl = s3D%row_inpls(ref,j)
+    end subroutine row_best
+
+    ! under the map, the stored shift's best over the rotations of reference ref, given as a score
+    subroutine note_origin_score( self, ref, corr )
+        class(strategy3D_srch), intent(inout) :: self
+        integer,                intent(in)    :: ref
+        real,                   intent(in)    :: corr
+        if( .not. self%l_map ) return
+        s3D%proj_space_best0(ref,self%ithr) = max(s3D%proj_space_best0(ref,self%ithr), corr)
+    end subroutine note_origin_score
 
     ! Refine the drawn seed against its state's continuous reference.
     subroutine refine_extra_pose_continuously( self, ref, inpl, corr, sh, inpl_coord, inpl_valid, vs, seed_coord )

@@ -63,6 +63,10 @@ type :: gpu_traffic
     procedure :: all_calls
     procedure :: bytes_sent
     procedure :: bytes_fetched
+    procedure :: total_sent
+    procedure :: total_fetched
+    procedure :: since
+    procedure :: absorb
     procedure :: startup_seconds
     procedure :: wait_seconds
     procedure :: copy_seconds
@@ -167,6 +171,46 @@ contains
         integer,            intent(in) :: kind
         bytes_fetched = self%fetched(kind)
     end function bytes_fetched
+
+    ! the bytes sent of every kind
+    integer(int64) function total_sent( self )
+        class(gpu_traffic), intent(in) :: self
+        total_sent = sum(self%sent)
+    end function total_sent
+
+    ! the bytes fetched of every kind
+    integer(int64) function total_fetched( self )
+        class(gpu_traffic), intent(in) :: self
+        total_fetched = sum(self%fetched)
+    end function total_fetched
+
+    ! What crossed between an earlier reading of this record and now: the calls, the bytes by kind, the start-up,
+    ! wait and copy seconds. The memory figures are not differences: the step's record holds none (-1)
+    function since( self, earlier ) result( step )
+        class(gpu_traffic), intent(in) :: self
+        type(gpu_traffic),  intent(in) :: earlier
+        type(gpu_traffic) :: step
+        step%ncalls  = self%ncalls  - earlier%ncalls
+        step%nlook   = self%nlook   - earlier%nlook
+        step%sent    = self%sent    - earlier%sent
+        step%fetched = self%fetched - earlier%fetched
+        step%startup = self%startup - earlier%startup
+        step%wait    = self%wait    - earlier%wait
+        if( self%copies >= 0._real64 ) step%copies = self%copies - max(0._real64, earlier%copies)
+    end function since
+
+    ! another record's calls, bytes and seconds added to this one's; a record without timed copies adds none
+    subroutine absorb( self, other )
+        class(gpu_traffic), intent(inout) :: self
+        type(gpu_traffic),  intent(in)    :: other
+        self%ncalls  = self%ncalls  + other%ncalls
+        self%nlook   = self%nlook   + other%nlook
+        self%sent    = self%sent    + other%sent
+        self%fetched = self%fetched + other%fetched
+        self%startup = self%startup + other%startup
+        self%wait    = self%wait    + other%wait
+        if( other%copies >= 0._real64 ) self%copies = max(0._real64, self%copies) + other%copies
+    end subroutine absorb
 
     real(real64) function startup_seconds( self, step )
         class(gpu_traffic), intent(in) :: self

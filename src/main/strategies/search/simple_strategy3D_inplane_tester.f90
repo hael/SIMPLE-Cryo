@@ -1,7 +1,7 @@
 !@descr: tests for the refine3D search's in-plane angle, shift and view refinement
 module simple_strategy3D_inplane_tester
 use simple_core_module_api,         only: sp, dp, PI, DPI
-use simple_rnd,                     only: gasdev
+use simple_rnd,                     only: gasdev, ran3
 use simple_cmdline,                 only: cmdline
 use simple_parameters,              only: parameters
 use simple_string,                  only: string
@@ -9,6 +9,7 @@ use simple_ui,                      only: make_ui
 use simple_refine3D_strategy,       only: strip_refine3D_search_only_args
 use simple_strategy3D_alloc,        only: clean_strategy3D, closest_direction, prep_strategy3D, s3D
 use simple_strategy3D_greedy_inpl,  only: strategy3D_greedy_inpl
+use simple_strategy3D_shc,          only: strategy3D_shc
 use simple_oris,                    only: oris
 use simple_ori,                     only: ori
 use simple_sym,                     only: sym
@@ -18,6 +19,7 @@ use simple_builder,                 only: builder
 use simple_image,                   only: image
 use simple_syslib,                  only: del_file
 use simple_matcher_smpl_and_lplims, only: set_bp_range3D
+use simple_shiftmap_srch,           only: setup_shiftmap_srch
 use simple_strategy3D_utils,        only: resolve_inplane_e3, candidate_pose, assign_ori
 use simple_pftc_shsrch_grad,        only: pftc_shsrch_grad
 use simple_matcher_2Dprep,          only: prepimg4align
@@ -28,6 +30,16 @@ use simple_matcher_ptcl_batch,      only: check_pass_team, alloc_ptcl_imgs
 use simple_forked_process,          only: forked_process, FORK_STATUS_FAILED
 use simple_defs,                    only: nthr_glob
 use simple_test_polar_fixture,      only: rotate_half_ring, shift_args
+use simple_test_pftc_ref_fixture,   only: pftc_planted, pftc_planted_spec
+use simple_test_pftc_match_fixture, only: pftc_match_device_host
+use simple_polarft_mlx_tester,      only: LOWS_MAX_NATS
+use simple_matcher_gpu_pass,        only: matcher_gpu_pass
+use simple_pftc_device,             only: pftc_match_device
+use simple_pftc_device_factory,     only: make_pftc_match_device
+use simple_compute_route,           only: gpu_route_built
+use simple_gpu_budget,              only: gpu_budget
+use simple_gpu_device,              only: gpu_session, gpu_device
+use simple_gpu_traffic,             only: gpu_traffic
 use simple_test_utils
 use, intrinsic :: iso_fortran_env, only: int64
 !$ use omp_lib,                    only: omp_get_max_threads, omp_set_num_threads
@@ -63,7 +75,7 @@ real(dp),         parameter           :: VIEW_FLOOR_DEG   = 0.25d0
 real(dp),         parameter           :: VIEW_OFF_TOL_DEG = 0.1d0 ! "keeps its 3 deg": within 0.1 deg of the offset
 real(dp),         parameter           :: VIEW_SIGMA_RTOL  = 1.d-4
 ! the pftc keeps a reference to the sigma2 array it is given: module lifetime
-real(sp),         allocatable, target :: view_sigma2(:,:)
+real(sp),         allocatable, target :: view_sigma2(:,:), shc_sigma2(:,:)
 ! the nearest-direction table's grids (c1, d2, c2) and random poses: a few hundred directions show a loop bound, a
 ! tie or a wrong normal in the gate; the library suite runs the production-sized grids
 integer,          parameter           :: TABLE_NDIRS_FAST(3) = [60, 120, 180], TABLE_NPOSES_FAST = 200
@@ -89,6 +101,10 @@ contains
         call test_view_recovery()
         call test_refine_shift()
         call test_nearest_direction_table(TABLE_NDIRS_FAST, TABLE_NPOSES_FAST)
+        call test_shc_walk_on_rows()
+        call test_shc_rows_equal_host(.false.)
+        call test_shc_rows_equal_host(.true.)
+        call test_search_rows_from_device()
     end subroutine run_all_strategy3D_inplane_tests
 
     subroutine run_all_strategy3D_inplane_lib_tests()
@@ -757,9 +773,9 @@ contains
         call vol%kill
     end subroutine write_view_phantom
 
-    ! a one-particle strategy3D toolbox on a small phantom (two directions), the particle at a stored shift, the
+    ! a one-particle strategy3D toolbox on a small phantom (two directions, or nspace), the particle at a stored shift, the
     ! search object prepared for the probabilistic route; trs a shift search's window (none by default)
-    subroutine one_particle_fixture( phantom, stored_shift, b, p, cline, srch, spec, trs, objfun, box_crop, mskdiam )
+    subroutine one_particle_fixture( phantom, stored_shift, b, p, cline, srch, spec, trs, objfun, box_crop, mskdiam, nspace )
         character(len=*),           intent(in)    :: phantom
         real,                       intent(in)    :: stored_shift(2)
         type(builder),    target,   intent(inout) :: b
@@ -771,6 +787,7 @@ contains
         character(len=*), optional, intent(in)    :: objfun
         integer,          optional, intent(in)    :: box_crop
         real,             optional, intent(in)    :: mskdiam
+        integer,          optional, intent(in)    :: nspace
         integer, parameter   :: BOX = 32
         real,    allocatable :: rmat(:,:,:)
         type(image) :: vol
@@ -800,6 +817,7 @@ contains
         if( present(trs) )      call cline%set('trs',      trs)
         if( present(box_crop) ) call cline%set('box_crop', box_crop)
         if( present(mskdiam) )  call cline%set('mskdiam',  mskdiam)
+        if( present(nspace) )   call cline%set('nspace',   nspace)
         call cline%check
         call b%init_params_and_build_strategy3D_tbox(cline, p)
         call set_bp_range3D(p, b, cline)
@@ -814,6 +832,393 @@ contains
         srch%ithr = 1
         call srch%prep4prob
     end subroutine one_particle_fixture
+
+    ! The classic climb on a batch's rows, the reference scores the matching device hands the search: it visits the
+    ! references of the states that exist in the search order, a score equal to the previous reference's is no
+    ! improvement, the first above it ends the walk, and without one every reference is visited. Expected from the
+    ! rows and the order alone, for several orders a case
+    subroutine test_shc_walk_on_rows()
+        character(len=*),       parameter           :: PHANTOM = 'tmp_strategy3D_shc_rows_phantom.mrc'
+        integer,                parameter           :: NDIRS = 12, NST = 3, NREFS = NDIRS * NST, NORDERS = 16, PREV_DIR = 5
+        integer,                parameter           :: NPLACES = 70, FIRST_PLACE = 17
+        integer,                parameter           :: CASE_IMPROVE = 1, CASE_TIE = 2, CASE_NONE = 3, CASE_EMPTY = 4
+        real,                   parameter           :: PREV_SCORE = 0.5
+        class(builder),         allocatable, target :: b
+        class(parameters),      allocatable, target :: p
+        class(strategy3D_srch), allocatable         :: srch
+        class(strategy3D_shc),  allocatable         :: shc
+        type(cmdline)         :: cline
+        type(strategy3D_spec) :: spec
+        logical               :: visited(NREFS), expected(NREFS), l_better
+        integer               :: icase, iorder, nev, win, is, ir, nwrong(5), nfull, nearly
+        type(ori)             :: o_start
+        write(*,'(A)') 'test_shc_walk_on_rows'
+        allocate(b, p, srch)
+        call one_particle_fixture(PHANTOM, [0., 0.], b, p, cline, srch, spec, nspace=NDIRS)
+        call srch%kill
+        ! three states of NDIRS directions, the second without particles; no shift search: the scores are the rows'
+        p%nstates   = NST
+        p%refine    = 'shc'
+        p%l_doshift = .false.
+        call b%pftc%kill
+        call b%pftc%new(p, NREFS, [1,1], p%kfromto)
+        call prep_strategy3D(p, b)
+        s3D%state_exists = [.true., .false., .true.]
+        ! the particle's row is the batch's last, beyond a tile of 64, the batch not the pass's first: every other
+        ! row holds scores that would end a climb at once
+        allocate(s3D%row_corrs(NREFS,NPLACES), source=0.95)
+        allocate(s3D%row_inpls(NREFS,NPLACES), source=1)
+        s3D%row_first  = FIRST_PLACE
+        s3D%row_n      = NPLACES
+        spec%iptcl_map = FIRST_PLACE + NPLACES - 1
+        ! the stored record: state 1 at direction PREV_DIR; every climb starts from it whole
+        call b%spproj_field%set_euler(1, b%eulspace%get_euler(PREV_DIR))
+        call b%spproj_field%set_shift(1, [0., 0.])
+        call b%spproj_field%set_state(1, 1)
+        call b%spproj_field%get_ori(1, o_start)
+        nwrong = 0
+        nfull  = 0
+        nearly = 0
+        do icase = 1, 4
+            do iorder = 1, NORDERS
+                call set_fixed_seed(20261220 + 100 * icase + iorder)
+                ! every score below the previous reference's, every reference a rotation of its own
+                do ir = 1, NREFS
+                    s3D%row_corrs(ir,NPLACES) = 0.1 + 0.3 * ran3()
+                    s3D%row_inpls(ir,NPLACES) = 1 + mod(7 * ir, b%pftc%get_nrots())
+                enddo
+                s3D%row_corrs(PREV_DIR,NPLACES) = PREV_SCORE
+                select case( icase )
+                    case( CASE_IMPROVE )
+                        ! three references above the previous one, the highest of them the last
+                        s3D%row_corrs([2, 2*NDIRS + 3, 2*NDIRS + 9],NPLACES) = [0.6, 0.7, 0.8]
+                    case( CASE_TIE )
+                        ! two references at the previous score exactly
+                        s3D%row_corrs([3, 2*NDIRS + 4],NPLACES) = PREV_SCORE
+                    case( CASE_EMPTY )
+                        ! the empty state above everything, one improvement in a state that exists
+                        s3D%row_corrs(NDIRS+1:2*NDIRS,NPLACES) = 0.9
+                        s3D%row_corrs(2*NDIRS + 6,NPLACES)     = 0.55
+                end select
+                call b%spproj_field%set_ori(1, o_start)
+                allocate(shc)
+                call shc%new(p, spec, b)
+                call shc%srch(b%spproj_field, 1)
+                ! what the rows and the order say
+                expected = .false.
+                l_better = .false.
+                nev      = 0
+                do is = 1, NREFS
+                    ir = s3D%srch_order(is,1)
+                    if( .not. s3D%state_exists((ir - 1) / NDIRS + 1) ) cycle
+                    nev          = nev + 1
+                    expected(ir) = .true.
+                    l_better     = s3D%row_corrs(ir,NPLACES) > PREV_SCORE
+                    if( l_better ) exit
+                enddo
+                win     = maxloc(s3D%row_corrs(:,NPLACES), dim=1, mask=expected)
+                visited = s3D%proj_space_corrs(:,1) > -huge(1.) / 2.
+                if( shc%s%prev_ref /= PREV_DIR .or. s3D%srch_order(NREFS,1) /= PREV_DIR ) nwrong(1) = nwrong(1) + 1
+                if( any(visited .neqv. expected) ) nwrong(2) = nwrong(2) + 1
+                if( shc%s%nrefs_eval /= nev .or. shc%s%nbetter /= merge(1, 0, l_better) ) nwrong(3) = nwrong(3) + 1
+                if( (b%spproj_field%get_state(1) - 1) * NDIRS + nint(b%spproj_field%get(1, 'proj')) /= win ) nwrong(4) = nwrong(4) + 1
+                if( nint(b%spproj_field%get(1, 'inpl')) /= s3D%row_inpls(win,NPLACES) .or.&
+                    &b%spproj_field%get(1, 'corr') /= s3D%row_corrs(win,NPLACES) ) nwrong(5) = nwrong(5) + 1
+                if( nev == 2 * NDIRS ) nfull = nfull + 1
+                if( l_better .and. nev > 1 ) nearly = nearly + 1
+                call shc%kill
+                deallocate(shc)
+            enddo
+        enddo
+        call assert_int(0, nwrong(1), 'the climb starts from the stored reference and visits it last')
+        call assert_int(0, nwrong(2), 'the climb visits the references the order and the rows give, of the states that exist')
+        call assert_int(0, nwrong(3), 'the climb counts its evaluations and stops at the first score above the previous')
+        call assert_int(0, nwrong(4), 'the climb''s reference is the best visited, the first of equals')
+        call assert_int(0, nwrong(5), 'the climb takes its reference''s rotation and score from the row')
+        call assert_int(2 * NORDERS, nfull, 'ties and lower scores are no improvement: every reference is visited')
+        call assert_true(nearly >= NORDERS, 'the improvements are found after other references in most orders')
+        call o_start%kill
+        call clean_strategy3D
+        call b%pftc%kill
+        call b%kill_strategy3D_tbox
+        call b%kill_general_tbox
+        call cline%kill
+        call del_file(PHANTOM)
+    end subroutine test_shc_walk_on_rows
+
+    ! Identical scores give the identical climb: the host's climb on its own scores against the climb on rows that
+    ! hold those scores, in the same order, with the shift search after it (l_map: under the polar shift map, on the
+    ! Euclidean objective). Fixture: noise references of three states, a particle that is one of them turned and
+    ! shifted, stored at another
+    subroutine test_shc_rows_equal_host( l_map )
+        logical, intent(in) :: l_map
+        character(len=*),       parameter           :: PHANTOM = 'tmp_strategy3D_shc_equal_phantom.mrc'
+        integer,                parameter           :: NDIRS = 12, NST = 3, NREFS = NDIRS * NST, NORDERS = 4, PREV_DIR = 5
+        integer,                parameter           :: NPLACES = 70, FIRST_PLACE = 17
+        integer,                parameter           :: TRUE_REF = 2 * NDIRS + 7
+        real,                   parameter           :: STORED_SHIFT(2) = [0.75, -0.5], INCREMENT(2) = [1.1, -0.6], TRS = 4.
+        class(builder),         allocatable, target :: b
+        class(parameters),      allocatable, target :: p
+        class(strategy3D_srch), allocatable         :: srch
+        class(strategy3D_shc),  allocatable         :: shc
+        complex(sp),            allocatable         :: ref(:,:), ptcl(:,:)
+        real,                   allocatable         :: vals(:)
+        type(cmdline)         :: cline
+        type(strategy3D_spec) :: spec
+        real                  :: corrs(NREFS,2), pose(7,2)
+        integer               :: inpls(NREFS,2), order(NREFS,2), counts(2,2), kfromto(2), pdim(3), pftsz, inpl, k, j, ir, irun, iorder, ndiff(4)
+        integer               :: nshifted, nroute
+        type(ori)             :: o_start
+        write(*,'(A,L1)') 'test_shc_rows_equal_host, under the shift map: ', l_map
+        allocate(b, p, srch)
+        if( l_map )then
+            call one_particle_fixture(PHANTOM, STORED_SHIFT, b, p, cline, srch, spec, trs=TRS, objfun='euclid', nspace=NDIRS)
+        else
+            call one_particle_fixture(PHANTOM, STORED_SHIFT, b, p, cline, srch, spec, trs=TRS, nspace=NDIRS)
+        endif
+        call srch%kill
+        p%nstates    = NST
+        p%refine     = 'shc'
+        p%l_centring = l_map
+        call b%pftc%kill
+        call b%pftc%new(p, NREFS, [1,1], p%kfromto)
+        call set_fixed_seed(20261221)
+        kfromto = b%pftc%get_kfromto()
+        if( l_map )then
+            ! white noise: unit sigma2 in both halves
+            if( allocated(shc_sigma2) ) deallocate(shc_sigma2)
+            allocate(shc_sigma2(kfromto(1):kfromto(2),2), source=1.0_sp)
+            call b%pftc%assign_sigma2_noise(shc_sigma2)
+        endif
+        pdim    = b%pftc%get_pdim_interp()
+        pftsz   = b%pftc%get_pftsz()
+        inpl    = b%pftc%get_roind(75.)
+        allocate(ref(pdim(1),pdim(2):pdim(3)), ptcl(pdim(1),pdim(2):pdim(3)), source=cmplx(0.,0.))
+        do ir = 1, NREFS
+            do k = kfromto(1), kfromto(2)
+                do j = 1, pftsz
+                    ref(j,k) = cmplx(gasdev(), gasdev())
+                enddo
+            enddo
+            call b%pftc%set_ref_pft(ir, ref, iseven=.true.)
+            if( ir == TRUE_REF )then
+                call rotate_half_ring(pftsz, kfromto(2)-kfromto(1)+1, ref(:,kfromto(1):kfromto(2)), inpl, ptcl(:,kfromto(1):kfromto(2)))
+                call shift_half_ring(pftsz, kfromto, p%box, INCREMENT, ptcl(:,kfromto(1):kfromto(2)))
+            endif
+        enddo
+        call b%pftc%set_eo(1, .true.)
+        call b%pftc%set_ptcl_pft(1, ptcl)
+        call b%pftc%memoize_refs
+        call b%pftc%memoize_ptcls
+        if( l_map ) call setup_shiftmap_srch(p, b)
+        call prep_strategy3D(p, b)
+        s3D%state_exists = [.true., .false., .true.]
+        ! the particle's row is the batch's last, beyond a tile of 64; the other rows would end a climb at once
+        allocate(s3D%row_corrs(NREFS,NPLACES), source=huge(1.))
+        allocate(s3D%row_inpls(NREFS,NPLACES), source=1)
+        spec%iptcl_map = FIRST_PLACE + NPLACES - 1
+        allocate(vals(b%pftc%get_nrots()))
+        ! the stored record: state 1 at direction PREV_DIR. Every climb starts from it whole, the shift state a
+        ! search under the map records included
+        call b%spproj_field%set_euler(1, b%eulspace%get_euler(PREV_DIR))
+        call b%spproj_field%set_shift(1, STORED_SHIFT)
+        call b%spproj_field%set_state(1, 1)
+        call b%spproj_field%get_ori(1, o_start)
+        ndiff    = 0
+        nshifted = 0
+        nroute   = 0
+        do iorder = 1, NORDERS
+            do irun = 1, 2
+                s3D%row_n = 0
+                if( irun == 2 )then
+                    ! the rows are the host's own scores: the best over the rotations and the first rotation that has it
+                    do ir = 1, NREFS
+                        call b%pftc%gen_objfun_vals(ir, 1, [0., 0.], vals)
+                        s3D%row_inpls(ir,NPLACES) = maxloc(vals, dim=1)
+                        s3D%row_corrs(ir,NPLACES) = vals(s3D%row_inpls(ir,NPLACES))
+                    enddo
+                    s3D%row_first = FIRST_PLACE
+                    s3D%row_n     = NPLACES
+                endif
+                call b%spproj_field%set_ori(1, o_start)
+                call set_fixed_seed(20261222 + iorder)
+                allocate(shc)
+                call shc%new(p, spec, b)
+                call shc%srch(b%spproj_field, 1)
+                corrs(:,irun)  = s3D%proj_space_corrs(:,1)
+                inpls(:,irun)  = s3D%proj_space_inplinds(:,1)
+                order(:,irun)  = s3D%srch_order(:,1)
+                counts(:,irun) = [shc%s%nrefs_eval, shc%s%nbetter]
+                ! the first climb scored on the host, the second read the rows; both on the route asked for
+                if( (shc%s%has_row() .neqv. (irun == 2)) .or. (shc%s%l_map .neqv. l_map) ) nroute = nroute + 1
+                pose(1:3,irun) = b%spproj_field%get_euler(1)
+                pose(4:5,irun) = b%spproj_field%get_2Dshift(1)
+                pose(6,irun)   = real(b%spproj_field%get_state(1))
+                pose(7,irun)   = b%spproj_field%get(1, 'corr')
+                call shc%kill
+                deallocate(shc)
+            enddo
+            if( any(order(:,1) /= order(:,2)) ) ndiff(1) = ndiff(1) + 1
+            if( any(corrs(:,1) /= corrs(:,2)) .or. any(inpls(:,1) /= inpls(:,2)) ) ndiff(2) = ndiff(2) + 1
+            if( any(counts(:,1) /= counts(:,2)) ) ndiff(3) = ndiff(3) + 1
+            if( any(pose(:,1) /= pose(:,2)) ) ndiff(4) = ndiff(4) + 1
+            if( any(pose(4:5,2) /= STORED_SHIFT) ) nshifted = nshifted + 1
+        enddo
+        call assert_int(0, nroute, 'the first climb scores on the host, the second reads the rows, with the shift search asked for')
+        call assert_int(0, ndiff(1), 'the two climbs walk the same order')
+        call assert_int(0, ndiff(2), 'identical rows: the same references visited, with the same scores and rotations')
+        call assert_int(0, ndiff(3), 'identical rows: the same counts of evaluations and improvements')
+        call assert_int(0, ndiff(4), 'identical rows: the same pose, state, shift and score written, bit for bit')
+        call assert_true(nshifted > 0, 'the shift search after the climb moved the stored shift')
+        deallocate(ref, ptcl, vals)
+        call o_start%kill
+        call clean_strategy3D
+        call b%pftc%kill
+        call b%kill_strategy3D_tbox
+        call b%kill_general_tbox
+        call cline%kill
+        call del_file(PHANTOM)
+    end subroutine test_shc_rows_equal_host
+
+    ! A batch's rows through the pass, from the port's host stand-in and, where this process can use a GPU, from the
+    ! device: two tiles of each half, one of three states empty, the batch in an order that is not the tiles'. Every
+    ! row of a state that exists is the host's score of that particle and reference within the dense rows' bound, at
+    ! a rotation that has the host's best within it, and the device's rows are the stand-in's within the bound. The
+    ! empty state is the second and the third: the second leaves a table that is not the calculator's first references
+    subroutine test_search_rows_from_device()
+        integer,                  parameter           :: NPTCLS = 140, FIRST_PLACE = 17
+        class(pftc_planted),      allocatable, target :: fx
+        class(matcher_gpu_pass),  allocatable         :: pass
+        class(pftc_match_device), allocatable         :: device
+        type(pftc_planted_spec) :: spec
+        type(gpu_device)        :: gpu
+        type(gpu_budget),  target      :: budget
+        type(gpu_traffic), target      :: traffic
+        type(gpu_session), target      :: session
+        character(len=:),  allocatable :: message
+        real,              allocatable :: standin_rows(:,:), vals(:)
+        integer,           allocatable :: pinds(:)
+        real(dp) :: dmax, dstand, drot
+        integer  :: status, i, np, nother, nrefs, iempty
+        write(*,'(A)') 'test_search_rows_from_device'
+        spec%msk_crop = 36.
+        spec%box_crop = 80
+        spec%box      = 96
+        spec%nstates  = 3
+        spec%ctf      = 'yes '
+        spec%kfromto  = [2, 14]
+        spec%nspace   = 8
+        spec%nptcls   = NPTCLS
+        nrefs = spec%nspace * spec%nstates
+        allocate(fx, pass)
+        call fx%new(spec, 1)
+        ! all but the first three particles, the last first
+        np    = NPTCLS - 3
+        pinds = [(NPTCLS + 1 - i, i=1,np)]
+        allocate(vals(fx%calc%get_nrots()), standin_rows(nrefs,np))
+        ! the stand-in, its last rows with the third state empty
+        do iempty = 2, 3
+            allocate(pftc_match_device_host :: device)
+            select type( d => device )
+                type is( pftc_match_device_host )
+                    call d%new(fx%calc, .false.)
+            end select
+            call fx%calc%adopt_matcher(device)
+            call score_batch(iempty)
+            call rows_against_host(dmax, drot, nother)
+            write(*,'(A,I0,A,2(1X,ES9.2),A,I0)') '    stand-in, state ', iempty, ' empty: score and rotation against the host (nats)',&
+                &dmax, drot, '; other rotations ', nother
+            call assert_int(FIRST_PLACE, s3D%row_first, 'the rows are the batch''s: its first place')
+            call assert_int(np, s3D%row_n, 'the rows are the batch''s: its particles')
+            call assert_true(pass%rows_scored == int(iempty - 1, int64) * int(np, int64) * int(2 * spec%nspace, int64),&
+                &'the pass counts the pairs it scored')
+            call assert_true(dmax <= LOWS_MAX_NATS, 'stand-in: a row is the host''s score of its particle and reference')
+            call assert_true(drot <= LOWS_MAX_NATS, 'stand-in: a row''s rotation has the host''s best score')
+            call assert_true(all(s3D%row_corrs((iempty-1)*spec%nspace+1:iempty*spec%nspace,:) == 0.),&
+                &'stand-in: an empty state''s references get no row')
+            standin_rows = s3D%row_corrs(:,1:np)
+            call fx%calc%drop_matcher
+            call pass%kill
+        enddo
+        ! the device, the third state empty and then the second
+        if( .not. gpu_route_built() )then
+            write(*,'(A)') '    the GPU''s rows: skipped, built without MLX'
+        else
+            call gpu%new
+            if( .not. gpu%is_usable() )then
+                write(*,'(A)') '    the GPU''s rows: skipped, '//gpu%why_not()
+            else
+                call traffic%new
+                call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
+                call session%new(status, message)
+                do iempty = 3, 2, -1
+                    call make_pftc_match_device(session, budget, traffic, device, status, message)
+                    call assert_int(0, status, 'the GPU matching device is made')
+                    if( status /= 0 ) exit
+                    call fx%calc%adopt_matcher(device)
+                    call score_batch(iempty)
+                    call rows_against_host(dmax, drot, nother)
+                    write(*,'(A,I0,A,2(1X,ES9.2),A,I0)') '    GPU, state ', iempty, ' empty: score and rotation against the host (nats)',&
+                        &dmax, drot, '; other rotations ', nother
+                    call assert_true(dmax <= LOWS_MAX_NATS, 'GPU: a row is the host''s score of its particle and reference')
+                    call assert_true(drot <= LOWS_MAX_NATS, 'GPU: a row''s rotation has the host''s best score within the bound')
+                    call assert_true(all(s3D%row_corrs((iempty-1)*spec%nspace+1:iempty*spec%nspace,:) == 0.),&
+                        &'GPU: an empty state''s references get no row')
+                    if( iempty == 3 )then
+                        dstand = maxval(abs(log(real(s3D%row_corrs(1:2*spec%nspace,1:np), dp)) -&
+                            &log(real(standin_rows(1:2*spec%nspace,:), dp))))
+                        write(*,'(A,ES9.2)') '    GPU against the stand-in, largest difference (nats) ', dstand
+                        call assert_true(dstand <= LOWS_MAX_NATS, 'GPU: a row is the reference''s within the dense rows'' bound')
+                    endif
+                    call fx%calc%drop_matcher
+                    call pass%kill
+                enddo
+                call session%kill
+                call budget%kill
+            endif
+            call gpu%kill
+        endif
+        call clean_strategy3D
+        call fx%kill
+        deallocate(fx, pass, vals, standin_rows, pinds)
+
+      contains
+
+        ! the batch's rows through the pass on the adopted device, state iempty of the three without particles
+        subroutine score_batch( iempty )
+            integer, intent(in) :: iempty
+            call clean_strategy3D
+            allocate(s3D%state_exists(spec%nstates), source=.true.)
+            s3D%state_exists(iempty) = .false.
+            pass%l_rows = .true.
+            call pass%load_rows(fx%p, fx%calc, np)
+            call assert_true(pass%l_rows, 'the device takes the search''s references')
+            call pass%score_rows(fx%calc, pinds, FIRST_PLACE)
+        end subroutine score_batch
+
+        ! the rows of the states that exist beside the host's scores: the largest difference of a score and of the
+        ! host's score at the row's rotation from the host's best, in nats; the rows at another rotation than the
+        ! host's first best
+        subroutine rows_against_host( dscore, dinpl, nrot_other )
+            real(dp), intent(out) :: dscore, dinpl
+            integer,  intent(out) :: nrot_other
+            integer :: j, ir, ihost
+            dscore     = 0._dp
+            dinpl      = 0._dp
+            nrot_other = 0
+            do j = 1, np
+                do ir = 1, nrefs
+                    if( .not. s3D%state_exists((ir - 1) / spec%nspace + 1) ) cycle
+                    call fx%calc%gen_objfun_vals(ir, pinds(j), [0., 0.], vals)
+                    ihost  = maxloc(vals, dim=1)
+                    dscore = max(dscore, abs(log(real(s3D%row_corrs(ir,j), dp)) - log(real(vals(ihost), dp))))
+                    dinpl  = max(dinpl, log(real(vals(ihost), dp)) - log(real(vals(s3D%row_inpls(ir,j)), dp)))
+                    if( s3D%row_inpls(ir,j) /= ihost ) nrot_other = nrot_other + 1
+                enddo
+            enddo
+        end subroutine rows_against_host
+
+    end subroutine test_search_rows_from_device
 
     ! a half ring shifted by s with the calculator's phase (shift_args), as a particle at shift s
     pure subroutine shift_half_ring( pftsz, kfromto, box, s, pft )

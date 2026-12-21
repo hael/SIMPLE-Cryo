@@ -29,6 +29,7 @@ use simple_test_utils,              only: assert_true, assert_int, assert_char
 implicit none
 private
 public :: run_all_polarft_mlx_tests, run_all_polarft_match_device_tests, run_all_polarft_match_device_matrix_tests
+public :: LOWS_MAX_NATS
 
 ! the scenarios of the device's contract a child runs
 integer,          parameter :: SCENARIO_LIFECYCLE = 1     ! adopts, loads, matches and kills as the pass does: it ends normally

@@ -522,6 +522,24 @@ pairs are scored and how a shift is searched.
 | `shc`, `snhc` without shifts | the references the keyed walk reaches before its stop rule, one at a time | every reference scored at once, with its least loss; the host walks the same keyed order with the same stop rule over those rows and keeps the same references |
 | `shc`, `snhc` with shifts; `state` and `geom` with `shift_sigma=0`; any mode with `objfun=cc`; `geom` under `cont_view` (it scores nothing: its seeds are geometric) | as described above | the CPU route's code |
 
+*The classic climb on the GPU route.* `refine=shc` over several states (`objfun=euclid`, a particle pass) takes its
+reference scores from the matching device. For each batch the pass scores every reference of the states that exist
+against every particle at the stored shift (`matcher_gpu_pass%score_rows`: a pass of rows alone, loaded by
+`load_rows` once the search knows which states exist, on the particles the host prepared), and hands the search a
+row a particle (`s3D%row_corrs`, `s3D%row_inpls`): a reference's score as the host gives it, exp(-loss) at the least
+loss over the rotations, and the first rotation that has it. The searches read the rows where they scored
+(`strategy3D_srch%row_best`): `prep4srch` takes the previous reference's score from the row, so a climb compares
+scores of one source, and `srch_shc` walks its order over them. The order, the states skipped, the strict
+improvement that ends the walk, the counts, the stored solutions and the shift search after the walk are the
+host's code, unchanged; a particle the greedy strategy scans reads the same rows. The device scores every
+reference of a batch whether a climb reaches it or not: scoring only the pieces of each particle's order that it
+reaches needs sums pair by pair in place of the device's block products, and measured slower. The rows are the
+host's scores to rounding (the bound of the dense rows' least loss holds them), so a climb can part from the
+host's only where a reference's score is within that rounding of the previous one's. One state stays on the host
+(without the polar shift map its search finds a shift first and scores at it), as do passes over class averages.
+Without the GPU route, or where the device refuses the references under `mlx=auto`, the searches score on the
+host as before; with the key off the classic searches compute what they computed.
+
 On the GPU route a particle's candidates in `state` and `geom` are its refined pairs that beat their drawn rows
 and the drawn rows within 18 tempered units of its best (a row further off weighs below 2e-8 of it); under
 `cont_view` they are the refined pairs alone, whatever their rows drew, from which each state's view seed is
@@ -2053,7 +2071,18 @@ second run in the same directory.
 the per-iteration files of earlier builds, and writes the per-iteration
 summary table, a long table of every record, a text report and the figure;
 for refine2D iterations also their critical path (`bench_iterations2D.csv`,
-`bench_profile2D.svg`).
+`bench_profile2D.svg`). For comparing runs that differ in box, states or
+layout it writes `bench_scaling.csv`, one row per refine3D iteration: the run
+of refine3D the iteration belongs to (the iterations of one `startit`, so a
+solve3D stage), its mode, states, directions, band and working box, the
+master's model and assembly, the slowest part's reference preparation, partial
+reconstruction, table fill and search, and the *loop* (model, assembly and the
+slowest part's reference preparation with its partial reconstruction), with
+what crossed between host and GPU: bytes, wait and copy seconds for the
+master's assembly and its model, bytes and the longest wait for the parts, and
+the assembly's and the parts' MLX peaks. `bench_transfers.csv` lists the master's
+crossings by iteration, state and step, and `bench_shc.csv` the coverage of
+`refine=shc` (below); the report holds both as tables by run.
 
 `REC3D_BENCH_PARTppp.txt` (`write_rec3D_bench`) gives initialisation, particle
 reading, particle preparation (every step that makes the values a particle
@@ -2088,13 +2117,38 @@ handoff, total and `% accounted for`. Its context gives the raw files and
 bytes read, the solve iterations per half and the GPU traffic of the master's
 devices in the assembly (`rec_assemble GPU ...`: calls, start-up, bytes sent and
 fetched by kind, device wait, host-device copies, busy fraction of the total,
-peak, active and cache memory); its `SPLIT TIMINGS (s)` give
+peak, active and cache memory), and of that traffic the part each state's
+steps took (`rec_assemble state <s> <step> GPU bytes sent`, `bytes fetched`,
+`device wait (s)`, `host-device copies (s)`; the steps are `base finalize`
+and `ml finalize`, a pair's reduction and operator finalize, `base solve` and
+`ml solve`, its solves with their finish, `nu filter`, and `rest`; a final's
+full-box pair counts under the base steps; a step that made no call writes no
+line, and the states' lines add up to the assembly's bytes and seconds); its `SPLIT TIMINGS (s)` give
 the operator finalize per solve kind, each half's solve time and the NU
 filter split. The summary script
 splits the strategy's assembly into four PCG master groups (raw
 reduction; operator and solves; FSC, maps and NU filter; other) and the rest
 (and the gridding assembly's bench files from before 2026-12-02),
 and reports the PCG phases over the run and by stage.
+
+The strategy's record names its run (`refine3D startit`) and working box
+(`refine3D box_crop`) and holds the GPU traffic of the iteration's
+reprojection model (`refine3D model GPU ...`, the lines of every traffic
+block). Under `refine=shc` it also holds, by assigned state and over the
+particles the iteration searched, how much of the search space a search
+evaluated, read from the particles' `frac` (`refine3D shc state <s> searched
+particles`, `% scanned median`, `% scanned p90`, `full scans`, the searches
+at 100 %, and `scans summed`, the fractions added up); each part's record
+holds the counts behind it (`match3D shc active references` of one search,
+`greedy scans`, `climbs`, `climb references evaluated`, `climbs without
+improvement`), on the GPU route the pairs the device scored for the searches
+beside those the searches read and the seconds the scoring took (`shc scores
+from the GPU`, `shc scores the search read`, `shc GPU scoring wall`), and the
+climbs' thread-seconds by step (`shc climb first shift
+search`, `reference walk`, `in-plane and shift`). A particle the greedy
+strategy searched counts every reference of every state, an empty state's
+too, so its `frac` exceeds 100 while a state is empty. The parts' and the
+strategy's timings are written to the millisecond.
 
 On each iteration, the strategy report should stay simple: context plus one
 `TIMINGS (s)` section. Labels should include the coarse operation buckets
@@ -2115,6 +2169,19 @@ shells with residual sigma2 after committed assignments.
 Distributed matching writes partition alignment documents and merges them into
 the project after worker completion. Shared-memory matching writes the project
 directly after each iteration.
+
+Under `print_states=yes` the project owner writes two files an iteration into
+the run directory once the iteration's orientations are in its field
+(`write_iteration_states`): `states_iter<NNN>.txt`, every particle's `pind`,
+state and update count, and `poses_iter<NNN>.bin`, what the search gave the
+particles of the iteration's sample, in particle order. The binary file holds
+the numbers of rows and of columns as two 4-byte integers and then sixteen
+4-byte reals a row: the project row, `pind`, state, update count, half,
+`proj`, `inpl`, the three Euler angles, the shift, `corr`, `dist`,
+`dist_inpl` and `frac` (single precision: a row or `pind` above 2^24 is not
+exact). They are diagnostics for comparing runs iteration by iteration; the
+states file is read by the multi-state workflow tests, the pose record by no
+program.
 
 After the current iteration's committed orientations are available, both
 strategies attempt to write `orientations_distribution_stateNN.jpg` for each

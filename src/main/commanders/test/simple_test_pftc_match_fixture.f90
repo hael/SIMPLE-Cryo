@@ -381,7 +381,7 @@ contains
         class(pftc_reference), allocatable :: ref
         real(sp),              allocatable :: x(:,:,:,:), wc(:,:,:), scalars(:,:), variates(:,:), dists(:,:), lows(:,:), pairs(:,:,:)
         real(dp),              allocatable :: row(:), drawn(:), scr(:,:)
-        integer,               allocatable :: irots(:,:), npool(:,:), iptcls(:), pool(:), ip(:), scr_node(:), scr_rot(:)
+        integer,               allocatable :: irots(:,:), npool(:,:), iptcls(:), pool(:), ip(:), scr_node(:), scr_rot(:), tr(:)
         type(pftc_shift_lattice) :: lat
         real(dp)                 :: dist, dmin, centre(2), loss, crit, sdev, shift(2), len, best
         integer                  :: it, n, q, r, nrefs, nk, irot, imap, icen, nblk, s, l, kbest, node, ncap, jbest, nfit
@@ -396,6 +396,19 @@ contains
         nrefs = self%setup%nspace * self%setup%nstates
         nk    = self%setup%kfromto(2) - self%setup%kfromto(1) + 1
         ncap  = self%setup%nper * self%setup%nstates
+        ! the calculator's reference at every place of the table, which holds some of them in the calculator's order
+        allocate(tr(nrefs), source=0)
+        l = 0
+        do r = 1, self%calc%get_nrefs()
+            if( .not. self%calc%match_has_ref(r) ) cycle
+            l = l + 1
+            if( l <= nrefs ) tr(l) = r
+        enddo
+        if( l /= nrefs )then
+            status  = 1
+            message = 'the stand-in does not find the table''s references in the calculator'
+            return
+        endif
         ! a pass of rows alone hands back every pair's least loss too
         allocate(lows(nrefs,merge(PFTC_MATCH_TILE, 0, ncap < 1)))
         allocate(ref)
@@ -439,7 +452,7 @@ contains
                         if( ncap < 1 ) lows(r,q) = dists(r,q)
                         cycle
                     endif
-                    call ref%row(r, iptcls(q), [0._dp,0._dp], [0._dp,0._dp], self%setup%kfromto(2), row)
+                    call ref%row(tr(r), iptcls(q), [0._dp,0._dp], [0._dp,0._dp], self%setup%kfromto(2), row)
                     call reference_draw(ref%get_nrots(), row, real(scalars(PFTC_SC_TEMP,q), dp), real(variates(r,q), dp), irot,&
                         &dist, dmin)
                     drawn(r)   = dist
@@ -459,7 +472,7 @@ contains
                 if( icen > 0 )then
                     best = huge(best)
                     do l = 1, size(pool)
-                        call ref%screen(pool(l), iptcls(q), self%setup%maps(icen), [0._dp,0._dp], real(scalars(PFTC_SC_CENTRING+1,q), dp),&
+                        call ref%screen(tr(pool(l)), iptcls(q), self%setup%maps(icen), [0._dp,0._dp], real(scalars(PFTC_SC_CENTRING+1,q), dp),&
                             &real(scalars(PFTC_SC_CENTRING+2,q), dp), real(scalars(PFTC_SC_CENTRING+3,q), dp), node, irot, loss, crit, sdev)
                         if( loss < best )then
                             best   = loss
@@ -474,7 +487,7 @@ contains
                 if( allocated(scr) ) deallocate(scr, scr_node, scr_rot, taken)
                 allocate(scr(2,size(pool)), scr_node(size(pool)), scr_rot(size(pool)), taken(size(pool)))
                 do l = 1, size(pool)
-                    call ref%screen(pool(l), iptcls(q), lat, centre, real(scalars(PFTC_SC_BAND+1,q), dp),&
+                    call ref%screen(tr(pool(l)), iptcls(q), lat, centre, real(scalars(PFTC_SC_BAND+1,q), dp),&
                         &real(scalars(PFTC_SC_BAND+2,q), dp), real(scalars(PFTC_SC_BAND+3,q), dp), scr_node(l), scr_rot(l), scr(1,l), crit,&
                         &scr(2,l))
                 enddo
@@ -493,7 +506,7 @@ contains
                         enddo
                         if( kbest == 0 ) exit
                         taken(kbest) = .true.
-                        call ref%fit(pool(kbest), iptcls(q), real(lat%step, dp), real(lat%fit_radius, dp), lat%nfives,&
+                        call ref%fit(tr(pool(kbest)), iptcls(q), real(lat%step, dp), real(lat%fit_radius, dp), lat%nfives,&
                             &real(lat%sh(:,scr_node(kbest)), dp) + centre, scr_rot(kbest), loss, jbest, shift)
                         l = (s-1)*self%setup%nper + nfit
                         pairs(PFTC_PAIR_LOSS,l,q)   = real(loss)

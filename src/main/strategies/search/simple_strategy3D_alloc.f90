@@ -1,5 +1,6 @@
 !@descr: array allocation for concrete strategy3D extensions to improve caching and reduce alloc overheads
 module simple_strategy3D_alloc
+use, intrinsic :: iso_fortran_env, only: int64
 use simple_pftc_srch_api
 use simple_builder, only: builder
 implicit none
@@ -27,6 +28,17 @@ type strategy3D_alloc
     integer,        allocatable :: srch_order(:,:)                 ! stochastic search index
     integer,        allocatable :: inpl_order(:,:)                 ! stochastic inpl search index
     integer,        allocatable :: srch_order_sub(:,:)             ! stochastic search index, subspace
+    ! per thread, the stochastic hill climbs of the pass: their number, the references they evaluated, the climbs
+    ! that evaluated every active reference, and their seconds in the first shift search, the walk and the last
+    ! in-plane and shift search
+    integer(int64), allocatable :: shc_walks(:), shc_refs_eval(:), shc_full(:)
+    real(dp),       allocatable :: shc_secs(:,:)
+    ! the batch's rows from the matching device (classic modes): every reference's best score over the rotations
+    ! and the first rotation that has it, (references, particles of the batch); row_first the batch's first place in
+    ! the pass's sample and row_n its particles, 0 without rows
+    real,           allocatable :: row_corrs(:,:)
+    integer,        allocatable :: row_inpls(:,:)
+    integer                     :: row_first = 0, row_n = 0
 end type strategy3D_alloc
 
 type(strategy3D_alloc) :: s3D ! singleton
@@ -72,6 +84,8 @@ contains
             allocate(s3D%proj_space_shift(2,nrefs,nteam),&
                 &s3D%proj_space_corrs(nrefs,nteam), s3D%proj_space_best0(nrefs,nteam),&
                 &s3D%proj_space_inplinds(nrefs,nteam))
+            allocate(s3D%shc_walks(nteam), s3D%shc_refs_eval(nteam), s3D%shc_full(nteam), source=0_int64)
+            allocate(s3D%shc_secs(3,nteam), source=0._dp)
         endif
         ! states existence
         if( .not.build%spproj%is_virgin_field(params%oritype) )then
@@ -178,6 +192,10 @@ contains
         if( allocated(s3D%proj_space_best0)    ) deallocate(s3D%proj_space_best0)
         if( allocated(s3D%proj_space_inplinds) ) deallocate(s3D%proj_space_inplinds)
         if( allocated(s3D%smpl_inpl_athres)    ) deallocate(s3D%smpl_inpl_athres)
+        if( allocated(s3D%shc_walks)           ) deallocate(s3D%shc_walks, s3D%shc_refs_eval, s3D%shc_full, s3D%shc_secs)
+        if( allocated(s3D%row_corrs)           ) deallocate(s3D%row_corrs, s3D%row_inpls)
+        s3D%row_first = 0
+        s3D%row_n     = 0
         if( allocated(s3D%rts) )then
             do ithr=1,size(s3D%rts)
                 call s3D%rts(ithr)%kill
