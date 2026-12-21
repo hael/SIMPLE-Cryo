@@ -160,9 +160,11 @@ holds these:
   and imports.
 <!-- house:end -->
 
-- The skill `verify` has the steps: `./recompile.sh` (what changed in the existing `build/`, the fast gate, the
-  install), the touched area's `simple_test_exec test=unit_<area>` and the high-level entries a change affects.
-  `./compile_clean.sh` and `./compile_debug.sh` rebuild from scratch. Do not claim that tests passed on Linux
+- The skill `verify` has the steps: `./recompile.sh --with-tests` (what changed in the existing `build/`, with the
+  tests, the static checks, the fast gate and the install), the touched area's `simple_test_exec test=unit_<area>`
+  and the high-level entries a change affects. Plain `./recompile.sh`, the developers' everyday build, leaves the
+  tests, the checks and the gate out. `./compile_clean.sh` and `./compile_debug.sh` rebuild from scratch, and switch
+  the build type. Do not claim that tests passed on Linux
   unless you saw their output.
 - A unit test is a `simple_<thing>_tester.f90` next to its code, a sub-suite of an area suite that ends in
   `simple_test_utils` assertions; `simple_test_exec` is the only test executable. A program that only runs, prints or

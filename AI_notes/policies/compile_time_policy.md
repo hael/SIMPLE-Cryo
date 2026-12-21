@@ -177,8 +177,8 @@ code; they cost nothing at run time.
   An incremental build keeps that setting until explicitly reconfigured.
 - **Builds use a bounded job count.** The four scripts take `--jobs N` or
   `-j N`, then fall back to `CMAKE_BUILD_PARALLEL_LEVEL` or the available cores.
-- **Day-to-day builds may leave out the tests** (`./compile_clean.sh
-  --exclude-tests`). Test code is about a fifth of the summed compile time.
+- **Day-to-day builds leave out the tests** (`./recompile.sh` by default,
+  `./compile_clean.sh --exclude-tests`). Test code is about a fifth of the summed compile time.
   Builds that precede a commit include the tests and the fast gate.
 
 ## Measuring

@@ -64,8 +64,8 @@ with tests in `build/`, compiles it and runs the fast test suites. Once they pas
 Run `pixi task list` to see all tasks.
 
 The first build takes a few minutes on a multicore workstation; most of it is compiling, SIMPLE's own OpenBLAS
-included, which later builds reuse from `.deps/`. `pixi run recompile` compiles only what changed. The compiler runs as
-many jobs as the machine has cores; `pixi run build --jobs 8` runs eight.
+included, which later builds reuse from `.deps/`. `pixi run recompile` compiles only what changed, without the
+tests. The compiler runs as many jobs as the machine has cores; `pixi run build --jobs 8` runs eight.
 
 <figure class="figure-placeholder" style="--figure-width: 640px; --figure-ratio: 16 / 7" markdown>
 <div class="figure-placeholder__box" markdown>:material-image-outline:</div>
@@ -112,9 +112,10 @@ git pull --ff-only
 pixi run recompile
 ```
 
-When an update changes `pixi.lock`, Pixi updates the environment first. The build then compiles what changed, runs the
-gate and installs. When the update brings other compilers, `recompile` stops and asks for a fresh build:
-run `pixi run build`. If your shell startup file loads an earlier installation from `build-pixi/`, change the path to
+When an update changes `pixi.lock`, Pixi updates the environment first. The build then compiles what changed and
+installs, without the tests; `pixi run recompile --with-tests` builds them and runs the fast gate before
+installing. When the update brings other compilers, `recompile` stops and asks for a fresh build: run
+`pixi run build`. If your shell startup file loads an earlier installation from `build-pixi/`, change the path to
 `build/` and [reload SIMPLE](#load-simple-in-your-shell); `build-pixi/` can then be deleted.
 
 ### Options with Pixi
@@ -271,7 +272,9 @@ It needs the CUDA compiler (`nvcc`) and cuDNN development files in addition to t
 
 The clean, debug and GUI scripts check the source tree before replacing the checkout's `build/` folder.
 They compile SIMPLE and its tests, run the fast suites and install only after those tests pass.
-Use `./recompile.sh` to update an existing build with its current settings. All four scripts accept
+Use `./recompile.sh` to update an existing build with its current settings and build type, the fastest way: it
+leaves out the tests, the source-tree checks and the fast gate unless given `--with-tests`. To change between Release
+and Debug, run `./compile_clean.sh` or `./compile_debug.sh`. All four scripts accept
 `--jobs N` or `-j N`. Without this option the scripts use `CMAKE_BUILD_PARALLEL_LEVEL` if set, or all available cores.
 
 The static checks run temporary scripts under `TMPDIR` if set. Choose a writable directory that permits
@@ -433,7 +436,8 @@ With Pixi, pass an option to `pixi run build`, as under [Options with Pixi](#opt
 `--exclude-gtk` to leave out the desktop viewer and `--exclude-mlx` to build without mlx-fortran.
 All four scripts accept `--exclude-archopt` to disable native CPU tuning. With `./recompile.sh` this
 reconfigures the existing build and keeps the setting for later builds.
-`./recompile.sh --no-gate` skips running the fast suites. Both ways of skipping tests still check the source tree.
+`./recompile.sh` builds without the tests unless given `--with-tests`, which also checks the source tree and runs
+the fast suites; `--no-gate` skips the suites. `--exclude-tests` still checks the source tree.
 With CMake,
 `-DBUILD_TESTS=OFF` leaves out the tests; then skip the `scripts/run_fast_gate.sh` step, which needs them. For an
 incremental debug build, set `-DCMAKE_BUILD_TYPE=Debug` in the existing build folder; `./compile_debug.sh` instead

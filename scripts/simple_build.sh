@@ -8,15 +8,19 @@ simple_build_usage() {
     local options='[--exclude-tests] [--exclude-gtk] [--exclude-mlx]'
     case "$1" in
         debug) options="$options [--traps]" ;;
-        incremental) options='[--no-gate] [--reconfigure] [--build-dir DIR]' ;;
+        incremental) options='[--with-tests | --exclude-tests] [--no-gate] [--reconfigure] [--build-dir DIR]' ;;
     esac
     echo "usage: ${0##*/} $options [--exclude-archopt] [--jobs N] [-DNAME=VALUE ...]"
     echo "--exclude-archopt disables native CPU tuning for mixed clusters. -DNAME=VALUE is passed to CMake."
     echo "Default jobs: available CPUs, or CMAKE_BUILD_PARALLEL_LEVEL when set."
     if [[ $1 == incremental ]]; then
-        echo "Use SIMPLE_BUILD_DIR or --build-dir to select a configured tree. --no-gate skips the fast tests."
+        echo "Compiles what changed and installs, the fastest way: no tests, no static checks, no fast gate."
+        echo "--with-tests builds the tests, runs the static checks and the fast gate (before a commit);"
+        echo "--no-gate leaves the gate out. Keeps the tree's build type: switch it with compile_clean.sh or"
+        echo "compile_debug.sh. SIMPLE_BUILD_DIR or --build-dir selects another configured tree."
     else
-        echo "Recreates build/ after static checks pass. --exclude-tests skips building and running tests."
+        echo "Recreates build/ after static checks pass, with the tests and the fast gate."
+        echo "--exclude-tests skips building and running tests."
     fi
     echo "Runs in the Pixi environment when Pixi is installed (SIMPLE_PIXI_ENV selects one, SIMPLE_NO_PIXI=1 none)."
 }
@@ -63,14 +67,20 @@ simple_nice_python() {
 
 simple_build() {
     set -euo pipefail
-    local mode=$1 root build jobs="" tests=ON gtk=ON mlx=auto traps=OFF gate=yes reconfigure=no
-    local sources stamp python gate_python="" archopt=auto
-    local options cached compiler pixi
+    local mode=$1 root build jobs="" tests=ON gtk=ON mlx=auto traps=OFF gate=yes reconfigure=no static=yes
+    local sources stamp python gate_python="" archopt=auto no_gate=no
+    local options cached compiler pixi have_tests prefix
     local cmake_defs=() args=("${@:2}")
     shift
     root=$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
     build="$root/build"
-    if [[ $mode == incremental ]]; then build=${SIMPLE_BUILD_DIR:-$build}; fi
+    # The incremental build is the developers' everyday one: the fastest by default, the tests on request.
+    if [[ $mode == incremental ]]; then
+        build=${SIMPLE_BUILD_DIR:-$build}
+        tests=OFF
+        gate=no
+        static=no
+    fi
 
     while (( $# )); do
         case "$mode:$1" in
@@ -83,7 +93,9 @@ simple_build() {
             *:--jobs=) echo "${0##*/}: --jobs requires a positive integer" >&2; return 1 ;;
             *:--jobs=*) jobs=${1#*=} ;;
             *:--exclude-archopt) archopt=OFF; reconfigure=yes ;;
-            incremental:--no-gate) gate=no ;;
+            incremental:--with-tests) tests=ON; gate=yes; static=yes ;;
+            incremental:--exclude-tests) tests=OFF; gate=no; static=no ;;
+            incremental:--no-gate) no_gate=yes ;;
             incremental:--reconfigure) reconfigure=yes ;;
             incremental:--build-dir)
                 if [[ -z ${2:-} ]]; then echo "recompile.sh: --build-dir requires a directory" >&2; return 1; fi
@@ -106,6 +118,7 @@ simple_build() {
         fi
         echo "${0##*/}: Pixi is not installed; building with the compilers on PATH (SIMPLE_NO_PIXI=1 silences this)."
     fi
+    if [[ $no_gate == yes ]]; then gate=no; fi
     jobs=$(simple_build_jobs "$jobs")
     if [[ $build != /* ]]; then build="$PWD/$build"; fi
     options=(-S "$root" -B "$build")
@@ -126,7 +139,14 @@ simple_build() {
                 echo "Run ./compile_clean.sh (or ./compile_debug.sh) to rebuild it with this toolchain." >&2
                 return 1
             fi
-            gate_python=$(sed -n 's/^SIMPLE_PYTHON3:INTERNAL=//p' "$build/CMakeCache.txt") ;;
+            gate_python=$(sed -n 's/^SIMPLE_PYTHON3:INTERNAL=//p' "$build/CMakeCache.txt")
+            # The testers are library sources: tests in or out is a reconfigure and a relink, their objects kept.
+            have_tests=OFF
+            if grep -Eiq '^BUILD_TESTS:[A-Z]+=(ON|1|YES|TRUE)$' "$build/CMakeCache.txt"; then have_tests=ON; fi
+            if [[ $tests != "$have_tests" ]]; then
+                options+=("-DBUILD_TESTS=$tests")
+                reconfigure=yes
+            fi ;;
         clean) options+=(-DCMAKE_BUILD_TYPE=Release) ;;
         debug) options+=(-DCMAKE_BUILD_TYPE=Debug "-DSIMPLE_DEBUG_TRAPS=$traps") ;;
         gui)
@@ -140,7 +160,9 @@ simple_build() {
     esac
 
     # Catch a broken tree before replacing a working build, even without tests.
-    if [[ -x $gate_python ]]; then
+    if [[ $static == no ]]; then
+        :
+    elif [[ -x $gate_python ]]; then
         "$root/scripts/check_tree.sh" "$gate_python"
     else
         "$root/scripts/check_tree.sh"
@@ -167,11 +189,13 @@ simple_build() {
     fi
 
     make -C "$build" --no-print-directory -j"$jobs"
-    if [[ $mode == incremental ]] && ! grep -Eiq '^BUILD_TESTS:[A-Z]+=(ON|1|YES|TRUE)$' "$build/CMakeCache.txt"; then
-        gate=no
-    fi
     if [[ $tests == ON && $gate == yes ]]; then
         "$root/scripts/run_fast_gate.sh" "$build" --after-static
     fi
     make -C "$build" --no-print-directory -j"$jobs" install
+    # A tree without tests neither builds nor installs simple_test_exec: an earlier one left behind would run old code.
+    if [[ $tests == OFF ]]; then
+        prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:[A-Z]*=//p' "$build/CMakeCache.txt" 2>/dev/null || true)
+        rm -f "$build/production/simple_test_exec" ${prefix:+"$prefix/bin/simple_test_exec"}
+    fi
 }

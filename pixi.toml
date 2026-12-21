@@ -69,7 +69,7 @@ description = "Configure, compile, test and install SIMPLE in a fresh build/: th
 cmd = "./compile_clean.sh -DFORTLS=OFF"
 
 [tasks.recompile]
-description = "Compile what changed in the existing build/, run the fast gate and install"
+description = "Compile what changed in the existing build/ and install, no tests (--with-tests adds them, and the gate)"
 cmd = "./recompile.sh"
 
 # NICE, the web interface: the same build with NICE=ON. Its Python packages come from PyPI during the build.

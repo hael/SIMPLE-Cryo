@@ -231,7 +231,7 @@ Make a trivial edit, for example to a comment in a module of `src/main/ori`,
 and run the day-to-day loop:
 
 ```bash
-./recompile.sh                                  # make -C build, fast gate, make install
+./recompile.sh --with-tests                     # tests built, make -C build, fast gate, make install
 build/bin/simple_test_exec test=unit_ori        # the touched area's suite
 git diff --stat                                 # the change is in the working tree, uncommitted
 ```
@@ -252,8 +252,9 @@ policies. This section only shows how the cycle maps onto them.
 2. **Code.** Choose the narrowest workflow skill (routing in `AGENTS.md`);
    the folder guides load by themselves as files are read. Follow
    the layering and compile-time policies that `AGENTS.md` names.
-3. **Compile.** Run `./recompile.sh`, which is `make -C build -j<n>`, the fast
-   gate, then install. A new source file under `src/` triggers a CMake rerun
+3. **Compile.** Run `./recompile.sh --with-tests`, which builds the tests,
+   runs `make -C build -j<n>`, the fast gate, then installs. Plain
+   `./recompile.sh` is faster and leaves the tests out. A new source file under `src/` triggers a CMake rerun
    by itself.
 4. **Test.** Run the touched area's `simple_test_exec test=unit_<area>`, then
    the high-level entries the change affects (`simple_test_exec test=list`

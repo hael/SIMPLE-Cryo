@@ -162,29 +162,51 @@ step() {
         python = self.cwd / 'nice-python'
         cache = self.build / 'CMakeCache.txt'
         cache.write_text('BUILD_TESTS:BOOL=ON\nSIMPLE_PYTHON3:INTERNAL=' + str(python) + '\n')
-        self.build_with('recompile.sh')
+        self.build_with('recompile.sh', '--with-tests')
         self.assertEqual(self.commands[0], 'static ' + str(python))
         self.assertNotIn('USE_ARCHOPT', self.commands[1])
-        self.assertEqual(self.build_with('recompile.sh', '--exclude-archopt'),
+        self.assertEqual(self.build_with('recompile.sh', '--with-tests', '--exclude-archopt'),
                          ['static', 'configure', 'compile', 'gate', 'install'])
         self.assertIn('-DUSE_ARCHOPT=OFF', self.commands[1])
         python.unlink()
-        self.build_with('recompile.sh')
+        self.build_with('recompile.sh', '--with-tests')
         self.assertEqual(self.commands[0], 'static')
 
     def test_incremental_build(self):
         build = self.cwd / 'other build'
-        build.mkdir()
+        prefix = self.cwd / 'prefix'
+        (build / 'production').mkdir(parents=True)
+        (prefix / 'bin').mkdir(parents=True)
+        stale = (build / 'production' / 'simple_test_exec', prefix / 'bin' / 'simple_test_exec')
         cache = build / 'CMakeCache.txt'
-        cache.write_text('BUILD_TESTS:BOOL=ON\n')
+
+        def tree(tests):
+            cache.write_text('BUILD_TESTS:BOOL=' + tests + '\nCMAKE_INSTALL_PREFIX:PATH=' + str(prefix) + '\n')
+            for path in stale:
+                path.touch()
         args = ('recompile.sh', '--build-dir', build.name)
-        self.assertEqual(self.build_with(*args), ['static', 'configure', 'compile', 'gate', 'install'])
-        self.assertIn(str(build), self.commands[2])
-        self.assertEqual(self.build_with(*args, '--no-gate'), ['static', 'compile', 'install'])
+        # By default the tests leave the tree, with no static checks and no gate, and their executables go too.
+        tree('ON')
+        self.assertEqual(self.build_with(*args), ['configure', 'compile', 'install'])
+        self.assertIn('-DBUILD_TESTS=OFF', self.commands[0])
+        self.assertIn(str(build), self.commands[1])
+        self.assertFalse(any(path.exists() for path in stale))
+        tree('OFF')
+        self.assertEqual(self.build_with(*args), ['compile', 'install'])
+        self.assertEqual(self.build_with(*args, '--no-gate'), ['compile', 'install'])
+        # --with-tests is the form before a commit: the tests come back with the static checks and the gate.
+        self.assertEqual(self.build_with(*args, '--with-tests'), ['static', 'configure', 'compile', 'gate', 'install'])
+        self.assertIn('-DBUILD_TESTS=ON', self.commands[1])
+        tree('ON')
+        self.assertEqual(self.build_with(*args, '--with-tests'), ['static', 'compile', 'gate', 'install'])
+        self.assertEqual(self.build_with(*args, '--with-tests', '--no-gate'), ['static', 'compile', 'install'])
+        self.assertEqual(self.build_with(*args, '--with-tests', '--exclude-tests'), ['configure', 'compile', 'install'])
+        self.assertFalse(any(path.exists() for path in stale))
+        tree('ON')
         (self.root / 'src' / 'extra.f90').touch()
-        self.assertEqual(self.build_with(*args, fail='configure', status=17), ['static', 'configure'])
-        cache.write_text('BUILD_TESTS:BOOL=OFF\n')
-        self.assertEqual(self.build_with(*args), ['static', 'configure', 'compile', 'install'])
+        self.assertEqual(self.build_with(*args, '--with-tests', fail='configure', status=17), ['static', 'configure'])
+        self.assertEqual(self.build_with(*args, fail='configure', status=17), ['configure'])
+        self.assertTrue(all(path.exists() for path in stale))
 
 
     def test_pixi_reruns_the_script_inside_its_environment(self):
@@ -224,10 +246,11 @@ PIXI_PROJECT_ROOT=$(dirname "$manifest") CONDA_PREFIX=/env exec "$@"''')
         self.build_with('compile_clean.sh', '-DUSE_GTK=OFF', '-DSIMPLE_MLXF_SOURCE_DIR=/a b')
         self.assertTrue(self.commands[1].endswith('-DUSE_GTK=OFF -DSIMPLE_MLXF_SOURCE_DIR=/a b'), self.commands[1])
         self.assertIn('-G Unix Makefiles', self.commands[1])
-        (self.build / 'CMakeCache.txt').write_text('BUILD_TESTS:BOOL=ON\n')
-        self.build_with('recompile.sh', '--no-gate', '-DUSE_MLX=OFF')
-        self.assertEqual(self.commands[1].split()[0], 'configure')
-        self.assertIn('-DUSE_MLX=OFF', self.commands[1])
+        (self.build / 'CMakeCache.txt').write_text('BUILD_TESTS:BOOL=OFF\n')
+        self.build_with('recompile.sh', '-DUSE_MLX=OFF')
+        self.assertEqual(self.commands[0].split()[0], 'configure')
+        self.assertIn('-DUSE_MLX=OFF', self.commands[0])
+        self.assertNotIn('BUILD_TESTS', self.commands[0])
         self.assertEqual(self.build_with('compile_clean.sh', '-D', status=1), [])
 
     def test_incremental_stops_on_another_toolchain(self):
@@ -241,7 +264,7 @@ PIXI_PROJECT_ROOT=$(dirname "$manifest") CONDA_PREFIX=/env exec "$@"''')
         self.assertIn('compile_clean.sh', result.stdout)
         self.assertFalse(self.log.exists() and self.log.read_text())
         self.env['FC'] = '/opt/a/bin/gfortran'
-        self.assertEqual(self.build_with('recompile.sh', '--no-gate'), ['static', 'configure', 'compile', 'install'])
+        self.assertEqual(self.build_with('recompile.sh'), ['configure', 'compile', 'install'])
 
 class HouseCheckRunner(unittest.TestCase):
     """check.py spreads file loops over processes and runs `all` a check a process; both give what one process gives"""

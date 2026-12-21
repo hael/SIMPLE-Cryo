@@ -221,7 +221,7 @@ running tests using `simple_test_exec test=<entry> suite=list`; for example,
 
 ```text
 ./compile_debug.sh                                      # build, run the fast gate, install
-./recompile.sh                                          # the same in the existing build, only what changed
+./recompile.sh --with-tests                             # the same in the existing build, only what changed
 simple_test_exec test=list                              # every test program
 simple_test_exec test=unit_image                        # one area suite
 simple_test_exec test=unit_image suite=masks            # one sub-suite of it
@@ -238,11 +238,14 @@ simple_test_exec test=nightly                           # the whole high-level s
 compiling; it runs the fast gate when given no mode, and takes
 `--build-dir <dir>`. `make check` in the build directory runs the same fast gate
 as the compile scripts. For day-to-day work in an existing `build/`, use
-`./recompile.sh`. It runs the static checks, `make -C build -j<n>`, `scripts/run_fast_gate.sh build --after-static`, then
-`make -C build -j<n> install`. It reruns CMake before compilation when a source file under
-`src/` was added or removed (the library globs its sources at configure time).
-`--no-gate` skips the post-build tests and keeps the static checks. The compile scripts run that sequence from a
-fresh directory. `simple_test_exec` parses its command line against the
+`./recompile.sh`. By default it is the fastest build: `make -C build -j<n>` and `make -C build -j<n> install`,
+without the tests, the static checks or the fast gate. It reconfigures a tree that has the tests with
+`BUILD_TESTS=OFF` and removes `simple_test_exec` from `build/production/` and the install. `--with-tests`, the form
+before a handover or a commit, builds the tests and runs the static checks, `make -C build -j<n>`,
+`scripts/run_fast_gate.sh build --after-static`, then the install; `--no-gate` leaves the gate out of it. It reruns
+CMake before compilation when a source file under `src/` was added or removed (the library globs its sources at
+configure time). The compile scripts run the sequence with the tests from a fresh directory, and are the way to
+change the build type. `simple_test_exec` parses its command line against the
 generated argument vocabulary, so a key that only the front door reads
 (`seed_offset`, `target`, `nseeds`, `dir1`, `dir2`, `keep_outputs`) is also
 listed in `scripts/simple_args_generator.pl`; a new such key not listed there
@@ -821,7 +824,7 @@ Before asking for a build:
   same change. An entry is never raised, and a rule enters the ledger once (`--freeze`).
 - The configured build and fast gate use the interpreter CMake found
   (`find_package(Python3 3.7 ...)` in the top-level `CMakeLists.txt`,
-  `SIMPLE_PYTHON3` in the build's cache). `recompile.sh` passes that interpreter
+  `SIMPLE_PYTHON3` in the build's cache). `recompile.sh --with-tests` passes that interpreter
   to the static gate if it is executable. Before configuration, or when the
   cached interpreter is missing, the static gate uses `python3` if it is at
   least 3.7, otherwise the newest usable `python3.N` on `PATH`.
