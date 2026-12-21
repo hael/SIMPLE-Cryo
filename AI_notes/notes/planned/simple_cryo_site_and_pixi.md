@@ -579,3 +579,17 @@ failure. Both routes still reuse compatible dependencies in `.deps/`. The README
 now use `source build-pixi/add2.bashrc` for Pixi. Removed `scripts/pixi_configure.sh`, which targeted `build/` and
 disabled MLX without a Pixi-provided nvcc. The `build` and `build-nice` task graphs both configure directly
 through `pixi.toml`, leaving CUDA selection to the existing preflight.
+
+### One build folder (2026-12-21)
+
+Hans: one build folder, and the root scripts everyone uses stay. `build-pixi/` is gone. The dependencies were already
+outside `build/` (`.deps/`, keyed by toolchain); the conflict was the CMake cache, which keeps the compilers of its
+first configure. `scripts/simple_build.sh` now reruns the calling root script under `pixi run` (environment
+`SIMPLE_PIXI_ENV`, default `default`) when the checkout has `pixi.toml` and Pixi is installed, unless
+`SIMPLE_NO_PIXI` is set or the shell is already in this checkout's environment; without Pixi it builds with the
+compilers on `PATH` (CI's apt route). `recompile.sh` stops on a tree whose cached Fortran compiler is not the one it
+would use, which also covers the stale cached `USE_MLX=OFF` concern of `1aba016f2`: a fresh build starts from no
+cache. The tasks are `build` (`./compile_clean.sh -DFORTLS=OFF`), `recompile` and `build-nice`
+(`./compile_gui.sh -DFORTLS=OFF`); the scripts take `-DNAME=VALUE` for CMake, which replaces `pixi run configure`.
+The default environment builds the CUDA MLX against the site's CUDA through the preflight (dell, CUDA 12.8 with a
+GCC 14 host compiler), so the scripts do not switch to the `cuda` environment by themselves.

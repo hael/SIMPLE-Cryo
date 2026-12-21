@@ -14,8 +14,7 @@ simple_exec prg=solve2D usage=yes
 
 Every SIMPLE program is run the same way, `simple_exec prg=<program>` followed by `key=value` arguments, and
 `usage=yes` lists the inputs a program takes. If your shell cannot find `simple_exec`, run
-`source build-pixi/add2.bashrc` from the checkout for a Pixi installation or `source build/add2.bashrc`
-for a default build without Pixi.
+`source build/add2.bashrc` from the checkout.
 
 ## Get the data
 

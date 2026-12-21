@@ -143,7 +143,12 @@ code; they cost nothing at run time.
   Debug, NICE and incremental scripts. Check the tree before replacing a
   build or compiling. A failed step stops the script with that step's status.
   A fresh build always uses the checkout's `build/`. Only `recompile.sh`
-  accepts another configured directory. All four scripts take `--exclude-archopt`
+  accepts another configured directory. The scripts run inside the checkout's
+  Pixi environment when Pixi is installed, and the Pixi tasks call them, so
+  every route builds one `build/` with one toolchain (`SIMPLE_NO_PIXI=1` uses
+  the compilers on `PATH`). `recompile.sh` refuses a tree configured with
+  another Fortran compiler. Libraries SIMPLE builds itself live in `.deps/`,
+  keyed by toolchain, never in `build/`. All four scripts take `--exclude-archopt`
   to configure `USE_ARCHOPT=OFF` for machines with different CPUs.
   An incremental build keeps that setting until explicitly reconfigured.
 - **Builds use a bounded job count.** The four scripts take `--jobs N` or

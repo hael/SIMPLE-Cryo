@@ -59,35 +59,35 @@ pixi run build
 ```
 
 The first time, this command creates the environment, with exactly the package versions recorded in `pixi.lock`.
-The `configure` task sets up a Release build with tests in `build-pixi/`. The `compile` task checks the source tree
-and compiles it, then `gate` runs the fast test suites. Once they pass, `install` installs SIMPLE into `build-pixi/`.
+The task runs `./compile_clean.sh` in that environment: it checks the source tree, configures a fresh Release build
+with tests in `build/`, compiles it and runs the fast test suites. Once they pass, it installs SIMPLE into `build/`.
 Run `pixi task list` to see all tasks.
 
 The first build takes a few minutes on a multicore workstation; most of it is compiling, SIMPLE's own OpenBLAS
-included. Later builds compile only what changed. The compiler runs as many jobs as the machine has cores;
-`CMAKE_BUILD_PARALLEL_LEVEL=8 pixi run build` runs eight.
+included, which later builds reuse from `.deps/`. `pixi run recompile` compiles only what changed. The compiler runs as
+many jobs as the machine has cores; `pixi run build --jobs 8` runs eight.
 
 <figure class="figure-placeholder" style="--figure-width: 640px; --figure-ratio: 16 / 7" markdown>
 <div class="figure-placeholder__box" markdown>:material-image-outline:</div>
 <figcaption>Suggested image: a terminal at the end of a first <code>pixi run build</code>: the fast gate's
-summary with every suite passed, then the installation into <code>build-pixi/</code>.</figcaption>
+summary with every suite passed, then the installation into <code>build/</code>.</figcaption>
 </figure>
 
 ### Load SIMPLE in your shell
 
 ```shell
-source build-pixi/add2.bashrc
+source build/add2.bashrc
 ```
 
-The file sets `SIMPLE_PATH` to the installation, `build-pixi/`, puts its `bin/` and `scripts/` folders on `PATH` and sets
+The file sets `SIMPLE_PATH` to the installation, `build/`, puts its `bin/` and `scripts/` folders on `PATH` and sets
 `SIMPLE_QSYS=local`. To have SIMPLE in every new terminal, add the same line with the file's absolute path to
 `~/.bashrc` or `~/.zshrc`, from the checkout:
 
 ```shell
-echo "source $PWD/build-pixi/add2.bashrc" >> ~/.bashrc
+echo "source $PWD/build/add2.bashrc" >> ~/.bashrc
 ```
 
-Set `SIMPLE_EMAIL` to your own address after that line. In tcsh, source `build-pixi/add2.tcshrc` instead. You do not need
+Set `SIMPLE_EMAIL` to your own address after that line. In tcsh, source `build/add2.tcshrc` instead. You do not need
 to enter the Pixi environment to run SIMPLE: its programs find the environment's libraries by themselves, in a
 terminal and in a batch job alike.
 
@@ -109,36 +109,44 @@ prints the programs.
 
 ```shell
 git pull --ff-only
-pixi run build
+pixi run recompile
 ```
 
 When an update changes `pixi.lock`, Pixi updates the environment first. The build then compiles what changed, runs the
-gate and installs. If your shell startup file still loads a previous Pixi installation from `build/`, change
-the path to `build-pixi/` and [reload SIMPLE](#load-simple-in-your-shell).
+gate and installs. When the update brings other compilers, `recompile` stops and asks for a fresh build:
+run `pixi run build`. If your shell startup file loads an earlier installation from `build-pixi/`, change the path to
+`build/` and [reload SIMPLE](#load-simple-in-your-shell); `build-pixi/` can then be deleted.
 
 ### Options with Pixi
 
-Pass a CMake option to the `configure` task once. CMake saves it in `build-pixi/CMakeCache.txt` for later builds.
+Pass CMake options to `pixi run build` as `-DNAME=VALUE`, or the build scripts' own options such as `--exclude-gtk`.
+A fresh build starts from no saved settings, so pass them again at the next `pixi run build`; `pixi run recompile`
+keeps them.
 
 ```shell
-pixi run configure -DUSE_GTK=OFF
-pixi run build
+pixi run build -DUSE_GTK=OFF
 ```
 
 The options are listed under [Build options](#build-options). The Pixi tasks turn off `FORTLS`, the Fortran
-language server for editors; `pixi run configure -DFORTLS=ON` turns it on. `pixi run build-nice` builds SIMPLE with
+language server for editors; `pixi run build -DFORTLS=ON` turns it on. `pixi run build-nice` builds SIMPLE with
 the [NICE web interface](#nice-the-web-interface), and `pixi run -e cuda build` builds it in a second environment
 with NVIDIA's CUDA compiler and libraries, for [the GPU route](#the-gpu-route-mlx) on Linux.
 
 ### Where Pixi keeps its files
 
-Pixi keeps the environment in `.pixi/` and builds and installs SIMPLE in `build-pixi/`. The build scripts such as
-`./compile_clean.sh` use `build/`, so each route keeps its own CMake settings. Both routes reuse compatible
-libraries and downloads in `.deps/`. Pixi also caches packages in your home folder across checkouts.
-Run `pixi info` to see where.
+Pixi keeps the environment in `.pixi/` and builds and installs SIMPLE in `build/`. The libraries SIMPLE builds
+itself (OpenBLAS, gtk-fortran, mlx-fortran) and their downloads persist in `.deps/`, apart for each toolchain, so a
+fresh build does not rebuild them. Pixi also caches packages in your home folder across checkouts. Run `pixi info` to
+see where.
+
+The build scripts in the checkout's root (`./compile_clean.sh`, `./compile_debug.sh`, `./compile_gui.sh`,
+`./recompile.sh`) are what the tasks run. Called directly, they also run in the Pixi environment when Pixi is
+installed, so every route builds the one `build/` with the same compilers. `SIMPLE_PIXI_ENV=cuda` selects the `cuda`
+environment, and `SIMPLE_NO_PIXI=1` builds with the compilers on `PATH` instead, as does a machine without Pixi.
+`./recompile.sh` stops when `build/` was configured with other compilers than the ones it would use.
 
 Both `pixi shell` and `pixi run` select the environment's GFortran and set `CC` and `CXX` to Clang on macOS
-or GCC and G++ on Linux. For example, run `pixi run ctest --test-dir build-pixi -L fast` to use the environment's
+or GCC and G++ on Linux. For example, run `pixi run ctest --test-dir build -L fast` to use the environment's
 CTest. A batch script that needs the environment activates it with
 
 ```shell
@@ -256,7 +264,9 @@ For a clean Release build in one command, the repository also provides:
 ./compile_clean.sh --jobs 8
 ```
 
-On Linux, a visible NVIDIA GPU enables the [MLX build](#the-gpu-route-mlx) by default.
+When Pixi is installed, the script runs in the Pixi environment instead (see
+[Where Pixi keeps its files](#where-pixi-keeps-its-files)); `SIMPLE_NO_PIXI=1 ./compile_clean.sh` keeps it on the
+compilers on `PATH`. On Linux, a visible NVIDIA GPU enables the [MLX build](#the-gpu-route-mlx) by default.
 It needs the CUDA compiler (`nvcc`) and cuDNN development files in addition to the driver.
 
 The clean, debug and GUI scripts check the source tree before replacing the checkout's `build/` folder.
@@ -418,8 +428,8 @@ OpenMP-threaded FFTW the upstream option is `--enable-openmp`; see the
 | `FORTLS` | `ON` (`OFF` in the Pixi tasks) | Set up the optional Fortran language server and its editor plug-in |
 | `USE_ARCHOPT` | `ON` | Tune the code for the processor that builds it |
 
-With Pixi, pass an option to `pixi run configure`, as under [Options with Pixi](#options-with-pixi); without it, to
-`cmake -S . -B build`. The clean, debug and GUI scripts accept `--exclude-tests` to skip compiling and running tests,
+With Pixi, pass an option to `pixi run build`, as under [Options with Pixi](#options-with-pixi); without it, to
+`cmake -S . -B build`. The build scripts pass `-DNAME=VALUE` to CMake as well. The clean, debug and GUI scripts accept `--exclude-tests` to skip compiling and running tests,
 `--exclude-gtk` to leave out the desktop viewer and `--exclude-mlx` to build without mlx-fortran.
 All four scripts accept `--exclude-archopt` to disable native CPU tuning. With `./recompile.sh` this
 reconfigures the existing build and keeps the setting for later builds.
@@ -443,8 +453,7 @@ The compiler and external libraries must also suit the machines that will run th
 With Pixi:
 
 ```shell
-pixi run configure -DUSE_GTK=OFF -DUSE_ARCHOPT=OFF
-pixi run build
+pixi run build -DUSE_GTK=OFF -DUSE_ARCHOPT=OFF
 ```
 
 Without Pixi:
@@ -500,7 +509,7 @@ route needs.
     ```
 
     Install them before the first build: on Apple silicon the build stops if it does not find them. To build without
-    the GPU route instead, run `pixi run configure -DUSE_MLX=OFF` before `pixi run build`, or pass `-DUSE_MLX=OFF` to
+    the GPU route instead, run `pixi run build --exclude-mlx`, or pass `-DUSE_MLX=OFF` to
     CMake.
 
 The route is chosen at run time by the key `mlx` of `refine3D` and `solve3D`, for every part of a run alike:
@@ -531,14 +540,14 @@ runs at the same speed. `ncpus` caps the CPU threads of the whole run and `ngpus
 
 The GPU route has been measured on Apple silicon only; it is not validated on NVIDIA cards, where `mlx=auto` is not
 recommended yet. To build without it, pass `--exclude-mlx` to the build scripts or `-DUSE_MLX=OFF` to CMake (with
-Pixi, to `pixi run configure`): nothing of the library is then fetched, compiled or linked. To build a local checkout
+Pixi, to `pixi run build`): nothing of the library is then fetched, compiled or linked. To build a local checkout
 of mlx-fortran as it is, set `-DSIMPLE_MLXF_SOURCE_DIR=<checkout>` once on the build folder. The contract, the tests
 and the measurements are kept in the maintainers' record in the `AI_notes` folder of the repository.
 
 ## NICE, the web interface
 
 NICE (New Interface for CryoEM) is SIMPLE's optional web interface. The build creates a Python virtual environment
-with packages from PyPI under `build-pixi/nice/` with Pixi or `build/nice/` without it. The `nice_local` launcher
+with packages from PyPI under `build/nice/`. The `nice_local` launcher
 opens `http://localhost:8000` and prints the local login details in the terminal. Stop it with Ctrl+C.
 Keep the build folder because NICE runs from it.
 
@@ -546,7 +555,7 @@ Keep the build folder because NICE runs from it.
 
     ```shell
     pixi run build-nice
-    source build-pixi/add2.bashrc
+    source build/add2.bashrc
     nice_local
     ```
 

@@ -23,7 +23,9 @@ It needs no compiler and takes seconds. The build scripts run it first and stop 
 ```
 
 It keeps the configuration of `build/` and reruns CMake when a source under `src/` was added or removed. A fresh
-tree is built by `./compile_debug.sh` or `./compile_clean.sh`.
+tree is built by `./compile_debug.sh` or `./compile_clean.sh`. With Pixi installed every script builds inside the
+checkout's Pixi environment (a scratch copy creates its own `.pixi/` on first use); `recompile.sh` stops on a tree
+configured with other compilers, and `SIMPLE_NO_PIXI=1` keeps a script on the compilers on `PATH`.
 
 `make -C build` alone links the executables into `build/production/`. `build/bin/` changes only on
 `make -C build install`, so a run from `build/bin/` after a bare `make` tests the previous build and reports no

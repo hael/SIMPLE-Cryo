@@ -39,7 +39,9 @@ class BuildScripts(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.cwd), STEP_LOG=str(self.log),
                         PATH=str(self.cwd) + os.pathsep + os.environ['PATH'],
                         NICE_PYTHON3=str(self.cwd / 'nice-python'), CMAKE_BUILD_PARALLEL_LEVEL='3')
-        self.env.pop('SIMPLE_BUILD_DIR', None)
+        for name in ('SIMPLE_BUILD_DIR', 'SIMPLE_NO_PIXI', 'SIMPLE_PIXI_ENV', 'SIMPLE_CMAKE_ARGS', 'PIXI_PROJECT_ROOT',
+                     'PIXI_ENVIRONMENT_NAME', 'CONDA_PREFIX', 'FC'):
+            self.env.pop(name, None)
         self.stub('nice-python', 'echo 3.12')
         self.stub('cmake', '''step configure "$@"
 while [[ $1 != -B && $# -gt 0 ]]; do shift; done
@@ -184,6 +186,62 @@ step() {
         cache.write_text('BUILD_TESTS:BOOL=OFF\n')
         self.assertEqual(self.build_with(*args), ['static', 'configure', 'compile', 'install'])
 
+
+    def test_pixi_reruns_the_script_inside_its_environment(self):
+        # The stub enters the "environment" as pixi run does: it names the checkout and runs the command after --.
+        (self.root / 'pixi.toml').touch()
+        self.stub('pixi', '''step pixi "$@"
+while [[ $# -gt 0 && $1 != -- ]]; do
+    if [[ $1 == --manifest-path ]]; then manifest=$2; fi
+    shift
+done
+shift
+PIXI_PROJECT_ROOT=$(dirname "$manifest") CONDA_PREFIX=/env exec "$@"''')
+        self.assertEqual(self.build_with('compile_clean.sh', '--exclude-gtk'),
+                         ['pixi', 'static', 'configure', 'compile', 'gate', 'install'])
+        self.assertIn('--manifest-path ' + str(self.root / 'pixi.toml') + ' --environment default -- '
+                      + str(self.root / 'compile_clean.sh') + ' --exclude-gtk', self.commands[0])
+        self.assertIn('-DUSE_GTK=OFF', self.commands[2])
+        self.assertIn('-DPython3_EXECUTABLE:FILEPATH=/env/bin/python3', self.commands[2])
+        self.env['SIMPLE_PIXI_ENV'] = 'cuda'
+        self.build_with('compile_debug.sh')
+        self.assertIn('--environment cuda', self.commands[0])
+        self.assertEqual(self.build_with('compile_clean.sh', '--help'), [])
+        self.env['SIMPLE_NO_PIXI'] = '1'
+        self.assertEqual(self.build_with('compile_clean.sh'), ['static', 'configure', 'compile', 'gate', 'install'])
+
+    def test_inside_pixi_the_platform_arguments_reach_cmake(self):
+        (self.root / 'pixi.toml').touch()
+        self.env.update(PIXI_PROJECT_ROOT=str(self.root), CONDA_PREFIX='/env', SIMPLE_CMAKE_ARGS='-DA=1 -DB=two')
+        self.build_with('compile_clean.sh', '-DB=three')
+        configure = self.commands[1]
+        self.assertIn('-DA=1 -DB=two', configure)
+        self.assertLess(configure.index('-DB=two'), configure.index('-DB=three'))
+        self.build_with('compile_gui.sh')
+        self.assertNotIn('/env/bin/python3', self.commands[1])
+
+    def test_cmake_definitions_pass_through(self):
+        self.build_with('compile_clean.sh', '-DUSE_GTK=OFF', '-DSIMPLE_MLXF_SOURCE_DIR=/a b')
+        self.assertTrue(self.commands[1].endswith('-DUSE_GTK=OFF -DSIMPLE_MLXF_SOURCE_DIR=/a b'), self.commands[1])
+        self.assertIn('-G Unix Makefiles', self.commands[1])
+        (self.build / 'CMakeCache.txt').write_text('BUILD_TESTS:BOOL=ON\n')
+        self.build_with('recompile.sh', '--no-gate', '-DUSE_MLX=OFF')
+        self.assertEqual(self.commands[1].split()[0], 'configure')
+        self.assertIn('-DUSE_MLX=OFF', self.commands[1])
+        self.assertEqual(self.build_with('compile_clean.sh', '-D', status=1), [])
+
+    def test_incremental_stops_on_another_toolchain(self):
+        cache = self.build / 'CMakeCache.txt'
+        cache.write_text('BUILD_TESTS:BOOL=ON\nCMAKE_Fortran_COMPILER:FILEPATH=/opt/a/bin/gfortran\n')
+        self.env['FC'] = '/opt/b/bin/gfortran'
+        result = subprocess.run([str(self.root / 'recompile.sh')], cwd=self.cwd, env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('/opt/a/bin/gfortran', result.stdout)
+        self.assertIn('compile_clean.sh', result.stdout)
+        self.assertFalse(self.log.exists() and self.log.read_text())
+        self.env['FC'] = '/opt/a/bin/gfortran'
+        self.assertEqual(self.build_with('recompile.sh', '--no-gate'), ['static', 'configure', 'compile', 'install'])
 
 class HouseCheckRunner(unittest.TestCase):
     """check.py spreads file loops over processes and runs `all` a check a process; both give what one process gives"""

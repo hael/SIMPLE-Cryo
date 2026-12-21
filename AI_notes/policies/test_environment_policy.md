@@ -1023,7 +1023,11 @@ their data reaches the machine (section 6.6).
 ### 6.3 The GitHub Actions runs
 
 Four workflows check, build and test SIMPLE on GitHub-hosted runners; each can also
-be started by hand (`workflow_dispatch`).
+be started by hand (`workflow_dispatch`). The three that compile take the compilers
+and libraries from `pixi.lock` (`prefix-dev/setup-pixi`, Pixi 0.87.0, the lock
+installed as it is, never re-solved) and run the build scripts, the tests and CTest under
+`pixi run`; apt and Homebrew add only what the environment lacks (gnuplot,
+ghostscript, and on Apple silicon `mlx` and `mlx-c`).
 
 **On every push and pull request**, whatever files it changes,
 `.github/workflows/static_gate.yml` runs `scripts/check_tree.sh` under Python 3.7,
@@ -1034,10 +1038,10 @@ the same in XEMA and mlx-fortran.
 
 **On every push**, `.github/workflows/ci_push.yml` builds a push to `master`
 that touches code (`src/`, `production/`, `cmake/`, `scripts/`, the CMake
-files, `compile_clean.sh`) on Linux: a clean checkout and `./compile_clean.sh`,
+files, the build scripts, `pixi.toml`, `pixi.lock`) on Linux: a clean checkout and `./compile_clean.sh`,
 so the Release build and the fast gate, in about 8 minutes. It catches a commit
 that leaves out a file the local build compiled (the library globs its
-sources), a compile error under Ubuntu's gfortran and a fast-gate failure
+sources), a compile error under the toolchain of `pixi.lock` and a fast-gate failure
 minutes after the push. A newer push cancels the build of an older one.
 
 **Nightly**, two scheduled workflows run at midnight (America/New_York):

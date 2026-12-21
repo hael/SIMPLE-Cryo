@@ -21,46 +21,41 @@ jobs:
         os: [ubuntu-26.04, macos-latest]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      # The compilers and libraries of pixi.lock, as every user's `pixi run build` gets them. The build scripts run
+      # under `pixi run`, so that a runner without Pixi fails instead of building with the image's compilers.
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
-          python-version: '3.12'
+          pixi-version: v0.87.0
+          locked: true
+          cache: true
 
-      - name: Install dependencies (Ubuntu)
-        if: matrix.os == 'ubuntu-26.04'
+      # What Pixi does not bring: gnuplot, which programs call at run time, and on Apple silicon MLX and mlx-c.
+      - name: Install run-time tools (Ubuntu)
+        if: runner.os == 'Linux'
         run: |
              sudo apt-get update
-             echo "Install Basic Dependencies"
-             sudo apt-get -y install gcc gfortran cmake make liblzma-dev libtiff-dev libwebp-dev libfftw3-dev libjpeg-dev gnuplot sqlite3 nvidia-cuda-toolkit nvidia-cuda-toolkit-gcc libcurl4-openssl-dev libgtk-3-dev pkg-config
+             sudo apt-get -y install gnuplot
 
-      - name: Install dependencies (macOS)
-        if: matrix.os == 'macos-latest'
+      - name: Install MLX (macOS)
+        if: runner.os == 'macOS'
         run: |
-             /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-             echo >> /Users/runner/.bash_profile
-             echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> /Users/runner/.bash_profile
-             eval "$(/opt/homebrew/bin/brew shellenv)"
-             brew install curl
-             brew install fftw
-             brew install gtk+3
-             brew install jbigkit
-             brew install pkgconf
              brew install mlx mlx-c
-             
+
       - name: Build SIMPLE in debug mode (Linux/MacOS)
         run: |
-             ./compile_debug.sh
+             pixi run ./compile_debug.sh
 
       - name: Exercise Fortran listeners with an unlimited main stack
         if: runner.os == 'Linux'
         run: |
              ulimit -s unlimited
-             ./run_tests.sh unit_ipc
+             pixi run ./run_tests.sh unit_ipc
 
       - name: Build SIMPLE GUI  (Linux/MacOS)
         run: |
-             ./compile_gui.sh
+             pixi run ./compile_gui.sh
 
       - name: Test NICE (Linux/MacOS)
         run: |
