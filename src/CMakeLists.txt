@@ -1,6 +1,6 @@
 # src/CMakeLists.txt
 #
-# Builds the SIMPLE shared library (${SIMPLELIB})
+# Builds the SIMPLE library archive (${SIMPLELIB})
 
 # ------------------------------------------------------------------------------
 # Generated sources (simple_args + varlist)
@@ -166,49 +166,85 @@ if(NOT USE_MLX)
 endif()
 
 # ------------------------------------------------------------------------------
-# Library target
+# Library
 # ------------------------------------------------------------------------------
-
-add_library(${SIMPLELIB} STATIC ${SIMPLE_ALL_SOURCES})
-
-add_dependencies(${SIMPLELIB} simple_args simple_ui_defaults simple_git)
-if(SIMPLE_DEPENDENCY_TARGETS)
-    add_dependencies(${SIMPLELIB} ${SIMPLE_DEPENDENCY_TARGETS})
-endif()
-
-set_target_properties(${SIMPLELIB} PROPERTIES
-    VERSION                 ${PROJECT_VERSION}
-    SOVERSION               ${PROJECT_VERSION_MAJOR}
+# simple_lib_sources describes how each library source compiles (flags, definitions, include and module
+# directories) and is never built itself: CMake writes its compile commands to compile_commands.json, and
+# scripts/simple_lib_build.py compiles them and writes the archive. Make would compile a Fortran object only
+# after every module it imports is compiled in full, so the clean build would last as long as the longest chain
+# of imports; the script compiles the interfaces first and the objects behind them in any order
+# (AI_notes/policies/compile_time_policy.md). The executables link ${SIMPLELIB}, which names the archive.
+add_library(simple_lib_sources OBJECT EXCLUDE_FROM_ALL ${SIMPLE_ALL_SOURCES})
+set_target_properties(simple_lib_sources PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_Fortran_MODULE_DIRECTORY}"
     POSITION_INDEPENDENT_CODE ON
 )
-
-target_link_libraries(${SIMPLELIB} PUBLIC ${SIMPLE_LIBRARIES})
-# Attach mlx-fortran to each SIMPLE library so its consumers inherit matching Fortran modules.
+target_link_libraries(simple_lib_sources PRIVATE ${SIMPLE_LIBRARIES})
 if(USE_MLX)
-    target_link_libraries(${SIMPLELIB} PUBLIC mlxf::mlxf)
+    target_link_libraries(simple_lib_sources PRIVATE mlxf::mlxf)
 endif()
-
-target_include_directories(${SIMPLELIB}
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/inc>
-        $<BUILD_INTERFACE:${CMAKE_Fortran_MODULE_DIRECTORY}>
-        $<INSTALL_INTERFACE:include>
-        $<BUILD_INTERFACE:${SIMPLE_GEN_DIR}>
+set(SIMPLE_LIB_INCLUDE_DIRS
+    "${CMAKE_CURRENT_SOURCE_DIR}/inc"
+    "${CMAKE_Fortran_MODULE_DIRECTORY}"
+    "${SIMPLE_GEN_DIR}"
 )
+target_include_directories(simple_lib_sources PRIVATE ${SIMPLE_LIB_INCLUDE_DIRS})
 # the module files of the pinned gtk-fortran build (cmake/Dependencies.cmake), for src/main/gtk
 if(USE_GTK)
-    target_include_directories(${SIMPLELIB} PRIVATE "${SIMPLE_GTK_FORTRAN_MODULE_DIR}")
+    target_include_directories(simple_lib_sources PRIVATE "${SIMPLE_GTK_FORTRAN_MODULE_DIR}")
 endif()
+
+set(SIMPLE_LIB_ARCHIVE "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}${SIMPLELIB}${CMAKE_STATIC_LIBRARY_SUFFIX}")
+# Runs at every build; when nothing changed it compiles nothing and leaves the archive untouched.
+add_custom_target(simple_lib ALL
+    COMMAND "${SIMPLE_PYTHON3}" "${CMAKE_SOURCE_DIR}/scripts/simple_lib_build.py"
+            --build "${CMAKE_BINARY_DIR}"
+            --objects "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/simple_lib_sources.dir"
+            --archive "${SIMPLE_LIB_ARCHIVE}"
+            --state "${CMAKE_CURRENT_BINARY_DIR}/simple_lib"
+            --ar "${CMAKE_AR}"
+            --ranlib "${CMAKE_RANLIB}"
+            --source-root "${CMAKE_SOURCE_DIR}"
+            "--launcher-fortran=${CMAKE_Fortran_COMPILER_LAUNCHER}"
+            "--launcher-c=${CMAKE_C_COMPILER_LAUNCHER}"
+            "--launcher-cxx=${CMAKE_CXX_COMPILER_LAUNCHER}"
+    BYPRODUCTS "${SIMPLE_LIB_ARCHIVE}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/scripts/simple_lib_build.py"
+    VERBATIM
+)
+add_dependencies(simple_lib simple_args simple_ui_defaults simple_git)
+# it rewrites mlx-fortran's module files, which the library's sources read
+if(TARGET simple_mlxf_refresh)
+    add_dependencies(simple_lib simple_mlxf_refresh)
+endif()
+if(SIMPLE_DEPENDENCY_TARGETS)
+    add_dependencies(simple_lib ${SIMPLE_DEPENDENCY_TARGETS})
+endif()
+
+add_library(${SIMPLELIB} STATIC IMPORTED GLOBAL)
+set(SIMPLE_LIB_INTERFACE ${SIMPLE_LIBRARIES})
+# Attach mlx-fortran to the SIMPLE library so its consumers inherit matching Fortran modules.
+if(USE_MLX)
+    list(APPEND SIMPLE_LIB_INTERFACE mlxf::mlxf)
+endif()
+# the languages of its objects, so that a link adds their runtimes (the C++ of the STAR reader) as for a built library
+set_target_properties(${SIMPLELIB} PROPERTIES
+    IMPORTED_LOCATION "${SIMPLE_LIB_ARCHIVE}"
+    IMPORTED_LINK_INTERFACE_LANGUAGES "Fortran;C;CXX"
+    INTERFACE_INCLUDE_DIRECTORIES "${SIMPLE_LIB_INCLUDE_DIRS}"
+    INTERFACE_LINK_LIBRARIES "${SIMPLE_LIB_INTERFACE}"
+)
+add_dependencies(${SIMPLELIB} simple_lib)
 
 # ------------------------------------------------------------------------------
 # Installation
 # ------------------------------------------------------------------------------
-install(TARGETS ${SIMPLELIB}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-)
+# CMake 4.5 and later prepare an install with install_prep/ targets: name the target that writes the archive
+set(_simple_lib_install_deps)
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
+    set(_simple_lib_install_deps BUILD_DEPENDS simple_lib)
+endif()
+install(FILES "${SIMPLE_LIB_ARCHIVE}" DESTINATION ${CMAKE_INSTALL_LIBDIR} ${_simple_lib_install_deps})
 # Install Fortran modules
 install(DIRECTORY "${CMAKE_Fortran_MODULE_DIRECTORY}/"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/simple"

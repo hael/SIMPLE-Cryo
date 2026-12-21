@@ -67,8 +67,9 @@ The rules are `scripts/house/fortran_policy.md`, the same file in the three repo
 
 ## 6. Building
 
-- **Own: GNU Fortran only, with a version floor; the compiler found before `project()`; one library target; sources
-  globbed; thin compile scripts; a pinned OpenBLAS.** `AI_notes/policies/compile_time_policy.md`, `AI_notes/policies/blas_policy.md`.
+- **Own: GNU Fortran only, with a version floor; the compiler found before `project()`; one library, its sources
+  compiled interfaces first by `scripts/simple_lib_build.py`; sources globbed; thin compile scripts; a pinned
+  OpenBLAS.** `AI_notes/policies/compile_time_policy.md`, `AI_notes/policies/blas_policy.md`.
 - **Own: no compile options per file** and no new optimization flag without a run-time benchmark.
 - **Own: Python for the build is the standard library, 3.7 or newer.**
 

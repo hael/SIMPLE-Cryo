@@ -2,9 +2,11 @@
 
 ## Purpose and scope
 
-SIMPLE is a large modern-Fortran code base built with GNU Fortran (gfortran)
-through CMake's Make generator. A clean build runs about 900 compiles with the
-tests and about 740 without. This policy says how to keep build time down in
+SIMPLE is a large modern-Fortran code base built with GNU Fortran (gfortran).
+CMake configures the build and its Make generator runs it; the library's
+sources are compiled by `scripts/simple_lib_build.py` (see "Build
+configuration"). The library has 1,033 sources with the tests (1,015 of them
+Fortran) and about 760 without. This policy says how to keep build time down in
 day-to-day development and how to reduce it when it has grown. It applies to every SIMPLE-owned source, to the
 CMake files and to the build scripts. Every rule below comes from a measured
 experiment; the evidence is summarized at the end.
@@ -16,10 +18,13 @@ Two quantities matter and they are not the same:
   total work, not the waiting.
 
 With few cores (a laptop, `-j11`), wall time follows the total work. With many
-cores (the 80-thread Linux build host), wall time follows the **critical
-chain**: the longest sequence of compiles in which each must wait for the one
-before, because it imports that file's module. A change can cut summed time
-substantially and leave wall time unchanged, or the reverse.
+cores (the Linux build host, 40 cores and 80 hardware threads), wall time
+follows the **critical chain**: the longest sequence of compiles in which each
+must wait for the one before, because it imports that file's module. A change
+can cut summed time substantially and leave wall time unchanged, or the
+reverse. The library build compiles each module's interface first, so a chain
+costs front-end time, about a fifth of a full compile, and the objects follow
+in any order.
 
 ## Where the time goes
 
@@ -35,8 +40,12 @@ Three mechanisms explain nearly all of SIMPLE's compile time.
    enclosing type expensive. A test module that declares 14 local stage objects
    pays that cost 14 times.
 2. **Module dependency chains.** A source cannot compile until every module it
-   imports at module level has been compiled. One slow file in a chain delays
-   everything after it. Umbrella modules that re-export many others turn a few
+   imports at module level exists. Under make that means compiled in full, and
+   one slow file in a chain delays everything after it; the library build waits
+   only for the interfaces, so its chain is the chain of front ends (53 s on the
+   build host, against 126 s of full compiles). An interface change recompiles
+   every source that reads the changed module file, and a module file changes
+   when a module it re-exports changes. Umbrella modules that re-export many others turn a few
    real dependencies into dependencies on everything they re-export: in
    `src/main/apis` `simple_core_module_api`, `simple_commanders_api`,
    `simple_stream_api`, `simple_pftc_srch_api`, `simple_pftc_api`,
@@ -124,12 +133,27 @@ code; they cost nothing at run time.
   14.2 and looks for matching GCC and G++ in its directory. With a toolchain
   file or explicit Fortran selection, CMake handles the choice. The hard
   minimum for GNU Fortran is 14.0.
-- **One library target for SIMPLE.** Do not create additional targets for
-  subsets of the sources (tests, vendored code, a subsystem) to give them
-  different flags or to organize them; with the Make generator each new
-  dependent target waits for the whole target it depends on. The generators (`simple_args`,
-  `simple_ui_defaults`, `simple_git`) are custom targets the library depends
-  on; they hold no SIMPLE sources.
+- **One library, compiled by `scripts/simple_lib_build.py`.** In
+  `src/CMakeLists.txt` the target `simple_lib_sources` describes how every
+  library source compiles (flags, definitions, include and module directories)
+  and is never built; CMake writes its commands to `compile_commands.json`. The
+  custom target `simple_lib` runs the script, which compiles them and writes the
+  archive that the imported target `${SIMPLELIB}` names, and the executables
+  link it. The script compiles every module's interface first
+  (`-fsyntax-only` writes the same module files as a full compile) and each
+  object as soon as the interfaces it reads exist; with fewer than 20 jobs it
+  compiles each source once, longest chain first. Its jobs are
+  `SIMPLE_BUILD_JOBS`, else make's `-j`, capped at the physical cores: two
+  compiles on one core's two hardware threads each run slower. A rebuild
+  compiles a source again when its command, its text or a file it includes
+  changed, or when a module file it reads changed, another library's included
+  (gfortran rewrites a module file only when its content changes); a time
+  stamp alone compiles nothing. Do not create additional targets for subsets of
+  the sources (tests, vendored code, a subsystem) to give them different flags
+  or to organize them; each dependent target waits for the whole target it
+  depends on. The generators (`simple_args`, `simple_ui_defaults`,
+  `simple_git`) are custom targets `simple_lib` depends on; they hold no SIMPLE
+  sources.
 - **No per-file compiler options for SIMPLE-owned sources.** Warnings are fixed
   in the code. The one exception is a single `-w` on the bundled third-party
   sources (`SIMPLE_VENDOR_SOURCES` in `src/CMakeLists.txt`), which stay in the
@@ -171,9 +195,13 @@ each compile's start, end and duration.
 ./scripts/profile_build.sh report build_profile/<name>                # recompute summary.txt
 ```
 
-`clean` also takes `--debug`. `touch` never changes a module file and so never
+`clean` also takes `--debug`. `touch` appends a comment line to the file (a
+time stamp alone compiles nothing), never changes a module file and so never
 cascades; `probe` adds a public constant to the module the file declares,
-rebuilds, reports which sources recompiled, and restores the file.
+rebuilds, reports which sources recompiled, and restores the file. Both rebuild
+the restored file afterwards. In `compile.tsv` a library source whose module
+others read appears twice: its interface compile, the short one, and its
+object compile.
 
 Profiles are written to `build_profile/` (not tracked). Then run the fast gate:
 `ctest --test-dir build -L fast --output-on-failure`.
@@ -229,6 +257,7 @@ Each of these was built, measured and reverted.
 | Splitting chain-link commanders (`refine3D`, `solve3D`) into parent and submodules | No gain: the parents still waited for the modules they themselves import. |
 | Contract/implementation split of the whole commander layer (September 2026) | 16 % faster clean build, no gain for edits or interface changes, 56 extra files; rejected (`AI_notes/notes/rejected/contract_submodule_architecture.md`). |
 | `-funroll-loops` in the Release flags | Kernel suites unchanged, one end-to-end workflow about 3 % faster: not worth the compile time. |
+| More compile jobs than physical cores (80 jobs on 40 cores with SMT) | Interfaces first, the library took 75.7 s at 80 jobs and 66.6 s at 40 (`AI_notes/notes/planned/two_phase_build_report.md`). `simple_lib_build.py` caps its jobs at the physical cores. |
 
 ## Evidence
 
@@ -242,6 +271,8 @@ Clean Release builds with tests; GNU Fortran 16.2.0 unless stated.
 | High-level test commander split into seven submodules | Mac, 11 jobs | Its span 18.0 s to 7.2 s; it no longer ends the build |
 | Whole follow-up batch | Mac, 11 jobs | 179.3 s to 159.9 s wall, 1375 s to 1256 s summed, no warnings, fast gate passing |
 | Both batches (commit 8aedefec5) | Linux, 80 jobs, GNU Fortran 15.2.1 | 118.7 s wall, 1358 s summed; the same host took 225.3 s before the first batch (GNU Fortran 16.2.0) |
+| Library compiled by `simple_lib_build.py`, interfaces first (2026-12-21) | Linux, 40 cores, GNU Fortran 15.2.1 | Library phase 125.9 s to 68.6 s, objects and modules byte-identical; `compile_clean.sh` 127.7 s; an interface change in `simple_oris` 118.0 s to 68.4 s (`AI_notes/notes/planned/two_phase_build_integration.md`) |
+| The same library, cores limited with `taskset` | Linux, 12 and 24 cores | make 312.1 s and 217.9 s; the script 174.1 s (one pass) and 113.1 s (interfaces first) |
 
 The 2026-10-04 profiles are kept in `build_profile/` on the machine that made
 them. The first change is reported in full in

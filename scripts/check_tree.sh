@@ -6,6 +6,7 @@
 # Runs, and fails on the first that fails:
 #   test_align_fortran_decls.py   the declaration formatter's own tests
 #   test_build_scripts.py         build order, options and error propagation
+#   test_simple_lib_build.py      the library build: its parsers, and rebuilds of a toy library with a stand-in compiler
 #   test_probe_entity_users.py    the compiler probe's type lookup
 #   test_stop_hook.py             the Stop hook of Claude Code sessions (scripts/house/on_stop.sh), which runs this gate
 #   test_push_review.py           the Review-before-push line: the list of unpushed commits and the two git hooks
@@ -18,6 +19,7 @@
 gate_start "$@"
 gate_run -m unittest discover -s scripts/tests -p test_align_fortran_decls.py
 gate_run -m unittest discover -s scripts/tests -p test_build_scripts.py
+gate_run -m unittest discover -s scripts/tests -p test_simple_lib_build.py
 gate_run -m unittest discover -s scripts/tests -p test_probe_entity_users.py
 gate_run -m unittest discover -s scripts/tests -p test_stop_hook.py
 gate_run -m unittest discover -s scripts/tests -p test_push_review.py
