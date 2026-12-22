@@ -187,7 +187,7 @@ contains
             &visibility=UI_VIS_ADVANCED)
         call refine3D_states%add_input(UI_SRCH, 'min_state_frac', 'num', 'Minimum flex state population fraction', &
             &'For state=0/1 input, initialized by flex PCA (nstates>=3), every initial state must hold at least this fraction of the particles; under-populated &
-        &flex clusters are dropped and their particles randomized over the delivered states{0.1}', &
+        &flex clusters are dropped and their particles randomized over the delivered states. By default 0.1', &
             &'fraction of particles', .false., 0.1, group='search', visibility=UI_VIS_ADVANCED)
         call refine3D_states%add_input(UI_SRCH, 'nsample', 'num', 'Particle sample target', &
             &'Particles sampled per iteration; set 0 to derive the automatic target from the number of states', &

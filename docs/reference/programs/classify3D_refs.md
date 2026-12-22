@@ -1,0 +1,54 @@
+# classify3D_refs
+
+<!-- Written by scripts/command_reference.py from the program registry. Do not edit. -->
+
+**Reference-guided 3D Classification.** `classify3D_refs` competitively classifies particles against a complete set of references that may have independent provenance, then reconstructs maps from the resulting hard assignments.
+
+It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
+
+```text
+simple_exec prg=classify3D_refs \
+  nstates=<number> \
+  pgrp=<value> \
+  mskdiam=<number> \
+  nparts=<number> \
+  nthr=<number>
+```
+
+## Required inputs
+
+| Input | Description |
+| --- | --- |
+| `nstates` | Number of states. Number of conformational/compositional states to reconstruct. |
+| `pgrp` | Point-group symmetry of particle(cn\|dn\|t\|o\|i). |
+| `mskdiam` | Mask diameter (in A) for application of a soft-edged circular mask to remove background noise. |
+| `nparts` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
+| `nthr` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
+
+## Common options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `vol1` | `vol1.mrc` | Reference volume. First member of the complete vol1..volN fixed-reference set. |
+
+## Advanced options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `maxits` | `50` | Maximum iterations. Total number of frequency-marched classification iterations; must be &gt;= 1. |
+| `center` | `no` | Center reference volume(s) and map shifts back to particles. `yes` or `no`. |
+| `filt_mode` | `nonuniform_lpset` | Filtering mode. `nonuniform_lpset` or `none`. |
+| `lpstart` | `10` Å | Starting low-pass limit for frequency-marched classification. |
+| `lpstop` | `6` Å | Final low-pass limit for frequency-marched classification. |
+| `ml_reg` | `yes` | ML regularization. Regularization (ML-style) based on the signal power. `yes` or `no`. |
+| `envmsklp` | `20` Å | Density envelope low-pass limit. Low-pass limit used to generate the density envelope used for automasking. |
+| `automsk` | `no` | Refinement envelope mode. Density and nu use PCG density support. NU filtering tapers the cutoff with the density envelope (density) or the evidence envelope (nu). no uses spherical support. One of `density`, `nu`, `no`. |
+| `amsklp` | `8` Å | NU evidence smoothing limit. Smoothing scale for the NU evidence envelope in Angstroms. |
+| `nu_msk_sig` | `3` | NU envelope mask threshold. Evidence threshold in MADs above the solvent null; higher gives a tighter mask. |
+| `envfsc` | `no` | Mask-corrected iteration FSC. Correct each refinement iteration's FSC in the automsk mask by phase randomization and use that curve; requires automsk=density or nu. `yes` or `no`. |
+
+## Developer options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `nsample` | `10000` | Particle sample target per state. Particles sampled per iteration per state. |

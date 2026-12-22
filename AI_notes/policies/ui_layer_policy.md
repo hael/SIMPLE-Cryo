@@ -28,7 +28,11 @@ The Fortran backend is the only source of truth for UI descriptors.
 - JSON is a serialization of the in-memory Fortran objects. JSON must not add,
   omit, reinterpret, or override descriptor data.
 - TOML, Markdown, spreadsheets, and other documents must not contain an
-  independently maintained copy of UI metadata.
+  independently maintained copy of UI metadata. The program pages of the site,
+  `docs/reference/programs/`, are written from the JSON by
+  `scripts/command_reference.py` and never edited; after a change of a
+  descriptor, build and run it. The fast gate fails on a page that differs from
+  the registry of the build it tests.
 - Python or other code generators must not generate program metadata or UI
   constructors. The CMake-generated Fortran default lookup is permitted
   because it is derived only from the existing parameter and commander source
@@ -58,12 +62,20 @@ the parameter lifecycle and are available before any program runs. CMake runs
 `scripts/default_audit.py` to generate `simple_ui_default_values.f90` in the
 build tree. It extracts baseline values and only exact, statically verified
 missing-key commander overrides. It reads `src/main/commanders`,
-`src/main/exec`, `src/main/stream`, `src/defs`, `src/main/params` and the
-`production` entry points; it does not read `src/main/strategies` or
+`src/main/exec`, `src/main/stream`, `src/defs`, `src/main/params`, the
+`production` entry points and the constants of
+`src/main/sieve/simple_ptcl_sieve.f90`; it does not read `src/main/strategies` or
 `src/main/solve`. A conditional assignment is seen when it is in one of the
 files read, or in a helper or workflow named in `TRACED_DEFAULT_HELPERS` or
 `DELEGATED_WORKFLOWS` in `scripts/default_audit.py`; a default assigned
-anywhere else is not exported, and the UI shows the baseline value.
+anywhere else is not exported, and the UI shows the baseline value. The
+value is a literal, a product of literals (`29*60`) or a named constant, the
+file's own before a shared one of the same name. The generator stops when no
+program of an executable leads to a commander.
+A help text does not repeat the default in braces: the interfaces print the
+registry's, and the fast gate fails on a help text that states another. Where
+the value depends on the run, or is set where the generator does not look, the
+help says so in words ("by default ...").
 `ui_program` consults the generated `get_ui_default` routine while constructing
 each input. Commanders and the parameter lifecycle never read this UI-only
 module.
@@ -247,7 +259,7 @@ lines.
 | `groups` | Program-local groups derived from input bindings. |
 | seven input lists | Inputs grouped into the existing CLI sections. |
 | `requirements` | Program-owned input cardinality rules. |
-| `sp_required` | Whether a SIMPLE project is required. |
+| `sp_required` | Whether a SIMPLE project is required; `requires_project` in the JSON. |
 
 `ui_program%new` creates the program. Its `add_input` overloads create or copy
 a `ui_param` into a `ui_program_input` binding in one of the seven input

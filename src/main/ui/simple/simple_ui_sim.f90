@@ -241,7 +241,7 @@ contains
             &visibility=UI_VIS_ADVANCED)
         call simulate_particles%add_input(UI_PARM, nstates, &
             &visibility=UI_VIS_ADVANCED)
-        call simulate_particles%add_input(UI_PARM, 'state_pops', 'str', 'State populations', 'Comma-separated population fractions of the states, summing to 1, every state at least one particle; refused beside an oritab that holds states{equal}', 'e.g. 0.5,0.3,0.2', .false., '', &
+        call simulate_particles%add_input(UI_PARM, 'state_pops', 'str', 'State populations', 'Comma-separated population fractions of the states, summing to 1, every state at least one particle; refused beside an oritab that holds states. By default the states are equal in size', 'e.g. 0.5,0.3,0.2', .false., '', &
             &visibility=UI_VIS_ADVANCED)
         call simulate_particles%add_input(UI_PARM, 'nframes', 'num', '# of particle frames', '# of lower SNR particle frames', '{1}', .false., 1., &
             &visibility=UI_VIS_ADVANCED)

@@ -26,7 +26,6 @@ private
 ! --------------------------------------------------------------------
 type, abstract :: extract_strategy
   contains
-    procedure(apply_defaults_interface), deferred :: apply_defaults
     procedure(init_interface),           deferred :: initialize
     procedure(exec_interface),           deferred :: execute
     procedure(finalize_interface),       deferred :: finalize_run
@@ -37,7 +36,6 @@ end type extract_strategy
 ! Shared-memory / distributed-worker strategy
 type, extends(extract_strategy) :: extract_inmem_strategy
   contains
-    procedure :: apply_defaults => inmem_apply_defaults
     procedure :: initialize     => inmem_initialize
     procedure :: execute        => inmem_execute
     procedure :: finalize_run   => inmem_finalize_run
@@ -53,7 +51,6 @@ type, extends(extract_strategy) :: extract_distr_strategy
     type(string), allocatable :: boxfiles(:)
     integer                   :: nmics_tot = 0
   contains
-    procedure :: apply_defaults => distr_apply_defaults
     procedure :: initialize     => distr_initialize
     procedure :: execute        => distr_execute
     procedure :: finalize_run   => distr_finalize_run
@@ -62,11 +59,6 @@ type, extends(extract_strategy) :: extract_distr_strategy
 end type extract_distr_strategy
 
 abstract interface
-    subroutine apply_defaults_interface(self, cline)
-        import :: extract_strategy, cmdline
-        class(extract_strategy), intent(inout) :: self
-        class(cmdline),          intent(inout) :: cline
-    end subroutine apply_defaults_interface
 
     subroutine init_interface(self, params, cline)
         import :: extract_strategy, parameters, cmdline
@@ -125,26 +117,6 @@ contains
         endif
     end function create_extract_strategy
 
-    ! --------------------------------------------------------------------
-    ! Shared defaults (private; no separate common module)
-    ! --------------------------------------------------------------------
-    subroutine set_extract_defaults(cline)
-        class(cmdline), intent(inout) :: cline
-        if( .not. cline%defined('mkdir')          ) call cline%set('mkdir',          'yes')
-        if( .not. cline%defined('outside')        ) call cline%set('outside',         'no')
-        if( .not. cline%defined('pcontrast')      ) call cline%set('pcontrast',    'black')
-        if( .not. cline%defined('stream')         ) call cline%set('stream',          'no')
-        if( .not. cline%defined('extractfrommov') ) call cline%set('extractfrommov',  'no')
-        if( .not. cline%defined('backgr_subtr')   ) call cline%set('backgr_subtr',    'no')
-        if( .not. cline%defined('wfloat16')       ) call cline%set('wfloat16',        'no')
-        if( cline%defined('ctf') )then
-            if( cline%get_carg('ctf').ne.'flip' .and. cline%get_carg('ctf').ne.'no' )then
-                THROW_HARD('Only CTF=NO/FLIP are allowed')
-            endif
-        endif
-        call cline%set('oritype', 'mic')
-    end subroutine set_extract_defaults
-
     ! Helper used by the distributed master for mapping mic->box from dir_box listing
     type(string) function boxfile_from_mic_impl(mic, boxfiles) result(boxfile)
         class(string), intent(in) :: mic
@@ -166,18 +138,12 @@ contains
     ! ====================================================================
     ! EXTRACT (SHARED-MEMORY / WORKER)
     ! ====================================================================
-    subroutine inmem_apply_defaults(self, cline)
-        class(extract_inmem_strategy), intent(inout) :: self
-        class(cmdline),                intent(inout) :: cline
-        call set_extract_defaults(cline)
-        call cline%set('oritype', 'mic')
-        call cline%set('mkdir',   'no') ! keep worker behavior (avoid nested dirs)
-    end subroutine inmem_apply_defaults
 
     subroutine inmem_initialize(self, params, cline)
         class(extract_inmem_strategy), intent(inout) :: self
         type(parameters),              intent(inout) :: params
         class(cmdline),                intent(inout) :: cline
+        call cline%set('mkdir', 'no') ! keep worker behavior (avoid nested dirs)
         call params%new(cline)
     end subroutine inmem_initialize
 
@@ -521,12 +487,6 @@ contains
     ! ====================================================================
     ! DISTRIBUTED EXTRACT (MASTER)
     ! ====================================================================
-    subroutine distr_apply_defaults(self, cline)
-        class(extract_distr_strategy), intent(inout) :: self
-        class(cmdline),                intent(inout) :: cline
-        call set_extract_defaults(cline)
-        call cline%set('oritype', 'mic')
-    end subroutine distr_apply_defaults
 
     subroutine distr_initialize(self, params, cline)
         class(extract_distr_strategy), intent(inout) :: self

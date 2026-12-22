@@ -122,23 +122,6 @@ contains
     ! Shared defaults (private; no separate common module)
     ! --------------------------------------------------------------------
 
-    subroutine set_motion_correct_defaults(cline)
-        class(cmdline), intent(inout) :: cline
-        if( .not. cline%defined('mkdir')          ) call cline%set('mkdir',           'yes')
-        if( .not. cline%defined('trs')            ) call cline%set('trs',               20.)
-        if( .not. cline%defined('lpstart')        ) call cline%set('lpstart',            8.)
-        if( .not. cline%defined('lpstop')         ) call cline%set('lpstop',             5.)
-        if( .not. cline%defined('bfac')           ) call cline%set('bfac',              50.)
-        if( .not. cline%defined('mcconvention')   ) call cline%set('mcconvention', 'simple')
-        if( .not. cline%defined('wcrit')          ) call cline%set('wcrit',       'softmax')
-        if( .not. cline%defined('eer_upsampling') ) call cline%set('eer_upsampling',      1)
-        if( .not. cline%defined('mcpatch')        ) call cline%set('mcpatch',         'yes')
-        if( .not. cline%defined('mcpatch_thres')  ) call cline%set('mcpatch_thres',   'yes')
-        if( .not. cline%defined('algorithm')      ) call cline%set('algorithm',     'patch')
-        ! Always motion_correct micrographs/movies segment
-        call cline%set('oritype', 'mic')
-    end subroutine set_motion_correct_defaults
-
     ! ====================================================================
     ! MOTION_CORRECT (SHARED-MEMORY / WORKER)
     ! ====================================================================
@@ -148,7 +131,6 @@ contains
         class(motion_correct_inmem_strategy), intent(inout) :: self
         type(parameters),                     intent(inout) :: params
         class(cmdline),                       intent(inout) :: cline
-        call set_motion_correct_defaults(cline)
         call params%new(cline)
         ! Direct runs prepare the gain; scheduled workers already have flipgain=no.
         call flip_gain(cline, params%gainref, params%flipgain)
@@ -270,7 +252,6 @@ contains
         class(cmdline),                       intent(inout) :: cline
         type(string) :: cwd, gain_thumb_abspath
         integer      :: nmovies
-        call set_motion_correct_defaults(cline)
         call params%new(cline)
         ! Preserve original behavior: set numlen from params as parsed/derived
         call cline%set('numlen', params%numlen)

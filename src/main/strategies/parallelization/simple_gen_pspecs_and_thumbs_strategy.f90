@@ -122,12 +122,6 @@ contains
     ! Shared defaults (private; no separate common module)
     ! --------------------------------------------------------------------
 
-    subroutine set_gen_pspecs_and_thumbs_defaults(cline)
-        class(cmdline), intent(inout) :: cline
-        call cline%set('oritype', 'mic')
-        if( .not. cline%defined('mkdir') ) call cline%set('mkdir', 'yes')
-    end subroutine set_gen_pspecs_and_thumbs_defaults
-
     ! ====================================================================
     ! GEN_PSPECS_AND_THUMBS (SHARED-MEMORY / WORKER)
     ! ====================================================================
@@ -136,7 +130,6 @@ contains
         class(gen_pspecs_and_thumbs_inmem_strategy), intent(inout) :: self
         type(parameters),                            intent(inout) :: params
         class(cmdline),                              intent(inout) :: cline
-        call set_gen_pspecs_and_thumbs_defaults(cline)
         call params%new(cline)
     end subroutine inmem_initialize
 
@@ -219,7 +212,6 @@ contains
         type(parameters),                            intent(inout) :: params
         class(cmdline),                              intent(inout) :: cline
         integer :: nintgs
-        call set_gen_pspecs_and_thumbs_defaults(cline)
         call params%new(cline)
         ! numlen must match number of partitions (JOB_FINISHED naming)
         params%numlen = len(int2str(params%nparts))

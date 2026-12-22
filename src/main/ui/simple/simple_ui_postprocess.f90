@@ -36,7 +36,7 @@ contains
         ! parameter input/output
         call postprocess%add_input(UI_PARM, 'state', 'num', 'State to postprocess', 'State to postprocess{1}', 'Input state{1}', .false., 1.0, &
             &visibility=UI_VIS_ADVANCED)
-        call postprocess%add_input(UI_PARM, 'imgkind', 'str', 'Volume kind', 'Project output volume kind{vol}', &
+        call postprocess%add_input(UI_PARM, 'imgkind', 'str', 'Volume kind', 'Project output volume kind, by default vol', &
             &'project output kind: vol or vol_cavg', .false., 'vol', &
             &visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>

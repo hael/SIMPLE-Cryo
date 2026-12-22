@@ -48,8 +48,21 @@ contains
         class(cmdline),        intent(inout) :: cline
         class(pick_strategy), allocatable :: strategy
         type(parameters)       :: params
+        type(string)           :: which_picker
         type(gui_communicator) :: gui_comm
         call cline%set('prg', 'pick')
+        call cline%set('oritype', 'mic')
+        if( .not. cline%defined('mkdir')        ) call cline%set('mkdir',       'yes')
+        if( .not. cline%defined('pcontrast')    ) call cline%set('pcontrast', 'black')
+        if( .not. cline%defined('thres')        ) call cline%set('thres',          0.) ! 0: a third of the reference box, as in the stream
+        if( .not. cline%defined('pick_roi')     ) call cline%set('pick_roi',    'yes')
+        if( .not. cline%defined('backgr_subtr') ) call cline%set('backgr_subtr', 'no')
+        if( .not. cline%defined('picker')       ) call cline%set('picker',      'new')
+        if( .not. cline%defined('lp')           ) call cline%set('lp', PICK_LP_DEFAULT)
+        ! ndev default depends on picker choice
+        which_picker = cline%get_carg('picker')
+        if( which_picker .eq. 'segdiam' .and. .not. cline%defined('ndev') ) call cline%set('ndev', 1.5)
+        if( .not. cline%defined('ndev')         ) call cline%set('ndev',         2.0)
         strategy = create_pick_strategy(cline)
         call strategy%initialize(params, cline)
         call gui_comm%new(params)
@@ -74,8 +87,20 @@ contains
         type(gui_communicator) :: gui_comm
         ! Helps distributed job script generation if it relies on 'prg'
         call cline%set('prg', 'extract')
+        if( .not. cline%defined('mkdir')          ) call cline%set('mkdir',          'yes')
+        if( .not. cline%defined('outside')        ) call cline%set('outside',         'no')
+        if( .not. cline%defined('pcontrast')      ) call cline%set('pcontrast',    'black')
+        if( .not. cline%defined('stream')         ) call cline%set('stream',          'no')
+        if( .not. cline%defined('extractfrommov') ) call cline%set('extractfrommov',  'no')
+        if( .not. cline%defined('backgr_subtr')   ) call cline%set('backgr_subtr',    'no')
+        if( .not. cline%defined('wfloat16')       ) call cline%set('wfloat16',        'no')
+        if( cline%defined('ctf') )then
+            if( cline%get_carg('ctf').ne.'flip' .and. cline%get_carg('ctf').ne.'no' )then
+                THROW_HARD('Only CTF=NO/FLIP are allowed')
+            endif
+        endif
+        call cline%set('oritype', 'mic')
         strategy = create_extract_strategy(cline)
-        call strategy%apply_defaults(cline)
         call strategy%initialize(params, cline)
         call gui_comm%new(params)
         call strategy%execute(params, cline)
@@ -97,6 +122,12 @@ contains
         class(reextract_strategy), allocatable :: strategy
         type(parameters) :: params
         call cline%set('prg', 'reextract')
+        if( .not. cline%defined('mkdir')          ) call cline%set('mkdir',          'yes')
+        if( .not. cline%defined('pcontrast')      ) call cline%set('pcontrast',    'black')
+        if( .not. cline%defined('oritype')        ) call cline%set('oritype',     'ptcl3D')
+        if( .not. cline%defined('extractfrommov') ) call cline%set('extractfrommov',  'no')
+        if( .not. cline%defined('backgr_subtr')   ) call cline%set('backgr_subtr',    'no')
+        if( .not. cline%defined('wfloat16')       ) call cline%set('wfloat16',        'no')
         strategy = create_reextract_strategy(cline)
         call strategy%initialize(params, cline)
         call strategy%execute(params, cline)

@@ -47,8 +47,3 @@ pixi run build
 keep your changes on a branch of your own: the pull then never mixes the two. With the
 [build without Pixi](../installation.md#build-without-pixi), rebuild as its
 [update section](../installation.md#update-a-build-without-pixi) shows.
-
-## Earlier releases
-
-SIMPLE used to be published as numbered releases. Their announcements are kept in the
-[release notes](../release_notes/index.md) as history; the instructions on these pages describe `master`.

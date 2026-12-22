@@ -38,6 +38,7 @@ contains
         ! <empty>
         ! search controls
         call analysis2D_nano%add_input(UI_SRCH, nptcls_per_cls, &
+            &help_override='Initial number of particles per cluster, by default 20', &
             &visibility=UI_VIS_ADVANCED)
         ! filter controls
         ! <empty>
@@ -111,6 +112,7 @@ contains
         ! <empty>
         ! search controls
         call refine2D_nano%add_input(UI_SRCH, nptcls_per_cls, &
+            &help_override='Initial number of particles per cluster, by default 20', &
             &visibility=UI_VIS_ADVANCED)
         call refine2D_nano%add_input(UI_SRCH, 'center', 'binary', 'Center class averages', 'Center class averages by their center of &
         &gravity and map shifts back to the particles(yes|no){yes}','', .false., 'yes', &
@@ -129,11 +131,11 @@ contains
         &prior to determination of the center of gravity of the class averages and centering', 'centering low-pass limit in &
         &Angstroms{5.0}', .false., 5., &
             &visibility=UI_VIS_ADVANCED)
-        call refine2D_nano%add_input(UI_FILT, 'lp', 'num', 'Static low-pass limit', 'Static low-pass limit{1.0}', 'low-pass limit in Angstroms', .false., 1., &
+        call refine2D_nano%add_input(UI_FILT, 'lp', 'num', 'Static low-pass limit', 'Static low-pass limit, by default 1 A', 'low-pass limit in Angstroms', .false., 1., &
             &visibility=UI_VIS_ADVANCED)
         call refine2D_nano%add_input(UI_FILT, 'lpstart', 'num', 'Initial low-pass limit', 'Initial low-pass limit', 'initial low-pass limit in Angstroms', .false., 1., &
             &visibility=UI_VIS_ADVANCED)
-        call refine2D_nano%add_input(UI_FILT, 'lpstop', 'num', 'Final low-pass limit', 'Final low-pass limit{1.0}', 'final low-pass limit in Angstroms', .false., 1., &
+        call refine2D_nano%add_input(UI_FILT, 'lpstop', 'num', 'Final low-pass limit', 'Final low-pass limit; without effect, because lp is always set and takes its place', 'final low-pass limit in Angstroms', .false., 1., &
             &visibility=UI_VIS_ADVANCED)
         ! mask controls
         call refine2D_nano%add_input(UI_MASK, mskdiam, &

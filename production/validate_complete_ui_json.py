@@ -183,6 +183,7 @@ def validate_program(program_name: str, entry: Any) -> None:
     if required_string(descriptor, "name", f"{context}.program") != program_name:
         fail(context, "descriptor name does not match its registry key")
     validate_visibility(descriptor, f"{context}.program")
+    bool_value(descriptor.get("requires_project"), f"{context}.program.requires_project")
     if "category_order" not in descriptor:
         fail(f"{context}.program", "missing 'category_order'")
     number_value(descriptor["category_order"], f"{context}.program.category_order")

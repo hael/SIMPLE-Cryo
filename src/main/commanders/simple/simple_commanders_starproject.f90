@@ -195,9 +195,7 @@ contains
         if(.not. cline%defined("mkdir")) then
             call cline%set('mkdir', 'yes')
         end if
-        if(.not. cline%defined("beamtilt")) then
-            call cline%set('beamtilt', 'yes')
-        end if
+        if( .not. cline%defined('beamtilt') ) call cline%set('beamtilt', 'yes')
         call params%new(cline)
         if(cline%get_rarg("tilt_thres") == 0) then
             call cline%set("tilt_thres", 0.05)

@@ -567,6 +567,7 @@ contains
         call json%add(program, 'help', self%help%to_char())
         call json%add(program, 'executable', self%executable%to_char())
         call json%add(program, 'visibility', trim(ui_visibility_name(self%visibility)))
+        call json%add(program, 'requires_project', self%sp_required)
         call add_program_groups_json(json, program, self%groups)
         if (add_requirements_first) call add_program_requirements_json(json, program, self%requirements)
         call create_section_from_list(json, program_entry, 'image input/output', self%img_ios)

@@ -150,16 +150,6 @@ contains
         endif
     end subroutine validate_reextract_cline
 
-    subroutine set_reextract_defaults(cline)
-        class(cmdline), intent(inout) :: cline
-        if( .not. cline%defined('mkdir')          ) call cline%set('mkdir',          'yes')
-        if( .not. cline%defined('pcontrast')      ) call cline%set('pcontrast',    'black')
-        if( .not. cline%defined('oritype')        ) call cline%set('oritype',     'ptcl3D')
-        if( .not. cline%defined('extractfrommov') ) call cline%set('extractfrommov',  'no')
-        if( .not. cline%defined('backgr_subtr')   ) call cline%set('backgr_subtr',    'no')
-        if( .not. cline%defined('wfloat16')       ) call cline%set('wfloat16',        'no')
-    end subroutine set_reextract_defaults
-
     ! ====================================================================
     ! WORKER / SHARED-MEMORY STRATEGY
     ! ====================================================================
@@ -169,7 +159,6 @@ contains
         type(parameters),                intent(inout) :: params
         class(cmdline),                  intent(inout) :: cline
         call validate_reextract_cline(cline)
-        call set_reextract_defaults(cline)
         call params%new(cline)
         ! mirror original worker routine
         call cline%set('mkdir', 'no')
@@ -554,7 +543,6 @@ contains
         integer          :: imic, nmics_tot, state, ipart
         integer          :: nmics_valid, nrejected
         call validate_reextract_cline(cline)
-        call set_reextract_defaults(cline)
         call params%new(cline)
         if( trim(params%dose_weighting).eq.'measured' )then
             ! a bad curve fails here, before any job is scheduled

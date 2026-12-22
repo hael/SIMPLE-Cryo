@@ -120,30 +120,6 @@ contains
         endif
     end function create_pick_strategy
 
-    ! --------------------------------------------------------------------
-    ! Shared defaults + validation (private)
-    ! --------------------------------------------------------------------
-    subroutine set_pick_defaults(cline)
-        class(cmdline), intent(inout) :: cline
-        type(string) :: which_picker
-        call cline%set('oritype', 'mic')
-        if( .not. cline%defined('mkdir')        ) call cline%set('mkdir',       'yes')
-        if( .not. cline%defined('pcontrast')    ) call cline%set('pcontrast', 'black')
-        if( .not. cline%defined('oritype')      ) call cline%set('oritype',     'mic')
-        if( .not. cline%defined('thres')        ) call cline%set('thres',          0.) ! 0: a third of the reference box, as in the stream
-        if( .not. cline%defined('pick_roi')     ) call cline%set('pick_roi',    'yes')
-        if( .not. cline%defined('backgr_subtr') ) call cline%set('backgr_subtr', 'no')
-        if( .not. cline%defined('picker')       ) call cline%set('picker',      'new')
-        if( .not. cline%defined('lp')           ) call cline%set('lp', PICK_LP_DEFAULT)
-        ! ndev default depends on picker choice
-        which_picker = cline%get_carg('picker')
-        if( which_picker .eq. 'segdiam' )then
-            if( .not. cline%defined('ndev') ) call cline%set('ndev', 1.5)
-        else
-            if( .not. cline%defined('ndev') ) call cline%set('ndev', 2.0)
-        endif
-    end subroutine set_pick_defaults
-
     subroutine validate_pick_mode(params, cline, templates_provided)
         type(parameters), intent(in)    :: params
         class(cmdline),   intent(inout) :: cline
@@ -406,7 +382,6 @@ contains
         class(pick_inmem_strategy), intent(inout) :: self
         type(parameters),           intent(inout) :: params
         class(cmdline),             intent(inout) :: cline
-        call set_pick_defaults(cline)
         call params%new(cline)
     end subroutine inmem_initialize
 
@@ -494,7 +469,6 @@ contains
         type(parameters),           intent(inout) :: params
         class(cmdline),             intent(inout) :: cline
         integer :: nmics_local
-        call set_pick_defaults(cline)
         call params%new(cline)
         ! sanity check
         call self%spproj%read_segment(params%oritype, params%projfile)

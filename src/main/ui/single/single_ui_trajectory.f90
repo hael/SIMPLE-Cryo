@@ -321,12 +321,12 @@ contains
             &'time-chunk averages', 'diameter in A', .false., 0., visibility=UI_VIS_ADVANCED)
         call trajectory_solve3D%add_input(UI_PARM, 'thres', 'num', 'Lattice-peak threshold of the lattice gate', &
             &'Class averages whose lattice_peak (log10 of the strongest Fourier peak over its ring mean) is below this are '//&
-            &'rejected by the lattice gate; the default is the grade set for averages of raw frames{0.52}', &
-            &'log10 peak over ring{0.52}', .false., 0.52, visibility=UI_VIS_ADVANCED)
+            &'rejected by the lattice gate; the default is the grade set for averages of raw frames, 0.52', &
+            &'log10 peak over ring', .false., 0.52, visibility=UI_VIS_ADVANCED)
         call trajectory_solve3D%add_input(UI_PARM, 'model_gate_nsd', 'num', 'Model-gate cut in robust spreads', &
             &'The model gate rejects a class average whose correlation to its best reprojection of the start model lies '//&
-            &'more than this many robust spreads (1.4826 x MAD) below the median of the lattice gate''s survivors{3}', &
-            &'robust spreads{3}', .false., 3., visibility=UI_VIS_ADVANCED)
+            &'more than this many robust spreads (1.4826 x MAD) below the median of the lattice gate''s survivors, by default 3', &
+            &'robust spreads', .false., 3., visibility=UI_VIS_ADVANCED)
         ! search controls
         call trajectory_solve3D%add_input(UI_SRCH, nspace, &
             &visibility=UI_VIS_ADVANCED)

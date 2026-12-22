@@ -290,8 +290,10 @@ contains
         call motion_correct%add_input(UI_SRCH, mcpatch, group="motion correction", &
             &visibility=UI_VIS_ADVANCED)
         call motion_correct%add_input(UI_SRCH, nxpatch, group="motion correction", &
+            &help_override='# of patches along x-axis, by default chosen from the size of the micrograph', &
             &visibility=UI_VIS_ADVANCED)
         call motion_correct%add_input(UI_SRCH, nypatch, group="motion correction", &
+            &help_override='# of patches along y-axis, by default chosen from the size of the micrograph', &
             &visibility=UI_VIS_ADVANCED)
         call motion_correct%add_input(UI_SRCH, mcconvention, group="motion correction", &
             &visibility=UI_VIS_ADVANCED)
@@ -301,10 +303,10 @@ contains
             &visibility=UI_VIS_ADVANCED)
         ! filter controls
         call motion_correct%add_input(UI_FILT, 'lpstart', 'num', 'Initial low-pass limit', 'Low-pass limit to be applied in the first &
-        &iterations of movie alignment (in Angstroms){8}', 'in Angstroms{8}', .false., 8., group="motion correction", &
+        &iterations of movie alignment (in Angstroms)', 'in Angstroms', .false., 8., group="motion correction", &
             &visibility=UI_VIS_ADVANCED)
         call motion_correct%add_input(UI_FILT, 'lpstop', 'num', 'Final low-pass limit', 'Low-pass limit to be applied in the last &
-        &iterations of movie alignment (in Angstroms){5}', 'in Angstroms{5}', .false., 5., group="motion correction", &
+        &iterations of movie alignment (in Angstroms)', 'in Angstroms', .false., 5., group="motion correction", &
             &visibility=UI_VIS_ADVANCED)
         call motion_correct%add_input(UI_FILT, wcrit, group="motion correction", &
             &visibility=UI_VIS_ADVANCED)
@@ -353,13 +355,13 @@ contains
         call particle_sieving%add_input(UI_SRCH, 'ncls_fine', 'num', 'Number of clusters for fine sieving', 'Number of clusters for fine sieving{100}', 'in clusters{100}', .false., 100., group="search", visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>
         call particle_sieving%add_input(UI_SRCH, 'nsample_coarse', 'num', 'Number of particles to sample in coarse sieving', 'Number of particles to sample in coarse sieving{2000}', 'in particles{2000}', .false., 2000., group="search", visibility=UI_VIS_ADVANCED)
-        call particle_sieving%add_input(UI_SRCH, 'nsample_fine', 'num', 'Number of particles to sample in fine sieving', 'Number of particles to sample in fine sieving{2000}', 'in particles{2000}', .false., 2000., group="search", visibility=UI_VIS_ADVANCED)
+        call particle_sieving%add_input(UI_SRCH, 'nsample_fine', 'num', 'Number of particles to sample in fine sieving', 'Number of particles to sample in fine sieving{10000}', 'in particles{10000}', .false., 10000., group="search", visibility=UI_VIS_ADVANCED)
         call particle_sieving%add_input(UI_SRCH, 'use_model', 'str', 'Use model for class-average rejection in sieving', 'Use model for class-average rejection in sieving(yes|no){yes}', 'yes|no{yes}', .false., 'yes', group="search", visibility=UI_VIS_ADVANCED)
         call particle_sieving%add_input(UI_SRCH, 'refs', 'file', 'Reference class averages to initialise size compatibility model', 'Reference class averages to initialise size compatibility model', 'e.g. refs.mrcs', .false., '', group="search", visibility=UI_VIS_ADVANCED)
         call particle_sieving%add_input(UI_SRCH, 'single_pass', 'str', 'Coarse pass only', 'Coarse pass only(yes|no){no}', 'yes|no{no}', .false., 'no', group="search", visibility=UI_VIS_ADVANCED)
         ! filter controls
         call particle_sieving%add_input(UI_FILT, 'lpstart', 'num', 'Initial low-pass limit', 'Low-pass limit to be applied in the first &
-        &iterations of particle sieving (in Angstroms){15.0}', 'in Angstroms{15.0}', .false., 15., group="filter", visibility=UI_VIS_ADVANCED)
+        &iterations of particle sieving (in Angstroms); 0 leaves it to solve2D', 'in Angstroms', .false., 0., group="filter", visibility=UI_VIS_ADVANCED)
         call particle_sieving%add_input(UI_FILT, 'lpstop_coarse', 'num', 'Final low-pass limit for coarse sieving', 'Low-pass limit to be applied in the last iterations of coarse particle sieving (in Angstroms){15.0}',&
             &'in Angstroms{15.0}', .false., 15., group="filter", visibility=UI_VIS_ADVANCED)
         call particle_sieving%add_input(UI_FILT, 'lpstop_fine', 'num', 'Final low-pass limit for fine sieving', 'Low-pass limit to be applied in the last iterations of fine particle sieving (in Angstroms){10.0}',&
@@ -373,7 +375,7 @@ contains
         &uses nthr OpenMP threads{1}', &
             &'# of concurrent chunks{1}', .false., 1., group="compute", visibility=UI_VIS_STANDARD)
         call particle_sieving%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and &
-        &management(29mins){1740}', 'in seconds(29mins){1740}', .false., 1740., group="compute", &
+        &management', 'in seconds', .false., 1740., group="compute", &
             &visibility=UI_VIS_ADVANCED)
         ! add to ui_hash
         call add_ui_program('particle_sieving', particle_sieving, prgtab, UI_CATEGORY)
@@ -461,11 +463,11 @@ contains
         ! <no additional inputs>
         ! <empty>
         ! search controls
-        call pick%add_input(UI_SRCH, 'ndev', 'num', '# of sigmas for outlier detection', '# of standard deviations threshold for outlier detection{2.5}',&
-            &'{2.5}', .false., 2.5, group="picking", visibility=UI_VIS_STANDARD)
+        call pick%add_input(UI_SRCH, 'ndev', 'num', '# of sigmas for outlier detection', '# of standard deviations threshold for outlier detection; with picker=segdiam it is 1.5 when not given',&
+            &'# sigmas', .false., 2.0, group="picking", visibility=UI_VIS_STANDARD)
         call pick%add_input(UI_SRCH, 'ncls', 'num', 'Cluster input pickrefs before template generation', &
-            &'If >0, run cluster_cavgs on pickrefs and use medoids only for make_pickrefs{0}', &
-            &'# clusters{0}', .false., 0., group="picking", visibility=UI_VIS_ADVANCED)
+            &'If >0, run cluster_cavgs on pickrefs and use medoids only for make_pickrefs. By default the pickrefs are not clustered', &
+            &'# clusters', .false., 0., group="picking", visibility=UI_VIS_ADVANCED)
         call pick%add_input(UI_SRCH, pick_roi, group="picking", &
             &visibility=UI_VIS_ADVANCED)
         call pick%add_input(UI_SRCH, backgr_subtr, group="picking", &
@@ -549,8 +551,10 @@ contains
         call preprocess%add_input(UI_SRCH, mcpatch, &
             &visibility=UI_VIS_ADVANCED)
         call preprocess%add_input(UI_SRCH, nxpatch, &
+            &help_override='# of patches along x-axis, by default chosen from the size of the micrograph', &
             &visibility=UI_VIS_ADVANCED)
         call preprocess%add_input(UI_SRCH, nypatch, &
+            &help_override='# of patches along y-axis, by default chosen from the size of the micrograph', &
             &visibility=UI_VIS_ADVANCED)
         call preprocess%add_input(UI_SRCH, mcconvention, &
             &visibility=UI_VIS_ADVANCED)
@@ -560,10 +564,10 @@ contains
             &visibility=UI_VIS_ADVANCED)
         ! filter controls
         call preprocess%add_input(UI_FILT, 'lpstart', 'num', 'Initial low-pass limit for movie alignment', 'Low-pass limit to be applied in the first &
-        &iterations of movie alignment(in Angstroms){8}', 'in Angstroms{8}', .false., 8., &
+        &iterations of movie alignment (in Angstroms)', 'in Angstroms', .false., 8., &
             &visibility=UI_VIS_ADVANCED)
         call preprocess%add_input(UI_FILT, 'lpstop', 'num', 'Final low-pass limit for movie alignment', 'Low-pass limit to be applied in the last &
-        &iterations of movie alignment(in Angstroms){5}', 'in Angstroms{5}', .false., 5., &
+        &iterations of movie alignment (in Angstroms)', 'in Angstroms', .false., 5., &
             &visibility=UI_VIS_ADVANCED)
         call preprocess%add_input(UI_FILT, 'lp_ctf_estimate', 'num', 'Low-pass limit for CTF parameter estimation',&
             & 'Low-pass limit for CTF parameter estimation in Angstroms{5}', 'in Angstroms{5}', .false., 5., &

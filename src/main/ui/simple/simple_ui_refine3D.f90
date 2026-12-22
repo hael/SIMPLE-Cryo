@@ -52,7 +52,7 @@ contains
             &'particle''s own temperature within the cone about the committed pose where a rotation and shift move the '//&
             &'rim by less than the map''s FSC=0.5 resolution, each with its share of that posterior (an extra below 1% is '//&
             &'not inserted); the search and the final reconstruction use the committed pose alone; 1 is the committed '//&
-            &'pose alone, the single-draw run; gridding backend{1}', 'poses{1}', .false., 1., group="search", visibility=UI_VIS_ADVANCED)
+            &'pose alone, the single-draw run; gridding backend{3}', 'poses{3}', .false., 3., group="search", visibility=UI_VIS_ADVANCED)
         call refine3D%add_input(UI_SRCH, 'shift_prior', 'binary', 'Shift prior in the probability tables', &
             &'The tables'' shift refinements and seed estimates carry a Gaussian prior on the shift''s distance from the '//&
             &'seed, with the previous iteration''s shift variance as its width and the particle''s temperature converting '//&
@@ -270,11 +270,11 @@ contains
             &visibility=UI_VIS_ADVANCED)
         ! parameter input/output
         call prg%add_input(UI_PARM, 'state', 'num', 'State to refine', &
-            &'Refine this state alone, on a copy of the project that holds it as its only state; the project '//&
+            &'By default every state is refined. With state, refine this state alone, on a copy of the project that holds it as its only state; the project '//&
             &'itself is not written. With m_estimator=flex the copy holds the state''s members (a particle is a '//&
             &'member of the states that carry 95% of its squared weights), otherwise the particles labelled with it. Without state, a project with several '//&
             &'states to refine is refined state by state in this way (a state sweep) and the results are merged '//&
-            &'into a copy of the project in the run''s directory{every state}', 'state index{none}', .false., 1.0, &
+            &'into a copy of the project in the run''s directory', 'state index', .false., 1.0, &
             &visibility=UI_VIS_ADVANCED)
         call prg%add_input(UI_PARM, 'm_estimator', 'multi', 'Particle weighting', &
             &'flex aligns the members of the refined state and weighs each by its frozen weight in the project''s state '//&

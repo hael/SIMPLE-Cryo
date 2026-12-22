@@ -121,19 +121,6 @@ contains
     ! Shared defaults (private; no separate common module)
     ! --------------------------------------------------------------------
 
-    subroutine set_ctf_estimate_defaults(cline)
-        class(cmdline), intent(inout) :: cline
-        if( .not. cline%defined('mkdir')   ) call cline%set('mkdir',   'yes')
-        if( .not. cline%defined('pspecsz') ) call cline%set('pspecsz',   512)
-        if( .not. cline%defined('hp')      ) call cline%set('hp',        30.)
-        if( .not. cline%defined('lp')      ) call cline%set('lp',         5.)
-        if( .not. cline%defined('dfmin')   ) call cline%set('dfmin', DFMIN_DEFAULT)
-        if( .not. cline%defined('dfmax')   ) call cline%set('dfmax', DFMAX_DEFAULT)
-        if( .not. cline%defined('ctfpatch')) call cline%set('ctfpatch', 'yes')
-        ! Always work on the micrograph/movies segment
-        call cline%set('oritype', 'mic')
-    end subroutine set_ctf_estimate_defaults
-
     ! ====================================================================
     ! CTF_ESTIMATE (SHARED-MEMORY / WORKER)
     ! ====================================================================
@@ -142,7 +129,6 @@ contains
         class(ctf_estimate_inmem_strategy), intent(inout) :: self
         type(parameters),                   intent(inout) :: params
         class(cmdline),                     intent(inout) :: cline
-        call set_ctf_estimate_defaults(cline)
         call params%new(cline)
     end subroutine inmem_initialize
 
@@ -255,7 +241,6 @@ contains
         type(parameters),                   intent(inout) :: params
         class(cmdline),                     intent(inout) :: cline
         integer :: nintgs_local
-        call set_ctf_estimate_defaults(cline)
         call params%new(cline)
         ! sanity check
         call self%spproj%read_segment(params%oritype, params%projfile)

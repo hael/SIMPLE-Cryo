@@ -152,8 +152,7 @@ Anthropic AI for Science program.
 SIMPLE is distributed under the
 [GNU General Public License, version 3 or later](https://github.com/hael/SIMPLE-Cryo/blob/master/LICENSE),
 without any warranty, including the implied warranties of merchantability or fitness for a particular purpose. The
-public unit tests are archived on [Zenodo](https://zenodo.org/records/18789533), and the
-[release notes](release_notes/index.md) keep the announcements of the earlier releases.
+public unit tests are archived on [Zenodo](https://zenodo.org/records/18789533).
 
 ## References
 

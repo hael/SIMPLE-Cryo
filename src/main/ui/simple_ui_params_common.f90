@@ -198,12 +198,12 @@ contains
 
         call automsk%set_param(        'automsk',         'multi',  'Density envelope masking', &
                                        'Density envelope from the low-passed map (amsklp, binwidth, edge): density = Otsu, '//&
-                                       &'tight = tight Otsu, no = spherical mask(density|tight|no){no}','', .false., 'no', &
+                                       &'tight = tight Otsu, no = spherical mask(density|tight|no)','', .false., 'no', &
             &choices=ui_choices([character(len=7) :: 'density', 'tight', 'no']))
 
         call automsk_refine3D%set_param('automsk',        'multi',  'Refinement envelope mode', &
                                        'density and nu use PCG density support. NU filtering tapers the cutoff with the density envelope '//&
-                                       &'(density) or the evidence envelope (nu). no uses spherical support(density|nu|no){no}', &
+                                       &'(density) or the evidence envelope (nu). no uses spherical support(density|nu|no)', &
                                        '', .false., 'no', choices=ui_choices([character(len=7) :: 'density', 'nu', 'no']))
 
         call backgr_subtr%set_param(   'backgr_subtr',    'binary', 'Perform micrograph background subtraction(new picker only)', &
@@ -236,7 +236,7 @@ contains
                                        'in pixels', .false., 0.)
 
         call cls_init%set_param(       'cls_init',        'multi',  'Scheme for initial class generation', &
-                                       'Initiate 2D analysis from raw images|random classes|noise images|previous 2D clustering in the project (solve2D only)(ptcl|randcls|rand|prev){rand}','', .false., 'rand', &
+                                       'Initiate 2D analysis from raw images|random classes|noise images|previous 2D clustering in the project (solve2D only)(ptcl|randcls|rand|prev)','', .false., 'rand', &
             &choices=ui_choices([character(len=7) :: 'ptcl', 'randcls', 'rand', 'prev']))
 
         call clust_crit%set_param(     'clust_crit',      'multi',  'Clustering criterion', &
@@ -252,20 +252,20 @@ contains
                                        'in mm{2.7}', .false., 2.7)
 
         call ctf%set_param(            'ctf',             'multi',  'CTF status', &
-                                       'Contrast Transfer Function status; flip indicates that images have been phase-flipped prior(yes|no|flip){no}','', .true., 'no', &
+                                       'Contrast Transfer Function status; flip indicates that images have been phase-flipped prior(yes|no|flip)','', .true., 'no', &
             &choices=ui_choices([character(len=4) :: 'yes', 'no', 'flip']))
 
         call ctf_yes%set_param(        'ctf',             'multi',  'CTF status', &
-                                       'Contrast Transfer Function status; flip indicates that images have been phase-flipped prior(yes|no|flip){yes}','', .false., 'yes', &
+                                       'Contrast Transfer Function status; flip indicates that images have been phase-flipped prior(yes|no|flip)','', .false., 'yes', &
             &choices=ui_choices([character(len=4) :: 'yes', 'no', 'flip']))
 
         call ctfpatch%set_param(       'ctfpatch',        'binary', 'Patch CTF estimation', &
-                                       'Whether to perform patch CTF estimation(yes|no){yes}','', .false., 'yes', &
+                                       'Whether to perform patch CTF estimation(yes|no)','', .false., 'yes', &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']))
 
         call ctfresthreshold%set_param('ctfresthreshold', 'num',    'CTF Resolution rejection threshold', &
-                                       'Micrographs with a CTF resolution above the threshold (in Angs) will be ignored from further processing{6.}', &
-                                       'CTF resolution threshold(in Angstroms){6.}', .false., 6.0)
+                                       'Micrographs with a CTF resolution above the threshold (in Angs) will be ignored from further processing', &
+                                       'CTF resolution threshold(in Angstroms)', .false., 6.0)
 
         call deftab%set_param(         'deftab',          'file',   'CTF parameter file', &
                                        'CTF parameter file in plain text (.txt) or SIMPLE project (*.simple) format with dfx, dfy and angast values', &
@@ -435,7 +435,7 @@ contains
                                        '# 2D clusters', .true., 200.)
 
         call neg%set_param(            'neg',             'binary', 'Invert contrast', &
-                                       'Invert contrast(yes|no){no}','', .false., 'no', &
+                                       'Invert contrast(yes|no)','', .false., 'no', &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']))
 
         call ncpus%set_param(          'ncpus',           'num',    'CPU threads of the run', &
@@ -454,8 +454,8 @@ contains
                                        '# particles', .true., 0.)
 
         call nptcls_per_cls%set_param( 'nptcls_per_cls',  'num',    'Number of particles per cluster', &
-                                       'Initial number of particles per cluster{35}', &
-                                       '# initial particles per cluster{35}', .false., 35.)
+                                       'Initial number of particles per cluster', &
+                                       '# initial particles per cluster', .false., 35.)
 
         call nran%set_param(           'nran',            'num',    'Number of random samples', &
                                        'Number of entries to randomly sample', &
@@ -471,7 +471,7 @@ contains
 
         call cont_view%set_param('cont_view', 'multi', 'Continuous polar view solver', &
             &'Solve one view per active state on polar sections, from a seed drawn among up to topk proposals of the '//&
-            &'state or geometric neighborhood search. The coarse bank uses nspace directions (default 1000).(no|lm){no}', &
+            &'state or geometric neighborhood search. The coarse bank uses nspace directions (1000 when it is not given).(no|lm)', &
             &'', .false., 'no', choices=ui_choices([character(len=2) :: 'no', 'lm']))
 
         call nspace%set_param(         'nspace',          'num',    'Number of projection directions', &
@@ -498,12 +498,12 @@ contains
                                        '# characters', .false., 5.0)
 
         call nxpatch%set_param(        'nxpatch',         'num',    '# of patches along x-axis', &
-                                       '# of patches along x-axis(3)', &
-                                       '# x-patches{3}', .false., 3.)
+                                       '# of patches along x-axis', &
+                                       '# x-patches', .false., 3.)
 
         call nypatch%set_param(        'nypatch',         'num',    '# of patches along y-axis', &
-                                       '# of patches along y-axis(3)', &
-                                       '# y-patches{3}', .false., 3.)
+                                       '# of patches along y-axis', &
+                                       '# y-patches', .false., 3.)
 
         call objfun%set_param(         'objfun',          'multi',  'Objective function', &
                                        'Objective function(euclid|cc|prob){euclid}','', .false., 'euclid', &
@@ -612,7 +612,7 @@ contains
                                        'e.g. projtab.txt', .true., '')
 
         call prune%set_param(          'prune',           'binary', 'Automated particles pruning', &
-                                       'Whether to prune deselected particles(yes|no){no}','', .false., 'no', &
+                                       'Whether to prune deselected particles(yes|no)','', .false., 'no', &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']))
 
         call pspecsz%set_param(        'pspecsz',         'num',    'Size of power spectrum', &
@@ -717,7 +717,7 @@ contains
                                        'Maximum half-width for bund-constrained search of rotational origin shifts', &
                                        'max shift per iteration in pixels{5}', .false., 5.0)
 
-        call trs_mc%set_param(         'trs',           'num',    'Max shift per iter in pixels{10.}', &
+        call trs_mc%set_param(         'trs',           'num',    'Max shift per iter in pixels', &
                                        'Maximum half-width for bund-constrained search of movie frame shifts', &
                                        'max shift per iter in pixels{10}', .false., 10.0)
 
@@ -742,18 +742,18 @@ contains
                                        '# dimensions of the simulated volume', .false., 0.)
 
         call walltime%set_param(       'walltime',        'num',    'Walltime', &
-                                       'Maximum execution time for job scheduling and management(23h59mins){86340}', &
-                                       'in seconds(23h59mins){86340}', .false., 86340.)
+                                       'Maximum execution time for job scheduling and management', &
+                                       'in seconds', .false., 86340.)
 
         call wave_model%set_param(     'wave_model',      'multi',  'Wave model', &
                                        'Wave model of the image formation: projection exp(i sigma V) of the projected potential, '//&
                                        'first_born 1 + i sigma V, rytov exp(i sigma V) on the Ewald surface, multislice '//&
-                                       'slice-by-slice propagation(projection|first_born|rytov|multislice){rytov}', &
+                                       'slice-by-slice propagation(projection|first_born|rytov|multislice)', &
                                        '', .false., 'rytov', &
             &choices=ui_choices([character(len=10) :: 'projection', 'first_born', 'rytov', 'multislice']))
 
         call wcrit%set_param(          'wcrit',           'multi',  'Correlation to weights conversion scheme', &
-                                       'Correlation to weights conversion scheme(softmax|zscore|sum|cen|exp|inv|uniform|no){softmax}','', .false., 'softmax', &
+                                       'Correlation to weights conversion scheme(softmax|zscore|sum|cen|exp|inv|uniform|no)','', .false., 'softmax', &
             &choices=ui_choices([character(len=7) :: 'softmax', 'zscore', 'sum', 'cen', 'exp', 'inv', 'uniform', 'no']))
 
         call wfloat16%set_param(       'wfloat16',        'binary', 'Write float16 particle stacks', &

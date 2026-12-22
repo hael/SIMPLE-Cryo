@@ -177,12 +177,13 @@ step() {
         shutil.copy(ROOT / 'scripts' / 'run_fast_gate.sh', self.root / 'scripts')
         self.stub('nproc', 'echo 2')
         self.stub('ctest', 'step ctest')
-        self.stub('budget', 'step budget')
+        self.stub('python', 'case "$1" in *command_reference.py) step reference ;; *) step budget ;; esac')
         (self.build / 'CTestTestfile.cmake').touch()
-        (self.build / 'CMakeCache.txt').write_text('SIMPLE_PYTHON3:INTERNAL=' + str(self.cwd / 'budget') + '\n')
+        (self.build / 'CMakeCache.txt').write_text('SIMPLE_PYTHON3:INTERNAL=' + str(self.cwd / 'python') + '\n')
         args = ('scripts/run_fast_gate.sh', str(self.build))
-        self.assertEqual(self.build_with(*args), ['static', 'ctest', 'budget'])
-        self.assertEqual(self.build_with(*args, '--after-static'), ['ctest', 'budget'])
+        self.assertEqual(self.build_with(*args), ['static', 'reference', 'ctest', 'budget'])
+        self.assertEqual(self.build_with(*args, '--after-static'), ['reference', 'ctest', 'budget'])
+        self.assertEqual(self.build_with(*args, fail='reference', status=1), ['static', 'reference'])
         self.assertEqual(self.build_with(*args, fail='static', status=17), ['static'])
 
     def test_missing_cmake_is_not_a_broken_rule(self):

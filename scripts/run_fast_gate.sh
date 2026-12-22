@@ -48,6 +48,8 @@ if grep -q '^USE_MLX:BOOL=ON' "$BUILD/CMakeCache.txt"; then
     find "$ROOT/src/main" -path '*/mlx/*' -name '*.[fF]90' -print0 | xargs -0 "$PY" "$MLXF_CHECKER" > "$BUILD/mlxf_check_consumer.log" 2>&1 ||
         { cat "$BUILD/mlxf_check_consumer.log" >&2; exit 1; }
 fi
+# The site's command reference is written from the registry this build emitted (scripts/command_reference.py).
+"$PY" "$ROOT/scripts/command_reference.py" --root "$ROOT" --registry "$BUILD/production/simple_ui.json" --check || exit 1
 mkdir -p "$BUILD/test_runs"
 LOG="$BUILD/test_runs/ctest_fast.log"
 ( cd "$BUILD" && ctest -L fast --output-on-failure --parallel "$jobs" --timeout 600 2>&1 ) | tee "$LOG"

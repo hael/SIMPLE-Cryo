@@ -228,8 +228,7 @@ contains
             &'tseries_prep4tracking', &
             &'Prepare time-series images and metadata for Nanotation', &
             &'Prepare FLEX-denoised display images for Nanotation and track_fname metadata for the return handoff '//&
-            &'(https://github.com/cyrilreboul/nanotation). See AI_notes/policies/tseries_tracking_external_gui_contract.md '//&
-            &'for the handoff and current SINGLE re-entry status.', &
+            &'(https://github.com/cyrilreboul/nanotation). SINGLE does not yet read the annotations back', &
             &'single_exec', .true., visibility=UI_VIS_DEVELOPER, &
             &display_name='Prepare Time Series for Tracking')
         call tseries_prep4tracking%add_input(UI_FILT, 'neigs', 'num', 'Largest latent rank', &

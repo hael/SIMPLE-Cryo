@@ -121,13 +121,218 @@ nav:
           - The atomicity prior: algorithms/single/atomicity_prior.md
   - Reference:
       - reference/index.md
+      # programs: written by scripts/command_reference.py, do not edit
+      - Programs:
+          - reference/programs/index.md
+          - simple_exec:
+              - "Project Management":
+                  - consolidate_particles: reference/programs/consolidate_particles.md
+                  - export_relion: reference/programs/export_relion.md
+                  - export_starproject: reference/programs/export_starproject.md
+                  - extract_subproj: reference/programs/extract_subproj.md
+                  - fix_projfile: reference/programs/fix_projfile.md
+                  - import_boxes: reference/programs/import_boxes.md
+                  - import_cavgs: reference/programs/import_cavgs.md
+                  - import_movies: reference/programs/import_movies.md
+                  - import_particles: reference/programs/import_particles.md
+                  - import_starproject: reference/programs/import_starproject.md
+                  - merge_projects: reference/programs/merge_projects.md
+                  - new_project: reference/programs/new_project.md
+                  - print_project_field: reference/programs/print_project_field.md
+                  - print_project_info: reference/programs/print_project_info.md
+                  - prune_project: reference/programs/prune_project.md
+                  - reimport_particles: reference/programs/reimport_particles.md
+                  - replace_project_field: reference/programs/replace_project_field.md
+                  - select_micrographs: reference/programs/select_micrographs.md
+                  - select_particles: reference/programs/select_particles.md
+                  - selection: reference/programs/selection.md
+                  - update_project: reference/programs/update_project.md
+                  - write_mic_filetab: reference/programs/write_mic_filetab.md
+                  - zero_project_shifts: reference/programs/zero_project_shifts.md
+              - "Pre-processing":
+                  - assign_optics_groups: reference/programs/assign_optics_groups.md
+                  - ctf_estimate: reference/programs/ctf_estimate.md
+                  - extract: reference/programs/extract.md
+                  - fractionate_model: reference/programs/fractionate_model.md
+                  - gen_pspecs_and_thumbs: reference/programs/gen_pspecs_and_thumbs.md
+                  - motion_correct: reference/programs/motion_correct.md
+                  - particle_sieving: reference/programs/particle_sieving.md
+                  - particle_sieving_2: reference/programs/particle_sieving_2.md
+                  - pick: reference/programs/pick.md
+                  - preprocess: reference/programs/preprocess.md
+                  - reextract: reference/programs/reextract.md
+              - "Refine 2D Workflows":
+                  - center_ptcls: reference/programs/center_ptcls.md
+                  - cls_expansion: reference/programs/cls_expansion.md
+                  - make_cavgs: reference/programs/make_cavgs.md
+                  - map_cavgs_selection: reference/programs/map_cavgs_selection.md
+                  - refine2D: reference/programs/refine2D.md
+                  - sample_classes: reference/programs/sample_classes.md
+                  - solve2D: reference/programs/solve2D.md
+                  - solve2D_chunks: reference/programs/solve2D_chunks.md
+                  - validate_class_student: reference/programs/validate_class_student.md
+                  - write_classes: reference/programs/write_classes.md
+              - "Class Average Processing":
+                  - cavg_cnn_predict: reference/programs/cavg_cnn_predict.md
+                  - cluster_cavgs: reference/programs/cluster_cavgs.md
+                  - cluster_cavgs_selection: reference/programs/cluster_cavgs_selection.md
+                  - cluster_stack: reference/programs/cluster_stack.md
+                  - match_cavgs: reference/programs/match_cavgs.md
+                  - match_stacks: reference/programs/match_stacks.md
+                  - model_cavgs_rejection: reference/programs/model_cavgs_rejection.md
+                  - select_clusters: reference/programs/select_clusters.md
+              - "Solve 3D Map Determination":
+                  - noisevol: reference/programs/noisevol.md
+                  - solve3D: reference/programs/solve3D.md
+                  - solve3D_addon: reference/programs/solve3D_addon.md
+                  - solve3D_cavgs: reference/programs/solve3D_cavgs.md
+                  - validate_pose_student: reference/programs/validate_pose_student.md
+              - "Refine 3D Workflows":
+                  - refine3D: reference/programs/refine3D.md
+                  - refine3D_auto: reference/programs/refine3D_auto.md
+              - "Heterogeneity Analysis":
+                  - classify3D_refs: reference/programs/classify3D_refs.md
+                  - flex_pca: reference/programs/flex_pca.md
+                  - ptcl_consensus: reference/programs/ptcl_consensus.md
+                  - ptcl_consensus_report: reference/programs/ptcl_consensus_report.md
+                  - refine3D_states: reference/programs/refine3D_states.md
+                  - refine3D_states_cavgs: reference/programs/refine3D_states_cavgs.md
+              - "Reconstruct 3D Workflows":
+                  - reconstruct3D: reference/programs/reconstruct3D.md
+                  - reconstruct3D_wave: reference/programs/reconstruct3D_wave.md
+              - "Post-processing":
+                  - enhance: reference/programs/enhance.md
+                  - postprocess: reference/programs/postprocess.md
+                  - postprocess_pdb: reference/programs/postprocess_pdb.md
+              - "Filtering":
+                  - dose_filter3D: reference/programs/dose_filter3D.md
+                  - filter: reference/programs/filter.md
+                  - nu_filt3D: reference/programs/nu_filt3D.md
+                  - uniform_filter2D: reference/programs/uniform_filter2D.md
+                  - uniform_filter3D: reference/programs/uniform_filter3D.md
+              - "General Image Processing":
+                  - binarize: reference/programs/binarize.md
+                  - convert: reference/programs/convert.md
+                  - ctf_correct: reference/programs/ctf_correct.md
+                  - ctfops: reference/programs/ctfops.md
+                  - normalize: reference/programs/normalize.md
+                  - scale: reference/programs/scale.md
+                  - split: reference/programs/split.md
+                  - split_stack: reference/programs/split_stack.md
+                  - stack: reference/programs/stack.md
+                  - stackops: reference/programs/stackops.md
+              - "Masking":
+                  - auto_spher_mask: reference/programs/auto_spher_mask.md
+                  - automask: reference/programs/automask.md
+                  - automask2D: reference/programs/automask2D.md
+                  - mask: reference/programs/mask.md
+              - "Orientation Processing":
+                  - make_oris: reference/programs/make_oris.md
+                  - measure_projspace_angres: reference/programs/measure_projspace_angres.md
+                  - oriops: reference/programs/oriops.md
+                  - oristats: reference/programs/oristats.md
+                  - vizoris: reference/programs/vizoris.md
+              - "Print Information":
+                  - info_image: reference/programs/info_image.md
+                  - info_machine: reference/programs/info_machine.md
+                  - info_stktab: reference/programs/info_stktab.md
+                  - print_dose_weights: reference/programs/print_dose_weights.md
+                  - print_fsc: reference/programs/print_fsc.md
+                  - print_magic_boxes: reference/programs/print_magic_boxes.md
+              - "Resolution Estimation":
+                  - fsc: reference/programs/fsc.md
+                  - fsc_area_score: reference/programs/fsc_area_score.md
+              - "Simulation":
+                  - cif2mrc: reference/programs/cif2mrc.md
+                  - pdb2mrc: reference/programs/pdb2mrc.md
+                  - simulate_movie: reference/programs/simulate_movie.md
+                  - simulate_noise: reference/programs/simulate_noise.md
+                  - simulate_particles: reference/programs/simulate_particles.md
+                  - simulate_scattering: reference/programs/simulate_scattering.md
+              - "Validation":
+                  - check_refpick: reference/programs/check_refpick.md
+                  - mini_stream: reference/programs/mini_stream.md
+                  - model_validate: reference/programs/model_validate.md
+              - "Symmetry":
+                  - symaxis_search: reference/programs/symaxis_search.md
+                  - symmetrize_map: reference/programs/symmetrize_map.md
+                  - symmetry_test: reference/programs/symmetry_test.md
+              - "Volume Docking":
+                  - dock_volpair: reference/programs/dock_volpair.md
+                  - volanalyze: reference/programs/volanalyze.md
+                  - volcluster: reference/programs/volcluster.md
+              - "Volume Processing":
+                  - center: reference/programs/center.md
+                  - detect_calpha: reference/programs/detect_calpha.md
+                  - reproject: reference/programs/reproject.md
+                  - volops: reference/programs/volops.md
+              - "Other Utilities":
+                  - cif2pdb: reference/programs/cif2pdb.md
+          - single_exec:
+              - "Time-series Pre-processing":
+                  - tseries_import: reference/programs/tseries_import.md
+                  - tseries_make_pickavg: reference/programs/tseries_make_pickavg.md
+                  - tseries_motion_correct: reference/programs/tseries_motion_correct.md
+                  - tseries_prep4tracking: reference/programs/tseries_prep4tracking.md
+                  - tseries_track_particles: reference/programs/tseries_track_particles.md
+              - "Trajectory Analysis":
+                  - trajectory_denoise: reference/programs/trajectory_denoise.md
+                  - trajectory_extract_substk: reference/programs/trajectory_extract_substk.md
+                  - trajectory_graphene_subtr: reference/programs/trajectory_graphene_subtr.md
+                  - trajectory_import: reference/programs/trajectory_import.md
+                  - trajectory_make_projavgs: reference/programs/trajectory_make_projavgs.md
+                  - trajectory_reconstruct3D: reference/programs/trajectory_reconstruct3D.md
+                  - trajectory_solve3D: reference/programs/trajectory_solve3D.md
+                  - trajectory_swap_stack: reference/programs/trajectory_swap_stack.md
+              - "2D Analysis":
+                  - analysis2D_nano: reference/programs/analysis2D_nano.md
+                  - center2D_nano: reference/programs/center2D_nano.md
+                  - estimate_diam: reference/programs/estimate_diam.md
+                  - refine2D_nano: reference/programs/refine2D_nano.md
+              - "3D Reconstruction":
+                  - autorefine3D_nano: reference/programs/autorefine3D_nano.md
+                  - import_tilt_series: reference/programs/import_tilt_series.md
+                  - refine3D_nano: reference/programs/refine3D_nano.md
+                  - refine_tomo: reference/programs/refine_tomo.md
+                  - solve3D_nano: reference/programs/solve3D_nano.md
+              - "Atom Analysis":
+                  - atoms_register: reference/programs/atoms_register.md
+                  - atoms_rmsd: reference/programs/atoms_rmsd.md
+                  - atoms_stats: reference/programs/atoms_stats.md
+                  - core_atoms_analysis: reference/programs/core_atoms_analysis.md
+                  - crys_score: reference/programs/crys_score.md
+                  - detect_atomic_species: reference/programs/detect_atomic_species.md
+                  - detect_atoms: reference/programs/detect_atoms.md
+                  - simulate_nanoparticle: reference/programs/simulate_nanoparticle.md
+              - "Map Analysis":
+                  - conv_atom_denoise: reference/programs/conv_atom_denoise.md
+                  - tsegmaps_core_finder: reference/programs/tsegmaps_core_finder.md
+              - "Validation":
+                  - cavgseoproc_nano: reference/programs/cavgseoproc_nano.md
+                  - cavgsproc_nano: reference/programs/cavgsproc_nano.md
+                  - ptclsproc_nano: reference/programs/ptclsproc_nano.md
+                  - validate_cavgs_vs_model: reference/programs/validate_cavgs_vs_model.md
+          - simple_stream:
+              - "Stream Workflows":
+                  - assign_optics: reference/programs/assign_optics.md
+                  - gen_pickrefs: reference/programs/gen_pickrefs.md
+                  - master: reference/programs/master.md
+                  - pick_extract: reference/programs/pick_extract.md
+                  - pool2D: reference/programs/pool2D.md
+                  - preproc: reference/programs/preproc.md
+                  - sieve_cavgs: reference/programs/sieve_cavgs.md
+                  - solve3D_stream: reference/programs/solve3D_stream.md
+          - simple_viewer:
+              - "Viewer":
+                  - pick_positions: reference/programs/pick_positions.md
+                  - select2D: reference/programs/select2D.md
+      # end of the programs
       - reconstruct3D_wave: reference/reconstruct3D_wave.md
       - reproject: reference/reproject.md
       - simulate_movie: reference/simulate_movie.md
       - simulate_particles: reference/simulate_particles.md
       - simulate_scattering: reference/simulate_scattering.md
       - update_project: reference/update_project.md
-      - Release notes: release_notes/index.md
   - Develop:
       - Setting up a machine with Claude Code: guides/set_up_claude_code.md
       - Debugging Fortran: guides/debug_fortran.md

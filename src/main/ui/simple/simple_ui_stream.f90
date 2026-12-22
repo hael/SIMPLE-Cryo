@@ -97,7 +97,7 @@ contains
         ! computer controls
         call pool2D%add_input(UI_COMP, nparts, group="compute", visibility=UI_VIS_STANDARD)
         call pool2D%add_input(UI_COMP, nthr, group="compute", visibility=UI_VIS_STANDARD)
-        call pool2D%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management in seconds{1740}(29mins)',&
+        call pool2D%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management',&
             &'in seconds(29mins){1740}', .false., 1740., group="compute", &
             &visibility=UI_VIS_DEVELOPER)
         ! add to ui_hash
@@ -139,7 +139,7 @@ contains
         call solve3D_stream%add_input(UI_COMP, 'nthr3D', 'num', 'Threads of each 3D job', &
             &'Number of OpenMP threads of each 3D job{8}', '# threads', .false., 8., group="compute", &
             &visibility=UI_VIS_DEVELOPER, preserve_default=.true.)
-        call solve3D_stream%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management in seconds{1740}(29mins)',&
+        call solve3D_stream%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management',&
             &'in seconds(29mins){1740}', .false., 1740., group="compute", &
             &visibility=UI_VIS_DEVELOPER)
         ! add to ui_hash
@@ -400,7 +400,7 @@ contains
         ! computer controls
         call pick_extract%add_input(UI_COMP, nthr,   group="compute", visibility=UI_VIS_STANDARD)
         call pick_extract%add_input(UI_COMP, nparts, group="compute", visibility=UI_VIS_STANDARD)
-        call pick_extract%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management in seconds{1740}(29mins)',&
+        call pick_extract%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management',&
             &'in seconds(29mins){1740}', .false., 1740., group="compute", &
             &visibility=UI_VIS_ADVANCED)
         ! add to ui_hash
@@ -507,7 +507,7 @@ contains
         ! computer controls
         call preproc%add_input(UI_COMP, nparts, group="compute", visibility=UI_VIS_STANDARD)
         call preproc%add_input(UI_COMP, nthr,   group="compute", visibility=UI_VIS_STANDARD)
-        call preproc%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management in seconds{1740}(29mins)',&
+        call preproc%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management',&
             &'in seconds(29mins){1740}', .false., 1740., group="compute", &
             &visibility=UI_VIS_DEVELOPER)
         ! add to ui_hash
@@ -584,7 +584,7 @@ contains
         call sieve_cavgs%add_input(UI_COMP, nchunks,                          group="compute", visibility=UI_VIS_STANDARD)
         call sieve_cavgs%add_input(UI_COMP, nparts, required_override=.true., group="compute", visibility=UI_VIS_STANDARD)
         call sieve_cavgs%add_input(UI_COMP, nthr, group="compute", visibility=UI_VIS_STANDARD)
-        call sieve_cavgs%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management in seconds{1740}(29mins)',&
+        call sieve_cavgs%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and management',&
             &'in seconds(29mins){1740}', .false., 1740., group="compute", &
             &visibility=UI_VIS_ADVANCED)
         ! add to ui_hash

@@ -119,33 +119,6 @@ contains
     ! Shared defaults (kept private; no separate common module)
     ! --------------------------------------------------------------------
 
-    subroutine set_preprocess_defaults(cline)
-        class(cmdline), intent(inout) :: cline
-        ! General
-        call cline%set('oritype', 'mic')
-        if( .not. cline%defined('stream')  ) call cline%set('stream',  'no')
-        if( .not. cline%defined('mkdir')   ) call cline%set('mkdir',  'yes')
-        ! Motion correction
-        if( .not. cline%defined('trs')            ) call cline%set('trs',               20.)
-        if( .not. cline%defined('lpstart')        ) call cline%set('lpstart',            8.)
-        if( .not. cline%defined('lpstop')         ) call cline%set('lpstop',             5.)
-        if( .not. cline%defined('bfac')           ) call cline%set('bfac',              50.)
-        if( .not. cline%defined('mcconvention')   ) call cline%set('mcconvention', 'simple')
-        if( .not. cline%defined('eer_upsampling') ) call cline%set('eer_upsampling',      1)
-        if( .not. cline%defined('mcpatch')        ) call cline%set('mcpatch',         'yes')
-        if( .not. cline%defined('mcpatch_thres')  ) call cline%set('mcpatch_thres',   'yes')
-        if( .not. cline%defined('algorithm')      ) call cline%set('algorithm',     'patch')
-        ! CTF estimation
-        if( .not. cline%defined('pspecsz')         ) call cline%set('pspecsz',          512)
-        if( .not. cline%defined('hp_ctf_estimate') ) call cline%set('hp_ctf_estimate',  30.)
-        if( .not. cline%defined('lp_ctf_estimate') ) call cline%set('lp_ctf_estimate',   5.)
-        if( .not. cline%defined('dfmin')           ) call cline%set('dfmin',  DFMIN_DEFAULT)
-        if( .not. cline%defined('dfmax')           ) call cline%set('dfmax',  DFMAX_DEFAULT)
-        if( .not. cline%defined('ctfpatch')        ) call cline%set('ctfpatch',       'yes')
-        ! Extraction
-        if( .not. cline%defined('pcontrast') ) call cline%set('pcontrast', 'black')
-    end subroutine set_preprocess_defaults
-
     ! ====================================================================
     ! PREPROCESS (SHARED-MEMORY / WORKER)
     ! ====================================================================
@@ -155,7 +128,6 @@ contains
         class(preprocess_inmem_strategy), intent(inout) :: self
         type(parameters),                 intent(inout) :: params
         class(cmdline),                   intent(inout) :: cline
-        call set_preprocess_defaults(cline)
         call params%new(cline)
         if( params%scale_movies > 1.01 )then
             THROW_HARD('scale_movies cannot be > 1; exec_preprocess')
@@ -375,7 +347,6 @@ contains
         class(cmdline),                   intent(inout) :: cline
         type(string) :: cwd, gain_thumb_abspath
         integer      :: nmovies
-        call set_preprocess_defaults(cline)
         ! Parse parameters
         call params%new(cline)
         ! Set mkdir to no (avoid nested directory structure for workers)

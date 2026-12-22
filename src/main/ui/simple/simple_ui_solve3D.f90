@@ -139,7 +139,7 @@ contains
         ! <empty>
         ! search controls
         call prg%add_input(UI_SRCH, 'center', 'binary', 'Center reference volume(s)', 'Center reference volume(s) by their &
-        &center of gravity and map shifts back to the particles(yes|no){no}','', .false., 'no', group="model", &
+        &center of gravity and map shifts back to the particles, by default no(yes|no)','', .false., 'no', group="model", &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']), &
             &visibility=UI_VIS_ADVANCED)
         call prg%add_input(UI_SRCH, pgrp, group="model", visibility=UI_VIS_STANDARD)
@@ -178,7 +178,7 @@ contains
             &'particle''s own temperature within the cone about the committed pose where a rotation and shift move the '//&
             &'rim by less than the map''s FSC=0.5 resolution, each with its share of that posterior (an extra below 1% is '//&
             &'not inserted); the search and the final reconstruction use the committed pose alone; 1 is the committed '//&
-            &'pose alone, the single-draw run; gridding backend{1}', 'poses{1}', .false., 1., group="search", visibility=UI_VIS_ADVANCED)
+            &'pose alone, the single-draw run; gridding backend{3}', 'poses{3}', .false., 3., group="search", visibility=UI_VIS_ADVANCED)
         call prg%add_input(UI_SRCH, 'shift_prior', 'binary', 'Shift prior in the probability tables', &
             &'The tables'' shift refinements and seed estimates carry a Gaussian prior on the shift''s distance from the '//&
             &'seed, with the previous iteration''s shift variance as its width and the particle''s temperature converting '//&
@@ -224,7 +224,7 @@ contains
             &'Use lpstart/lpstop directly for solve3D low-pass stages instead of the size-derived limits(yes|no){no}','', .false., 'no', group="filter", visibility=UI_VIS_ADVANCED, &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']))
         call prg%add_input(UI_FILT, 'filt_mode', 'multi', 'Filtering mode', &
-            &'Filtering mode(none|nonuniform|nonuniform_lpset){nonuniform}; nonuniform_lpset promotes the &
+            &'Filtering mode, by default nonuniform(none|nonuniform|nonuniform_lpset); nonuniform_lpset promotes the &
             &NU frontier into an explicit merged-reference LP-set matching run','', .false., 'nonuniform', &
             &group="filter", visibility=UI_VIS_ADVANCED, &
             &choices=ui_choices([character(len=16) :: 'none', 'nonuniform', 'nonuniform_lpset']))
@@ -287,7 +287,7 @@ contains
         call solve3D_addon%add_input(UI_SRCH, nsample, group="search", visibility=UI_VIS_STANDARD)
         call solve3D_addon%add_input(UI_SRCH, mirr_proj, group='search', visibility=UI_VIS_ADVANCED)
         call solve3D_addon%add_input(UI_SRCH, 'overlap', 'num', 'Convergence overlap target', &
-            &'Required overlap of the searched particles'' assignments for early stopping when the last stage is stage 3{0.95}', &
+            &'Required overlap of the searched particles'' assignments for early stopping when the last stage is stage 3, by default 0.95', &
             &'overlap fraction', .false., .95, group="search", visibility=UI_VIS_ADVANCED)
         ! overridable settings of the frozen run: how the added particles are sampled and masked
         call solve3D_addon%add_input(UI_SRCH, 'balance', 'multi', 'Fractional-update sampling units', &

@@ -43,7 +43,7 @@ contains
             &choices=ui_choices([character(len=4) :: 'no', 'flex']), visibility=UI_VIS_ADVANCED)
         call reconstruct3D%add_input(UI_PARM, 'state', 'num', 'State to reconstruct', &
             &'Reconstruct only this state: with m_estimator=flex from its members, '//&
-            &'otherwise from the particles labelled with it{all states}', 'state index{all}', .false., 1.0, &
+            &'otherwise from the particles labelled with it. By default every state is reconstructed', 'state index', .false., 1.0, &
             &visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>
         ! <empty>

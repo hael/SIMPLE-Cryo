@@ -54,13 +54,21 @@ SUBROUTINE_START = re.compile(r"^\s*(?:module\s+)?subroutine\s+([a-z_][a-z0-9_]*
 SUBROUTINE_END = re.compile(r"^\s*end\s*(?:module\s+)?subroutine\s*([a-z_][a-z0-9_]*)?", re.IGNORECASE)
 CLINE_HELPER_CALL = re.compile(r"^\s*call\s+([a-z_][a-z0-9_]*)\s*\(.*\bcline\b", re.IGNORECASE)
 
+# The named constants each file declares, filled by with_file_constants.
+FILE_CONSTANTS: dict[Path, dict[str, set[str]]] = {}
+
 # These helpers are deliberately small command-default bundles.  Their direct
 # missing-key assignments are part of the caller's display-default evidence.
 TRACED_DEFAULT_HELPERS = {"set_automask2d_defaults", "set_refine2d_defaults"}
 
 # Commander execute methods that only forward the command line to one workflow
 # procedure: the workflow's missing-key assignments are the program's evidence.
-DELEGATED_WORKFLOWS = {"exec_solve2d_workflow", "exec_refine3d_workflow"}
+# The stream stages keep theirs in one setter each, called before the stage reads the line.
+DELEGATED_WORKFLOWS = {
+    "exec_solve2d_workflow", "exec_refine3d_workflow",
+    "set_preprocess_stream_cline", "set_initial_analysis_cline", "set_refpick_cline", "set_sieve_cline",
+    "set_pool2d_cline", "set_solve3d_cline",
+}
 
 # Stream project creation only supplies internal project identity and scheduler
 # metadata when a caller did not provide a project file.
@@ -142,6 +150,13 @@ def is_literal(value: str, constants: dict[str, str]) -> tuple[str | None, str]:
         return value.lower(), "literal"
     if NUMERIC_LITERAL.fullmatch(value):
         return value, "literal"
+    factors = [factor.strip() for factor in value.split("*")]
+    if len(factors) > 1 and all(NUMERIC_LITERAL.fullmatch(factor) for factor in factors):
+        # a product written out for its reader: 29*60 seconds
+        product = Decimal(1)
+        for factor in factors:
+            product *= Decimal(re.sub(r"[dD]", "e", re.sub(r"_[A-Za-z0-9_]+$", "", factor)))
+        return format(product.normalize(), "f"), "literal"
     constant = constants.get(value.lower())
     if constant is not None:
         return constant, "named_constant"
@@ -172,6 +187,26 @@ def extract_named_constants(paths: Iterable[Path]) -> dict[str, str]:
             if kind == "literal" and value is not None:
                 constants[match.group(1).lower()] = value
     return constants
+
+
+def with_file_constants(path: Path, constants: dict[str, str]) -> dict[str, str]:
+    """The constants a statement of this file sees: its own go before a shared one of the same name.
+
+    A name the file declares with two values, in two procedures, resolves to neither.
+    """
+    if path not in FILE_CONSTANTS:
+        values: dict[str, set[str]] = {}
+        pattern = re.compile(r"\bparameter\b.*::\s*([a-z_][a-z0-9_]*)\s*=\s*(.+)$", re.IGNORECASE)
+        for statement in logical_lines(path):
+            match = pattern.search(statement.text)
+            if match:
+                value, _ = is_literal(match.group(2), constants)
+                values.setdefault(match.group(1).lower(), set()).add("" if value is None else value)
+        FILE_CONSTANTS[path] = values
+    own = FILE_CONSTANTS[path]
+    result = {name: value for name, value in constants.items() if name not in own}
+    result.update({name: next(iter(found)) for name, found in own.items() if len(found) == 1 and "" not in found})
+    return result
 
 
 def extract_parameter_defaults(root: Path, constants: dict[str, str]) -> dict[str, dict]:
@@ -378,7 +413,7 @@ def parse_set_rule(root: Path, path: Path, statement: Statement, phase: str, con
 
 
 def make_rule(root: Path, path: Path, line: int, key: str, raw_value: str, rule: str, phase: str, constants: dict[str, str]) -> dict:
-    value, value_kind = is_literal(raw_value, constants)
+    value, value_kind = is_literal(raw_value, with_file_constants(path, constants))
     if value is None and rule == "forced":
         # An unconditional computed assignment is command orchestration, not a
         # default presented to a user.  Keep computed missing-key assignments
@@ -427,7 +462,7 @@ def extract_stream_routes(root: Path) -> dict[str, list[dict]]:
     statements = logical_lines(path)
     variable_types: dict[str, str] = {}
     for statement in statements:
-        match = re.match(r"^\s*type\s*\(\s*(stream_[a-z0-9_]+)\s*\)\s*::\s*([a-z_][a-z0-9_]*)", statement.text, re.IGNORECASE)
+        match = re.match(r"^\s*type\s*\(\s*((?:commander_)?stream_[a-z0-9_]+)\s*\)\s*::\s*([a-z_][a-z0-9_]*)", statement.text, re.IGNORECASE)
         if match:
             variable_types[match.group(2).lower()] = match.group(1).lower()
     routes: dict[str, list[dict]] = {}
@@ -735,6 +770,7 @@ def collect_program_overrides(root: Path, procedures: dict[str, list[Procedure]]
         else:
             routers, entry_rules = extract_entry_rules(root, executable, constants)
             routes = extract_router_routes(root, procedures, executable, routers, constants)
+        followed = 0
         for program, candidates in routes.items():
             if len(candidates) != 1:
                 continue
@@ -743,6 +779,7 @@ def collect_program_overrides(root: Path, procedures: dict[str, list[Procedure]]
             execute_method = resolve_execute_method(procedures, method_name)
             if execute_method is None:
                 continue
+            followed += 1
             evidence = list(entry_rules) + list(route["rules"]) + commander_rules(
                 root, execute_method, constants, helper_procedures
             )
@@ -754,6 +791,9 @@ def collect_program_overrides(root: Path, procedures: dict[str, list[Procedure]]
                     )
             if overrides:
                 result[(executable, program)] = overrides
+        if not followed:
+            # a renamed type once hid every stream program, and the interface showed the baselines instead
+            raise ValueError(f"no program of {executable} leads to a commander: the router's form changed")
     return result
 
 
@@ -823,7 +863,7 @@ def main() -> int:
     stream_paths = sorted((root / "src/main/stream").rglob("*.f90"))
     helper_paths = [root / "src/main/params/simple_default_clines.f90"]
     parameter_paths = [root / "src/main/params/simple_parameters.f90", root / "src/main/params/simple_parameters_core.f90"]
-    definition_paths = sorted((root / "src/defs").glob("*.f90"))
+    definition_paths = sorted((root / "src/defs").glob("*.f90")) + [root / "src/main/sieve/simple_ptcl_sieve.f90"]
     constants = extract_named_constants(parameter_paths + definition_paths + helper_paths + stream_paths)
     baselines = extract_parameter_defaults(root, constants)
     bindings = extract_parameter_bindings(root)

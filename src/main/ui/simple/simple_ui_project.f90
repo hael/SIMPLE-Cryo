@@ -756,6 +756,7 @@ contains
         call selection%add_input(UI_PARM, nran, &
             &visibility=UI_VIS_ADVANCED)
         call selection%add_input(UI_PARM, ctfresthreshold, &
+            &help_override='Reject the micrographs whose CTF resolution (in A) is above this. By default none is rejected for it', &
             &visibility=UI_VIS_ADVANCED)
         call selection%add_input(UI_PARM, icefracthreshold, &
             &visibility=UI_VIS_ADVANCED)

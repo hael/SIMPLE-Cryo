@@ -20,7 +20,7 @@ May 21, 2026
 - `scripts/`: generated runtime helpers, install helpers, and utility scripts.
 - `nice/`: NICE Django GUI, classic batch GUI, stream GUI, and local launcher support.
 - `AI_notes/`: the record the agents and the maintainer keep: policies, code map, one note per piece of work.
-- `docs/`: MkDocs website pages, installation, user and developer guides, release notes, site assets,
+- `docs/`: MkDocs website pages, installation, user and developer guides, site assets,
   and the [beta-galactosidase tutorial](../../../tutorials/betagal/index.md).
 - `build/`: generated local build artifacts; useful for inspection, not source.
 
