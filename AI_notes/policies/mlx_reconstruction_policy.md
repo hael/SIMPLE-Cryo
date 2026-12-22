@@ -8,7 +8,9 @@ The [reconstruct3D policy](3D/reconstruct3D_policy.md) defines the reconstructio
 
 `mlx=no` (default) runs on the CPU and skips the GPU probe. `mlx=auto` tries the GPU and logs the reason for a CPU
 fallback if the build, device, memory budget or startup trial cannot support the step. `mlx=yes` requires the
-MLX build and a successful GPU preflight. After the route is selected, an execution failure stops the run under
+MLX build and a successful GPU preflight. One check is not a reason to stop under `mlx=yes`: a card whose memory
+cannot hold the master's PCG (below) leaves that solve to the host under either GPU key, so a card too small for the
+final reconstruction still runs the parts. After the route is selected, an execution failure stops the run under
 either GPU key. The reconstruction master opens its route with the same routine as the matching parts
 (`open_gpu_route`; a budget of one part, as the master solves alone) and selects it for its own workload; the parts
 of a distributed run receive the route their master chose (`yes` or `no`, the
@@ -23,9 +25,10 @@ The device's sizes are the port's (`rec_device_peak_bytes`, `rec_device_resident
 assembly the same peak, resident vectors and cache. One test decides the fit in both places (`rec_device_fit`, on the
 padded side, the share and the largest buffer): one complex padded volume within the largest buffer, the padded peak
 and the resident vectors within the share, a size whose working set would overflow the byte counter refused; a
-negative limit is unknown and refuses nothing. The factory's setup (`plan_rec_fft`) takes the CPU route with the
-bytes needed and available when it fails; under `mlx=yes` the plan refuses the run before any part starts, under
-`mlx=auto` the master's step alone falls back to the host and is charged its host PCG memory.
+negative limit is unknown and refuses nothing. When the fit fails, the factory's setup (`plan_rec_fft`) takes the
+CPU route with the bytes needed and available (`compute_route%no_room`), under `mlx=yes` as under `mlx=auto`: the
+master's step alone solves on the host, the plan charges it its host PCG memory, and the parts keep the route of the
+key. The fit refuses no run; a device the library refuses at its start-up trial does, under `mlx=yes`.
 Before selecting the GPU it evaluates a forward and inverse transform at the requested size.
 
 The cache holds reusable allocations. Its target is twice the live estimate. The shared budget accounts for eight native float32 volumes

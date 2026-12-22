@@ -18,7 +18,9 @@ gave.
 - `mlx` (`no` by default, `yes`, `auto`) is the route of every part: a plan has lanes of one kind. `no` never looks
   at the GPU; `yes` makes no plan without a usable GPU that holds a part; `auto` takes the CPU there. A part's
   route is the `mlx` of its job description, `yes` or `no`, never `auto`: the master decides once for every part
-  (`parts_mlx_key`, `src/main/mlx/simple_gpu_open.f90`).
+  (`parts_mlx_key`, `src/main/mlx/simple_gpu_open.f90`). The master's PCG is not a part: where the card cannot hold
+  it (`rec_device_fit`), it solves on the host under `yes` as under `auto` (`compute_route%no_room`), and the plan
+  charges it so; under `yes` a refine3D model cube that does not fit beside a PCG that does still refuses.
 - `nparts` above 0 is the number of parts. `nparts=0` asks for the planned layout: the local backend only, every
   part at once, so `ncunits` is refused. Without `nparts` a program runs in shared memory.
 - `nthr` above 0 is the threads of each part. Left out or 0 (`params%l_nthr_absent`), the cores are divided evenly

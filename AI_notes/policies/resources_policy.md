@@ -159,10 +159,11 @@ function beside its allocation, and remeasure; never raise S instead.
   follow each other while the resident vectors and the kept cache stay. The nonuniform filter's bank on the card
   (`nu_filter_device_fit`: one complex half spectrum within the largest buffer, four volumes a label and fourteen
   working volumes within the share less the PCG's resident vectors) is fitted by the pass and charged the same way
-  (`NU bank beyond the PCG peak`). Under `yes` a plan whose master step or
-  lanes' insertion fails is refused before any part starts, with
-  the role, the phase and the requested and available bytes; under `auto` a master step that does not fit solves on
-  the host and is charged its host vectors, and lanes whose insertion does not fit at any count take the CPU route.
+  (`NU bank beyond the PCG peak`). A master whose PCG does not fit solves on the host under either key and is
+  charged its host vectors, while its parts keep the GPU: a card too small for the native final still runs them.
+  Under `yes` a plan whose refine3D master's model cube does not fit beside the PCG, or whose lanes' insertion
+  fails, is refused before any part starts, with the role and the requested and available bytes; under `auto` that
+  master solves on the host, and lanes whose insertion does not fit at any count take the CPU route.
   The charges of a plan and of each admission are one evaluation (`resource_plan%charges`): a lane's host bytes, on
   the GPU with its device demand and cache limit where the memory is shared, and the master's host bytes with its
   device steps where the memory is shared, at the start and at every admission.

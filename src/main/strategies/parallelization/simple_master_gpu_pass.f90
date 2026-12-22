@@ -97,7 +97,7 @@ contains
     end subroutine log_fallback
 
     ! The PCG's device of the padded box will be asked of this run's passes: where it does not fit the device alone
-    ! the route falls back now (a required route stops), so the model and the assembly take one route from the first
+    ! the pass takes the host now under any key, so the model and the assembly take one route from the first
     ! iteration; where it fits, its resident vectors are held, and the model's cube is fitted beside them
     subroutine expect_rec_device( self, padded )
         use simple_rec_device_factory, only: plan_rec_fft

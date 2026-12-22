@@ -17,8 +17,8 @@ contains
 
     ! The device of a padded lattice of padded voxels a side, on a GPU route opened for the master (open_gpu_route)
     ! within its budget and the step's session, counting on traffic; all three must outlive it. A padded set that the
-    ! budget does not hold, or a device the library refuses, falls back (a refusal under mlx=yes): device is then not
-    ! allocated, and the session's owner still closes it
+    ! budget does not hold solves on the host under any key; a device the library refuses falls back (a refusal under
+    ! mlx=yes). device is then not allocated, and the session's owner still closes it
     subroutine make_rec_device( session, route, budget, padded, traffic, device )
         type(gpu_session), target,      intent(inout) :: session
         type(compute_route),            intent(inout) :: route
@@ -50,8 +50,8 @@ contains
     end subroutine make_rec_device
 
     ! A single half on the budget: the fit (rec_device_fit) of the padded set within the share and the largest buffer,
-    ! the resident vectors held, and the cap of the cache it keeps, what the share leaves (zero at an exact fit); the
-    ! route falls back, with the bytes, where the padded set does not fit
+    ! the resident vectors held, and the cap of the cache it keeps, what the share leaves (zero at an exact fit); where
+    ! the padded set does not fit, the master solves on the host under any key (no_room), with the bytes
     subroutine plan_rec_fft( padded, budget, route, cache )
         use simple_rec_device, only: rec_device_fit, REC_FIT_COUNTER, REC_FIT_BUFFER, REC_FIT_SHARE
         integer,             intent(in)    :: padded
@@ -69,12 +69,12 @@ contains
                 if( padded < 1 )then
                     call route%fall_back('invalid padded FFT size')
                 else
-                    call route%fall_back('padded FFT working set exceeds the byte counter')
+                    call route%no_room('padded FFT working set exceeds the byte counter')
                 endif
             case( REC_FIT_BUFFER )
-                call route%fall_back('padded FFT exceeds the maximum GPU buffer size')
+                call route%no_room('padded FFT exceeds the maximum GPU buffer size')
             case( REC_FIT_SHARE )
-                call route%fall_back('padded reconstruction exceeds the GPU memory budget: the master step (PCG) needs '//&
+                call route%no_room('padded reconstruction exceeds the GPU memory budget: the master step (PCG) needs '//&
                     &bytes_gb(need)//' GB against a share of '//bytes_gb(share)//' GB')
             case DEFAULT
                 call budget%hold_resident(rec_device_resident_bytes(padded))

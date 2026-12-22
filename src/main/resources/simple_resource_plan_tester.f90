@@ -511,8 +511,8 @@ contains
     end subroutine test_nu_bank_fit
 
     ! solve3D's children at a box of 240 on the 112-processor workstation with a card of 8 GiB: the native final's
-    ! PCG needs 13.18 GiB (128 bytes a voxel of the twice padded box) against the 7 GiB a single lane's share holds,
-    ! so the plan is refused before any worker starts, at any lane count
+    ! PCG needs 13.18 GiB (128 bytes a voxel of the twice padded box) against the 7 GiB the master has alone, so it
+    ! solves on the host under any key: the plan of mlx=yes is mlx=auto's, its parts on the GPU
     subroutine test_children_pcg_card()
         use simple_parameters,      only: parameters
         use simple_refine3D_demand, only: plan_allowed
@@ -523,6 +523,7 @@ contains
         type(node)          :: described
         type(allowance)     :: allowed
         type(resource_plan) :: plan
+        character(len=:), allocatable :: plan_auto
         write(*,'(A)') 'test_children_pcg_card'
         call assert_true(rec_device_peak_bytes(480) == 14155776000_int64, 'the PCG at a padded box of 480: 13.18 GiB')
         call assert_true(rec_device_peak_bytes(480) > CARD - gpu_runtime_reserve(.false.), 'more than one lane''s 7 GiB')
@@ -533,13 +534,20 @@ contains
         params%box_crop      = 240
         params%smpd_crop     = 1.3
         params%pgrp          = 'c1'
-        params%mlx           = 'yes'
         params%l_nthr_absent = .true.
         call described%new_described(112, 256_int64 * GB, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
+        params%mlx = 'auto'
+        call plan_allowed(params, allowed, 2_int64 * GB, .true., plan, described%gpu_why_not())
+        call assert_true(plan%fits(), 'mlx=auto: the children plan beside a master on the host: '//plan%why_not())
+        call assert_true(plan%gpu_lanes() >= 1 .and. plan%gpu_lanes() == plan%lanes(), 'mlx=auto: every lane is on the GPU')
+        plan_auto = plan%describe()
+        call plan%kill
+        params%mlx = 'yes'
         call plan_allowed(params, allowed, 2_int64 * GB, .true., plan, described%gpu_why_not())
         if( plan%fits() ) write(*,'(A)') 'children on 8 GiB '//plan%describe()
-        call assert_false(plan%fits(), 'mlx=yes: a card whose share cannot hold the PCG gets no plan')
+        call assert_true(plan%fits(), 'mlx=yes: a card whose share cannot hold the PCG still plans: '//plan%why_not())
+        call assert_char(plan_auto, plan%describe(), 'mlx=yes: the plan of mlx=auto, the master charged its host PCG')
         call plan%kill
         call allowed%kill
         call described%kill
@@ -636,6 +644,7 @@ contains
             call plan_rec_fft(PADDED, budget, route, cache)
             if( delta < 0 )then
                 call assert_false(route%on_gpu(), 'the PCG does not fit a byte below its peak and resident vectors')
+                call assert_false(route%refused(), 'and solves on the host under mlx=yes: '//route%why())
             else
                 call assert_true(route%on_gpu(), 'the PCG fits its peak and resident vectors '//int2str(delta)//' byte(s) over')
                 call assert_true(cache == int(delta, int64), 'and keeps the cache that is left: '//int2str(delta))

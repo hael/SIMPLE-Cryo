@@ -214,9 +214,9 @@ contains
     ! line gives it, the cores divided evenly over the lanes otherwise. The lanes are the most that fit, from one
     ! per team down. They are charged a refine3D iteration, or with l_children a reconstruction of every particle at
     ! the particles' box (children_demands), made anew at each lane count's team and particles per part. On the GPU
-    ! the plan takes the devices' own fit tests: the master's PCG on the device alone (master_gpu_fit; under auto a
-    ! master that does not fit solves on the host and is charged so) and each lane's insertion in its work share
-    ! (lanes_insert_fit); under yes a plan that fails either is refused before any part starts
+    ! the plan takes the devices' own fit tests: the master's on the device alone (master_gpu_fit: a PCG that does not
+    ! fit solves on the host under any key, and is charged so; a model cube that does not fit beside it too, under auto)
+    ! and each lane's insertion in its work share (lanes_insert_fit); under yes a cube or an insertion that fails refuses
     subroutine plan_allowed( params, allowed, held, l_children, plan, why_no_gpu )
         use simple_node,           only: allowance
         use simple_resource_plan,  only: resource_plan, most_lanes, PLAN_NO_GPU, PLAN_NO_MEMORY
@@ -230,7 +230,7 @@ contains
         type(demand) :: part_cpu, part_gpu, master
         character(len=:), allocatable :: why_master, why_insert
         integer :: nupd, nptcls_part, nlanes, nparts, team, lane_team, box_master, box_part
-        logical :: l_gpu, l_required, l_master_gpu, l_tried
+        logical :: l_gpu, l_required, l_master_gpu, l_pcg_room, l_tried
         l_required = trim(params%mlx) == 'yes'
         l_gpu      = trim(params%mlx) /= 'no' .and. allowed%gpus() > 0
         if( l_required .and. .not. l_gpu )then
@@ -257,9 +257,9 @@ contains
         why_insert = ''
         l_master_gpu = l_gpu
         if( l_gpu )then
-            l_master_gpu = master_gpu_fit(allowed, box_master, merge('final    ', 'assembly ', l_children), why_master, &
-                &.not. l_children)
-            if( .not. l_master_gpu .and. l_required )then
+            call master_gpu_fit(allowed, box_master, .not. l_children, l_pcg_room, l_master_gpu, why_master)
+            ! a PCG the card does not hold leaves the master on the host under any key, the parts on the GPU
+            if( l_pcg_room .and. .not. l_master_gpu .and. l_required )then
                 call plan%refuse(PLAN_NO_MEMORY, why_master)
                 call part_cpu%kill
                 call part_gpu%kill
@@ -303,21 +303,20 @@ contains
         call master%kill
     end subroutine plan_allowed
 
-    ! The master's PCG on the device alone, as its step runs (no part shares the device then): rec_device_fit of the
-    ! twice padded box against the device less the runtime's reserve and the largest buffer; then, for refine3D, the
-    ! model's cube beside the PCG's resident vectors (projector_volume_fit); why names the role, the phase and the
-    ! bytes when one does not fit
-    logical function master_gpu_fit( allowed, box, phase, why, l_model ) result( l_fits )
+    ! The master's steps on the device alone, as they run (no part shares the device then): l_pcg, rec_device_fit of the
+    ! twice padded box against the device less the runtime's reserve and the largest buffer; l_fits, that and, for
+    ! refine3D (l_model), the model's cube beside the PCG's resident vectors (projector_volume_fit), why its bytes
+    subroutine master_gpu_fit( allowed, box, l_model, l_pcg, l_fits, why )
         use simple_node,             only: allowance
         use simple_defs,             only: OSMPL_PAD_FAC, KBWINSZ
         use simple_gpu_budget,       only: gpu_budget
-        use simple_rec_device,       only: rec_device_fit, rec_device_resident_bytes, REC_FIT_OK, REC_FIT_BUFFER
+        use simple_rec_device,       only: rec_device_fit, rec_device_resident_bytes, REC_FIT_OK
         use simple_projector_device, only: projector_volume_fit, PROJ_FIT_OK, PROJ_FIT_BUFFER
         class(allowance),              intent(in)  :: allowed
         integer,                       intent(in)  :: box
-        character(len=*),              intent(in)  :: phase
-        character(len=:), allocatable, intent(out) :: why
         logical,                       intent(in)  :: l_model
+        logical,                       intent(out) :: l_pcg, l_fits
+        character(len=:), allocatable, intent(out) :: why
         type(gpu_budget) :: budget
         integer(int64)   :: share, need, room
         integer          :: status
@@ -326,16 +325,10 @@ contains
         share = -1_int64
         if( budget%device_memory() > 0 ) share = budget%share_bytes()
         call rec_device_fit(OSMPL_PAD_FAC * box, share, budget%largest_buffer(), status, need, room)
-        l_fits = status == REC_FIT_OK
+        l_pcg  = status == REC_FIT_OK
+        l_fits = l_pcg
         why    = ''
-        if( .not. l_fits )then
-            if( status == REC_FIT_BUFFER )then
-                why = 'mlx=yes: the master''s '//trim(phase)//' PCG exceeds the GPU''s largest buffer'
-            else
-                why = 'mlx=yes: the master''s '//trim(phase)//' PCG needs '//gb_str(need)//' GB of the GPU against the '// &
-                    &gb_str(share)//' GB it has alone'
-            endif
-        else if( l_model )then
+        if( l_pcg .and. l_model )then
             call budget%hold_resident(rec_device_resident_bytes(OSMPL_PAD_FAC * box))
             room = budget%room_bytes()
             call projector_volume_fit(box, OSMPL_PAD_FAC * box, KBWINSZ, room, budget%largest_buffer(), status, need)
@@ -348,7 +341,7 @@ contains
             endif
         endif
         call budget%kill
-    end function master_gpu_fit
+    end subroutine master_gpu_fit
 
     ! Each of nlanes GPU lanes inserts a part's planes of the box's full band (rec_insert_fits) in its work share, as
     ! its budget makes it; why names the role, the phase and the bytes when it does not fit

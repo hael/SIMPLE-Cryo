@@ -148,6 +148,15 @@ profile in `~/agent_runs/master_flow_probe`):
     quality drop on the GPU route.
 20. (Ruling of 2026-12-17) No step is kept or skipped by its share: a step is kept if it is faster at equal quality,
     faster meaning a gain above 30 % in its own time.
+21. (Ruling of 2026-12-21, maintainer) A master's PCG that the card cannot hold solves on the host under `mlx=yes` as
+    under `auto` (`compute_route%no_room` in `plan_rec_fft`), and the plan charges it its host vectors; the parts keep
+    the GPU. This replaces Phase 3's refusal under `yes` of a plan whose master's PCG does not fit, which stopped a
+    `solve3D` at box 256 on a 16 GB card (the final's PCG charged 18.3 GB against 16.0 GB) before any part ran. A
+    model cube that does not fit beside a PCG that does still refuses under `yes`. Measured on the dell's RTX PRO
+    2000 Blackwell (beta-galactosidase, 5,513 particles, box 256, `pgrp=d2`, `nparts=0 mlx=yes`): the refine3D
+    master's MLX allocator peak was 91 to 118 bytes a padded voxel at padded sides 176 to 324 (0.71 to 0.92 of the
+    128-byte allowance, against 0.57 to 0.59 on Metal), so the allowance is not loose on CUDA and stays; the final
+    on the host took 26.8 s of a 7 min 52 s run (FSC 0.143 at 3.67 A direct, 3.44 A corrected).
 
 Defaults taken without a question: the names `simple_master_gpu_pass`, `simple_halfmap_device`,
 `simple_nu_filter_device` with their factories and `_mlx` devices; constants in the owning `simple_defs_<domain>.f90`;

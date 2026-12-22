@@ -130,7 +130,7 @@ contains
     end subroutine test_route_table
 
     ! a GPU route that could not be built falls back under auto and is refused under yes; a step without a GPU
-    ! form is the CPU route under any key
+    ! form, or one the device has no room for, is the CPU route under any key, and a refused route stays refused
     subroutine test_fall_back_and_no_form()
         type(compute_route) :: r
         write(*,'(A)') 'test_fall_back_and_no_form'
@@ -147,6 +147,18 @@ contains
         call r%no_gpu_form('this pass')
         call assert_false(r%on_gpu() .or. r%refused() .or. r%needs_look(), 'yes: a step without a GPU form runs on the CPU')
         call assert_char('CPU (mlx=yes: this pass has no GPU route)', r%describe(), 'and says so')
+        call r%new('yes', .true.)
+        call r%look(.true., .true., .true., '')
+        call r%no_room('the PCG needs 2 GB against 1 GB')
+        call assert_false(r%on_gpu() .or. r%refused() .or. r%needs_look(), 'yes: a step without room runs on the CPU')
+        call assert_char('CPU (mlx=yes: the PCG needs 2 GB against 1 GB)', r%describe(), 'and gives the bytes')
+        call r%new('auto', .true.)
+        call r%look(.true., .true., .true., '')
+        call r%no_room('the PCG needs 2 GB against 1 GB')
+        call assert_false(r%on_gpu() .or. r%refused(), 'auto: a step without room runs on the CPU')
+        call r%new('yes', .false.)
+        call r%no_room('the PCG needs 2 GB against 1 GB')
+        call assert_true(r%refused() .and. .not. r%on_gpu(), 'yes without MLX: a step without room is still refused')
         call r%kill
     end subroutine test_fall_back_and_no_form
 

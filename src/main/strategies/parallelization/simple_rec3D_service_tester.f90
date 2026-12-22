@@ -343,7 +343,8 @@ contains
         call route%new('yes',.true.)
         call route%look(.true.,.false.,.false.,'')
         call plan(512,128*GIB,GIB/2)
-        call assert_true(route%refused(), 'required reconstruction rejects an oversized individual FFT buffer')
+        call assert_true(.not.route%on_gpu() .and. .not.route%refused(), &
+            &'required reconstruction solves on the host when one FFT buffer exceeds the largest the device allocates')
         call budget%kill
 
     contains

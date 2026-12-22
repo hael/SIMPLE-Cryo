@@ -22,6 +22,7 @@ type :: compute_route
     procedure :: needs_look
     procedure :: look
     procedure :: no_gpu_form
+    procedure :: no_room
     procedure :: fall_back
     procedure :: on_gpu
     procedure :: required
@@ -106,6 +107,17 @@ contains
         self%refuse  = .false.
         self%reason  = 'mlx='//self%key//': '//trim(what)//' has no GPU route'
     end subroutine no_gpu_form
+
+    ! the device cannot hold the step's working set (why_not names the bytes): the CPU route under any key, since a
+    ! size the card lacks room for is no fault of the GPU; a route already refused stays refused
+    subroutine no_room( self, why_not )
+        class(compute_route), intent(inout) :: self
+        character(len=*),     intent(in)    :: why_not
+        self%gpu     = .false.
+        self%pending = .false.
+        if( self%refuse ) return
+        self%reason  = 'mlx='//self%key//': '//trim(why_not)
+    end subroutine no_room
 
     ! the GPU route could not be built (the device's construction or load was refused): the CPU route under
     ! mlx=auto, a refusal under mlx=yes

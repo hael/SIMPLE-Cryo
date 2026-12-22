@@ -55,7 +55,8 @@ contains
         call test_master_pass('the master''s pass', START_CAP(1))
         call test_master_pass('the master''s next pass', START_CAP(2))
         call test_master_pass_model_first
-        call test_master_pass_no_fit
+        call test_master_pass_no_fit('auto')
+        call test_master_pass_no_fit('yes')
         call test_release_nested
         call test_no_session(gpu)
         call gpu%kill
@@ -278,35 +279,37 @@ contains
         call check_state(LABEL//', closed', .false., START_CAP(1))
     end subroutine test_master_pass_model_first
 
-    ! a PCG that cannot fit the device decides the pass's route at the model: under mlx=auto no device is made, the
-    ! GPU is given back at once, and the model and the assembly both run on the host
-    subroutine test_master_pass_no_fit
+    ! a PCG that cannot fit the device decides the pass's route at the model, under mlx=auto and mlx=yes alike: no
+    ! device is made, the GPU is given back at once, and the model and the assembly both run on the host
+    subroutine test_master_pass_no_fit( key )
         use simple_master_gpu_pass,  only: master_gpu_pass
         use simple_projector_device, only: projector_device
-        character(len=*), parameter :: LABEL  = 'a PCG too large for the device'
-        integer,          parameter :: PADDED = 8192 ! its padded set is tens of terabytes
+        character(len=*), intent(in) :: key
+        integer, parameter :: PADDED = 8192 ! its padded set is tens of terabytes
         type(master_gpu_pass) :: pass
         class(rec_device),       allocatable :: pcg
         class(projector_device), allocatable :: proj
+        character(len=:),        allocatable :: label
         type(gpu_traffic) :: tally
         integer(int64)    :: limit, peak, cached
         logical           :: on_gpu
+        label = 'a PCG too large for the device (mlx='//key//')'
         call set_gpu_library_state(.false., START_CAP(2))
-        call pass%open('auto')
+        call pass%open(key)
         call gpu_library_state(on_gpu, limit)
-        call assert_true(on_gpu, LABEL//': the pass opens on the GPU')
+        call assert_true(on_gpu, label//': the pass opens on the GPU')
         call pass%expect_rec_device(PADDED)
-        call check_state(LABEL//', after the fit', .false., START_CAP(2))
+        call check_state(label//', after the fit', .false., START_CAP(2))
         call pass%lend_projector(PADDED / 2, PADDED, proj)
-        call assert_false(allocated(proj), LABEL//': no projector on the host route')
+        call assert_false(allocated(proj), label//': no projector on the host route')
         call pass%lend_rec_device(PADDED, pcg)
-        call assert_false(allocated(pcg), LABEL//': no PCG device on the host route')
+        call assert_false(allocated(pcg), label//': no PCG device on the host route')
         tally = pass%tally()
         call assert_true(tally%peak_bytes() == -1_int64 .and. tally%cache_bytes() == -1_int64, &
-            &LABEL//': the host route reports no device memory')
+            &label//': the host route reports no device memory')
         call pass%close(peak, cached)
-        call assert_true(peak == -1_int64, LABEL//': the close reports no peak')
-        call check_state(LABEL//', closed', .false., START_CAP(2))
+        call assert_true(peak == -1_int64, label//': the close reports no peak')
+        call check_state(label//', closed', .false., START_CAP(2))
     end subroutine test_master_pass_no_fit
 
     ! the cache is given back while a session is open and again after it: a release between two sessions' kills does
