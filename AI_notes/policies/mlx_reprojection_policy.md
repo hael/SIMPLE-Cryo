@@ -46,7 +46,9 @@ The real volume of a half (or, through `project`, the host's expanded volume) is
 are projected in tiles whose bank takes at most 256 MiB on the device, and each tile is fetched and copied into
 the calculator's bank. Before the upload the host checks that every sample's window lies inside the expanded
 volume, since the kernel has no bounds test; a cube above the device's largest buffer is refused, and both entries
-fit the cube's working set (`projector_volume_bytes`: the volume, the padded box, its half spectrum and six cubes)
+fit the cube's working set (`projector_volume_bytes`: the volume, the padded box, its half spectrum and ten cubes,
+the count that holds the library's measured peak of a build, 9.2 to 9.3 cubes at boxes 88 to 364; `test_model_cube_fit`
+pins the measurements)
 where the route is selected: the distributed master's pass to the share less the PCG's resident vectors, shared
 memory to the share (`projector_volume_fit` in `open_model_projector`), so a cube without room is a fallback under
 `auto` and a stop under `yes` before the model, not a failure in it. The device is killed and MLX's cache cleared

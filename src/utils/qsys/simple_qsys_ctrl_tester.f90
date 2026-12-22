@@ -42,9 +42,21 @@ contains
         call test_worker_refused_parts()
         call test_part_script_bytes()
         call test_assignment_line_threads()
+        call test_dealt_lane()
         call test_local_parts_run()
         call test_local_part_fails_before_sentinel()
     end subroutine run_all_qsys_ctrl_tests
+
+    ! the dealing rule: the jobs go to the lanes in turn, a job has the same lane whenever it is dealt, and with
+    ! more jobs than lanes a lane takes every nlanes-th job
+    subroutine test_dealt_lane()
+        integer :: ijob
+        write(*,'(A)') 'test_dealt_lane'
+        call assert_true(all([(dealt_lane(ijob, 3), ijob=1,7)] == [1, 2, 3, 1, 2, 3, 1]), 'three lanes take the jobs in turn')
+        call assert_true(all([(dealt_lane(ijob, 2), ijob=1,3)] == [1, 2, 1]), 'two lanes: lane 1 takes jobs 1 and 3')
+        call assert_true(all([(dealt_lane(ijob, 1), ijob=1,4)] == 1), 'one lane takes them all')
+        call assert_int(1, dealt_lane(2, 0), 'no lane count: the first lane')
+    end subroutine test_dealt_lane
 
     ! the second part's script of the local queue and of the persistent workers' dispatch, line for line;
     ! only the local one is made executable (a worker runs its script through bash)

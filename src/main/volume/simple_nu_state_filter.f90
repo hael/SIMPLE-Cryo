@@ -13,7 +13,7 @@ use simple_nu_filter,    only: setup_nu_dmats, optimize_nu_cutoff_finds, nu_filt
     &get_nu_filter_bank_finest_lp, write_nu_local_resolution_map, get_nu_filter_timings, nu_filtered_halves
 implicit none
 
-public :: prepare_nu_reference_envelope
+public :: prepare_nu_reference_envelope, soften_envelope
 public :: nonuniform_filter_state, nu_state_filter_timings, nu_aux_member
 private
 #include "simple_local_flags.inc"
@@ -47,20 +47,22 @@ contains
     ! Taper the optimised cutoffs with the density window or the current pair's evidence envelope.
     ! In density mode the caller supplies the published PCG window when available. In evidence mode
     ! only the prior-free pair's actual window can calibrate the solvent null.
-    subroutine prepare_nu_reference_envelope( params, even, odd, fname, density_window, timings )
-        use simple_defs_nu_filter, only: NU_ENV_MIN_COMPONENT_FRACTION, NU_ENV_GROW_A, NU_ENV_EDGE_A
-        use simple_image_msk,      only: image_msk
-        use simple_nu_filter,      only: segment_nu_evidence, taper_nu_cutoffs
+    subroutine prepare_nu_reference_envelope( params, even, odd, fname, density_window, timings, device )
+        use simple_defs_nu_filter,   only: NU_ENV_MIN_COMPONENT_FRACTION, NU_ENV_GROW_A, NU_ENV_EDGE_A
+        use simple_image_msk,        only: image_msk
+        use simple_nu_filter,        only: segment_nu_evidence, taper_nu_cutoffs
+        use simple_nu_filter_device, only: nu_filter_device
         class(parameters),                       intent(in)    :: params
         class(image),                            intent(in)    :: even, odd
         class(string),                           intent(in)    :: fname
         class(image),                  optional, intent(in)    :: density_window
         type(nu_state_filter_timings), optional, intent(inout) :: timings
+        class(nu_filter_device),       optional, intent(inout) :: device ! the envelopes' growth, edge and filled holes on the GPU
         logical, allocatable :: signal(:,:,:)
         type(image_msk)         :: density, envelope
         type(image)             :: average, core, dilated
         logical                 :: valid
-        integer                 :: components, kept
+        integer                 :: components, kept, binwidth, edge
         real                    :: smpd
         integer(timer_int_kind) :: t_step
         logical                 :: l_time
@@ -74,11 +76,12 @@ contains
         call average%copy(even)
         call average%add(odd)
         call average%mul(0.5)
+        call density%automask3D_field(params, average, .false., binwidth, edge, lp_override=params%envmsklp, l_report=.false.)
         if( present(density_window) )then
-            call density%automask3D(params, average, .false., lp_override=params%envmsklp, l_report=.false., &
-                &core=core, dilated=dilated)
+            call core%copy(density)
+            call soften_envelope(density, .false., binwidth, edge, device, dilated)
         else
-            call density%automask3D(params, average, .false., lp_override=params%envmsklp, l_report=.false.)
+            call soften_envelope(density, .false., binwidth, edge, device)
         endif
         call average%kill
         if( l_time ) timings%env_automask = timings%env_automask + toc(t_step)
@@ -94,8 +97,9 @@ contains
         if( l_time ) timings%env_segment = timings%env_segment + toc(t_step)
         if( valid )then
             if( l_time ) t_step = tic()
-            call envelope%envmask3D_from_lmask(signal, smpd, max(1,nint(NU_ENV_GROW_A/smpd)), max(1,nint(NU_ENV_EDGE_A/smpd)), &
-                &NU_ENV_MIN_COMPONENT_FRACTION, .true., components, kept)
+            call envelope%components_from_lmask(signal, smpd, NU_ENV_MIN_COMPONENT_FRACTION, components, kept)
+            if( kept > 0 ) call soften_envelope(envelope, .true., max(1,nint(NU_ENV_GROW_A/smpd)), &
+                &max(1,nint(NU_ENV_EDGE_A/smpd)), device)
             if( l_time ) timings%env_grow = timings%env_grow + toc(t_step)
             valid = kept > 0
         endif
@@ -125,12 +129,49 @@ contains
 
     end subroutine prepare_nu_reference_envelope
 
+    ! A binary field's passes into an envelope (its holes filled when asked, the growth, the soft edge): on the
+    ! filter's device when one is given, whose result is the mask's own to the bit, else, or when the device's reach
+    ! does not settle, by the mask itself. dilated takes the grown field before its edge
+    subroutine soften_envelope( mask, l_fill_holes, binwidth, edge, device, dilated )
+        use simple_image_bin,        only: cos_edge_weights
+        use simple_image_msk,        only: image_msk
+        use simple_nu_filter_device, only: nu_filter_device, NU_SOFTEN_UNSETTLED
+        class(image_msk),                  intent(inout) :: mask
+        logical,                           intent(in)    :: l_fill_holes
+        integer,                           intent(in)    :: binwidth, edge
+        class(nu_filter_device), optional, intent(inout) :: device
+        class(image),            optional, intent(inout) :: dilated
+        character(len=:), allocatable :: message
+        integer,          allocatable :: field(:,:,:)
+        real,             allocatable :: soft(:,:,:)
+        integer :: status
+        if( present(device) )then
+            call mask%get_imat(field)
+            allocate(soft(size(field,1),size(field,2),size(field,3)))
+            if( l_fill_holes .and. field(1,1,1) > 0 ) THROW_WARN('foreground touches the corner, holes not filled; soften_envelope')
+            call device%soften(field > 0, l_fill_holes, binwidth, edge, cos_edge_weights(edge), soft, status, message)
+            if( status == 0 )then
+                call mask%take_softened(soft)
+                if( present(dilated) )then
+                    call dilated%new(mask%get_ldim(), mask%get_smpd())
+                    call dilated%set_rmat(merge(1., 0., soft >= 1.), .false.)
+                endif
+                return
+            endif
+            if( status /= NU_SOFTEN_UNSETTLED ) THROW_HARD('the envelope''s passes on the device: '//message)
+            write(logfhandle,'(A)') log_item('NU ENVELOPE', 'the passes run on the host: '//message)
+        endif
+        call mask%soften(l_fill_holes, binwidth, edge, dilated)
+    end subroutine soften_envelope
+
     ! NU competition for one state on the base pair; the base and ML pairs are both killed here, the ML pair
     ! offered to the bank only when l_use_aux. res0143 caps the bank and is the auxiliary's resolution;
     ! align_lp = finest bank member.
     subroutine nonuniform_filter_state( params, state, vol_base_even, vol_base_odd, &
-        &vol_aux_even, vol_aux_odd, l_use_aux, res0143, volname, eonames, align_lp, timings, density_window, device )
+        &vol_aux_even, vol_aux_odd, l_use_aux, res0143, volname, eonames, align_lp, timings, density_window, device, &
+        &kept_even, kept_odd )
         use simple_nu_filter_device, only: nu_filter_device
+        use simple_gpu_array_device, only: gpu_array
         use simple_refine3D_fnames,  only: refine3D_nu_envmask_fname
         use simple_vol_pproc_policy, only: state_envelope_fname
         class(parameters),                       intent(in)    :: params
@@ -143,7 +184,8 @@ contains
         real,                                    intent(out)   :: align_lp
         type(nu_state_filter_timings), optional, intent(inout) :: timings
         class(image),                  optional, intent(in)    :: density_window
-        class(nu_filter_device),       optional, intent(inout) :: device ! the bank, labels and composition on the GPU
+        class(nu_filter_device),       optional, intent(inout) :: device              ! the bank, labels and composition on the GPU
+        class(gpu_array),              optional, intent(in)    :: kept_even, kept_odd ! the base pair, on the GPU already
         type(image), allocatable :: nu_aux_even(:), nu_aux_odd(:)
         type(image)              :: vol_even_nu, vol_odd_nu
         type(nu_filtered_halves) :: filtered
@@ -161,7 +203,7 @@ contains
             call nu_aux_odd(1)%copy(vol_aux_odd)
             if( present(device) )then
                 call setup_nu_dmats(vol_base_even, vol_base_odd, params%mskdiam, [res0143], &
-                    &nu_aux_even, nu_aux_odd, fsc_res=res0143, device=device)
+                    &nu_aux_even, nu_aux_odd, fsc_res=res0143, device=device, kept_even=kept_even, kept_odd=kept_odd)
             else
                 call setup_nu_dmats(vol_base_even, vol_base_odd, params%mskdiam, [res0143], &
                     &nu_aux_even, nu_aux_odd, fsc_res=res0143, filtered=filtered)
@@ -169,7 +211,7 @@ contains
         else
             if( present(device) )then
                 call setup_nu_dmats(vol_base_even, vol_base_odd, params%mskdiam, [real ::], &
-                    &fsc_res=res0143, device=device)
+                    &fsc_res=res0143, device=device, kept_even=kept_even, kept_odd=kept_odd)
             else
                 call setup_nu_dmats(vol_base_even, vol_base_odd, params%mskdiam, [real ::], &
                     &fsc_res=res0143, filtered=filtered)
@@ -187,7 +229,8 @@ contains
             else
                 envelope_name = refine3D_nu_envmask_fname(state)
             endif
-            call prepare_nu_reference_envelope(params, vol_base_even, vol_base_odd, envelope_name, density_window, timings)
+            call prepare_nu_reference_envelope(params, vol_base_even, vol_base_odd, envelope_name, density_window, timings, &
+                &device)
             if( L_BENCH_GLOB .and. present(timings) ) timings%envmask = timings%envmask + toc(t_envmask)
         endif
         ! composed from the candidates the bank kept, not filtered again

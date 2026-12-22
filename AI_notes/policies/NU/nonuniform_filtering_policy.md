@@ -278,7 +278,8 @@ iteration takes the envelope's digest from its reference set's record, which ver
 
 The refine3D master's `REC_ASSEMBLE` record splits the step: the candidate filter, the objective, the optimisation
 with its level loop (`nu optimisation levels`) and Potts sweeps (`nu optimisation potts`), the composition, and the
-envelope with its automask, evidence segmentation, growth and edge, and write.
+envelope with its automask, evidence segmentation, growth and edge (the kept components, the filled holes and the
+two passes), and write.
 
 Base even/odd and merged volumes remain the primary reconstruction outputs.
 NU-filtered products are derived references and diagnostics. A particle final
@@ -475,6 +476,28 @@ the port's status, and the caller stops. The registered check is `test=gpu_route
 tester's split phantom on the device against the reference within the bounds of `simple_test_nu_ref_fixture`, with
 two planted errors of the reference, and the ladder's length against the device's label count; the fixtures of
 `test=master_step_reference` are judged through the same fixture routine by hand.
+
+*The envelope's passes.* A density or evidence envelope is a binary field turned soft by three passes: the holes
+filled (evidence only: everything the box's corner cannot reach through background by steps to any of the 26
+neighbours joins the field), a growth by a ball, and an outward cosine edge. The host owns their definition
+(`image_msk%soften`: `set_edgecc2background`, `grow_bins`, `cos_edge`, with the edge's weights from
+`cos_edge_weights`) and everything before them: the low-pass, the Otsu threshold, the connected components and their
+size rule (`automask3D_field`, `components_from_lmask`). On the GPU route the filter's device does the passes
+(`soften` of the port, through `soften_envelope` in `simple_nu_state_filter.f90`): the reach of the corner in rounds
+of three line passes (kernel `simple_nu_flood`) and one step to the 26 neighbours until a round adds nothing, the
+growth and the edge as two squared distance transforms truncated at their widths (kernel `simple_nu_near`, a
+window's least of the value plus the squared offset, one pass an axis), the edge's weight taken from the host's
+table at the squared distance. All of it is whole-number logic and one host table, so the device's envelope is the
+host's **to the bit**, and the tests ask for that. A reach that has not settled after the device's rounds comes back
+as `NU_SOFTEN_UNSETTLED`: the host then does the passes and the log says so; any other failure stops. The passes
+serve the filter's own envelopes (the density envelope and the evidence envelope of
+`prepare_nu_reference_envelope`), the density support of the PCG solve (`build_rec_density_support`) and the fit
+envelope of a state's display (`write_state_display`) whenever the filter runs and the master's pass lends its
+device; they work within the bank's working volumes and send and fetch one volume each. The checks: `test=gpu_route
+suite=nu_filter_device` (the device against `soften` on fields with a closed cavity, a cavity open by a channel, one
+open only by voxels touching at corners, a slab on a face, the corner in the field; a labyrinth that must come back
+unsettled) and `suite=pcg_reconstruction` (`soften_envelope` with the device: the soft field, the binary field and
+the grown field).
 
 ## 10. High-Resolution Extension (removed)
 

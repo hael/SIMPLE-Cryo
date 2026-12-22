@@ -11,7 +11,8 @@ implicit none
 public :: write_resources_record, write_resources_survey, write_resources_plan, write_resources_cores, measured_kind
 private
 
-character(len=*), parameter :: FAMILY = 'RESOURCES'
+character(len=*), parameter :: FAMILY       = 'RESOURCES'
+character(len=*), parameter :: FAMILY_STATE = 'RESOURCES_STATE' ! a state's assembly on a lane, a file a state
 
 contains
 
@@ -34,9 +35,10 @@ contains
 
     ! one record of a role's demand at a batch of nptcls and nthr threads in a stage, beside its measured peak
     ! (bytes, -1 when missing) of that kind, charged at safety times the estimate; dev_peak and dev_cache: MLX's
-    ! allocator peak and cache (-1 when none); part and numlen for a part's own file
+    ! allocator peak and cache (-1 when none); part and numlen for a part's own file; state for the file of a state
+    ! that a lane assembles
     subroutine write_resources_record( d, iter, nptcls, nthr, stage, measured, kind, safety, dev_peak, dev_cache, &
-        &part, numlen, allocation )
+        &part, numlen, allocation, state )
         use simple_bench_io, only: open_bench_report
         class(demand),              intent(in) :: d
         integer,                    intent(in) :: iter, nptcls, nthr
@@ -45,6 +47,7 @@ contains
         real,                       intent(in) :: safety
         integer,          optional, intent(in) :: part, numlen
         character(len=*), optional, intent(in) :: allocation ! the allocation record the part read, as its text
+        integer,          optional, intent(in) :: state
         character(len=:), allocatable :: name
         integer(int64) :: host, dev, est, nbytes
         logical        :: l_device
@@ -53,7 +56,11 @@ contains
         dev  = d%device_bytes(nptcls)
         est  = host
         if( index(kind, 'footprint') > 0 ) est = host + dev
-        call open_bench_report(fnr, FAMILY, iter=iter, part=part, numlen=numlen)
+        if( present(state) )then
+            call open_bench_report(fnr, FAMILY_STATE, iter=iter, part=state)
+        else
+            call open_bench_report(fnr, FAMILY, iter=iter, part=part, numlen=numlen)
+        endif
         write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
         write(fnr,'(a,a)')  key('role'),               d%role_name()
         write(fnr,'(a,a)')  key('stage'),              trim(stage)

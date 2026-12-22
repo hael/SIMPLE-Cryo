@@ -29,6 +29,11 @@ contains
         call test_children_insert_band
         call test_admission_master_device
         call test_pcg_fit_agreement
+        call test_pcg_measured_peaks
+        call test_sharers
+        call test_state_demand
+        call test_lane_assembly_charge
+        call test_planned_states
         call test_admission_sequence
         call test_allocation_records
         call test_master_layout
@@ -242,7 +247,7 @@ contains
             do icard = 1, 3
                 call described%new_described(112, 256_int64 * GB, 0_int64, merge(1, 0, cards(icard) > 0_int64), cards(icard), .false.)
                 call allowed%new(described, 0, -1)
-                call plan_allowed(params, allowed, 2_int64 * GB, .false., plan, described%gpu_why_not())
+                call plan_allowed(params, allowed, 2_int64 * GB, .false., .false., plan, described%gpu_why_not())
                 if( plan%fits() )then
                     write(*,'(A)') 'mlx='//trim(keys(ikey))//' '//plan%describe()
                 else
@@ -274,7 +279,7 @@ contains
         params%l_nthr_absent = .false.
         call described%new_described(112, 256_int64 * GB, 0_int64, 0, 0_int64, .false.)
         call allowed%new(described, 0, -1)
-        call plan_allowed(params, allowed, 2_int64 * GB, .false., plan)
+        call plan_allowed(params, allowed, 2_int64 * GB, .false., .false., plan)
         write(*,'(A)') 'nthr=10 '//plan%describe()
         call assert_true(plan%fits(), 'nthr=10: the workstation holds the iteration')
         call assert_int(11, plan%lanes(), 'nthr=10: eleven lanes')
@@ -316,7 +321,7 @@ contains
         params%l_nthr_absent = .true.
         call described%new_described(112, 256_int64 * GB, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
-        call plan_allowed(params, allowed, 2_int64 * GB, .true., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
         write(*,'(A)') 'children '//plan%describe()
         call assert_true(plan%fits(), 'the card holds the children''s reconstruction')
         call assert_int(plan%lanes(), plan%gpu_lanes(), 'every child lane is on the GPU')
@@ -440,7 +445,7 @@ contains
     end subroutine test_pcg_fit_limits
 
     ! The reprojection model's cube on the card at two boxes (strep's 88 and bgal's 162, padded twice): its bytes in
-    ! closed form (the volume, the padded box, its half spectrum, six cubes of side 2(padded/2+2)+1), and the fit
+    ! closed form (the volume, the padded box, its half spectrum, ten cubes of side 2(padded/2+2)+1), and the fit
     ! one byte below, at and above the room and the largest buffer; unknown limits refuse nothing, a side beyond the
     ! counter is refused
     subroutine test_model_cube_fit()
@@ -448,12 +453,22 @@ contains
             &PROJ_FIT_BUFFER, PROJ_FIT_COUNTER
         use simple_defs,             only: KBWINSZ
         integer,        parameter :: BOXES(2) = [88, 162]
-        integer(int64), parameter :: BYTES(2) = [331215472_int64, 1999285584_int64]
+        integer(int64), parameter :: BYTES(2) = [520967184_int64, 3138846832_int64]
         integer(int64), parameter :: CUBE(2)  = [47437928_int64, 284890312_int64]
+        ! the library's allocator peak while the master's pass built and projected a model, measured on the M5 Ultra
+        integer,        parameter :: MEASURED_BOXES(6) = [88, 100, 108, 120, 128, 160]
+        integer(int64), parameter :: MEASURED(6) = [481368096_int64, 702618304_int64, 882564224_int64, 1206247200_int64, &
+            &1460871436_int64, 2836146444_int64]
         integer(int64)   :: need
         integer          :: i, n, status
         character(len=8) :: tag
         write(*,'(A)') 'test_model_cube_fit'
+        do i = 1, size(MEASURED_BOXES)
+            n = MEASURED_BOXES(i)
+            write(tag,'(I0)') n
+            call assert_true(MEASURED(i) <= projector_volume_bytes(n, 2*n, KBWINSZ), 'box '//trim(tag)//&
+                &': the measured peak of a model is within the cube''s working set')
+        end do
         do i = 1, 2
             n = BOXES(i)
             write(tag,'(I0)') n
@@ -538,13 +553,13 @@ contains
         call described%new_described(112, 256_int64 * GB, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
         params%mlx = 'auto'
-        call plan_allowed(params, allowed, 2_int64 * GB, .true., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
         call assert_true(plan%fits(), 'mlx=auto: the children plan beside a master on the host: '//plan%why_not())
         call assert_true(plan%gpu_lanes() >= 1 .and. plan%gpu_lanes() == plan%lanes(), 'mlx=auto: every lane is on the GPU')
         plan_auto = plan%describe()
         call plan%kill
         params%mlx = 'yes'
-        call plan_allowed(params, allowed, 2_int64 * GB, .true., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
         if( plan%fits() ) write(*,'(A)') 'children on 8 GiB '//plan%describe()
         call assert_true(plan%fits(), 'mlx=yes: a card whose share cannot hold the PCG still plans: '//plan%why_not())
         call assert_char(plan_auto, plan%describe(), 'mlx=yes: the plan of mlx=auto, the master charged its host PCG')
@@ -578,7 +593,7 @@ contains
         params%l_nthr_absent = .true.
         call described%new_described(112, 256_int64 * GB, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
-        call plan_allowed(params, allowed, 2_int64 * GB, .true., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
         if( plan%fits() )then
             write(*,'(A)') 'children at 384 '//plan%describe()
             call budget%new(CARD, -1_int64, plan%gpu_lanes(), .false.)
@@ -618,11 +633,12 @@ contains
 
     ! The PCG's fit, one predicate for the planner and the device's setup: a share of the padded peak and the
     ! resident vectors fits with no cache, a byte less does not, a byte more leaves one byte of cache; the planner
-    ! charges the master what the setup needs and the cache it may keep until released
+    ! charges the master what the setup needs, the operators it may keep and the cache it may keep until released
     subroutine test_pcg_fit_agreement()
         use simple_parameters,         only: parameters
         use simple_refine3D_demand,    only: refine3D_master_demand
-        use simple_rec_device,         only: rec_device_peak_bytes, rec_device_resident_bytes, rec_device_cache_bytes
+        use simple_rec_device,         only: rec_device_peak_bytes, rec_device_resident_bytes, rec_device_cache_bytes, &
+            &rec_device_held_bytes
         use simple_rec_device_factory, only: plan_rec_fft
         use simple_gpu_budget,         only: gpu_budget, gpu_runtime_reserve
         use simple_compute_route,      only: compute_route
@@ -663,17 +679,239 @@ contains
         params%kfromto   = [2,78]
         params%pgrp      = 'c1'
         params%nstates   = 1
-        call refine3D_master_demand(params, params%nptcls, .true., .false., 0_int64, master)
+        call refine3D_master_demand(params, params%nptcls, .true., .false., .false., 0_int64, master)
         pcg = 0_int64
         do i = 1, master%nterms_held()
             call master%term(i, 1, 1, name, nbytes, l_device)
             if( l_device .and. index(name, 'PCG') == 1 ) pcg = pcg + nbytes
         end do
+        need = need + rec_device_held_bytes(PADDED)
         call assert_true(pcg == need + rec_device_cache_bytes(PADDED), 'the planner charges the PCG its peak, resident '//&
-            &'vectors and kept cache: '//int2str(int(pcg/1000000_int64))//' MB against '//&
+            &'vectors, kept operators and kept cache: '//int2str(int(pcg/1000000_int64))//' MB against '//&
             &int2str(int((need + rec_device_cache_bytes(PADDED))/1000000_int64))//' MB')
         call master%kill
     end subroutine test_pcg_fit_agreement
+
+    ! The PCG device's allowance against the library's allocator peaks measured on the M5 Ultra: the master's
+    ! assembly at five boxes (the start-up reconstruction's and every iteration's alike) and a lane's assembly of one
+    ! state with the nonuniform filter at three. With a state's operators kept the peak lies within the peak, the
+    ! resident vectors and the kept operators; without them within the peak and the resident vectors. The allowance
+    ! is 128 bytes a voxel of the twice padded box: without kept operators these peaks are 73 to 76, CUDA's up to 118
+    subroutine test_pcg_measured_peaks()
+        use simple_rec_device, only: rec_device_peak_bytes, rec_device_resident_bytes, rec_device_held_bytes
+        integer,        parameter :: BOXES(5) = [88, 162, 256, 288, 364]
+        integer(int64), parameter :: KEPT(5)     = [456655576_int64, 2836301096_int64, 10903095308_int64, &
+            &15519156492_int64, 31316003692_int64]
+        integer(int64), parameter :: STEPWISE(5) = [412582612_int64, 2562917668_int64, 9826207752_int64, &
+            &13986351368_int64, 28222966632_int64]
+        integer,        parameter :: LANE_BOXES(3) = [88, 128, 160]
+        integer(int64), parameter :: LANE_KEPT(3)  = [532351624_int64, 1576012424_int64, 2732442904_int64]
+        integer :: i, padded
+        write(*,'(A)') 'test_pcg_measured_peaks'
+        call assert_true(rec_device_peak_bytes(512) == 17179869184_int64, 'the allowance at a padded box of 512: 128 bytes a voxel')
+        call assert_true(rec_device_resident_bytes(512) == 1075838976_int64, 'its resident vectors: 1.08 GB')
+        call assert_true(rec_device_held_bytes(512) == 1547698176_int64, 'a state''s kept operators: 1.55 GB')
+        do i = 1, size(BOXES)
+            padded = 2 * BOXES(i)
+            call assert_true(STEPWISE(i) <= rec_device_peak_bytes(padded) + rec_device_resident_bytes(padded), &
+                &'box '//int2str(BOXES(i))//': the measured peak without kept operators is within its charge')
+            call assert_true(KEPT(i) <= rec_device_peak_bytes(padded) + rec_device_resident_bytes(padded) + &
+                &rec_device_held_bytes(padded), 'box '//int2str(BOXES(i))//': the measured peak with kept operators is within its charge')
+        end do
+        do i = 1, size(LANE_BOXES)
+            padded = 2 * LANE_BOXES(i)
+            call assert_true(real(LANE_KEPT(i)) <= 0.9 * real(rec_device_peak_bytes(padded) + rec_device_resident_bytes(padded) + &
+                &rec_device_held_bytes(padded)), 'box '//int2str(LANE_BOXES(i))//': a lane''s measured peak with the filter '//&
+                &'is within nine tenths of its charge')
+        end do
+    end subroutine test_pcg_measured_peaks
+
+    ! The processes that solve a state each on one card at once, at a padded box of 512 (the solve needs 18255708160
+    ! bytes of a share, with the operators kept 19803406336; a card of its own keeps 1 GiB a process): all three while
+    ! each share keeps the operators; a byte less and two take the card, the third after them; in turn before the
+    ! stepwise route; the stepwise route at once where no share keeps the operators; none where the solve fits no share
+    subroutine test_sharers()
+        use simple_rec_device_factory, only: rec_device_sharers
+        integer(int64), parameter :: GIB1 = 1073741824_int64, SOLVE = 18255708160_int64, HOLD = 19803406336_int64
+        integer(int64), parameter :: BANK = 3355443200_int64
+        write(*,'(A)') 'test_sharers'
+        call assert_int(3, rec_device_sharers(3_int64 * (HOLD + GIB1), -1_int64, .false., 512, BANK, 3), &
+            &'three shares that keep the operators: three at once')
+        call assert_int(2, rec_device_sharers(3_int64 * (HOLD + GIB1) - 3_int64, -1_int64, .false., 512, BANK, 3), &
+            &'a byte short in each of three shares: two at once')
+        call assert_int(2, rec_device_sharers(3_int64 * (SOLVE + GIB1), -1_int64, .false., 512, BANK, 3), &
+            &'three shares hold the solve but only two keep the operators: in turn before the stepwise route')
+        call assert_int(1, rec_device_sharers(HOLD + GIB1, -1_int64, .false., 512, BANK, 3), &
+            &'the card alone keeps the operators: one at a time')
+        call assert_int(1, rec_device_sharers(HOLD + GIB1 - 1_int64, -1_int64, .false., 512, BANK, 3), &
+            &'the card alone holds the solve without the operators: one at a time, stepwise')
+        call assert_int(2, rec_device_sharers(2_int64 * (SOLVE + GIB1), -1_int64, .false., 512, 40_int64 * GB, 3), &
+            &'no share keeps the operators beside a bank of 40 GB: the two that hold the solve at once')
+        call assert_int(0, rec_device_sharers(SOLVE + GIB1 - 1_int64, -1_int64, .false., 512, BANK, 3), &
+            &'the solve fits no share: none')
+        call assert_int(0, rec_device_sharers(3_int64 * (HOLD + GIB1), 8_int64 * 512_int64**3 - 1_int64, .false., 512, BANK, 3), &
+            &'a largest buffer below one complex padded volume: none')
+        call assert_int(3, rec_device_sharers(-1_int64, -1_int64, .false., 512, BANK, 3), 'an unknown card refuses nothing')
+        call assert_int(2, rec_device_sharers(2_int64 * (HOLD + 4_int64 * GIB1), -1_int64, .true., 512, BANK, 3), &
+            &'memory shared with the host keeps 4 GiB a process: two at once')
+        call assert_int(1, rec_device_sharers(2_int64 * (HOLD + 4_int64 * GIB1) - 2_int64, -1_int64, .true., 512, BANK, 3), &
+            &'and a byte short in each of two: one')
+    end subroutine test_sharers
+
+    ! A lane's assembly of one state against the master's of three, at a cropped box of 160 with trailing chains: a
+    ! third of the master's accumulators, halves and solutions, the chains of the states the lane keeps, the same
+    ! device terms; and the master of a run whose lanes assemble keeps the model's cube alone
+    subroutine test_state_demand()
+        use simple_parameters,       only: parameters
+        use simple_refine3D_demand,  only: refine3D_master_demand, refine3D_state_demand
+        use simple_projector_device, only: projector_volume_bytes
+        use simple_defs,             only: KBWINSZ
+        class(parameters), allocatable :: params
+        type(demand) :: master, lane, alone
+        write(*,'(A)') 'test_state_demand'
+        allocate(params)
+        params%nptcls    = 16832
+        params%nspace    = 5000
+        params%box       = 300
+        params%smpd      = 1.035
+        params%box_crop  = 160
+        params%smpd_crop = 1.940625
+        params%pftsz     = 132
+        params%kfromto   = [2,78]
+        params%pgrp      = 'c1'
+        params%nstates   = 3
+        call refine3D_master_demand(params, params%nptcls, .true., .true., .false., 0_int64, master)
+        call refine3D_state_demand(params, 2, .true., .true., 0_int64, lane)
+        call refine3D_master_demand(params, params%nptcls, .true., .true., .true., 0_int64, alone)
+        call assert_true(term_bytes(master, 'accumulators') == 3_int64 * term_bytes(lane, 'accumulators') .and. &
+            &term_bytes(lane, 'accumulators') > 0_int64, 'a state''s accumulators are a third of three states''')
+        call assert_true(term_bytes(master, 'finalized halves') == 3_int64 * term_bytes(lane, 'finalized halves'), &
+            &'so are its finalized halves')
+        call assert_true(term_bytes(lane, 'solutions') == 2_int64 * 8_int64 * 160_int64**3, 'a state''s two solutions: 65.5 MB')
+        call assert_true(3_int64 * term_bytes(lane, 'trailing chain') == 2_int64 * term_bytes(master, 'trailing chain'), &
+            &'a lane that keeps two of three states holds two thirds of the chains')
+        call assert_true(term_bytes(lane, 'PCG device') == term_bytes(master, 'PCG device') .and. &
+            &term_bytes(lane, 'PCG kept operators') == term_bytes(master, 'PCG kept operators') .and. &
+            &term_bytes(lane, 'PCG kept operators') > 0_int64, 'the device solves one state at a time in either')
+        call assert_true(term_bytes(alone, 'accumulators') == 0_int64 .and. term_bytes(alone, 'PCG device') == 0_int64 .and. &
+            &term_bytes(alone, 'trailing chain') == 0_int64, 'the master of a run whose lanes assemble is charged no assembly')
+        call assert_true(term_bytes(alone, 'model cube') == projector_volume_bytes(160, 320, KBWINSZ), &
+            &'and the model''s cube whole')
+        call assert_true(term_bytes(alone, 'reference bank') == term_bytes(master, 'reference bank') .and. &
+            &term_bytes(alone, 'reference bank') > 0_int64, 'with its model as before')
+        call master%kill
+        call lane%kill
+        call alone%kill
+
+    contains
+
+        ! the bytes of the demand's term of that name, 0 when it has none
+        integer(int64) function term_bytes( d, name ) result( nbytes )
+            type(demand),     intent(in) :: d
+            character(len=*), intent(in) :: name
+            character(len=:), allocatable :: tname
+            integer(int64) :: tbytes
+            integer        :: i
+            logical        :: l_device
+            nbytes = 0_int64
+            do i = 1, d%nterms_held()
+                call d%term(i, 1, 1, tname, tbytes, l_device)
+                if( tname == name ) nbytes = nbytes + tbytes
+            end do
+        end function term_bytes
+
+    end subroutine test_state_demand
+
+    ! Three lanes on the M5's shared memory (77.8 GB of device, 4 GiB a process kept back) whose part is charged 22.5 GB
+    ! and whose state's assembly takes 12 GB of host and 30 GB of the device. Three at once: each takes its device
+    ! share of 21638366037 bytes, so a lane is charged 33638366037. One at a time: the 30 GB are spread over the three
+    ! lanes, 22 GB a lane, and the part's 22.5 GB is the charge. Admission counts the same
+    subroutine test_lane_assembly_charge()
+        type(resource_plan) :: plan
+        type(allowance)     :: allowed
+        type(demand)        :: part, master, assembly
+        integer             :: n
+        write(*,'(A)') 'test_lane_assembly_charge'
+        call make_case(30, 256_int64 * GB, 0_int64, 1, 77800000000_int64, .true., 0, -1, allowed, part, master)
+        call assembly%new('state assembly')
+        call assembly%add_host('halves', 12_int64 * GB, DEMAND_FIXED)
+        call assembly%add_device('PCG', 30_int64 * GB, DEMAND_FIXED)
+        call plan%new(allowed, 3, part, part, master, 1.0, 1.0, 1000, .true.)
+        call assert_true(plan%fits() .and. plan%charged == 22500000000_int64, 'a part alone is charged 22.5 GB')
+        call assert_int(0, plan%assembling(), 'and the master assembles')
+        call assert_true(index(plan%describe(), 'assembly by the master') > 0, 'as the plan''s line says: '//plan%describe())
+        call plan%new(allowed, 3, part, part, master, 1.0, 1.0, 1000, .true., assembly=assembly, at_once=3)
+        call assert_true(plan%fits(), 'three lanes that assemble at once fit 256 GB')
+        call assert_true(plan%charged == 33638366037_int64, 'each is charged its assembly with its device share: 33.6 GB')
+        call assert_int(3, plan%assembling(), 'three lanes assemble at once')
+        call assert_true(index(plan%describe(), 'assembly on 3 lane(s) at once') > 0, 'as the plan''s line says: '//plan%describe())
+        n = plan%admit(4_int64 * GB + 3_int64 * 33638366037_int64, part, part, master, 1.0, 1.0, assembly)
+        call assert_int(3, n, 'the master''s 4 GB and three such lanes are admitted at their sum')
+        n = plan%admit(4_int64 * GB + 3_int64 * 33638366037_int64 - 1_int64, part, part, master, 1.0, 1.0, assembly)
+        call assert_int(2, n, 'a byte less admits two')
+        call plan%new(allowed, 3, part, part, master, 1.0, 1.0, 1000, .true., assembly=assembly, at_once=1)
+        call assert_true(plan%fits() .and. plan%charged == 22500000000_int64, 'one at a time: the part''s 22.5 GB is the larger charge')
+        call assert_int(1, plan%assembling(), 'one lane assembles at a time')
+        call plan%new(allowed, 3, part, part, master, 1.0, 1.0, 1000, .true., assembly=assembly, at_once=7)
+        call assert_int(3, plan%assembling(), 'never more lanes at once than the plan has')
+        call plan%kill
+        call part%kill
+        call master%kill
+        call assembly%kill
+        call allowed%kill
+    end subroutine test_lane_assembly_charge
+
+    ! A three-state refine3D iteration at a cropped box of 160 on the M5 (30 cores, 256 GB, 83.5 GB of device shared
+    ! with the host), teams of ten: with the states on the lanes the plan has three GPU lanes that assemble at once,
+    ! the master stays charged its own assembly (an iteration with a handshake is its), and a lane no less than its
+    ! part alone
+    subroutine test_planned_states()
+        use simple_parameters,      only: parameters
+        use simple_refine3D_demand, only: plan_allowed
+        class(parameters), allocatable :: params
+        type(node)          :: described
+        type(allowance)     :: allowed
+        type(resource_plan) :: by_master, by_lanes
+        write(*,'(A)') 'test_planned_states'
+        allocate(params)
+        params%nptcls      = 35645
+        params%nspace      = 1000
+        params%box         = 256
+        params%smpd        = 1.2156
+        params%box_crop    = 160
+        params%box_croppd  = 320
+        params%smpd_crop   = 1.94496
+        params%pftsz       = 132
+        params%kfromto     = [2,78]
+        params%msk_crop    = 41.2
+        params%trs         = 6.
+        params%shift_sigma = 3.
+        params%fromp       = 1
+        params%top         = params%nptcls
+        params%pgrp        = 'c2'
+        params%refine      = 'prob_neigh'
+        params%nstates     = 3
+        params%mlx         = 'yes'
+        params%nthr        = 10
+        params%l_nthr_absent = .false.
+        params%l_trail_rec = .true.
+        call described%new_described(30, 256_int64 * GB, 0_int64, 1, 83500000000_int64, .true.)
+        call allowed%new(described, 0, -1)
+        call plan_allowed(params, allowed, 2_int64 * GB, .false., .false., by_master, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, .false., .true., by_lanes, described%gpu_why_not())
+        write(*,'(A)') 'by the master: '//by_master%describe()
+        write(*,'(A)') 'by the lanes:  '//by_lanes%describe()
+        call assert_true(by_master%fits() .and. by_lanes%fits(), 'the M5 holds the three states either way')
+        call assert_int(3, by_lanes%gpu_lanes(), 'three GPU lanes of ten threads')
+        call assert_int(0, by_master%assembling(), 'without the states on the lanes the master assembles')
+        call assert_int(3, by_lanes%assembling(), 'the card holds the three states'' assemblies at once')
+        call assert_true(by_lanes%charged_master == by_master%charged_master, 'the master stays charged its assembly')
+        call assert_true(by_lanes%charged >= by_master%charged, 'a lane is charged no less than its part')
+        call by_master%kill
+        call by_lanes%kill
+        call allowed%kill
+        call described%kill
+    end subroutine test_planned_states
 
     ! An iteration's admissions on the M5's three GPU lanes beside the master's 20 GB of device work, each against the
     ! headroom handed to it (never the start's): full, reduced, full, none. The parts and the lanes stay; the lane

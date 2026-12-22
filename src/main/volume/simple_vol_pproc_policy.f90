@@ -50,15 +50,17 @@ contains
 
     ! The classical display of source: FSC weight, capped B and low-pass at cutoff. No mask: source keeps the one
     ! window of its PCG solve.
-    subroutine write_classical_display( stem, source, cutoff, bfac, ml_shrunk, mirror, write_lp, fsc )
-        use simple_string_utils, only: log_item
-        use simple_butterworth,  only: butterworth_filter
-        use simple_image,        only: image
-        class(string),  intent(in) :: stem
-        class(image),   intent(in) :: source
-        real,           intent(in) :: cutoff, bfac
-        logical,        intent(in) :: ml_shrunk, mirror, write_lp
-        real, optional, intent(in) :: fsc(:)
+    subroutine write_classical_display( stem, source, cutoff, bfac, ml_shrunk, mirror, write_lp, fsc, writer )
+        use simple_string_utils,  only: log_item
+        use simple_butterworth,   only: butterworth_filter
+        use simple_image,         only: image
+        use simple_volume_writer, only: volume_writer
+        class(string),                  intent(in)    :: stem
+        class(image),                   intent(in)    :: source
+        real,                           intent(in)    :: cutoff, bfac
+        logical,                        intent(in)    :: ml_shrunk, mirror, write_lp
+        real,                 optional, intent(in)    :: fsc(:)
+        class(volume_writer), optional, intent(inout) :: writer ! takes the display's volume beside the caller's work
         real, allocatable :: curve(:), res(:)
         type(image)  :: sharp, lowpass
         type(string) :: name
@@ -91,7 +93,11 @@ contains
         call sharp%ifft()
         if( write_lp .and. bfac == 0. ) call sharp%write(add2fbody(stem,MRC_EXT,LP_SUFFIX), del_if_exists=.true.)
         name = add2fbody(stem, MRC_EXT, PPROC_SUFFIX)
-        call sharp%write(name, del_if_exists=.true.)
+        if( present(writer) )then
+            call writer%write(sharp, name)
+        else
+            call sharp%write(name, del_if_exists=.true.)
+        endif
         name = add2fbody(name,MRC_EXT,MIRR_SUFFIX)
         if( mirror )then
             call sharp%mirror('x')

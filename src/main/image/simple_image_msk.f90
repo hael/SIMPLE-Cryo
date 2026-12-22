@@ -46,7 +46,10 @@ type, extends(image_bin) :: image_msk
     integer :: binwidth  = 1  ! additional layers to grow
   contains
     procedure          :: automask3D
-    procedure          :: envmask3D_from_lmask
+    procedure          :: automask3D_field
+    procedure          :: components_from_lmask
+    procedure          :: soften
+    procedure          :: take_softened
     procedure          :: apply_3Dmask
     procedure          :: estimate_spher_mask_diam
     procedure, private :: automask3D_binarize
@@ -69,6 +72,32 @@ contains
         logical,      optional, intent(in)    :: l_report
         integer,      optional, intent(in)    :: binwidth_override, edge_override
         class(image), optional, intent(inout) :: core, dilated
+        integer :: binwidth, edge
+        call self%automask3D_field(params, vol, l_tight, binwidth, edge, pix_thres, lp_override, l_report, &
+            &binwidth_override, edge_override)
+        ! Morphological growth and soft edge
+        if( present(core) ) call core%copy(self)
+        call self%soften(.false., binwidth, edge, dilated)
+        ! optionally mask
+        if( present(vol_masked) )then
+            call vol_masked%copy( vol )
+            call self%apply_3Dmask( vol_masked )
+        endif
+    end subroutine automask3D
+
+    ! automask3D's binary field before its growth and edge, with the layers to grow and the edge's voxels it
+    ! leaves to the passes (soften, or a caller's own)
+    subroutine automask3D_field( self, params, vol, l_tight, binwidth, edge, pix_thres, lp_override, l_report, &
+        &binwidth_override, edge_override )
+        class(image_msk),  intent(inout) :: self
+        class(parameters), intent(in)    :: params
+        class(image),      intent(in)    :: vol
+        logical,           intent(in)    :: l_tight
+        integer,           intent(out)   :: binwidth, edge
+        real,    optional, intent(in)    :: pix_thres
+        real,    optional, intent(in)    :: lp_override
+        logical, optional, intent(in)    :: l_report
+        integer, optional, intent(in)    :: binwidth_override, edge_override
         logical :: l_rep
         if( vol%is_2d() )THROW_HARD('automask3D is intended for volumes only')
         l_rep = .true.
@@ -79,6 +108,8 @@ contains
         self%edge     = params%edge
         if( present(binwidth_override) ) self%binwidth = binwidth_override
         if( present(edge_override) ) self%edge = edge_override
+        binwidth = self%binwidth
+        edge     = self%edge
         if( l_rep ) write(logfhandle,'(A,F7.2,A,I3,A,I3,A)') '>>> AUTOMASKING LOW-PASS/DILATION LAYERS/EDGE: ',&
             &self%amsklp, ' A/',self%binwidth, ' voxels/', self%edge, ' voxels'
         ! low-pass smoothing
@@ -89,17 +120,30 @@ contains
         if( L_WRITE .and. params%part == 1 ) call self%write(string('automask_lowpass.mrc'))
         ! segmentation
         call self%automask3D_binarize(params, l_tight, pix_thres, l_report=l_rep)
-        ! Morphological growth and soft edge
-        if( present(core) ) call core%copy(self)
-        call self%grow_bins(self%binwidth)
+    end subroutine automask3D_field
+
+    ! The passes that turn a binary field into an envelope: its holes filled when asked (before the growth, so that
+    ! interior voids close exactly instead of being bridged by the grown layers), spherical dilation by binwidth
+    ! layers, an outward cosine skirt of edge voxels. dilated takes the grown field before its skirt
+    subroutine soften( self, l_fill_holes, binwidth, edge, dilated )
+        class(image_msk),       intent(inout) :: self
+        logical,                intent(in)    :: l_fill_holes
+        integer,                intent(in)    :: binwidth, edge
+        class(image), optional, intent(inout) :: dilated
+        if( l_fill_holes ) call self%set_edgecc2background
+        call self%grow_bins(binwidth)
         if( present(dilated) ) call dilated%copy(self)
-        call self%cos_edge(self%edge)
-        ! optionally mask
-        if( present(vol_masked) )then
-            call vol_masked%copy( vol )
-            call self%apply_3Dmask( vol_masked )
-        endif
-    end subroutine automask3D
+        call self%cos_edge(edge)
+    end subroutine soften
+
+    ! The mask as soften leaves it, from passes another made: the soft field, whose voxels at one are the grown
+    ! binary field
+    subroutine take_softened( self, soft )
+        class(image_msk), intent(inout) :: self
+        real,             intent(in)    :: soft(:,:,:)
+        call self%set_imat(merge(1, 0, soft >= 1.))
+        call self%set_rmat(soft, .false.)
+    end subroutine take_softened
 
     subroutine apply_3Dmask( self, vol, usable )
         class(image_msk),  intent(in)    :: self
@@ -136,14 +180,13 @@ contains
         call vol_filt%kill
     end subroutine estimate_spher_mask_diam
 
-    ! Keep the substantial connected components of the segmentation, fill their holes and soften the boundary.
-    subroutine envmask3D_from_lmask( self, lmask, smpd, binwidth, edge, minvol_frac, l_fill_holes, n_ccs, n_ccs_kept )
+    ! The substantial connected components of the segmentation as a binary field, before any pass softens it; none
+    ! kept (an empty field, or no component) leaves the mask unmade
+    subroutine components_from_lmask( self, lmask, smpd, minvol_frac, n_ccs, n_ccs_kept )
         class(image_msk), intent(inout) :: self
         logical,          intent(in)    :: lmask(:,:,:)
         real,             intent(in)    :: smpd
-        integer,          intent(in)    :: binwidth, edge
         real,             intent(in)    :: minvol_frac
-        logical,          intent(in)    :: l_fill_holes
         integer,          intent(out)   :: n_ccs, n_ccs_kept
         integer, allocatable :: ccsizes(:), imat(:,:,:)
         type(image_bin) :: ccimage
@@ -151,9 +194,9 @@ contains
         ldim_l = shape(lmask)
         n_ccs      = 0
         n_ccs_kept = 0
-        if( ldim_l(3) < 2 ) THROW_HARD('envmask3D_from_lmask is intended for volumes only')
+        if( ldim_l(3) < 2 ) THROW_HARD('components_from_lmask is intended for volumes only')
         if( .not.any(lmask) )then
-            THROW_WARN('empty binary field, no envelope produced; envmask3D_from_lmask')
+            THROW_WARN('empty binary field, no envelope produced; components_from_lmask')
             return
         endif
         call self%new_bimg(ldim_l, smpd)
@@ -162,7 +205,7 @@ contains
         ccsizes = ccimage%size_ccs()
         n_ccs   = size(ccsizes)
         if( maxval(ccsizes) < 1 )then
-            THROW_WARN('no connected components found; envmask3D_from_lmask')
+            THROW_WARN('no connected components found; components_from_lmask')
             call ccimage%kill_bimg
             return
         endif
@@ -184,12 +227,7 @@ contains
         !$omp end parallel do
         call self%set_imat(imat)
         deallocate(ccsizes, imat)
-        ! Hole filling precedes dilation so interior voids are closed exactly rather
-        ! than partially bridged by the grown layers.
-        if( l_fill_holes ) call self%set_edgecc2background
-        if( binwidth > 0 ) call self%grow_bins(binwidth)
-        call self%cos_edge(edge)
-    end subroutine envmask3D_from_lmask
+    end subroutine components_from_lmask
 
     subroutine automask3D_binarize( self, params, l_tight, pix_thres, l_report )
         class(image_msk),  intent(inout) :: self

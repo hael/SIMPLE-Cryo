@@ -19,6 +19,7 @@ use simple_rec_lattice,       only: rec_lattice, plane_loc, rim_free, win_wraps,
     &rec_fft_measured, rim_row_start, range_k_interval, scatter_window_pair_range, scatter_window_pair_nowrap_range
 use simple_defs_volume,       only: REC_DEPOSITION_FLOOR
 use simple_rec_device,        only: rec_device
+use simple_gpu_array_device,  only: gpu_array
 use simple_rec_insert_device, only: rec_insert_setup, INSERT_NPOSE, INSERT_PS_SHX, INSERT_PS_SHY, INSERT_PS_WL, INSERT_PS_CS,&
     &INSERT_PS_DFSUM, INSERT_PS_DFDIFF, INSERT_PS_ANGAST, INSERT_PS_PHSHIFT, INSERT_PS_AMP, INSERT_PS_CTF, INSERT_PS_WEIGHT,&
     &INSERT_PS_PLANE, INSERT_CTF_NONE, INSERT_CTF_SIGNED, INSERT_CTF_ABS
@@ -105,6 +106,13 @@ type, extends(rec_lattice) :: reconstructor
     complex,                 allocatable :: b_work(:,:,:)           ! RHS accumulator
     real,                    allocatable :: b_rhs(:,:,:)            ! folded/deapodized/masked RHS, box^3
     real,                    allocatable :: b_rhs_nosupp(:,:,:)     ! the RHS before the support, kept for regularize_finalized
+    ! the finalized operator kept on a device: its slot and token there; the right-hand side and the kernel are then
+    ! not on the host. pre_gen counts the preconditioner's rebuilds, dev_pre_gen the one the device holds
+    logical                              :: l_dev_op            = .false.
+    integer                              :: dev_slot            = 0
+    integer(int64)                       :: dev_token           = 0_int64
+    integer                              :: pre_gen             = 0
+    integer                              :: dev_pre_gen         = -1
     logical                              :: l_accum             = .false.
     logical                              :: l_rhs               = .false.
     real(dp)                             :: t_plane_values      = 0.0_dp  ! seconds of the walk's plane-value step since begin_reduction
@@ -388,11 +396,13 @@ contains
 
     ! P_tau summary over its positive bins relative to the calibrated data-only Khat
     ! (|Khat| in the L1 denominator: the finite-support Toeplitz can hold small negative bins)
+    ! device: the device that keeps this operator's kernel, which then sums it over those bins
     subroutine get_ml_prior_stats( self, npositive, positive_min, positive_max, &
-        &prior_to_khat_l1, prior_to_khat_rms )
-        class(reconstructor), intent(in)  :: self
-        integer,              intent(out) :: npositive
-        real,                 intent(out) :: positive_min, positive_max, prior_to_khat_l1, prior_to_khat_rms
+        &prior_to_khat_l1, prior_to_khat_rms, device )
+        class(reconstructor),        intent(in)    :: self
+        class(rec_device), optional, intent(inout) :: device
+        integer,                     intent(out)   :: npositive
+        real,                        intent(out)   :: positive_min, positive_max, prior_to_khat_l1, prior_to_khat_rms
         real(dp) :: prior_l1, khat_l1, prior_sq, khat_sq
         real     :: pval, kval
         integer  :: i, j, k
@@ -413,7 +423,8 @@ contains
                 do i = 1, size(self%ml_prior,1)
                     pval = self%ml_prior(i,j,k)
                     if( pval <= 0.0 ) cycle
-                    kval = self%Khat(i,j,k)
+                    kval = 0.0
+                    if( .not. self%l_dev_op ) kval = self%Khat(i,j,k)
                     npositive    = npositive + 1
                     positive_min = min(positive_min, pval)
                     positive_max = max(positive_max, pval)
@@ -426,6 +437,10 @@ contains
         end do
         !$omp end parallel do
         if( npositive < 1 ) THROW_HARD('PCG ML prior statistics found no positive bins')
+        if( self%l_dev_op )then
+            if( .not. present(device) ) THROW_HARD('the kernel is on a device; get_ml_prior_stats')
+            call device%held_kernel_sums(self%dev_slot, self%dev_token, self%ml_prior, khat_l1, khat_sq)
+        endif
         prior_to_khat_l1  = real(prior_l1 / max(khat_l1, DTINY))
         prior_to_khat_rms = real(sqrt(prior_sq / max(khat_sq, DTINY)))
         if( .not. ieee_is_finite(prior_to_khat_l1) .or. .not. ieee_is_finite(prior_to_khat_rms) )then
@@ -510,6 +525,7 @@ contains
         type(reconstructor_adapter) :: op
         if( .not. self%l_rhs ) THROW_HARD('end_accum has not been called; fit_atom_amplitudes')
         if( prior%get_box() /= self%box ) THROW_HARD('atomicity prior box differs from the solve box; fit_atom_amplitudes')
+        if( self%l_dev_op ) THROW_HARD('the operator is on a device; fit_atom_amplitudes')
         gb = prior%gather(self%b_rhs)
         op%client => self
         call prior%amplitudes(op, gb, c, maxits, rtol, niters, rel_resid)
@@ -547,6 +563,7 @@ contains
         c = 0.0
         if( self%l_atm_prior ) c = c + self%atm_lambda / self%padsc**2
         if( c == self%precond_ridge ) return
+        self%pre_gen = self%pre_gen + 1
         !$omp parallel do collapse(3) default(shared) private(i,j,k,denom) schedule(static)
         do k = 1, size(self%precond,3)
             do j = 1, size(self%precond,2)
@@ -707,6 +724,10 @@ contains
         if( allocated(self%b_rhs_nosupp) ) deallocate(self%b_rhs_nosupp)
         self%l_accum = .false.
         self%l_rhs   = .false.
+        self%l_dev_op    = .false.
+        self%dev_slot    = 0
+        self%dev_token   = 0_int64
+        self%dev_pre_gen = -1
         call self%kill_lattice
         self%lambda = 0.0
         self%lambda_rel = 0.0
@@ -1199,6 +1220,7 @@ contains
         integer                 :: cdim(3), i, j, k
         integer(timer_int_kind) :: tp
         if( .not. self%l_kernel ) THROW_HARD('no kernel has been built; apply_normal_kernel')
+        if( self%l_dev_op ) THROW_HARD('the kernel is on a device; apply_normal_kernel')
         call self%ensure_wimg
         if( self%l_profile ) tp = clock_count()
         call self%embed_fft(p)
@@ -1315,6 +1337,10 @@ contains
         if( allocated(self%b_work)   ) deallocate(self%b_work)
         if( allocated(self%b_rhs)    ) deallocate(self%b_rhs)
         if( allocated(self%b_rhs_nosupp) ) deallocate(self%b_rhs_nosupp)
+        self%l_dev_op    = .false.
+        self%dev_slot    = 0
+        self%dev_token   = 0_int64
+        self%dev_pre_gen = -1
         allocate(self%acc_work(self%hlims(1):self%hlims(2),&
                               &self%lims3(2,1):self%lims3(2,2),&
                               &self%lims3(3,1):self%lims3(3,2)))
@@ -2276,12 +2302,15 @@ contains
     ! closes accumulation: folds the RHS once, derives preconditioner and optionally Khat;
     ! with d_raw the raw density is handed out instead of freed and the RHS is also kept
     ! before the support, for regularize_finalized
-    subroutine end_accum( self, l_kernel, d_raw, keep_rhs, device )
+    ! slot: the device's slot in which the finalized operator stays (a device that holds operators, with the
+    ! kernel): its right-hand side and kernel then never come back, and its solves load from the slot
+    subroutine end_accum( self, l_kernel, d_raw, keep_rhs, device, slot )
         class(reconstructor),                     intent(inout) :: self
         logical,                                  intent(in)    :: l_kernel
         real,              allocatable, optional, intent(out)   :: d_raw(:,:,:)
         logical,           optional,              intent(in)    :: keep_rhs
         class(rec_device), optional,              intent(inout) :: device
+        integer,           optional,              intent(in)    :: slot
         complex, allocatable :: bwork(:,:,:), packed(:,:,:)
         real,    allocatable :: dwork(:,:,:)
         logical                 :: save_rhs
@@ -2297,23 +2326,38 @@ contains
         ! RHS first and freed before the allocation-heavy kernel work; move_alloc as in accumulate_walk
         tp = clock_count()
         call move_alloc(self%b_work, bwork)
-        if( present(device) )then
+        self%l_dev_op = .false.
+        if( present(device) .and. present(slot) )then
+            self%l_dev_op = l_kernel .and. device%holds()
+        endif
+        if( allocated(self%b_rhs_nosupp) ) deallocate(self%b_rhs_nosupp)
+        if( self%l_dev_op )then
+            ! the device crops, deapodizes and keeps the right-hand side; its support is applied at each load
             allocate(packed(self%cdim(1),self%cdim(2),self%cdim(3)))
             call self%pack_half_accum(bwork, packed)
             if( allocated(self%b_rhs) ) deallocate(self%b_rhs)
-            allocate(self%b_rhs(self%box,self%box,self%box))
-            call device%fold_rhs(packed, self%b_rhs)
-            deallocate(packed)
+            self%dev_slot = slot
+            call device%fold_rhs_held(slot, packed, self%invenv, self%dev_token)
+            if( self%dev_token < 1_int64 ) THROW_HARD('the device kept no right-hand side; end_accum')
+            deallocate(packed, bwork)
         else
-            self%b_rhs = self%fold_half_and_ifft(bwork)
+            if( present(device) )then
+                allocate(packed(self%cdim(1),self%cdim(2),self%cdim(3)))
+                call self%pack_half_accum(bwork, packed)
+                if( allocated(self%b_rhs) ) deallocate(self%b_rhs)
+                allocate(self%b_rhs(self%box,self%box,self%box))
+                call device%fold_rhs(packed, self%b_rhs)
+                deallocate(packed)
+            else
+                self%b_rhs = self%fold_half_and_ifft(bwork)
+            endif
+            deallocate(bwork)
+            call self%deapod_mul(self%b_rhs)
+            save_rhs = present(d_raw)
+            if( present(keep_rhs) ) save_rhs = save_rhs .or. keep_rhs
+            if( save_rhs ) allocate(self%b_rhs_nosupp, source=self%b_rhs)
+            call self%mask_mul(self%b_rhs)
         endif
-        deallocate(bwork)
-        call self%deapod_mul(self%b_rhs)
-        if( allocated(self%b_rhs_nosupp) ) deallocate(self%b_rhs_nosupp)
-        save_rhs = present(d_raw)
-        if( present(keep_rhs) ) save_rhs = save_rhs .or. keep_rhs
-        if( save_rhs ) allocate(self%b_rhs_nosupp, source=self%b_rhs)
-        call self%mask_mul(self%b_rhs)
         self%l_rhs = .true.
         self%t_fin_rhs = clock_seconds_since(tp)
         call move_alloc(self%acc_work, dwork)
@@ -2324,6 +2368,10 @@ contains
             deallocate(dwork)
         endif
         if( l_kernel ) call self%finalize_khat(device)
+        if( self%l_dev_op )then
+            call device%hold_weights(self%dev_slot, self%dev_token, self%env, self%precond)
+            self%dev_pre_gen = self%pre_gen
+        endif
         self%l_accum = .false.
     end subroutine end_accum
 
@@ -2332,6 +2380,8 @@ contains
     subroutine project_finalized_rhs( self, keep_rhs )
         class(reconstructor), intent(inout) :: self
         logical,              intent(in)    :: keep_rhs
+        ! a device that keeps the operator applies the support installed now at its next load
+        if( self%l_dev_op ) return
         if( .not. allocated(self%b_rhs_nosupp) ) THROW_HARD('missing unprojected PCG right-hand side')
         if( keep_rhs )then
             self%b_rhs = self%b_rhs_nosupp
@@ -2349,7 +2399,7 @@ contains
     subroutine regularize_finalized( self, d )
         class(reconstructor), intent(inout) :: self
         real, allocatable,    intent(inout) :: d(:,:,:)
-        if( .not. self%l_rhs .or. .not. self%l_kernel .or. .not. allocated(self%b_rhs_nosupp) ) &
+        if( .not. self%l_rhs .or. .not. self%l_kernel .or. .not. (allocated(self%b_rhs_nosupp) .or. self%l_dev_op) ) &
             &THROW_HARD('no operator was finalized for regularization; regularize_finalized')
         if( .not. self%l_ml_prior_requested ) THROW_HARD('set_ml_prior has not been called; regularize_finalized')
         if( .not. allocated(d) ) THROW_HARD('raw PCG density is not allocated; regularize_finalized')
@@ -2540,6 +2590,7 @@ contains
         !$omp end parallel do
         self%t_fin_fold = clock_seconds_since(tp)
         self%l_precond = .true.
+        self%pre_gen   = self%pre_gen + 1
         deallocate(shfloor, shthr)
         ! a rebuilt preconditioner carries no ridge term yet
         self%precond_ridge = 0.0
@@ -2636,6 +2687,15 @@ contains
         ! multiplies the real-space kernel by the window's transform, a second
         ! envelope distinct from the gather's; separable exact stencil transform.
         tp = clock_count()
+        if( self%l_dev_op )then
+            ! corrected, calibrated and kept on the device: the host's copy goes
+            call device%finalize_kernel_held(self%dev_slot, self%dev_token, self%Khat, self%dep1d, REC_DEPOSITION_FLOOR,&
+                &self%padsc**2)
+            deallocate(self%Khat)
+            self%l_kernel     = .true.
+            self%t_fin_kernel = clock_seconds_since(tp)
+            return
+        endif
         if( present(device) )then
             call device%finalize_kernel(self%Khat, self%dep1d, REC_DEPOSITION_FLOOR)
         else
@@ -2964,9 +3024,25 @@ contains
 
     ! Upload the same diagonals and active prior as the host operator, once per solve.
     subroutine load_device(self, device, x)
-        class(reconstructor), intent(in)    :: self
+        class(reconstructor), intent(inout) :: self
         class(rec_device),    intent(inout) :: device
         real, contiguous,     intent(in)    :: x(:,:,:)
+        logical :: cold
+        if( self%l_dev_op )then
+            ! the device has the operator: a preconditioner rebuilt since it was handed over goes up first
+            if( self%dev_pre_gen /= self%pre_gen )then
+                call device%hold_weights(self%dev_slot, self%dev_token, self%env, self%precond)
+                self%dev_pre_gen = self%pre_gen
+            endif
+            ! a start of zeros is made on the device
+            cold = .not. any(x /= 0.0)
+            if( self%l_ml_prior )then
+                call device%load_held(self%dev_slot, self%dev_token, x, cold, self%lambda, self%window, self%ml_prior)
+            else
+                call device%load_held(self%dev_slot, self%dev_token, x, cold, self%lambda, self%window)
+            endif
+            return
+        endif
         if( self%l_ml_prior )then
             call device%load(self%b_rhs, x, self%Khat, self%lambda, self%ml_prior)
         else
@@ -2977,7 +3053,8 @@ contains
 
     ! Solve against the prepared RHS. A warm start above start_max_rel_resid is discarded
     ! before the first iteration. mres_at_exit follows pcg_solver_options.
-    subroutine solve_accum( self, x, maxits, rtol, rel_res_hist, niters, outcome, start_max_rel_resid, mres_at_exit, device )
+    subroutine solve_accum( self, x, maxits, rtol, rel_res_hist, niters, outcome, start_max_rel_resid, mres_at_exit, device, &
+        &kept )
         class(reconstructor),     target,                intent(inout) :: self
         real,                     target,                intent(inout) :: x(self%box,self%box,self%box)
         integer,                  optional,              intent(in)    :: maxits
@@ -2988,6 +3065,7 @@ contains
         real,                     optional,              intent(in)    :: start_max_rel_resid
         logical,                  optional,              intent(in)    :: mres_at_exit
         class(rec_device),        optional,              intent(inout) :: device
+        class(gpu_array),         allocatable, optional, intent(inout) :: kept ! the shipped map, left on the device
         real, contiguous, pointer :: x_flat(:), b_flat(:)
         type(reconstructor_adapter) :: op
         type(pcg_solver_options)    :: options
@@ -3012,8 +3090,13 @@ contains
                 &THROW_HARD('the reconstruction GPU requires a Fourier kernel with a scalar or Fourier-diagonal prior')
             call self%load_device(device, x)
             call pcg_iterate(device, options, result)
-            call device%finish(x)
+            if( present(kept) )then
+                call device%finish_kept(x, kept)
+            else
+                call device%finish(x)
+            endif
         else
+            if( self%l_dev_op ) THROW_HARD('the operator is on a device; solve_accum')
             op%client => self
             x_flat(1:self%box**3) => x
             b_flat(1:self%box**3) => self%b_rhs
@@ -3173,24 +3256,27 @@ contains
     ! definiteness (the solver itself discards a start worse than zero).
     ! Compute-only, so safe inside the concurrent half sections; reporting
     ! and fatal handling belong to handle_cold_restart_outcome. mres_at_exit: see pcg_solver_options.
-    subroutine solve_with_cold_restart( recop, x, l_nonzero, maxits, rtol, rel_res_hist, niters, outcome, mres_at_exit, device )
-        class(reconstructor),           intent(inout) :: recop
-        real,                           intent(inout) :: x(:,:,:)
-        logical,                        intent(in)    :: l_nonzero
-        integer,                        intent(in)    :: maxits
-        real,                           intent(in)    :: rtol
-        real,              allocatable, intent(out)   :: rel_res_hist(:)
-        integer,                        intent(out)   :: niters
-        type(pcg_solver_outcome),       intent(out)   :: outcome
-        logical,           optional,    intent(in)    :: mres_at_exit
-        class(rec_device), optional,    intent(inout) :: device
+    subroutine solve_with_cold_restart( recop, x, l_nonzero, maxits, rtol, rel_res_hist, niters, outcome, mres_at_exit, device, &
+        &kept )
+        class(reconstructor),                     intent(inout) :: recop
+        real,                                     intent(inout) :: x(:,:,:)
+        logical,                                  intent(in)    :: l_nonzero
+        integer,                                  intent(in)    :: maxits
+        real,                                     intent(in)    :: rtol
+        real,              allocatable,           intent(out)   :: rel_res_hist(:)
+        integer,                                  intent(out)   :: niters
+        type(pcg_solver_outcome),                 intent(out)   :: outcome
+        logical,           optional,              intent(in)    :: mres_at_exit
+        class(rec_device), optional,              intent(inout) :: device
+        class(gpu_array),  allocatable, optional, intent(inout) :: kept
         type(pcg_solver_outcome) :: first_failure
         if( l_nonzero )then
             call recop%solve_accum(x, maxits=maxits, rtol=rtol, rel_res_hist=rel_res_hist, niters=niters, &
-                &outcome=outcome, start_max_rel_resid=REC_START_MAX_REL_RESID, mres_at_exit=mres_at_exit, device=device)
+                &outcome=outcome, start_max_rel_resid=REC_START_MAX_REL_RESID, mres_at_exit=mres_at_exit, device=device, &
+                &kept=kept)
         else
             call recop%solve_accum(x, maxits=maxits, rtol=rtol, rel_res_hist=rel_res_hist, niters=niters, &
-                &outcome=outcome, mres_at_exit=mres_at_exit, device=device)
+                &outcome=outcome, mres_at_exit=mres_at_exit, device=device, kept=kept)
         endif
         if( trim(outcome%stop_reason) /= PCG_STOP_INDEFINITE ) return
         if( .not. l_nonzero ) return
@@ -3199,7 +3285,7 @@ contains
         x = 0.0
         if( allocated(rel_res_hist) ) deallocate(rel_res_hist)
         call recop%solve_accum(x, maxits=maxits, rtol=rtol, rel_res_hist=rel_res_hist, niters=niters, &
-            &outcome=outcome, mres_at_exit=mres_at_exit, device=device)
+            &outcome=outcome, mres_at_exit=mres_at_exit, device=device, kept=kept)
         outcome%cold_restart_used = .true.
         outcome%restart_trigger_curvature = first_failure%failure_curvature
         outcome%restart_trigger_iteration = first_failure%failure_iteration

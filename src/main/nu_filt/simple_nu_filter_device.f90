@@ -3,10 +3,11 @@
 ! level labels, the Potts weight, the costs and the composed pair. Plain arrays of default kinds: no name of a host class and none of a GPU library.
 module simple_nu_filter_device
 use, intrinsic :: iso_fortran_env, only: int64
+use simple_gpu_array_device,       only: gpu_array
 implicit none
 
 public :: nu_filter_device, nu_filter_device_bytes, nu_filter_device_fit
-public :: NU_FIT_OK, NU_FIT_COUNTER, NU_FIT_BUFFER, NU_FIT_ROOM, NU_DEVICE_LABELS
+public :: NU_FIT_OK, NU_FIT_COUNTER, NU_FIT_BUFFER, NU_FIT_ROOM, NU_DEVICE_LABELS, NU_SOFTEN_UNSETTLED
 private
 
 ! the most labels a bank holds: the ladder's eight rungs and the auxiliary pair
@@ -17,14 +18,17 @@ integer, parameter :: NU_DEVICE_LABELS = 9
 integer,        parameter :: NU_FIT_OK = 0, NU_FIT_COUNTER = 1, NU_FIT_BUFFER = 2, NU_FIT_ROOM = 3
 ! the volumes of a box the device holds beside its labels' candidates: the raw and tapered pair, the two spectra (as
 ! four volumes), the support and its smoothing norm, the level loop's incumbent, challenger and two passes' scratch
-integer(int64), parameter :: NU_WORK_VOLUMES = 14_int64
-integer(int64), parameter :: NU_MAX_SIDE     = 100000_int64
+integer(int64), parameter :: NU_WORK_VOLUMES     = 14_int64
+integer(int64), parameter :: NU_MAX_SIDE         = 100000_int64
+! soften's status when the corner's reach did not settle in the rounds the device allows
+integer,        parameter :: NU_SOFTEN_UNSETTLED = 2
 
 type, abstract :: nu_filter_device
   contains
     procedure(bank_port),     deferred :: bank
     procedure(levels_port),   deferred :: levels
     procedure(compose_port),  deferred :: compose
+    procedure(soften_port),   deferred :: soften
     procedure(describe_port), deferred :: describe
     procedure(kill_port),     deferred :: kill
 end type nu_filter_device
@@ -36,10 +40,12 @@ abstract interface
     ! (scaled by 1/n**3 forward, not back), label nrung+1 (when nlab > nrung) the pair aux_even, aux_odd as given.
     ! Each label's cost on the support is min(((even - odd_l)**2 + (even_l - odd)**2) / (2 sigma0**2), cap), 0
     ! outside; its own cost is that smoothed by the tent of radii(l) and divided by the tent of the support (cap where
-    ! the norm vanishes, huge outside). The device keeps the candidates and both costs for levels and compose
+    ! the norm vanishes, huge outside). The device keeps the candidates and both costs for levels and compose.
+    ! kept_even, kept_odd: the pair even, odd as another device left it on the GPU, taken instead of an upload
+    ! after a check against the host's; status is not zero for a kept array that is not the pair's
     subroutine bank_port( self, even, odd, even_tap, odd_tap, lmask, wtabs, nrung, radii, sigma0, cap, status, message, &
-        &aux_even, aux_odd )
-        import :: nu_filter_device
+        &aux_even, aux_odd, kept_even, kept_odd )
+        import :: nu_filter_device, gpu_array
         class(nu_filter_device),       intent(inout) :: self
         real,                          intent(in)    :: even(:,:,:), odd(:,:,:), even_tap(:,:,:), odd_tap(:,:,:)
         logical,                       intent(in)    :: lmask(:,:,:)
@@ -48,6 +54,7 @@ abstract interface
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
         real,             optional,    intent(in)    :: aux_even(:,:,:), aux_odd(:,:,:)
+        class(gpu_array), optional,    intent(in)    :: kept_even, kept_odd
     end subroutine bank_port
 
     ! The level labels on the support (1 outside): coarse to fine, label l replaces the incumbent where its own cost is
@@ -76,6 +83,23 @@ abstract interface
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
     end subroutine compose_port
+
+    ! The passes that make a soft envelope of the binary field core (a cube). With fill, the voxels the corner
+    ! (1,1,1) cannot reach through background by steps to any of its 26 neighbours join the field (a corner that is of
+    ! the field fills nothing). A voxel within grow voxels of the field joins it. Outside the grown field a voxel at
+    ! squared distance d2 (voxels) takes weights(d2+1), 0 beyond edge; soft is 1 on the grown field. weights holds
+    ! edge**2 + 1 values. status NU_SOFTEN_UNSETTLED: the reach did not settle and soft is not set, the caller's own
+    ! passes are due. The passes work within the bank's working volumes and may run while a bank is held
+    subroutine soften_port( self, core, fill, grow, edge, weights, soft, status, message )
+        import :: nu_filter_device
+        class(nu_filter_device),       intent(inout) :: self
+        logical,                       intent(in)    :: core(:,:,:), fill
+        integer,                       intent(in)    :: grow, edge
+        real,                          intent(in)    :: weights(:)
+        real,                          intent(out)   :: soft(:,:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+    end subroutine soften_port
 
     function describe_port( self ) result( line )
         import :: nu_filter_device

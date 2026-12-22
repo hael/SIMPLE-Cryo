@@ -9,7 +9,7 @@ use, intrinsic :: iso_fortran_env, only: int64
 use simple_defs,                   only: GIB
 implicit none
 
-public :: gpu_budget, gpu_runtime_reserve, gpu_cache_cap, gpu_share_count
+public :: gpu_budget, gpu_runtime_reserve, gpu_cache_cap, gpu_share_count, gpu_share_bytes
 private
 
 ! what a part's runtime takes of the device beside MLX's arrays: of memory the device shares with the host, and of a
@@ -32,12 +32,14 @@ type :: gpu_budget
     integer(int64) :: cache     = 0_int64  ! the cap of MLX's cache
     integer(int64) :: cache_cap = -1_int64 ! a cap the caller set on the cache; -1 none
     integer        :: nparts    = 1
+    logical        :: l_host    = .false.  ! the device's memory is the host's
     logical        :: exists    = .false.
   contains
     procedure :: new
     procedure :: hold_resident
     procedure :: cap_cache
     procedure :: device_memory
+    procedure :: shares_host
     procedure :: share_bytes
     procedure :: tile_bytes
     procedure :: work_bytes
@@ -66,6 +68,15 @@ contains
         if( nconcurrent > 0 ) gpu_share_count = max(1, min(nparts, nconcurrent))
     end function gpu_share_count
 
+    ! One part's share of a device of device_bytes that nparts parts use at once: its even part less the runtime's
+    ! reserve, never below zero. One rule for a part's budget, the plan and the lanes that assemble at once
+    pure integer(int64) function gpu_share_bytes( device_bytes, nparts, shares_host )
+        integer(int64), intent(in) :: device_bytes
+        integer,        intent(in) :: nparts
+        logical,        intent(in) :: shares_host
+        gpu_share_bytes = max(0_int64, device_bytes / int(max(1, nparts), int64) - gpu_runtime_reserve(shares_host))
+    end function gpu_share_bytes
+
     ! the cap of a planned part's MLX cache, which the part's budget takes as its cap: one more working set of its device
     ! demand (what stays resident and the work in flight), so that a pass reuses what the last one freed; never below
     ! the cache's floor
@@ -82,14 +93,13 @@ contains
         integer(int64),    intent(in)    :: device_bytes, largest_bytes
         integer,           intent(in)    :: nparts
         logical,           intent(in)    :: shares_host
-        integer(int64) :: reserve
         call self%kill
         self%device  = device_bytes
         self%largest = largest_bytes
         self%nparts  = max(1, nparts)
-        reserve      = gpu_runtime_reserve(shares_host)
+        self%l_host  = shares_host
         if( device_bytes > 0 )then
-            self%share = max(0_int64, device_bytes / int(self%nparts, int64) - reserve)
+            self%share = gpu_share_bytes(device_bytes, self%nparts, shares_host)
             self%tile  = min(max(self%share / 2_int64, TILE_FLOOR), TILE_CAP)
         else
             ! a device that does not report its memory: the measured tile, and the cache at its floor
@@ -124,6 +134,12 @@ contains
         class(gpu_budget), intent(in) :: self
         device_memory = self%device
     end function device_memory
+
+    ! whether the device's memory is the host's
+    logical function shares_host( self )
+        class(gpu_budget), intent(in) :: self
+        shares_host = self%l_host
+    end function shares_host
 
     integer(int64) function share_bytes( self )
         class(gpu_budget), intent(in) :: self
@@ -200,6 +216,7 @@ contains
         self%cache    = 0_int64
         self%cache_cap = -1_int64
         self%nparts   = 1
+        self%l_host   = .false.
         self%exists   = .false.
     end subroutine kill
 

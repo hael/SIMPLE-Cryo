@@ -107,7 +107,262 @@ contains
         call device%finish(actual)
         call assert_true(norm2(actual-expected) < TOL*norm2(expected), 'GPU preconditioner matches the host voxel by voxel')
         call op%kill()
+        call test_rec_device_held(device)
     end subroutine
+
+    ! The operator kept on the device from its finalize against the same operator loaded for every solve, for two
+    ! operators in the device's two slots: the base solve, the solve on another support and the regularized solve
+    ! give the same solution to the bit, and the kept kernel's sums are the host's. A device that keeps none is skipped.
+    ! The two slots' shipped maps, left on the device, then feed the nonuniform filter's (test_kept_pair_bank)
+    subroutine test_rec_device_held( device )
+        class(rec_device), intent(inout) :: device
+        integer,              parameter   :: BX = 32, NITS = 3, NSLOT = 2
+        real,                 parameter   :: SUM_TOL = 1.e-5
+        class(reconstructor), allocatable :: loaded, kept
+        type(pcg_solver_outcome) :: outcome
+        type(oris)               :: os
+        complex,          allocatable :: y(:,:,:)
+        real,             allocatable :: w(:), isig2(:), dl(:,:,:), dk(:,:,:), xl(:,:,:), xk(:,:,:), hist(:), xcf(:,:,:), fsc(:)
+        class(gpu_array), allocatable :: map1, map2
+        real,             allocatable :: x1(:,:,:), x2(:,:,:)
+        real    :: pmin(2), pmax(2), l1(2), rms(2)
+        integer :: islot, npos(2), niters_done, s
+        call device%allow_hold(.true.)
+        if( .not. device%holds() )then
+            write(*,'(A)') '    this device keeps no operator: the kept operator''s test is skipped'
+            return
+        endif
+        do islot = 1, NSLOT
+            allocate(loaded, kept)
+            call make_particles(BX, .true., loaded, os, y, w, isig2)
+            call loaded%set_window_sphere(real(BX) / 3.)
+            call loaded%begin_accum
+            call loaded%accumulate_batch(y, TW_NP, 1)
+            deallocate(y, w, isig2)
+            call make_particles(BX, .true., kept, os, y, w, isig2)
+            call kept%set_window_sphere(real(BX) / 3.)
+            call kept%begin_accum
+            call kept%accumulate_batch(y, TW_NP, 1)
+            deallocate(y, w, isig2)
+            if( islot == 2 )then
+                ! another operator than the first slot's
+                loaded%b_work   = 0.5 * loaded%b_work
+                loaded%acc_work = 1.5 * loaded%acc_work
+                kept%b_work     = 0.5 * kept%b_work
+                kept%acc_work   = 1.5 * kept%acc_work
+            endif
+            call assert_true(all(loaded%b_work == kept%b_work) .and. all(loaded%acc_work == kept%acc_work),&
+                &'both operators start from the same sums')
+            call loaded%end_accum(.true., dl, device=device)
+            call kept%end_accum(.true., dk, device=device, slot=islot)
+            call loaded%set_op_mode(REC_OP_KERNEL)
+            call kept%set_op_mode(REC_OP_KERNEL)
+            call assert_true(kept%l_dev_op .and. .not. loaded%l_dev_op, 'one operator is kept on the device, one loaded')
+            call assert_false(allocated(kept%Khat) .or. allocated(kept%b_rhs), 'the kept operator''s kernel and right-hand side are not on the host')
+            allocate(xl(BX,BX,BX), xk(BX,BX,BX), source=0.)
+            call loaded%solve_accum(xl, maxits=NITS, rtol=0., outcome=outcome, device=device)
+            call kept%solve_accum(xk, maxits=NITS, rtol=0., outcome=outcome, device=device)
+            call assert_true(any(xk /= 0.) .and. all(xl == xk), 'the base solve from the kept operator, slot '//int2str(islot))
+            ! the same sums on another support
+            call loaded%set_window_sphere(real(BX) / 4.)
+            call kept%set_window_sphere(real(BX) / 4.)
+            call loaded%project_finalized_rhs(.true.)
+            call kept%project_finalized_rhs(.true.)
+            xl = 0.
+            xk = 0.
+            call loaded%solve_accum(xl, maxits=NITS, rtol=0., outcome=outcome, device=device)
+            ! the shipped map stays on the device beside its copy on the host
+            if( islot == 1 )then
+                call kept%solve_accum(xk, maxits=NITS, rtol=0., outcome=outcome, device=device, kept=map1)
+                x1 = xk
+            else
+                call kept%solve_accum(xk, maxits=NITS, rtol=0., outcome=outcome, device=device, kept=map2)
+                x2 = xk
+            endif
+            call assert_true(any(xk /= 0.) .and. all(xl == xk), 'the solve on another support, slot '//int2str(islot))
+            ! the regularized twin of the same operator
+            allocate(fsc(kept%Rnat))
+            do s = 1, kept%Rnat
+                fsc(s) = 1. / (1. + exp((real(s) - 0.6 * real(kept%Rnat)) / 4.))
+            enddo
+            call loaded%set_ml_prior(fsc, 1., 20.)
+            call kept%set_ml_prior(fsc, 1., 20.)
+            call loaded%regularize_finalized(dl)
+            call kept%regularize_finalized(dk)
+            call loaded%get_ml_prior_stats(npos(1), pmin(1), pmax(1), l1(1), rms(1))
+            call kept%get_ml_prior_stats(npos(2), pmin(2), pmax(2), l1(2), rms(2), device=device)
+            call assert_true(npos(1) == npos(2) .and. pmin(1) == pmin(2) .and. pmax(1) == pmax(2), 'the prior''s own statistics')
+            call assert_true(abs(l1(1) - l1(2)) <= SUM_TOL * l1(1) .and. abs(rms(1) - rms(2)) <= SUM_TOL * rms(1),&
+                &'the kept kernel''s sums are the host''s, slot '//int2str(islot))
+            call solve_regularized(loaded, xl, 1, hist, niters_done, outcome, xcf, device=device)
+            call solve_regularized(kept, xk, 1, hist, niters_done, outcome, xcf, device=device)
+            call assert_true(any(xk /= 0.) .and. all(xl == xk), 'the regularized solve from the kept operator, slot '//int2str(islot))
+            call loaded%kill
+            call kept%kill
+            deallocate(loaded, kept, xl, xk, fsc)
+            if( allocated(hist) ) deallocate(hist)
+            if( allocated(xcf)  ) deallocate(xcf)
+        enddo
+        call os%kill
+        call assert_true(allocated(map1) .and. allocated(map2), 'a kept solve leaves its shipped map on the device')
+        if( allocated(map1) .and. allocated(map2) )then
+            call assert_true(map1%nbytes == 4_int64 * size(x1, kind=int64), 'the kept map counts a volume''s bytes')
+            call test_kept_pair_bank(x1, x2, map1, map2)
+            call map1%kill
+            call map2%kill
+            deallocate(map1, map2)
+        endif
+        ! a device that keeps nothing leaves no map behind
+        call device%allow_hold(.false.)
+        allocate(loaded)
+        call make_particles(BX, .true., loaded, os, y, w, isig2)
+        call loaded%set_window_sphere(real(BX) / 3.)
+        call loaded%begin_accum
+        call loaded%accumulate_batch(y, TW_NP, 1)
+        call loaded%end_accum(.true., dl, device=device)
+        call loaded%set_op_mode(REC_OP_KERNEL)
+        allocate(xl(BX,BX,BX), source=0.)
+        call loaded%solve_accum(xl, maxits=1, rtol=0., outcome=outcome, device=device, kept=map1)
+        call assert_false(allocated(map1), 'a device not allowed to keep leaves no map on the GPU')
+        call loaded%kill
+        call os%kill
+    end subroutine test_rec_device_held
+
+    ! The nonuniform filter's device given the pair another device left on the GPU against the same pair uploaded:
+    ! the same labels and costs to the bit for fewer bytes sent; the halves swapped, one half alone and a pair of
+    ! another box are refused
+    subroutine test_kept_pair_bank( even, odd, kept_even, kept_odd )
+        use simple_nu_filter_device,         only: nu_filter_device
+        use simple_nu_filter_device_factory, only: make_nu_filter_device
+        use simple_gpu_traffic,              only: gpu_traffic, GPU_SENT_VOLUMES
+        real,             intent(in) :: even(:,:,:), odd(:,:,:)
+        class(gpu_array), intent(in) :: kept_even, kept_odd
+        integer,                 parameter   :: NRUNG = 2
+        class(nu_filter_device), allocatable :: nud
+        character(len=:),        allocatable :: message
+        type(gpu_traffic),       target      :: traffic
+        logical,                 allocatable :: lmask(:,:,:)
+        integer,                 allocatable :: lab_up(:,:,:), lab_kept(:,:,:)
+        real,                    allocatable :: wtabs(:,:), own_up(:,:), raw_up(:,:), own_kept(:,:), raw_kept(:,:)
+        integer(int64) :: sent(3)
+        real           :: radii(NRUNG), sigma0, gap_up, gap_kept, d2
+        integer        :: n, i, j, k, sh, status, nsupp, h
+        n = size(even,1)
+        h = n / 2
+        call traffic%new
+        call make_nu_filter_device(-1_int64, traffic, nud, status, message)
+        call assert_true(status == 0, 'the filter''s device is made beside the PCG''s: '//message)
+        if( status /= 0 ) return
+        allocate(lmask(n,n,n), lab_up(n,n,n), lab_kept(n,n,n), wtabs(0:n,NRUNG))
+        do k = 1, n
+            do j = 1, n
+                do i = 1, n
+                    d2 = real((i - h - 1)**2 + (j - h - 1)**2 + (k - h - 1)**2)
+                    lmask(i,j,k) = d2 <= (real(n) / 3.)**2
+                enddo
+            enddo
+        enddo
+        nsupp = count(lmask)
+        allocate(own_up(nsupp,NRUNG), raw_up(nsupp,NRUNG), own_kept(nsupp,NRUNG), raw_kept(nsupp,NRUNG))
+        do sh = 0, n
+            wtabs(sh,1) = exp(-(real(sh) / 4.)**2)
+            wtabs(sh,2) = exp(-(real(sh) / 9.)**2)
+        enddo
+        radii  = [3., 2.]
+        sigma0 = sqrt(sum((even - odd)**2) / real(size(even)))
+        sent(1) = traffic%bytes_sent(GPU_SENT_VOLUMES)
+        call nud%bank(even, odd, even, odd, lmask, wtabs, NRUNG, radii, sigma0, 1. / epsilon(1.), status, message)
+        if( status == 0 ) call nud%levels(lab_up, gap_up, own_up, raw_up, status, message)
+        call assert_true(status == 0, 'the bank of the uploaded pair: '//message)
+        sent(2) = traffic%bytes_sent(GPU_SENT_VOLUMES)
+        call nud%bank(even, odd, even, odd, lmask, wtabs, NRUNG, radii, sigma0, 1. / epsilon(1.), status, message, &
+            &kept_even=kept_even, kept_odd=kept_odd)
+        if( status == 0 ) call nud%levels(lab_kept, gap_kept, own_kept, raw_kept, status, message)
+        call assert_true(status == 0, 'the bank of the pair kept on the GPU: '//message)
+        sent(3) = traffic%bytes_sent(GPU_SENT_VOLUMES)
+        call assert_true(any(lab_up > 1) .and. all(lab_up == lab_kept) .and. gap_up == gap_kept, &
+            &'the kept pair gives the uploaded pair''s labels and gap')
+        call assert_true(all(own_up == own_kept) .and. all(raw_up == raw_kept), 'and its costs, to the bit')
+        call assert_true((sent(2) - sent(1)) - (sent(3) - sent(2)) == 8_int64 * int(n, int64)**3, &
+            &'the kept pair saves the upload of two volumes')
+        call nud%bank(even, odd, even, odd, lmask, wtabs, NRUNG, radii, sigma0, 1. / epsilon(1.), status, message, &
+            &kept_even=kept_odd, kept_odd=kept_even)
+        call assert_true(status /= 0, 'the kept halves swapped are refused')
+        write(*,'(4x,a)') 'swapped: '//message
+        call nud%bank(even, odd, even, odd, lmask, wtabs, NRUNG, radii, sigma0, 1. / epsilon(1.), status, message, &
+            &kept_even=kept_even)
+        call assert_true(status /= 0, 'one kept half without the other is refused')
+        call nud%bank(even(:h,:h,:h), odd(:h,:h,:h), even(:h,:h,:h), odd(:h,:h,:h), lmask(:h,:h,:h), wtabs, NRUNG, radii, &
+            &sigma0, 1. / epsilon(1.), status, message, kept_even=kept_even, kept_odd=kept_odd)
+        call assert_true(status /= 0, 'a kept pair of another box is refused')
+        write(*,'(4x,a)') 'another box: '//message
+        call test_soften_envelope(nud)
+        call nud%kill
+        deallocate(nud)
+        call traffic%kill
+    end subroutine test_kept_pair_bank
+
+    ! An envelope's passes through soften_envelope with the filter's device against the mask's own: the soft field,
+    ! the binary field and the grown field equal to the bit, with the holes filled and as a density envelope's; a
+    ! labyrinth, whose reach the device gives up, comes out as the host's all the same
+    subroutine test_soften_envelope( nud )
+        use simple_image_msk,        only: image_msk
+        use simple_nu_filter_device, only: nu_filter_device
+        use simple_nu_state_filter,  only: soften_envelope
+        class(nu_filter_device), intent(inout) :: nud
+        integer, parameter   :: NB = 32
+        integer, allocatable :: field(:,:,:), maze(:,:,:)
+        integer :: i, j, k, r2
+        allocate(field(NB,NB,NB), maze(NB,NB,NB), source=0)
+        do k = 1, NB
+            do j = 1, NB
+                do i = 1, NB
+                    r2 = (i - 15)**2 + (j - 17)**2 + (k - 16)**2
+                    if( r2 >= 16 .and. r2 <= 49 ) field(i,j,k) = 1
+                end do
+            end do
+        end do
+        field(24:29,3:6,20:27) = 1
+        call compare(field, .true., 2, 4, 'the holes filled')
+        call compare(field, .false., 3, 5, 'a density envelope''s passes')
+        do k = 2, NB, 2
+            maze(:,:,k) = 1
+            maze(merge(1, NB, mod(k, 4) == 0),merge(1, NB, mod(k, 4) == 0),k) = 0
+        end do
+        do j = 2, NB, 2
+            maze(:,j,1:NB:2) = 1
+            maze(merge(1, NB, mod(j, 4) == 0),j,1:NB:2) = 0
+        end do
+        call compare(maze, .true., 1, 3, 'a labyrinth, left to the host')
+
+    contains
+
+        subroutine compare( binary, l_fill, grow, edge, what )
+            integer,          intent(in) :: binary(:,:,:), grow, edge
+            logical,          intent(in) :: l_fill
+            character(len=*), intent(in) :: what
+            type(image_msk) :: on_host, on_dev
+            type(image)     :: dil_host, dil_dev
+            integer, allocatable :: bin_host(:,:,:), bin_dev(:,:,:)
+            call on_host%new_bimg([NB,NB,NB], 1.)
+            call on_host%set_imat(binary)
+            call on_dev%new_bimg([NB,NB,NB], 1.)
+            call on_dev%set_imat(binary)
+            call on_host%soften(l_fill, grow, edge, dil_host)
+            call soften_envelope(on_dev, l_fill, grow, edge, nud, dil_dev)
+            call on_host%get_imat(bin_host)
+            call on_dev%get_imat(bin_dev)
+            call assert_true(any(on_host%get_rmat() > 0.) .and. all(on_dev%get_rmat() == on_host%get_rmat()), &
+                &'the envelope through the device is the mask''s own to the bit; '//what)
+            call assert_true(all(bin_dev == bin_host) .and. all(dil_dev%get_rmat() == dil_host%get_rmat()), &
+                &'and so are its binary field and its grown field; '//what)
+            call on_host%kill_bimg
+            call on_dev%kill_bimg
+            call dil_host%kill
+            call dil_dev%kill
+        end subroutine compare
+
+    end subroutine test_soften_envelope
 
     module subroutine run_all_reconstructor_tests()
         write(*,'(A)') '**** running all PCG reconstructor tests ****'

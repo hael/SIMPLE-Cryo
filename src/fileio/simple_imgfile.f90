@@ -72,6 +72,10 @@ type imgfile
     procedure, private :: rTiffSlices
     procedure          :: wSlices
     procedure          :: wmrcSlices
+    procedure          :: begin_mrc_volume
+    procedure          :: end_mrc_volume
+    procedure, private :: mrc_write_prelude
+    procedure, private :: note_mrc_extrema
     procedure, private :: write_float16_slices
     procedure          :: update_MRC_stats
     procedure          :: getDims
@@ -674,10 +678,84 @@ contains
         real,           target, intent(inout) :: rarr(:,:,:) ! Array of reals. Will be (re)allocated if needed
         integer,                intent(in)    :: ldim(3)     ! Logical size of the array
         logical,                intent(in)    :: is_ft       ! to indicate FT status of image
-        integer         :: io_stat,dims(3),mode,nslices
+        integer         :: io_stat,dims(3),mode
         integer         :: error_slice,error_row
         integer(kind=8) :: first_byte,byteperpix
-        real            :: min_val,max_val
+        call self%mrc_write_prelude(first_slice, last_slice, rarr, ldim, is_ft, mode, dims, first_byte, byteperpix)
+        call self%note_mrc_extrema(minval(rarr(1:dims(1),1:dims(2),:)), maxval(rarr(1:dims(1),1:dims(2),:)))
+        io_stat = 0
+        select case(mode)
+            case(MRC_MODE_FLOAT16)
+                call self%write_float16_slices(first_slice,rarr,dims,first_byte,byteperpix, &
+                    &io_stat,error_slice,error_row)
+            case DEFAULT
+                write(unit=self%funit,pos=first_byte,iostat=io_stat) rarr(1:dims(1),1:dims(2),:)
+        end select
+        ! Check the write was successful
+        if( io_stat .ne. 0 )then
+            if( mode == MRC_MODE_FLOAT16 )then
+                write(logfhandle,'(a,i0,a,i0,a,i0,2a)') '**ERROR(wmrcSlices): I/O error ',io_stat, &
+                    &' at slice ',error_slice,', row ',error_row,' when writing to: ',self%fname%to_char()
+            else
+                write(logfhandle,'(a,i0,2a)') '**ERROR(wmrcSlices): I/O error ',io_stat, &
+                    &' when writing to: ',self%fname%to_char()
+            endif
+            THROW_HARD('I/O')
+        endif
+        ! May need to update file dims
+        dims(3) = max(dims(3),last_slice)
+        call self%overall_head%setDims(dims)
+        ! Remember that we wrote to the file
+        self%was_written_to = .true.
+    end subroutine wmrcSlices
+
+    ! A whole real-space float32 volume's write prepared as wmrcSlices prepares it (the header's dimensions), with
+    ! the transfer and the statistics left to the caller: rarr(:ldim(1),:ldim(2),:) goes to unit funit at
+    ! first_byte, end_mrc_volume takes its statistics, and close then writes the header
+    subroutine begin_mrc_volume( self, rarr, ldim, funit, first_byte )
+        class(imgfile), target, intent(inout) :: self
+        real,           target, intent(inout) :: rarr(:,:,:)
+        integer,                intent(in)    :: ldim(3)
+        integer,                intent(out)   :: funit
+        integer(kind=8),        intent(out)   :: first_byte
+        integer         :: dims(3),mode
+        integer(kind=8) :: byteperpix
+        call self%mrc_write_prelude(1, ldim(3), rarr, ldim, .false., mode, dims, first_byte, byteperpix)
+        if( mode /= MRC_MODE_FLOAT32 ) THROW_HARD('a volume''s deferred transfer is float32 only')
+        dims(3) = max(dims(3),ldim(3))
+        call self%overall_head%setDims(dims)
+        self%was_written_to = .true.
+        funit = self%funit
+    end subroutine begin_mrc_volume
+
+    ! the statistics of the volume begin_mrc_volume prepared, as a write of its slices leaves them in the header
+    subroutine end_mrc_volume( self, min_val, max_val, mean, dev )
+        class(imgfile), intent(inout) :: self
+        real,           intent(in)    :: min_val, max_val, mean, dev
+        call self%note_mrc_extrema(min_val, max_val)
+        call self%setRMSD(dev)
+        call self%setMean(mean)
+    end subroutine end_mrc_volume
+
+    ! the header's extrema widened by those of the pixels written
+    subroutine note_mrc_extrema( self, min_val, max_val )
+        class(imgfile), intent(inout) :: self
+        real,           intent(in)    :: min_val, max_val
+        call self%overall_head%setMinPixVal(min(min_val, self%overall_head%getMinPixVal()))
+        call self%overall_head%setMaxPixVal(max(max_val, self%overall_head%getMaxPixVal()))
+    end subroutine note_mrc_extrema
+
+    ! What a write of slices does before its transfer and its extrema: the checks, the mode, the header's
+    ! dimensions, the first byte of the first slice and the bytes a pixel
+    subroutine mrc_write_prelude( self, first_slice, last_slice, rarr, ldim, is_ft, mode, dims, first_byte, byteperpix )
+        class(imgfile), target, intent(inout) :: self
+        integer,                intent(in)    :: first_slice, last_slice
+        real,           target, intent(inout) :: rarr(:,:,:)
+        integer,                intent(in)    :: ldim(3)
+        logical,                intent(in)    :: is_ft
+        integer,                intent(out)   :: mode, dims(3)
+        integer(kind=8),        intent(out)   :: first_byte, byteperpix
+        integer :: nslices
         if( first_slice < 1 .or. last_slice < first_slice ) THROW_HARD('invalid MRC slice range')
         nslices = last_slice - first_slice + 1
         if( size(rarr,1) < ldim(1) .or. size(rarr,2) /= ldim(2) ) THROW_HARD('invalid MRC array dimensions')
@@ -711,38 +789,7 @@ contains
         ! Work out the position of the first byte
         first_byte = int(self%overall_head%firstDataByte(),kind=8)+int((first_slice-1),kind=8)&
             &*int(product(dims(1:2)),kind=8)*byteperpix
-        ! find minmax
-        max_val = maxval(rarr(1:dims(1),1:dims(2),:))
-        min_val = minval(rarr(1:dims(1),1:dims(2),:))
-        max_val = max(max_val, self%overall_head%getMaxPixVal())
-        min_val = min(min_val, self%overall_head%getMinPixVal())
-        call self%overall_head%setMinPixVal(min_val)
-        call self%overall_head%setMaxPixVal(max_val)
-        io_stat = 0
-        select case(mode)
-            case(MRC_MODE_FLOAT16)
-                call self%write_float16_slices(first_slice,rarr,dims,first_byte,byteperpix, &
-                    &io_stat,error_slice,error_row)
-            case DEFAULT
-                write(unit=self%funit,pos=first_byte,iostat=io_stat) rarr(1:dims(1),1:dims(2),:)
-        end select
-        ! Check the write was successful
-        if( io_stat .ne. 0 )then
-            if( mode == MRC_MODE_FLOAT16 )then
-                write(logfhandle,'(a,i0,a,i0,a,i0,2a)') '**ERROR(wmrcSlices): I/O error ',io_stat, &
-                    &' at slice ',error_slice,', row ',error_row,' when writing to: ',self%fname%to_char()
-            else
-                write(logfhandle,'(a,i0,2a)') '**ERROR(wmrcSlices): I/O error ',io_stat, &
-                    &' when writing to: ',self%fname%to_char()
-            endif
-            THROW_HARD('I/O')
-        endif
-        ! May need to update file dims
-        dims(3) = max(dims(3),last_slice)
-        call self%overall_head%setDims(dims)
-        ! Remember that we wrote to the file
-        self%was_written_to = .true.
-    end subroutine wmrcSlices
+    end subroutine mrc_write_prelude
 
     subroutine write_float16_slices( self, first_slice, rarr, dims, first_byte, byteperpix, &
         &io_stat, error_slice, error_row )

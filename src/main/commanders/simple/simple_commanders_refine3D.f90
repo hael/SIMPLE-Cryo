@@ -2051,12 +2051,23 @@ contains
     subroutine exec_refine3D_distr_worker( self, cline )
         use simple_core_module_api
         use simple_strategy3D_matcher, only: refine3D_exec
+        use simple_refine3D_strategy,  only: run_refine3D_state_assembly, run_refine3D_lane_close
+        use simple_qsys_resident_lane, only: in_resident_lane
         class(commander_refine3D_distr_worker), intent(inout) :: self
         class(cmdline),                         intent(inout) :: cline
         type(parameters) :: params
         type(builder)    :: build
         logical          :: converged
         logical          :: l_write_partial_recs
+        ! a resident lane's JOB without a part is a state's assembly, or with no state either the stage's end for the lane
+        if( .not. cline%defined('part') .and. in_resident_lane() )then
+            if( cline%defined('state') )then
+                call run_refine3D_state_assembly(cline)
+            else
+                call run_refine3D_lane_close(cline)
+            endif
+            return
+        endif
         ! Flags required for worker execution
         if( .not. cline%defined('part')    ) THROW_HARD('PART must be defined for distributed worker execution')
         if( .not. cline%defined('outfile') ) THROW_HARD('OUTFILE must be defined for distributed worker execution')

@@ -174,6 +174,11 @@ process reads it can be seen half-written.
    master reads only what the workers write, and merges
    their documents in memory with `merge_algndocs(..., write=.false.)`
    **(ruled)**.
+   A resident lane that runs a master step for the master (a state's volume
+   assembly in a multi-state refine3D) is a worker in this sense: it reads the
+   project file the owner wrote for it, writes the state's files and a record
+   of what it made, and the owner commits the records to its project
+   (`commit_rec_states`) **(ruled, 2026-12-21)**.
    **Part files have one shape per step family (proposed).** A step that only
    changes micrograph rows (`motion_correct`, `ctf_estimate`, `pick`,
    `gen_pspecs_and_thumbs`, `preprocess`) has each worker write a mic-row part
@@ -264,6 +269,8 @@ write-and-reread around the `prob_align` step) are gone from the list.
   writes the particle field once per call, with no `write` flag
   (`simple_rec3D_exec.f90`, after the `res`, `res05`, `cfar` update),
   so a distributed refine3D iteration writes the field once more than `3D/refine3D_policy.md` section 4 counts.
+  Where the states are assembled on the lanes the write is made before the lanes are sent instead, for the
+  readers that must see the file; the count is the same.
 - **The preprocessing steps use four patterns and no policy states them.** Mic-row
   part documents merged by `merge_algndocs` (`motion_correct`, `ctf_estimate`,
   `pick`, `gen_pspecs_and_thumbs`, `preprocess`); whole part projects assembled

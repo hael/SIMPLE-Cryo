@@ -311,20 +311,26 @@ contains
     ! The classical display of a state's average under stem: FSC weight, B and low-pass at the FSC=0.143 resolution,
     ! or at lp= without a curve. No mask: avg keeps the one window of its PCG solve. B is the command line's, else
     ! the Guinier fit of a copy of avg inside its density envelope.
-    subroutine write_state_display( stem, avg, params, cline, state, mirror, write_lp, ml_shrunk, fsc )
-        use simple_string_utils, only: fmt_dec, log_item
-        class(string),     intent(in) :: stem
-        class(image),      intent(in) :: avg
-        class(parameters), intent(in) :: params
-        class(cmdline),    intent(in) :: cline
-        integer,           intent(in) :: state
-        logical,           intent(in) :: mirror, write_lp, ml_shrunk
-        real, optional,    intent(in) :: fsc(:)
+    subroutine write_state_display( stem, avg, params, cline, state, mirror, write_lp, ml_shrunk, fsc, device, writer )
+        use simple_string_utils,     only: fmt_dec, log_item
+        use simple_nu_filter_device, only: nu_filter_device
+        use simple_nu_state_filter,  only: soften_envelope
+        use simple_volume_writer,    only: volume_writer
+        class(string),                     intent(in)    :: stem
+        class(image),                      intent(in)    :: avg
+        class(parameters),                 intent(in)    :: params
+        class(cmdline),                    intent(in)    :: cline
+        integer,                           intent(in)    :: state
+        logical,                           intent(in)    :: mirror, write_lp, ml_shrunk
+        real,                    optional, intent(in)    :: fsc(:)
+        class(nu_filter_device), optional, intent(inout) :: device ! the fit envelope's growth and edge on the GPU
+        class(volume_writer),    optional, intent(inout) :: writer ! takes the display's volume beside the caller's work
         real,             allocatable :: res(:)
         character(len=:), allocatable :: how
         type(image_msk) :: fit_envelope
         type(string)    :: bfac_source
         real            :: cutoff, fsc05, bfac
+        integer         :: binwidth, edge
         logical         :: explicit_bfac
         ! one line: the cutoff is the FSC=0.143 resolution, named apart only where it is not
         if( present(fsc) )then
@@ -343,13 +349,15 @@ contains
         bfac = params%bfac
         explicit_bfac = cline%defined('bfac')
         bfac_source = 'command line'
-        if( display_needs_envelope(explicit_bfac,cutoff) ) &
-            &call fit_envelope%automask3D(params,avg,.false.,lp_override=params%envmsklp,l_report=.false.)
+        if( display_needs_envelope(explicit_bfac,cutoff) )then
+            call fit_envelope%automask3D_field(params,avg,.false.,binwidth,edge,lp_override=params%envmsklp,l_report=.false.)
+            call soften_envelope(fit_envelope,.false.,binwidth,edge,device)
+        endif
         if( .not. explicit_bfac ) bfac = envelope_guinier_bfac(avg,fit_envelope,cutoff,bfac_source)
         call fit_envelope%kill_bimg
         write(logfhandle,'(A)') log_item('POSTPROCESS','state '//int2str(state)//': '//how//', B-factor '// &
             &fmt_dec(bfac,2)//' A^2 ('//bfac_source%to_char()//'), no mask')
-        call write_classical_display(stem,avg,cutoff,bfac,ml_shrunk,mirror,write_lp,fsc)
+        call write_classical_display(stem,avg,cutoff,bfac,ml_shrunk,mirror,write_lp,fsc,writer)
     end subroutine write_state_display
 
 end module simple_postprocess_strategy

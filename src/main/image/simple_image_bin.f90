@@ -5,7 +5,7 @@ use simple_image, only: image
 use simple_neighs
 implicit none
 
-public :: image_bin
+public :: image_bin, cos_edge_weights
 private
 #include "simple_local_flags.inc"
 
@@ -862,19 +862,13 @@ contains
         class(image), optional, intent(inout) :: cos_img ! output
         real, allocatable :: rmat(:,:,:), versine(:)
         real, pointer     :: prmat(:,:,:)
-        real    :: rfalloff, scalefactor
         integer :: i, j, k, is, js, ks, ie, je, ke
-        integer :: il, ir, jl, jr, kl, kr, falloff_sq, d
+        integer :: il, ir, jl, jr, kl, kr, falloff_sq
         if( falloff<=0 ) THROW_HARD('only stictly positive values for edge fall-off allowed; cos_edge')
         if( .not. self%bimat_is_set ) call self%set_imat
-        rfalloff    = real( falloff )
         falloff_sq  = falloff**2
-        scalefactor = PI / rfalloff
-        ! the weight of every integer squared distance within the fall-off, by the same expression
         allocate(versine(0:falloff_sq))
-        do d = 0, falloff_sq
-            versine(d) = local_versine(real(d))
-        enddo
+        versine(0:) = cos_edge_weights(falloff)
         if( present(cos_img) )then
             call cos_img%new(self%bldim,self%bsmpd)
             call cos_img%get_rmat_ptr(prmat)
@@ -964,13 +958,22 @@ contains
             enddo
         end subroutine update_mask_3d
 
-        ! Local elemental cosine edge function
-        elemental real function local_versine( r_sq )result( c )
-            real, intent(in) :: r_sq
-            c = 0.5 * (1. - cos(scalefactor*(sqrt(r_sq)-rfalloff)) )
-        end function local_versine
-
     end subroutine cos_edge
+
+    ! The cosine edge's weight at every whole squared distance 0 to falloff**2 (voxels) from the field, the first
+    ! element the field's own: 1 at the field, falling to 0 at falloff
+    pure function cos_edge_weights( falloff ) result( weights )
+        integer, intent(in) :: falloff
+        real, allocatable :: weights(:)
+        real    :: rfalloff, scalefactor
+        integer :: d
+        rfalloff    = real(falloff)
+        scalefactor = PI / rfalloff
+        allocate(weights(falloff**2 + 1))
+        do d = 0, falloff**2
+            weights(d + 1) = 0.5 * (1. - cos(scalefactor*(sqrt(real(d))-rfalloff)) )
+        enddo
+    end function cos_edge_weights
 
     ! DESTRUCT
 

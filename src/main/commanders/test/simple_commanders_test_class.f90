@@ -87,6 +87,8 @@ use simple_cavg_sums,                         only: run_all_cavg_sums_tests
 use simple_classaverager,                     only: run_all_cavger_insert_tests
 use simple_trail_chain_manifest,              only: run_all_trail_chain_manifest_tests
 use simple_rec_trail_store,                   only: run_all_rec_trail_store_tests
+use simple_rec3D_exec_tester,                 only: run_all_rec3D_exec_tests
+use simple_volume_writer,                     only: run_all_volume_writer_tests
 use simple_gauran_tester,                     only: run_all_gauran_tests
 use simple_rec3D_strategy,                    only: run_all_rec3D_strategy_tests
 use simple_frozen_accum,                      only: run_all_frozen_accum_tests
@@ -546,6 +548,8 @@ contains
         call add_suite(s, n, 'class-average in-plane entries', run_all_cavger_insert_tests)
         call add_suite(s, n, 'trailing chain identity',   run_all_trail_chain_manifest_tests)
         call add_suite(s, n, 'trailing chain store',      run_all_rec_trail_store_tests)
+        call add_suite(s, n, 'state assembly record',     run_all_rec3D_exec_tests)
+        call add_suite(s, n, 'volume writer',             run_all_volume_writer_tests)
         call add_suite(s, n, 'refine3D provenance',        run_all_refine3D_provenance_tests)
         call add_suite(s, n, 'dose series manifest',        run_all_dose_series_manifest_tests)
         call add_suite(s, n, 'frozen accumulator',        run_all_frozen_accum_tests)

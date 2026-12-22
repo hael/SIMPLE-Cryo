@@ -16,8 +16,8 @@ integer(int64), parameter :: PROJECTOR_DEVICE_TILE_BYTES = 268435456_int64
 ! the largest buffer; the working set exceeds the room
 integer,        parameter :: PROJ_FIT_OK = 0, PROJ_FIT_COUNTER = 1, PROJ_FIT_BUFFER = 2, PROJ_FIT_ROOM = 3
 ! the complex cubes alive at once while the device builds one from a volume: the gathers of both signs of h, their
-! merge and its real and imaginary parts
-integer(int64), parameter :: CUBES_LIVE = 6_int64
+! merge and its real and imaginary parts, and what the library's graph keeps until the build is evaluated
+integer(int64), parameter :: CUBES_LIVE = 10_int64
 integer(int64), parameter :: MAX_SIDE   = 400000_int64
 
 type, abstract :: projector_device

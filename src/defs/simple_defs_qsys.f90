@@ -16,8 +16,9 @@ integer,          parameter :: RESIDENT_SEND_TIMEOUT_MS      = 10000 ! the longe
 integer,          parameter :: RESIDENT_POLL_MS              = 250   ! the scheduler's longest wait between two looks at its lanes
 integer,          parameter :: RESIDENT_ORPHAN_EXIT_CODE     = 75    ! a lane whose master is gone exits with this status
 integer,          parameter :: RESIDENT_SHUTDOWN_DEADLINE_MS = 10000 ! the supervised shutdown tests: every lane gone this long after the cause
-character(len=*), parameter :: RESIDENT_PART_LOG_FBODY       = 'RESIDENT_PART_' ! a part's log on a lane: <body><part>.log
-character(len=*), parameter :: RESIDENT_BENCH_FAMILY         = 'QSYS_RESIDENT'  ! the bench report family of the resident passes
+character(len=*), parameter :: RESIDENT_PART_LOG_FBODY       = 'RESIDENT_PART_'  ! a part's log on a lane: <body><part>.log
+character(len=*), parameter :: RESIDENT_DEALT_LOG_FBODY      = 'RESIDENT_DEALT_' ! a dealt job's log on its lane: <body><kind>_<job>.log
+character(len=*), parameter :: RESIDENT_BENCH_FAMILY         = 'QSYS_RESIDENT'   ! the bench report family of the resident passes
 ! the frames
 integer,          parameter :: RESIDENT_FRAME_READY = 1, RESIDENT_FRAME_JOB = 2, RESIDENT_FRAME_DONE = 3, RESIDENT_FRAME_STOP = 4
 ! a DONE's status: the part ran and declared itself finished, its command was refused unrun, or it returned

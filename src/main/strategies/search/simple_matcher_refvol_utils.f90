@@ -16,7 +16,7 @@ public :: pick_lp_est_state, estimate_lp_from_refs
 public :: any_volume_source_defined, complete_volume_source_defined
 public :: complete_volume_source_available
 public :: adopt_reprojection_model_range
-public :: read_reprojection_model, materialize_reprojection_model_from_volumes
+public :: read_reprojection_model, materialize_reprojection_model_from_volumes, read_reprojection_model_header
 public :: read_cart_refvols, read_cart_refvols_view
 public :: remove_ref_section_files
 public :: reproj_model_timings

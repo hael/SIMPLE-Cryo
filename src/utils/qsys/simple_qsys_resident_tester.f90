@@ -31,13 +31,17 @@ implicit none
 integer, parameter :: NLANES      = 2
 integer, parameter :: NPARTS_CASE = 6
 integer, parameter :: NPTCLS_CASE = 600
+integer, parameter :: NDEALT      = 3     ! the dealt jobs of a round: lane 1 takes jobs 1 and 3, lane 2 job 2
+integer, parameter :: IDLE_MS     = 300   ! how long a free lane is watched for a job that is not its own
 integer, parameter :: WAIT_MS     = 60000 ! the longest the supervisor waits for one event of a case
 integer, parameter :: MARKER_US   = 10000 ! between two looks for a marker
 
 ! the master of a process case, forked: its pool of lanes and the scheduler over six parts
 type, extends(forked_process) :: fixture_master
-    character(len=:), allocatable :: ctl              ! the case directory: markers and the lanes' working directory
-    logical                       :: l_real = .false. ! lanes of simple_private_exec instead of fixture lanes
+    character(len=:), allocatable :: ctl               ! the case directory: markers and the lanes' working directory
+    logical                       :: l_real  = .false. ! lanes of simple_private_exec instead of fixture lanes
+    logical                       :: l_dealt = .false. ! two rounds of dealt jobs instead of a pass of parts
+    integer                       :: at_once = NLANES  ! the lanes that run a dealt job at a time
   contains
     procedure :: execute => run_fixture_master
 end type fixture_master
@@ -468,6 +472,9 @@ contains
         call case_master_killed_during_work()
         call case_lane_killed_sibling_held()
         call case_part_undeclared()
+        call case_dealt_jobs()
+        call case_dealt_in_turn()
+        call case_dealt_lane_killed()
         call case_master_group_cancelled()
         call case_loss_before_ready()
         call case_idle_eof()
@@ -621,6 +628,125 @@ contains
         call assert_lanes_gone(root, [marker_int(root, 'enter_1', 5), marker_int(root, 'enter_2', 5)])
         call leave_case(master, cwd_saved, root, nfail0)
     end subroutine case_part_undeclared
+
+    ! Three dealt jobs on two lanes, twice: job j runs on lane dealt_lane(j) in both rounds, so what a lane holds for
+    ! a job stays with it; lane 1's second job waits for its own lane while lane 2 is free; the lanes work at once
+    subroutine case_dealt_jobs()
+        class(fixture_master), allocatable :: master
+        type(string)   :: cwd_saved, root
+        integer        :: nfail0, pid_a, pid_b, j, pids(NDEALT)
+        integer(c_int) :: rc
+        logical        :: ok
+        write(*,'(A)') 'case_dealt_jobs'
+        nfail0 = tests_failed
+        call enter_case('resident_dealt', cwd_saved, root)
+        call put_marker(root%to_char(), 'hold_1', 'hold')
+        call put_marker(root%to_char(), 'hold_2', 'hold')
+        call start_master(master, root, l_dealt=.true.)
+        ok = await_marker(root, 'enter_1') .and. await_marker(root, 'enter_2')
+        call assert_true(ok, 'both lanes entered their first job at once')
+        pid_a = marker_int(root, 'enter_1', 5)
+        pid_b = marker_int(root, 'enter_2', 5)
+        call assert_int(marker_int(root, 'lanes', 1), pid_a, 'job 1 is on lane 1')
+        call assert_int(marker_int(root, 'lanes', 2), pid_b, 'job 2 is on lane 2')
+        call put_marker(root%to_char(), 'release_2', 'go')
+        ok = await_marker(root, 'exit_2')
+        call assert_true(ok, 'lane 2 finished its job')
+        rc = c_usleep(int(IDLE_MS * 1000, c_int))
+        call assert_false(file_exists(root%to_char()//'/enter_3'), 'job 3 waits for lane 1 while lane 2 is free')
+        call put_marker(root%to_char(), 'release_1', 'go')
+        call assert_int(FORK_STATUS_STOPPED, await_master(master), 'the master ends normally')
+        call assert_true(file_exists(root%to_char()//'/dealt_done'), 'after both rounds')
+        pids = [pid_a, pid_b, pid_a]
+        do j = 1, NDEALT
+            call assert_int(pids(j), marker_int(root, 'first_enter_'//int2str(j), 5), 'round 1, job '//int2str(j)//' on its lane')
+            call assert_int(pids(j), marker_int(root, 'enter_'//int2str(j), 5), 'round 2, job '//int2str(j)//' on the same lane')
+            call assert_int(1, marker_int(root, 'first_enter_'//int2str(j), 3), 'round 1 ran the first round''s command')
+            call assert_int(2, marker_int(root, 'enter_'//int2str(j), 3), 'round 2 the second''s')
+            call assert_false(file_exists(root%to_char()//'/duplicate_'//int2str(j)), 'once a round')
+        enddo
+        call assert_true(marker_int8(root, 'first_enter_3', 6) >= marker_int8(root, 'first_exit_1', 2),&
+            &'a lane''s jobs run one after another, in their order')
+        call assert_lanes_gone(root, [pid_a, pid_b])
+        call leave_case(master, cwd_saved, root, nfail0)
+    end subroutine case_dealt_jobs
+
+    ! The same three dealt jobs with one lane at a time: lane 2 is idle and still waits while lane 1 holds job 1, the
+    ! turn passes to lane 2 before lane 1 takes its second job, no two jobs are ever inside at once, and each job is
+    ! on the lane it is dealt to
+    subroutine case_dealt_in_turn()
+        class(fixture_master), allocatable :: master
+        type(string)   :: cwd_saved, root
+        integer        :: nfail0, pid_a, pid_b, j, pids(NDEALT)
+        integer(c_int) :: rc
+        logical        :: ok
+        write(*,'(A)') 'case_dealt_in_turn'
+        nfail0 = tests_failed
+        call enter_case('resident_dealt_turn', cwd_saved, root)
+        call put_marker(root%to_char(), 'hold_1', 'hold')
+        call put_marker(root%to_char(), 'hold_2', 'hold')
+        call start_master(master, root, l_dealt=.true., at_once=1)
+        ok = await_marker(root, 'enter_1')
+        call assert_true(ok, 'lane 1 entered job 1')
+        rc = c_usleep(int(IDLE_MS * 1000, c_int))
+        call assert_false(file_exists(root%to_char()//'/enter_2'), 'job 2 waits for its turn while its lane is idle')
+        call put_marker(root%to_char(), 'release_1', 'go')
+        ok = await_marker(root, 'enter_2')
+        call assert_true(ok, 'the turn passes to lane 2')
+        rc = c_usleep(int(IDLE_MS * 1000, c_int))
+        call assert_false(file_exists(root%to_char()//'/enter_3'), 'job 3 waits for the turn while its lane is idle')
+        call put_marker(root%to_char(), 'release_2', 'go')
+        call assert_int(FORK_STATUS_STOPPED, await_master(master), 'the master ends normally')
+        call assert_true(file_exists(root%to_char()//'/dealt_done'), 'after both rounds')
+        pid_a = marker_int(root, 'lanes', 1)
+        pid_b = marker_int(root, 'lanes', 2)
+        pids  = [pid_a, pid_b, pid_a]
+        do j = 1, NDEALT
+            call assert_int(pids(j), marker_int(root, 'first_enter_'//int2str(j), 5), 'round 1, job '//int2str(j)//' on its lane')
+            call assert_int(pids(j), marker_int(root, 'enter_'//int2str(j), 5), 'round 2, job '//int2str(j)//' on the same lane')
+            call assert_false(file_exists(root%to_char()//'/duplicate_'//int2str(j)), 'once a round')
+        enddo
+        do j = 2, NDEALT
+            call assert_true(marker_int8(root, 'first_enter_'//int2str(j), 6) >= marker_int8(root, 'first_exit_'//int2str(j-1), 2),&
+                &'round 1: job '//int2str(j)//' entered after job '//int2str(j-1)//' left')
+            call assert_true(marker_int8(root, 'enter_'//int2str(j), 6) >= marker_int8(root, 'exit_'//int2str(j-1), 2),&
+                &'round 2: job '//int2str(j)//' entered after job '//int2str(j-1)//' left')
+        enddo
+        call assert_lanes_gone(root, [pid_a, pid_b])
+        call leave_case(master, cwd_saved, root, nfail0)
+    end subroutine case_dealt_in_turn
+
+    ! a lane killed inside a dealt job fails the round: the master names the lane and the kind of job, stops the
+    ! other lane and ends with a non-zero status before its second round
+    subroutine case_dealt_lane_killed()
+        class(fixture_master), allocatable :: master
+        type(string) :: cwd_saved, root
+        character(len=:), allocatable :: failure
+        integer        :: nfail0, pids(2), status
+        integer(c_int) :: rc
+        logical        :: ok
+        write(*,'(A)') 'case_dealt_lane_killed'
+        nfail0 = tests_failed
+        call enter_case('resident_dealt_killed', cwd_saved, root)
+        call put_marker(root%to_char(), 'hold_1', 'hold')
+        call put_marker(root%to_char(), 'hold_2', 'hold')
+        call start_master(master, root, l_dealt=.true.)
+        ok = await_marker(root, 'enter_1') .and. await_marker(root, 'enter_2')
+        call assert_true(ok, 'both lanes are inside a dealt job')
+        pids = [marker_int(root, 'enter_1', 5), marker_int(root, 'enter_2', 5)]
+        ! a lane that never entered its job has no pid here, and pid 0 would be this process's own group
+        if( pids(2) > 0 ) rc = c_kill(pids(2), SIGKILL)
+        status = await_master(master)
+        call assert_true(status /= FORK_STATUS_STOPPED .and. status /= FORK_STATUS_RUNNING, 'the master fails')
+        call assert_true(master%get_exit_code() /= 0, 'with a non-zero status')
+        failure = marker_text(root, 'failure')
+        call assert_true(index(failure, 'lane 2') > 0 .and. index(failure, 'pid '//int2str(pids(2))) > 0, 'naming the lane')
+        call assert_true(index(failure, 'FIXTURE JOB FAILED') > 0, 'and the kind of job that failed')
+        call assert_false(file_exists(root%to_char()//'/dealt_done'), 'the rounds are not completed')
+        call assert_true(pids_gone(pids, RESIDENT_SHUTDOWN_DEADLINE_MS), 'the held sibling is stopped too')
+        call assert_lanes_gone(root, pids)
+        call leave_case(master, cwd_saved, root, nfail0)
+    end subroutine case_dealt_lane_killed
 
     ! a cancel signals the master's process group while both lanes are inside a part: all end within the deadline
     subroutine case_master_group_cancelled()
@@ -935,6 +1061,10 @@ contains
         call job%set('prg',      'refine3D')
         call job%set('projfile', 'fixture.simple')
         call job%set('nthr',     '1')
+        if( self%l_dealt )then
+            call run_dealt_rounds(self, pool, ctrl, job)
+            return
+        endif
         call ctrl%schedule_resident(pool, job, ok, failure)
         if( .not. ok )then
             exits = ''
@@ -970,6 +1100,43 @@ contains
         call job%kill()
     end subroutine run_fixture_master
 
+    ! two rounds of NDEALT dealt jobs, the round riding in each job's fromp; after the first its markers are put
+    ! aside under first_; a failed round leaves the reason and ends non-zero
+    subroutine run_dealt_rounds( self, pool, ctrl, job )
+        class(fixture_master), intent(inout) :: self
+        type(qsys_resident),   intent(inout) :: pool
+        type(qsys_ctrl),       intent(inout) :: ctrl
+        type(chash),           intent(in)    :: job
+        type(chash) :: descrs(NDEALT)
+        character(len=:), allocatable :: failure
+        integer :: iround, j, status
+        logical :: ok
+        do iround = 1, 2
+            do j = 1, NDEALT
+                descrs(j) = job
+                call descrs(j)%set('fromp', int2str(iround))
+            enddo
+            call ctrl%schedule_dealt(pool, descrs, 'fixture job', self%at_once, ok, failure)
+            do j = 1, NDEALT
+                call descrs(j)%kill
+            enddo
+            if( .not. ok )then
+                call put_marker(self%ctl, 'failure', failure)
+                call pool%kill()
+                call exit(3)
+            endif
+            if( iround == 1 )then
+                do j = 1, NDEALT
+                    call rename(self%ctl//'/exit_'//int2str(j),  self%ctl//'/first_exit_'//int2str(j),  status)
+                    call rename(self%ctl//'/enter_'//int2str(j), self%ctl//'/first_enter_'//int2str(j), status)
+                enddo
+            endif
+        enddo
+        call put_marker(self%ctl, 'dealt_done', 'done')
+        call pool%kill()
+        call ctrl%kill()
+    end subroutine run_dealt_rounds
+
     ! ---- the supervisor's helpers ----
 
     ! a case directory, which is also the master's and the lanes' working directory
@@ -982,11 +1149,15 @@ contains
     end subroutine enter_case
 
     ! a forked master in its own session over the case directory, started with the fixture lanes
-    subroutine start_master( master, root )
+    subroutine start_master( master, root, l_dealt, at_once )
         class(fixture_master), allocatable, intent(inout) :: master
         type(string),                       intent(in)    :: root
+        logical,               optional,    intent(in)    :: l_dealt
+        integer,               optional,    intent(in)    :: at_once
         allocate(master)
         master%ctl = root%to_char()
+        if( present(l_dealt) ) master%l_dealt = l_dealt
+        if( present(at_once) ) master%at_once = at_once
         call master%start(name=string('resident master'), new_session=.true.)
     end subroutine start_master
 

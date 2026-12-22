@@ -31,6 +31,7 @@ type :: master_gpu_pass
     class(projector_device), allocatable :: proj                   ! the reprojection model's device, lent to the model
     class(nu_filter_device), allocatable :: nu                     ! the nonuniform filter's device, lent to the assembly
     integer(int64)                       :: rec_held     = 0_int64 ! the PCG's resident bytes held in the budget
+    integer(int64)                       :: ops_held     = 0_int64 ! the bytes of the operators the PCG's device keeps
     integer                              :: rec_padded   = 0
     logical                              :: l_open       = .false.
     logical                              :: l_log        = .false. ! the key asks for the GPU: the pass writes its lines
@@ -42,9 +43,12 @@ type :: master_gpu_pass
     procedure :: open
     procedure :: is_open
     procedure :: log_fallback
+    procedure :: assemble_at_once
     procedure :: expect_rec_device
     procedure :: lend_rec_device
     procedure :: return_rec_device
+    procedure :: hold_rec_operators
+    procedure :: release_rec_operators
     procedure :: lend_projector
     procedure :: return_projector
     procedure :: lend_nu_filter
@@ -57,17 +61,21 @@ end type master_gpu_pass
 contains
 
     ! the step's route under key, one look at the node and, on the GPU route, the session; a route the key requires
-    ! and cannot have stops. A second open of an open pass does nothing
-    subroutine open( self, key )
+    ! and cannot have stops. A second open of an open pass does nothing. nshare: the processes whose passes of this
+    ! kind use the device at once, where the states' lanes assemble side by side (absent: this one alone)
+    subroutine open( self, key, nshare )
         use simple_gpu_open, only: open_gpu_route
         class(master_gpu_pass), intent(inout) :: self
         character(len=*),       intent(in)    :: key
+        integer, optional,      intent(in)    :: nshare
         character(len=:), allocatable :: message
-        integer :: status
+        integer :: status, nsharers
         if( self%l_open ) return
         call self%traffic%new
         ! the master runs alone while its step runs: no part shares the device then
-        call open_gpu_route(key, .false., 1, self%route, self%budget, self%traffic)
+        nsharers = 1
+        if( present(nshare) ) nsharers = max(1, nshare)
+        call open_gpu_route(key, .false., nsharers, self%route, self%budget, self%traffic)
         if( self%route%on_gpu() )then
             call self%session%new(status, message)
             if( status /= 0 ) call self%route%fall_back(message)
@@ -95,6 +103,23 @@ contains
         write(logfhandle,'(A)') '>>> '//what//' COMPUTE ROUTE '//self%route%describe()
         self%l_told = .true.
     end subroutine log_fallback
+
+    ! The lanes that may assemble a state each at once at box n with the filter's bank of nlab labels (0: no filter),
+    ! of at most `most`: on the GPU route as many as the device holds (rec_device_sharers), the others in turn; all
+    ! of them on the host route, and where the solve fits no share (each lane's pass then decides alone)
+    integer function assemble_at_once( self, n, nlab, most ) result( k )
+        use simple_defs,               only: OSMPL_PAD_FAC
+        use simple_nu_filter_device,   only: nu_filter_device_bytes
+        use simple_rec_device_factory, only: rec_device_sharers
+        class(master_gpu_pass), intent(in) :: self
+        integer,                intent(in) :: n, nlab, most
+        if( .not. self%l_open ) THROW_HARD('the master''s GPU pass is not open; assemble_at_once')
+        k = max(1, most)
+        if( .not. self%route%on_gpu() ) return
+        k = rec_device_sharers(self%budget%device_memory(), self%budget%largest_buffer(), self%budget%shares_host(), &
+            &OSMPL_PAD_FAC * n, nu_filter_device_bytes(n, nlab), max(1, most))
+        if( k < 1 ) k = max(1, most)
+    end function assemble_at_once
 
     ! The PCG's device of the padded box will be asked of this run's passes: where it does not fit the device alone
     ! the pass takes the host now under any key, so the model and the assembly take one route from the first
@@ -156,6 +181,30 @@ contains
         class(rec_device), allocatable, intent(inout) :: device
         if( allocated(device) ) call move_alloc(device, self%rec)
     end subroutine return_rec_device
+
+    ! The lent PCG device may keep a state's operators from their finalize to their last solve where they fit beside
+    ! the solve and the filter's bank of nlab labels at box n (0 labels: no filter); release_rec_operators ends it
+    subroutine hold_rec_operators( self, padded, n, nlab, device )
+        use simple_rec_device_factory, only: allow_rec_hold
+        use simple_nu_filter_device,   only: nu_filter_device_bytes
+        class(master_gpu_pass),         intent(inout) :: self
+        integer,                        intent(in)    :: padded, n, nlab
+        class(rec_device), allocatable, intent(inout) :: device
+        integer(int64) :: beside
+        if( .not. allocated(device) ) return
+        if( self%ops_held > 0_int64 ) return
+        beside = 0_int64
+        if( nlab > 0 ) beside = nu_filter_device_bytes(n, nlab)
+        call allow_rec_hold(device, self%budget, padded, beside, self%ops_held)
+    end subroutine hold_rec_operators
+
+    subroutine release_rec_operators( self, device )
+        use simple_rec_device_factory, only: release_rec_hold
+        class(master_gpu_pass),         intent(inout) :: self
+        class(rec_device), allocatable, intent(inout) :: device
+        if( .not. allocated(device) ) return
+        call release_rec_hold(device, self%budget, self%ops_held)
+    end subroutine release_rec_operators
 
     ! The reprojection model's device for volumes of box n padded to padded, moved to device: made at the pass's
     ! first request and fitted to the share less what the PCG's device holds; not allocated on the host route, without
@@ -290,6 +339,7 @@ contains
         call self%route%kill
         call self%traffic%kill
         self%rec_held     = 0_int64
+        self%ops_held     = 0_int64
         self%rec_padded   = 0
         self%l_rec_made   = .false.
         self%l_proj_tried = .false.

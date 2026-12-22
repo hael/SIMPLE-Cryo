@@ -50,7 +50,141 @@ contains
         write(logfhandle,'(A)') '**** running all nonuniform filter device tests ****'
         call test_device_holds_ladder()
         call test_device_against_reference()
+        call test_device_envelope_passes()
     end subroutine run_all_nu_filter_device_tests
+
+    ! The envelope's passes on the device against the mask's own (image_msk%soften), expected equal to the bit, on a
+    ! field with a closed cavity (filled), a cavity open through a channel and one open only through voxels that touch
+    ! at corners (neither filled: the reach steps to all 26 neighbours), a speck and a slab against a face: with the
+    ! holes filled, without, and with the corner in the field, where nothing is filled. A comb of four corridors,
+    ! which the reach walks in a few rounds only when a line carries it both ways, settles; a labyrinth whose reach
+    ! needs hundreds of rounds comes back unsettled. Planted: a field shifted by a voxel breaks the equality
+    subroutine test_device_envelope_passes()
+        use simple_compute_route,            only: gpu_route_built
+        use simple_gpu_device,               only: gpu_device, gpu_session
+        use simple_gpu_traffic,              only: gpu_traffic
+        use simple_image_bin,                only: cos_edge_weights
+        use simple_image_msk,                only: image_msk
+        use simple_nu_filter_device,         only: NU_SOFTEN_UNSETTLED
+        use simple_nu_filter_device_factory, only: make_nu_filter_device
+        integer,                 parameter   :: NB = 40
+        class(nu_filter_device), allocatable :: device
+        character(len=:),        allocatable :: message
+        logical,                 allocatable :: field(:,:,:), maze(:,:,:), comb(:,:,:)
+        real,                    allocatable :: soft(:,:,:), host(:,:,:)
+        type(gpu_traffic),       target      :: traffic
+        type(gpu_session),       target      :: session
+        type(gpu_device) :: gpu
+        integer          :: status, i, j, k, t, r2
+        write(logfhandle,'(A)') '-- test_device_envelope_passes'
+        if( .not. gpu_route_built() )then
+            write(logfhandle,'(A)') '   skipped, built without MLX'
+            return
+        endif
+        call gpu%new
+        if( .not. (gpu%is_usable() .and. gpu%has_kernels()) )then
+            write(logfhandle,'(A)') '   skipped, '//gpu%why_not()
+            call gpu%kill
+            return
+        endif
+        call traffic%new
+        call session%new(status, message)
+        if( status == 0 ) call make_nu_filter_device(gpu%largest_buffer_bytes(), traffic, device, status, message)
+        call assert_true(status == 0, 'the filter''s device is made for the envelope''s passes: '//message)
+        if( status == 0 )then
+            allocate(field(NB,NB,NB), source=.false.)
+            allocate(soft(NB,NB,NB), host(NB,NB,NB))
+            do k = 1, NB
+                do j = 1, NB
+                    do i = 1, NB
+                        ! a closed shell about (13,13,13), and one about (27,27,26) with a channel to the outside
+                        r2 = (i - 13)**2 + (j - 13)**2 + (k - 13)**2
+                        if( r2 >= 25 .and. r2 <= 64 ) field(i,j,k) = .true.
+                        r2 = (i - 27)**2 + (j - 27)**2 + (k - 26)**2
+                        if( r2 >= 25 .and. r2 <= 64 ) field(i,j,k) = .not. (i > 27 .and. abs(j - 27) <= 1 .and. abs(k - 26) <= 1)
+                    end do
+                end do
+            end do
+            ! a block with a cavity of three voxels a side that only a diagonal row of voxels joins to the outside
+            field(4:12,24:32,4:12) = .true.
+            field(7:9,27:29,7:9)   = .false.
+            do t = 1, 3
+                field(9+t,29+t,9+t) = .false.
+            end do
+            ! a speck, and a slab against a face
+            field(5,30,36)       = .true.
+            field(30:36,1:3,6:12) = .true.
+            call compare_passes(field, .true., 1, 5, 'the holes filled, growth 1, edge 5')
+            call assert_true(host(13,13,13) == 1., 'the closed cavity is filled')
+            call assert_true(host(27,27,26) < 1., 'the cavity open by a channel is not')
+            call assert_true(host(8,28,8) < 1., 'nor the one that voxels touching at corners join to the outside')
+            call assert_true(count(host > 0. .and. host < 1.) > 1000, 'the field has a soft edge')
+            call compare_passes(field, .false., 3, 6, 'no hole filled, growth 3, edge 6')
+            call assert_true(host(13,13,13) < 1., 'the closed cavity stays open when no hole is filled')
+            ! planted: the device given the field a voxel off
+            call device%soften(cshift(field, 1, 1), .false., 3, 6, cos_edge_weights(6), soft, status, message)
+            call assert_true(status == 0 .and. any(soft /= host), 'plant: a field a voxel off breaks the equality')
+            field(1:3,1:3,1:3) = .true.
+            call compare_passes(field, .true., 2, 4, 'the corner in the field: nothing filled, growth 2, edge 4')
+            call assert_true(host(13,13,13) < 1., 'with the corner in the field the cavity stays open')
+            ! three walls across the box, each open at one end, the ends alternating: every second corridor is
+            ! entered at its far end and walked back
+            allocate(comb(NB,NB,NB), source=.false.)
+            do j = 10, 30, 10
+                comb(:,j,:) = .true.
+                comb(merge(NB, 1, mod(j, 20) == 10),j,:) = .false.
+            end do
+            call compare_passes(comb, .true., 1, 3, 'a comb of corridors, the holes filled, growth 1, edge 3')
+            call assert_true(status == 0 .and. host(NB/2,35,NB/2) < 1., 'the reach walks the comb''s last corridor in the rounds allowed')
+            ! layers joined by one voxel at alternating corners, each a comb of walls with gaps at alternating ends
+            allocate(maze(NB,NB,NB), source=.false.)
+            do k = 2, NB, 2
+                maze(:,:,k) = .true.
+                maze(merge(1, NB, mod(k, 4) == 0),merge(1, NB, mod(k, 4) == 0),k) = .false.
+            end do
+            do j = 2, NB, 2
+                maze(:,j,1:NB:2) = .true.
+                maze(merge(1, NB, mod(j, 4) == 0),j,1:NB:2) = .false.
+            end do
+            call device%soften(maze, .true., 1, 3, cos_edge_weights(3), soft, status, message)
+            call assert_int(NU_SOFTEN_UNSETTLED, status, 'a labyrinth''s reach is given up as unsettled')
+            call device%soften(maze, .false., 1, 3, cos_edge_weights(3), soft, status, message)
+            call assert_true(status == 0, 'and the device still serves the next field: '//message)
+            call device%soften(field(:,:,:NB/2), .false., 1, 3, cos_edge_weights(3), soft(:,:,:NB/2), status, message)
+            call assert_true(status /= 0 .and. status /= NU_SOFTEN_UNSETTLED, 'a field that is no cube is refused')
+            call device%soften(field, .false., 1, 3, cos_edge_weights(4), soft, status, message)
+            call assert_true(status /= 0, 'weights of another edge are refused')
+        endif
+        if( allocated(device) )then
+            write(logfhandle,'(A)') '   '//device%describe()
+            call device%kill
+            deallocate(device)
+        endif
+        call session%kill
+        call traffic%kill
+        call gpu%kill
+
+    contains
+
+        subroutine compare_passes( binary, l_fill, grow, edge, what )
+            logical,          intent(in) :: binary(:,:,:), l_fill
+            integer,          intent(in) :: grow, edge
+            character(len=*), intent(in) :: what
+            type(image_msk) :: mask
+            call mask%new_bimg([NB,NB,NB], 1.)
+            call mask%set_imat(merge(1, 0, binary))
+            call mask%soften(l_fill, grow, edge)
+            host = mask%get_rmat()
+            call mask%kill_bimg
+            call device%soften(binary, l_fill, grow, edge, cos_edge_weights(edge), soft, status, message)
+            call assert_true(status == 0, 'the passes on the device, '//what//': '//message)
+            if( status /= 0 ) return
+            write(logfhandle,'(A,I0,A,ES10.3)') '   '//what//': voxels differing ', count(soft /= host), &
+                &', largest difference ', maxval(abs(soft - host))
+            call assert_true(all(soft == host), 'the device''s envelope is the mask''s own to the bit, '//what)
+        end subroutine compare_passes
+
+    end subroutine test_device_envelope_passes
 
     ! the device's bank is sized for every rung of the ladder and one auxiliary pair
     subroutine test_device_holds_ladder()

@@ -22,6 +22,7 @@ public :: refine3D_resolution_txt_fbody
 public :: refine3D_iter_vol_fname
 public :: refine3D_rec_raw_accum_fname
 public :: refine3D_rec_trail_accum_fname, refine3D_rec_trail_manifest_fname
+public :: refine3D_rec_state_record_fname
 public :: refine3D_frozen_context_fname
 public :: refine3D_frozen_rec_fbody
 public :: refine3D_carried_rec_fbody, refine3D_carried_context_fname, refine3D_carried_bundle_fname
@@ -175,6 +176,12 @@ contains
         integer, intent(in) :: state
         fname = string('rec_trail_state')//state_tag(state)//TXT_EXT
     end function refine3D_rec_trail_manifest_fname
+
+    ! What a lane's assembly made of one state, read by the project's owner once the lane is done
+    type(string) function refine3D_rec_state_record_fname( state ) result(fname)
+        integer, intent(in) :: state
+        fname = string('rec_assembled_state')//state_tag(state)//TXT_EXT
+    end function refine3D_rec_state_record_fname
 
     ! solve3D_addon frozen contributions. The run-level context ties every
     ! frozen set of one add-on run to its run identifier; the per-state sets

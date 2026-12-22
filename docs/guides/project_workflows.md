@@ -132,6 +132,12 @@ operating system spreads their threads), started with the first parts and ended 
 writes a submission script and starts no lane; the cluster queues (`slurm`, `pbs`, `lsf`, `sge`) submit one
 script per part.
 
+A `refine3D` run with several states uses the lanes a second time in every iteration. After the parts have
+finished, each lane reconstructs one state, so the states are reconstructed side by side instead of one after
+another. On the GPU route the lanes share the card's memory: when it does not hold every state's reconstruction at
+once, the lanes take the card in turn, and the log says how many work at a time. A run with one state, and a run
+on a cluster queue, reconstruct in the master as before.
+
 The master and its parts take turns, so the master uses every core it may run on, under `ncpus`. A part counts as
 done only when it reports that it finished: a part that ends without that report, even with exit status 0, or that
 its queue refuses, stops the run with the part's number and where its output is.

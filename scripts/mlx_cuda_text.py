@@ -783,6 +783,26 @@ def case_nu_box(ax, le, re):
             'outputs': {'dst': [N3, N2, N1]}, 'grid': 64 * ((n + 63) // 64), 'group': 64}
 
 
+# the envelope's passes on the same box: a window's least with and without the squared offset, windows past both ends;
+# a line's reach through a background that walls cut, from seeds on a few voxels
+
+def case_nu_near(ax, w, sq):
+    N1, N2, N3 = 7, 6, 5
+    n = N1 * N2 * N3
+    return {'inputs': {'src': rnd([N3, N2, N1], 0., 9., 81 + ax), 'dims': ints([N1, N2, N3, ax, w, sq])},
+            'outputs': {'dst': [N3, N2, N1]}, 'grid': 64 * ((n + 63) // 64), 'group': 64}
+
+
+def case_nu_flood(ax):
+    N1, N2, N3 = 7, 6, 5
+    nline = (N1 * N2 * N3) // (N1, N2, N3)[ax]
+    shape = [N3, N2, N1]
+    bg = [1. if v > 0.3 else 0. for v in uniform(shape, 0., 1., 91 + ax)]
+    src = [b if v > 0.8 else 0. for b, v in zip(bg, uniform(shape, 0., 1., 95 + ax))]
+    return {'inputs': {'src': (shape, src), 'bg': (shape, bg), 'dims': ints([N1, N2, N3, ax])},
+            'outputs': {'dst': [N3, N2, N1]}, 'grid': 64 * ((nline + 63) // 64), 'group': 64}
+
+
 CASES = {
     'simple_gpu_usable_probe': [case_probe],
     'simple_match_spec': [lambda: case_spec(16, 1), lambda: case_spec(8, 1), lambda: case_spec(8, 2),
@@ -815,6 +835,8 @@ CASES = {
     'simple_rec_fold': [case_rec_fold],
     'simple_view_solve': [case_view_solve],
     'simple_nu_box': [lambda: case_nu_box(0, 1, 2), lambda: case_nu_box(1, 3, 2), lambda: case_nu_box(2, 4, 4)],
+    'simple_nu_near': [lambda: case_nu_near(0, 2, 1), lambda: case_nu_near(1, 8, 1), lambda: case_nu_near(2, 1, 0)],
+    'simple_nu_flood': [lambda: case_nu_flood(0), lambda: case_nu_flood(1), lambda: case_nu_flood(2)],
 }
 
 

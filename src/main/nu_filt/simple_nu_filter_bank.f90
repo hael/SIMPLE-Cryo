@@ -7,7 +7,7 @@ implicit none
 contains
 
     module subroutine setup_nu_dmats( vol_even, vol_odd, mskdiam, aux_resolutions, aux_even, aux_odd, fsc_res, filtered, &
-        &device )
+        &device, kept_even, kept_odd )
         class(image),                       intent(in)    :: vol_even, vol_odd
         real,                               intent(in)    :: mskdiam
         real,                               intent(in)    :: aux_resolutions(:)
@@ -15,6 +15,7 @@ contains
         real,                     optional, intent(in)    :: fsc_res
         type(nu_filtered_halves), optional, intent(inout) :: filtered
         class(nu_filter_device),  optional, intent(inout) :: device
+        class(gpu_array),         optional, intent(in)    :: kept_even, kept_odd
         real,    allocatable :: dmat_tmp(:,:,:), dmat_cand(:,:,:)
         real,    allocatable :: bwfilters_tmp(:,:)
         integer, allocatable :: cutoff_finds_tmp(:)
@@ -181,10 +182,12 @@ contains
             if( nu_aux_replacement_label > 0 )then
                 call device%bank(vol_even%get_rmat(), vol_odd%get_rmat(), even_tap%get_rmat(), odd_tap%get_rmat(), &
                     &nu_lmask, wtabs, nrung, radii, noise_scale, 1. / epsilon(1.), st, message, &
-                    &aux_even=aux_even_bank(1)%get_rmat(), aux_odd=aux_odd_bank(1)%get_rmat())
+                    &aux_even=aux_even_bank(1)%get_rmat(), aux_odd=aux_odd_bank(1)%get_rmat(), &
+                    &kept_even=kept_even, kept_odd=kept_odd)
             else
                 call device%bank(vol_even%get_rmat(), vol_odd%get_rmat(), even_tap%get_rmat(), odd_tap%get_rmat(), &
-                    &nu_lmask, wtabs, nrung, radii, noise_scale, 1. / epsilon(1.), st, message)
+                    &nu_lmask, wtabs, nrung, radii, noise_scale, 1. / epsilon(1.), st, message, &
+                    &kept_even=kept_even, kept_odd=kept_odd)
             endif
             if( st /= 0 ) THROW_HARD('the nonuniform filter''s device: '//message)
             call even_tap%kill

@@ -4231,6 +4231,7 @@ Uses:
 - `simple_oris`
 - `simple_parameters`
 - `simple_pftc_srch_api`
+- `simple_qsys_resident_lane`
 - `simple_refine3d_flex_init`
 - `simple_refine3d_fnames`
 - `simple_refine3d_provenance`
@@ -5068,6 +5069,7 @@ Uses:
 - `simple_qsys_env`
 - `simple_qsys_resident`
 - `simple_quality_logistic`
+- `simple_rec3d_exec_tester`
 - `simple_rec3d_service_tester`
 - `simple_rec3d_strategy`
 - `simple_rec3d_wave_strategy_tester`
@@ -5143,6 +5145,7 @@ Uses:
 - `simple_volpair_metrics_tester`
 - `simple_volpft_symsrch`
 - `simple_volume_shape_tester`
+- `simple_volume_writer`
 - `simple_vrefhash_tester`
 - `simple_wave_field_tester`
 - `simple_wave_imaging_tester`
@@ -11183,6 +11186,7 @@ Public symbols:
 - `gpu_budget` — type
 - `gpu_cache_cap` — function
 - `gpu_runtime_reserve` — function
+- `gpu_share_bytes` — function
 - `gpu_share_count` — function
 
 Private symbols:
@@ -11198,6 +11202,7 @@ Private symbols:
 - `resident_top_bytes` — function
 - `room_bytes` — function
 - `share_bytes` — function
+- `shares_host` — function
 - `tile_bytes` — function
 - `work_bytes` — function
 
@@ -11281,6 +11286,7 @@ Uses:
 - `simple_rec_device_factory`
 - `simple_rec_insert_device`
 - `simple_rec_insert_device_factory`
+- `simple_string_utils`
 - `simple_test_utils`
 
 Public symbols:
@@ -11293,6 +11299,7 @@ Private symbols:
 - `test_master_pass` — subroutine
 - `test_master_pass_model_first` — subroutine
 - `test_master_pass_no_fit` — subroutine
+- `test_master_pass_small_share` — subroutine
 - `test_no_session` — subroutine
 - `test_pass` — subroutine
 - `test_pcg_alone` — subroutine
@@ -13406,6 +13413,8 @@ Private symbols:
 - `one_at_edge` — subroutine
 - `open` — subroutine
 - `open` — subroutine
+- `open_volume_write` — subroutine
+- `open_volume_write` — subroutine
 - `oshift_int` — function
 - `oshift_int` — function
 - `oshift_real` — function
@@ -13662,6 +13671,7 @@ Uses:
 - `simple_neighs`
 
 Public symbols:
+- `cos_edge_weights` — function
 - `image_bin` — type
 
 Private symbols:
@@ -13696,7 +13706,6 @@ Private symbols:
 - `write_bimg` — subroutine
 
 Local symbols (enclosing procedure scope):
-- `cos_edge::local_versine` — function
 - `cos_edge::update_mask_2d` — subroutine
 - `cos_edge::update_mask_3d` — subroutine
 - `find_ccs::dequeue` — subroutine
@@ -13733,8 +13742,11 @@ Private symbols:
 - `automask2D_set` — subroutine
 - `automask3D` — subroutine
 - `automask3D_binarize` — subroutine
-- `envmask3D_from_lmask` — subroutine
+- `automask3D_field` — subroutine
+- `components_from_lmask` — subroutine
 - `estimate_spher_mask_diam` — subroutine
+- `soften` — subroutine
+- `take_softened` — subroutine
 
 ---
 ## Module: simple_image_msk_tester
@@ -13965,11 +13977,15 @@ Public symbols:
 - `simple_float16_to_float32` — subroutine
 
 Private symbols:
+- `begin_mrc_volume` — subroutine
 - `close` — subroutine
+- `end_mrc_volume` — subroutine
 - `getDim` — function
 - `getDims` — function
 - `getIform` — function
 - `getMode` — function
+- `mrc_write_prelude` — subroutine
+- `note_mrc_extrema` — subroutine
 - `open` — subroutine
 - `open_local` — subroutine
 - `prepare_float16_write_buffer` — subroutine
@@ -15038,8 +15054,10 @@ Public symbols:
 - `master_gpu_pass` — type
 
 Private symbols:
+- `assemble_at_once` — function
 - `close` — subroutine
 - `expect_rec_device` — subroutine
+- `hold_rec_operators` — subroutine
 - `is_open` — function
 - `kill` — subroutine
 - `lend_nu_filter` — subroutine
@@ -15047,6 +15065,7 @@ Private symbols:
 - `lend_rec_device` — subroutine
 - `log_fallback` — subroutine
 - `open` — subroutine
+- `release_rec_operators` — subroutine
 - `return_nu_filter` — subroutine
 - `return_projector` — subroutine
 - `return_rec_device` — subroutine
@@ -15424,6 +15443,7 @@ Public symbols:
 - `read_cart_refvols_view` — subroutine
 - `read_filter_reproject_refvols` — subroutine
 - `read_reprojection_model` — subroutine
+- `read_reprojection_model_header` — subroutine
 - `remove_ref_section_files` — subroutine
 - `reproj_model_timings` — type
 
@@ -15432,7 +15452,6 @@ Private symbols:
 - `cart_refs_needed` — function
 - `read_filter_refvols` — subroutine
 - `read_reprojection_model_file_header` — subroutine
-- `read_reprojection_model_header` — subroutine
 - `reprojection_model_diag_available` — function
 - `reprojection_model_header_compatible` — function
 
@@ -16859,9 +16878,12 @@ Uses:
 - `simple_compute_route`
 - `simple_core_module_api`
 - `simple_defs_nu_filter`
+- `simple_gpu_array_device`
 - `simple_gpu_device`
 - `simple_gpu_traffic`
 - `simple_image`
+- `simple_image_bin`
+- `simple_image_msk`
 - `simple_neighs`
 - `simple_nu_filter_device`
 - `simple_nu_filter_device_factory`
@@ -17009,6 +17031,7 @@ Private symbols:
 - `test_composition_kept` — subroutine
 - `test_composition_per_label` — subroutine
 - `test_device_against_reference` — subroutine
+- `test_device_envelope_passes` — subroutine
 - `test_device_holds_ladder` — subroutine
 - `test_label_field_threads` — subroutine
 - `test_noise_scale` — subroutine
@@ -17032,6 +17055,7 @@ Local symbols (enclosing procedure scope):
 - `setup_nu_dmats::bank_on_device` — subroutine
 - `test_composition_kept::same_words` — function
 - `test_composition_per_label::count_label_diffs` — function
+- `test_device_envelope_passes::compare_passes` — subroutine
 - `test_objective_closed_form::new_from` — subroutine
 - `test_soft_cutoffs::check_half` — subroutine
 
@@ -17043,6 +17067,7 @@ Files:
 
 Uses:
 - `iso_fortran_env`
+- `simple_gpu_array_device`
 
 Public symbols:
 - `nu_filter_device` — type
@@ -17055,6 +17080,7 @@ Private symbols:
 - `describe_port` — function
 - `kill_port` — subroutine
 - `levels_port` — subroutine
+- `soften_port` — subroutine
 
 ---
 ## Module: simple_nu_filter_device_factory
@@ -17082,6 +17108,8 @@ Uses:
 - `mlxf`
 - `omp_lib`
 - `simple_defs`
+- `simple_gpu_array_device`
+- `simple_gpu_array_mlx`
 - `simple_gpu_device`
 - `simple_gpu_kernel_text`
 - `simple_gpu_traffic`
@@ -17094,12 +17122,17 @@ Private symbols:
 - `bank` — subroutine
 - `compose` — subroutine
 - `describe` — function
+- `flood3` — subroutine
+- `kept_map` — subroutine
 - `kill` — subroutine
 - `levels` — subroutine
 - `make_box_kernel` — subroutine
+- `make_env_kernels` — subroutine
+- `near3` — subroutine
 - `new` — subroutine
 - `release_bank` — subroutine
 - `smooth` — subroutine
+- `soften` — subroutine
 - `tent` — subroutine
 
 Local symbols (enclosing procedure scope):
@@ -17124,7 +17157,9 @@ Files:
 Uses:
 - `simple_core_module_api`
 - `simple_defs_nu_filter`
+- `simple_gpu_array_device`
 - `simple_image`
+- `simple_image_bin`
 - `simple_image_msk`
 - `simple_nu_filter`
 - `simple_nu_filter_device`
@@ -17138,6 +17173,7 @@ Public symbols:
 - `nu_aux_member` — function
 - `nu_state_filter_timings` — type
 - `prepare_nu_reference_envelope` — subroutine
+- `soften_envelope` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `nonuniform_filter_state::add_filter_split` — subroutine
@@ -21001,6 +21037,8 @@ Uses:
 - `simple_halfmap_diagnostics`
 - `simple_image`
 - `simple_image_msk`
+- `simple_nu_filter_device`
+- `simple_nu_state_filter`
 - `simple_parameters`
 - `simple_refine3d_fnames`
 - `simple_refine3d_provenance`
@@ -21009,6 +21047,7 @@ Uses:
 - `simple_string_utils`
 - `simple_syslib`
 - `simple_vol_pproc_policy`
+- `simple_volume_writer`
 
 Public symbols:
 - `run_postprocess` — subroutine
@@ -22309,6 +22348,7 @@ Uses:
 - `simple_test_utils`
 
 Public symbols:
+- `dealt_lane` — function
 - `qsys_ctrl` — type
 - `run_all_qsys_ctrl_tests` — subroutine
 - `run_all_qsys_ctrl_tests` — subroutine
@@ -22354,6 +22394,7 @@ Private symbols:
 - `report_phase_completion` — subroutine
 - `resident_part` — type
 - `run_stand_in_parts` — subroutine
+- `schedule_dealt` — subroutine
 - `schedule_jobs` — subroutine
 - `schedule_resident` — subroutine
 - `schedule_streaming` — subroutine
@@ -22368,6 +22409,7 @@ Private symbols:
 - `test_cancel_unfinished_jobs` — subroutine
 - `test_computing_units` — subroutine
 - `test_constructor_and_kill` — subroutine
+- `test_dealt_lane` — subroutine
 - `test_failed_parts` — subroutine
 - `test_job_liveness` — subroutine
 - `test_jobs_status_round_trip` — subroutine
@@ -22388,6 +22430,11 @@ Private symbols:
 - `write_seed_export` — subroutine
 
 Local symbols (enclosing procedure scope):
+- `schedule_dealt::fail` — subroutine
+- `schedule_dealt::job_log` — function
+- `schedule_dealt::send_job` — function
+- `schedule_dealt::send_waiting` — function
+- `schedule_dealt::write_dealt_bench` — subroutine
 - `schedule_resident::fail` — subroutine
 - `schedule_resident::send_part` — function
 - `schedule_streaming::updatestack` — subroutine
@@ -22436,6 +22483,7 @@ Public symbols:
 Private symbols:
 - `active_counts` — function
 - `command_lanes` — function
+- `dealt_lanes` — function
 - `diagnose_parallelism` — subroutine
 - `divided_cores` — function
 - `exec_simple_prg_in_queue_async` — subroutine
@@ -22455,6 +22503,8 @@ Private symbols:
 - `new` — subroutine
 - `persistent_worker_warmup_callback` — subroutine
 - `qsys_env_ref` — type
+- `runs_resident` — function
+- `schedule_dealt_jobs` — subroutine
 - `service_persistent_worker_warmup` — subroutine
 - `start_persistent_workers` — subroutine
 - `start_resident_pool` — subroutine
@@ -22691,6 +22741,9 @@ Private symbols:
 - `await_marker` — function
 - `await_master` — function
 - `await_ready` — function
+- `case_dealt_in_turn` — subroutine
+- `case_dealt_jobs` — subroutine
+- `case_dealt_lane_killed` — subroutine
 - `case_idle_eof` — subroutine
 - `case_lane_killed_sibling_held` — subroutine
 - `case_loss_before_ready` — subroutine
@@ -22744,6 +22797,7 @@ Private symbols:
 - `report_ms` — subroutine
 - `resident_event` — type
 - `resident_slot` — type
+- `run_dealt_rounds` — subroutine
 - `run_fixture_master` — subroutine
 - `seed_state` — function
 - `send_done` — subroutine
@@ -22977,6 +23031,7 @@ Uses:
 - `simple_file_digest`
 - `simple_final_halfmaps`
 - `simple_frozen_accum`
+- `simple_gpu_array_device`
 - `simple_gpu_budget`
 - `simple_gpu_device`
 - `simple_gpu_open`
@@ -23010,27 +23065,33 @@ Uses:
 - `simple_timer`
 - `simple_trail_chain_manifest`
 - `simple_vol_pproc_policy`
+- `simple_volume_writer`
 
 Public symbols:
 - `accumulate_rec_extras` — subroutine
 - `accumulate_rec_state_half` — subroutine
 - `build_rec_state_support` — subroutine
 - `calculate_rec_state_diagnostics` — subroutine
+- `commit_rec_states` — subroutine
 - `filter_rec_nonuniform_maps` — subroutine
+- `read_rec_state_record` — subroutine
 - `rec3D_master_exec` — subroutine
 - `rec3D_master_nthr` — function
 - `rec3D_worker_exec` — subroutine
 - `rec_assemble_bench` — type
 - `rec_extra_entries` — subroutine
 - `rec_obs_batch_bytes` — function
+- `rec_state_outcome` — type
 - `remove_rec_raw_files` — subroutine
 - `set_rec_solve_support` — subroutine
 - `validate_rec_common` — subroutine
 - `write_rec_assemble_bench` — subroutine
+- `write_rec_state_record` — subroutine
 
 Private symbols:
 - `build_rec_density_support` — subroutine
 - `distributed_half_job` — type
+- `final_raw_file` — function
 - `half_task` — type
 - `matched_band_kstop` — function
 - `read_support_source` — subroutine
@@ -23062,14 +23123,15 @@ Local symbols (enclosing procedure scope):
 - `rec3D_master_exec::count_full_state_half` — function
 - `rec3D_master_exec::devices_record` — function
 - `rec3D_master_exec::discard_stale_trail_chain_pair` — subroutine
+- `rec3D_master_exec::drop_kept_pair` — subroutine
 - `rec3D_master_exec::field_value` — function
-- `rec3D_master_exec::final_raw_file` — function
 - `rec3D_master_exec::finalize_cold_half` — subroutine
 - `rec3D_master_exec::find_chain_pair` — subroutine
 - `rec3D_master_exec::find_empty_states` — subroutine
 - `rec3D_master_exec::finish_distributed_half_job` — subroutine
 - `rec3D_master_exec::full_state_half` — subroutine
 - `rec3D_master_exec::iteration_nu_envelope` — subroutine
+- `rec3D_master_exec::lend_passes_device` — subroutine
 - `rec3D_master_exec::mark_transfers` — subroutine
 - `rec3D_master_exec::nfields` — function
 - `rec3D_master_exec::prepare_atomic_prior_on_pair` — subroutine
@@ -23096,6 +23158,30 @@ Local symbols (enclosing procedure scope):
 - `rec3D_worker_exec::accumulate_worker_state_half` — subroutine
 - `rec3D_worker_exec::collect_weighted_state_half` — subroutine
 - `write_rec_assemble_bench::write_state_transfers` — subroutine
+
+---
+## Module: simple_rec3D_exec_tester
+
+Files:
+- `main/strategies/parallelization/simple_rec3D_exec_tester.f90`
+
+Uses:
+- `simple_cmdline`
+- `simple_forked_process`
+- `simple_rec3d_exec`
+- `simple_refine3d_fnames`
+- `simple_string`
+- `simple_syslib`
+- `simple_test_utils`
+
+Public symbols:
+- `run_all_rec3D_exec_tests` — subroutine
+
+Private symbols:
+- `read_in_child` — subroutine
+- `record_reader` — type
+- `test_state_record_round_trip` — subroutine
+- `test_state_record_stops` — subroutine
 
 ---
 ## Module: simple_rec3D_service
@@ -23472,21 +23558,33 @@ Uses:
 - `iso_fortran_env`
 - `simple_defs`
 - `simple_defs_volume`
+- `simple_gpu_array_device`
 - `simple_pcg_workspace`
 
 Public symbols:
 - `rec_device` — type
 - `rec_device_cache_bytes` — function
 - `rec_device_fit` — subroutine
+- `rec_device_held_bytes` — function
+- `rec_device_hold_fit` — function
 - `rec_device_peak_bytes` — function
 - `rec_device_resident_bytes` — function
 
 Private symbols:
+- `allow_hold_nothing` — subroutine
 - `filter_i` — subroutine
+- `finalize_kernel_held_nothing` — subroutine
 - `finish_i` — subroutine
+- `finish_kept_nothing` — subroutine
+- `fold_rhs_held_nothing` — subroutine
+- `held_kernel_sums_nothing` — subroutine
+- `hold_weights_nothing` — subroutine
+- `holds_nothing` — function
 - `kernel_i` — subroutine
 - `kill_i` — subroutine
+- `load_held_nothing` — subroutine
 - `load_i` — subroutine
+- `release_held_nothing` — subroutine
 - `rhs_i` — subroutine
 - `weights_i` — subroutine
 
@@ -23506,8 +23604,11 @@ Uses:
 - `simple_rec_device_mlx`
 
 Public symbols:
+- `allow_rec_hold` — subroutine
 - `make_rec_device` — subroutine
 - `plan_rec_fft` — subroutine
+- `rec_device_sharers` — function
+- `release_rec_hold` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `plan_rec_fft::bytes_gb` — function
@@ -23522,6 +23623,9 @@ Uses:
 - `iso_fortran_env`
 - `mlxf`
 - `omp_lib`
+- `simple_error`
+- `simple_gpu_array_device`
+- `simple_gpu_array_mlx`
 - `simple_gpu_device`
 - `simple_gpu_traffic`
 - `simple_rec_device`
@@ -23531,8 +23635,10 @@ Public symbols:
 
 Private symbols:
 - `advance` — subroutine
+- `allow_hold` — subroutine
 - `apply_normal` — function
 - `apply_precond` — subroutine
+- `check_held` — subroutine
 - `clear_vectors` — subroutine
 - `convolve` — function
 - `curvature` — function
@@ -23541,15 +23647,23 @@ Private symbols:
 - `fetch` — subroutine
 - `filter` — subroutine
 - `finalize_kernel` — subroutine
+- `finalize_kernel_held` — subroutine
 - `finish` — subroutine
+- `finish_kept` — subroutine
 - `first_direction` — subroutine
 - `fold_rhs` — subroutine
+- `fold_rhs_held` — subroutine
+- `held_kernel_sums` — subroutine
+- `hold_weights` — subroutine
+- `holds` — function
 - `kill` — subroutine
 - `lines` — function
 - `load` — subroutine
+- `load_held` — subroutine
 - `new` — subroutine
 - `norms` — subroutine
 - `precondition` — function
+- `release_held` — subroutine
 - `rescale` — subroutine
 - `residual` — subroutine
 - `sent` — subroutine
@@ -24021,8 +24135,14 @@ Uses:
 - `simple_ctf`
 - `simple_defs_volume`
 - `simple_ftiter`
+- `simple_gpu_array_device`
+- `simple_gpu_traffic`
 - `simple_gridding`
 - `simple_image`
+- `simple_image_msk`
+- `simple_nu_filter_device`
+- `simple_nu_filter_device_factory`
+- `simple_nu_state_filter`
 - `simple_pcg_solver`
 - `simple_pcg_workspace`
 - `simple_rec_atomic_prior`
@@ -24171,13 +24291,16 @@ Private symbols:
 - `test_accum_bytes` — subroutine
 - `test_complete_accumulation` — subroutine
 - `test_half_edges` — subroutine
+- `test_kept_pair_bank` — subroutine
 - `test_lattice_operators` — subroutine
 - `test_no_work_image` — subroutine
 - `test_plane_value_records` — subroutine
 - `test_raw_half_reductions` — subroutine
 - `test_raw_nested_mate` — subroutine
+- `test_rec_device_held` — subroutine
 - `test_row_sample_loc` — subroutine
 - `test_shell_statistics` — subroutine
+- `test_soften_envelope` — subroutine
 - `test_walk_identity` — subroutine
 - `test_walk_planted_reverse` — subroutine
 - `test_zeroed_accumulators` — subroutine
@@ -24196,6 +24319,7 @@ Local symbols (enclosing procedure scope):
 - `test_accum_bytes::bytes_r1` — function
 - `test_accum_bytes::bytes_r3` — function
 - `test_accum_bytes::held_now` — function
+- `test_soften_envelope::compare` — subroutine
 
 ---
 ## Module: simple_reextract_strategy
@@ -24364,6 +24488,7 @@ Uses:
 - `simple_ptcl_prep_device`
 - `simple_rec3d_exec`
 - `simple_rec_device`
+- `simple_rec_device_factory`
 - `simple_rec_insert_device`
 - `simple_rec_trail_store`
 - `simple_reconstructor`
@@ -24383,6 +24508,7 @@ Public symbols:
 - `refine3D_final_demand` — subroutine
 - `refine3D_master_demand` — subroutine
 - `refine3D_part_demand` — subroutine
+- `refine3D_state_demand` — subroutine
 
 Private symbols:
 - `add_assembly` — subroutine
@@ -24450,6 +24576,7 @@ Public symbols:
 - `refine3D_nu_envmask_fname` — function
 - `refine3D_oris_heatmap_fname` — function
 - `refine3D_rec_raw_accum_fname` — function
+- `refine3D_rec_state_record_fname` — function
 - `refine3D_rec_trail_accum_fname` — function
 - `refine3D_rec_trail_manifest_fname` — function
 - `refine3D_reproj_model_diag_fname` — function
@@ -24748,6 +24875,7 @@ Uses:
 - `simple_matcher_refvol_utils`
 - `simple_matcher_smpl_and_lplims`
 - `simple_memory_monitor`
+- `simple_nu_filter_device`
 - `simple_oris`
 - `simple_parameters`
 - `simple_projector_device`
@@ -24790,6 +24918,8 @@ Public symbols:
 - `refine3D_strategy` — type
 - `run_all_refine3D_staging_tests` — subroutine
 - `run_all_refine3D_staging_tests` — subroutine
+- `run_refine3D_lane_close` — subroutine
+- `run_refine3D_state_assembly` — subroutine
 - `select_refine3D_state_rows` — subroutine
 - `stage_reference_derivatives` — function
 - `stage_refine3D_local_chain` — function
@@ -24801,6 +24931,7 @@ Private symbols:
 - `activate_ptcl3D_states_from_selection` — subroutine
 - `admit_lanes` — subroutine
 - `apply_plan` — subroutine
+- `assemble_refine3D_on_lanes` — subroutine
 - `assemble_refine3D_rec` — subroutine
 - `assert_multistate_populations` — subroutine
 - `canonical_sigma_commit_deferred` — function
@@ -24808,6 +24939,7 @@ Private symbols:
 - `check_cls3D_field` — subroutine
 - `check_followup_request` — subroutine
 - `cleanup_interface` — subroutine
+- `close_assembly_lanes` — subroutine
 - `close_model_projector` — subroutine
 - `collect_shc_coverage` — subroutine
 - `continuous_pass_follows` — function
@@ -24833,6 +24965,8 @@ Private symbols:
 - `keeps_shift_state` — function
 - `kill_trail_store` — subroutine
 - `labels_may_change` — function
+- `lane_assembly_hold` — type
+- `lanes_assemble` — function
 - `materialize_reprojection_model` — subroutine
 - `materialize_reprojection_model_master` — subroutine
 - `open_model_projector` — subroutine
@@ -24848,7 +24982,9 @@ Private symbols:
 - `sigma_update_enabled` — function
 - `start_trail_store` — subroutine
 - `startup_run` — type
+- `states_dealt` — function
 - `store_state_readout` — subroutine
+- `take_dealt_state` — subroutine
 - `test_chain_staging` — subroutine
 - `test_prior_child_scope` — subroutine
 - `test_reference_derivatives` — subroutine
@@ -24858,6 +24994,7 @@ Private symbols:
 - `test_startup_staging` — subroutine
 - `write_iteration_states` — subroutine
 - `write_master_resources` — subroutine
+- `write_state_resources` — subroutine
 - `write_strategy_bench_report` — subroutine
 - `write_trail_store` — subroutine
 
@@ -25028,6 +25165,7 @@ Private symbols:
 - `admit` — function
 - `admitted` — function
 - `allocation` — subroutine
+- `assembling` — function
 - `assert_shares_fit` — subroutine
 - `batch_size` — function
 - `charge` — function
@@ -25058,20 +25196,26 @@ Private symbols:
 - `test_children_pcg_card` — subroutine
 - `test_demand` — subroutine
 - `test_given_team` — subroutine
+- `test_lane_assembly_charge` — subroutine
 - `test_master_layout` — subroutine
 - `test_model_cube_fit` — subroutine
 - `test_nu_bank_fit` — subroutine
 - `test_pcg_fit_agreement` — subroutine
 - `test_pcg_fit_limits` — subroutine
+- `test_pcg_measured_peaks` — subroutine
 - `test_plan_table` — subroutine
 - `test_planned_children` — subroutine
 - `test_planned_iteration` — subroutine
+- `test_planned_states` — subroutine
+- `test_sharers` — subroutine
 - `test_sizes` — subroutine
+- `test_state_demand` — subroutine
 - `test_survey` — subroutine
 - `why_not` — function
 
 Local symbols (enclosing procedure scope):
 - `test_planned_children::reached_blocks` — function
+- `test_state_demand::term_bytes` — function
 
 ---
 ## Module: simple_resource_records
@@ -33190,6 +33334,7 @@ Uses:
 - `simple_image`
 - `simple_image_msk`
 - `simple_string_utils`
+- `simple_volume_writer`
 
 Public symbols:
 - `apply_capped_bfac` — subroutine
@@ -33362,6 +33507,49 @@ Public symbols:
 Private symbols:
 - `test_vol_shape_descr_components` — subroutine
 - `verify_shape` — subroutine
+
+---
+## Module: simple_volume_writer
+
+Files:
+- `main/volume/simple_volume_writer.f90`
+- `main/volume/simple_volume_writer_tester.f90`
+
+Uses:
+- `iso_c_binding`
+- `iso_fortran_env`
+- `omp_lib`
+- `simple_defs`
+- `simple_error`
+- `simple_image`
+- `simple_imgfile`
+- `simple_posix`
+- `simple_string`
+- `simple_syslib`
+- `simple_test_utils`
+
+Public symbols:
+- `run_all_volume_writer_tests` — subroutine
+- `run_all_volume_writer_tests` — subroutine
+- `volume_writer` — type
+
+Private symbols:
+- `join` — subroutine
+- `join_slot` — subroutine
+- `kill` — subroutine
+- `make_volume` — subroutine
+- `new` — subroutine
+- `npending` — function
+- `report_failure` — subroutine
+- `same_bytes` — function
+- `seconds_waited` — function
+- `start_transfer` — subroutine
+- `test_bound_and_same_name` — subroutine
+- `test_bytes_of_write` — subroutine
+- `test_failed_transfer` — subroutine
+- `transfer_voxels` — subroutine
+- `write` — subroutine
+- `write_slot` — type
 
 ---
 ## Module: simple_vrefhash

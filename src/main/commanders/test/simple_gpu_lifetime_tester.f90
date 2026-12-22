@@ -57,6 +57,8 @@ contains
         call test_master_pass_model_first
         call test_master_pass_no_fit('auto')
         call test_master_pass_no_fit('yes')
+        call test_master_pass_small_share(gpu, 'yes')
+        call test_master_pass_small_share(gpu, 'auto')
         call test_release_nested
         call test_no_session(gpu)
         call gpu%kill
@@ -311,6 +313,94 @@ contains
         call assert_true(peak == -1_int64, label//': the close reports no peak')
         call check_state(label//', closed', .false., START_CAP(2))
     end subroutine test_master_pass_no_fit
+
+    ! A planted small share under key (yes or auto): the device over so many sharers that a share is small, at the
+    ! largest padded box whose solve that share holds. The pass lends the PCG's device, cannot keep a state's operators
+    ! there, and makes the filter's device and the model's projector beside the solve; its peak stays within the
+    ! share. The sharers the pass answers for that box keep the operators, and one more does not
+    subroutine test_master_pass_small_share( gpu, key )
+        use simple_master_gpu_pass,  only: master_gpu_pass
+        use simple_projector_device, only: projector_device
+        use simple_nu_filter_device, only: nu_filter_device, nu_filter_device_bytes, NU_DEVICE_LABELS
+        use simple_gpu_budget,       only: gpu_share_bytes
+        use simple_rec_device,       only: rec_device_fit, rec_device_hold_fit, rec_device_resident_bytes, REC_FIT_OK
+        use simple_string_utils,     only: int2str
+        type(gpu_device), intent(in) :: gpu
+        character(len=*), intent(in) :: key
+        integer(int64), parameter :: SMALL_SHARE = 469762048_int64
+        type(master_gpu_pass) :: pass
+        class(rec_device),       allocatable :: pcg
+        class(projector_device), allocatable :: proj
+        class(nu_filter_device), allocatable :: nud
+        character(len=:),        allocatable :: label
+        integer(int64) :: share, need, room, peak, cached
+        integer        :: nshare, padded, m, n, status, k
+        label = 'a small share (mlx='//key//')'
+        if( gpu%memory_bytes() < 1_int64 )then
+            write(*,'(A)') label//': the device does not report its memory, nothing to plant'
+            return
+        endif
+        nshare = 1
+        do while( gpu_share_bytes(gpu%memory_bytes(), nshare + 1, gpu%shares_host_memory()) >= SMALL_SHARE )
+            nshare = nshare + 1
+        end do
+        share  = gpu_share_bytes(gpu%memory_bytes(), nshare, gpu%shares_host_memory())
+        padded = 0
+        do m = 64, 1024, 4
+            call rec_device_fit(m, share, gpu%largest_buffer_bytes(), status, need, room)
+            if( status /= REC_FIT_OK ) exit
+            padded = m
+        end do
+        n = padded / 2
+        call assert_true(nshare > 2 .and. padded >= 104, label//': '//int2str(nshare)//' sharers leave a share that holds '//&
+            &'a solve at a padded box of '//int2str(padded))
+        if( nshare < 3 .or. padded < 104 ) return
+        call assert_false(rec_device_hold_fit(padded, share - rec_device_resident_bytes(padded), &
+            &nu_filter_device_bytes(n, NU_DEVICE_LABELS)), label//': that share has no room for a state''s operators')
+        call set_gpu_library_state(.false., START_CAP(1))
+        call pass%open(key, nshare)
+        call pass%lend_rec_device(padded, pcg)
+        call assert_true(allocated(pcg), label//': the solve stays on the card')
+        if( allocated(pcg) )then
+            call pass%hold_rec_operators(padded, n, NU_DEVICE_LABELS, pcg)
+            call assert_false(pcg%holds(), label//': the operators are not kept, each solve loads its own')
+            call pass%release_rec_operators(pcg)
+        endif
+        call pass%return_rec_device(pcg)
+        call pass%lend_nu_filter(n, NU_DEVICE_LABELS, nud)
+        call assert_true(allocated(nud), label//': the filter''s bank fits beside the solve''s resident vectors')
+        call pass%return_nu_filter(nud)
+        call pass%lend_projector(n, padded, proj)
+        call assert_true(allocated(proj), label//': and so does the model''s cube')
+        call pass%return_projector(proj)
+        k = pass%assemble_at_once(n, NU_DEVICE_LABELS, nshare)
+        call assert_true(k >= 1 .and. k < nshare, label//': fewer sharers, '//int2str(k)//', keep the operators')
+        call pass%close(peak, cached)
+        call assert_true(peak > 0_int64 .and. peak <= share, label//': the library''s peak is within the planted share')
+        call check_state(label//', closed', .false., START_CAP(1))
+        if( k < 1 .or. k >= nshare ) return
+        call pass%open(key, k)
+        call pass%lend_rec_device(padded, pcg)
+        call assert_true(allocated(pcg), label//': '//int2str(k)//' sharers: the solve is on the card')
+        if( allocated(pcg) )then
+            call pass%hold_rec_operators(padded, n, NU_DEVICE_LABELS, pcg)
+            call assert_true(pcg%holds(), label//': and its operators are kept, as the pass answered')
+            call pass%release_rec_operators(pcg)
+        endif
+        call pass%return_rec_device(pcg)
+        call pass%close(peak, cached)
+        call pass%open(key, k + 1)
+        call pass%lend_rec_device(padded, pcg)
+        call assert_true(allocated(pcg), label//': one sharer more: the solve is on the card')
+        if( allocated(pcg) )then
+            call pass%hold_rec_operators(padded, n, NU_DEVICE_LABELS, pcg)
+            call assert_false(pcg%holds(), label//': without its operators')
+            call pass%release_rec_operators(pcg)
+        endif
+        call pass%return_rec_device(pcg)
+        call pass%close(peak, cached)
+        call check_state(label//', after the counts', .false., START_CAP(1))
+    end subroutine test_master_pass_small_share
 
     ! the cache is given back while a session is open and again after it: a release between two sessions' kills does
     ! not make the next one skip the library

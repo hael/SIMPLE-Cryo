@@ -19,7 +19,7 @@ use simple_persistent_worker_server,       only: persistent_worker
 use simple_qsys_resident,                  only: qsys_resident, RESIDENT_EVENT_NONE, RESIDENT_EVENT_DONE, RESIDENT_EVENT_FAILED
 use simple_qsys_resident_frame,            only: qsys_resident_frame
 use simple_defs_qsys,                      only: RESIDENT_POLL_MS, RESIDENT_JOB_OK, RESIDENT_JOB_UNDECLARED, RESIDENT_PART_LOG_FBODY,&
-    &RESIDENT_BENCH_FAMILY
+    &RESIDENT_BENCH_FAMILY, RESIDENT_DEALT_LOG_FBODY
 use simple_bench_io,                       only: open_bench_report, load_average
 use simple_syslib,                         only: monotonic_ns
 use simple_mem_estimator
@@ -28,7 +28,7 @@ use, intrinsic :: iso_c_binding, only: c_int
 use simple_posix,                only: c_usleep
 implicit none
 
-public :: qsys_ctrl, run_all_qsys_ctrl_tests, run_local_submission_tests
+public :: qsys_ctrl, run_all_qsys_ctrl_tests, run_local_submission_tests, dealt_lane
 private
 #include "simple_local_flags.inc"
 
@@ -132,6 +132,7 @@ type qsys_ctrl
     ! RESIDENT LANES
     procedure          :: assignment_line
     procedure          :: schedule_resident
+    procedure          :: schedule_dealt
     procedure          :: get_resident_pass_id
     procedure          :: get_resident_assignment
     ! STREAMING
@@ -969,6 +970,187 @@ contains
         end subroutine fail
 
     end subroutine schedule_resident
+
+    ! the lane of dealt job ijob among nlanes: the jobs go to the lanes in turn, and a job keeps its lane
+    pure integer function dealt_lane( ijob, nlanes )
+        integer, intent(in) :: ijob, nlanes
+        dealt_lane = modulo(ijob - 1, max(1, nlanes)) + 1
+    end function dealt_lane
+
+    ! Runs the jobs of job_descrs (label names them in the log) on the pool's lanes, job j on lane dealt_lane(j) and
+    ! on no other, a lane's jobs in their order, at most at_once lanes at a time (the lanes in turn beyond that):
+    ! what a lane holds for a job stays with it. ok is .false. (the pool stopped, failure saying why) on a lane's
+    ! failure or a job rejected or undeclared
+    subroutine schedule_dealt( self, pool, job_descrs, label, at_once, ok, failure )
+        class(qsys_ctrl),              intent(inout) :: self
+        class(qsys_resident),          intent(inout) :: pool
+        class(chash),                  intent(in)    :: job_descrs(:)
+        character(len=*),              intent(in)    :: label
+        integer,                       intent(in)    :: at_once
+        logical,                       intent(out)   :: ok
+        character(len=:), allocatable, intent(out)   :: failure
+        type(qsys_resident_frame) :: done
+        type(resident_part), allocatable :: jobs(:)
+        integer,             allocatable :: next(:)
+        logical,             allocatable :: running(:)
+        character(len=16) :: secs
+        integer(int64)    :: t_start, t_end, seed, pass_id
+        integer           :: njobs, nlanes, ndone, ilane, ijob, kind, cap, most
+        logical           :: seed_present
+        ok      = .false.
+        failure = ''
+        njobs   = size(job_descrs)
+        nlanes  = pool%get_nlanes()
+        ! a pass identity of its own: a DONE of an earlier pass completes nothing
+        pass_id = pool%next_pass_id()
+        seed_present = has_global_seed()
+        seed         = 0_int64
+        if( seed_present ) seed = rnd_run_seed()
+        allocate(jobs(njobs), next(nlanes))
+        allocate(running(nlanes), source=.false.)
+        cap     = max(1, min(at_once, nlanes))
+        most    = 0
+        t_start = monotonic_ns()
+        ndone   = 0
+        ! a lane's first job is the job of its own number
+        do ilane = 1, nlanes
+            next(ilane) = ilane
+            if( next(ilane) > njobs ) cycle
+            if( .not. pool%is_idle(ilane) )then
+                call fail('lane '//int2str(ilane)//' is not idle')
+                return
+            endif
+        enddo
+        if( .not. send_waiting(1) ) return
+        do while( ndone < njobs )
+            call pool%wait_event(RESIDENT_POLL_MS, kind, ilane, done)
+            select case( kind )
+                case( RESIDENT_EVENT_NONE )
+                    if( pool%get_nbusy() == 0 )then
+                        call fail('no lane runs a job and '//int2str(njobs - ndone)//' are not done')
+                        return
+                    endif
+                case( RESIDENT_EVENT_FAILED )
+                    call fail(pool%get_failure())
+                    return
+                case( RESIDENT_EVENT_DONE )
+                    ijob = done%get_part()
+                    if( done%get_status() == RESIDENT_JOB_UNDECLARED )then
+                        call fail(label//' '//int2str(ijob)//' on lane '//int2str(ilane)//' returned without declaring '//&
+                            &'itself finished; its output is in '//job_log(ijob))
+                        return
+                    endif
+                    if( done%get_status() /= RESIDENT_JOB_OK )then
+                        call fail('lane '//int2str(ilane)//' rejected '//label//' '//int2str(ijob)//&
+                            &': its command does not fit the private parser or the lane''s run directory')
+                        return
+                    endif
+                    jobs(ijob)%t_done     = monotonic_ns()
+                    jobs(ijob)%t_entry    = done%get_t_entry()
+                    jobs(ijob)%t_return   = done%get_t_return()
+                    jobs(ijob)%t_release  = done%get_t_release()
+                    jobs(ijob)%rss_start  = done%get_rss_start()
+                    jobs(ijob)%rss_end    = done%get_rss_end()
+                    jobs(ijob)%gpu_active = done%get_gpu_active()
+                    jobs(ijob)%gpu_cached = done%get_gpu_cached()
+                    ndone          = ndone + 1
+                    next(ilane)    = next(ilane) + nlanes
+                    running(ilane) = .false.
+                    ! the turn passes on from the lane after this one
+                    if( .not. send_waiting(modulo(ilane, nlanes) + 1) ) return
+            end select
+        enddo
+        t_end = monotonic_ns()
+        write(secs,'(f12.2)') real(t_end - t_start) * 1.e-9
+        write(logfhandle,'(A)') log_item('RESIDENT LANES', int2str(njobs)//' jobs ('//label//') on '//&
+            &int2str(min(njobs, nlanes))//' lanes, at most '//int2str(most)//' at once, in '//trim(adjustl(secs))//' s')
+        if( L_BENCH_GLOB ) call write_dealt_bench
+        ok = .true.
+
+    contains
+
+        ! the lanes with a job left take it, from lane first on in turn, while fewer than the cap are running
+        logical function send_waiting( first ) result( l_sent )
+            integer, intent(in) :: first
+            integer :: i, jlane
+            l_sent = .true.
+            do i = 0, nlanes - 1
+                if( count(running) >= cap ) return
+                jlane = modulo(first - 1 + i, nlanes) + 1
+                if( running(jlane) ) cycle
+                if( next(jlane) > njobs ) cycle
+                l_sent = send_job(jlane, next(jlane))
+                if( .not. l_sent ) return
+                running(jlane) = .true.
+                most           = max(most, count(running))
+            enddo
+        end function send_waiting
+
+        logical function send_job( jlane, jjob ) result( l_sent )
+            integer, intent(in) :: jlane, jjob
+            type(chash)  :: descr
+            type(string) :: line, log
+            character(len=:), allocatable :: record
+            if( dealt_lane(jjob, nlanes) /= jlane ) THROW_HARD('a dealt job goes to its own lane; schedule_dealt')
+            descr = job_descrs(jjob)
+            if( pool%get_nthr() > 0 ) call descr%set('nthr', int2str(pool%get_nthr()))
+            line = descr%chash2str()
+            call descr%kill
+            log  = filepath(string(CWD_GLOB), string(job_log(jjob)))
+            call del_file(log)
+            jobs(jjob)%lane    = jlane
+            jobs(jjob)%pid     = pool%get_lane_pid(jlane)
+            jobs(jjob)%command = line
+            jobs(jjob)%t_sent  = monotonic_ns()
+            record = ''
+            if( associated(self%lanes) ) record = self%lanes%lane_record()
+            l_sent = pool%dispatch(jlane, pass_id, jjob, log%to_char(), line%to_char(), seed_present, seed, alloc=record)
+            if( .not. l_sent ) call fail(pool%get_failure())
+        end function send_job
+
+        ! a dealt job's log, named for its kind too: a later kind of job on the lane leaves it in place
+        function job_log( jjob ) result( name )
+            integer, intent(in) :: jjob
+            character(len=:), allocatable :: name
+            integer :: i
+            name = label
+            do i = 1, len(name)
+                if( name(i:i) == ' ' ) name(i:i) = '_'
+            enddo
+            name = RESIDENT_DEALT_LOG_FBODY//name//'_'//int2str(jjob)//'.log'
+        end function job_log
+
+        subroutine fail( why )
+            character(len=*), intent(in) :: why
+            failure = 'RESIDENT PASS '//int2str(int(pass_id))//' OF '//upperCase(label)//' FAILED: '//why
+            call pool%terminate()
+        end subroutine fail
+
+        ! appends the pass to BENCH/ as a pass of parts is: its identity and span, then per job its lane and times
+        subroutine write_dealt_bench
+            integer :: fnr, j
+            call open_bench_report(fnr, RESIDENT_BENCH_FAMILY)
+            write(fnr,'(a,i0)')  'pass identity    : ', pass_id
+            write(fnr,'(a,a)')   'program          : ', label
+            write(fnr,'(a,i0)')  'lanes            : ', nlanes
+            write(fnr,'(a,i0)')  'dealt jobs       : ', njobs
+            write(fnr,'(a,i0)')  'lanes at once    : ', most
+            write(fnr,'(a,f0.2)') 'load average     : ', load_average()
+            write(fnr,'(a,i0)')  'pass start (ns)  : ', t_start
+            write(fnr,'(a,i0)')  'master wake (ns) : ', t_end
+            write(fnr,'(a)') 'job lane pid sent_ns entry_ns return_ns release_ns done_ns rss_start_bytes rss_end_bytes'//&
+                &' gpu_active_bytes gpu_cached_bytes'
+            do j = 1, njobs
+                write(fnr,'(*(i0,:,1x))') j, jobs(j)%lane, jobs(j)%pid, jobs(j)%t_sent, jobs(j)%t_entry, jobs(j)%t_return,&
+                    &jobs(j)%t_release, jobs(j)%t_done, jobs(j)%rss_start, jobs(j)%rss_end, jobs(j)%gpu_active, jobs(j)%gpu_cached
+            enddo
+            do j = 1, njobs
+                write(fnr,'(a,i0,a,a)') 'command ', j, ' : ', jobs(j)%command%to_char()
+            enddo
+            call fclose(fnr)
+        end subroutine write_dealt_bench
+
+    end subroutine schedule_dealt
 
     ! the identity of the last resident pass
     integer(int64) function get_resident_pass_id( self )

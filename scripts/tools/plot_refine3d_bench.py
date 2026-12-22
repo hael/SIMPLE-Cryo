@@ -268,6 +268,48 @@ def first_pass_by_iteration(records: Sequence[Record]) -> Dict[int, Record]:
     return out
 
 
+def assembly_by_iteration(records: Sequence[Record]) -> Dict[int, Record]:
+    """Per iteration the PCG assembly's record: the master's, or one made of the records its lanes wrote for the
+    states they assembled side by side (REC_ASSEMBLE files with a state as their partition). In the latter the
+    seconds and the bytes are sums over the states, the memory peaks their largest, and the context says how
+    many states the lanes took ('rec_assemble states on lanes') and how long the slowest took ('rec_assemble
+    slowest state total time')."""
+    groups: Dict[int, List[Record]] = defaultdict(list)
+    for rec in by_family(records, "REC_ASSEMBLE"):
+        if rec.iteration is not None and rec.npass == 1:
+            groups[rec.iteration].append(rec)
+    out: Dict[int, Record] = {}
+    for it, recs in groups.items():
+        states = [rec for rec in recs if rec.partition is not None]
+        if not states:
+            out[it] = recs[0]
+            continue
+        merged = Record(family="REC_ASSEMBLE", source=states[0].source, iteration=it)
+        merged.context = dict(states[0].context)
+        for rec in states[1:]:
+            for key, text in rec.context.items():
+                old, new = as_number(merged.context.get(key, "")), as_number(text)
+                if old is None or new is None or key == "rec_assemble state" or key.startswith("rec_assemble state "):
+                    merged.context.setdefault(key, text)
+                elif "peak memory" in key or "active memory" in key or "cache memory" in key or "threads" in key \
+                        or key in ("rec_assemble box_crop", "rec_assemble nstates", "rec_assemble nparts"):
+                    merged.context[key] = repr(max(old, new))
+                else:
+                    merged.context[key] = repr(old + new)
+        for rec in states:
+            for key, value in rec.seconds.items():
+                merged.seconds[key] = merged.seconds.get(key, 0.0) + value
+        totals = [rec.seconds.get("rec_assemble total time", 0.0) for rec in states]
+        merged.context["rec_assemble states on lanes"] = str(len(states))
+        merged.context["rec_assemble slowest state total time"] = repr(max(totals))
+        accounted = [rec.percent["rec_assemble % accounted for"] for rec in states
+                     if "rec_assemble % accounted for" in rec.percent]
+        if accounted:
+            merged.percent["rec_assemble % accounted for"] = statistics.fmean(accounted)
+        out[it] = merged
+    return out
+
+
 def partition_stats(records: Sequence[Record], key: str) -> Dict[int, Tuple[float, float, float, int]]:
     """Per iteration: slowest, mean and fastest value of key over the partitions (the passes of a
     partition summed), and their number."""
@@ -316,12 +358,14 @@ PATH_COMPONENTS = (
 REC_PHASES = (("init", "init"), ("solve support", "support"), ("operator setup", "op-set"), ("raw read", "read"),
               ("raw summation", "sum"), ("trailing chain", "chain"), ("operator finalize", "final"),
               ("base solve", "base"), ("prior re-solve", "prior"), ("ml solve", "ml"), ("solve finish", "finish"),
-              ("fsc and cfar", "fsc"), ("map output", "maps"), ("nonuniform filter", "nu"),
-              ("project write", "proj-wr"), ("cleanup", "cleanup"), ("nu lp handoff", "handoff"))
+              ("fsc and cfar", "fsc"), ("map output", "maps"), ("map write wait", "wr-wait"),
+              ("nonuniform filter", "nu"), ("project write", "proj-wr"), ("cleanup", "cleanup"),
+              ("nu lp handoff", "handoff"))
 # its critical-path groups; the rest of its total is rec_other
 REC_PATH_GROUPS = (("rec_reduce", ("raw read", "raw summation", "trailing chain")),
                    ("pcg_solve", ("operator setup", "operator finalize", "base solve", "prior re-solve", "ml solve")),
-                   ("rec_output", ("fsc and cfar", "map output", "nonuniform filter", "nu lp handoff")))
+                   ("rec_output", ("fsc and cfar", "map output", "map write wait", "nonuniform filter",
+                                   "nu lp handoff")))
 REC_PATH_KEYS = tuple(key for key, _ in REC_PATH_GROUPS) + ("rec_other",)
 
 
@@ -349,7 +393,7 @@ def build_iterations(records: Sequence[Record]) -> List[Iteration]:
     if not strategy:
         return []
     volassemble = first_pass_by_iteration(by_family(records, "VOLASSEMBLE"))
-    rec_asm = first_pass_by_iteration(by_family(records, "REC_ASSEMBLE"))
+    rec_asm = assembly_by_iteration(records)
     worker = partition_stats(by_family(records, "REFINE3D"), "match3D total time")
     sigma2_write = partition_stats(by_family(records, "REFINE3D"), "match3D sigma2 range write")
     tables: Dict[int, Tuple[float, float, float, int]] = {}
@@ -593,6 +637,7 @@ SCALING_COLUMNS = (
     "total_s", "model_s", "assembly_s", "part_refprep_s", "part_partial_rec_s", "loop_s", "part_table_fill_s",
     "part_search_s", "part_total_s", "part_buffer_fill_s", "part_ptcl_prep_s",
     "master_sent_bytes", "master_fetched_bytes", "master_wait_s", "master_copies_s", "master_gpu_peak_bytes",
+    "assembly_lane_states", "assembly_slowest_state_s",
     "model_sent_bytes", "model_fetched_bytes", "model_wait_s", "model_copies_s",
     "parts_sent_bytes", "parts_fetched_bytes", "parts_refs_sent_bytes", "parts_accums_fetched_bytes",
     "part_wait_s", "part_gpu_peak_bytes", "part_gpu_resident_bytes", "part_route")
@@ -618,7 +663,7 @@ def build_scaling(records: Sequence[Record]) -> List[Dict[str, object]]:
     one refine3D start (one startit), numbered in order; without the start in the records, a block of one mode,
     number of directions, states and box."""
     strategy = first_pass_by_iteration(by_family(records, "REFINE3D_STRATEGY"))
-    rec_asm = first_pass_by_iteration(by_family(records, "REC_ASSEMBLE"))
+    rec_asm = assembly_by_iteration(records)
     parts: Dict[int, List[Record]] = defaultdict(list)
     for rec in by_family(records, "REFINE3D"):
         if rec.iteration is not None and rec.npass == 1:
@@ -660,6 +705,9 @@ def build_scaling(records: Sequence[Record]) -> List[Dict[str, object]]:
             "master_wait_s": context_number(arec, "rec_assemble GPU device wait (s)"),
             "master_copies_s": context_number(arec, "rec_assemble GPU host-device copies (s)"),
             "master_gpu_peak_bytes": context_number(arec, "rec_assemble GPU peak memory (bytes)"),
+            # the states the lanes assembled side by side (0: the master assembled) and the slowest of them
+            "assembly_lane_states": int(context_number(arec, "rec_assemble states on lanes") or 0),
+            "assembly_slowest_state_s": context_number(arec, "rec_assemble slowest state total time"),
             "model_sent_bytes": context_bytes(srec, "refine3D model", SENT_RE),
             "model_fetched_bytes": context_bytes(srec, "refine3D model", FETCHED_RE),
             "model_wait_s": context_number(srec, "refine3D model GPU device wait (s)"),
@@ -701,7 +749,7 @@ def build_transfers(records: Sequence[Record]) -> List[List[object]]:
     """The master's crossings: per iteration, state and step of the assembly, and the model's (state 0)."""
     rows: List[List[object]] = []
     strategy = first_pass_by_iteration(by_family(records, "REFINE3D_STRATEGY"))
-    rec_asm = first_pass_by_iteration(by_family(records, "REC_ASSEMBLE"))
+    rec_asm = assembly_by_iteration(records)
     for it in sorted(set(strategy) | set(rec_asm)):
         srec = strategy.get(it)
         if srec is not None and context_number(srec, "refine3D model GPU library calls (pass)"):
@@ -900,7 +948,7 @@ def write_rec_assembly(records: Sequence[Record], rows: Sequence[Iteration], add
     """The distributed PCG master (REC_ASSEMBLE reports): its phases summed over the run, their share of its
     total, mean and maximum per iteration, the raw accumulators' read rate and summation, and the phases per
     stage (contiguous iterations with one refine mode and nspace)."""
-    rec_asm = first_pass_by_iteration(by_family(records, "REC_ASSEMBLE"))
+    rec_asm = assembly_by_iteration(records)
     if not rec_asm:
         return
     its = sorted(rec_asm)
@@ -909,6 +957,13 @@ def write_rec_assembly(records: Sequence[Record], rows: Sequence[Iteration], add
     wall = sum(row.total for row in rows if row.it in rec_asm)
     add(f"PCG master assembly (REC_ASSEMBLE): {len(its)} iterations ({its[0]}-{its[-1]}), {total:.1f} s"
         + (f", {pct(total, wall).strip()} of their strategy wall time" if wall > 0 else ""))
+    on_lanes = [it for it in its if rec_asm[it].context.get("rec_assemble states on lanes")]
+    if on_lanes:
+        slowest = [as_number(rec_asm[it].context.get("rec_assemble slowest state total time", "")) or 0.0
+                   for it in on_lanes]
+        add(f"  {len(on_lanes)} of them with the states on their lanes: the seconds below are sums over the states, "
+            f"which ran side by side; the slowest state took {statistics.fmean(slowest):.2f} s an iteration "
+            f"(at most {max(slowest):.2f})")
     add(f"  {'phase':24s} {'seconds':>9s} {'share':>6s} {'mean/it':>8s} {'max':>8s}")
     for label, _ in REC_PHASES:
         values = [rec_asm[it].seconds.get(f"rec_assemble {label}", 0.0) for it in its]

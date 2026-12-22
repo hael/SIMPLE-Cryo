@@ -126,15 +126,25 @@ and each test or benchmark that makes a device.
 is the only place the distributed master's devices are made. It opens the route once (one look, `nshare=1`), one
 session, one budget and one traffic record. Every device is lent and taken back: the pass owns it, the borrower holds
 it as an allocatable for the length of its call (`lend_rec_device`/`return_rec_device` around the state loop,
-`lend_nu_filter`/`return_nu_filter` around a state's filter, `lend_projector`/`return_projector` around the model), and
+`lend_nu_filter`/`return_nu_filter` around a state's filter and, when the filter runs, around each density envelope's
+growth and edge (the solve's support, the display's fit), `lend_projector`/`return_projector` around the model), and
 a device that was not made is an absent argument. The filter's device and the projector are fitted to the share less
 the PCG's resident vectors (`gpu_budget%room_bytes`, `nu_filter_device_fit`, `projector_volume_fit`). The model, which
 comes first in an iteration, tells the pass that the assembly's PCG device will be asked for (`expect_rec_device`): a
 PCG that cannot fit decides the route there, for the model and the assembly alike (under `auto` the host, with the
 session closed at once; under `yes` a stop), and one that fits has its resident vectors held before the cube is
-fitted. The model closes the pass before the parts are dispatched: the projector, then the filter's and the PCG's
+fitted. The assembly asks the pass whether a state's operators may stay on the PCG device from their finalize to
+their last solve (`hold_rec_operators`: the kept bytes beside the solve's peak and the filter's bank within the
+budget's room, held on the budget when allowed) and gives them back at its end (`release_rec_operators`), so the
+model's projector is fitted without them; the [MLX reconstruction policy](mlx_reconstruction_policy.md) has the
+contract of the kept operators and of the pair left for the filter. The model closes the pass before the parts are dispatched: the projector, then the filter's and the PCG's
 devices killed, the library's cache given back (`release_gpu_cache`, its active and cached bytes logged), the session
-closed last. An iteration without an assembly opens it at the model; the strategy's clean-up closes one left open. The
+closed last. An iteration without an assembly opens it at the model; the strategy's clean-up closes one left open.
+Where the states are assembled on the lanes, each lane opens a pass of its own for its JOB
+(`master_gpu_pass%open(key, nshare)`, the share of a device that the lanes assembling at once use: the count the
+master's pass answered at the model step, `assemble_at_once`, which the JOB carries as `ncunits`; the other lanes
+wait their turn, the [refine3D policy](3D/refine3D_policy.md), "The states on their lanes"), lends its PCG's and its filter's devices as the master's pass does and closes it before the
+state's record is written; the master's pass then holds the model's projector alone and expects no PCG. The
 assembly reads the pass's record at its end (`tally`: what its devices sent, fetched and waited for since the pass
 opened, with the larger of the peak they noted and the library's peak then) for its `PCG ALLOCATOR PEAK` line and its
 `REC_ASSEMBLE` record; the close reports the pass's peak, the master's `RESOURCES` peak. The PCG's device counts its

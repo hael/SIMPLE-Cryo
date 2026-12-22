@@ -570,6 +570,7 @@ digraph module_graph {
   "simple_quality_logistic";
   "simple_ran_tabu";
   "simple_rec3D_exec";
+  "simple_rec3D_exec_tester";
   "simple_rec3D_service";
   "simple_rec3D_service_tester";
   "simple_rec3D_strategy";
@@ -830,6 +831,7 @@ digraph module_graph {
   "simple_volpft_corrcalc";
   "simple_volpft_symsrch";
   "simple_volume_shape_tester";
+  "simple_volume_writer";
   "simple_vrefhash";
   "simple_vrefhash_tester";
   "simple_wave_field";
@@ -1717,6 +1719,7 @@ digraph module_graph {
   "simple_commanders_refine3D" -> "simple_oris";
   "simple_commanders_refine3D" -> "simple_parameters";
   "simple_commanders_refine3D" -> "simple_pftc_srch_api";
+  "simple_commanders_refine3D" -> "simple_qsys_resident_lane";
   "simple_commanders_refine3D" -> "simple_refine3d_flex_init";
   "simple_commanders_refine3D" -> "simple_refine3d_fnames";
   "simple_commanders_refine3D" -> "simple_refine3d_provenance";
@@ -2081,6 +2084,7 @@ digraph module_graph {
   "simple_commanders_test_class" -> "simple_qsys_env";
   "simple_commanders_test_class" -> "simple_qsys_resident";
   "simple_commanders_test_class" -> "simple_quality_logistic";
+  "simple_commanders_test_class" -> "simple_rec3d_exec_tester";
   "simple_commanders_test_class" -> "simple_rec3d_service_tester";
   "simple_commanders_test_class" -> "simple_rec3d_strategy";
   "simple_commanders_test_class" -> "simple_rec3d_wave_strategy_tester";
@@ -2156,6 +2160,7 @@ digraph module_graph {
   "simple_commanders_test_class" -> "simple_volpair_metrics_tester";
   "simple_commanders_test_class" -> "simple_volpft_symsrch";
   "simple_commanders_test_class" -> "simple_volume_shape_tester";
+  "simple_commanders_test_class" -> "simple_volume_writer";
   "simple_commanders_test_class" -> "simple_vrefhash_tester";
   "simple_commanders_test_class" -> "simple_wave_field_tester";
   "simple_commanders_test_class" -> "simple_wave_imaging_tester";
@@ -3439,6 +3444,7 @@ digraph module_graph {
   "simple_gpu_lifetime_tester" -> "simple_rec_device_factory";
   "simple_gpu_lifetime_tester" -> "simple_rec_insert_device";
   "simple_gpu_lifetime_tester" -> "simple_rec_insert_device_factory";
+  "simple_gpu_lifetime_tester" -> "simple_string_utils";
   "simple_gpu_lifetime_tester" -> "simple_test_utils";
   "simple_gpu_open" -> "iso_fortran_env";
   "simple_gpu_open" -> "simple_compute_route";
@@ -4369,9 +4375,12 @@ digraph module_graph {
   "simple_nu_filter" -> "simple_compute_route";
   "simple_nu_filter" -> "simple_core_module_api";
   "simple_nu_filter" -> "simple_defs_nu_filter";
+  "simple_nu_filter" -> "simple_gpu_array_device";
   "simple_nu_filter" -> "simple_gpu_device";
   "simple_nu_filter" -> "simple_gpu_traffic";
   "simple_nu_filter" -> "simple_image";
+  "simple_nu_filter" -> "simple_image_bin";
+  "simple_nu_filter" -> "simple_image_msk";
   "simple_nu_filter" -> "simple_neighs";
   "simple_nu_filter" -> "simple_nu_filter_device";
   "simple_nu_filter" -> "simple_nu_filter_device_factory";
@@ -4383,6 +4392,7 @@ digraph module_graph {
   "simple_nu_filter" -> "simple_test_nu_ref_fixture";
   "simple_nu_filter" -> "simple_test_utils";
   "simple_nu_filter_device" -> "iso_fortran_env";
+  "simple_nu_filter_device" -> "simple_gpu_array_device";
   "simple_nu_filter_device_factory" -> "iso_fortran_env";
   "simple_nu_filter_device_factory" -> "simple_gpu_traffic";
   "simple_nu_filter_device_factory" -> "simple_nu_filter_device";
@@ -4391,6 +4401,8 @@ digraph module_graph {
   "simple_nu_filter_device_mlx" -> "mlxf";
   "simple_nu_filter_device_mlx" -> "omp_lib";
   "simple_nu_filter_device_mlx" -> "simple_defs";
+  "simple_nu_filter_device_mlx" -> "simple_gpu_array_device";
+  "simple_nu_filter_device_mlx" -> "simple_gpu_array_mlx";
   "simple_nu_filter_device_mlx" -> "simple_gpu_device";
   "simple_nu_filter_device_mlx" -> "simple_gpu_kernel_text";
   "simple_nu_filter_device_mlx" -> "simple_gpu_traffic";
@@ -4399,7 +4411,9 @@ digraph module_graph {
   "simple_nu_filter_vars" -> "simple_image";
   "simple_nu_state_filter" -> "simple_core_module_api";
   "simple_nu_state_filter" -> "simple_defs_nu_filter";
+  "simple_nu_state_filter" -> "simple_gpu_array_device";
   "simple_nu_state_filter" -> "simple_image";
+  "simple_nu_state_filter" -> "simple_image_bin";
   "simple_nu_state_filter" -> "simple_image_msk";
   "simple_nu_state_filter" -> "simple_nu_filter";
   "simple_nu_state_filter" -> "simple_nu_filter_device";
@@ -5010,6 +5024,8 @@ digraph module_graph {
   "simple_postprocess_strategy" -> "simple_halfmap_diagnostics";
   "simple_postprocess_strategy" -> "simple_image";
   "simple_postprocess_strategy" -> "simple_image_msk";
+  "simple_postprocess_strategy" -> "simple_nu_filter_device";
+  "simple_postprocess_strategy" -> "simple_nu_state_filter";
   "simple_postprocess_strategy" -> "simple_parameters";
   "simple_postprocess_strategy" -> "simple_refine3d_fnames";
   "simple_postprocess_strategy" -> "simple_refine3d_provenance";
@@ -5018,6 +5034,7 @@ digraph module_graph {
   "simple_postprocess_strategy" -> "simple_string_utils";
   "simple_postprocess_strategy" -> "simple_syslib";
   "simple_postprocess_strategy" -> "simple_vol_pproc_policy";
+  "simple_postprocess_strategy" -> "simple_volume_writer";
   "simple_preprocess_strategy" -> "simple_binoris_io";
   "simple_preprocess_strategy" -> "simple_cmdline";
   "simple_preprocess_strategy" -> "simple_commanders_api";
@@ -5474,6 +5491,7 @@ digraph module_graph {
   "simple_rec3D_exec" -> "simple_file_digest";
   "simple_rec3D_exec" -> "simple_final_halfmaps";
   "simple_rec3D_exec" -> "simple_frozen_accum";
+  "simple_rec3D_exec" -> "simple_gpu_array_device";
   "simple_rec3D_exec" -> "simple_gpu_budget";
   "simple_rec3D_exec" -> "simple_gpu_device";
   "simple_rec3D_exec" -> "simple_gpu_open";
@@ -5507,6 +5525,14 @@ digraph module_graph {
   "simple_rec3D_exec" -> "simple_timer";
   "simple_rec3D_exec" -> "simple_trail_chain_manifest";
   "simple_rec3D_exec" -> "simple_vol_pproc_policy";
+  "simple_rec3D_exec" -> "simple_volume_writer";
+  "simple_rec3D_exec_tester" -> "simple_cmdline";
+  "simple_rec3D_exec_tester" -> "simple_forked_process";
+  "simple_rec3D_exec_tester" -> "simple_rec3d_exec";
+  "simple_rec3D_exec_tester" -> "simple_refine3d_fnames";
+  "simple_rec3D_exec_tester" -> "simple_string";
+  "simple_rec3D_exec_tester" -> "simple_syslib";
+  "simple_rec3D_exec_tester" -> "simple_test_utils";
   "simple_rec3D_service" -> "simple_builder";
   "simple_rec3D_service" -> "simple_cmdline";
   "simple_rec3D_service" -> "simple_core_module_api";
@@ -5634,6 +5660,7 @@ digraph module_graph {
   "simple_rec_device" -> "iso_fortran_env";
   "simple_rec_device" -> "simple_defs";
   "simple_rec_device" -> "simple_defs_volume";
+  "simple_rec_device" -> "simple_gpu_array_device";
   "simple_rec_device" -> "simple_pcg_workspace";
   "simple_rec_device_factory" -> "iso_fortran_env";
   "simple_rec_device_factory" -> "simple_compute_route";
@@ -5645,6 +5672,9 @@ digraph module_graph {
   "simple_rec_device_mlx" -> "iso_fortran_env";
   "simple_rec_device_mlx" -> "mlxf";
   "simple_rec_device_mlx" -> "omp_lib";
+  "simple_rec_device_mlx" -> "simple_error";
+  "simple_rec_device_mlx" -> "simple_gpu_array_device";
+  "simple_rec_device_mlx" -> "simple_gpu_array_mlx";
   "simple_rec_device_mlx" -> "simple_gpu_device";
   "simple_rec_device_mlx" -> "simple_gpu_traffic";
   "simple_rec_device_mlx" -> "simple_rec_device";
@@ -5741,8 +5771,14 @@ digraph module_graph {
   "simple_reconstructor" -> "simple_ctf";
   "simple_reconstructor" -> "simple_defs_volume";
   "simple_reconstructor" -> "simple_ftiter";
+  "simple_reconstructor" -> "simple_gpu_array_device";
+  "simple_reconstructor" -> "simple_gpu_traffic";
   "simple_reconstructor" -> "simple_gridding";
   "simple_reconstructor" -> "simple_image";
+  "simple_reconstructor" -> "simple_image_msk";
+  "simple_reconstructor" -> "simple_nu_filter_device";
+  "simple_reconstructor" -> "simple_nu_filter_device_factory";
+  "simple_reconstructor" -> "simple_nu_state_filter";
   "simple_reconstructor" -> "simple_pcg_solver";
   "simple_reconstructor" -> "simple_pcg_workspace";
   "simple_reconstructor" -> "simple_rec_atomic_prior";
@@ -5815,6 +5851,7 @@ digraph module_graph {
   "simple_refine3D_demand" -> "simple_ptcl_prep_device";
   "simple_refine3D_demand" -> "simple_rec3d_exec";
   "simple_refine3D_demand" -> "simple_rec_device";
+  "simple_refine3D_demand" -> "simple_rec_device_factory";
   "simple_refine3D_demand" -> "simple_rec_insert_device";
   "simple_refine3D_demand" -> "simple_rec_trail_store";
   "simple_refine3D_demand" -> "simple_reconstructor";
@@ -5942,6 +5979,7 @@ digraph module_graph {
   "simple_refine3D_strategy" -> "simple_matcher_refvol_utils";
   "simple_refine3D_strategy" -> "simple_matcher_smpl_and_lplims";
   "simple_refine3D_strategy" -> "simple_memory_monitor";
+  "simple_refine3D_strategy" -> "simple_nu_filter_device";
   "simple_refine3D_strategy" -> "simple_oris";
   "simple_refine3D_strategy" -> "simple_parameters";
   "simple_refine3D_strategy" -> "simple_projector_device";
@@ -7864,6 +7902,7 @@ digraph module_graph {
   "simple_vol_pproc_policy" -> "simple_image";
   "simple_vol_pproc_policy" -> "simple_image_msk";
   "simple_vol_pproc_policy" -> "simple_string_utils";
+  "simple_vol_pproc_policy" -> "simple_volume_writer";
   "simple_volanalyzer" -> "simple_core_module_api";
   "simple_volanalyzer" -> "simple_dock_vols";
   "simple_volanalyzer" -> "simple_image";
@@ -7895,6 +7934,17 @@ digraph module_graph {
   "simple_volume_shape_tester" -> "simple_image_bin";
   "simple_volume_shape_tester" -> "simple_string";
   "simple_volume_shape_tester" -> "simple_test_utils";
+  "simple_volume_writer" -> "iso_c_binding";
+  "simple_volume_writer" -> "iso_fortran_env";
+  "simple_volume_writer" -> "omp_lib";
+  "simple_volume_writer" -> "simple_defs";
+  "simple_volume_writer" -> "simple_error";
+  "simple_volume_writer" -> "simple_image";
+  "simple_volume_writer" -> "simple_imgfile";
+  "simple_volume_writer" -> "simple_posix";
+  "simple_volume_writer" -> "simple_string";
+  "simple_volume_writer" -> "simple_syslib";
+  "simple_volume_writer" -> "simple_test_utils";
   "simple_vrefhash" -> "simple_error";
   "simple_vrefhash" -> "simple_string";
   "simple_vrefhash" -> "simple_string_utils";

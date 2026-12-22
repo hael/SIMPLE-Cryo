@@ -18,7 +18,8 @@ use simple_cluster_seed,        only: gen_labelling
 use simple_strategy_sigma2,     only: prepare_canonical_sigma_update, prepare_canonical_sigma_anchor, &
     &report_sigma2_anchor, read_sigma2_bench_counts, commit_sigma2_exec
 use simple_rec3D_exec,          only: rec3D_master_exec, rec3D_master_nthr, &
-    &rec_assemble_bench, write_rec_assemble_bench, remove_rec_raw_files
+    &rec_assemble_bench, write_rec_assemble_bench, remove_rec_raw_files, rec_state_outcome, commit_rec_states, &
+    &write_rec_state_record, read_rec_state_record, filter_rec_nonuniform_maps
 use simple_rec_trail_store,     only: rec_trail_store
 use simple_halfmap_diagnostics, only: rename_support_provenance, spherical_fsc_valid, iteration_fsc_convention, &
     &fsc_conventions_match
@@ -40,6 +41,7 @@ public :: stage_refine3D_local_references, stage_refine3D_local_chain, stage_ref
 public :: select_refine3D_state_rows
 public :: run_all_refine3D_staging_tests
 public :: adopt_refine3D_reference, stage_reference_derivatives
+public :: run_refine3D_state_assembly, run_refine3D_lane_close
 
 private
 #include "simple_local_flags.inc"
@@ -137,6 +139,10 @@ type, extends(refine3D_strategy) :: refine3D_distr_strategy
     logical                                 :: l_master_tbox = .false.
     ! the master's GPU devices, from the assembly to the next iteration's model; made at the first model
     type(master_gpu_pass),      allocatable :: gpu_pass
+    ! the lanes assembled an iteration of this run: they hold the trailing chains of their states
+    logical                                 :: l_lanes_assembled = .false.
+    ! the lanes whose assemblies the card holds at once, from the model step's look at the node
+    integer                                 :: nassemble_at_once = huge(1)
   contains
     procedure :: initialize         => distr_initialize
     procedure :: execute_iteration  => distr_execute_iteration
@@ -145,6 +151,16 @@ type, extends(refine3D_strategy) :: refine3D_distr_strategy
     procedure :: cleanup            => distr_cleanup
     procedure :: prep_anneal_tail   => distr_prep_anneal_tail
 end type refine3D_distr_strategy
+
+! What a resident lane keeps between the JOBs of one refine3D run, which no object of a JOB outlives: the trailing
+! chains of the states it assembles, the states it was dealt and the iteration of its first assembly
+type :: lane_assembly_hold
+    type(rec_trail_store), allocatable :: trail_store
+    logical,               allocatable :: l_dealt(:)
+    integer                            :: first_iter = 0
+end type lane_assembly_hold
+
+type(lane_assembly_hold) :: lane_hold
 
 abstract interface
     subroutine init_interface(self, params, build, cline)
@@ -756,7 +772,6 @@ contains
     ! trailing chain, blended in memory
     ! dev_peak, dev_cache: the PCG device's MLX peak and cache bytes, -1 without a device
     subroutine assemble_refine3D_rec( cline, params, build, write, trail_store, dev_peak, dev_cache, gpu_pass )
-        use simple_rec3D_exec, only: filter_rec_nonuniform_maps
         type(cmdline),                    intent(inout) :: cline
         type(parameters),                 intent(inout) :: params
         type(builder),                    intent(inout) :: build
@@ -781,6 +796,226 @@ contains
             call write_rec_assemble_bench(params, bench)
         endif
     end subroutine assemble_refine3D_rec
+
+    ! Whether the states of this iteration are assembled on the lanes, each state on its own: the parts run on
+    ! resident lanes, the run's states can be dealt in this iteration (states_dealt), and a planned layout's plan
+    ! charged its lanes the assembly
+    logical function lanes_assemble( self, params, cline )
+        class(refine3D_distr_strategy), intent(in) :: self
+        type(parameters),               intent(in) :: params
+        type(cmdline),                  intent(in) :: cline
+        lanes_assemble = .false.
+        if( .not. self%qenv%runs_resident() ) return
+        if( allocated(self%plan) )then
+            if( self%plan%assembling() < 1 ) return
+        endif
+        lanes_assemble = states_dealt(params, cline)
+    end function lanes_assemble
+
+    ! Whether a run's states can be dealt to lanes: it has several states and selects none, and no handshake of the
+    ! assembly that a job description cannot carry is on the master's command line
+    logical function states_dealt( params, cline )
+        type(parameters), intent(in) :: params
+        class(cmdline),   intent(in) :: cline
+        character(len=*), parameter :: HANDSHAKES(6) = [character(len=14) :: 'trail_seed', 'frozen_seed', 'frozen_rec', &
+            &'frozen_carry', 'final_halfmaps', 'sphere_fsc']
+        integer :: i
+        states_dealt = .false.
+        if( params%nstates < 2 .or. params%l_state_defined ) return
+        do i = 1, size(HANDSHAKES)
+            if( cline%defined(trim(HANDSHAKES(i))) ) return
+        enddo
+        states_dealt = .true.
+    end function states_dealt
+
+    ! The iteration's assembly with every state on its lane, as many lanes at once as the card holds and the others
+    ! in turn: each lane leaves its state's files and record; the owner commits the records to its field and hands
+    ! off the one matching low-pass of the project. The field reaches the file again with the iteration's last write
+    subroutine assemble_refine3D_on_lanes( self, params, build, cline )
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(inout) :: params
+        type(builder),                  intent(inout) :: build
+        type(cmdline),                  intent(inout) :: cline
+        type(rec_state_outcome), allocatable :: made(:)
+        type(chash),             allocatable :: descrs(:)
+        real,                    allocatable :: nu_align_lps(:)
+        real(dp) :: rt_commit
+        integer  :: state, nlanes, at_once
+        ! the lanes read the merged field from the project file
+        call build%spproj%write_segment_inside(params%oritype, params%projfile)
+        nlanes  = self%qenv%dealt_lanes(params%nstates)
+        at_once = max(1, min(nlanes, self%nassemble_at_once))
+        if( at_once < nlanes ) write(logfhandle,'(A)') '>>> STATE ASSEMBLY the GPU holds '//int2str(at_once)//' of '//&
+            &int2str(nlanes)//' lanes'' assemblies at once: the lanes take it in turn'
+        allocate(made(params%nstates), descrs(params%nstates), nu_align_lps(params%nstates))
+        do state = 1, params%nstates
+            descrs(state) = self%job_descr
+            call descrs(state)%set('state', int2str(state))
+            ! the assembly decides its route as the master's does: under auto a step without room runs on the host
+            call descrs(state)%set('mlx', trim(params%mlx))
+            ! a lane's share of the card is the device over the lanes that assemble at once
+            call descrs(state)%set('ncunits', int2str(at_once))
+        enddo
+        call self%qenv%schedule_dealt_jobs(descrs, 'state assembly', at_once)
+        do state = 1, params%nstates
+            call read_rec_state_record(state, params%which_iter, made(state))
+            nu_align_lps(state) = made(state)%align_lp
+            if( made(state)%l_written )then
+                params%vols(state)      = refine3D_state_vol_fname(state)
+                params%vols_even(state) = refine3D_state_halfvol_fname(state, 'even')
+                params%vols_odd(state)  = refine3D_state_halfvol_fname(state, 'odd')
+                call cline%set('vol'//int2str(state), params%vols(state))
+            endif
+            call descrs(state)%kill
+        enddo
+        rt_commit = 0._dp
+        call commit_rec_states(params, build, made, .false., .false., rt_commit)
+        call filter_rec_nonuniform_maps(params, build, nu_align_lps, write=.false.)
+        self%l_lanes_assembled = .true.
+        deallocate(made, descrs, nu_align_lps)
+    end subroutine assemble_refine3D_on_lanes
+
+    ! The stage's end for the lanes that assembled states: each writes the trailing chains it holds, as the
+    ! master's store does for the states it assembled
+    subroutine close_assembly_lanes( self, params )
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(in)    :: params
+        type(chash), allocatable :: descrs(:)
+        integer :: nlanes, i
+        if( .not. (self%l_lanes_assembled .and. allocated(self%trail_store)) ) return
+        nlanes = self%qenv%dealt_lanes(params%nstates)
+        if( nlanes < 1 ) return
+        allocate(descrs(nlanes))
+        do i = 1, nlanes
+            descrs(i) = self%job_descr
+        enddo
+        call self%qenv%schedule_dealt_jobs(descrs, 'lane close', nlanes)
+        do i = 1, nlanes
+            call descrs(i)%kill
+        enddo
+        deallocate(descrs)
+        self%l_lanes_assembled = .false.
+    end subroutine close_assembly_lanes
+
+    ! A resident lane's JOB for one state of the run (state on the command line, which is the master's otherwise):
+    ! the assembly of that state alone on the lane's team and its share of the card, from the project file as the
+    ! master wrote it, with the chain the lane holds; the state's record is written last, before the lane is done
+    subroutine run_refine3D_state_assembly( cline )
+        use simple_qsys_funs,      only: qsys_declare_part_finished
+        use simple_gpu_budget,     only: gpu_share_count
+        use simple_memory_monitor, only: mem_report, memory_sample, mem_span_begin, mem_span_end
+        use simple_syslib,         only: get_current_footprint_bytes
+        class(cmdline), intent(inout) :: cline
+        type(rec_state_outcome), allocatable :: made(:)
+        real,                    allocatable :: nu_align_lps(:)
+        type(parameters)         :: params
+        type(builder)            :: build
+        type(master_gpu_pass)    :: pass
+        type(rec_assemble_bench) :: bench
+        type(memory_sample)      :: smp, span
+        integer(timer_int_kind)  :: t_tot
+        integer(int64)           :: held
+        integer                  :: state, header(4), nchains
+        if( .not. cline%defined('state') ) THROW_HARD('a state''s assembly needs its state; run_refine3D_state_assembly')
+        state = cline%get_iarg('state')
+        ! the dealt state is this JOB's: the run itself selects no state
+        call cline%delete('state')
+        call build%init_params_and_build_spproj(cline, params)
+        if( state < 1 .or. state > params%nstates ) THROW_HARD('the dealt state is not one of the run''s')
+        if( params%which_iter < 1 ) params%which_iter = max(1, params%startit)
+        ! the band the parts matched in, from the iteration's model
+        if( .not. params%l_cart_refine )then
+            call read_reprojection_model_header(header)
+            params%kfromto = header(2:3)
+        endif
+        ! a state the lane assembled before left its chain in what the process holds
+        nchains = 1
+        if( allocated(lane_hold%l_dealt) )then
+            if( lane_hold%l_dealt(state) ) nchains = 0
+        endif
+        call take_dealt_state(params, state)
+        if( L_BENCH_GLOB ) t_tot = tic()
+        held = get_current_footprint_bytes()
+        call mem_span_begin
+        call mem_report('state.assembly.begin', boundary=.true.)
+        ! the lanes that assemble at once share the card
+        call pass%open(params%mlx, min(gpu_share_count(params%nparts, params%ncunits), params%nstates))
+        allocate(made(params%nstates), nu_align_lps(params%nstates))
+        call rec3D_master_exec(params, build, cline, bench, .true., nu_align_lps=nu_align_lps, refinement=.true., &
+            &trail_store=lane_hold%trail_store, gpu_pass=pass, states=[state], outcome=made, nthr=params%nthr)
+        call pass%close
+        call mem_report('state.assembly.end', boundary=.true., sample=smp)
+        span = mem_span_end()
+        ! the assembly's interval peak where the system keeps one, else the monitor's; the device's figures as the
+        ! assembly read them at its end, before the pass's close released them
+        if( span%kind /= 0 ) smp = span
+        call write_state_resources(params, state, nchains, held, smp, bench%traffic%peak_bytes(), bench%traffic%cache_bytes())
+        if( L_BENCH_GLOB )then
+            bench%rt_tot = toc(t_tot)
+            call write_rec_assemble_bench(params, bench, state)
+        endif
+        call write_rec_state_record(state, params%which_iter, made(state))
+        deallocate(made, nu_align_lps)
+        call build%spproj%kill
+        call qsys_declare_part_finished(params, string('simple_refine3D_strategy :: run_refine3D_state_assembly'))
+    end subroutine run_refine3D_state_assembly
+
+    ! A lane's RESOURCES record of a state's assembly: its demand (the device's terms where the PCG's device ran, a
+    ! peak dev_peak that is not negative; the chain of a state it assembles for the first time, nchains) beside the
+    ! assembly's interval peak, under the state's number
+    subroutine write_state_resources( params, state, nchains, held, sample, dev_peak, dev_cache )
+        use simple_refine3D_demand,  only: refine3D_state_demand
+        use simple_resource_records, only: write_resources_record, measured_kind
+        use simple_resource_demand,  only: demand
+        use simple_defs_resources,   only: RES_SAFETY_MASTER
+        use simple_memory_monitor,   only: memory_sample
+        type(parameters),    intent(in) :: params
+        integer,             intent(in) :: state, nchains
+        integer(int64),      intent(in) :: held, dev_peak, dev_cache
+        type(memory_sample), intent(in) :: sample
+        type(demand) :: d
+        call refine3D_state_demand(params, nchains, dev_peak >= 0_int64, params%l_trail_rec, max(0_int64, held), d)
+        call write_resources_record(d, params%which_iter, params%nptcls, params%nthr, &
+            &trim(params%refine)//'/'//int2str(params%box_crop), sample%interval, measured_kind(sample, .false.), &
+            &RES_SAFETY_MASTER, dev_peak, dev_cache, state=state)
+        call d%kill
+    end subroutine write_state_resources
+
+    ! The lane keeps the states of its first assembly: a state it did not have then was another lane's, whose chain
+    ! this lane does not hold. Its store starts with the first trailing assembly
+    subroutine take_dealt_state( params, state )
+        type(parameters), intent(in) :: params
+        integer,          intent(in) :: state
+        if( .not. allocated(lane_hold%l_dealt) )then
+            allocate(lane_hold%l_dealt(params%nstates), source=.false.)
+            lane_hold%first_iter = params%which_iter
+        endif
+        if( size(lane_hold%l_dealt) /= params%nstates ) THROW_HARD('the lane holds another run''s states')
+        if( params%which_iter /= lane_hold%first_iter .and. .not. lane_hold%l_dealt(state) )then
+            THROW_HARD('state '//int2str(state)//' was dealt to another lane before: this lane does not hold what its assembly left')
+        endif
+        lane_hold%l_dealt(state) = .true.
+        if( params%l_trail_rec .and. .not. allocated(lane_hold%trail_store) )then
+            allocate(lane_hold%trail_store)
+            call lane_hold%trail_store%new(params%nstates)
+        endif
+    end subroutine take_dealt_state
+
+    ! A resident lane's JOB at the stage's end: the chains it holds are written, and its hold is released
+    subroutine run_refine3D_lane_close( cline )
+        use simple_qsys_funs, only: qsys_declare_part_finished
+        class(cmdline), intent(inout) :: cline
+        type(parameters) :: params
+        call params%new(cline)
+        if( allocated(lane_hold%trail_store) )then
+            call lane_hold%trail_store%write
+            call lane_hold%trail_store%kill
+            deallocate(lane_hold%trail_store)
+        endif
+        if( allocated(lane_hold%l_dealt) ) deallocate(lane_hold%l_dealt)
+        lane_hold%first_iter = 0
+        call qsys_declare_part_finished(params, string('simple_refine3D_strategy :: run_refine3D_lane_close'))
+    end subroutine run_refine3D_lane_close
 
     subroutine invalidate_fresh_start_refs_from_volumes( params, cline, startit )
         type(parameters), intent(in) :: params
@@ -1155,6 +1390,7 @@ contains
     ! writes the particle field before the workers start and at the end of every iteration.
     subroutine materialize_reprojection_model_master( self, params, cline, build, dev_peak, dev_cache )
         use simple_matcher_smpl_and_lplims, only: set_bp_range3D
+        use simple_nu_filter_device,        only: NU_DEVICE_LABELS
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(inout) :: params
         type(cmdline),                  intent(inout) :: cline
@@ -1191,8 +1427,15 @@ contains
         before = self%gpu_pass%tally()
         call self%gpu_pass%open(params%mlx)
         ! the assembly's PCG device decides the master's route: where it cannot fit, the first model is the host's too
+        ! (the lanes that assemble the states make their own)
         if( trim(params%volrec) == 'yes' .and. trim(params%refine) /= 'eval' )then
-            call self%gpu_pass%expect_rec_device(OSMPL_PAD_FAC * params%box_crop)
+            if( lanes_assemble(self, params, cline) )then
+                ! the lanes whose assemblies the card holds at once, from the node this pass looked at
+                self%nassemble_at_once = self%gpu_pass%assemble_at_once(params%box_crop, &
+                    &merge(NU_DEVICE_LABELS, 0, params%l_nonuniform), params%nstates)
+            else
+                call self%gpu_pass%expect_rec_device(OSMPL_PAD_FAC * params%box_crop)
+            endif
         endif
         if( params%l_cart_refine )then
             call self%gpu_pass%lend_projector(params%box_crop, params%box_croppd, device, no_form='a Cartesian pass''s model')
@@ -2015,7 +2258,10 @@ contains
         class(cmdline),                 intent(inout) :: cline
         character(len=:), allocatable :: why
         allocate(self%plan)
-        call plan_refine3D(params, self%plan)
+        ! the plan charges its lanes a state's assembly where they may make one: several states, none selected, on
+        ! lanes that are resident (no script=yes); an iteration's handshake can still leave the assembly to the master
+        call plan_refine3D(params, params%nstates > 1 .and. .not. params%l_state_defined .and. &
+            &trim(params%script) /= 'yes', self%plan)
         if( .not. self%plan%fits() )then
             why = self%plan%why_not()
             THROW_HARD(why)
@@ -2051,7 +2297,7 @@ contains
         type(parameters),               intent(in)    :: params
         integer,                        intent(in)    :: iter
         character(len=:), allocatable :: why
-        if( admit_refine3D(params, self%plan, why) < 1 )then
+        if( admit_refine3D(params, self%plan, self%plan%assembling() > 0, why) < 1 )then
             THROW_HARD(why)
         endif
         call self%plan%fill_lanes(self%lanes)
@@ -2261,13 +2507,24 @@ contains
                     t_recphase = tic()
                     call mem_report('assembly.begin', boundary=.true., sample=smp)
                     iter_peak = max(iter_peak, smp%interval)
-                    call assemble_refine3D_rec(cline, params, build, write=.false., trail_store=self%trail_store, &
-                        &dev_peak=rec_peak, dev_cache=rec_cache, gpu_pass=self%gpu_pass)
+                    if( lanes_assemble(self, params, cline) )then
+                        ! the lanes' devices are theirs: the master's pass records the model alone
+                        rec_peak  = -1_int64
+                        rec_cache = -1_int64
+                        call assemble_refine3D_on_lanes(self, params, build, cline)
+                    else
+                        if( self%l_lanes_assembled .and. params%l_trail_rec )then
+                            THROW_HARD('the lanes hold this run''s trailing chains: its master cannot assemble an iteration')
+                        endif
+                        call assemble_refine3D_rec(cline, params, build, write=.false., trail_store=self%trail_store, &
+                            &dev_peak=rec_peak, dev_cache=rec_cache, gpu_pass=self%gpu_pass)
+                    endif
                     dev_peak = max(dev_peak, rec_peak)
                     if( rec_cache >= 0_int64 ) dev_cache = rec_cache
                     call mem_report('assembly.end', boundary=.true., sample=smp)
                     iter_peak = max(iter_peak, smp%interval)
-                    call report_rec_master_phase(params, t_recphase, rec3D_master_nthr(params))
+                    ! the lanes' assembly has its own line, from the scheduler
+                    if( .not. self%l_lanes_assembled ) call report_rec_master_phase(params, t_recphase, rec3D_master_nthr(params))
                     if( trim(params%volrec).eq.'yes' )then
                         ! rename & add volumes to project & update job_descr
                         call get_state_pops(params, build, state_pops)
@@ -2405,31 +2662,33 @@ contains
         iter_span = mem_span_end()
         ! the iteration's interval peak where the system keeps one (Linux), else the largest of the monitor's phases
         if( iter_span%kind /= 0 )then
-            call write_master_resources(params, iter_held, iter_span%interval, measured_kind(iter_span, .false.), &
-                &dev_peak, dev_cache)
+            call write_master_resources(params, self%l_lanes_assembled, iter_held, iter_span%interval, &
+                &measured_kind(iter_span, .false.), dev_peak, dev_cache)
         else
-            call write_master_resources(params, iter_held, iter_peak, measured_kind(smp, .false.), dev_peak, dev_cache)
+            call write_master_resources(params, self%l_lanes_assembled, iter_held, iter_peak, measured_kind(smp, .false.), &
+                &dev_peak, dev_cache)
         endif
         if( L_BENCH_GLOB ) self%bench%rt_tot = toc(self%bench%t_tot)
     end subroutine distr_execute_iteration
 
-    ! the master's RESOURCES record of an iteration: its demand beside the largest interval peak of its phases
-    ! dev_peak, dev_cache: the larger of the MLX peaks of the iteration's model and assembly, and the assembly's cache
-    ! (the model's without one); -1 where no device ran
-    subroutine write_master_resources( params, held, peak, kind, dev_peak, dev_cache )
+    ! the master's RESOURCES record of an iteration: its demand (without the assembly where the lanes made it,
+    ! l_lanes) beside the largest interval peak of its phases. dev_peak, dev_cache: the larger of the MLX peaks of
+    ! the iteration's model and assembly, and the assembly's cache (the model's without one); -1 where no device ran
+    subroutine write_master_resources( params, l_lanes, held, peak, kind, dev_peak, dev_cache )
         use simple_refine3D_demand,  only: refine3D_master_demand
         use simple_resource_records, only: write_resources_record
         use simple_resource_demand,  only: demand
         use simple_defs_resources,   only: RES_SAFETY_MASTER
         use simple_compute_route,    only: gpu_route_built
         type(parameters), intent(in) :: params
+        logical,          intent(in) :: l_lanes
         integer(int64),   intent(in) :: held, peak
         character(len=*), intent(in) :: kind
         integer(int64),   intent(in) :: dev_peak, dev_cache
         type(demand) :: d
         logical      :: l_gpu
         l_gpu = trim(params%mlx) /= 'no' .and. gpu_route_built()
-        call refine3D_master_demand(params, params%nptcls, l_gpu, params%l_trail_rec, max(0_int64, held), d)
+        call refine3D_master_demand(params, params%nptcls, l_gpu, params%l_trail_rec, l_lanes, max(0_int64, held), d)
         call write_resources_record(d, params%which_iter, params%nptcls, rec3D_master_nthr(params), &
             &trim(params%refine)//'/'//int2str(params%box_crop), peak, kind, RES_SAFETY_MASTER, dev_peak, dev_cache)
         call d%kill
@@ -2461,6 +2720,7 @@ contains
         type(builder),                  intent(inout) :: build
         type(cmdline),                  intent(inout) :: cline
         call write_trail_store(self)
+        call close_assembly_lanes(self, params)
         if( trim(params%refine) == 'sigma' )then
             ! a residual-only sigma2 pass (refine=sigma) leaves the orientation
             ! field as it found it: the field on disk replaces the master's

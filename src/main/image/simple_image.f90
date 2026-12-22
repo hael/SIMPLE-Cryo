@@ -133,6 +133,7 @@ type :: image
     procedure          :: read_raw_mrc
     procedure          :: read_single_mrc_image
     procedure          :: write
+    procedure          :: open_volume_write
     procedure          :: update_header_stats
     procedure          :: write_jpg
     ! ACCESS, file: simple_image_access.f90
@@ -911,6 +912,14 @@ interface
         logical, optional, intent(in)    :: del_if_exists
         logical, optional, intent(in)    :: wfloat16
     end subroutine write
+
+    module subroutine open_volume_write( self, fname, ioimg, funit, first_byte )
+        class(image),    intent(inout) :: self
+        class(string),   intent(in)    :: fname
+        type(imgfile),   intent(inout) :: ioimg
+        integer,         intent(out)   :: funit
+        integer(kind=8), intent(out)   :: first_byte
+    end subroutine open_volume_write
 
     module subroutine update_header_stats( self, fname, stats)
         class(image),  intent(inout) :: self

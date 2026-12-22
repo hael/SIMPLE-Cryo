@@ -5,13 +5,14 @@ use simple_compute_route,          only: compute_route
 use simple_gpu_device,             only: gpu_session
 use simple_gpu_traffic,            only: gpu_traffic
 use simple_gpu_budget,             only: gpu_budget
-use simple_rec_device,             only: rec_device, rec_device_resident_bytes, rec_device_cache_bytes
+use simple_rec_device,             only: rec_device, rec_device_resident_bytes, rec_device_cache_bytes, rec_device_held_bytes,&
+    &rec_device_hold_fit
 #ifdef USE_MLX
 use simple_rec_device_mlx, only: rec_device_mlx
 #endif
 implicit none
 private
-public :: make_rec_device, plan_rec_fft
+public :: make_rec_device, plan_rec_fft, allow_rec_hold, release_rec_hold, rec_device_sharers
 
 contains
 
@@ -48,6 +49,59 @@ contains
         call route%fall_back('built without MLX')
 #endif
     end subroutine make_rec_device
+
+    ! Lets the device keep a state's operators from their finalize to their last solve where they fit: beside the
+    ! solve's peak, and beside the bytes another device takes while they live (beside: the nonuniform filter's bank;
+    ! 0 without). held: the bytes put on the budget for them, 0 when the device keeps none; an unknown share refuses
+    ! nothing. release_rec_hold takes them back
+    subroutine allow_rec_hold( device, budget, padded, beside, held )
+        class(rec_device), intent(inout) :: device
+        type(gpu_budget),  intent(inout) :: budget
+        integer,           intent(in)    :: padded
+        integer(int64),    intent(in)    :: beside
+        integer(int64),    intent(out)   :: held
+        held = 0_int64
+        if( .not. rec_device_hold_fit(padded, budget%room_bytes(), beside) ) return
+        call device%allow_hold(.true.)
+        if( .not. device%holds() ) return
+        held = rec_device_held_bytes(padded)
+        call budget%hold_resident(held)
+    end subroutine allow_rec_hold
+
+    ! the kept operators released on the device and their bytes on the budget
+    subroutine release_rec_hold( device, budget, held )
+        class(rec_device), intent(inout) :: device
+        type(gpu_budget),  intent(inout) :: budget
+        integer(int64),    intent(inout) :: held
+        call device%allow_hold(.false.)
+        if( held > 0_int64 ) call budget%hold_resident(-held)
+        held = 0_int64
+    end subroutine release_rec_hold
+
+    ! The processes that may each solve a state on a device of device_bytes at once (largest buffer largest; a device
+    ! below 1 byte is unknown and refuses nothing), of at most `most`: the most whose share holds the solve with the
+    ! state's operators kept beside what another device takes meanwhile (beside); where no count keeps them, the most
+    ! whose share holds the solve; 0 where the solve fits no share, not even the device alone
+    pure integer function rec_device_sharers( device_bytes, largest, shares_host, padded, beside, most ) result( k )
+        use simple_gpu_budget, only: gpu_share_bytes
+        use simple_rec_device, only: rec_device_fit, REC_FIT_OK
+        integer(int64), intent(in) :: device_bytes, largest, beside
+        logical,        intent(in) :: shares_host
+        integer,        intent(in) :: padded, most
+        integer(int64) :: share, need, room
+        integer        :: status, ksolve
+        k = max(1, most)
+        if( device_bytes < 1_int64 ) return
+        ksolve = 0
+        do k = max(1, most), 1, -1
+            share = gpu_share_bytes(device_bytes, k, shares_host)
+            call rec_device_fit(padded, share, largest, status, need, room)
+            if( status /= REC_FIT_OK ) cycle
+            if( ksolve == 0 ) ksolve = k
+            if( rec_device_hold_fit(padded, share - rec_device_resident_bytes(padded), beside) ) return
+        end do
+        k = ksolve
+    end function rec_device_sharers
 
     ! A single half on the budget: the fit (rec_device_fit) of the padded set within the share and the largest buffer,
     ! the resident vectors held, and the cap of the cache it keeps, what the share leaves (zero at an exact fit); where

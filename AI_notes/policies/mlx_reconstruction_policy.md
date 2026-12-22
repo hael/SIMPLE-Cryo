@@ -19,10 +19,20 @@ of a distributed run receive the route their master chose (`yes` or `no`, the
 ## Kernel PCG reconstruction
 
 Workers write raw accumulators. On the CPU route they scatter on the host; on the GPU route a worker's particles are prepared and inserted on the device and each half comes down once (the [MLX backend policy](mlx_backend_policy.md), section 11: a matcher pass's own flow, or the flow a `reconstruct3D` part, a stage start or a final reconstruction makes for itself). The master reduces them in order and computes shell statistics, support and prior coefficients.
-It checks the largest single GPU buffer and reserves 128 bytes per padded voxel for the live FFT and solve working set.
-The device's sizes are the port's (`rec_device_peak_bytes`, `rec_device_resident_bytes`, `rec_device_cache_bytes` in
-`simple_rec_device.f90`): the factory budgets the device by them and the resource plan charges the master's
-assembly the same peak, resident vectors and cache. One test decides the fit in both places (`rec_device_fit`, on the
+It checks the largest single GPU buffer and reserves 128 bytes per padded voxel for the live FFT and solve working set
+beside the resident vectors and, where the device keeps them, a state's operators. The allowance is held to the
+library's measured peaks by a test: with the operators kept the peak lies within the peak allowance, the resident
+vectors and the kept operators, without them within the allowance and the resident vectors; a lane's assembly of
+one state with the nonuniform filter, whose pass peaks higher than the solve alone at some boxes, stays within
+nine tenths of its charge. The peaks in the test are Metal's, 73 to 76 bytes a padded voxel without kept operators;
+on CUDA the master's peak was 91 to 118 bytes, so the allowance stays at 128 (`test_pcg_measured_peaks`, `simple_resource_plan_tester.f90`; a new measurement above
+a charge corrects the allowance and the test's bytes together).
+The device's sizes are the port's (`rec_device_peak_bytes`, `rec_device_resident_bytes`, `rec_device_held_bytes`,
+`rec_device_cache_bytes` in `simple_rec_device.f90`): the factory budgets the device by them and the resource plan
+charges an assembly the same peak, resident vectors, kept operators and cache. The operators are kept by one
+predicate as well (`rec_device_hold_fit`: the kept operators and the larger of the peak and what another device
+takes meanwhile within the share less the resident vectors), which the device's owner (`allow_rec_hold`) and the
+count of lanes that assemble at once (`rec_device_sharers`, `simple_rec_device_factory.f90`) both take. One test decides the fit in both places (`rec_device_fit`, on the
 padded side, the share and the largest buffer): one complex padded volume within the largest buffer, the padded peak
 and the resident vectors within the share, a size whose working set would overflow the byte counter refused; a
 negative limit is unknown and refuses nothing. When the fit fails, the factory's setup (`plan_rec_fft`) takes the
@@ -32,22 +42,53 @@ key. The fit refuses no run; a device the library refuses at its start-up trial 
 Before selecting the GPU it evaluates a forward and inverse transform at the requested size.
 
 The cache holds reusable allocations. Its target is twice the live estimate. The shared budget accounts for eight native float32 volumes
-and two padded real half-spectrum diagonals for one half. The cap also fits in the room the fit test leaves in the share after the peak and the resident vectors.
+and two padded real half-spectrum diagonals for one half. The cap also fits in the room the fit test leaves in the share after the peak and the resident vectors. A larger cap is no gain: on memory shared with the host it was measured to slow the master's step (box 364: 39 GB instead of 27 GB, 3.8 s an iteration).
 An exact fit permits zero cache. If capacity is unknown, the shared 256 MiB cache floor bounds the target.
 At native boxes 128 and 256 with twofold padding, the targets are 4 and 32 GiB. The master logs the padded side and chosen cap in bytes; the cap is set through the master's GPU session, which puts the previous cap and default device back when it closes after the half solves. The distributed refine3D master's PCG device is its pass's (`master_gpu_pass`, the [MLX backend policy](mlx_backend_policy.md)): made once a step at the first state, lent to the assembly and kept with its session until the next iteration's reprojection model has run, then killed before the parts are dispatched.
 
-What of the operator's finalize runs on the card: the right-hand side's inverse transform (`fold_rhs`: the packed half lattice up, the cropped volume back) and the kernel's deposition correction (`finalize_kernel`: the kernel up, its transform pair, the corrected kernel back). The packing, the deapodization and mask, the density's shell passes, the reciprocal and kernel pack, the calibration, the ML prior and the regularized half's finalize run on the host, and the solve's `load` uploads the right-hand side and kernel again. Measured on beta-galactosidase (G3, a run): the card's two steps 1.6 and 2.4 s with their transfers, the host's parts of a base half about 1.2 s, the regularized halves about 1.4 s. Moving every host part and keeping the vectors on the card until the solve could save at most about 40 % of the finalize; moving the base half alone about 26 %. Neither the finalize's host parts, a half-map device nor a holder for the solution is on the card: on the M5 a volume's transform on the host takes about 1.75 ms, so the half maps' transforms and shell sums gain nothing once their arrays cross. The solution comes back to the host after each solve (`finish`) for the writes, the checks and the diagnostics.
+What of a half's operator is on the card. Its finalize runs there in two steps: the right-hand side's inverse
+transform (the packed half lattice up, cropped) and the kernel's deposition correction (the kernel up, its transform
+pair). The packing, the density's shell passes, the reciprocal and kernel pack, the ML prior and the regularized
+half's finalize run on the host.
+
+When the kept operators fit, the device keeps both halves' operators of a state from their finalize to their last
+solve, each in a slot (`REC_HELD_SLOTS`, even and odd): the right-hand side before its support, already times the
+inverse envelope (`fold_rhs_held`), the calibrated kernel (`finalize_kernel_held`), the preconditioner and the solve's
+envelope (`hold_weights`). Nothing of them comes back, and the host keeps no copy of a kept right-hand side or kernel:
+the reconstructor's host routines that would read one stop (`l_dev_op`). A solve's load (`load_held`) then sends only
+the soft output window, from which the device makes the support, the prior of a coupled solve and a warm start; a cold
+start is made on the card. A preconditioner the host rebuilds (the prior attached, the ridges folded) goes up again
+before the next load (`pre_gen`), and the ML diagnostic's two kernel sums come back as line sums
+(`held_kernel_sums`). A slot is named by the token it gets with its right-hand side; a step under another token stops
+the run. The fit is decided once an assembly by the owner of the budget (`allow_rec_hold`; the master's pass calls it
+in `hold_rec_operators`): the kept bytes (`rec_device_held_bytes`) beside the solve's peak and, under the nonuniform
+filter, beside its bank, within the room the budget has; they are on the budget while they live and are released with
+the assembly, before the model's projector is fitted. A device without the room, and every assembly under the
+atomicity prior (its fits and re-solves read the host's arrays), takes the stepwise route (`fold_rhs`,
+`finalize_kernel`, `load`, `set_weights`), which uploads the operator at every solve; the assembly logs which it took.
+
+An iteration's base pair under the nonuniform filter also stays on the card as the host ships it, the window times
+the solution (`finish_kept`, an array holder the assembly owns), and the filter's device takes it instead of an
+upload (`kept_even`, `kept_odd` of its `bank`) after three checks: the holder is this library's, of the pair's box,
+and equal to the host's copy to the bit on the line through the box's centre, which is fetched for it. A holder that
+fails one stops the run. The assembly releases the pair after the filter.
+
+What comes back to the host, and why: every solution once (`finish`), for the writes, the display, the validation
+and the host's diagnostics; the scalar driver's line sums; the kernel sums; from the filter the labels, the costs on
+the support and the composed pair. The half maps' FSC, cFAR and mask correction are the host's, on those copies, and
+the reprojection model reads the written maps: no half-map device and no model fed from the card exist.
 
 ## Execution and diagnostics
 
 The master drives the GPU half-maps sequentially. It offloads the RHS inverse FFT, kernel deapodization and FFTs, ML shrink, the normal operator, preconditioner and PCG vector updates.
-The host retains the finalized spectra and RHS for diagnostics and replays. The shared scalar driver combines float32 x-line reductions in host double precision.
+On the stepwise route the host retains the finalized spectra and RHS for diagnostics and replays; with the operators kept they stay on the card. The shared scalar driver combines float32 x-line reductions in host double precision.
 Each half's diagnostics records its actual compute route, pair scheduling and thread count.
 
 ## Validation
 
 `simple_test_exec test=gpu_route suite=pcg_reconstruction mlx=yes` requires GPU hardware.
 It checks cache bounds, FFT and operator parity, a manufactured PCG solution and production half-maps from two simulated conformers.
+It also solves from kept operators against the same operators loaded (the base solve, another support, the regularized solve: equal to the bit in both slots) and feeds the nonuniform filter's device the kept pair against the uploaded one (labels and costs equal to the bit; the halves swapped, one half alone and another box refused).
 On the M2 Ultra with Metal, the largest relative map L2 difference across ten outputs was `1.8964e-6`.
 The phantom acceptance limit is `6e-6`, about three times that measurement. The reported Blackwell run on the PCG commit measured `1.5717e-6` with the required GPU route. [Workstation handoff](../guides/blackwell_test_handoff.md)
 

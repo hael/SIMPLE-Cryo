@@ -54,6 +54,9 @@ type :: qsys_env
     procedure :: exists
     procedure :: gen_script
     procedure :: gen_scripts_and_schedule_jobs
+    procedure :: runs_resident
+    procedure :: dealt_lanes
+    procedure :: schedule_dealt_jobs
     procedure :: exec_simple_prg_in_queue_async
     procedure :: exec_simple_prgs_in_queue_async
     procedure :: start_persistent_workers
@@ -489,6 +492,38 @@ contains
         call self%qscripts%prep_part_jobs(job_descr, string(MRC_EXT), self%qdescr, outfile_body=algnfbody, part_params=part_params, extra_params=extra_params)
         call self%qscripts%schedule_jobs
     end subroutine gen_scripts_and_schedule_jobs
+
+    ! whether this environment's parts run on resident lanes
+    logical function runs_resident( self )
+        class(qsys_env), intent(in) :: self
+        runs_resident = self%l_resident
+    end function runs_resident
+
+    ! the lanes that take dealt jobs at once, of njobs: the pool's, started here when no part ran yet
+    integer function dealt_lanes( self, njobs )
+        class(qsys_env), intent(inout) :: self
+        integer,         intent(in)    :: njobs
+        dealt_lanes = 0
+        if( .not. self%l_resident ) return
+        call self%start_resident_pool()
+        dealt_lanes = min(njobs, self%pool%get_nlanes())
+    end function dealt_lanes
+
+    ! Runs the jobs of job_descrs on the resident lanes, each on the lane it is dealt to every time (the controller's
+    ! dealt_lane), at most at_once lanes at a time, and returns when all are done; a failure stops the run as a
+    ! part's does
+    subroutine schedule_dealt_jobs( self, job_descrs, label, at_once )
+        class(qsys_env),  intent(inout) :: self
+        class(chash),     intent(in)    :: job_descrs(:)
+        character(len=*), intent(in)    :: label
+        integer,          intent(in)    :: at_once
+        character(len=:), allocatable :: failure
+        logical :: l_ok
+        if( .not. self%l_resident ) THROW_HARD('dealt jobs run on resident lanes; schedule_dealt_jobs')
+        call self%start_resident_pool()
+        call self%qscripts%schedule_dealt(self%pool, job_descrs, label, at_once, l_ok, failure)
+        if( .not. l_ok ) THROW_HARD(failure)
+    end subroutine schedule_dealt_jobs
 
     ! Generate and submit one script without blocking; caller is responsible for monitoring.
     ! When base=.true. the script is routed through base_qscripts (the underlying

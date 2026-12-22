@@ -107,8 +107,11 @@ Every estimate is written beside its measured value, and every measured value na
 A value that was not measured is -1 with the kind `missing`; a gate that needs it is unverified, never passed. On
 macOS the footprint counts MLX's buffers and keeps freed memory, so a footprint is compared with the host and
 device terms together, and a later phase's peak includes what an earlier phase freed. The records are
-`BENCH/RESOURCES_BENCH.txt` (the survey, the plan of each iteration, the master and the native final) and
-`BENCH/RESOURCES_BENCH_PART<n>.txt` (each part, with the allocation it read). Each holds the terms, the estimate,
+`BENCH/RESOURCES_BENCH.txt` (the survey, the plan of each iteration, the master and the native final),
+`BENCH/RESOURCES_BENCH_PART<n>.txt` (each part, with the allocation it read) and
+`BENCH/RESOURCES_STATE_BENCH_PART<s>.txt` (state s as a lane assembled it: the state's demand beside the
+assembly's interval peak and its pass's MLX peak and cache; the master's record of such an iteration charges no
+assembly). Each holds the terms, the estimate,
 the safety factor, the charged estimate, the measured value and its kind, their ratio and the largest term.
 
 ## The safety factor
@@ -141,9 +144,20 @@ function beside its allocation, and remeasure; never raise S instead.
   (`match_work_bytes`) and, with the particles on the device, a held batch per particle (`ptcl_prep_held_bytes`
   through `pftc_match_flight_bytes`), each from the parameters through the size functions the devices size
   themselves by, never the work share's cap; a part's `RESOURCES` record charges the same routine beside its
-  measurement. The master's PCG device is charged its peak, its resident vectors and the cache it may keep until
-  released, by the port's functions (`rec_device_peak_bytes`, `rec_device_resident_bytes`, `rec_device_cache_bytes`).
+  measurement. The master's PCG device is charged its peak, its resident vectors, a state's kept operators and the
+  cache it may keep until released, by the port's functions (`rec_device_peak_bytes`, `rec_device_resident_bytes`,
+  `rec_device_held_bytes`, `rec_device_cache_bytes`).
   Where the device or the headroom does not hold them, the plan has fewer lanes with larger teams.
+- Where the lanes may assemble the run's states (several states, none selected, resident lanes; the
+  [refine3D policy](3D/refine3D_policy.md), "The states on their lanes"; `plan_refine3D(params, l_lanes, plan)`), a
+  lane is charged the larger of its part and a state's assembly (`refine3D_state_demand`: one state's accumulators,
+  halves and solutions, the trailing chains of the states the lane keeps, which its part's charge holds too, and on
+  the GPU the PCG's device terms and the filter's bank). The master stays charged its own assembly: an iteration
+  with a handshake of the assembly is still the master's. The lanes that assemble at once are the count of
+  `rec_device_sharers` on the allowance's device, and every lane with a state on the host. On shared memory a lane's
+  assembly is charged its device demand up to its share among that count, spread evenly over the lanes
+  (`resource_plan%charges`). Admission charges the same, and the plan's line ends with who assembles
+  (`assembly by the master`, `assembly on <k> lane(s) at once`).
 - *One fit test from the plan to the device.* Where a device tests a size at its setup, the plan calls the same
   predicate on the same plain numbers: the PCG's (`rec_device_fit`: the padded peak and the resident vectors within
   the share, one complex padded volume within the largest buffer, the room left for the cache, zero at an exact

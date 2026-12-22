@@ -228,8 +228,13 @@ probabilistic iteration reproduce the master's sample over their ranges
 (`sample4update_reprod`) and publish their readout records, which the master
 merges in part order after the schedule; `merge_algndocs(..., write=.false.)`
 merges the workers' documents in memory. The PCG master writes the
-particle field once, at the end of its call. The `out` segment is written once,
-before postprocessing, which reads it from the file. The final full write
+particle field once, at the end of its call. Where the states are assembled on
+the lanes (section 9, "The states on their lanes"), the master writes the merged
+field before it sends the states instead, because the lanes read the project
+file; the resolution fields the lanes' records bring (`res`, `res05`, `cfar`)
+and the matching low-pass then reach the file with the iteration's last write.
+The count of field writes an iteration is the same on both routes. The `out`
+segment is written once, before postprocessing, which reads it from the file. The final full write
 is unchanged. Workers read only the file; the master reads only what the
 workers write.
 
@@ -1924,6 +1929,111 @@ missing projection labels before it; the labels do not enter the counts and
 are kept in the field it writes (since 2026-10-18; before, the counts reread
 the field and so dropped the labels on trailing runs).
 
+### The states on their lanes
+
+A run of several states whose parts run on resident lanes assembles its states
+side by side, each on a lane, instead of one after another in the master
+(`lanes_assemble`, `assemble_refine3D_on_lanes` in
+`simple_refine3D_strategy.f90`). The routine is the master's own:
+`rec3D_master_exec` takes the states to assemble and returns what it made of
+each (`rec_state_outcome`) instead of committing it, and the lane's entry
+`run_refine3D_state_assembly` calls it for one state on the lane's team.
+
+- *When.* The local queue's resident lanes, of a layout the command line fixes
+  or of a planned one (`nparts=0`: the plan charges a lane the larger of its
+  part and a state's assembly, the
+  [resources policy](../resources_policy.md)), `nstates > 1` without `state=`,
+  `volrec=yes`, and no handshake of the assembly on the master's command line
+  that a job description cannot carry (`trail_seed`, `frozen_seed`,
+  `frozen_rec`, `frozen_carry`, `final_halfmaps`, `sphere_fsc`;
+  `states_dealt`). The first iteration of a
+  stage that seeds its trailing chain (`trail_seed`) is therefore the master's:
+  it writes the chain to files, which the lanes' stores pick up afterwards. A
+  single state, a cluster queue and `script=yes` assemble in the master.
+- *The dealing.* State s goes to lane ((s - 1) mod lanes) + 1 in every
+  iteration (`dealt_lane`, `qsys_ctrl%schedule_dealt`): a lane takes its states
+  one after another, and as many lanes work at once as the card holds.
+- *The card in turn.* At the model step the master's pass answers how many
+  lanes may assemble at once (`master_gpu_pass%assemble_at_once`, the rule
+  `rec_device_sharers`): the most whose share of the device holds a state's
+  solve with its operators kept beside the filter's bank; where no count keeps
+  the operators, the most whose share holds the solve; every lane on the host
+  route, and where the solve fits no share (each lane's pass then decides
+  alone: the host under `auto`, a stop under `yes`). The scheduler runs that
+  many lanes at a time and passes the turn on from the lane after the one that
+  finished (`schedule_dealt(at_once)`), every state still on its own lane; the
+  JOB carries the count as `ncunits`, and the lane's pass takes the device over
+  that count. The log names a count below the lanes
+  (`>>> STATE ASSEMBLY the GPU holds ...`). A lane keeps, between its JOBs, the
+  trailing chains of its states (a `rec_trail_store` of its own) and the states
+  of its first assembly; a state it did not have then stops it, since the
+  chain is another lane's. At the stage's end the master sends every such lane
+  one more JOB, and the lane writes the chains it holds, as the master's store
+  does for the states the master assembled.
+- *The JOB.* The worker's own program and existing keys: `prg=refine3D` with
+  `state=<s>` and no `part` is a state's assembly, with neither it is the
+  stage's end for the lane (`exec_refine3D_distr_worker` routes both, on a
+  resident lane only). The command is the parts' job description with the
+  master's own `mlx` key (under `auto` a step without room runs on the host, as
+  in the master) and the lane's threads. The lane deletes `state` before it
+  makes its parameters: the run selects no state.
+- *What a lane reads and writes.* It reads the project file, which the master
+  wrote with the merged field just before, the parts' raw accumulators and the
+  band from the iteration's model header; it writes the state's maps, FSC,
+  diagnostics, nonuniform products, display and provenance records, its bench
+  record, and last the state's record (`rec_assembled_stateNN.txt`,
+  `write_rec_state_record`: iteration, written or carried, the halves'
+  particles, `res`, `res05`, `cfar` and the matching low-pass with their bits,
+  the files' names). It never writes the project. A lane reports DONE only
+  after the record.
+- *What stays the master's.* Reading the records (`read_rec_state_record`
+  stops on a missing record or one of another state or iteration, and deletes
+  what it read), the check that some state was written or carried, the
+  particles' `res`, `res05` and `cfar`, the raw files no reduction deleted
+  (`commit_rec_states`, the routine the master's own assembly ends with), the
+  one matching low-pass of the project, which is the finest of the populated
+  states' limits (`filter_rec_nonuniform_maps`), the `out` segment, the FSC
+  plots, convergence, the sigma2 commit and every project write. The
+  reprojection model stays the master's too: its band is decided from every
+  state's FSC at the start of the next iteration, and its sections are one
+  file pair for all states.
+- *Failure.* A lane that ends, rejects its JOB or returns without declaring
+  itself finished fails the iteration with the lane, the job and its log
+  (`RESIDENT_DEALT_<kind>_<job>.log`, the kind being `state_assembly` or
+  `lane_close`: the stage's end leaves the last assembly's log, with the
+  lane's device decisions, in place), as a part's does.
+- *Results.* At one thread the lanes' assembly gives the master's files byte
+  for byte (the multi-state key-off identity case: maps, FSC, trailing chains,
+  sigma2, labels, the project's particle and `out` records). At several
+  threads a lane's team is the part's (`nthr`), not the master's.
+
+### The maps written beside the assembly
+
+A state's bulky map writes do not hold the assembly up: `rec3D_master_exec` hands them to a writer
+(`volume_writer`, `src/main/volume/simple_volume_writer.f90`) and goes on with the next step.
+
+- *What goes to it.* The density support's file, the prior-free `_unfil` pair, the shipped pair, the merged map, the
+average on the sphere and the display's volume. The atomicity prior's products, the nonuniform filter's outputs (the
+reference-set record digests them as soon as they exist), the FSC file and every text stay with the caller.
+- *How.* The caller's thread opens the file and, at the join, sets the header's statistics and closes it: the
+gfortran runtime's opens, closes and lookups of files by name are not safe beside one another on two threads, so
+they never leave the main thread. A thread a volume computes the header's statistics and runs the one transfer
+statement on the open unit, from a copy of the volume taken when it was handed over: the caller's image is its
+own again at once. The file is `image%write`'s byte for byte (`open_volume_write`, `imgfile%begin_mrc_volume` and
+`end_mrc_volume`): the statistics are `image%rmsd`'s own, called on the copy, because the same expression in
+another routine rounded the rms deviation differently in the last bit.
+- *The bound.* At most `VOLUME_WRITER_SLOTS` volumes are pending; a further one first waits for the oldest. A file
+name handed over twice waits for the first.
+- *The joins.* Before anything reads, replaces or deletes a file that was handed over: before
+`publish_reference_set`, whose record digests the state's maps (the wait is the record's `rec_assemble map write
+wait`), and at the routine's end, which is before a lane writes its state's record and reports DONE and before the
+master's own next step. The display's volume, which nothing reads before the stage's end, is the one write still
+pending when a state's record is published. A transfer that failed stops the run at the join, with the file's name.
+- *Owners.* The writer has no access to the project: the master stays its one writer. A writer thread calls no GPU
+library and opens no parallel region.
+- *Tests.* `test=unit_reconstruction suite=volume_writer`: the bytes against `image%write`'s (also with the volume
+changed before the join), the bound, one name twice, a failed transfer's status at the joiner.
+
 ### 9.1 PCG reconstruction
 
 PCG is the one reconstruction (ruled 2026-12-02; the backend-selection keys and the
@@ -2035,6 +2145,7 @@ iteration and partition (3,104 for a solve3D run of 94 refine3D iterations).
 | `REFINE3D_BENCH_PARTppp.txt` | each 3D search partition | one per iteration |
 | `REC3D_BENCH_PARTppp.txt` | each partition's PCG worker | one per pass |
 | `REC_ASSEMBLE_BENCH.txt` | the PCG master, in refine3D and in `reconstruct3D` | one per assembly |
+| `REC_ASSEMBLE_BENCH_PARTs.txt` | a lane, for state s it assembled | one per iteration the lanes assembled |
 | `SIGMA2_COMMIT_BENCH.txt` | the sigma2 commit | one per commit |
 | `SOLVE3D_BENCH.txt` | `solve3D`, `solve3D_addon` | one per run |
 | `REFINE2D_STRATEGY_BENCH.txt`, `REFINE2D_BENCH_PARTppp.txt` | the refine2D strategy; each 2D search partition | one per iteration |
@@ -2099,6 +2210,14 @@ and maps` (support, operator setup and finalize, the solves, solve finish, FSC
 and cFAR, map output), `nonuniform filter` (with the low-pass handoff),
 `project write`, `other` (the rest of the total) and `total time`. (Until
 2026-12-02 the gridding assembly's bench file ended with the same section.)
+
+Where the lanes assemble the states, each lane writes the record of its state to
+`REC_ASSEMBLE_BENCH_PARTs.txt` (execution mode `distributed, a state on a lane`, the state in its context, the
+lane's team as `master threads`), and the pass of the states is a record of `QSYS_RESIDENT_BENCH.txt` like a
+pass of parts (`dealt jobs`, per job its lane and its times). The strategy's `assembly/postprocess` time is then
+the master's wall from the field's write to the last record committed. `plot_refine3d_bench.py` merges an
+iteration's state records (seconds and bytes summed, memory peaks their largest) and adds the scaling columns
+`assembly_lane_states` (0: the master assembled) and `assembly_slowest_state_s`.
 
 `REC_ASSEMBLE_BENCH.txt` is the PCG master's record, written by
 `assemble_refine3D_rec` and by `reconstruct3D`'s `assemble_rec` around

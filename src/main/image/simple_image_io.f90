@@ -234,6 +234,25 @@ contains
                 THROW_HARD('unsupported file format; write')
         end select
     end subroutine write
+    ! The MRC file that write(fname, del_if_exists=.true.) makes of a real-space volume, opened, with the voxels'
+    ! transfer and statistics left to the caller: rmat(:ldim(1),:ldim(2),:ldim(3)) goes to unit funit at
+    ! first_byte, ioimg%end_mrc_volume takes its extrema and what rmsd gives, and ioimg%close writes the header.
+    ! The file's bytes are then write's
+    module subroutine open_volume_write( self, fname, ioimg, funit, first_byte )
+        class(image),    intent(inout) :: self
+        class(string),   intent(in)    :: fname
+        type(imgfile),   intent(inout) :: ioimg
+        integer,         intent(out)   :: funit
+        integer(kind=8), intent(out)   :: first_byte
+        character(len=1) :: form
+        if( .not. self%is_3d() .or. self%ft ) THROW_HARD('only a real-space volume is written this way; open_volume_write')
+        form = fname2format(fname)
+        if( form /= 'M' .and. form /= 'F' ) THROW_HARD('only an MRC file is written this way; open_volume_write')
+        call ioimg%open(fname, self%ldim, self%smpd, del_if_exists=.true., formatchar=form, readhead=.false.)
+        call ioimg%setMode(MRC_MODE_FLOAT32)
+        call ioimg%begin_mrc_volume(self%rmat, self%ldim, funit, first_byte)
+    end subroutine open_volume_write
+
     !===========================
     ! update_header_stats
     !===========================

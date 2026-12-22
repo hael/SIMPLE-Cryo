@@ -17,6 +17,8 @@ use simple_matcher_ptcl_io,      only: prepimgbatch, ptcl_read_session, killimgb
 use simple_matcher_gpu_ptcls,    only: gpu_ptcl_flow
 use simple_gpu_device,           only: release_gpu_cache, gpu_session
 use simple_gpu_traffic,          only: gpu_traffic
+use simple_gpu_array_device,     only: gpu_array
+use simple_volume_writer,        only: volume_writer
 use simple_matcher_3Drec,        only: count_inserted_poses
 use simple_image,                only: image
 use simple_imgarr_utils,         only: alloc_imgarr, dealloc_imgarr
@@ -25,11 +27,11 @@ use simple_refine3D_provenance,  only: begin_reference_set, preserve_reference_f
 use simple_halfmap_diagnostics,  only: halfmap_diagnostics_result, evaluate_halfmap_pair, write_halfmap_diagnostics, &
     &write_support_provenance, certify_spherical_fsc, correct_iteration_fsc
 use simple_image_msk,            only: image_msk
-use simple_nu_state_filter,      only: nonuniform_filter_state, nu_aux_member, nu_state_filter_timings
+use simple_nu_state_filter,      only: nonuniform_filter_state, nu_aux_member, nu_state_filter_timings, soften_envelope
 use simple_refine3D_fnames,      only: refine3D_iter_vol_fname, refine3D_state_halfvol_fname, refine3D_state_vol_fname, &
     &refine3D_state_vol_fbody, &
     &refine3D_fsc_fname, refine3D_resolution_txt_fbody, refine3D_rec_raw_accum_fname, &
-    &refine3D_rec_trail_accum_fname, refine3D_rec_trail_manifest_fname
+    &refine3D_rec_trail_accum_fname, refine3D_rec_trail_manifest_fname, refine3D_rec_state_record_fname
 use simple_trail_chain_manifest, only: trail_chain_manifest, TRAIL_MANIFEST_OK
 use simple_rec_trail_store,      only: rec_trail_store
 use simple_oris,                 only: population_blend_weights
@@ -42,6 +44,7 @@ use simple_eul_prob_tab_utils,   only: prob_insert_poses
 implicit none
 
 public :: rec3D_worker_exec, rec3D_master_exec
+public :: rec_state_outcome, commit_rec_states, write_rec_state_record, read_rec_state_record
 public :: rec3D_master_nthr, validate_rec_common, rec_obs_batch_bytes
 public :: build_rec_state_support, set_rec_solve_support, calculate_rec_state_diagnostics, accumulate_rec_state_half
 public :: rec_extra_entries, accumulate_rec_extras
@@ -76,6 +79,7 @@ type :: rec_assemble_bench
     real(dp)                       :: rt_pair_avg        = 0._dp ! the half-map averages of the shipped and sphere maps
     real(dp)                       :: rt_refset          = 0._dp, rt_out_diag = 0._dp, rt_state_close = 0._dp
     real(dp)                       :: rt_refset_read     = 0._dp ! of the mask correction: the previous set's record and digests
+    real(dp)                       :: rt_write_wait      = 0._dp ! waited for the maps handed to the writer, before their record
     real(dp)                       :: rt_final_measure   = 0._dp ! a final's mask, measurement and record staging
     real(dp)                       :: rt_final_snapshot  = 0._dp ! a final's full-box raw snapshot write
     real(dp)                       :: rt_half_solve(2,2) = 0._dp ! (even/odd, kind): each half's own solve time
@@ -87,6 +91,15 @@ type :: rec_assemble_bench
     integer(int64)                 :: raw_bytes                = 0_int64
     integer                        :: nraw = 0, niters(2,2) = 0, nstates_solved = 0, nthr_master = 0, nthr_half = 0
 end type rec_assemble_bench
+
+! what the assembly made of one state: the record a lane leaves for the master, which commits it to the project
+type :: rec_state_outcome
+    real    :: res0143   = 0., res05 = 0., cfar = 0.
+    real    :: align_lp  = 0.      ! the nonuniform filter's matching low-pass limit (A), 0 without one
+    integer :: npop(2)   = 0       ! the particles of the even and odd reductions
+    logical :: l_written = .false. ! its maps were made in this assembly
+    logical :: l_carried = .false. ! its previous maps stand
+end type rec_state_outcome
 
 ! one reconstruction pass of a part (BENCH/REC3D_BENCH_PART*.txt)
 type :: rec_worker_bench
@@ -125,6 +138,9 @@ type :: distributed_half_job
     logical                               :: used_device = .false.
     logical                               :: l_nonzero   = .false.        ! nonzero initial guess: eligible for the cold restart
     logical                               :: l_atm_solve = .false.        ! the atomicity-prior re-solve: maxits_atm/rtol_atm budget
+    ! the solved map left on the GPU device for the state's next device, when l_keep_map asks for it
+    class(gpu_array),         allocatable :: kept
+    logical                               :: l_keep_map = .false.
 end type distributed_half_job
 
 ! Each task borrows one prepared job until the master joins both halves.
@@ -193,12 +209,14 @@ contains
 
     ! Active automasking uses the lagged density envelope and bootstraps on the sphere.
     ! With automsk=no, mskfile replaces the sphere for focused reconstruction.
-    subroutine build_rec_state_support( params, state_here, support, l_have, support_kind )
-        class(parameters), intent(in)    :: params
-        integer,           intent(in)    :: state_here
-        type(image_msk),   intent(inout) :: support
-        logical,           intent(out)   :: l_have
-        character(len=*),  intent(out)   :: support_kind
+    subroutine build_rec_state_support( params, state_here, support, l_have, support_kind, device )
+        use simple_nu_filter_device, only: nu_filter_device
+        class(parameters),                 intent(in)    :: params
+        integer,                           intent(in)    :: state_here
+        type(image_msk),                   intent(inout) :: support
+        logical,                           intent(out)   :: l_have
+        character(len=*),                  intent(out)   :: support_kind
+        class(nu_filter_device), optional, intent(inout) :: device ! the envelope's growth and edge on the GPU
         type(image)  :: vol_prev
         type(string) :: source
         l_have = .false.
@@ -230,7 +248,7 @@ contains
             return
         endif
         call read_support_source(params, state_here, vol_prev, source)
-        call build_rec_density_support(params, state_here, vol_prev, support, source%to_char())
+        call build_rec_density_support(params, state_here, vol_prev, support, source%to_char(), device)
         call vol_prev%kill
         call source%kill
         l_have = .true.
@@ -296,13 +314,17 @@ contains
 
     ! The conservative density support from a volume: the lag-one reference,
     ! or the completed base pair when no reference exists yet.
-    subroutine build_rec_density_support( params, state_here, volume, support, source )
-        class(parameters), intent(in)    :: params
-        integer,           intent(in)    :: state_here
-        class(image),      intent(in)    :: volume
-        type(image_msk),   intent(inout) :: support
-        character(len=*),  intent(in)    :: source
-        call support%automask3D(params, volume, .false., lp_override=params%envmsklp, l_report=.false.)
+    subroutine build_rec_density_support( params, state_here, volume, support, source, device )
+        use simple_nu_filter_device, only: nu_filter_device
+        class(parameters),                 intent(in)    :: params
+        integer,                           intent(in)    :: state_here
+        class(image),                      intent(in)    :: volume
+        type(image_msk),                   intent(inout) :: support
+        character(len=*),                  intent(in)    :: source
+        class(nu_filter_device), optional, intent(inout) :: device ! the envelope's growth and edge on the GPU
+        integer :: binwidth, edge
+        call support%automask3D_field(params, volume, .false., binwidth, edge, lp_override=params%envmsklp, l_report=.false.)
+        call soften_envelope(support, .false., binwidth, edge, device)
         write(logfhandle,'(A)') log_item('PCG SUPPORT', 'state '//int2str(state_here)//&
             &', conservative density envelope at '//fmt_dec(params%envmsklp, 1)//' A from '//trim(source)//&
             &' (replaces the spherical support)')
@@ -705,6 +727,135 @@ contains
         if( allocated(list) ) deallocate(list)
     end subroutine remove_iteration_displays
 
+    ! a final's full-box raw snapshot of one state half
+    function final_raw_file( s, half ) result( fname )
+        integer,          intent(in) :: s
+        character(len=*), intent(in) :: half
+        type(string) :: fname
+        fname = refine3D_state_vol_fbody(s)//'_final_'//trim(half)//'.raw'
+    end function final_raw_file
+
+    ! The owner's close of an assembly, its own or its lanes' (made, one a state): some state was written or carried;
+    ! every particle takes res, res05 and cfar of its written state; write: the field goes to the project file; the
+    ! raw files no reduction deleted go. rt_proj_write: the seconds of the field's part
+    subroutine commit_rec_states( params, build, made, l_final_halfmaps, write, rt_proj_write )
+        type(parameters),        intent(in)    :: params
+        type(builder),           intent(inout) :: build
+        type(rec_state_outcome), intent(in)    :: made(:)
+        logical,                 intent(in)    :: l_final_halfmaps, write
+        real(dp),                intent(inout) :: rt_proj_write
+        type(string)            :: raw_fname
+        integer(timer_int_kind) :: t_bench
+        integer                 :: state, part, eo, iptcl, istate
+        if( size(made) /= params%nstates ) THROW_HARD('one outcome a state; commit_rec_states')
+        if( .not. any(made(:)%l_written .or. made(:)%l_carried) ) THROW_HARD('distributed PCG produced no populated states')
+        if( L_BENCH_GLOB ) t_bench = tic()
+        if( params%nstates == 1 )then
+            call build%spproj_field%set_all2single('res',   made(1)%res0143)
+            call build%spproj_field%set_all2single('res05', made(1)%res05)
+            call build%spproj_field%set_all2single('cfar',  made(1)%cfar)
+        else
+            do iptcl = 1, build%spproj_field%get_noris()
+                istate = build%spproj_field%get_state(iptcl)
+                if( istate > 0 .and. istate <= params%nstates )then
+                    if( made(istate)%l_written )then
+                        call build%spproj_field%set(iptcl, 'res',   made(istate)%res0143)
+                        call build%spproj_field%set(iptcl, 'res05', made(istate)%res05)
+                        call build%spproj_field%set(iptcl, 'cfar',  made(istate)%cfar)
+                    endif
+                endif
+            enddo
+        endif
+        if( write ) call build%spproj%write_segment_inside(params%oritype, params%projfile)
+        if( L_BENCH_GLOB ) rt_proj_write = toc(t_bench)
+        ! raw artifacts are deleted as they are reduced; this removes those of states that were not
+        do state = 1, params%nstates
+            do eo = 0, 1
+                if( l_final_halfmaps ) call del_file(final_raw_file(state,merge('odd ', 'even', eo == 1)))
+                do part = 1, params%nparts
+                    raw_fname = refine3D_rec_raw_accum_fname(state, part, params%numlen, &
+                        &merge('odd ', 'even', eo == 1))
+                    call del_file(raw_fname)
+                enddo
+            enddo
+        enddo
+        call raw_fname%kill
+    end subroutine commit_rec_states
+
+    ! A lane's record of the state it assembled in iteration which_iter, complete before the lane is done: the
+    ! values the owner commits, each real with its bits beside it, and the files it made
+    subroutine write_rec_state_record( state, which_iter, made )
+        integer,                 intent(in) :: state, which_iter
+        type(rec_state_outcome), intent(in) :: made
+        type(string) :: fname, tmp
+        integer      :: funit, io_stat
+        fname = refine3D_rec_state_record_fname(state)
+        tmp   = fname//'.tmp'
+        call fopen(funit, file=tmp, status='REPLACE', action='WRITE', iostat=io_stat)
+        call fileiochk('write_rec_state_record: '//tmp%to_char(), io_stat)
+        write(funit,'(A,I0)')         'state      ', state
+        write(funit,'(A,I0)')         'iteration  ', which_iter
+        write(funit,'(A,L1)')         'written    ', made%l_written
+        write(funit,'(A,L1)')         'carried    ', made%l_carried
+        write(funit,'(A,I0,1X,I0)')   'particles  ', made%npop
+        write(funit,'(A,I0,1X,F9.3)') 'res0143    ', transfer(made%res0143,  1), made%res0143
+        write(funit,'(A,I0,1X,F9.3)') 'res05      ', transfer(made%res05,    1), made%res05
+        write(funit,'(A,I0,1X,F9.4)') 'cfar       ', transfer(made%cfar,     1), made%cfar
+        write(funit,'(A,I0,1X,F9.3)') 'align_lp   ', transfer(made%align_lp, 1), made%align_lp
+        fname = refine3D_state_vol_fname(state)
+        write(funit,'(A,A)')          'volume     ', fname%to_char()
+        fname = refine3D_state_halfvol_fname(state, 'even')
+        write(funit,'(A,A)')          'even       ', fname%to_char()
+        fname = refine3D_state_halfvol_fname(state, 'odd')
+        write(funit,'(A,A)')          'odd        ', fname%to_char()
+        fname = refine3D_fsc_fname(state)
+        write(funit,'(A,A)')          'fsc        ', fname%to_char()
+        call fclose(funit)
+        fname = refine3D_rec_state_record_fname(state)
+        call simple_rename(tmp, fname, overwrite=.true.)
+        call fname%kill
+        call tmp%kill
+    end subroutine write_rec_state_record
+
+    ! The record of state for iteration which_iter, read by the owner and deleted; a missing record, or one of
+    ! another state or iteration, stops: a lane that was done left it
+    subroutine read_rec_state_record( state, which_iter, made )
+        integer,                 intent(in)  :: state, which_iter
+        type(rec_state_outcome), intent(out) :: made
+        character(len=11) :: key
+        type(string)      :: fname
+        integer           :: funit, io_stat, state_rec, iter_rec, bits(4)
+        fname = refine3D_rec_state_record_fname(state)
+        if( .not. file_exists(fname) ) THROW_HARD('no record of the assembly of state '//int2str(state)//': '//fname%to_char())
+        call fopen(funit, file=fname, status='OLD', action='READ', iostat=io_stat)
+        call fileiochk('read_rec_state_record: '//fname%to_char(), io_stat)
+        read(funit,'(A11,I12)',iostat=io_stat) key, state_rec
+        if( io_stat == 0 ) read(funit,'(A11,I12)',iostat=io_stat) key, iter_rec
+        if( io_stat == 0 ) read(funit,'(A11,L1)',iostat=io_stat)  key, made%l_written
+        if( io_stat == 0 ) read(funit,'(A11,L1)',iostat=io_stat)  key, made%l_carried
+        if( io_stat == 0 ) read(funit,'(A11)',advance='no',iostat=io_stat) key
+        if( io_stat == 0 ) read(funit,*,iostat=io_stat) made%npop
+        if( io_stat == 0 ) read(funit,'(A11)',advance='no',iostat=io_stat) key
+        if( io_stat == 0 ) read(funit,*,iostat=io_stat) bits(1)
+        if( io_stat == 0 ) read(funit,'(A11)',advance='no',iostat=io_stat) key
+        if( io_stat == 0 ) read(funit,*,iostat=io_stat) bits(2)
+        if( io_stat == 0 ) read(funit,'(A11)',advance='no',iostat=io_stat) key
+        if( io_stat == 0 ) read(funit,*,iostat=io_stat) bits(3)
+        if( io_stat == 0 ) read(funit,'(A11)',advance='no',iostat=io_stat) key
+        if( io_stat == 0 ) read(funit,*,iostat=io_stat) bits(4)
+        call fclose(funit)
+        if( io_stat /= 0 ) THROW_HARD('unreadable record of the assembly of state '//int2str(state)//': '//fname%to_char())
+        if( state_rec /= state .or. iter_rec /= which_iter )then
+            THROW_HARD('the record '//fname%to_char()//' is of state '//int2str(state_rec)//', iteration '//int2str(iter_rec))
+        endif
+        made%res0143  = transfer(bits(1), 1.)
+        made%res05    = transfer(bits(2), 1.)
+        made%cfar     = transfer(bits(3), 1.)
+        made%align_lp = transfer(bits(4), 1.)
+        call del_file(fname)
+        call fname%kill
+    end subroutine read_rec_state_record
+
     ! Distributed master: reduce raw worker B,D artifacts in ascending part
     ! order, then perform all folding, finalization and PCG locally. For each
     ! even/odd pair, set-up, finalization and teardown stay serial while the two
@@ -712,12 +863,14 @@ contains
     ! concurrently (the solves with disjoint thread budgets).
     ! refinement: a solve at fixed iterations skips the exit iteration's preconditioner application, which
     ! only serves MRES (reported for the iteration before); the final reconstruction calls without it.
+    ! states: the states to assemble, where a lane takes its own (absent: all); nthr: its team (absent: the master's).
+    ! outcome (one a state): the caller commits the assembly (commit_rec_states); nothing of the project is written
     subroutine rec3D_master_exec( params, build, cline, bench, deliver_display, nu_align_lps, refinement, trail_store, &
-        &gpu_pass )
+        &gpu_pass, states, outcome, nthr )
         use simple_memory_monitor,       only: mem_report, mem_monitor_is_enabled
         use simple_master_gpu_pass,      only: master_gpu_pass
         use simple_nu_filter_device,     only: nu_filter_device, NU_DEVICE_LABELS
-        use simple_rec_device_factory,   only: make_rec_device
+        use simple_rec_device_factory,   only: make_rec_device, allow_rec_hold, release_rec_hold
         use simple_compute_route,        only: compute_route
         use simple_gpu_budget,           only: gpu_budget
         use simple_gpu_open,             only: open_gpu_route
@@ -726,16 +879,20 @@ contains
         use simple_postprocess_strategy, only: write_state_display
         use simple_vol_pproc_policy,     only: remove_display_products, state_envelope_fname
         use simple_refine3D_fnames,      only: SPHERE_AVG_SUFFIX, refine3D_nu_envmask_fname
-        type(parameters),       target,   intent(inout) :: params
-        type(builder),                    intent(inout) :: build
-        class(cmdline),                   intent(inout) :: cline
-        type(rec_assemble_bench),         intent(inout) :: bench
-        logical,                          intent(in)    :: deliver_display
-        real,                   optional, intent(out)   :: nu_align_lps(:)
-        logical,                optional, intent(in)    :: refinement
-        class(rec_trail_store), optional, intent(inout) :: trail_store ! a refine3D run's chain, held for the run
-        class(master_gpu_pass), optional, intent(inout) :: gpu_pass    ! the refine3D master's: it lends the PCG's device
+        type(parameters),        target,   intent(inout) :: params
+        type(builder),                     intent(inout) :: build
+        class(cmdline),                    intent(inout) :: cline
+        type(rec_assemble_bench),          intent(inout) :: bench
+        logical,                           intent(in)    :: deliver_display
+        real,                    optional, intent(out)   :: nu_align_lps(:)
+        logical,                 optional, intent(in)    :: refinement
+        class(rec_trail_store),  optional, intent(inout) :: trail_store ! a refine3D run's chain, held for the run
+        class(master_gpu_pass),  optional, intent(inout) :: gpu_pass    ! the refine3D master's: it lends the PCG's device
+        integer,                 optional, intent(in)    :: states(:)
+        type(rec_state_outcome), optional, intent(out)   :: outcome(:)
+        integer,                 optional, intent(in)    :: nthr
         class(nu_filter_device), allocatable :: nu_device
+        type(rec_state_outcome), allocatable :: made(:)
         real,                    allocatable :: fsc(:), fsc_base(:), res0143s(:), res05s(:), cfars(:), align_lps(:)
         real,                    allocatable :: realized_fractions(:), update_weights(:), chain_weights(:), current_scales(:)
         integer,                 allocatable :: nrep(:), nsmp(:), rep_rows(:), smp_rows(:), rec_rows(:)
@@ -766,7 +923,7 @@ contains
         character(len=256)               :: provenance, chain_provenance, frozen_provenance
         type(frozen_accum)               :: frozen_ctx, carry_ctx
         logical                          :: l_frozen_rec, l_frozen_seed, l_frozen_carry
-        integer                          :: state, part, eo, n_even, n_odd, iptcl, istate
+        integer                          :: state, n_even, n_odd, iptcl, istate
         real                             :: n_active_state, n_sampled_state
         integer                          :: rec_master_nthreads, rec_half_nthreads, rec_status
         type(image_msk), target :: state_support_msk
@@ -788,13 +945,20 @@ contains
         character(len=16)        :: state_support_kind, base_support_kind, shipped_support_kind
         integer(timer_int_kind)  :: t_state_phase, t_bench, t_extra
         real(dp)                 :: time_map_output, time_fsc_output, time_nu_filter
-        type(rec_assemble_bench) :: bt        ! this assembly's phases, handed to bench
-        type(gpu_traffic)        :: xfer_last ! the devices' record at the last step boundary
+        type(rec_assemble_bench) :: bt         ! this assembly's phases, handed to bench
+        integer(int64)           :: ops_held   ! the bytes of the operators the device keeps, on this assembly's own budget
+        logical                  :: l_hold_ops ! a state's operators stay on the device from their finalize to their last solve
+        ! the base pair as shipped, left on the GPU by the PCG's device for the nonuniform filter's
+        class(gpu_array), allocatable :: kept_even, kept_odd
+        ! the state's maps and display are written beside the filter's and the next state's work
+        type(volume_writer) :: writer
+        type(gpu_traffic)   :: xfer_last ! the devices' record at the last step boundary
         ! the iteration's mask-corrected FSC: its time in this state, the part of it inside the FSC phase, the raw crossing
         real(dp)         :: time_fsc_correct, time_fsc_excluded, time_last_correct
         real             :: raw_res0143_here
         character(len=8) :: fsc_mask_here
 
+        ! made: what this assembly makes of each state, committed here or handed to the caller
         if( L_BENCH_GLOB ) t_bench = tic()
         allocate(even_job%recop, odd_job%recop, even_job%result, odd_job%result)
         l_final_halfmaps = .false.
@@ -840,7 +1004,11 @@ contains
         endif
         ! master phase: the master's team while the workers are idle (rec3D_master_nthr), restored to nthr before
         ! returning
-        !$ call omp_set_num_threads(rec3D_master_nthr(params))
+        if( present(nthr) )then
+            !$ call omp_set_num_threads(max(1, nthr))
+        else
+            !$ call omp_set_num_threads(rec3D_master_nthr(params))
+        endif
         rec_master_nthreads = 1
         !$ rec_master_nthreads = omp_get_max_threads()
 #ifdef MACOSX
@@ -868,6 +1036,23 @@ contains
             write(logfhandle,'(A)') '>>> PCG COMPUTE ROUTE '//rec_route%describe()
         endif
         rec_half_nthreads = max(1, rec_master_nthreads / 2)
+        ! the atomicity prior's fits and re-solves are the host's and need the operator there
+        ops_held   = 0_int64
+        l_hold_ops = .false.
+        if( allocated(device) .and. .not. params%l_atm_prior )then
+            if( present(gpu_pass) )then
+                call gpu_pass%hold_rec_operators(OSMPL_PAD_FAC*params%box_crop, params%box_crop, &
+                    &merge(NU_DEVICE_LABELS, 0, params%l_nonuniform), device)
+            else
+                call allow_rec_hold(device, rec_budget, OSMPL_PAD_FAC*params%box_crop, 0_int64, ops_held)
+            endif
+            l_hold_ops = device%holds()
+            if( l_hold_ops )then
+                write(logfhandle,'(A)') log_item('PCG GPU', 'each half''s operator stays on the GPU from its finalize to its last solve')
+            else
+                write(logfhandle,'(A)') log_item('PCG GPU', 'no room to keep the operators on the GPU: each solve loads its own')
+            endif
+        endif
         if( allocated(device) )then
             write(logfhandle,'(A)') log_item('PCG THREADS', 'GPU half-map solves run in sequence on the master')
         else if( rec_master_nthreads >= 2 )then
@@ -925,6 +1110,10 @@ contains
         allocate(cfars(params%nstates),    source=0.0)
         allocate(state_written(params%nstates), source=.false.)
         allocate(state_carried(params%nstates), source=.false.)
+        allocate(made(params%nstates))
+        if( present(outcome) )then
+            if( size(outcome) /= params%nstates ) THROW_HARD('one outcome a state; PCG master')
+        endif
         call find_empty_states(state_empty)
         if( L_BENCH_GLOB )then
             bt%rt_init     = toc(t_bench)
@@ -934,9 +1123,14 @@ contains
             ! what the devices took before the first state (their making) is no state's
             xfer_last = devices_record()
         endif
+        call writer%new
         do state = 1, params%nstates
             ! state= reconstructs that state alone: the other states' parts are empty by construction
             if( params%l_state_defined .and. state /= params%state ) cycle
+            ! a lane assembles the states it was dealt
+            if( present(states) )then
+                if( .not. any(states == state) ) cycle
+            endif
             ! A refinement iteration writes its display under its numbered stem (_iterNNN_pproc), a reconstruction
             ! on its own under the state map's.
             display_stem = refine3D_state_vol_fname(state)
@@ -1029,7 +1223,9 @@ contains
                 state_support_kind = 'sphere'
             else
                 if( L_BENCH_GLOB ) t_bench = tic()
-                call build_rec_state_support(params, state, state_support_msk, l_state_support, state_support_kind)
+                call lend_passes_device()
+                call build_rec_state_support(params, state, state_support_msk, l_state_support, state_support_kind, nu_device)
+                if( present(gpu_pass) ) call gpu_pass%return_nu_filter(nu_device)
                 if( L_BENCH_GLOB ) bt%rt_support = bt%rt_support + toc(t_bench)
             endif
             l_base_support_constrained = l_state_support
@@ -1039,8 +1235,10 @@ contains
             time_fsc_correct  = 0._dp
             time_fsc_excluded = 0._dp
             call sphere_avg%kill
+            call drop_kept_pair()
             call reduce_solve_state_pair(state, prior_free_even, prior_free_odd, n_even, n_odd, 'base', &
                 &atm_even=atm_even, atm_odd=atm_odd)
+            made(state)%npop = [n_even, n_odd]
             ! the chain pair written by the base reductions is published by its manifest, last
             if( all(chain_written) ) call write_chain_manifest(state)
             if( params%l_trail_rec .and. .not. l_chain_carry )then
@@ -1154,7 +1352,10 @@ contains
                 if( params%l_ml_reg .and. .not. l_state_support )then
                     ! bootstrap: the pair solved on the sphere supplies the density window of its regularized replay
                     if( L_BENCH_GLOB ) t_bench = tic()
-                    call build_rec_density_support(params, state, merged, state_support_msk, 'current prior-free pair')
+                    call lend_passes_device()
+                    call build_rec_density_support(params, state, merged, state_support_msk, 'current prior-free pair', &
+                        &nu_device)
+                    if( present(gpu_pass) ) call gpu_pass%return_nu_filter(nu_device)
                     if( L_BENCH_GLOB ) bt%rt_support = bt%rt_support + toc(t_bench)
                     l_state_support = .true.
                     state_support_kind = 'density'
@@ -1162,7 +1363,7 @@ contains
                 ! the density window PCG installed on this state's reference, beside its maps for inspection
                 if( L_BENCH_GLOB ) t_extra = tic()
                 if( l_state_support )then
-                    call state_support_msk%write(state_envelope_fname(state), del_if_exists=.true.)
+                    call writer%write(state_support_msk, state_envelope_fname(state))
                 else
                     call del_file(state_envelope_fname(state))
                 endif
@@ -1175,8 +1376,8 @@ contains
             fname_even_unfil = refine3D_state_halfvol_fname(state, 'even', unfil=.true.)
             fname_odd_unfil  = refine3D_state_halfvol_fname(state, 'odd',  unfil=.true.)
             t_state_phase = tic()
-            call prior_free_even%write(fname_even_unfil, del_if_exists=.true.)
-            call prior_free_odd%write(fname_odd_unfil, del_if_exists=.true.)
+            call writer%write(prior_free_even, fname_even_unfil)
+            call writer%write(prior_free_odd, fname_odd_unfil)
             time_map_output = real(toc(t_state_phase),dp)
             if( params%l_ml_reg )then
                 ! The ordinary global-ML replay starts from the prior-free pair.
@@ -1195,8 +1396,8 @@ contains
             shipped_support_kind = base_support_kind
             if( params%l_ml_reg ) shipped_support_kind = state_support_kind
             if( params%l_ml_reg )then
-                call regularized_even%write(fname_even, del_if_exists=.true.)
-                call regularized_odd%write(fname_odd, del_if_exists=.true.)
+                call writer%write(regularized_even, fname_even)
+                call writer%write(regularized_odd, fname_odd)
             else if( l_atm_resolved )then
                 ! the prior-free pair keeps its products under _base, the prior'd pair ships
                 call write_atomic_prior_products(state)
@@ -1207,10 +1408,10 @@ contains
                 call merged%add(atm_odd)
                 call merged%mul(0.5)
             else
-                call prior_free_even%write(fname_even, del_if_exists=.true.)
-                call prior_free_odd%write(fname_odd, del_if_exists=.true.)
+                call writer%write(prior_free_even, fname_even)
+                call writer%write(prior_free_odd, fname_odd)
             endif
-            call merged%write(fname_vol, del_if_exists=.true.)
+            call writer%write(merged, fname_vol)
             ! the sidecar follows the published map, never precedes it
             if( params%l_ml_reg )then
                 call write_support_provenance(fname_vol, l_shipped_support_constrained, 'regularized', shipped_support_kind)
@@ -1223,7 +1424,7 @@ contains
             ! beside a reference on another window: the average on the sphere, the source of a later display
             fname_sphere_avg = add2fbody(fname_vol, MRC_EXT, SPHERE_AVG_SUFFIX)
             if( l_shipped_support_constrained .and. sphere_avg%exists() )then
-                call sphere_avg%write(fname_sphere_avg, del_if_exists=.true.)
+                call writer%write(sphere_avg, fname_sphere_avg)
             else
                 call del_file(fname_sphere_avg)
             endif
@@ -1244,7 +1445,9 @@ contains
                 if( present(gpu_pass) ) call gpu_pass%lend_nu_filter(params%box_crop, NU_DEVICE_LABELS, nu_device)
                 call nonuniform_filter_state(params, state, prior_free_even, prior_free_odd, &
                     &regularized_even, regularized_odd, nu_aux_member(params), res0143s(state), fname_vol, eonames, &
-                    &align_lps(state), timings=bt%nu, density_window=nu_density_window, device=nu_device)
+                    &align_lps(state), timings=bt%nu, density_window=nu_density_window, device=nu_device, &
+                    &kept_even=kept_even, kept_odd=kept_odd)
+                call drop_kept_pair()
                 if( present(gpu_pass) ) call gpu_pass%return_nu_filter(nu_device)
                 call mark_transfers(state, REC_XFER_NU)
                 call mem_report('assembly.nu.end', boundary=.true.)
@@ -1264,6 +1467,12 @@ contains
             eonames(1) = fname_even
             eonames(2) = fname_odd
             if( l_final_halfmaps ) call remove_iteration_nu_products()
+            ! the record digests the state's maps: those handed to the writer are whole first
+            call writer%join
+            if( L_BENCH_GLOB )then
+                bt%rt_write_wait = bt%rt_write_wait + toc(t_extra)
+                t_extra          = tic()
+            endif
             call publish_reference_set(params, build%spproj, build%spproj_field, state, fname_vol, &
                 &eonames, fname_fsc, align_lps(state))
             if( L_BENCH_GLOB )then
@@ -1275,8 +1484,10 @@ contains
                     call write_final_state_displays()
                 else if( sphere_avg%exists() )then
                     ! no mask and no low-pass companion; no mirror in a refinement iteration
+                    call lend_passes_device()
                     call write_state_display(display_stem, sphere_avg, params, cline, state, .not. l_refinement .and. &
-                        &(.not. cline%defined('mirr') .or. params%mirr /= 'no'), .false., .false., fsc)
+                        &(.not. cline%defined('mirr') .or. params%mirr /= 'no'), .false., .false., fsc, nu_device, writer)
+                    if( present(gpu_pass) ) call gpu_pass%return_nu_filter(nu_device)
                 else
                     write(logfhandle,'(A)') log_item('POSTPROCESS', 'state '//int2str(state)//': no display, the '//&
                         &trim(base_support_kind)//' window was solved without a pair on the sphere')
@@ -1339,40 +1550,18 @@ contains
             if( L_BENCH_GLOB ) bt%rt_state_close = bt%rt_state_close + toc(t_extra)
         enddo
         if( present(nu_align_lps) ) nu_align_lps = align_lps
-        if( .not. any(state_written .or. state_carried) ) THROW_HARD('distributed PCG produced no populated states')
-        if( L_BENCH_GLOB ) t_bench = tic()
-        if( params%nstates == 1 )then
-            call build%spproj_field%set_all2single('res',   res0143s(1))
-            call build%spproj_field%set_all2single('res05', res05s(1))
-            call build%spproj_field%set_all2single('cfar',  cfars(1))
+        made(:)%res0143   = res0143s
+        made(:)%res05     = res05s
+        made(:)%cfar      = cfars
+        made(:)%align_lp  = align_lps
+        made(:)%l_written = state_written
+        made(:)%l_carried = state_carried
+        if( present(outcome) )then
+            outcome = made
         else
-            do iptcl = 1, build%spproj_field%get_noris()
-                istate = build%spproj_field%get_state(iptcl)
-                if( istate > 0 .and. istate <= params%nstates )then
-                    if( state_written(istate) )then
-                        call build%spproj_field%set(iptcl, 'res',   res0143s(istate))
-                        call build%spproj_field%set(iptcl, 'res05', res05s(istate))
-                        call build%spproj_field%set(iptcl, 'cfar',  cfars(istate))
-                    endif
-                endif
-            enddo
+            call commit_rec_states(params, build, made, l_final_halfmaps, .true., bt%rt_proj_write)
         endif
-        call build%spproj%write_segment_inside(params%oritype, params%projfile)
-        if( L_BENCH_GLOB )then
-            bt%rt_proj_write = toc(t_bench)
-            t_bench = tic()
-        endif
-        ! raw artifacts are deleted as they are reduced; this removes those of states that were not
-        do state = 1, params%nstates
-            do eo = 0, 1
-                if( l_final_halfmaps ) call del_file(final_raw_file(state,merge('odd ', 'even', eo == 1)))
-                do part = 1, params%nparts
-                    raw_fname = refine3D_rec_raw_accum_fname(state, part, params%numlen, &
-                        &merge('odd ', 'even', eo == 1))
-                    call del_file(raw_fname)
-                enddo
-            enddo
-        enddo
+        if( L_BENCH_GLOB ) t_bench = tic()
         ! the trailing chain pair outlives a reconstruction without trailing (the final one): a continuation
         ! reuses it, and its manifest discards it when it no longer matches
         call raw_fname%kill
@@ -1383,18 +1572,25 @@ contains
         ! operators a skipped state kept for its regularized pair
         call even_job%recop%kill
         call odd_job%recop%kill
+        call drop_kept_pair()
+        ! the displays' volumes, which nothing reads before the stage's end, are whole before this step returns
+        call writer%kill
         deallocate(res0143s, res05s, cfars, state_written, state_carried, state_empty, realized_fractions, update_weights,&
-            &align_lps)
+            &align_lps, made)
         deallocate(chain_weights, current_scales)
         if( allocated(nrep) ) deallocate(nrep, nsmp)
         !$ call omp_set_num_threads(params%nthr)
         if( L_BENCH_GLOB ) bt%rt_cleanup = toc(t_bench)
         if( present(gpu_pass) )then
+            call gpu_pass%release_rec_operators(device)
             call gpu_pass%return_rec_device(device)
             ! the pass's devices live on: the step's peak is read here, before the model's projector resets it
             bt%traffic = gpu_pass%tally()
         else
-            if( allocated(device) ) call device%kill()
+            if( allocated(device) )then
+                call release_rec_hold(device, rec_budget, ops_held)
+                call device%kill()
+            endif
             call rec_session%kill
             call rec_budget%kill
             bt%traffic = rec_traffic
@@ -1492,13 +1688,6 @@ contains
                 if( file_exists(stale(i)) ) call del_file(stale(i))
             enddo
         end subroutine remove_iteration_nu_products
-
-        function final_raw_file(s,half) result(fname)
-            integer,          intent(in) :: s
-            character(len=*), intent(in) :: half
-            type(string) :: fname
-            fname = refine3D_state_vol_fbody(s)//'_final_'//trim(half)//'.raw'
-        end function final_raw_file
 
         ! the state's chain pair, held by the run's store (dropped there when it no longer matches) or on disk, where
         ! a pair of another identity is discarded; chain_gen_prev becomes the held pair's generation
@@ -2108,6 +2297,12 @@ contains
                 &merge('yes','no ',atm_prior%uses_fitted_model())
         end function atomic_prior_provenance
 
+        ! the filter's device for a density envelope's growth and edge, when the filter runs and the pass lends one
+        subroutine lend_passes_device()
+            if( .not. present(gpu_pass) ) return
+            if( params%l_nonuniform ) call gpu_pass%lend_nu_filter(params%box_crop, NU_DEVICE_LABELS, nu_device)
+        end subroutine lend_passes_device
+
         ! A bootstrap's regularized replay is windowed by the density envelope of the pair just solved on the
         ! sphere, built before that pair's FSC so that the same window masks it under automsk=density
         subroutine bootstrap_replay_window()
@@ -2119,7 +2314,9 @@ contains
             call avg%copy(prior_free_even)
             call avg%add(prior_free_odd)
             call avg%mul(0.5)
-            call build_rec_density_support(params, state, avg, state_support_msk, 'current prior-free pair')
+            call lend_passes_device()
+            call build_rec_density_support(params, state, avg, state_support_msk, 'current prior-free pair', nu_device)
+            if( present(gpu_pass) ) call gpu_pass%return_nu_filter(nu_device)
             call avg%kill
             l_state_support    = .true.
             state_support_kind = 'density'
@@ -2373,10 +2570,25 @@ contains
             else
                 call finish_distributed_half_job(even_job, even)
                 call finish_distributed_half_job(odd_job, odd)
+                call drop_kept_pair()
+                if( allocated(even_job%kept) ) call move_alloc(even_job%kept, kept_even)
+                if( allocated(odd_job%kept)  ) call move_alloc(odd_job%kept,  kept_odd)
             endif
             if( L_BENCH_GLOB ) bt%rt_finish = bt%rt_finish + toc(t_pair)
             call mark_transfers(state_here, merge(REC_XFER_ML_SOLVE, REC_XFER_BASE_SOLVE, ikind == 2))
         end subroutine reduce_solve_state_pair
+
+        ! the base pair's maps on the GPU are released; harmless when none is kept
+        subroutine drop_kept_pair()
+            if( allocated(kept_even) )then
+                call kept_even%kill
+                deallocate(kept_even)
+            endif
+            if( allocated(kept_odd) )then
+                call kept_odd%kill
+                deallocate(kept_odd)
+            endif
+        end subroutine drop_kept_pair
 
         ! what the master's devices sent, fetched and took so far: the pass's record, or this assembly's own
         function devices_record() result( now )
@@ -2423,6 +2635,9 @@ contains
             job%ready = .false.
             job%l_atm_solve = .false.
             job%l_ml_solve = present(fsc_prior)
+            ! an iteration's base pair feeds the nonuniform filter's device, which the pass lends, from the PCG's
+            job%l_keep_map = l_hold_ops .and. params%l_nonuniform .and. solve_kind == 'base' .and. .not. l_final_halfmaps
+            if( .not. present(gpu_pass) ) job%l_keep_map = .false.
             if( job%l_ml_solve .neqv. present(warm_start) ) &
                 &THROW_HARD('distributed PCG regularized pair requires both FSC and base map')
             if( allocated(job%x) ) deallocate(job%x)
@@ -2667,12 +2882,14 @@ contains
             type(distributed_half_job), intent(inout) :: job
             logical,                    intent(in)    :: keep_for_ml
             integer(timer_int_kind) :: t_phase
-            integer                 :: eo_here
+            integer, allocatable :: slot_here ! the device's slot of this half; not allocated, the operator comes back
+            integer :: eo_here
             eo_here = job%eo
+            if( l_hold_ops ) slot_here = eo_here + 1
             t_phase = tic()
             if( keep_for_ml )then
                 ! the regularized pair that follows is this operator, regularized (prepare_regularized_half_job)
-                call job%recop%end_accum(.true., job%d_raw, device=device)
+                call job%recop%end_accum(.true., job%d_raw, device=device, slot=slot_here)
                 job%l_keep_op = .true.
                 ! what the reduction represents: the chain half written above, else the base reduction
                 job%nptcls_raw = job%nptcls
@@ -2682,7 +2899,8 @@ contains
                     job%mass_raw   = chain_mass(eo_here+1)
                 endif
             else
-                call job%recop%end_accum(.true., keep_rhs=sphere_replay .and. job%solve_kind == 'base', device=device)
+                call job%recop%end_accum(.true., keep_rhs=sphere_replay .and. job%solve_kind == 'base', device=device, &
+                    &slot=slot_here)
             endif
             call job%recop%set_op_mode(REC_OP_KERNEL)
             job%time_finalize = real(toc(t_phase),dp)
@@ -2721,7 +2939,7 @@ contains
             job%time_finalize = real(toc(t_phase),dp)
             if( L_BENCH_GLOB ) bt%rt_finalize(2) = bt%rt_finalize(2) + job%time_finalize
             call job%recop%get_ml_prior_stats(job%prior_npositive, job%prior_positive_min, &
-                &job%prior_positive_max, job%prior_to_khat_l1, job%prior_to_khat_rms)
+                &job%prior_positive_max, job%prior_to_khat_l1, job%prior_to_khat_rms, device=device)
             ! the regularized map is the closed-form P_tau optimum of the
             ! current base solution (shrink_by_ml_prior); nothing is solved
             job%x = warm_start%get_rmat()
@@ -2955,6 +3173,10 @@ contains
             else if( job%l_atm_solve )then
                 call job%recop%solve_with_cold_restart(job%x, job%l_nonzero, params%maxits_atm, params%rtol_atm, &
                     &job%rel_res_hist, job%niters, job%result, mres_at_exit=.not.(refinement .and. params%rtol_atm <= 0.))
+            else if( job%l_keep_map .and. present(device) )then
+                call job%recop%solve_with_cold_restart(job%x, job%l_nonzero, params%maxits_rec, params%rtol, &
+                    &job%rel_res_hist, job%niters, job%result, mres_at_exit=.not.(refinement .and. params%rtol <= 0.), &
+                    &device=device, kept=job%kept)
             else
                 call job%recop%solve_with_cold_restart(job%x, job%l_nonzero, params%maxits_rec, params%rtol, &
                     &job%rel_res_hist, job%niters, job%result, mres_at_exit=.not.(refinement .and. params%rtol <= 0.), device=device)
@@ -3098,10 +3320,12 @@ contains
 
     ! one record per distributed PCG master assembly in BENCH/REC_ASSEMBLE_BENCH.txt: the phases are
     ! wall-clock and disjoint, the split timings are parts of them
-    subroutine write_rec_assemble_bench( params, bench )
+    ! state: the record of one state's assembly on a lane, in the state's own file (absent: the master's)
+    subroutine write_rec_assemble_bench( params, bench, state )
         use simple_bench_io, only: open_bench_report, write_rec3D_assembly_common
         type(parameters),         intent(in) :: params
         type(rec_assemble_bench), intent(in) :: bench
+        integer, optional,        intent(in) :: state
         real(dp) :: rt_accounted
         integer  :: fnr
         if( .not. L_BENCH_GLOB ) return
@@ -3112,10 +3336,17 @@ contains
             &bench%rt_nu_filter + bench%rt_proj_write + bench%rt_cleanup + bench%rt_nu_handoff + &
             &bench%rt_chain_check + bench%rt_display_clear + bench%rt_display + bench%rt_support_write + &
             &bench%rt_pair_avg + bench%rt_refset + bench%rt_out_diag + bench%rt_state_close + &
-            &bench%rt_final_measure + bench%rt_final_snapshot) / bench%rt_tot
-        call open_bench_report(fnr, 'REC_ASSEMBLE', iter=params%which_iter)
-        write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
-        write(fnr,'(a)')    'rec_assemble execution mode             : distributed'
+            &bench%rt_final_measure + bench%rt_final_snapshot + bench%rt_write_wait) / bench%rt_tot
+        if( present(state) )then
+            call open_bench_report(fnr, 'REC_ASSEMBLE', iter=params%which_iter, part=state)
+            write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
+            write(fnr,'(a)')    'rec_assemble execution mode             : distributed, a state on a lane'
+            write(fnr,'(a,i0)') 'rec_assemble state                      : ', state
+        else
+            call open_bench_report(fnr, 'REC_ASSEMBLE', iter=params%which_iter)
+            write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
+            write(fnr,'(a)')    'rec_assemble execution mode             : distributed'
+        endif
         write(fnr,'(a,i0)') 'rec_assemble box_crop                   : ', params%box_crop
         write(fnr,'(a,i0)') 'rec_assemble nstates                    : ', params%nstates
         call bench%traffic%write_bench(fnr, 'rec_assemble', wall=bench%rt_tot)
@@ -3165,6 +3396,7 @@ contains
         write(fnr,'(a,1x,f0.3)') 'rec_assemble display                    :', bench%rt_display
         write(fnr,'(a,1x,f0.3)') 'rec_assemble support write              :', bench%rt_support_write
         write(fnr,'(a,1x,f0.3)') 'rec_assemble pair averages              :', bench%rt_pair_avg
+        write(fnr,'(a,1x,f0.3)') 'rec_assemble map write wait             :', bench%rt_write_wait
         write(fnr,'(a,1x,f0.3)') 'rec_assemble reference set publish      :', bench%rt_refset
         write(fnr,'(a,1x,f0.3)') 'rec_assemble output diagnostics         :', bench%rt_out_diag
         write(fnr,'(a,1x,f0.3)') 'rec_assemble state teardown             :', bench%rt_state_close
