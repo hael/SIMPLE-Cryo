@@ -202,9 +202,10 @@ contains
             &choices=ui_choices([character(len=7) :: 'density', 'tight', 'no']))
 
         call automsk_refine3D%set_param('automsk',        'multi',  'Refinement envelope mode', &
-                                       'density and nu use PCG density support. NU filtering tapers the cutoff with the density envelope '//&
-                                       &'(density) or the evidence envelope (nu). no uses spherical support(density|nu|no)', &
-                                       '', .false., 'no', choices=ui_choices([character(len=7) :: 'density', 'nu', 'no']))
+                                       'density, nu and file use PCG density support. NU filtering tapers the cutoff with the density '//&
+                                       &'envelope (density), the evidence envelope (nu) or the focus mask (file, set by mskfile). '//&
+                                       &'no uses spherical support(density|nu|file|no)', &
+                                       '', .false., 'no', choices=ui_choices([character(len=7) :: 'density', 'nu', 'file', 'no']))
 
         call backgr_subtr%set_param(   'backgr_subtr',    'binary', 'Perform micrograph background subtraction(new picker only)', &
                                        'Perform micrograph background subtraction before picking/extraction(yes|no){no}','', .false., 'no', &

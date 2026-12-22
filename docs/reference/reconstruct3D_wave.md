@@ -52,8 +52,8 @@ Required: `projfile` (particles with poses, states, CTF parameters `dfx`, `dfy`,
 - The misfit weights every frequency alike: the particles are normalised to unit background noise, and the
   program reads no noise spectra. `objfun` does not change the solve.
 - `maxits` (default 4): nonlinear conjugate-gradient iterations per half, one pass over its particles each.
-- `mskfile` supplies a fixed real-space support for the flat PCG start, ML replay, and wave solve.
-  The default is the `mskdiam` sphere. This command accepts only `automsk=no`.
+- The real-space support of the flat PCG start, the ML replay and the wave solve is the `mskdiam` sphere. This
+  command accepts only `automsk=no` and takes no `mskfile`.
 - `box_crop`: reconstruct at a Fourier-cropped box, as in `reconstruct3D`.
 - `maxits_rec`, `maxits_ml`: the flat start solve, as for `reconstruct3D`.
 - `tau` (default 1) scales the signal-to-noise ratio used by both priors. A higher value weakens regularization.
@@ -75,7 +75,7 @@ For every state:
 3. The wave solve uses the FSC of the prior-free PCG pair for its half-map SSNR. It averages five adjacent
    shells and copies shell 1's estimate to DC. Curvature probes at each regularised start set the
    absolute scale of the Fourier prior and preconditioner. Nonlinear conjugate gradients solve for
-   the potential in volts on the fixed real-space support.
+   the potential in volts on the `mskdiam` sphere.
 4. The maps are written at the scale of `reconstruct3D` maps, so the two compare directly.
 
 ## Outputs

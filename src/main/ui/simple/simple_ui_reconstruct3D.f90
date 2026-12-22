@@ -99,10 +99,6 @@ contains
         call reconstruct3D%add_input(UI_FILT, 'rtol', 'num', 'PCG relative residual tolerance', &
             &'Stop at this true L2 relative residual; use <=0 for exactly maxits_rec iterations', 'tolerance{0}', &
             &.false., 0.0, visibility=UI_VIS_ADVANCED)
-        call reconstruct3D%add_input(UI_FILT, 'mskfile', 'file', 'PCG support-constraint mask volume', &
-            &'Real-space [0,1] mask volume used as the PCG support. Requires automsk=no. '//&
-            &'The default support with automsk=no is the mskdiam sphere.', &
-            &'e.g. focusmask.mrc', .false., '', group="filter", visibility=UI_VIS_ADVANCED)
         call reconstruct3D%add_input(UI_MASK, mskdiam, &
             &visibility=UI_VIS_STANDARD)
         ! computer controls
@@ -157,10 +153,6 @@ contains
             &'Half-width of the Kaiser-Bessel window of the wave operator''s lattice: 1.5 is the PCG backend''s three taps,&
         & 3 gives seven taps and ten times smaller interpolation errors at about 1.4 times the run time', &
             &'half-width in voxels{1.5}', .false., 1.5, visibility=UI_VIS_ADVANCED)
-        call reconstruct3D_wave%add_input(UI_FILT, 'mskfile', 'file', 'Support mask volume', &
-            &'Real-space [0,1] mask volume whose nonzero voxels are the support of the start and wave solves; '//&
-            &'the spherical mskdiam support when absent', 'e.g. focusmask.mrc', .false., '', group="filter", &
-            &visibility=UI_VIS_ADVANCED)
         ! mask controls
         call reconstruct3D_wave%add_input(UI_MASK, mskdiam, visibility=UI_VIS_STANDARD)
         ! computer controls

@@ -146,10 +146,10 @@ are reduced; the sequence above is the same.
 
 The iteration FSC is computed directly from prior-free even and odd maps
 solved on the `mskdiam` sphere. The maps an iteration ships are solved on the
-sphere, on the density envelope (`automsk=density`) or on a `mskfile`; with a
+sphere or on the density envelope (`automsk=density`, `nu` or `file`); with a
 constrained support, the same accumulated observations are also solved on
-the sphere for the measurement. With `envfsc=yes` (under `automsk=density` or
-`automsk=nu` only) that spherical FSC is corrected by phase randomization in the
+the sphere for the measurement. With `envfsc=yes` (under `automsk=density`,
+`nu` or `file` only) that spherical FSC is corrected by phase randomization in the
 iteration's mask, the density window of the base solve or the evidence envelope
 the previous iteration's NU filter published, and the corrected curve feeds the
 filter, the ML prior, the NU bank, the bandwidth and the report; where the
@@ -192,16 +192,19 @@ rather than after it.
 ## Automasking and nonuniform filtering
 
 [Nonuniform filtering](nonuniform_filtering.md) varies the cutoff across the
-reference volume. For the modes of `automsk`, an explicit `mskfile`, their
+reference volume. For the modes of `automsk`, a focus mask (`mskfile`), their
 defaults and `envfsc`, see [Automasking in 3D refinement](automasking.md).
 
 Support enters refinement in one place, the reconstruction. With
-`automsk=density`, the PCG estimator uses the conservative density envelope of
-the previous iteration when it is available; with `automsk=no`, a `mskfile` can
-replace the sphere. The matching references are the solved maps after
-filtering: no mask is applied to them afterwards.
+`automsk=density`, `nu` or `file`, the PCG estimator uses the conservative
+density envelope of the previous iteration when it is available. The matching
+references are the solved maps after filtering: no mask is applied to them
+afterwards.
 NU filtering tapers the local cutoff to the coarsest bank member using
-the density envelope under `automsk=density` or the evidence envelope under `automsk=nu`.
+the density envelope under `automsk=density`, the evidence envelope under `automsk=nu`,
+or under `automsk=file` the focus mask a `mskfile` gives. The focus mask acts
+through that taper alone: the masked region keeps its fine detail in the
+references, while the rest of the molecule keeps only its coarse density.
 The FSC is always measured on prior-free half-maps solved from the same
 observations on the `mskdiam` sphere; `envfsc=yes` then corrects it in the
 iteration's mask, which windows nothing.

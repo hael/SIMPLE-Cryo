@@ -398,11 +398,13 @@ Matching references are not masked, by the sphere or by an envelope
 2026-12-09): support is provided in the PCG reconstruction step and nowhere
 else. With NU filtering, `automsk=density` uses that envelope to taper the winning cutoff to rung 1.
 `automsk=density` uses density support for global reconstruction. Particle refinement measures FSC directly from the spherical PCG halves;
-with `envfsc=yes` (`automsk=density` or `nu` only) it corrects that curve by phase randomization in the
+with `envfsc=yes` (`automsk=density`, `nu` or `file` only) it corrects that curve by phase randomization in the
 iteration's mask, and the corrected curve is the one every consumer below takes (automasking policy, "FSC").
 
 `automsk=density` is accepted with any `filt_mode`. With a nonuniform filter,
-`automsk=nu` adds an evidence envelope for the cutoff field. Assembly writes
+`automsk=nu` adds an evidence envelope for the cutoff field, and `automsk=file`, which a `mskfile` sets and which
+requires a nonuniform filter, tapers it with that focus mask (support and FSC as under `automsk=density`; never a
+support or an FSC mask). Assembly writes
 the envelope and the composed references for the next iteration. The matcher
 reads those references directly. See the [automasking policy](automasking_policy.md).
 
@@ -2090,9 +2092,9 @@ records only the refine3D-side integration contract:
   spherical pair's. The certificate's convention must match the run's at `refine3D_auto refine=cont` staging,
   distributed continuation and the spherical startup (which also takes its own direct seed). The startup
   child runs with `envfsc=no`. A particle final ignores `envfsc`.
-- **Solve support.** `automsk=density` uses the conservative density
-  envelope for base and replay. With `automsk=no`, `mskfile` can replace
-  the sphere. The iteration resolution report records `support=sphere` (and the correction's mask under
+- **Solve support.** `automsk=density`, `nu` and `file` use the conservative density
+  envelope for base and replay; a `mskfile` is never a support (it sets `automsk=file`, a focus mask on the NU
+  cutoff field). The iteration resolution report records `support=sphere` (and the correction's mask under
   `envfsc=yes`). The diagnostic solve reuses the
   same kernel and projects the original RHS onto each solve domain. Before either mask source exists, the base
   bootstraps on the sphere and its current pair supplies replay density.
@@ -2320,7 +2322,7 @@ its own postprocessing policy. An iteration's display is made in memory by the P
 average it solved on the sphere, the base pair's or the spherical replay's; postprocessing applies no mask, so
 the map carries the one window of that solve and never a density mask (maintainer, 2026-12-09;
 [automasking policy](automasking_policy.md), "Four roles, one window each"). Beside a reference solved on a
-density or explicit window the average is kept as `recvol_stateSS_sphere.mrc` for standalone `postprocess`.
+density window the average is kept as `recvol_stateSS_sphere.mrc` for standalone `postprocess`.
 
 After assembly, both strategies write one per-state
 `fsc_stateNN_iterNNN.pdf` plot of the iteration's FSC curve (the corrected one under `envfsc=yes`). No

@@ -147,10 +147,12 @@ contains
         call refine3D%add_input(UI_FILT, 'maxits_ml', 'num', 'Regularized-solve PCG iterations', &
             &'Coupled PCG iterations of the ML-regularized system from the closed-form Wiener start; 0 = closed form only', 'iterations{0}', &
             &.false., 0., group="filter", visibility=UI_VIS_ADVANCED)
-        call refine3D%add_input(UI_FILT, 'mskfile', 'file', 'PCG support-constraint mask volume', &
-            &'Real-space [0,1] mask volume installed as the hard support constraint of every PCG solve (the projected '//&
-            &'system P H P; experimental focused/support mode); spherical mskdiam support when absent', &
-            &'e.g. focusmask.mrc', .false., '', group="filter", visibility=UI_VIS_ADVANCED)
+        call refine3D%add_input(UI_FILT, 'mskfile', 'file', 'Focus mask', &
+            &'Real-space [0,1] weights at the particles'' box, in the reference''s frame: the region whose detail drives '//&
+            &'alignment. Sets automsk=file, which needs a nonuniform filt_mode: the NU filter keeps its local cutoff inside '//&
+            &'the mask and takes its coarsest outside; the PCG support and every FSC mask stay the density envelope', &
+            &'e.g. focusmask.mrc', .false., '', group="filter", &
+            &visibility=UI_VIS_ADVANCED)
         call refine3D%add_input(UI_FILT, combine_eo, group="filter", &
             &visibility=UI_VIS_ADVANCED)
         ! mask controls
@@ -326,6 +328,12 @@ contains
         ! mask controls
         call prg%add_input(UI_MASK, mskdiam, group="mask", visibility=UI_VIS_STANDARD)
         call prg%add_input(UI_MASK, automsk_refine3D, group="mask", &
+            &visibility=UI_VIS_ADVANCED)
+        call prg%add_input(UI_MASK, 'mskfile', 'file', 'Focus mask', &
+            &'Real-space [0,1] weights at the particles'' box, in the reference''s frame: the region whose detail drives '//&
+            &'alignment. Sets automsk=file, which needs a nonuniform filt_mode: the NU filter keeps its local cutoff inside '//&
+            &'the mask and takes its coarsest outside; the PCG support and every FSC mask stay the density envelope', &
+            &'e.g. focusmask.mrc', .false., '', group="mask", &
             &visibility=UI_VIS_ADVANCED)
         call prg%add_input(UI_MASK, nu_evidence_lp, group='mask', visibility=UI_VIS_ADVANCED)
         call prg%add_input(UI_MASK, nu_msk_sig, group='mask', visibility=UI_VIS_ADVANCED)

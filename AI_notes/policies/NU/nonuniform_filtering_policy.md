@@ -1,10 +1,10 @@
 # Nonuniform Filtering Policy
 
 The NU filter produces matching references, the local cutoff map and the
-matching bandwidth handoff. The density envelope (`automsk=density`) or the evidence envelope
-(`automsk=nu`) softens the selected cutoff field before half-map composition. PCG
-supplies the reconstruction support. The same density window serves
-`automsk=density` and `automsk=nu`. The iteration FSC uses prior-free halves
+matching bandwidth handoff. The density envelope (`automsk=density`), the evidence envelope
+(`automsk=nu`) or the focus mask (`automsk=file`, set by a `mskfile`) softens the selected cutoff field before
+half-map composition. PCG supplies the reconstruction support. The same density window serves
+`automsk=density`, `nu` and `file`. The iteration FSC uses prior-free halves
 solved on the sphere; with `envfsc=yes` it is corrected by phase randomization in the iteration's mask, under
 `automsk=nu` the previous iteration's evidence envelope. See the [automasking policy](../3D/automasking_policy.md).
 
@@ -83,13 +83,19 @@ matcher otherwise; no reference is masked any more
 (`automasking_policy.md`). `automsk=tight` is rejected with nonuniform
 filtering and is not offered by the 3D refinement programs.
 
-Global reconstruction uses the density envelope under `automsk=density`.
+Global reconstruction uses the density envelope under `automsk=density`, `nu` and `file`.
 In particle refinement the FSC=0.143 resolution of the spherical PCG halves (corrected in the iteration's
 mask under `envfsc=yes`) sets the NU bank cap and the auxiliary member's admission. The envelope smoothing scale
 is `envmsklp` (default 20 A).
 
-In either NU filter mode, `automsk=density` tapers the optimised field with
-the saved density envelope and `automsk=nu` uses its separate evidence envelope. With an envelope weight $w$
+In either NU filter mode the taper is set by `automsk`: `density` tapers the optimised field with
+the saved density envelope, `nu` with its separate evidence envelope and `file` with the focus mask; `no`
+leaves the field untapered. The focus mask is the `mskfile`, read by `read_mskfile` (`simple_image_msk`) at the
+particles' box in the reference's frame, cropped in Fourier space to the filter's grid, clamped to [0, 1] and set
+to zero below `MSKFILE_FLOOR` (0.05); a mask outside [0, 1] by more than 1e-6 or without a voxel above 0.5 stops
+the run, and nothing is written for it (`_nu_locres` shows the taper). It is never a PCG support and never an
+FSC mask: support and FSC are those of `automsk=density`, and `file` requires a nonuniform filter mode
+(2026-12-22, [automsk_file.md](../../notes/planned/automsk_file.md)). With a weight $w$ of the envelope or mask
 and winning rung $j$, the applied bank coordinate is $1+w(j-1)$. The two
 neighbouring bank members contribute in proportion to the fractional part.
 The ML candidate participates like the other bank members when admitted.
@@ -140,7 +146,7 @@ For each state, the PCG master then:
    window from the prior-free average if the solve supplied none
 4. configures spherical NU support from `mskdiam`
 5. configures the full static NU candidate bank
-6. optimizes the local filter map and tapers the cutoffs using the density envelope under `automsk=density` or the saved evidence envelope under `automsk=nu`
+6. optimizes the local filter map and tapers the cutoffs using the density envelope under `automsk=density`, the saved evidence envelope under `automsk=nu` or the focus mask under `automsk=file`
 7. writes NU-filtered even, odd, merged, and local-resolution products, with
    no mask applied
 8. records the finest NU bank member as the matching low-pass handoff
@@ -249,9 +255,11 @@ Mask ownership is strict:
   written by the PCG master when automasking is active; it neither sets a
   background of the competition nor multiplies the `_nu_filt` references, and
   the NU state filter neither builds nor writes it (2026-12-09)
-- PCG uses the lagged density envelope under `automsk=density` and bootstraps
+- PCG uses the lagged density envelope under `automsk=density`, `nu` and `file` and bootstraps
   on the sphere when no density source exists
 - the density envelope does not replace the spherical NU objective support
+- the focus mask (`automsk=file`) acts on the cutoff field only: it is never a
+  PCG support, never an FSC mask and never multiplied into a reference
 
 ## 7. Outputs
 
@@ -371,7 +379,7 @@ bank optimizes the matching labels and supplies the NU references, the
 A current reference set must list the support sidecar so
 a display replay can tell where its source is: the prior-free pair when the
 reference was solved on the sphere, the recorded `recvol_stateNN_sphere.mrc`
-when it was solved on a density or explicit window. The set also carries the
+when it was solved on a density window. The set also carries the
 settings used to build the fit envelope. The display takes no mask in
 postprocessing (maintainer, 2026-12-09): its source is the prior-free average
 PCG solved on the sphere, so it carries one window and never a density mask
@@ -379,7 +387,8 @@ PCG solved on the sphere, so it carries one window and never a density mask
 each"). Earlier iteration displays are read as written.
 
 A particle final solves on its density support and runs no NU filter; under `automsk=nu` it measures its FSC
-in the last iteration's evidence envelope ([final delivery policy](../3D/final_delivery_policy.md)). See the
+in the last iteration's evidence envelope, and after `automsk=file` it runs under `automsk=density` without the
+focus mask ([final delivery policy](../3D/final_delivery_policy.md)). See the
 [automasking policy](../3D/automasking_policy.md).
 
 The auxiliary pair, if supplied and at or beyond the ladder's finest rung,
@@ -632,14 +641,15 @@ matching.
 `refine3D_auto` defaults to:
 
 - `filt_mode=nonuniform`
-- `automsk=density`
+- `automsk=nu` (`density` with a filter mode other than the two nonuniform ones, `file` with a `mskfile`)
 - `ml_reg=yes`
 
 With `automsk=density` the PCG solve takes the density envelope; the local
 filter field is the same as under `automsk=no`.
 
 `refine3D` exposes `filt_mode`, `automsk`, and `ml_reg` through the ordinary
-UI/CLI definitions.
+UI/CLI definitions. A `mskfile` makes the mode `file` in `refine3D`, `refine3D_auto`, `refine3D_states` and
+`classify3D_refs`; `solve3D`, `solve3D_cavgs` and `solve3D_addon` refuse one.
 
 Staged `solve3D` defaults to `filt_mode=nonuniform` at the public interface,
 but the controller enables NU filtering only from `NU_FILTER_STAGE`.

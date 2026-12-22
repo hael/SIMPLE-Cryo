@@ -41,4 +41,3 @@ simple_exec prg=reconstruct3D_wave \
 | `maxits_rec` | `2` | PCG maximum iterations. Maximum kernel PCG iterations of the flat start solves. |
 | `maxits_ml` | `0` | Regularized-solve PCG iterations. Coupled PCG iterations of the regularized flat start from the closed-form Wiener start; 0 = closed form only. |
 | `winsz` | `1.5` | Wave operator KB window. Half-width of the Kaiser-Bessel window of the wave operator's lattice: 1.5 is the PCG backend's three taps, 3 gives seven taps and ten times smaller interpolation errors at about 1.4 times the run time. |
-| `mskfile` | — | Support mask volume. Real-space \[0,1\] mask volume whose nonzero voxels are the support of the start and wave solves; the spherical mskdiam support when absent. |

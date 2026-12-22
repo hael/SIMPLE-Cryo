@@ -44,12 +44,12 @@ contains
         l_use_aux = params%l_ml_reg
     end function nu_aux_member
 
-    ! Taper the optimised cutoffs with the density window or the current pair's evidence envelope.
+    ! Taper the optimised cutoffs with the density window, the current pair's evidence envelope or the focus mask.
     ! In density mode the caller supplies the published PCG window when available. In evidence mode
-    ! only the prior-free pair's actual window can calibrate the solvent null.
+    ! only the prior-free pair's actual window can calibrate the solvent null. The focus mask (file) writes nothing.
     subroutine prepare_nu_reference_envelope( params, even, odd, fname, density_window, timings, device )
         use simple_defs_nu_filter,   only: NU_ENV_MIN_COMPONENT_FRACTION, NU_ENV_GROW_A, NU_ENV_EDGE_A
-        use simple_image_msk,        only: image_msk
+        use simple_image_msk,        only: image_msk, read_mskfile
         use simple_nu_filter,        only: segment_nu_evidence, taper_nu_cutoffs
         use simple_nu_filter_device, only: nu_filter_device
         class(parameters),                       intent(in)    :: params
@@ -61,12 +61,20 @@ contains
         logical, allocatable :: signal(:,:,:)
         type(image_msk)         :: density, envelope
         type(image)             :: average, core, dilated
+        type(image)             :: focus ! the focus mask on the filter's grid
         logical                 :: valid
         integer                 :: components, kept, binwidth, edge
         real                    :: smpd
         integer(timer_int_kind) :: t_step
         logical                 :: l_time
         l_time = L_BENCH_GLOB .and. present(timings)
+        if( params%automsk == 'file' )then
+            call read_mskfile(params%mskfile, params%box, params%smpd, params%mskdiam, even%get_box(), even%get_smpd(), &
+                &focus, 'NU cutoff taper')
+            call taper_nu_cutoffs(focus)
+            call focus%kill
+            return
+        endif
         if( params%automsk == 'density' .and. present(density_window) )then
             call taper_nu_cutoffs(density_window)
             return
@@ -222,7 +230,7 @@ contains
         call vol_aux_even%kill
         call vol_aux_odd%kill
         call optimize_nu_cutoff_finds(device)
-        if( params%automsk == 'density' .or. params%automsk == 'nu' )then
+        if( params%automsk == 'density' .or. params%automsk == 'nu' .or. params%automsk == 'file' )then
             if( L_BENCH_GLOB .and. present(timings) ) t_envmask = tic()
             if( params%automsk == 'density' )then
                 envelope_name = state_envelope_fname(state)

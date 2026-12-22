@@ -161,6 +161,8 @@ contains
         mask = 'none'
         if( .not. l_envfsc ) return
         if( trim(automsk) == 'density' .or. trim(automsk) == 'nu' ) mask = trim(automsk)
+        ! the focus mask is no FSC mask: file corrects in the density window
+        if( trim(automsk) == 'file' ) mask = 'density'
     end function iteration_fsc_convention
 
     ! A recorded curve serves a run only on its own convention; a run's own startup takes its direct seed
@@ -317,7 +319,7 @@ contains
         support_kind_here = merge('density', 'sphere ', l_constrained)
         if( present(support_kind) ) support_kind_here = trim(support_kind)
         select case(trim(support_kind_here))
-            case('none','sphere','density','explicit')
+            case('none','sphere','density')
             case default
                 THROW_HARD('invalid support kind for the support provenance sidecar')
         end select
@@ -363,7 +365,7 @@ contains
                 select case(trim(support_here))
                     case('none','sphere')
                         l_constrained = .false.
-                    case('density','explicit')
+                    case('density')
                         l_constrained = .true.
                     case default
                         l_found = .false.

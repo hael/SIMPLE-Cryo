@@ -24,7 +24,7 @@ contains
         call postprocess%new(&
             &'postprocess',& ! name
             &'Sharpened, low-pass filtered display of a reconstructed state',& ! summary
-            &'Writes _pproc and _lp from the state''s prior-free average on the spherical support: FSC weight, B-factor, low-pass at the FSC=0.143 resolution. No mask is applied: the average keeps the window of its reconstruction, and a map reconstructed on a density or explicit window is displayed from the spherical average its reconstruction recorded. Without bfac the B-factor is a Guinier fit inside the state''s density envelope, zero at 5 A or coarser. A particle final uses its recorded corrected FSC. At a corrected FSC=0.143 resolution finer than 5 A, it fits B from 10 A through the last nonzero FSC weight and applies half the fitted value. An explicit bfac is applied in full. The final display uses one soft sphere of mskdiam. A class-average volume is only low-passed (_lp), at lp or its FSC=0.143 resolution.',& ! help
+            &'Writes _pproc and _lp from the state''s prior-free average on the spherical support: FSC weight, B-factor, low-pass at the FSC=0.143 resolution. No mask is applied: the average keeps the window of its reconstruction, and a map reconstructed on a density window is displayed from the spherical average its reconstruction recorded. Without bfac the B-factor is a Guinier fit inside the state''s density envelope, zero at 5 A or coarser. A particle final uses its recorded corrected FSC. At a corrected FSC=0.143 resolution finer than 5 A, it fits B from 10 A through the last nonzero FSC weight and applies half the fitted value. An explicit bfac is applied in full. The final display uses one soft sphere of mskdiam. A class-average volume is only low-passed (_lp), at lp or its FSC=0.143 resolution.',& ! help
             &'simple_exec',& ! executable
             &.true., &
             &visibility=UI_VIS_STANDARD, display_name='Post-process Density Map') ! requires sp_project
@@ -97,8 +97,8 @@ contains
             &'docks PDB-derived density to the input map over 100-20 Angstroms and builds a soft envelope with a '//&
             &'six-pixel cosine edge, inside which the global B-factor is fitted. The display is the input map with '//&
             &'half-map FSC weighting, B-factor sharpening and low-pass filtering at the FSC=0.143 cutoff. No mask is '//&
-            &'applied: the map keeps the window of its reconstruction, and a map reconstructed on a density or '//&
-            &'explicit window is refused. Requires matching <map>_even and <map>_odd half-maps beside the input '//&
+            &'applied: the map keeps the window of its reconstruction, and a map reconstructed on a density '//&
+            &'window is refused. Requires matching <map>_even and <map>_odd half-maps beside the input '//&
             &'volume; their unmasked FSC determines the filter and the cutoff. Writes <map>_lp, <map>_pproc, the '//&
             &'simulated and docked model densities, and a binary FSC curve.',&
             &'simple_exec',&

@@ -167,7 +167,7 @@ contains
         real,             allocatable :: fsc(:), res(:)
         real,             parameter   :: DOCK_HP        = 100.
         integer,          parameter   :: EDGE           = 6
-        character(len=*), parameter   :: DENSITY_WINDOW = 'no display: the map is solved on a density or explicit window'
+        character(len=*), parameter   :: DENSITY_WINDOW = 'no display: the map is solved on a density window'
         type(string)     :: fname_vol, fname_even, fname_odd, fname_pdb, fname_pdb_docked
         type(string)     :: stem, pdbout_fname, fname_fsc
         type(parameters) :: params

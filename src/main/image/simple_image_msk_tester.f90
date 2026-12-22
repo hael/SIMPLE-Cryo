@@ -3,18 +3,28 @@ module simple_image_msk_tester
 use simple_test_utils ! assertions etc.
 use simple_test_image_fixture, only: draw_square
 use simple_defs ! COSMSKHALFWIDTH, GRAPHENE_BAND1/2/3, TINY
-use simple_image,      only: image, unmemoize_mask_coords
-use simple_image_bin,  only: image_bin
-use simple_image_msk,  only: image_msk, automask2D, automask2D_mskdiam
-use simple_parameters, only: parameters
-use simple_syslib,     only: del_file
-use simple_math,       only: bounds_from_mask3D
-use simple_math_ft,    only: get_resarr, calc_graphene_mask
+use simple_image,          only: image, unmemoize_mask_coords
+use simple_image_bin,      only: image_bin
+use simple_image_msk,      only: image_msk, automask2D, automask2D_mskdiam, read_mskfile
+use simple_parameters,     only: parameters
+use simple_syslib,         only: del_file
+use simple_math,           only: bounds_from_mask3D
+use simple_math_ft,        only: get_resarr, calc_graphene_mask
+use simple_string,         only: string
+use simple_string_utils,   only: int2str
+use simple_cmdline,        only: cmdline
+use simple_forked_process, only: forked_process, FORK_STATUS_FAILED, FORK_STATUS_STOPPED
 implicit none
 private
 public :: run_all_mask_tests, run_all_nano_mask_tests, run_all_image_bin_tests
 
 real, parameter :: EPS = 1.0e-5
+
+! a process that reads a mask file at the grid its command line gives (whether the reader stops)
+type, extends(forked_process) :: mskfile_reader_child
+  contains
+    procedure :: execute => read_mskfile_in_child
+end type mskfile_reader_child
 
 contains
 
@@ -132,6 +142,8 @@ contains
         call test_masks_parallel_equals_serial()
         call test_automask2D_mskdiam()
         call test_density_support_envelope()
+        call test_read_mskfile_domain()
+        call test_read_mskfile_stops()
         call unmemoize_mask_coords ! leave no module state behind
     end subroutine run_all_mask_tests
 
@@ -221,6 +233,159 @@ contains
         end function blobs
 
     end subroutine test_density_support_envelope
+
+    ! A soft sphere at the particles' box (128 at 1 A, radius 30 px, cosine edge 3 or 6 px) read at 80, 1.6 A: weights in
+    ! [0,1], the plateau above 0.9, none positive beyond the domain dilated by one working voxel; the crop without the
+    ! floor rings there (control)
+    subroutine test_read_mskfile_domain()
+        integer, parameter   :: NBOX = 128, BOX_T = 80, NEDGE = 2
+        real,    parameter   :: SMPD = 1.0, SMPD_T = SMPD * real(NBOX) / real(BOX_T), RADIUS = 30.
+        integer, parameter   :: EDGES(NEDGE) = [3, 6]
+        real,    allocatable :: w(:,:,:), raw(:,:,:)
+        type(image)  :: msk, cropped
+        type(string) :: saved, root, fname
+        real         :: dom_a, d, plateau_min
+        integer      :: iedge, i, j, k, nfail0, nout, nout_raw, ct
+        logical      :: in_range
+        write(*,'(A)') 'test_read_mskfile_domain'
+        nfail0 = tests_failed
+        call enter_fixture('read_mskfile', saved, root)
+        ct = BOX_T / 2 + 1
+        do iedge = 1, NEDGE
+            fname = 'soft_sphere_edge'//int2str(EDGES(iedge))//'.mrc'
+            call msk%new([NBOX,NBOX,NBOX], SMPD)
+            call msk%set_rmat(soft_sphere(NBOX, RADIUS, real(EDGES(iedge))), .false.)
+            call msk%write(fname)
+            call msk%kill
+            dom_a = (RADIUS + real(EDGES(iedge))) * SMPD
+            call read_mskfile(fname, NBOX, SMPD, 2. * dom_a, BOX_T, SMPD_T, msk, 'masks suite')
+            w = msk%get_rmat()
+            call cropped%read_and_crop(fname, SMPD, BOX_T, SMPD_T)
+            raw = min(1., max(0., cropped%get_rmat()))
+            in_range    = all(w >= 0.) .and. all(w <= 1.)
+            plateau_min = 1.
+            nout        = 0
+            nout_raw    = 0
+            do k = 1, BOX_T
+                do j = 1, BOX_T
+                    do i = 1, BOX_T
+                        d = SMPD_T * norm2(real([i - ct, j - ct, k - ct]))
+                        if( d <= RADIUS * SMPD - sqrt(3.) * SMPD_T ) plateau_min = min(plateau_min, w(i,j,k))
+                        if( d > dom_a + sqrt(3.) * SMPD_T )then
+                            if( w(i,j,k)   > 0. ) nout     = nout + 1
+                            if( raw(i,j,k) > 0. ) nout_raw = nout_raw + 1
+                        endif
+                    enddo
+                enddo
+            enddo
+            call assert_true(in_range, 'read_mskfile: every weight on the working grid lies in [0,1]')
+            call assert_true(plateau_min > 0.9, 'read_mskfile: the sphere''s plateau keeps weights above 0.9')
+            call assert_int(0, nout, 'read_mskfile: no weight outside the native domain dilated by one working voxel')
+            call assert_true(nout_raw > 0, 'read_mskfile control: the crop without the floor rings outside the domain')
+            call msk%kill
+            call cropped%kill
+        enddo
+        call leave_fixture(saved, root, nfail0)
+    end subroutine test_read_mskfile_domain
+
+    ! The reader stops on a mask file of another box than the particles', on a weight outside [0,1] by more than 1e-6
+    ! (either side) and on a mask with no weight above 0.5; a weight 5e-7 above 1 is accepted, as is the plain sphere
+    subroutine test_read_mskfile_stops()
+        integer,        parameter   :: NBOX = 32
+        real,           parameter   :: SMPD = 1.0
+        class(cmdline), allocatable :: cline
+        type(mskfile_reader_child) :: child
+        type(image)                :: msk
+        type(string)               :: saved, root
+        real, allocatable :: w(:,:,:)
+        integer :: nfail0
+        write(*,'(A)') 'test_read_mskfile_stops'
+        nfail0 = tests_failed
+        call enter_fixture('read_mskfile_stops', saved, root)
+        allocate(cline)
+        w = soft_sphere(NBOX, 8., 3.)
+        call write_mask('sphere.mrc', w)
+        w(NBOX/2+1,NBOX/2+1,NBOX/2+1) = 1.01
+        call write_mask('above_one.mrc', w)
+        w(NBOX/2+1,NBOX/2+1,NBOX/2+1) = 1. + 5.e-7
+        call write_mask('within_tolerance.mrc', w)
+        w = soft_sphere(NBOX, 8., 3.)
+        w(1,1,1) = -0.01
+        call write_mask('below_zero.mrc', w)
+        w = 0.5 * soft_sphere(NBOX, 8., 3.)
+        call write_mask('half_weight.mrc', w)
+        call cline%set('box',       NBOX)
+        call cline%set('smpd',      SMPD)
+        call cline%set('box_crop',  20)
+        call cline%set('smpd_crop', SMPD * real(NBOX) / 20.)
+        call cline%set('mskdiam',   20.)
+        call reader_case('sphere.mrc',           NBOX,     FORK_STATUS_STOPPED, 'accepts a [0,1] mask at its box')
+        call reader_case('within_tolerance.mrc', NBOX,     FORK_STATUS_STOPPED, 'accepts a weight 5e-7 above 1')
+        call reader_case('sphere.mrc',           NBOX + 2, FORK_STATUS_FAILED,  'stops on a mask of another box')
+        call reader_case('above_one.mrc',        NBOX,     FORK_STATUS_FAILED,  'stops on a weight above 1 + 1e-6')
+        call reader_case('below_zero.mrc',       NBOX,     FORK_STATUS_FAILED,  'stops on a weight below -1e-6')
+        call reader_case('half_weight.mrc',      NBOX,     FORK_STATUS_FAILED,  'stops with no weight above 0.5')
+        call cline%kill
+        deallocate(cline)
+        call leave_fixture(saved, root, nfail0)
+
+    contains
+
+        subroutine write_mask( name, vals )
+            character(len=*), intent(in) :: name
+            real,             intent(in) :: vals(:,:,:)
+            call msk%new([NBOX,NBOX,NBOX], SMPD)
+            call msk%set_rmat(vals, .false.)
+            call msk%write(string(name))
+            call msk%kill
+        end subroutine write_mask
+
+        subroutine reader_case( name, box, expected, label )
+            character(len=*), intent(in) :: name, label
+            integer,          intent(in) :: box, expected
+            call cline%set('mskfile', name)
+            call cline%set('box',     box)
+            call child%start(name=string('READ_MSKFILE'), cline=cline)
+            call child%await_final_status()
+            call assert_int(expected, child%status(), 'read_mskfile '//label)
+            call child%destroy
+        end subroutine reader_case
+
+    end subroutine test_read_mskfile_stops
+
+    ! a sphere of radius rad (pixels) about the box centre, with a cosine edge of width edge (pixels) outside it
+    function soft_sphere( n, rad, edge ) result( w )
+        integer, intent(in) :: n
+        real,    intent(in) :: rad, edge
+        real, allocatable :: w(:,:,:)
+        real    :: r
+        integer :: i, j, k, c
+        allocate(w(n,n,n))
+        c = n / 2 + 1
+        do k = 1, n
+            do j = 1, n
+                do i = 1, n
+                    r = norm2(real([i - c, j - c, k - c]))
+                    if( r <= rad )then
+                        w(i,j,k) = 1.
+                    else if( r >= rad + edge )then
+                        w(i,j,k) = 0.
+                    else
+                        w(i,j,k) = 0.5 * (1. + cos(PI * (r - rad) / edge))
+                    endif
+                enddo
+            enddo
+        enddo
+    end function soft_sphere
+
+    subroutine read_mskfile_in_child( self, cline )
+        class(mskfile_reader_child), intent(inout) :: self
+        class(cmdline),              intent(inout) :: cline
+        type(image) :: img
+        call read_mskfile(cline%get_carg('mskfile'), cline%get_iarg('box'), cline%get_rarg('smpd'), &
+            &cline%get_rarg('mskdiam'), cline%get_iarg('box_crop'), cline%get_rarg('smpd_crop'), img, 'child')
+        call img%kill
+    end subroutine read_mskfile_in_child
 
     !---------------- the threaded path ----------------
 

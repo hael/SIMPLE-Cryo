@@ -28,7 +28,7 @@ integer,          parameter :: STATE_REFINE_SEED   = 202610071
 integer,          parameter :: STATE_REFINE_MAXITS = 5
 real,             parameter :: STATE_REFINE_MARGIN = 0.01
 real,             parameter :: MAP_CORR_LP         = 8.0
-! the support file of the hard state sweep and its direct runs, given by its name relative to the run directory:
+! the focus mask of the hard state sweep and its direct runs, given by its name relative to the run directory:
 ! a relative input file must resolve to the entry directory's in every child (the sweep's directory is another)
 character(len=*), parameter :: SWEEP_SUPPORT       = 'sweep_support.mrc'
 ! the class-average state refinement (refine3D_states_cavgs): CAVGS_NVIEWS directions, each an exact 2D
@@ -370,7 +370,7 @@ contains
     ! FLEX weights and with the hard labels. The weighted map must correlate with its truth (same frame,
     ! low-pass 8 A) at least as well as the hard one, minus STATE_REFINE_MARGIN; the parent project must
     ! stay byte-identical. direct_corr(k,mode) is the truth correlation of matched state k (a, b) weighted (1) or
-    ! hard (2); the hard runs carry the support file of the hard state sweep.
+    ! hard (2); the hard runs carry the focus mask of the hard state sweep.
     subroutine run_state_refinements( root, nthr, truth_a, truth_b, shared, gate, direct_corr )
         class(string),          intent(in)    :: root, truth_a, truth_b
         integer,                intent(in)    :: nthr
@@ -409,7 +409,7 @@ contains
     end subroutine run_state_refinements
 
     ! refine3D_auto state=X m_estimator=mode in a new run directory of run_dir, from projfile; corr is the
-    ! refined map's correlation with its truth; mskfile, a file of run_dir, is given as mskfile by its name
+    ! refined map's correlation with its truth; mskfile, a file of run_dir, is given by its name as the focus mask
     subroutine refine_flex_state( run_dir, projfile, state, mode, nthr, truth, gate, corr, mskfile )
         class(string),              intent(in)    :: run_dir, projfile, truth
         integer,                    intent(in)    :: state, nthr
@@ -442,10 +442,7 @@ contains
         call cline%set('mskdiam',     FLEX_PHANTOM_MSKDIAM)
         call cline%set('maxits',      STATE_REFINE_MAXITS)
         call cline%set('nthr',        nthr)
-        if( present(mskfile) )then
-            call cline%set('automsk', 'no')
-            call cline%set('mskfile', mskfile)
-        endif
+        if( present(mskfile) ) call cline%set('mskfile', mskfile)
         call set_fixed_seed(STATE_REFINE_SEED, propagate=.true.)
         call xrefine%execute(cline)
         call stats%new(1, is_ptcl=.false.)
@@ -509,7 +506,7 @@ contains
         parent  = run_dir//'/phantom.simple'
         checksum_before = sigma2_state_digest_file(parent)
         do imode = 1, 2
-            ! the hard sweep carries the relative support file of its direct runs
+            ! the hard sweep carries the relative focus mask of its direct runs
             if( imode == 1 )then
                 call sweep_states(run_dir, parent, trim(MODES(imode)), nthr, truth_a, truth_b, shared, direct_corr(:,2), gate, &
                     &merged, states, child_dirs, corr_auto, SWEEP_SUPPORT)
@@ -531,7 +528,7 @@ contains
     ! refine3D_auto m_estimator=mode without state= from projfile, in a new run directory of run_dir: every state of the
     ! project runs in its own directory; a truth-matched state's map correlates with its truth at least as well as the
     ! direct run of the same state and mode (direct: states a, b), minus STATE_REFINE_MARGIN; the merged parent keeps
-    ! the input's labels and names each child's map and FSC; mskfile, a file of run_dir, is given by its name
+    ! the input's labels and names each child's map and FSC; mskfile, a file of run_dir, is the focus mask by its name
     subroutine sweep_states( run_dir, projfile, mode, nthr, truth_a, truth_b, shared, direct, gate, merged_projfile, &
         &states, child_dirs, corr_auto, mskfile )
         use simple_refine3D_fnames,    only: refine3D_state_sweep_fname
@@ -573,10 +570,7 @@ contains
         call cline%set('mskdiam',     FLEX_PHANTOM_MSKDIAM)
         call cline%set('maxits',      STATE_REFINE_MAXITS)
         call cline%set('nthr',        nthr)
-        if( present(mskfile) )then
-            call cline%set('automsk', 'no')
-            call cline%set('mskfile', mskfile)
-        endif
+        if( present(mskfile) ) call cline%set('mskfile', mskfile)
         call set_fixed_seed(STATE_REFINE_SEED, propagate=.true.)
         call xrefine%execute(cline)
         ! the sweep ran in its own numbered directory and left its table there
@@ -790,15 +784,11 @@ contains
                     endif
                 endif
                 if( trim(mode) == 'no' )then
-                    ! The hard sweep uses the fixture's explicit focus window. Its final copy
-                    ! belongs to the child's FSC report; it has no automatic envelope to translate.
-                    original = run_dir//'/'//SWEEP_SUPPORT
-                    copy = auto_dirs(k)//'/'//final_record_field(auto_dirs(k),1,'mask')
-                    call gate%check(trim(tag)//': state'//int2str(s)//' retains the explicit solve window', &
-                        &file_exists(copy) .and. sigma2_state_digest_file(copy) == sigma2_state_digest_file(original))
-                else if( nmasks == 0 )then
-                    l_masks = .false.
+                    ! The hard sweep's focus mask shapes only the NU cutoffs: the final's mask is the density envelope
+                    call gate%check(trim(tag)//': state'//int2str(s)//' final mask is the density envelope, not the focus mask', &
+                        &final_record_field(auto_dirs(k),1,'mask_origin') == 'density_envelope')
                 endif
+                if( nmasks == 0 ) l_masks = .false.
                 call gate%report(trim(tag)//': state'//int2str(s)//' masks translated', real(nmasks))
             endif
             call record%kill
@@ -1141,7 +1131,7 @@ contains
         deallocate(work_a, work_b, pos_a, pos_b)
     end subroutine report_pose_divergence
 
-    ! the soft sphere of the mask diameter: the support file of the hard state sweep and its direct runs
+    ! the soft sphere of the mask diameter: the focus mask of the hard state sweep and its direct runs
     subroutine write_sweep_support( run_dir )
         class(string), intent(in) :: run_dir
         type(image) :: msk

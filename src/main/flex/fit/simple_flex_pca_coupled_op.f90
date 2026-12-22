@@ -6,7 +6,7 @@
 module simple_flex_pca_coupled_op
 use, intrinsic :: ieee_arithmetic,        only: ieee_is_finite
 !$ use omp_lib,                           only: omp_get_thread_num, omp_get_max_threads
-use simple_core_module_api,               only: dp, dtiny, find_ldim_nptcls, fplane_type, logfhandle, ori, osmpl_pad_fac, pi, &
+use simple_core_module_api,               only: dp, dtiny, fplane_type, logfhandle, ori, osmpl_pad_fac, pi, &
     &simple_exception, sp, string, sym, tic, timer_int_kind, tiny, toc
 use simple_flex_bench,                    only: flex_bench
 use simple_image,                         only: image
@@ -30,9 +30,6 @@ real,     parameter :: FLEX_MSTEP_KSCALE             = real(OSMPL_PAD_FAC)**3
 real(dp), parameter :: FLEX_MSTEP_RIDGE_REL          = 1.0d-8
 ! default Tikhonov term relative to the low-band mean density (production REC_LAMBDA)
 real,     parameter :: FLEX_MSTEP_LAMBDA_REL_DEFAULT = 1.0e-3
-! resampled support values below this are outside the hard domain (no larger
-! than the solver's REC_SUPPORT_DIV_MIN = 0.1)
-real,     parameter :: FLEX_MSTEP_SUPPORT_FLOOR      = 0.05
 
 ! A run-owned support/window environment or a fit-owned exact copy. Its optional envelope
 ! image follows the caller's lifecycle rather than being cached at module scope.
@@ -1530,82 +1527,6 @@ contains
 
     ! ---------------- envelope support (mskfile) ----------------
 
-    ! mskfile resampled to a target lattice: Fourier crop, ringing
-    ! diagnostics (min/max/out-of-range fraction before clamping), clamp to [0,1], floor to exactly 0
-    ! below FLEX_MSTEP_SUPPORT_FLOOR, occupancy of the box and of the mskdiam sphere on the native and
-    ! the target lattice
-    subroutine flex_support_volume( mskfile, box, smpd, mskdiam, box_t, smpd_t, img, tag )
-        type(string),     intent(in)    :: mskfile
-        integer,          intent(in)    :: box, box_t
-        real,             intent(in)    :: smpd, mskdiam, smpd_t
-        type(image),      intent(inout) :: img
-        character(len=*), intent(in)    :: tag
-        real, pointer :: rp(:,:,:)
-        type(image) :: nat, rc
-        real        :: vmin, vmax, frac_out, occ_box_n, occ_sph_n, occ_box_t, occ_sph_t
-        integer     :: ldim(3), ifoo, n
-        if( .not. flex_mskfile_set(mskfile) ) THROW_HARD('mskfile is not set; flex_support_volume')
-        call find_ldim_nptcls(mskfile, ldim, ifoo)
-        if( ldim(1) /= ldim(2) .or. ldim(1) /= ldim(3) ) THROW_HARD('mskfile must be a cubic volume')
-        if( ldim(1) /= box ) THROW_HARD('mskfile box differs from the project box')
-        ! native occupancy (the reference for the resampling diagnostic)
-        call nat%new(ldim, smpd)
-        call nat%read(mskfile)
-        call nat%get_rmat_ptr(rp)
-        call occupancy(rp, ldim(1), 0.5*mskdiam/smpd, occ_box_n, occ_sph_n)
-        call nat%kill
-        ! Fourier crop to the target lattice; the result is copied into a fresh image of the target box so
-        ! that its buffers are exactly the target's (the in-place clip keeps the native allocation)
-        call rc%read_and_crop(mskfile, smpd, box_t, smpd_t)
-        if( rc%is_ft() ) call rc%ifft
-        call rc%get_rmat_ptr(rp)
-        n        = box_t**3
-        vmin     = minval(rp(1:box_t,1:box_t,1:box_t))
-        vmax     = maxval(rp(1:box_t,1:box_t,1:box_t))
-        frac_out = real(count(rp(1:box_t,1:box_t,1:box_t) < 0.0 .or. rp(1:box_t,1:box_t,1:box_t) > 1.0)) / real(n)
-        rp(1:box_t,1:box_t,1:box_t) = min(1.0, max(0.0, rp(1:box_t,1:box_t,1:box_t)))
-        where( rp(1:box_t,1:box_t,1:box_t) < FLEX_MSTEP_SUPPORT_FLOOR ) rp(1:box_t,1:box_t,1:box_t) = 0.0
-        if( .not. any(rp(1:box_t,1:box_t,1:box_t) > 0.0) ) THROW_HARD('mskfile is empty after resampling')
-        call occupancy(rp, box_t, 0.5*mskdiam/smpd_t, occ_box_t, occ_sph_t)
-        call img%new([box_t,box_t,box_t], smpd_t)
-        call img%set_rmat(rp(1:box_t,1:box_t,1:box_t), .false.)
-        call rc%kill
-        write(logfhandle,'(A,A,A,I0,A,F7.3,A,F6.3,A,F6.3,A,F7.4)') '>>> FLEX_PCA PCG SUPPORT (', trim(tag), &
-            &'): mskfile at box ', box_t, ' smpd ', smpd_t, ': before clamp min=', vmin, ' max=', vmax, &
-            &' out-of-[0,1] fraction=', frac_out
-        write(logfhandle,'(A,F6.3,A,F6.3,A,F6.3,A,F6.3)') '>>> FLEX_PCA PCG SUPPORT occupancy (window>0): native box ', &
-            &occ_box_n, ' / sphere ', occ_sph_n, '  ->  target box ', occ_box_t, ' / sphere ', occ_sph_t
-        call flush(logfhandle)
-
-    contains
-
-        subroutine occupancy( v, nb, rad, f_box, f_sph )
-            real,    intent(in)  :: v(:,:,:)
-            integer, intent(in)  :: nb
-            real,    intent(in)  :: rad
-            real,    intent(out) :: f_box, f_sph
-            integer :: i, j, k, c, nin, nsph
-            real    :: r2, rad2
-            c = nb/2 + 1; rad2 = rad*rad
-            nin = 0; nsph = 0
-            do k = 1, nb
-                do j = 1, nb
-                    do i = 1, nb
-                        r2 = real((i-c)**2 + (j-c)**2 + (k-c)**2)
-                        if( r2 <= rad2 )then
-                            nsph = nsph + 1
-                            if( v(i,j,k) > 0.0 ) nin = nin + 1
-                        endif
-                    end do
-                end do
-            end do
-            f_box = real(count(v(1:nb,1:nb,1:nb) > 0.0)) / real(nb)**3
-            f_sph = 0.0
-            if( nsph > 0 ) f_sph = real(nin) / real(nsph)
-        end subroutine occupancy
-
-    end subroutine flex_support_volume
-
     ! whether mskfile was given (the string is unallocated when absent)
     logical function flex_mskfile_set( mskfile )
         type(string), intent(in) :: mskfile
@@ -1615,6 +1536,7 @@ contains
 
     ! idempotent: the envelope at the covariance box when mskfile is set
     subroutine flex_env_new( self, mskfile, box, smpd, mskdiam, box_crop, smpd_crop )
+        use simple_image_msk, only: read_mskfile
         class(flex_support_environment), intent(inout) :: self
         type(string),                    intent(in)    :: mskfile
         integer,                         intent(in)    :: box, box_crop
@@ -1623,8 +1545,7 @@ contains
         self%l_initialized = .true.
         self%l_active = flex_mskfile_set(mskfile)
         if( .not. self%l_active ) return
-        call flex_support_volume(mskfile, box, smpd, mskdiam, box_crop, smpd_crop, self%envelope, &
-            &'covariance box')
+        call read_mskfile(mskfile, box, smpd, mskdiam, box_crop, smpd_crop, self%envelope, 'flex_pca covariance box')
     end subroutine flex_env_new
 
     ! Clone an already-resampled support environment without reading the mask again.

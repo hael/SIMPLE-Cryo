@@ -190,7 +190,7 @@ type :: parameters
     type(string)                   :: fname            ! file name
     type(string)                   :: frcs             ! binary file with per-class/proj Fourier Ring Correlations(.bin)
     type(string)                   :: fsc              ! binary file with FSC info{fsc_state01.bin}
-    type(string)                   :: mskfile          ! real-space [0,1] mask volume constraining the PCG solve (hard support projection P H P; experimental focused/support mode); used with automsk=no in place of the mskdiam sphere
+    type(string)                   :: mskfile          ! focus mask: [0,1] weights at the particles' box that taper the NU filter's cutoff field in 3D refinement (sets automsk=file); flex_pca's solver support
     type(string)                   :: gainref          ! gain reference for movie alignment
     type(string)                   :: import_dir       ! dir to import .star files from for import_starproject
     type(string)                   :: infile           ! file with inputs(.txt)
@@ -264,7 +264,7 @@ type :: parameters
     character(len=STDLEN)          :: algorithm        = ''          ! algorithm to be used
     character(len=STDLEN)          :: angastunit       = 'degrees'   ! angle of astigmatism unit (radians|degrees){degrees}
     character(len=STDLEN)          :: angconv          = 'simple'    ! convention of the angtab angles (simple|tilt|genfire){simple}
-    character(len=32)              :: automsk          = 'no'        ! automatic envelope masking (density|nu|tight|no){no}
+    character(len=32)              :: automsk          = 'no'        ! automatic envelope masking (density|nu|file|tight|no){no}
     character(len=STDLEN)          :: center_type      = 'mass'      ! Centering scheme used(mass|seg|params)
     character(len=STDLEN)          :: cls_init         = 'ptcl'      ! Scheme to generate initial references for 2D analysis(ptcl|randcls|rand|prev){ptcl}; prev: solve2D seeded restart from the previous 2D clustering
     character(len=STDLEN)          :: clustinds        = ''          ! comma-separated cluster indices

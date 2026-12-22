@@ -393,6 +393,7 @@ contains
     ! The controller prepares startup state on the caller's project.
     subroutine exec_refine3D_workflow( cline, l_local )
         use simple_refine3D_workflow_controller, only: refine3D_workflow_controller
+        use simple_mskfile_rules,                only: set_mskfile_automsk
         use simple_final_rec,                    only: calc_final_rec
         use simple_commanders_rec,               only: commander_rec3D
         use simple_commanders_euclid,            only: commander_calc_pspec
@@ -467,7 +468,8 @@ contains
         if( .not. cline%defined('prob_inpl')   ) call cline%set('prob_inpl',        'yes')
         if( .not. cline%defined('nsample')     ) call cline%set('nsample',          25000)
         if( .not. cline%defined('filt_mode')   ) call cline%set('filt_mode', 'nonuniform')
-        l_automsk_default = .not. cline%defined('automsk')
+        l_automsk_default = .not. cline%defined('automsk') .and. .not. cline%defined('mskfile')
+        call set_mskfile_automsk(cline) ! file with a focus mask (mskfile)
         if( .not. cline%defined('automsk')     ) call cline%set('automsk',               'nu')
         ! the NU evidence envelope needs a nonuniform filter; another filter defaults to the density envelope
         l_nu_filt = cline%get_carg('filt_mode') == 'nonuniform' .or. cline%get_carg('filt_mode') == 'nonuniform_lpset'
@@ -1006,6 +1008,7 @@ contains
 
     subroutine exec_refine3D_states( self, cline )
         use simple_final_rec,                  only: calc_final_rec
+        use simple_mskfile_rules,              only: set_mskfile_automsk
         use simple_commanders_rec,             only: commander_rec3D
         use simple_refine3D_states_controller, only: refine3D_states_controller, refine3D_states_policy
         class(commander_refine3D_states), intent(inout) :: self
@@ -1053,6 +1056,7 @@ contains
         if( .not. cline%defined('ml_reg')      ) call cline%set('ml_reg',               'yes')
         if( .not. cline%defined('lpstart')     ) call cline%set('lpstart', LPSTART_REFINE3D_STATES)
         if( .not. cline%defined('lpstop')      ) call cline%set('lpstop',  LPSTOP_REFINE3D_STATES)
+        call set_mskfile_automsk(cline) ! file with a focus mask (mskfile)
         if( .not. cline%defined('automsk')     ) call cline%set('automsk',               'no')
         if( .not. cline%defined('overlap')     ) call cline%set('overlap', STATE_OVERLAP_NEIGH_REFINE3D_STATES)
         if( .not. cline%defined('keepvol')     ) call cline%set('keepvol',               'no')
@@ -1529,6 +1533,7 @@ contains
 
     subroutine exec_classify3D_refs( self, cline )
         use simple_final_rec,      only: calc_final_rec
+        use simple_mskfile_rules,  only: set_mskfile_automsk
         use simple_commanders_rec, only: commander_rec3D
         use simple_estimate_ssnr,  only: lpstages_setlims
         class(commander_classify3D_refs), intent(inout) :: self
@@ -1574,6 +1579,7 @@ contains
         if( .not. cline%defined('ml_reg')          ) call cline%set('ml_reg',          'yes')
         if( .not. cline%defined('lpstart')         ) call cline%set('lpstart', LPSTART_CLASSIFY3D_REFS)
         if( .not. cline%defined('lpstop')          ) call cline%set('lpstop',  LPSTOP_CLASSIFY3D_REFS)
+        call set_mskfile_automsk(cline) ! file with a focus mask (mskfile)
         if( .not. cline%defined('automsk')         ) call cline%set('automsk',         'no')
         if( .not. cline%defined('nsample')         ) call cline%set('nsample', NSAMPLE_PER_STATE_CLASSIFY3D_REFS)
         if( .not. cline%defined('keepvol')         ) call cline%set('keepvol',         'no')

@@ -1326,14 +1326,14 @@ contains
 
     end subroutine run_cont_refine3D_gate
 
-    ! simple_test_exec test=cont_refine3D_bench [suite=local|capture|final|final_planted|calibration|nu_planted|list]
+    ! simple_test_exec test=cont_refine3D_bench [suite=local|capture|final|final_planted|calibration|nu_planted|mskfile|list]
     ! [nptcls=<n>] [snr=<x>] [nparts=<n>] [nthr=<n>]: a measurement, no assertion; outputs stay in a new
-    ! ./cont_refine3D_bench. The final suites take the stage's mask, ML, filter, crop and postprocess keys, projfile=.
+    ! ./cont_refine3D_bench. The final suites take the stage's automsk, ML, filter, crop and postprocess keys, projfile=.
     module subroutine exec_test_cont_refine3D_bench( self, cline )
         use simple_ui, only: make_ui
         class(commander_test_cont_refine3D_bench), intent(inout) :: self
         class(cmdline),                            intent(inout) :: cline
-        character(len=12), parameter   :: STAGE_KEYS(6) = [character(len=12) :: 'automsk', 'mskfile', 'ml_reg', &
+        character(len=12), parameter   :: STAGE_KEYS(5) = [character(len=12) :: 'automsk', 'ml_reg', &
             &'filt_mode', 'box_crop', 'postprocess']
         class(parameters), allocatable :: params
         class(cmdline),    allocatable :: stage
@@ -1360,9 +1360,9 @@ contains
         select case(suite%to_char())
             case('list')
                 write(logfhandle,'(a)') 'Available suites for cont_refine3D_bench: local, capture, final, final_planted, '//&
-                    &'calibration, nu_planted'
+                    &'calibration, nu_planted, mskfile'
                 return
-            case('', 'local', 'capture', 'final', 'final_planted', 'calibration', 'nu_planted')
+            case('', 'local', 'capture', 'final', 'final_planted', 'calibration', 'nu_planted', 'mskfile')
             case default
                 THROW_HARD('no sub-suite '//suite%to_char()//' in cont_refine3D_bench; use suite=list')
         end select
@@ -1374,8 +1374,6 @@ contains
                 select case(trim(STAGE_KEYS(i)))
                     case('box_crop')
                         call stage%set('box_crop', cline%get_iarg('box_crop'))
-                    case('mskfile')
-                        call stage%set('mskfile', simple_abspath(cline%get_carg('mskfile')))
                     case default
                         call stage%set(trim(STAGE_KEYS(i)), cline%get_carg(trim(STAGE_KEYS(i))))
                 end select
@@ -1414,6 +1412,8 @@ contains
             call run_final_bench(suite%to_char(), stage, projfile_in, nthr, nparts, nptcls, snr)
             call stage%kill
             deallocate(stage)
+        else if( suite == 'mskfile' )then
+            call run_mskfile_bench(nthr)
         else
             call run_cont_refine3D_bench(suite%to_char(), objfun%to_char(), nthr, nparts, nptcls, snr)
         endif
@@ -2349,5 +2349,301 @@ contains
         end function field_int
 
     end subroutine run_final_bench
+
+    ! suite=mskfile: refine3D_auto global (autoscale=yes) on the E25 recipe (the embedded 1JYX model, box 144, 1.3 A,
+    ! 1 000 particles, the CTF spread of E25, SNR 1, poses perturbed by 15 degrees about a random axis and 2 pixels),
+    ! once per arm from the same seeded project. Arms: a, automsk=density; b, a soft whole-particle envelope of the
+    ! truth map as mskfile; c, that envelope times a soft sphere over about half of the particle as mskfile. Per arm
+    ! the rotation error against the truth up to the declared D2 of 1JYX (the global search assigns any of its four
+    ! symmetry-related poses in c1), its median and the fraction within 5 degrees, and the median shift error go to
+    ! metrics.tsv as reports. seed_offset= of simple_test_exec moves the particles, the perturbation and the runs.
+    subroutine run_mskfile_bench( nthr )
+        use simple_atoms,                 only: atoms
+        use simple_molecule_data,         only: molecule_data
+        use simple_test_molecule_fixture, only: betagal_1jyx
+        use simple_test_state_fixture,    only: betagal_frame
+        use simple_test_truth_metrics,    only: group_errors, axis_operator
+        use simple_cartft_pose_opt,       only: right_increment_rotation
+        use simple_commanders_refine3D,   only: commander_refine3D_auto
+        use simple_image,                 only: image
+        use simple_image_msk,             only: image_msk
+        use simple_test_gate,             only: test_gate
+        integer, intent(in) :: nthr
+        character(len=*), parameter :: ATOM_VOL   = '1JYX_atoms.mrc'
+        character(len=*), parameter :: TRUTH_VOL  = '1JYX.mrc'
+        character(len=*), parameter :: PTCL_STK   = 'simulated_particles.mrc'
+        character(len=*), parameter :: TRUTH_ORIS = 'simulated_oris.txt'
+        character(len=*), parameter :: PROJNAME   = 'mskfile_bench'
+        character(len=*), parameter :: ENV_MASK   = 'envelope_mask.mrc'
+        character(len=*), parameter :: HALF_MASK  = 'half_mask.mrc'
+        integer,          parameter :: BOX = 144, NPTCLS = 1000
+        real,             parameter :: SMPD = 1.3, MSKDIAM = 120., SNR = 1.
+        real,             parameter :: MSKRAD = 46.               ! pixels, the soft mask of the truth reference (E25)
+        real,             parameter :: ROT_ERR = 15., SH_ERR = 2. ! injected rotation (deg) and shift (pixels)
+        integer,          parameter :: PERTURBATION_SEED = 20260915
+        ! the envelope: the truth low-passed at ENV_LP, above ENV_FRAC of its maximum, holes filled, grown by
+        ! ENV_GROW_A and given a cosine edge of ENV_EDGE_A; the half mask: the envelope times a soft sphere centred
+        ! HALF_OFFSET_A from the centre along x, with the edge of the envelope and the radius that holds half of the
+        ! envelope's sum
+        real,              parameter   :: ENV_LP = 15., ENV_FRAC = 0.1, ENV_GROW_A = 6., ENV_EDGE_A = 6., HALF_OFFSET_A = 40.
+        real,              parameter   :: WITHIN_DEG = 5.
+        character(len=1),  parameter   :: ARMS(3)    = ['a', 'b', 'c']
+        class(cmdline),    allocatable :: cl
+        class(sp_project), allocatable :: seeded, run_proj
+        type(commander_simulate_particles) :: xsim
+        type(commander_new_project)        :: xnew_project
+        type(commander_refine3D_auto)      :: xauto
+        type(atoms)                        :: molecule
+        type(molecule_data)                :: mol
+        type(image)                        :: vol
+        type(oris)                         :: truth
+        type(ctfparams)                    :: ctfvars
+        type(test_gate)                    :: gate
+        type(string)                       :: bench_root, stk_abs, env_abs, half_abs
+        real                               :: d2ops(3,3,4), o(3), f(3,3), seed_rot, seed_sh, seed_frac
+        real                               :: med_rot, frac_within, med_sh, med_plain
+        integer(timer_int_kind)            :: t_arm
+        integer                            :: i, status, iarm
+        allocate(cl, seeded, run_proj)
+        write(logfhandle,'(a)') '>>> CONT_REFINE3D_BENCH: focus mask (mskfile) against automsk=density'
+        call simple_getcwd(bench_root)
+        call gate%new(filepath(bench_root, 'metrics.tsv'))
+        call gate%report('setting_box',    real(BOX))
+        call gate%report('setting_smpd',   SMPD)
+        call gate%report('setting_nptcls', real(NPTCLS))
+        call gate%report('setting_snr',    SNR)
+        call gate%report('setting_nthr',   real(nthr))
+        ! ---- the truth: 1JYX centred, its declared D2, the soft-masked reference of E25 ----
+        mol = betagal_1jyx()
+        call molecule%pdb2mrc(volfile=string(ATOM_VOL), smpd=SMPD, mol=mol, center_pdb=.true., vol_dim=[BOX,BOX,BOX])
+        call molecule%kill
+        call betagal_frame(mol, o, f)
+        d2ops(:,:,1) = axis_operator([0.,0.,1.], 0.)
+        do i = 1, 3
+            d2ops(:,:,i+1) = axis_operator(f(i,:), 180.)
+        enddo
+        call vol%new([BOX,BOX,BOX], SMPD)
+        call vol%read(string(ATOM_VOL))
+        call vol%mask3D_soft(MSKRAD, backgr=0.)
+        call vol%write(string(TRUTH_VOL))
+        call vol%kill
+        call make_masks()
+        ! ---- particles: the CTF spread and noise of E25, no simulated shift ----
+        call cl%set('prg',      'simulate_particles')
+        call cl%set('vol1',     ATOM_VOL)
+        call cl%set('smpd',     SMPD)
+        call cl%set('mskdiam',  MSKDIAM)
+        call cl%set('nthr',     nthr)
+        call cl%set('nptcls',   NPTCLS)
+        call cl%set('pgrp',     'c1')
+        call cl%set('snr',      SNR)
+        call cl%set('ctf',      'yes')
+        call cl%set('kv',       300.)
+        call cl%set('cs',       2.7)
+        call cl%set('fraca',    0.1)
+        call cl%set('defocus',  1.5)
+        call cl%set('dferr',    0.5)
+        call cl%set('astigerr', 0.1)
+        call cl%set('bfac',     0.)
+        call cl%set('sherr',    0.)
+        call xsim%execute(cl)
+        call cl%kill
+        stk_abs = simple_abspath(string(PTCL_STK))
+        call truth%new(NPTCLS, is_ptcl=.true.)
+        call truth%read(string(TRUTH_ORIS), [1,NPTCLS])
+        ! ---- the seeded project: truth CTF, perturbed poses, the fields of a discrete workflow ----
+        call cl%set('projname',  PROJNAME)
+        call cl%set('qsys_name', 'local')
+        call xnew_project%execute(cl) ! creates and enters PROJNAME/
+        call cl%kill
+        call seeded%read(simple_abspath(string(PROJNAME//'.simple')))
+        ctfvars%smpd    = SMPD
+        ctfvars%kv      = 300.
+        ctfvars%cs      = 2.7
+        ctfvars%fraca   = 0.1
+        ctfvars%ctfflag = CTFFLAG_YES
+        call seeded%add_stk(stk_abs, ctfvars)
+        call seeded%os_cls2D%new(1, is_ptcl=.false.)
+        call seeded%os_cls2D%set_all2single('state', 1.)
+        call set_fixed_seed(PERTURBATION_SEED)
+        do i = 1, NPTCLS
+            call seeded%os_ptcl3D%set(i, 'dfx',    truth%get(i, 'dfx'))
+            call seeded%os_ptcl3D%set(i, 'dfy',    truth%get(i, 'dfy'))
+            call seeded%os_ptcl3D%set(i, 'angast', truth%get(i, 'angast'))
+            call seeded%os_ptcl3D%set_state(i, 1)
+            call seeded%os_ptcl3D%set(i, 'eo',   real(mod(i,2)))
+            call seeded%os_ptcl3D%set(i, 'proj', 1.)
+            call perturb(i)
+            call seeded%os_ptcl2D%set(i, 'class', 1.)
+            call seeded%os_ptcl2D%set(i, 'corr',  0.5)
+            call seeded%os_ptcl2D%set(i, 'dfx',    truth%get(i, 'dfx'))
+            call seeded%os_ptcl2D%set(i, 'dfy',    truth%get(i, 'dfy'))
+            call seeded%os_ptcl2D%set(i, 'angast', truth%get(i, 'angast'))
+            call seeded%os_ptcl2D%set_state(i, 1)
+        enddo
+        call seeded%write(simple_abspath(string(PROJNAME//'.simple')))
+        call pose_errors(seeded%os_ptcl3D, seed_rot, seed_frac, seed_sh, med_plain)
+        call gate%report('seed_median_rotation_error_deg',    seed_rot)
+        call gate%report('seed_fraction_within_5deg',         seed_frac)
+        call gate%report('seed_median_shift_error_px',        seed_sh)
+        call simple_chdir(bench_root, status)
+        if( status /= 0 ) THROW_HARD('could not return to '//bench_root%to_char())
+        ! ---- the arms, each in its own directory on a copy of the seeded project ----
+        do iarm = 1, size(ARMS)
+            call simple_mkdir('arm_'//ARMS(iarm))
+            call simple_chdir(string('arm_'//ARMS(iarm)), status)
+            if( status /= 0 ) THROW_HARD('could not enter arm_'//ARMS(iarm))
+            call seeded%write(simple_abspath(string(PROJNAME//'.simple'), check_exists=.false.))
+            call cl%set('prg',       'refine3D_auto')
+            call cl%set('projfile',  simple_abspath(string(PROJNAME//'.simple')))
+            call cl%set('mkdir',     'no')
+            call cl%set('pgrp',      'c1')
+            call cl%set('mskdiam',   MSKDIAM)
+            call cl%set('autoscale', 'yes')
+            call cl%set('nthr',      nthr)
+            select case(ARMS(iarm))
+                case('a')
+                    call cl%set('automsk', 'density')
+                case('b')
+                    ! a focus mask: the mskfile sets automsk=file
+                    call cl%set('mskfile', env_abs)
+                case('c')
+                    call cl%set('mskfile', half_abs)
+            end select
+            write(logfhandle,'(a)') '>>> CONT_REFINE3D_BENCH MSKFILE: arm '//ARMS(iarm)
+            t_arm = tic()
+            call xauto%execute(cl)
+            call gate%report(ARMS(iarm)//'_wall_s', real(toc(t_arm)))
+            call cl%kill
+            call run_proj%read(simple_abspath(string(PROJNAME//'.simple')))
+            call pose_errors(run_proj%os_ptcl3D, med_rot, frac_within, med_sh, med_plain)
+            call gate%report(ARMS(iarm)//'_median_rotation_error_deg', med_rot)
+            call gate%report(ARMS(iarm)//'_fraction_within_5deg',      frac_within)
+            call gate%report(ARMS(iarm)//'_median_shift_error_px',     med_sh)
+            call gate%report(ARMS(iarm)//'_median_rotation_error_c1_deg', med_plain)
+            call run_proj%kill
+            call simple_chdir(bench_root, status)
+            if( status /= 0 ) THROW_HARD('could not return to '//bench_root%to_char())
+            CWD_GLOB = bench_root%to_char()
+        enddo
+        call gate%kill
+        call seeded%kill
+        call truth%kill
+        deallocate(cl, seeded, run_proj)
+
+    contains
+
+        ! the envelope and the half mask at the particles' box, in the truth's frame
+        subroutine make_masks()
+            type(image_msk) :: envelope
+            type(image)     :: lowpassed
+            real, allocatable :: env(:,:,:), sph(:,:,:)
+            real    :: c(3), r, rlo, rhi, target_sum, frac_mass, frac_half
+            integer :: n_ccs, n_kept, it
+            call lowpassed%new([BOX,BOX,BOX], SMPD)
+            call lowpassed%read(string(ATOM_VOL))
+            call lowpassed%bp(0., ENV_LP)
+            env = lowpassed%get_rmat()
+            call envelope%components_from_lmask(env > ENV_FRAC * maxval(env), SMPD, 0., n_ccs, n_kept)
+            call envelope%soften(.true., max(1, nint(ENV_GROW_A/SMPD)), max(1, nint(ENV_EDGE_A/SMPD)))
+            call envelope%write(string(ENV_MASK))
+            env_abs = simple_abspath(string(ENV_MASK))
+            ! the truth's mass the envelope holds at full weight
+            call lowpassed%read(string(ATOM_VOL))
+            sph = lowpassed%get_rmat()
+            env = envelope%get_rmat()
+            frac_mass = sum(sph, mask=env >= 0.999 .and. sph > 0.) / max(TINY, sum(sph, mask=sph > 0.))
+            call gate%report('envelope_fraction_of_truth_mass_at_full_weight', frac_mass)
+            call gate%report('envelope_fraction_of_box_above_half', real(count(env > 0.5)) / real(BOX**3))
+            ! the soft sphere's radius by bisection: the half mask holds half of the envelope's sum
+            c = real(BOX/2 + 1) + [HALF_OFFSET_A/SMPD, 0., 0.]
+            target_sum = 0.5 * sum(env)
+            rlo = 1.
+            rhi = real(BOX)
+            do it = 1, 40
+                r = 0.5 * (rlo + rhi)
+                call soft_sphere(c, r, sph)
+                if( sum(env * sph) < target_sum )then
+                    rlo = r
+                else
+                    rhi = r
+                endif
+            enddo
+            call soft_sphere(c, r, sph)
+            frac_half = sum(env * sph) / max(TINY, sum(env))
+            call gate%report('half_mask_sphere_radius_A', r * SMPD)
+            call gate%report('half_mask_fraction_of_envelope_sum', frac_half)
+            call lowpassed%set_rmat(env * sph, .false.)
+            call lowpassed%write(string(HALF_MASK))
+            half_abs = simple_abspath(string(HALF_MASK))
+            call lowpassed%kill
+            call envelope%kill_bimg
+            call envelope%kill
+            if( allocated(env) ) deallocate(env)
+            if( allocated(sph) ) deallocate(sph)
+        end subroutine make_masks
+
+        ! a sphere of radius r (pixels) about c, with a cosine edge of ENV_EDGE_A outside it
+        subroutine soft_sphere( c, r, sph )
+            real,              intent(in)    :: c(3), r
+            real, allocatable, intent(inout) :: sph(:,:,:)
+            real    :: d, w
+            integer :: i1, i2, i3
+            if( allocated(sph) ) deallocate(sph)
+            allocate(sph(BOX,BOX,BOX))
+            w = max(1., ENV_EDGE_A/SMPD)
+            do i3 = 1, BOX
+                do i2 = 1, BOX
+                    do i1 = 1, BOX
+                        d = norm2(real([i1,i2,i3]) - c)
+                        if( d <= r )then
+                            sph(i1,i2,i3) = 1.
+                        else if( d >= r + w )then
+                            sph(i1,i2,i3) = 0.
+                        else
+                            sph(i1,i2,i3) = 0.5 * (1. + cos(PI * (d - r) / w))
+                        endif
+                    enddo
+                enddo
+            enddo
+        end subroutine soft_sphere
+
+        ! SH_ERR in a random direction and ROT_ERR about a random axis (as E25 perturbs its seeds)
+        subroutine perturb( iptcl )
+            integer, intent(in) :: iptcl
+            real(dp) :: rotmat(3,3), axis(3), z, azimuth, radial
+            real     :: uniform(3)
+            call random_number(uniform)
+            z       = 2._dp*real(uniform(1),dp) - 1._dp
+            azimuth = 2._dp*DPI*real(uniform(2),dp)
+            radial  = sqrt(max(0._dp, 1._dp - z*z))
+            axis    = [radial*cos(azimuth), radial*sin(azimuth), z]
+            rotmat  = right_increment_rotation(real(truth%get_mat(iptcl),dp), real(deg2rad(ROT_ERR),dp)*axis)
+            call seeded%os_ptcl3D%set_euler(iptcl, real(dm2euler(rotmat)))
+            azimuth = 2._dp*DPI*real(uniform(3),dp)
+            call seeded%os_ptcl3D%set_shift(iptcl, truth%get_2Dshift(iptcl) + SH_ERR*real([cos(azimuth), sin(azimuth)]))
+        end subroutine perturb
+
+        ! the median rotation error (deg) against the truth up to D2, the fraction within WITHIN_DEG of it, the
+        ! median shift error (pixels) and the median rotation error in c1 (deg)
+        subroutine pose_errors( os, med_rot_out, frac_out, med_sh_out, med_plain_out )
+            class(oris), intent(in)  :: os
+            real,        intent(out) :: med_rot_out, frac_out, med_sh_out, med_plain_out
+            real    :: re(3,3,NPTCLS), rt(3,3,NPTCLS), errs(NPTCLS), sh(NPTCLS), plain(NPTCLS)
+            integer :: j
+            do j = 1, NPTCLS
+                re(:,:,j) = os%get_mat(j)
+                rt(:,:,j) = truth%get_mat(j)
+                plain(j)  = rad2deg(acos(max(-1., min(1., (sum(re(:,:,j)*rt(:,:,j)) - 1.)/2.))))
+                sh(j)     = norm2(os%get_2Dshift(j) - truth%get_2Dshift(j))
+            enddo
+            errs          = group_errors(re, rt, d2ops)
+            frac_out      = real(count(errs <= WITHIN_DEG)) / real(NPTCLS)
+            med_rot_out   = median_nocopy(errs)
+            med_sh_out    = median_nocopy(sh)
+            med_plain_out = median_nocopy(plain)
+        end subroutine pose_errors
+
+    end subroutine run_mskfile_bench
 
 end submodule simple_commanders_test_highlevel_cont

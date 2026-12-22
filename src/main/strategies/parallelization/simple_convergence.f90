@@ -540,6 +540,8 @@ contains
         else
             write(logfhandle,609) '>>> | AUTOMASKING                   | off'
         endif
+        if( trim(params%automsk) == 'file' ) &
+            &write(logfhandle,609) '>>> | MASKING                       | focus mask '//params%mskfile%to_char()
         write(logfhandle,609) '>>> | FILTER MODE                   | '//trim(params%filt_mode)
         ! the key as the run applies it: a distributed plan without a GPU lane has set it to no
         write(logfhandle,609) '>>> | MLX GPU ROUTE                 | '//trim(params%mlx)

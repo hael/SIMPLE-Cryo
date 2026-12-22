@@ -430,7 +430,7 @@ deliberate, reported choice, not a claim that a constrained estimate is free
 of masked-FSC bias. With `envfsc=yes` the master corrects that FSC by phase randomization in the
 iteration's mask before the spherical pair is released (`correct_iteration_fsc`; automasking policy,
 "FSC"); cFAR stays the direct pair's.
-During refinement with `automsk=density`, the density envelope supports both solves;
+During refinement with `automsk=density`, `nu` or `file`, the density envelope supports both solves;
 under `envfsc=no` no FSC is masked post hoc. A first solve without a
 density source bootstraps on the sphere.
 
@@ -441,13 +441,21 @@ The PCG master writes the density window it installed on a state's reference
 solve as `automask3D_stateNN.mrc`. With `automsk=density` and NU filtering,
 assembly uses that envelope to taper the local cutoff. If the bootstrap
 solved only on the sphere, assembly saves the cutoff envelope derived from
-the current prior-free pair under the same name. With `automsk=no`, an
-explicit `mskfile` replaces the sphere for focused reconstruction. The volume support sidecar records `explicit`. Standalone reconstruction reports the
-FSC on that support, solves no pair on the sphere and so writes no display.
-Particle refinement measures its FSC on the sphere, from the spherical pair
-whose average is also the display's source (corrected in the iteration's mask under `envfsc=yes`)
-([automasking policy](automasking_policy.md), "Four roles, one window each").
-Combining `mskfile` with an active automask mode is an input error.
+the current prior-free pair under the same name. Under `automsk=file`, which a
+`mskfile` sets, the solves and the saved envelope are those of
+`automsk=density` and assembly tapers the cutoff with the focus mask instead:
+the mask is never a PCG support and never an FSC mask. A `mskfile` with
+another `automsk` is an input error. A standalone `reconstruct3D` refuses a
+`mskfile`, since the mask acts only on a refinement's NU filter; a
+reconstruction a refinement runs (`sphere_fsc` or `part` on its line)
+accepts it, because in the distributed path the NU filter runs there. The
+explicit support a `mskfile` gave under `automsk=no` (sidecar `explicit`) was
+removed on 2026-12-22. A standalone reconstruction on a density envelope
+reports the FSC on that support, solves no pair on the sphere and so writes
+no display. Particle refinement measures its FSC on the sphere, from the
+spherical pair whose average is also the display's source (corrected in the
+iteration's mask under `envfsc=yes`) ([automasking policy](automasking_policy.md),
+"Four roles, one window each").
 
 The original-sampling final reconstructions launched by `solve3D` and
 `refine3D_auto` are cold solves. They use a PCG iteration budget of at least

@@ -1508,11 +1508,13 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
   the two truths, the per-state refined maps' correlation; the state sweep, hard and weighted: every
   state of the project in its own directory, each truth-matched child's map within
   `STATE_REFINE_MARGIN` of the direct run of its state and mode, the merged parent's labels, its map
-  and FSC entries naming the children's files, its state weight set (weighted), a relative
-  `mskfile` resolved against the entry directory in every child, the input project unchanged;
+  and FSC entries naming the children's files, its state weight set (weighted), the hard sweep's
+  relative focus mask (`mskfile`, which sets `automsk=file`) resolved against the entry directory in every
+  child, the input project unchanged;
   the chain from each merged parent (`refine3D_auto refine=cont` without `state=`): every rebound reference record
-  valid for the merged parent and its state, the copies of the masks of states 2 and up with their
-  originals' bytes, every state refined, each truth-matched local map within `STATE_REFINE_MARGIN` of
+  valid for the merged parent and its state, the copies of the density envelopes of states 2 and up with their
+  originals' bytes, the hard sweep's finals measured in the density envelope and never in the focus mask,
+  every state refined, each truth-matched local map within `STATE_REFINE_MARGIN` of
   the auto sweep's, the local merged parent's labels and weight set, its source unchanged;
   the route's contract (projects, hand-back of the states, one map per state). Reported: each sweep
   and chain child's FSC=0.143 resolution, the truth correlations of a state matched to no truth, the median

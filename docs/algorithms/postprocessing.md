@@ -44,7 +44,7 @@ runs to Nyquist and the weight tapers it.
    and a state (`state=1` by default). Use the corresponding volume key for an override
    (for example, `state=2 vol2=map.mrc`). `fsc=` selects a specific curve. Ordinarily the current state's reference
    set supplies $A$ and the FSC: the average of its prior-free pair, or, when the
-   reference was reconstructed on a density envelope or a `mskfile`, the
+   reference was reconstructed on a density envelope, the
    spherical average its reconstruction saved as `recvol_stateNN_sphere.mrc`.
    A map without a reference set is filtered as it is given; a single
    map plus an FSC or an explicit `lp=` suffices, and without a curve SIMPLE
@@ -81,14 +81,15 @@ The last all-particle reconstruction of `refine3D`, `refine3D_auto`,
 1. **One source.** $E$ and $O$ are solved over the full box without a prior;
    $A=(E+O)/2$ is delivered as `rec_final_stateSS.mrc`, $E$ and $O$ as `_even.mrc` and
    `_odd.mrc`, unmasked, unsharpened and unfiltered.
-2. **One mask.** $M$ is the density envelope of $A$ (or the explicit `mskfile`),
-   delivered as `_mask.mrc`. It is the FSC mask. Under `automsk=density` and
-   with a `mskfile` it is also the support of the working reconstruction the
-   run leaves as its reference; under `automsk=no` without a `mskfile` that
-   reconstruction is solved on the sphere. Under `automsk=nu` $M$ is the last
-   refinement iteration's NU evidence envelope, kept before the final as
-   `final_nu_envmask3D_stateSS.mrc`, and the support is the density envelope.
-   It never masks the display.
+2. **One mask.** $M$ is the density envelope of $A$, delivered as
+   `_mask.mrc`, or under `automsk=nu` the last refinement iteration's NU
+   evidence envelope, kept before the final as
+   `final_nu_envmask3D_stateSS.mrc`. It is the FSC mask. The working
+   reconstruction the run leaves as its reference is solved on the density
+   envelope of $A$ under `automsk=density`, `nu` and `file`, and on the
+   sphere under `automsk=no`. A focus mask (`mskfile`) shapes only the
+   iterations' nonuniform filter and plays no part here. $M$ never masks the
+   display.
 3. **The corrected FSC.** The FSC of $M E$ and $M O$ is corrected for the
    correlation the mask adds by randomizing the phases of both halves beyond the
    first shell where the unmasked FSC falls below 0.8, with RELION's formula
@@ -142,8 +143,8 @@ display does not show the envelope. Every map is windowed exactly once: an
 iteration's display by the sphere of its reconstruction, a final map's display
 by the sphere applied to its full-box average. The envelope the reference was
 solved on is written as `automask3D_stateNN.mrc` in the execution directory for
-inspection. A standalone `reconstruct3D` on a density envelope or a `mskfile`
-solves no spherical pair and writes no display.
+inspection. A standalone `reconstruct3D` on a density envelope solves no
+spherical pair and writes no display.
 
 Postprocessing applies one cutoff to the whole map. Where the level of detail
 varies across the molecule, [nonuniform filtering](nonuniform_filtering.md) of

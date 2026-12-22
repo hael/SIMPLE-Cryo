@@ -50,6 +50,7 @@ contains
             call cline%set('cc_emit_sigma', 'no')
             call cline%set('filt_mode', 'nonuniform')
             call cline%set('automsk', 'no')
+            call cline%delete('mskfile') ! a focus mask has no use here
             call cline%set('postprocess', 'yes')
             call cline%set('bfac', 0.)
             call cline%set('mirr', 'no')

@@ -286,7 +286,7 @@ contains
         if( trim(params%automsk) /= 'no' )then
             if( file_exists(name) .or. (params%automsk == 'density' .and. params%l_nonuniform) ) call append(name)
         endif
-        ! beside a reference on a density or explicit window: the prior-free average on the sphere
+        ! beside a reference on a density window: the prior-free average on the sphere
         name = add2fbody(volume, MRC_EXT, SPHERE_AVG_SUFFIX)
         if( file_exists(name) ) call append(name)
         if( params%l_nonuniform )then
@@ -694,11 +694,36 @@ contains
         else if( params%automsk == 'density' .and. &
             &(params%filt_mode == 'nonuniform' .or. params%filt_mode == 'nonuniform_lpset') )then
             call sigma2_state_digest_text(hash, 'density-tapered NU cutoffs')
+        else if( params%automsk == 'file' )then
+            ! the focus mask shapes the NU cutoffs: its voxels, not its name, are part of the settings
+            call sigma2_state_digest_text(hash, 'focus-tapered NU cutoffs')
+            call hash_mask_voxels(hash, params%mskfile)
         endif
         call hash_reals(hash, [params%tau, params%envmsklp])
         call sigma2_state_digest_integer(hash, params%binwidth)
         call sigma2_state_digest_integer(hash, params%edge)
     end function settings_identity
+
+    ! the voxels of a mask file at its own box, float32 bit patterns in array order
+    subroutine hash_mask_voxels( hash, fname )
+        use simple_image,   only: image
+        use simple_imghead, only: find_ldim_nptcls
+        integer(int64), intent(inout) :: hash
+        class(string),  intent(in)    :: fname
+        real, allocatable :: vals(:,:,:)
+        type(image) :: vol
+        integer     :: ldim(3), n, j, k
+        call find_ldim_nptcls(fname, ldim, n)
+        call vol%new(ldim, 1.)
+        call vol%read(fname)
+        vals = vol%get_rmat()
+        call vol%kill
+        do k = 1,size(vals,3)
+            do j = 1,size(vals,2)
+                call hash_reals(hash, vals(:,j,k))
+            enddo
+        enddo
+    end subroutine hash_mask_voxels
 
     subroutine hash_reals( hash, values )
         integer(int64), intent(inout) :: hash

@@ -238,8 +238,9 @@ Per state, in shared memory:
    (default 4) iterations. The line search uses the exact slope and
    Gauss-Newton curvature `||J d||^2` from a fixed random subset of the half
    (5%, at least 256 and at most 1000 particles, bounded by the half size).
-   The subset's losses refine the step. The support comes from `mskfile`
-   when given, otherwise the `mskdiam` sphere.
+   The subset's losses refine the step. The support is the `mskdiam`
+   sphere; `reconstruct3D_wave` refuses a `mskfile` (2026-12-22: a
+   `mskfile` is a refinement's focus mask, never a support).
    - The prior-free PCG pair supplies the measured shell FSC (`diag%fsc`). A centered
      five-shell mean with constant edge extension and clipping to [0.001, 0.999] gives `f`.
      DC inherits shell 1's estimate.

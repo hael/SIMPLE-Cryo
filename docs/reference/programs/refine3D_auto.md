@@ -84,7 +84,8 @@ simple_exec prg=refine3D_auto \
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `automsk` | `nu` | Refinement envelope mode. Density and nu use PCG density support. NU filtering tapers the cutoff with the density envelope (density) or the evidence envelope (nu). no uses spherical support. One of `density`, `nu`, `no`. |
+| `automsk` | `nu` | Refinement envelope mode. Density, nu and file use PCG density support. NU filtering tapers the cutoff with the density envelope (density), the evidence envelope (nu) or the focus mask (file, set by mskfile). no uses spherical support. One of `density`, `nu`, `file`, `no`. |
+| `mskfile` | — | Focus mask. Real-space \[0,1\] weights at the particles' box, in the reference's frame: the region whose detail drives alignment. Sets automsk=file, which needs a nonuniform filt_mode: the NU filter keeps its local cutoff inside the mask and takes its coarsest outside; the PCG support and every FSC mask stay the density envelope. |
 | `amsklp` | `8` Å | NU evidence smoothing limit. Smoothing scale for the NU evidence envelope in Angstroms. |
 | `nu_msk_sig` | `3` | NU envelope mask threshold. Evidence threshold in MADs above the solvent null; higher gives a tighter mask. |
 | `envfsc` | `no` | Mask-corrected iteration FSC. Correct each refinement iteration's FSC in the automsk mask by phase randomization and use that curve; requires automsk=density or nu. `yes` or `no`. |

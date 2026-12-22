@@ -313,7 +313,9 @@ contains
         call cont_refine3D_bench%add_input(UI_PARM, 'suite', 'str', 'Regime', &
             &'Run one regime: local or capture; final or final_planted (the particle final on 1JYX at its poses); '//&
             &'calibration (the iteration FSC corrected in the density and the nu mask against the truth); '//&
-            &'nu_planted (an NU refinement of the planted stack under envfsc=yes); list prints them. '//&
+            &'nu_planted (an NU refinement of the planted stack under envfsc=yes); '//&
+            &'mskfile (refine3D_auto on simulated 1JYX under automsk=density, a whole-particle and a half-particle '//&
+            &'focus mask); list prints them. '//&
             &'Default runs both regimes', '', .false., '')
         call cont_refine3D_bench%add_input(UI_PARM, 'objfun', 'str', 'Objective', &
             &'Run one objective: euclid or cc. Default runs both', '', .false., '')

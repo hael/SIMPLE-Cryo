@@ -200,11 +200,16 @@ on its project, where `flex_pca` initializes the states.
 
 ## 6. Focus Evidence Boundary
 
-A future focus mask may restrict evidence used to discriminate states, but it
-must remain orthogonal to `pose_policy`. It must not become the authoritative
-reconstruction mask, redefine the stored pose beyond the selected policy, or
-replace state automasking and nonuniform filtering. No public focus-mask input
-is enabled until the matcher can enforce this separation.
+A focus mask must remain orthogonal to `pose_policy`. It must not become the
+authoritative reconstruction mask, redefine the stored pose beyond the selected
+policy, or replace state automasking and nonuniform filtering. The one public
+focus-mask input keeps to this: a `mskfile` sets `automsk=file` (2026-12-22,
+[automsk_file.md](../../notes/planned/automsk_file.md)), which tapers the NU
+cutoff field of every state's references with the mask and nothing else. The
+support and every FSC mask stay the density envelope, and the matcher does not
+read the mask. A focus mask that restricts the evidence used to discriminate
+states, in the matcher, is not enabled until the matcher can enforce this
+separation.
 
 ## 7. Completion and Outputs
 

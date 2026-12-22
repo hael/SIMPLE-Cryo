@@ -131,7 +131,7 @@ contains
         if( model == WAVE_PROJECTION .and. kappa /= 0 ) THROW_HARD('wave_model=projection samples the central section: ewald=no')
         if( model == WAVE_MSLICE .and. kappa == 0 ) THROW_HARD('wave_model=multislice propagates through the box: ewald=neg or pos')
         if( params%total_dose <= 0. ) THROW_HARD('total_dose must be positive; reconstruct3D_wave')
-        if( trim(params%automsk) /= 'no' ) THROW_HARD('reconstruct3D_wave solves on the mskdiam sphere or mskfile: automsk=no')
+        if( trim(params%automsk) /= 'no' ) THROW_HARD('reconstruct3D_wave solves on the mskdiam sphere: automsk=no')
         run_seed = ensure_run_seed()
         call read_state_voltages(state_kv)
         ! the gain from relative intensity to the particles, normalised to unit noise at the native box

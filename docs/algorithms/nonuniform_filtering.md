@@ -138,7 +138,16 @@ density-envelope fallback if the evidence is insufficient. The evidence envelope
 windows nothing, but it has two more readers: with `envfsc=yes` the next iteration
 corrects its FSC in it, and a particle final measures its FSC in the last one.
 
-In either mode, where the chosen envelope is zero, each half takes the coarsest filtered version
+With `automsk=file`, which a `mskfile` sets, PCG again uses the density
+support, and the selected cutoffs are tapered with the focus mask the file
+holds. The mask is made in the reference's frame at the particles' box, and
+SIMPLE resamples it to the filter's grid. Inside the mask each half keeps its
+winning candidate, so the masked region contributes fine detail to matching;
+outside it the rest of the molecule keeps only its coarse density. The focus
+mask is never a reconstruction support and never an FSC mask, and no file is
+written for it: `_nu_locres` shows the field it produced.
+
+In every mode, where the chosen envelope or mask is zero, each half takes the coarsest filtered version
 of itself. Where it is one, each half keeps its winning candidate. The soft
 edge moves continuously between the corresponding rungs of the filter bank.
 Both halves use the same field, recorded in Å in `_nu_locres`. This keeps

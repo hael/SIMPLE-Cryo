@@ -1,6 +1,6 @@
 !@descr: a particle final's measurement: the mask, the four FSC curves of the full-box pair and their record
-! RELION's postprocessing measurement: the mask M of
-! the full-box average or the explicit mskfile, the unmasked, masked, randomized and corrected curves, the record
+! RELION's postprocessing measurement: the mask M, the density
+! envelope of the full-box average, the unmasked, masked, randomized and corrected curves, the record
 ! (TSV) that binds them to the published files, and its validation. Under automsk=nu M is the last refinement's
 ! nu envelope, kept before the final's reconstructions, and the working solve keeps the density support.
 module simple_final_halfmaps
@@ -45,7 +45,6 @@ type :: final_measurement
     character(len=32)  :: bfac_source = ''                        ! empty: no display (B fields NA)
     ! the working solve's support: M, or the density support beside an nu envelope M
     type(image)        :: support
-    character(len=16)  :: support_origin = 'none'
     logical            :: l_support      = .false.
     integer(int64)     :: support_digest = 0_int64
     character(len=256) :: mask_source    = 'NA'                   ! the refinement envelope an nu envelope M was resampled from
@@ -53,7 +52,6 @@ type :: final_measurement
     procedure :: measure
     procedure :: has_support
     procedure :: get_support
-    procedure :: get_support_origin
     procedure :: get_corrected
     procedure :: window_is_support
     procedure :: mask_digest_text
@@ -91,47 +89,32 @@ contains
         enddo
     end function final_voxel_digest
 
-    ! the mask M and the working solve's support: the explicit mskfile (values in [0,1] within 1e-6, clipped, a
-    ! voxel above 0.5) or the conservative density envelope of the full-box average; origin is explicit or
-    ! density_envelope
+    ! the mask M and the working solve's support: the conservative density envelope of the full-box average; origin
+    ! is density_envelope
     subroutine build_final_mask( params, avg, mask, origin )
         class(parameters), intent(in)    :: params
         class(image),      intent(in)    :: avg
         class(image),      intent(inout) :: mask
         character(len=*),  intent(out)   :: origin
-        real, allocatable :: vals(:,:,:)
         type(image_msk) :: envelope
-        if( .not. params%mskfile%is_blank() )then
-            call mask%new(avg%get_ldim(), avg%get_smpd())
-            call mask%read_and_crop(params%mskfile, params%smpd, avg%get_box(), avg%get_smpd())
-            vals = mask%get_rmat()
-            if( minval(vals) < -1.e-6 .or. maxval(vals) > 1. + 1.e-6 ) &
-                &THROW_HARD('explicit final mask has values outside [0,1]: '//params%mskfile%to_char())
-            vals = min(1., max(0., vals))
-            if( .not. any(vals > 0.5) ) THROW_HARD('explicit final mask has no voxel above 0.5: '//params%mskfile%to_char())
-            call mask%set_rmat(vals, .false.)
-            origin = 'explicit'
-        else
-            call envelope%automask3D(params, avg, .false., lp_override=params%envmsklp, l_report=.false.)
-            call mask%copy(envelope)
-            call envelope%kill_bimg
-            call envelope%kill
-            origin = 'density_envelope'
-        endif
+        call envelope%automask3D(params, avg, .false., lp_override=params%envmsklp, l_report=.false.)
+        call mask%copy(envelope)
+        call envelope%kill_bimg
+        call envelope%kill
+        origin = 'density_envelope'
     end subroutine build_final_mask
 
-    ! the working solve's window is its support when a usable one exists and it is the explicit mask or
-    ! automsk is not no; otherwise the sphere
-    pure logical function final_window_on_mask( automsk, origin, l_mask ) result( on_mask )
-        character(len=*), intent(in) :: automsk, origin
+    ! the working solve's window is its support when a usable one exists and automsk is not no; otherwise the sphere
+    pure logical function final_window_on_mask( automsk, l_mask ) result( on_mask )
+        character(len=*), intent(in) :: automsk
         logical,          intent(in) :: l_mask
-        on_mask = l_mask .and. (trim(origin) == 'explicit' .or. trim(automsk) /= 'no')
+        on_mask = l_mask .and. trim(automsk) /= 'no'
     end function final_window_on_mask
 
     ! The four curves of the full-box pair in M (a mask without a voxel above 0.5 is none: the unmasked curve),
     ! the pair and M written under the final stem; origin as build_final_mask returned it, or nu_envelope with its
     ! source and the density support beside it (without a support M is the working solve's support too)
-    subroutine measure( self, params, state, even, odd, mask, origin, support, support_origin, mask_source )
+    subroutine measure( self, params, state, even, odd, mask, origin, support, mask_source )
         use simple_fsc,      only: phase_rand_fsc, fsc_correction_name
         use simple_defs_fsc, only: FSC_PHASE_SEED
         class(final_measurement),   intent(inout) :: self
@@ -141,7 +124,7 @@ contains
         class(image),               intent(in)    :: mask
         character(len=*),           intent(in)    :: origin
         class(image),     optional, intent(in)    :: support
-        character(len=*), optional, intent(in)    :: support_origin, mask_source
+        character(len=*), optional, intent(in)    :: mask_source
         type(image)  :: avg
         type(string) :: stem
         call self%kill
@@ -163,22 +146,15 @@ contains
         self%l_mask = any(self%mask%get_rmat() > 0.5)
         self%origin = origin
         if( present(support) )then
-            if( .not. present(support_origin) .or. .not. present(mask_source) ) &
-                &THROW_HARD('a final support beside its mask needs its origin and the mask its source; measure')
+            if( .not. present(mask_source) ) THROW_HARD('a final support beside its mask needs the mask''s source; measure')
             if( any(support%get_ldim() /= even%get_ldim()) ) THROW_HARD('final pair and support grids differ; measure')
             call self%support%copy(support)
-            self%support_origin = support_origin
-            self%mask_source    = mask_source
+            self%mask_source = mask_source
         else
             call self%support%copy(mask)
-            self%support_origin = origin
         endif
         self%l_support = any(self%support%get_rmat() > 0.5)
-        if( self%l_support )then
-            self%support_digest = final_voxel_digest(self%support)
-        else
-            self%support_origin = 'none'
-        endif
+        if( self%l_support ) self%support_digest = final_voxel_digest(self%support)
         if( .not. self%l_mask )then
             self%origin      = 'none'
             self%mask_source = 'NA'
@@ -217,12 +193,6 @@ contains
         class(image),             intent(inout) :: support
         call support%copy(self%support)
     end subroutine get_support
-
-    function get_support_origin( self ) result( origin )
-        class(final_measurement), intent(in) :: self
-        character(len=16) :: origin
-        origin = self%support_origin
-    end function get_support_origin
 
     function get_corrected( self ) result( c )
         class(final_measurement), intent(in) :: self
@@ -353,7 +323,7 @@ contains
         endif
         write(u,'(2A)') '# mask_origin=', trim(self%origin)
         if( trim(self%origin) == 'nu_envelope' ) write(u,'(2A)') '# mask_source=', trim(self%mask_source)
-        if( trim(self%origin) == 'explicit' .or. trim(self%origin) == 'nu_envelope' )then
+        if( trim(self%origin) == 'nu_envelope' )then
             write(u,'(A)') '# envmsklp_A=NA'
         else
             write(u,'(A,G0)') '# envmsklp_A=', self%envmsklp
@@ -438,7 +408,6 @@ contains
         class(final_measurement), intent(inout) :: self
         call self%mask%kill
         call self%support%kill
-        self%support_origin = 'none'
         self%l_support      = .false.
         self%support_digest = 0_int64
         self%mask_source    = 'NA'
@@ -802,7 +771,7 @@ contains
             mask_file = stem//FINAL_MASK_SUFFIX
             if( trim(field('mask')) /= mask_file%to_char() .or. .not. on_grid(mask_file) ) return
             select case(trim(field('mask_origin')))
-                case('density_envelope', 'explicit')
+                case('density_envelope')
                 case('nu_envelope')
                     ! an nu envelope names the refinement envelope it was resampled from
                     if( trim(field('mask_source')) == '<missing>' .or. trim(field('mask_source')) == 'NA' ) return

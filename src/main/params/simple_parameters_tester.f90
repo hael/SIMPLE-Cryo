@@ -42,6 +42,9 @@ contains
         call test_cont_view()
         call test_shift_only()
         call test_envfsc_validation()
+        call test_mskfile_relative_path()
+        call test_mskfile_rules()
+        call test_mskfile_validation()
         call leave_fixture(saved, root, nfail0)
         ! The constructor must not leave directory globals pointing into the removed fixture.
         if( allocated(CWD_GLOB) ) deallocate(CWD_GLOB)
@@ -532,6 +535,243 @@ contains
         call cline%kill
         call leave_fixture(saved, root, nfail0)
     end subroutine test_execution_project_copy
+
+    ! A relative mskfile given with mkdir=yes is the caller's file: the run enters its numbered directory and both
+    ! the parameters and the command line its children inherit hold the absolute path of the launch directory's file
+    subroutine test_mskfile_relative_path()
+        use simple_parameters, only: parameters
+        use simple_sp_project, only: sp_project
+        use simple_image,      only: image
+        use simple_fileio,     only: filepath
+        use simple_syslib,     only: simple_getcwd
+        use simple_ui,         only: make_ui
+        class(parameters), allocatable :: params
+        class(cmdline),    allocatable :: cline
+        class(sp_project), allocatable :: proj
+        type(image)  :: msk
+        type(string) :: saved, root, input_project, mask_abs, cwd, given
+        integer      :: nfail0
+        write(*,'(A)') 'test_mskfile_relative_path'
+        allocate(params, cline, proj)
+        call make_ui
+        nfail0 = tests_failed
+        call enter_fixture('mskfile_path', saved, root)
+        input_project = filepath(root, 'input.simple')
+        call proj%update_projinfo(input_project)
+        call proj%os_ptcl2D%new(1, is_ptcl=.true.)
+        call proj%os_ptcl2D%set(1, 'state', 1)
+        call proj%write(input_project)
+        call proj%kill
+        call msk%new([8,8,8], SMPD)
+        msk = 1.
+        call msk%write(string('focus.mrc'))
+        call msk%kill
+        mask_abs = filepath(root, 'focus.mrc')
+        call base_cline(cline)
+        call cline%set('prg',       'refine3D')
+        call cline%set('projfile',  input_project)
+        call cline%set('mkdir',     'yes')
+        call cline%set('dir_exec',  'focus')
+        call cline%set('filt_mode', 'nonuniform')
+        call cline%set('mskfile',   'focus.mrc')
+        call params%new(cline, silent=.true.)
+        call simple_getcwd(cwd)
+        call assert_char(root%to_char()//'/1_focus', cwd%to_char(), 'mskfile: the run entered its numbered directory')
+        given = cline%get_carg('mskfile')
+        call assert_char(mask_abs%to_char(), given%to_char(), &
+            &'a relative mskfile under mkdir=yes is the caller''s file, absolute, on the command line')
+        call assert_char(mask_abs%to_char(), params%mskfile%to_char(), &
+            &'a relative mskfile under mkdir=yes is the caller''s file, absolute, in the parameters')
+        call cline%kill
+        call leave_fixture(saved, root, nfail0)
+    end subroutine test_mskfile_relative_path
+
+    ! The rules of the focus mask as pure functions, every combination against the truth table written out here:
+    ! the automask mode (a mskfile makes it file unless automsk is given), the refusal of a pair that disagrees, the
+    ! programs that refuse a mskfile, the centring a mskfile turns off, and the commanders' default
+    subroutine test_mskfile_rules()
+        use simple_mskfile_rules, only: automsk_with_mskfile, automsk_refusal, mskfile_program_refusal, &
+            &standalone_reconstruct3D, center_with_mskfile, set_mskfile_automsk
+        character(len=7),  parameter   :: MODES(5) = [character(len=7) :: 'no', 'density', 'nu', 'file', 'tight']
+        character(len=18), parameter   :: PRGS(10) = [character(len=18) :: 'reconstruct3D', 'reconstruct3D_wave', &
+            &'solve3D', 'solve3D_cavgs', 'solve3D_addon', 'refine3D', 'refine3D_auto', 'refine3D_states', &
+            &'classify3D_refs', 'flex_pca']
+        class(cmdline),    allocatable :: cline
+        type(string) :: got
+        integer      :: i, j, k, m, nbad
+        logical      :: given, msk, sph, part, refused, expected
+        write(*,'(A)') 'test_mskfile_rules'
+        ! the mode: file for a mskfile without a given automsk, the given or default mode otherwise
+        nbad = 0
+        do m = 1, size(MODES)
+            do i = 0, 1
+                do j = 0, 1
+                    given = i == 1
+                    msk   = j == 1
+                    if( msk .and. .not. given )then
+                        if( trim(automsk_with_mskfile(trim(MODES(m)), given, msk)) /= 'file' ) nbad = nbad + 1
+                    else
+                        if( trim(automsk_with_mskfile(trim(MODES(m)), given, msk)) /= trim(MODES(m)) ) nbad = nbad + 1
+                    endif
+                enddo
+            enddo
+        enddo
+        call assert_int(0, nbad, 'automsk_with_mskfile: file exactly when a mskfile comes without automsk')
+        ! the refusal: a mskfile with any mode but file, or file without a mskfile
+        nbad = 0
+        do m = 1, size(MODES)
+            do j = 0, 1
+                msk      = j == 1
+                expected = (msk .and. trim(MODES(m)) /= 'file') .or. (.not. msk .and. trim(MODES(m)) == 'file')
+                refused  = len(automsk_refusal(trim(MODES(m)), msk)) > 0
+                if( refused .neqv. expected ) nbad = nbad + 1
+            enddo
+        enddo
+        call assert_int(0, nbad, 'automsk_refusal: refused exactly when automsk and the mskfile disagree')
+        call assert_true(index(automsk_refusal('density', .true.), 'mskfile sets automsk=file') > 0, &
+            &'automsk_refusal names the rule')
+        ! the programs: reconstruct3D only standalone, reconstruct3D_wave and solve3D's always, the refinements never
+        nbad = 0
+        do i = 1, size(PRGS)
+            do j = 0, 1
+                do k = 0, 1
+                    sph  = j == 1
+                    part = k == 1
+                    select case(trim(PRGS(i)))
+                        case('reconstruct3D')
+                            expected = .not. sph .and. .not. part
+                        case('reconstruct3D_wave','solve3D','solve3D_cavgs','solve3D_addon')
+                            expected = .true.
+                        case DEFAULT
+                            expected = .false.
+                    end select
+                    refused = len(mskfile_program_refusal(trim(PRGS(i)), sph, part)) > 0
+                    if( refused .neqv. expected ) nbad = nbad + 1
+                    if( standalone_reconstruct3D(trim(PRGS(i)), sph, part) .neqv. &
+                        &(trim(PRGS(i)) == 'reconstruct3D' .and. .not. sph .and. .not. part) ) nbad = nbad + 1
+                enddo
+            enddo
+        enddo
+        call assert_int(0, nbad, 'mskfile_program_refusal: a standalone reconstruct3D, the wave and solve3D programs')
+        call assert_true(index(mskfile_program_refusal('reconstruct3D', .false., .false.), 'no point in giving mskfile') > 0, &
+            &'a standalone reconstruct3D says there is no point in a mskfile')
+        ! the centring: off with a mskfile, as given without one
+        call assert_char('no',  trim(center_with_mskfile('yes', .true.)),  'center=yes is turned off by a mskfile')
+        call assert_char('no',  trim(center_with_mskfile('no',  .true.)),  'center=no stays off with a mskfile')
+        call assert_char('yes', trim(center_with_mskfile('yes', .false.)), 'center=yes stays without a mskfile')
+        call assert_char('no',  trim(center_with_mskfile('no',  .false.)), 'center=no stays without a mskfile')
+        ! the commanders' default
+        allocate(cline)
+        call set_mskfile_automsk(cline)
+        call assert_true(.not. cline%defined('automsk'), 'a line without a mskfile is left to the commander''s default')
+        call cline%kill
+        call cline%set('mskfile', 'focus.mrc')
+        call set_mskfile_automsk(cline)
+        got = cline%get_carg('automsk')
+        call assert_char('file', got%to_char(), 'a mskfile makes the default file')
+        call cline%set('automsk', 'density')
+        call set_mskfile_automsk(cline)
+        got = cline%get_carg('automsk')
+        call assert_char('density', got%to_char(), 'a given automsk stays, the parameters judge it')
+        call cline%kill
+    end subroutine test_mskfile_rules
+
+    ! The rules as the parameters apply them: refine3D with a mskfile runs file without centring; each refusal (another
+    ! mode, no NU filter, a standalone reconstruct3D, the wave, standalone masking) against its control; flex_pca keeps
+    ! its own mode
+    subroutine test_mskfile_validation()
+        use simple_parameters, only: parameters
+        use simple_sp_project, only: sp_project
+        use simple_image,      only: image
+        class(cmdline),    allocatable :: cline
+        class(parameters), allocatable :: params
+        class(sp_project), allocatable :: proj
+        type(parameters_child) :: child
+        type(image)            :: msk
+        type(string)           :: got
+        write(*,'(A)') 'test_mskfile_validation'
+        allocate(cline, params, proj)
+        call msk%new([8,8,8], SMPD)
+        msk = 1.
+        call msk%write(string('focus_rules.mrc'))
+        call msk%kill
+        call proj%update_projinfo(string('focus_rules.simple'))
+        call proj%write(string('focus_rules.simple'))
+        call proj%kill
+        call base_cline(cline)
+        call cline%set('prg',       'refine3D')
+        call cline%set('projfile',  'focus_rules.simple')
+        call cline%set('filt_mode', 'nonuniform')
+        call cline%set('mskfile',   'focus_rules.mrc')
+        call params%new(cline, silent=.true.)
+        call assert_char('file', trim(params%automsk), 'a mskfile on refine3D sets automsk=file')
+        call assert_char('no', trim(params%center), 'a mskfile turns refine3D''s default centring off')
+        got = cline%get_carg('center')
+        call assert_char('no', got%to_char(), 'the children inherit center=no')
+        call validation_case('MSKFILE_ACCEPTED', FORK_STATUS_STOPPED, 'refine3D with a mskfile and the NU filter')
+        call cline%set('envfsc', 'yes')
+        call validation_case('MSKFILE_ENVFSC', FORK_STATUS_STOPPED, 'envfsc=yes takes automsk=file')
+        call cline%delete('envfsc')
+        call cline%set('automsk', 'file')
+        call validation_case('MSKFILE_FILE_GIVEN', FORK_STATUS_STOPPED, 'automsk=file given with a mskfile')
+        call cline%set('automsk', 'density')
+        call validation_case('MSKFILE_DENSITY', FORK_STATUS_FAILED, 'a mskfile stops under automsk=density')
+        call cline%set('automsk', 'no')
+        call validation_case('MSKFILE_NO', FORK_STATUS_FAILED, 'a mskfile stops under automsk=no')
+        call cline%set('automsk', 'nu')
+        call validation_case('MSKFILE_NU', FORK_STATUS_FAILED, 'a mskfile stops under automsk=nu')
+        call cline%delete('automsk')
+        call cline%set('filt_mode', 'none')
+        call validation_case('MSKFILE_NO_NU_FILTER', FORK_STATUS_FAILED, 'automsk=file stops without the NU filter')
+        call cline%set('filt_mode', 'nonuniform_lpset')
+        call validation_case('MSKFILE_NU_LPSET', FORK_STATUS_STOPPED, 'automsk=file takes filt_mode=nonuniform_lpset')
+        call cline%delete('mskfile')
+        call cline%set('automsk', 'file')
+        call validation_case('FILE_WITHOUT_MSKFILE', FORK_STATUS_FAILED, 'automsk=file stops without a mskfile')
+        call cline%delete('automsk')
+        call cline%set('mskfile', 'focus_rules.mrc')
+        call cline%set('prg', 'reconstruct3D')
+        call validation_case('MSKFILE_STANDALONE_REC', FORK_STATUS_FAILED, 'a standalone reconstruct3D refuses a mskfile')
+        call cline%delete('mskfile')
+        call validation_case('STANDALONE_REC_CONTROL', FORK_STATUS_STOPPED, 'control: the same reconstruct3D without it')
+        call cline%set('mskfile', 'focus_rules.mrc')
+        call cline%set('sphere_fsc', 'yes')
+        call validation_case('MSKFILE_REC_SPHERE_PAIR', FORK_STATUS_STOPPED, &
+            &'a refinement''s reconstruction (sphere_fsc) takes the mskfile')
+        call cline%delete('sphere_fsc')
+        call cline%set('part',   1)
+        call cline%set('nparts', 2)
+        call validation_case('MSKFILE_REC_PART', FORK_STATUS_STOPPED, 'a reconstruction part takes the mskfile')
+        call cline%delete('part')
+        call cline%delete('nparts')
+        call cline%set('prg', 'reconstruct3D_wave')
+        call validation_case('MSKFILE_WAVE', FORK_STATUS_FAILED, 'reconstruct3D_wave refuses a mskfile')
+        call cline%delete('mskfile')
+        call validation_case('WAVE_CONTROL', FORK_STATUS_STOPPED, 'control: the same reconstruct3D_wave without it')
+        call cline%set('mskfile', 'focus_rules.mrc')
+        call cline%set('prg', 'automask')
+        call cline%set('automsk', 'file')
+        call validation_case('MSKFILE_AUTOMASK', FORK_STATUS_FAILED, 'standalone masking refuses automsk=file')
+        call cline%delete('mskfile')
+        call cline%set('automsk', 'density')
+        call validation_case('AUTOMASK_CONTROL', FORK_STATUS_STOPPED, 'control: standalone masking under automsk=density')
+        call cline%set('mskfile', 'focus_rules.mrc')
+        call cline%delete('automsk')
+        call cline%set('prg', 'flex_pca')
+        call cline%delete('filt_mode')
+        call params%new(cline, silent=.true.)
+        call assert_char('no', trim(params%automsk), 'flex_pca keeps its own automsk beside a mskfile')
+        call cline%kill
+    contains
+        subroutine validation_case( name, expected, label )
+            character(len=*), intent(in) :: name, label
+            integer,          intent(in) :: expected
+            call child%start(name=string(name), cline=cline)
+            call child%await_final_status()
+            call assert_int(expected, child%status(), label)
+            call child%destroy
+        end subroutine validation_case
+    end subroutine test_mskfile_validation
 
     subroutine build_parameters( self, cline )
         use simple_parameters, only: parameters

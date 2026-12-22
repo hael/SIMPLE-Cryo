@@ -21,11 +21,14 @@ for the working pairs. `A = (E + O)/2`.
 ## 2. The mask
 
 `M` is `automask3D(params, A, .false., lp_override=params%envmsklp)`: the conservative density envelope of `A`
-(`envmsklp`, default 20 Å). With an explicit `mskfile` (focused refinement) `M` is that file. A value outside
-[0, 1] by more than 1e-6 stops the run, and so does an explicit mask without a voxel above 0.5 (RELION's
-check). An automatic envelope without a voxel above 0.5 is no usable mask (`correction=none_no_mask`).
+(`envmsklp`, default 20 Å). An envelope without a voxel above 0.5 is no usable mask (`correction=none_no_mask`).
+`M` never comes from a `mskfile`. A focus mask (`automsk=file`, set by a `mskfile`) acts on a refinement's NU
+cutoff field only, and a final runs no NU filter: `prep_final_rec_cline` gives the final of a refinement under
+`automsk=file`, or with a `mskfile` on its line, `automsk=density` and no `mskfile`, so that final is the density
+final byte for byte (2026-12-22, [automsk_file.md](../../notes/planned/automsk_file.md); before then a `mskfile`
+was `M` and `W`, with origin `explicit`).
 
-Under `automsk=nu` (without a `mskfile`) `M` is the last refinement's NU envelope instead (2026-12-10, run
+Under `automsk=nu` `M` is the last refinement's NU envelope instead (2026-12-10, run
 `envfsc`): the `nu_envmask3D_stateSS.mrc` that the reference set of the last refinement volume records, copied to
 `final_nu_envmask3D_stateSS.mrc` before any reconstruction of the final can replace it (the add-on's bootstrap map
 writes its own envelope, its stage-box carry removes it), brought to the final's grid with `read_and_crop` and
@@ -33,9 +36,9 @@ clipped to [0, 1]. The record's `mask_origin` is then `nu_envelope` and `mask_so
 it copies and its file digest; the copy stays beside the final. A recorded set with a missing or changed
 constituent stops the run; without a recorded envelope `M` is the density envelope (logged).
 
-The working solve's support `W` is the density envelope of `A` (or the `mskfile`): `W = M` but under
-`automsk=nu`, where `M` is the NU envelope and `W` stays the density envelope. The base and regularized working pairs
-are solved on `W`, and on the sphere only under `automsk=no` without a `mskfile` and without a usable `W`.
+The working solve's support `W` is the density envelope of `A`: `W = M` but under `automsk=nu`, where `M` is the
+NU envelope and `W` stays the density envelope. The base and regularized working pairs are solved on `W`, and on the
+sphere under `automsk=no` or without a usable `W`.
 `M` never masks a display (maintainer, 2026-12-09): the display's mask is the sphere of `mskdiam` (section 4).
 The final runs no NU filter in its working solve (`filt_mode=none`); `automsk=nu` is accepted without NU filtering
 on the final's own request and on its worker parts. Under `automsk` other than `no`, `automask3D_stateSS.mrc` holds
@@ -126,7 +129,8 @@ gate) checks it.
 `mask_warning`, `bfac_A2`, `bfac_source`, `bfac_fit_from_A`, `bfac_fit_to_A`, `FSC0.500`, `FSC0.143`) and the
 columns `frequency_A^-1`, `resolution_A`, `unmasked`, `masked`, `randomized`, `corrected`, one row per native
 shell. A field that does not apply holds `NA` (`mask` and `mask_origin` hold `none`); the B fields are `NA`
-without displays. `mask_origin` is `density_envelope`, `explicit` or `nu_envelope`; the last adds `mask_source`
+without displays. `mask_origin` is `density_envelope` or `nu_envelope` (a record with the former `explicit` is
+invalid); the latter adds `mask_source`
 (the kept envelope, the envelope it copies, its file digest) and writes `envmsklp_A=NA`. The digests are FNV
 digests of the float32 voxels. `final_fsc_valid` checks the bound files, the average, the mask digest, the
 outcome's `NA` pattern and recomputes every column, and accepts `nu_envelope` only with its source; an invalid

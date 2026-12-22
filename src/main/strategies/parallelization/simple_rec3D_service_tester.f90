@@ -46,6 +46,13 @@ type, extends(commander_rec3D) :: initial_map_probe
     procedure :: execute => observe_initial_map
 end type initial_map_probe
 
+! Observe the command line of a particle final before it runs: automsk=density and no mskfile after a focus stage.
+type, extends(commander_rec3D) :: final_line_probe
+    integer :: calls = 0
+  contains
+    procedure :: execute => observe_final_line
+end type final_line_probe
+
 type(string) :: root, truth(NSTATES), oritab, stack
 
 contains
@@ -63,13 +70,16 @@ contains
         call test_trailing_weight_identity()
         call test_empty_state_carried()
         call test_request_settings()
-        call test_iteration_fsc('no',      .false., .false.)
         call test_iteration_fsc('density', .false., .false.)
         call test_iteration_fsc('density', .true.,  .false.)
         call test_iteration_fsc('density', .false., .true.)
         call test_iteration_fsc('density', .true.,  .true.)
         call test_iteration_fsc_corrected(.false.)
         call test_iteration_fsc_corrected(.true.)
+        call test_focus_mask_iteration(.false., .false.)
+        call test_focus_mask_iteration(.true.,  .false.)
+        call test_focus_mask_iteration(.false., .true.)
+        call test_focus_mask_final()
         call test_final_shell_geometry()
         call test_native_final_support()
         call test_nu_final()
@@ -737,18 +747,10 @@ contains
         call odd%fft
         allocate(oracle(BOX/2))
         call even%fsc(odd,oracle)
-        if( mode == 'no' )then
-            window_key = 'mskfile'
-            window_file = 'window.mrc'
-            call even%new([FLEX_PHANTOM_BOX,FLEX_PHANTOM_BOX,FLEX_PHANTOM_BOX],FLEX_PHANTOM_SMPD)
-            even = 1.
-            call even%write(string(trim(window_file)))
-        else
-            ! Freeze the lagged density. Each reconstruction derives the same support from it.
-            window_key = 'vol1'
-            window_file = 'lagged.mrc'
-            call simple_copy_file(truth(1),string(trim(window_file)))
-        endif
+        ! Freeze the lagged density. Each reconstruction derives the same support from it.
+        window_key = 'vol1'
+        window_file = 'lagged.mrc'
+        call simple_copy_file(truth(1),string(trim(window_file)))
         args(1) = mode
         if( nu ) args(7) = 'nonuniform'
         call run_rec3D(.false.,[KEYS,window_key],[args,window_file])
@@ -771,7 +773,7 @@ contains
         endif
         call even%kill
         call odd%kill
-        if( mode /= 'no' ) return
+        if( ml .or. nu ) return
         ! Replace the certified bytes with the focused curve, keeping its length,
         ! state name and the old certificate. Exercise the actual restart decision.
         call arr2file(focused,curve)
@@ -928,6 +930,206 @@ contains
         end subroutine read_pair
     end subroutine test_iteration_fsc_corrected
 
+    ! automsk=file against automsk=density, one refinement iteration's reconstruction from the same start reference, in
+    ! shared memory and on two parts: every product equal but the NU outputs; in _nu_locres a voxel of zero focus weight
+    ! takes the coarsest candidate, one of full weight in both windows the density run's label
+    subroutine test_focus_mask_iteration( ml, envfsc )
+        use simple_fileio,              only: file_exists
+        use simple_image_msk,           only: read_mskfile
+        use simple_halfmap_diagnostics, only: spherical_fsc_valid
+        use simple_refine3D_fnames,     only: refine3D_fsc_fname
+        use simple_sigma2_bootstrap,    only: ensure_sigma2_for_iteration
+        logical, intent(in) :: ml, envfsc
+        integer, parameter :: BOX  = 32
+        real,    parameter :: SMPD = FLEX_PHANTOM_SMPD*FLEX_PHANTOM_BOX/BOX
+        ! the focus mask at the native box: a sphere of 12 px about 8 px from the centre along x, a 3 px cosine edge
+        real,              parameter :: FOCUS_RAD = 12., FOCUS_EDGE = 3., FOCUS_SHIFT = 8.
+        character(len=12), parameter :: KEYS(10) = [character(len=12) :: 'objfun','state','box_crop','maxits_rec', &
+            &'ml_reg','filt_mode','vol1','sphere_fsc','envfsc','ncpus']
+        character(len=14), parameter :: NU_PRODUCTS(4) = [character(len=14) :: '_nu_filt', '_even_nu_filt', &
+            &'_odd_nu_filt', '_nu_locres']
+        character(len=12), parameter :: MAPS(6) = [character(len=12) :: '', '_even', '_odd', '_even_unfil', &
+            &'_odd_unfil', '_sphere']
+        character(len=28), parameter :: RECORDS(4) = [character(len=28) :: 'recvol_state01_support.txt', &
+            &'fsc_state01.bin', 'fsc_state01.bin.sphere', 'automask3D_state01.mrc']
+        character(len=256) :: args(size(KEYS)), dirs(4)
+        real,         allocatable :: lr_d(:,:,:), lr_f(:,:,:), focus(:,:,:), window(:,:,:)
+        class(image), allocatable :: img
+        type(string)     :: tag, a, b
+        character(len=8) :: recorded
+        real             :: c, coarse, rad_nu, d
+        integer          :: i, j, k, nzero, nzero_bad, nfull, nfull_bad, ndiff
+        logical          :: seeded, l_same
+        tag = trim(merge('ml   ','no_ml',ml))//trim(merge('_envfsc','       ',envfsc))
+        write(*,'(A)') 'test_focus_mask_iteration '//tag%to_char()
+        allocate(img)
+        ! the inputs every run shares: the lagged reference and the focus mask
+        call simple_chdir(root)
+        call simple_copy_file(truth(1), string('focus_lagged.mrc'))
+        call img%new([FLEX_PHANTOM_BOX,FLEX_PHANTOM_BOX,FLEX_PHANTOM_BOX], FLEX_PHANTOM_SMPD)
+        c = real(FLEX_PHANTOM_BOX/2 + 1)
+        allocate(focus(FLEX_PHANTOM_BOX,FLEX_PHANTOM_BOX,FLEX_PHANTOM_BOX))
+        do k = 1, FLEX_PHANTOM_BOX
+            do j = 1, FLEX_PHANTOM_BOX
+                do i = 1, FLEX_PHANTOM_BOX
+                    d = norm2(real([i,j,k]) - [c + FOCUS_SHIFT, c, c])
+                    if( d <= FOCUS_RAD )then
+                        focus(i,j,k) = 1.
+                    else if( d >= FOCUS_RAD + FOCUS_EDGE )then
+                        focus(i,j,k) = 0.
+                    else
+                        focus(i,j,k) = 0.5 * (1. + cos(acos(-1.) * (d - FOCUS_RAD) / FOCUS_EDGE))
+                    endif
+                enddo
+            enddo
+        enddo
+        call img%set_rmat(focus, .false.)
+        call img%write(string('focus_mask.mrc'))
+        call img%kill
+        deallocate(focus)
+        args = [character(len=256) :: 'cc','1','32','2','no','nonuniform',root%to_char()//'/focus_lagged.mrc', &
+            &'yes', merge('yes','no ',envfsc), '4']
+        if( ml )then
+            args(1) = 'euclid'
+            args(5) = 'yes'
+        endif
+        ! sphere_fsc=yes, the lagged truth as vol1, filt_mode=nonuniform, box 32; two parts reduce their sums in another
+        ! order than one process, so the two modes differ at the rounding level under any automsk and are compared apart
+        dirs(1) = 'focus_density_'//tag%to_char()
+        dirs(2) = 'focus_file_'//tag%to_char()
+        dirs(3) = 'focus_density_distr_'//tag%to_char()
+        dirs(4) = 'focus_file_distr_'//tag%to_char()
+        call iteration(trim(dirs(1)), 'density', .false.)
+        call iteration(trim(dirs(2)), 'file',    .false.)
+        call iteration(trim(dirs(3)), 'density', .true.)
+        call iteration(trim(dirs(4)), 'file',    .true.)
+        call simple_chdir(root)
+        ! every product but the NU outputs is the density run's
+        do i = 1, size(MAPS)
+            call compare(trim(dirs(1)), trim(dirs(2)), 'recvol_state01'//trim(MAPS(i))//'.mrc', .true., 'file equals density: ')
+        enddo
+        do i = 1, size(RECORDS)
+            call compare(trim(dirs(1)), trim(dirs(2)), trim(RECORDS(i)), .true., 'file equals density: ')
+        enddo
+        do i = 1, size(NU_PRODUCTS)
+            call compare(trim(dirs(1)), trim(dirs(2)), 'recvol_state01'//trim(NU_PRODUCTS(i))//'.mrc', .false., &
+                &'the focus mask changes ')
+        enddo
+        ! the same on two parts
+        do i = 1, size(MAPS)
+            call compare(trim(dirs(3)), trim(dirs(4)), 'recvol_state01'//trim(MAPS(i))//'.mrc', .true., &
+                &'two parts, file equals density: ')
+        enddo
+        do i = 1, size(RECORDS)
+            call compare(trim(dirs(3)), trim(dirs(4)), trim(RECORDS(i)), .true., 'two parts, file equals density: ')
+        enddo
+        do i = 1, size(NU_PRODUCTS)
+            call compare(trim(dirs(3)), trim(dirs(4)), 'recvol_state01'//trim(NU_PRODUCTS(i))//'.mrc', .false., &
+                &'two parts, the focus mask changes ')
+        enddo
+        ! the FSC record's convention
+        call assert_true(spherical_fsc_valid(string(trim(dirs(2)))//'/'//refine3D_fsc_fname(1), 1, BOX, SMPD, &
+            &FLEX_PHANTOM_MSKDIAM, fsc_mask=recorded), 'focus mask: the iteration FSC is certified')
+        call assert_true(trim(recorded) == trim(merge('density','none   ',envfsc)), &
+            &'focus mask: the FSC convention is the density window''s under envfsc=yes, none otherwise')
+        if( ml .or. envfsc ) return
+        ! the labels in _nu_locres
+        lr_d = read_box(string(trim(dirs(1)))//'/recvol_state01_nu_locres.mrc')
+        lr_f = read_box(string(trim(dirs(2)))//'/recvol_state01_nu_locres.mrc')
+        window = read_box(string(trim(dirs(1)))//'/automask3D_state01.mrc')
+        call read_mskfile(root//'/focus_mask.mrc', FLEX_PHANTOM_BOX, FLEX_PHANTOM_SMPD, FLEX_PHANTOM_MSKDIAM, BOX, SMPD, &
+            &img, 'test')
+        focus = img%get_rmat()
+        call img%kill
+        coarse = lr_f(1,1,1)
+        rad_nu = 0.5 * FLEX_PHANTOM_MSKDIAM / SMPD - 1.
+        c      = real(BOX/2 + 1)
+        nzero = 0; nzero_bad = 0; nfull = 0; nfull_bad = 0
+        do k = 1, BOX
+            do j = 1, BOX
+                do i = 1, BOX
+                    if( norm2(real([i,j,k]) - c) > rad_nu ) cycle
+                    if( focus(i,j,k) <= 0. )then
+                        nzero = nzero + 1
+                        if( lr_f(i,j,k) /= coarse ) nzero_bad = nzero_bad + 1
+                    else if( focus(i,j,k) >= 1. .and. window(i,j,k) >= 1. )then
+                        nfull = nfull + 1
+                        if( lr_f(i,j,k) /= lr_d(i,j,k) ) nfull_bad = nfull_bad + 1
+                    endif
+                enddo
+            enddo
+        enddo
+        ndiff = count(lr_f /= lr_d)
+        call assert_true(nzero > 0 .and. nfull > 0, 'focus mask: the fixture has voxels of zero and of full weight')
+        call assert_true(coarse >= maxval(lr_f), 'focus mask: the value outside the NU sphere is the coarsest candidate''s')
+        call assert_int(0, nzero_bad, 'focus mask: every voxel of zero focus weight takes the coarsest candidate')
+        call assert_int(0, nfull_bad, 'focus mask: every voxel of full weight in both windows takes the density run''s label')
+        call assert_true(ndiff > 0, 'focus mask: the cutoff field differs from the density run''s')
+
+    contains
+
+        ! one iteration in a fresh project directory: density, or file with the focus mask, on one or two parts
+        subroutine iteration( dir, mode, l_distr )
+            character(len=*), intent(in) :: dir, mode
+            logical,          intent(in) :: l_distr
+            class(cmdline), allocatable :: cl
+            character(len=12)  :: keys_here(size(KEYS)+3)
+            character(len=256) :: args_here(size(KEYS)+3)
+            integer            :: n
+            call make_project(dir, [(conformer(i), i=1,FLEX_PHANTOM_NPTCLS)])
+            if( ml )then
+                allocate(cl)
+                call cl%set('nthr', NTHR)
+                call ensure_sigma2_for_iteration(cl, string('phantom.simple'), 'ptcl3D', 1, FLEX_PHANTOM_BOX, &
+                    &FLEX_PHANTOM_SMPD, 'FOCUS MASK TEST', seeded)
+                call cl%kill
+                deallocate(cl)
+            endif
+            n = size(KEYS)
+            keys_here(1:n) = KEYS
+            args_here(1:n) = args
+            n = n + 1
+            keys_here(n) = 'automsk'
+            args_here(n) = mode
+            if( mode == 'file' )then
+                n = n + 1
+                keys_here(n) = 'mskfile'
+                args_here(n) = root%to_char()//'/focus_mask.mrc'
+            endif
+            if( l_distr )then
+                n = n + 1
+                keys_here(n) = 'nparts'
+                args_here(n) = '2'
+            endif
+            call run_rec3D(.false., keys_here(1:n), args_here(1:n))
+        end subroutine iteration
+
+        subroutine compare( d1, d2, fname, l_equal, label )
+            character(len=*), intent(in) :: d1, d2, fname, label
+            logical,          intent(in) :: l_equal
+            a = d1//'/'//fname
+            b = d2//'/'//fname
+            call assert_true(file_exists(a) .and. file_exists(b), label//fname//' is written by both runs')
+            if( .not. (file_exists(a) .and. file_exists(b)) ) return
+            l_same = files_identical(a, b)
+            if( l_equal )then
+                call assert_true(l_same, label//fname)
+            else
+                call assert_false(l_same, label//fname)
+            endif
+        end subroutine compare
+
+        function read_box( fname ) result( vals )
+            class(string), intent(in) :: fname
+            real, allocatable :: vals(:,:,:)
+            call img%new([BOX,BOX,BOX], SMPD)
+            call img%read(fname)
+            vals = img%get_rmat()
+            call img%kill
+        end function read_box
+
+    end subroutine test_focus_mask_iteration
+
     ! A real cosine at each of the independent axial frequencies gives one exact
     ! correlation per shell. Flip the sign beyond shell 16 to plant the crossing.
     subroutine test_final_shell_geometry()
@@ -1004,7 +1206,7 @@ contains
         type(commander_rec3D)   :: rec
         type(string)            :: half, stem, stale(4)
         character(len=2)        :: state_id
-        character(len=16)       :: args(5), support_kind
+        character(len=16)       :: support_kind
         logical                 :: constrained, found
         integer                 :: i, state
         call make_project('native_final', [(conformer(i),i=1,FLEX_PHANTOM_NPTCLS)])
@@ -1027,7 +1229,7 @@ contains
         call assert_false(final_fsc_valid(string('.'),1,params%box,params%smpd_crop), &
             &'equal dimensions with the wrong pixel size cannot validate a native final report')
         call test_invalid_pending_report(params%box,params%smpd)
-        ! the sphere route's working halves, before the all-ones oracle below overwrites them
+        ! the sphere route's working halves, before the NU stage's final below replaces them
         call simple_copy_file(state_map_fname(1,'_even_unfil'), string('sphere_even_unfil.mrc'))
         call simple_copy_file(state_map_fname(1,'_odd_unfil'), string('sphere_odd_unfil.mrc'))
         do state = 1, NSTATES
@@ -1041,19 +1243,17 @@ contains
         ones = 1.
         call ones%write(string('ones.mrc'))
         call ones%kill
-        args = [character(len=16) :: '1','ones.mrc','cc','no','5']
         do state = 1, NSTATES
             write(state_id,'(I2.2)') state
             stem = 'rec_final_state'//state_id
             call assert_true(published_final_fsc_matches(string('.'),state,params%box,params%smpd), &
                 &'three final FSCs agree with independent shell sums from the published native halves')
-            args(1) = state_id
-            call run_rec3D(.false., [character(len=12) :: 'state','mskfile','objfun','ml_reg','maxits_rec','automsk'], &
-                &[args,'no              '])
-            half = state_map_fname(state,'_even_unfil')
-            call assert_true(files_identical(half,stem//'_even.mrc'),'full-box even equals CLI all-ones solve')
-            half = state_map_fname(state,'_odd_unfil')
-            call assert_true(files_identical(half,stem//'_odd.mrc'),'full-box odd equals CLI all-ones solve')
+        enddo
+        do state = 1, NSTATES
+            write(state_id,'(I2.2)') state
+            stem = 'rec_final_state'//state_id
+            call assert_oracle_pair(string('ones.mrc'), 'cc', 'no', state, stem//'_even.mrc', stem//'_odd.mrc', &
+                &'full-box pair equals the cold solve of its particles on an all-ones window')
         enddo
         ! The ordinary automsk=no sphere and the full-box inverse differ outside the sphere.
         block
@@ -1101,7 +1301,7 @@ contains
             call assert_true(file_exists(string('automask3D_state')//state_id//'.mrc'), 'NU-stage final keeps the density envelope')
         enddo
         ! A density final with ML: the base and regularized pairs are solved on M, the published mask of the
-        ! full-box pair: the base pair equals the CLI's cold solve on that mask as mskfile.
+        ! full-box pair: the base pair equals the cold solve of its particles on that mask.
         call make_project('final_density_ml', [(conformer(i),i=1,FLEX_PHANTOM_NPTCLS)])
         params%box_crop = params%box
         call stage%set('automsk','density')
@@ -1117,13 +1317,8 @@ contains
         call simple_copy_file(stem//'_mask.mrc',string('oracle_mask.mrc'))
         call simple_copy_file(state_map_fname(1,'_even_unfil'),string('final_even_unfil.mrc'))
         call simple_copy_file(state_map_fname(1,'_odd_unfil'),string('final_odd_unfil.mrc'))
-        args = [character(len=16) :: '1','oracle_mask.mrc','euclid','yes','5']
-        call run_rec3D(.false., [character(len=12) :: 'state','mskfile','objfun','ml_reg','maxits_rec','automsk'], &
-            &[args,'no              '])
-        call assert_true(files_identical(state_map_fname(1,'_even_unfil'),string('final_even_unfil.mrc')), &
-            &'density final: the base even half equals the cold solve on the published mask')
-        call assert_true(files_identical(state_map_fname(1,'_odd_unfil'),string('final_odd_unfil.mrc')), &
-            &'density final: the base odd half equals the cold solve on the published mask')
+        call assert_oracle_pair(string('oracle_mask.mrc'), 'euclid', 'yes', 1, string('final_even_unfil.mrc'), &
+            &string('final_odd_unfil.mrc'), 'density final: the base pair equals the cold solve of its particles on M')
         call test_final_decisions(params)
         call make_project('filtered_initial_map', [(conformer(i),i=1,FLEX_PHANTOM_NPTCLS)])
         params%box_crop = params%box / 2
@@ -1137,6 +1332,161 @@ contains
         call stage%kill
         call project%kill
     end subroutine test_native_final_support
+
+    ! The oracle of a final's pair, independent of the master: the particles accumulated by reconstruct3D's worker here,
+    ! reduced and cold-solved by the reconstructor alone on the window volume with the final's solve (maxits_rec 5, half
+    ! the threads per half); its voxels equal those of the files fe and fo
+    subroutine assert_oracle_pair( window_fname, objfun, ml_reg, state, fe, fo, label )
+        use simple_parameters,      only: parameters
+        use simple_builder,         only: builder
+        use simple_eo_partition,    only: ensure_field_halves
+        use simple_rec3D_exec,      only: rec3D_worker_exec, remove_rec_raw_files
+        use simple_reconstructor,   only: reconstructor, pcg_solver_outcome, REC_LAMBDA, REC_OP_KERNEL, &
+            &read_rec_raw_accum_header
+        use simple_refine3D_fnames, only: refine3D_rec_raw_accum_fname
+        !$ use omp_lib,             only: omp_set_num_threads
+        class(string),    intent(in) :: window_fname, fe, fo
+        character(len=*), intent(in) :: objfun, ml_reg, label
+        integer,          intent(in) :: state
+        integer,           parameter   :: FINAL_MAXITS = 5
+        class(parameters), allocatable :: params
+        class(builder),    allocatable :: build
+        class(cmdline),    allocatable :: cline
+        real,              allocatable :: x(:,:,:), hist(:), ref(:,:,:)
+        integer,           allocatable :: pinds(:)
+        type(reconstructor)      :: recop
+        type(pcg_solver_outcome) :: outcome
+        type(image)              :: win, img
+        type(string)             :: raw
+        character(len=512)       :: prov
+        integer                  :: eo, niters, nptcls, i, box, hstate, heo, hpart, hnparts, hbox, status
+        real                     :: hsmpd
+        logical                  :: l_equal
+        allocate(params, build, cline)
+        call cline%set('prg',         'reconstruct3D')
+        call cline%set('projfile',    'phantom.simple')
+        call cline%set('mkdir',       'no')
+        call cline%set('nstates',     NSTATES)
+        call cline%set('mskdiam',     FLEX_PHANTOM_MSKDIAM)
+        call cline%set('pgrp',        'c1')
+        call cline%set('postprocess', 'no')
+        call cline%set('oritype',     'ptcl3D')
+        call cline%set('objfun',      objfun)
+        call cline%set('ml_reg',      ml_reg)
+        call cline%set('automsk',     'no')
+        call cline%set('filt_mode',   'none')
+        call cline%set('maxits_rec',  FINAL_MAXITS)
+        call cline%set('mlx',         'no')
+        call cline%set('nthr',        NTHR)
+        call build%init_params_and_build_general_tbox(cline, params)
+        call build%build_strategy3D_tbox(params)
+        call ensure_field_halves(build%spproj, params%oritype, params%projfile)
+        pinds = [(i, i=1,build%spproj_field%get_noris())]
+        call rec3D_worker_exec(params, build, cline, pinds)
+        box = params%box_crop
+        call win%new([box,box,box], params%smpd_crop)
+        call win%read(window_fname)
+        l_equal = .true.
+        do eo = 0, 1
+            call recop%new(box, params%smpd_crop, REC_LAMBDA, fft_nthreads=max(1, NTHR/2))
+            call recop%set_window_volume(win)
+            call recop%begin_reduction
+            raw = refine3D_rec_raw_accum_fname(state, 1, params%numlen, merge('odd ', 'even', eo == 1))
+            call read_rec_raw_accum_header(raw, hstate, heo, hpart, hnparts, nptcls, hbox, hsmpd, prov, status)
+            call recop%add_raw_accum(raw, state, eo, 1, 1, trim(prov), nptcls)
+            call recop%end_accum(.true.)
+            call recop%set_op_mode(REC_OP_KERNEL)
+            allocate(x(box,box,box), source=0.)
+            !$ call omp_set_num_threads(max(1, NTHR/2))
+            call recop%solve_with_cold_restart(x, .false., params%maxits_rec, params%rtol, hist, niters, outcome, &
+                &mres_at_exit=.true.)
+            !$ call omp_set_num_threads(NTHR)
+            call recop%kill
+            call img%new([box,box,box], params%smpd_crop)
+            if( eo == 0 )then
+                call img%read(fe)
+            else
+                call img%read(fo)
+            endif
+            ref = img%get_rmat()
+            l_equal = l_equal .and. all(ref == x)
+            deallocate(x)
+            call img%kill
+        enddo
+        call assert_true(l_equal, label)
+        call remove_rec_raw_files(params%nstates, params%nparts, params%numlen)
+        call win%kill
+        call build%kill_strategy3D_tbox
+        call build%kill_general_tbox
+        call cline%kill
+    end subroutine assert_oracle_pair
+
+    ! A particle final after an automsk=file stage (the focus mask, filt_mode=nonuniform) is the final after the same
+    ! automsk=density stage, byte for byte: maps, halves, M, the FSC record and the density window, in directories of
+    ! their own; its command line carries automsk=density and no mskfile
+    subroutine test_focus_mask_final()
+        use simple_parameters, only: parameters
+        use simple_final_rec,  only: calc_final_rec
+        use simple_fileio,     only: file_exists
+        character(len=20), parameter   :: PRODUCTS(5) = [character(len=20) :: '.mrc', '_even.mrc', '_odd.mrc', '_mask.mrc', &
+            &'_fsc.tsv']
+        class(parameters), allocatable :: params
+        class(sp_project), allocatable :: project
+        class(cmdline),    allocatable :: stage
+        type(commander_rec3D)  :: rec
+        type(final_line_probe) :: probe
+        type(string)           :: a, b
+        integer                :: i, s
+        write(*,'(A)') 'test_focus_mask_final'
+        allocate(params, project, stage)
+        params%pgrp        = 'c1'
+        params%nstates     = NSTATES
+        params%nthr        = NTHR
+        params%mskdiam     = FLEX_PHANTOM_MSKDIAM
+        params%box         = FLEX_PHANTOM_BOX
+        params%smpd        = FLEX_PHANTOM_SMPD
+        params%box_crop    = FLEX_PHANTOM_BOX
+        params%smpd_crop   = FLEX_PHANTOM_SMPD
+        params%postprocess = 'no'
+        call stage%set('filt_mode', 'nonuniform')
+        call stage%set('ml_reg',    'no')
+        call make_project('final_focus_density', [(conformer(i),i=1,FLEX_PHANTOM_NPTCLS)])
+        call stage%set('automsk',   'density')
+        call calc_final_rec(params, project, string('phantom.simple'), stage, rec, .true., CORR_LP, particle_final=.true.)
+        call project%kill
+        call make_project('final_focus_file', [(conformer(i),i=1,FLEX_PHANTOM_NPTCLS)])
+        call stage%set('automsk',   'file')
+        call stage%set('mskfile',   root%to_char()//'/focus_mask.mrc')
+        call calc_final_rec(params, project, string('phantom.simple'), stage, probe, .true., CORR_LP, particle_final=.true.)
+        call assert_int(1, probe%calls, 'a focus stage''s final runs one reconstruction')
+        call simple_chdir(root)
+        do s = 1, NSTATES
+            do i = 1, size(PRODUCTS)
+                a = 'final_focus_density/rec_final_state'//int2str_pad(s,2)//trim(PRODUCTS(i))
+                b = 'final_focus_file/rec_final_state'//int2str_pad(s,2)//trim(PRODUCTS(i))
+                call assert_true(file_exists(a) .and. file_exists(b), 'focus final: both finals write '//b%to_char())
+                if( file_exists(a) .and. file_exists(b) ) call assert_true(files_identical(a, b), &
+                    &'focus final equals the density final: '//b%to_char())
+            enddo
+            a = 'final_focus_density/automask3D_state'//int2str_pad(s,2)//'.mrc'
+            b = 'final_focus_file/automask3D_state'//int2str_pad(s,2)//'.mrc'
+            call assert_true(file_exists(a) .and. file_exists(b), 'focus final: both keep the density window')
+            if( file_exists(a) .and. file_exists(b) ) call assert_true(files_identical(a, b), &
+                &'focus final: the density window equals the density final''s')
+        enddo
+        call stage%kill
+        call project%kill
+        deallocate(params, project, stage)
+    end subroutine test_focus_mask_final
+
+    subroutine observe_final_line( self, cline )
+        class(final_line_probe), intent(inout) :: self
+        class(cmdline),          intent(inout) :: cline
+        self%calls = self%calls + 1
+        call assert_true(cline%get_carg('automsk') == 'density', 'a focus stage''s final runs under automsk=density')
+        call assert_false(cline%defined('mskfile'), 'a focus stage''s final carries no mskfile')
+        call self%commander_rec3D%execute(cline)
+    end subroutine observe_final_line
 
     ! automsk=nu particle finals after an NU iteration at half the native box, at one thread: the iteration's nu
     ! envelope resampled to the native grid is the FSC mask (origin nu_envelope, its digest and source recorded),
@@ -1724,7 +2074,7 @@ contains
         call mask%set_rmat(window, .false.)
         call meas%measure(params, 1, even, odd, mask, 'density_envelope')
         call assert_false(meas%has_support(), 'no-mask fallback: an envelope without a voxel above 0.5 is no mask')
-        call assert_false(final_window_on_mask('density', 'none', meas%has_support()), &
+        call assert_false(final_window_on_mask('density', meas%has_support()), &
             &'no-mask fallback: the working solve takes the sphere')
         call assert_true(maxval(abs(meas%get_corrected())) > 0., 'no-mask fallback: the unmasked curve is kept')
         call meas%stage(string('recvol_state01.mrc'), even)

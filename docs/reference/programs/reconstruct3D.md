@@ -53,13 +53,12 @@ simple_exec prg=reconstruct3D \
 | `maxits_atm` | `30` | Atomicity prior PCG iterations. Cap of the PCG iterations of the atomicity-prior solve. Used with `atm_prior=yes`. |
 | `rtol_atm` | `0` | Atomicity prior PCG tolerance. Stop the atomicity-prior solve at this true L2 relative residual; &lt;=0 runs exactly maxits_atm. Used with `atm_prior=yes`. |
 | `rtol` | `0` | PCG relative residual tolerance. Stop at this true L2 relative residual; use &lt;=0 for exactly maxits_rec iterations. |
-| `mskfile` | — | PCG support-constraint mask volume. Real-space \[0,1\] mask volume used as the PCG support. Requires automsk=no. The default support with automsk=no is the mskdiam sphere. |
 
 ### Masking
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `automsk` | `no` | Refinement envelope mode. Density and nu use PCG density support. NU filtering tapers the cutoff with the density envelope (density) or the evidence envelope (nu). no uses spherical support. One of `density`, `nu`, `no`. |
+| `automsk` | `no` | Refinement envelope mode. Density, nu and file use PCG density support. NU filtering tapers the cutoff with the density envelope (density), the evidence envelope (nu) or the focus mask (file, set by mskfile). no uses spherical support. One of `density`, `nu`, `file`, `no`. |
 | `amsklp` | `8` Å | NU evidence smoothing limit. Smoothing scale for the NU evidence envelope in Angstroms. |
 | `nu_msk_sig` | `3` | NU envelope mask threshold. Evidence threshold in MADs above the solvent null; higher gives a tighter mask. |
 | `envfsc` | `no` | Mask-corrected iteration FSC. Correct each refinement iteration's FSC in the automsk mask by phase randomization and use that curve; requires automsk=density or nu. `yes` or `no`. |

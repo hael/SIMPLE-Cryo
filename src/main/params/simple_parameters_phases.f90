@@ -183,9 +183,10 @@ contains
         end do
         if( any(vol_defined) )then
             do i=1,size(vol_defined)
-                if( vol_defined(i) ) call check_vol(self%vols(i))
+                if( vol_defined(i) ) call check_input_file(self%vols(i), 'vol'//int2str(i), 'input volume')
             end do
         endif
+        call check_input_file(self%mskfile, 'mskfile', 'mskfile')
         if( cline%defined('msklist') )then
             if( nlines(self%msklist) < MAXS ) call read_masks
         endif
@@ -380,35 +381,27 @@ contains
 
     contains
 
-        subroutine check_vol(volname, is_even)
-            class(string),     intent(inout) :: volname
-            logical, optional, intent(in)    :: is_even
-            type(string) :: vol, key
-            if( present(is_even) )then
-                if( is_even )then
-                    key = 'vol_even'
-                else
-                    key = 'vol_odd'
-                endif
+        ! A file named by key, given relative to the launch directory: under mkdir=yes the run directory's parent
+        ! is prefixed; the file must exist, and the command line takes its absolute path
+        subroutine check_input_file( fname, key, what )
+            class(string),    intent(inout) :: fname
+            character(len=*), intent(in)    :: key, what
+            type(string) :: given
+            if( .not. cline%defined(key) ) return
+            given = cline%get_carg(key)
+            if( given%to_char([1,1]).eq.PATH_SEPARATOR )then
+                fname = given
+                if( .not. file_exists(fname) ) THROW_HARD(what//' '//fname%to_char()//' does not exist')
             else
-                key = 'vol'//int2str(i)
-            endif
-            if( cline%defined(key%to_char()) )then
-                vol = cline%get_carg(key%to_char())
-                if( vol%to_char([1,1]).eq.PATH_SEPARATOR )then
-                    volname = vol
-                    if( .not. file_exists(volname) ) THROW_HARD('input volume '//volname%to_char()//' does not exist')
+                if( self%mkdir .eq. 'yes' ) call cline%set(key, PATH_PARENT//given%to_char())
+                fname = cline%get_carg(key)
+                if( .not. file_exists(fname) )then
+                    THROW_HARD(what//' '//fname%to_char()//' does not exist')
                 else
-                    if( self%mkdir .eq. 'yes' ) call cline%set(key%to_char(), PATH_PARENT//vol%to_char())
-                    volname = cline%get_carg(key%to_char())
-                    if( .not. file_exists(volname) )then
-                        THROW_HARD('input volume '//volname%to_char()//' does not exist')
-                    else
-                        call cline%set(key%to_char(), simple_abspath(volname, check_exists=.false.))
-                    endif
+                    call cline%set(key, simple_abspath(fname, check_exists=.false.))
                 endif
             endif
-        end subroutine check_vol
+        end subroutine check_input_file
 
         subroutine read_masks
             type(string) :: filename, name
@@ -655,15 +648,18 @@ contains
     end subroutine derive_image_settings
 
     module subroutine validate_parameter_consistency(self, cline)
-        use simple_defs, only: CONT_VIEW_NSPACE
+        use simple_defs,          only: CONT_VIEW_NSPACE
+        use simple_mskfile_rules, only: automsk_with_mskfile, automsk_refusal, mskfile_program_refusal, &
+            &standalone_reconstruct3D, center_with_mskfile
         class(parameters), intent(inout) :: self
         class(cmdline),    intent(inout) :: cline
         character(len=2), allocatable :: symbols(:)
+        character(len=:), allocatable :: refusal
         type(atoms)      :: atoms_obj
         type(string)     :: errmsg
         character(len=5) :: selector
         integer          :: binwidth_min
-        logical          :: l_box_from_stk, l_density_envelope, l_nu_unfiltered
+        logical          :: l_box_from_stk, l_density_envelope, l_nu_unfiltered, l_mskfile
         select case(trim(self%mirr_proj))
             case('no','yes')
             case DEFAULT
@@ -809,19 +805,38 @@ contains
         if( cline%defined('msk') )then
             THROW_HARD('msk (mask radius in pixels) is deprecated! Use mskdiam (mask diameter in A)')
         endif
+        ! a mask file is a focus mask, which sets automsk=file; flex_pca reads it as the support of its own solver
+        if( .not. (self%prg == 'flex_pca') )then
+            l_mskfile = cline%defined('mskfile')
+            if( l_mskfile )then
+                refusal = mskfile_program_refusal(self%prg%to_char(), cline%defined('sphere_fsc'), cline%defined('part'))
+                if( len(refusal) > 0 ) THROW_HARD(refusal)
+            endif
+            self%automsk = automsk_with_mskfile(self%automsk, cline%defined('automsk'), l_mskfile)
+            refusal = automsk_refusal(self%automsk, l_mskfile)
+            if( len(refusal) > 0 ) THROW_HARD(refusal)
+            if( l_mskfile .and. self%center == 'yes' )then
+                ! said once, by the run that met it: its children inherit center=no
+                self%center = center_with_mskfile(self%center, l_mskfile)
+                call cline%set('center', trim(self%center))
+                if( .not. cline%defined('part') ) write(logfhandle,'(A)') &
+                    &'>>> CENTERING OFF: the focus mask (mskfile) is drawn in the reference''s frame'
+            endif
+        endif
         if( self%prg == 'nu_filt3D' .and. self%automsk /= 'no' .and. self%automsk /= 'nu' ) &
             &THROW_HARD('nu_filt3D accepts automsk=no or nu')
         select case(trim(self%automsk))
-            case('density','nu','tight','no')
+            case('density','nu','file','tight','no')
             case DEFAULT
                 THROW_HARD('Unsupported automsk mode: '//trim(self%automsk))
         end select
         ! the iteration FSC is corrected in the automsk mask, so there must be one
         self%l_envfsc = self%envfsc == 'yes'
         if( self%l_envfsc )then
-            if( self%automsk /= 'density' .and. self%automsk /= 'nu' ) THROW_HARD('envfsc=yes requires automsk=density or nu')
+            if( self%automsk /= 'density' .and. self%automsk /= 'nu' .and. self%automsk /= 'file' ) &
+                &THROW_HARD('envfsc=yes requires automsk=density, nu or file')
             ! only a refinement's reconstruction solves the spherical pair the correction needs; a worker part only accumulates
-            if( self%prg == 'reconstruct3D' .and. .not. cline%defined('sphere_fsc') .and. .not. cline%defined('part') ) &
+            if( standalone_reconstruct3D(self%prg%to_char(), cline%defined('sphere_fsc'), cline%defined('part')) ) &
                 &THROW_HARD('envfsc=yes needs the spherical pair of a refinement iteration; a standalone reconstruct3D has none')
         endif
         select case(trim(self%objfun))
@@ -859,7 +874,7 @@ contains
             case DEFAULT
                 THROW_HARD('rec_states must be yes or no')
         end select
-        l_density_envelope = self%automsk == 'density' .or. self%automsk == 'nu'
+        l_density_envelope = self%automsk == 'density' .or. self%automsk == 'nu' .or. self%automsk == 'file'
         ! The density envelope of the PCG support is dilated by at least ENVMSKWIDTH_A_MIN, converted to
         ! layers at the sampling the envelope is built at (smpd_crop) and
         ! rounded UP so the minimum is a lower bound, so the same physical
@@ -947,6 +962,11 @@ contains
             if( .not.(self%nu_msk_sig >= 0. .and. self%amsklp > 0.) ) &
                 &THROW_HARD('automsk=nu requires non-negative nu_msk_sig and positive amsklp')
         endif
+        if( self%automsk == 'file' )then
+            ! the focus mask tapers the NU filter's cutoff field; a particle final runs under density
+            if( .not. self%l_nonuniform ) THROW_HARD('automsk=file requires filt_mode=nonuniform or nonuniform_lpset')
+            if( self%prg == 'mask' .or. self%prg == 'automask' ) THROW_HARD('standalone masking takes automsk=no, density or tight')
+        endif
         if( l_density_envelope .and. self%envmsklp <= 0. ) &
             &THROW_HARD('envmsklp must be positive for a density envelope')
         ! automsk=tight only ever meant Otsu tightness in the standalone density
@@ -967,11 +987,6 @@ contains
         if( self%l_ml_reg ) self%l_ml_reg = self%cc_objfun == OBJFUN_EUCLID
         self%l_gold_standard_resolved = self%stage > 0 .and. self%gold_std_stage > 0
         self%l_gold_standard = self%l_gold_standard_resolved .and. self%stage >= self%gold_std_stage
-        if( cline%defined('mskfile') )then
-            ! the solve support
-            if( .not. file_exists(self%mskfile) ) &
-                &THROW_HARD('mskfile does not exist: '//self%mskfile%to_char())
-        endif
         ! opt-in atomicity prior of the PCG reconstruction (simple_rec_atomic_prior)
         select case(trim(self%atm_prior))
             case('yes')

@@ -9,6 +9,7 @@ implicit none
 
 public :: image_msk, automask2D, automask2D_settings, automask2D_settings_from
 public :: automask2D_mskdiam, density_inoutside_mask
+public :: read_mskfile
 private
 #include "simple_local_flags.inc"
 
@@ -490,5 +491,85 @@ contains
         if( automask2D_mskrad <= TINY ) automask2D_mskrad = max_mskrad
         automask2D_mskrad = min(automask2D_mskrad, max_mskrad)
     end function automask2D_mskrad
+
+    ! A mask file (mskfile) on a working grid. The file holds weights in [0,1] (within 1e-6, a voxel above 0.5) at the
+    ! particles' box; Fourier-cropped to box_t at smpd_t, clamped to [0,1] and set to zero below MSKFILE_FLOOR, where
+    ! the crop rings, so that no weight is left outside the mask. tag names the use in the log
+    subroutine read_mskfile( mskfile, box, smpd, mskdiam, box_t, smpd_t, img, tag )
+        use simple_defs_volume, only: MSKFILE_FLOOR
+        class(string),    intent(in)    :: mskfile
+        integer,          intent(in)    :: box, box_t
+        real,             intent(in)    :: smpd, mskdiam, smpd_t
+        class(image),     intent(inout) :: img
+        character(len=*), intent(in)    :: tag
+        real, pointer :: rp(:,:,:)
+        type(image) :: nat, rc
+        real        :: vmin, vmax, frac_out, occ_box_n, occ_sph_n, occ_box_t, occ_sph_t
+        integer     :: ldim(3), ifoo, n
+        if( mskfile%is_blank() ) THROW_HARD('mskfile is not set; read_mskfile')
+        call find_ldim_nptcls(mskfile, ldim, ifoo)
+        if( ldim(1) /= ldim(2) .or. ldim(1) /= ldim(3) ) THROW_HARD('mskfile must be a cubic volume')
+        if( ldim(1) /= box ) THROW_HARD('mskfile box differs from the particle box')
+        ! the weights at the native box: their range, and the occupancy the resampling diagnostic compares with
+        call nat%new(ldim, smpd)
+        call nat%read(mskfile)
+        call nat%get_rmat_ptr(rp)
+        vmin = minval(rp(1:box,1:box,1:box))
+        vmax = maxval(rp(1:box,1:box,1:box))
+        if( vmin < -1.e-6 .or. vmax > 1. + 1.e-6 ) THROW_HARD('mskfile has values outside [0,1]: '//mskfile%to_char())
+        if( .not. any(rp(1:box,1:box,1:box) > 0.5) ) THROW_HARD('mskfile has no voxel above 0.5: '//mskfile%to_char())
+        call occupancy(rp, box, 0.5*mskdiam/smpd, occ_box_n, occ_sph_n)
+        call nat%kill
+        ! Fourier crop to the working grid; the result is copied into a fresh image of the target box so
+        ! that its buffers are exactly the target's (the in-place clip keeps the native allocation)
+        call rc%read_and_crop(mskfile, smpd, box_t, smpd_t)
+        if( rc%is_ft() ) call rc%ifft
+        call rc%get_rmat_ptr(rp)
+        n        = box_t**3
+        vmin     = minval(rp(1:box_t,1:box_t,1:box_t))
+        vmax     = maxval(rp(1:box_t,1:box_t,1:box_t))
+        frac_out = real(count(rp(1:box_t,1:box_t,1:box_t) < 0.0 .or. rp(1:box_t,1:box_t,1:box_t) > 1.0)) / real(n)
+        rp(1:box_t,1:box_t,1:box_t) = min(1.0, max(0.0, rp(1:box_t,1:box_t,1:box_t)))
+        where( rp(1:box_t,1:box_t,1:box_t) < MSKFILE_FLOOR ) rp(1:box_t,1:box_t,1:box_t) = 0.0
+        if( .not. any(rp(1:box_t,1:box_t,1:box_t) > 0.0) ) THROW_HARD('mskfile is empty after resampling')
+        call occupancy(rp, box_t, 0.5*mskdiam/smpd_t, occ_box_t, occ_sph_t)
+        call img%new([box_t,box_t,box_t], smpd_t)
+        call img%set_rmat(rp(1:box_t,1:box_t,1:box_t), .false.)
+        call rc%kill
+        write(logfhandle,'(A,A,A,I0,A,F7.3,A,F6.3,A,F6.3,A,F7.4)') '>>> MSKFILE (', trim(tag), &
+            &'): at box ', box_t, ' smpd ', smpd_t, ': before clamp min=', vmin, ' max=', vmax, &
+            &' out-of-[0,1] fraction=', frac_out
+        write(logfhandle,'(A,F6.3,A,F6.3,A,F6.3,A,F6.3)') '>>> MSKFILE occupancy (weight>0): native box ', &
+            &occ_box_n, ' / sphere ', occ_sph_n, '  ->  target box ', occ_box_t, ' / sphere ', occ_sph_t
+        call flush(logfhandle)
+
+    contains
+
+        subroutine occupancy( v, nb, rad, f_box, f_sph )
+            real,    intent(in)  :: v(:,:,:)
+            integer, intent(in)  :: nb
+            real,    intent(in)  :: rad
+            real,    intent(out) :: f_box, f_sph
+            integer :: i, j, k, c, nin, nsph
+            real    :: r2, rad2
+            c = nb/2 + 1; rad2 = rad*rad
+            nin = 0; nsph = 0
+            do k = 1, nb
+                do j = 1, nb
+                    do i = 1, nb
+                        r2 = real((i-c)**2 + (j-c)**2 + (k-c)**2)
+                        if( r2 <= rad2 )then
+                            nsph = nsph + 1
+                            if( v(i,j,k) > 0.0 ) nin = nin + 1
+                        endif
+                    end do
+                end do
+            end do
+            f_box = real(count(v(1:nb,1:nb,1:nb) > 0.0)) / real(nb)**3
+            f_sph = 0.0
+            if( nsph > 0 ) f_sph = real(nin) / real(nsph)
+        end subroutine occupancy
+
+    end subroutine read_mskfile
 
 end module simple_image_msk

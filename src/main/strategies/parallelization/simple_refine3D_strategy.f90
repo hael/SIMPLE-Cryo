@@ -515,7 +515,7 @@ contains
         dir = get_fpath(volume)
         if( .not. dir%is_allocated() ) dir = './'
         name = dir//AUTOMASK_FBODY//int2str_pad(producer_state,2)//MRC_EXT
-        if( params%automsk == 'density' .and. .not. reference%contains_file(name) ) return
+        if( (params%automsk == 'density' .or. params%automsk == 'file') .and. .not. reference%contains_file(name) ) return
         if( params%automsk == 'nu' )then
             n = n + 1
             sources(n) = dir//refine3D_nu_envmask_fname(producer_state)

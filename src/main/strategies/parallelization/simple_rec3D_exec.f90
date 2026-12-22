@@ -207,8 +207,7 @@ contains
         endif
     end subroutine set_rec_solve_support
 
-    ! Active automasking uses the lagged density envelope and bootstraps on the sphere.
-    ! With automsk=no, mskfile replaces the sphere for focused reconstruction.
+    ! Active automasking (density, nu or file) uses the lagged density envelope and bootstraps on the sphere.
     subroutine build_rec_state_support( params, state_here, support, l_have, support_kind, device )
         use simple_nu_filter_device, only: nu_filter_device
         class(parameters),                 intent(in)    :: params
@@ -223,14 +222,6 @@ contains
         support_kind = 'sphere'
         call support%kill_bimg
         if( .not. rec_density_support_enabled(params) )then
-            if( .not. params%mskfile%is_blank() )then
-                call support%read_and_crop(params%mskfile, params%smpd, params%box_crop, params%smpd_crop)
-                write(logfhandle,'(A)') log_item('PCG SUPPORT', 'state '//int2str(state_here)//&
-                    &', explicit mskfile '//params%mskfile%to_char()//' constrains base and replay')
-                l_have = .true.
-                support_kind = 'explicit'
-                return
-            endif
             write(logfhandle,'(A)') log_item('PCG SUPPORT', 'state '//int2str(state_here)//&
                 &', spherical support for base and replay (automsk=no; density envelope disabled)')
             return
@@ -972,7 +963,7 @@ contains
         sphere_replay = .false.
         ! the iteration's curve corrected in its mask; a startup seed and class averages keep the direct curve
         l_correct_fsc = iteration_fsc .and. .not. startup_fsc .and. params%l_envfsc .and. &
-            &(params%automsk == 'density' .or. params%automsk == 'nu')
+            &(params%automsk == 'density' .or. params%automsk == 'nu' .or. params%automsk == 'file')
         l_display = deliver_display .and. params%postprocess == 'yes'
         call validate_rec_common(params)
         l_store = .false.
@@ -1639,11 +1630,11 @@ contains
             call avg%kill
             ! under automsk=nu the FSC is measured in the last refinement's nu envelope; PCG keeps the density support
             l_nu = .false.
-            if( trim(params%automsk) == 'nu' .and. trim(support_origin) /= 'explicit' ) &
+            if( trim(params%automsk) == 'nu' ) &
                 &call read_final_nu_envelope(state, params%box_crop, params%smpd_crop, nu_mask, nu_source, l_nu)
             if( l_nu )then
                 call final_meas%measure(params, state, full_even, full_odd, nu_mask, 'nu_envelope', support=support, &
-                    &support_origin=support_origin, mask_source=nu_source%to_char())
+                    &mask_source=nu_source%to_char())
             else
                 if( trim(params%automsk) == 'nu' ) write(logfhandle,'(A)') log_item('FINAL MASK', 'state '// &
                     &int2str(state)//': no nu envelope of the last refinement; the FSC is measured in the '// &
@@ -1655,11 +1646,10 @@ contains
             call support%kill
             call nu_mask%kill
             call state_support_msk%kill_bimg
-            if( final_window_on_mask(params%automsk, final_meas%get_support_origin(), final_meas%has_support()) )then
+            if( final_window_on_mask(params%automsk, final_meas%has_support()) )then
                 call final_meas%get_support(state_support_msk)
                 l_state_support    = .true.
                 state_support_kind = 'density'
-                if( trim(final_meas%get_support_origin()) == 'explicit' ) state_support_kind = 'explicit'
             else
                 l_state_support    = .false.
                 state_support_kind = 'sphere'
@@ -2336,7 +2326,7 @@ contains
             logical                 :: l_envelope
             t_correct = tic()
             select case(trim(params%automsk))
-                case('density')
+                case('density','file')
                     if( l_state_support )then
                         source = 'window of the base solve'
                         if( .not. sphere_replay ) source = 'envelope of this pair, the replay window'
@@ -3476,9 +3466,7 @@ contains
                 THROW_WARN('maxits_rec exceeds the production refinement budget (8); appropriate for offline converged solves only')
             endif
         endif
-        if( params%automsk == 'tight' ) THROW_HARD('PCG automsk must be no, density or nu')
-        if( params%automsk /= 'no' .and. .not. params%mskfile%is_blank() ) &
-            &THROW_HARD('An explicit PCG support (mskfile) requires automsk=no')
+        if( params%automsk == 'tight' ) THROW_HARD('PCG automsk must be no, density, nu or file')
         if( abs(real(params%box)*params%smpd - real(params%box_crop)*params%smpd_crop) > &
             &1.0e-5*real(params%box)*params%smpd )then
             THROW_HARD('PCG crop must preserve the native physical box extent')

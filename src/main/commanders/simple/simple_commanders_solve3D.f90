@@ -70,6 +70,7 @@ contains
     ! for de novo map determination from class averages
     subroutine exec_solve3D_cavgs( self, cline )
         use simple_estimate_ssnr, only: lpstages_fast
+        use simple_mskfile_rules, only: mskfile_program_refusal
         class(commander_solve3D_cavgs), intent(inout) :: self
         class(cmdline),                 intent(inout) :: cline
         ! shared-mem commanders
@@ -95,6 +96,7 @@ contains
         real                    :: eo_angdist, eo_state_overlap       ! the last stage's even/odd agreement (-1: not measured)
         real                    :: eo_angdist_same, eo_angdist_median ! the angular distance over the halves in one state
         logical                 :: l_reseed, l_reseeded, l_collapsed
+        if( cline%defined('mskfile') ) THROW_HARD(mskfile_program_refusal('solve3D_cavgs', .false., .false.))
         if( cline%defined('part') )then
             THROW_HARD('solve3D_cavgs distributed execution is master-only; remove part from command line')
         endif
@@ -889,6 +891,7 @@ contains
     subroutine exec_solve3D( self, cline )
         use simple_resource_plan, only: check_plan_keys
         use simple_master_layout, only: master_threads
+        use simple_mskfile_rules, only: mskfile_program_refusal
         class(commander_solve3D), intent(inout) :: self
         class(cmdline),           intent(inout) :: cline
         ! commanders
@@ -940,6 +943,7 @@ contains
         logical                 :: l_addon, l_cohort_chain_seeded, l_carried
         integer(timer_int_kind) :: t_tot, t_phase, t_stage
         real(dp)                :: rt_setup, rt_start, rt_register, rt_final, rt_epilogue, rt_tot
+        if( cline%defined('mskfile') ) THROW_HARD(mskfile_program_refusal('solve3D', .false., .false.))
         call check_plan_keys(cline)
         if( L_BENCH_GLOB )then
             rt_setup    = 0.

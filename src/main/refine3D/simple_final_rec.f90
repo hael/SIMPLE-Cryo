@@ -372,7 +372,7 @@ contains
         if( initial_map .and. cline_refine%defined('filt_mode') ) filt_mode = cline_refine%get_carg('filt_mode')
         call child_cline%set('filt_mode', filt_mode)
         call final_rec_mask_settings(cline_refine, automsk, filt_mode, shipped=particle_final .and. .not. initial_map)
-        if( cline_refine%defined('automsk') ) call child_cline%set('automsk', automsk)
+        if( cline_refine%defined('automsk') .or. cline_refine%defined('mskfile') ) call child_cline%set('automsk', automsk)
         if( automsk == 'nu' )then
             if( cline_refine%defined('amsklp') ) call child_cline%set('amsklp', cline_refine%get_rarg('amsklp'))
             if( cline_refine%defined('nu_msk_sig') ) call child_cline%set('nu_msk_sig', cline_refine%get_rarg('nu_msk_sig'))
@@ -394,7 +394,6 @@ contains
             ! a planned stage's command line holds no route: the master's resolved one
             call child_cline%set('mlx', trim(params%mlx))
         endif
-        if( cline_refine%defined('mskfile') ) call child_cline%set('mskfile',cline_refine%get_carg('mskfile'))
         if( .not. l_postprocess .or. params%postprocess == 'no' )then
             call child_cline%set('postprocess', 'no')
         endif
@@ -432,6 +431,8 @@ contains
         logical,       optional, intent(in)  :: shipped ! the shipped particle final
         automsk = 'no'
         if( cline_refine%defined('automsk') ) automsk = cline_refine%get_carg('automsk')
+        ! a final runs no NU filter, which the focus mask (automsk=file, or a mskfile alone) would taper
+        if( automsk == 'file' .or. cline_refine%defined('mskfile') ) automsk = 'density'
         ! The shipped particle final measures its FSC in the nu envelope on density support. A filtered initial
         ! map carries the stage's cutoff taper. Any other final needs only its PCG support.
         if( present(shipped) )then

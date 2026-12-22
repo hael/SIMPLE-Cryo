@@ -73,6 +73,7 @@ DELEGATED_WORKFLOWS = {
 # Stream project creation only supplies internal project identity and scheduler
 # metadata when a caller did not provide a project file.
 INTERNAL_CLINE_HELPERS = {
+    "set_mskfile_automsk": "a mskfile makes automsk file; without one the assignment that follows is the default",
     "create_stream_project": "stream-generated project metadata is not a GUI default",
     "run_make_cavgs_workflow": "runtime-selected strategy derives defaults from project and execution mode",
 }

@@ -1,7 +1,7 @@
 !@descr: SINGLE tilt-series commanders for atomic electron tomography: import with angle conventions, staged pose refinement
 ! import_tilt_series makes a refine=cont-ready project from an MRC stack and an angle file (SIMPLE, single-axis tilt or
-! GENFIRE/RESIRE convention); refine_tomo runs PCG on the sphere, a density mask, masked PCG and a short refine=cont pass at a
-! fixed low-pass.
+! GENFIRE/RESIRE convention); refine_tomo runs PCG on the sphere, PCG on its density envelope and a short refine=cont pass
+! at a fixed low-pass on the density envelope.
 module single_commanders_tomo
 use simple_commanders_api
 implicit none
@@ -117,7 +117,7 @@ contains
         if( n < 1 ) THROW_HARD('angtab holds no projections; read_tilt_angles')
     end subroutine read_tilt_angles
 
-    ! Gridding from the imported poses, a density mask, masked PCG as the first reference, then refine=cont: by default
+    ! Gridding from the imported poses, PCG on its density envelope as the first reference, then refine=cont: by default
     ! one stage of two iterations at 2 A, since longer refinement drifts along the tilt-scale and frame-rotation modes
     ! (nstages > 1 marches the low-pass from lpstart to lpstop); the final map and the poses in both conventions
     subroutine exec_refine_tomo( self, cline )
@@ -127,7 +127,6 @@ contains
         use simple_refine3D_fnames,     only: refine3D_fsc_fname, refine3D_state_halfvol_fname, refine3D_state_vol_fname
         class(commander_refine_tomo), intent(inout) :: self
         class(cmdline),               intent(inout) :: cline
-        character(len=*), parameter :: MASK_FNAME         = 'tomo_mask.mrc'
         character(len=*), parameter :: FINAL_FBODY        = 'tomo_final'
         real,             parameter :: LPSTART_DEFAULT    = 2.
         real,             parameter :: LPSTOP_DEFAULT     = 2.
@@ -164,12 +163,11 @@ contains
         ! a tilt series is sampled at sub-angstrom pixels: grow the envelope by a fixed distance, not by pixels
         if( .not. cline%defined('binwidth') ) params%binwidth = max(params%binwidth, nint(MASK_GROW_A / params%smpd_crop))
         if( .not. cline%defined('edge')     ) params%edge     = max(params%edge,     nint(MASK_GROW_A / params%smpd_crop))
-        ! the first reference: PCG on the sphere, its density envelope, masked PCG
+        ! the first reference: PCG on the sphere, then PCG on that map's density envelope
         write(logfhandle,'(A)') '>>> REFINE_TOMO: PCG ON THE SPHERE FROM THE INPUT POSES'
         call reconstruct(.false.)
-        call make_mask(refine3D_state_vol_fname(1))
-        write(logfhandle,'(A)') '>>> REFINE_TOMO: MASKED PCG, THE FIRST REFERENCE'
-        call reconstruct(.true.)
+        write(logfhandle,'(A)') '>>> REFINE_TOMO: PCG ON THE DENSITY ENVELOPE, THE FIRST REFERENCE'
+        call reconstruct(.true., refine3D_state_vol_fname(1))
         stage_vol = 'tomo_stage00.mrc'
         call simple_copy_file(refine3D_state_vol_fname(1), stage_vol)
         ! pose refinement at the native sampling; with several stages the iteration count runs on across them
@@ -189,7 +187,7 @@ contains
             call cline_ref%set('oritype',         'ptcl3D')
             call cline_ref%set('objfun',          'cc')
             call cline_ref%set('ml_reg',          'no')
-            call cline_ref%set('mskfile',     MASK_FNAME)
+            call set_density_envelope(cline_ref)
             call cline_ref%set('maxits_rec',      params%maxits_rec)
             call cline_ref%set('mskdiam',         params%mskdiam)
             call cline_ref%set('pgrp',            'c1')
@@ -212,11 +210,10 @@ contains
             iter = cline_ref%get_iarg('endit') + 1
             stage_vol = 'tomo_stage'//int2str_pad(istage, 2)//'.mrc'
             call simple_copy_file(refine3D_state_vol_fname(1), stage_vol)
-            call make_mask(stage_vol)
         end do
-        ! the final map from the final poses, and the poses in both conventions
-        write(logfhandle,'(A)') '>>> REFINE_TOMO: FINAL MASKED PCG MAP'
-        call reconstruct(.true.)
+        ! the final map from the final poses on the last stage map's density envelope, and the poses in both conventions
+        write(logfhandle,'(A)') '>>> REFINE_TOMO: FINAL PCG MAP ON THE DENSITY ENVELOPE'
+        call reconstruct(.true., stage_vol)
         call simple_copy_file(refine3D_state_vol_fname(1),             string(FINAL_FBODY//'.mrc'))
         call simple_copy_file(refine3D_state_halfvol_fname(1, 'even'), string(FINAL_FBODY//'_even.mrc'))
         call simple_copy_file(refine3D_state_halfvol_fname(1, 'odd'),  string(FINAL_FBODY//'_odd.mrc'))
@@ -229,9 +226,11 @@ contains
 
     contains
 
-        ! reconstruct3D in this directory from the project's current poses, with the mask as PCG support
-        subroutine reconstruct( l_mask )
-            logical, intent(in) :: l_mask
+        ! reconstruct3D in this directory from the project's current poses, on the sphere or on the density envelope of
+        ! vol (its lag-one reference)
+        subroutine reconstruct( l_envelope, vol )
+            logical,                 intent(in) :: l_envelope
+            class(string), optional, intent(in) :: vol
             type(cmdline) :: cline_rec
             call cline_rec%set('prg',         'reconstruct3D')
             call cline_rec%set('projfile',    params%projfile)
@@ -242,25 +241,23 @@ contains
             call cline_rec%set('maxits_rec',  params%maxits_rec)
             call cline_rec%set('nthr',        params%nthr)
             call cline_rec%set('mkdir',       'no')
-            if( l_mask ) call cline_rec%set('mskfile', MASK_FNAME)
+            if( l_envelope )then
+                if( .not. present(vol) ) THROW_HARD('the density envelope needs its map; refine_tomo')
+                call cline_rec%set('vol1', vol)
+                call set_density_envelope(cline_rec)
+            endif
             call xrec3D%execute(cline_rec)
             call cline_rec%kill
         end subroutine reconstruct
 
-        ! density envelope of a map (automask3D at amsklp, grown by binwidth, soft edge), written as the PCG support
-        subroutine make_mask( vol_fname )
-            class(string), intent(in) :: vol_fname
-            type(image)     :: vol
-            type(image_msk) :: msk
-            integer         :: ldim(3), nvols
-            call find_ldim_nptcls(vol_fname, ldim, nvols)
-            call vol%new(ldim, params%smpd_crop)
-            call vol%read(vol_fname)
-            call msk%automask3D(params, vol, .false.)
-            call msk%write(string(MASK_FNAME))
-            call msk%kill
-            call vol%kill
-        end subroutine make_mask
+        ! PCG on the density envelope of the run's reference: automask3D at amsklp, grown by binwidth, soft edge
+        subroutine set_density_envelope( cline_child )
+            class(cmdline), intent(inout) :: cline_child
+            call cline_child%set('automsk',  'density')
+            call cline_child%set('envmsklp', params%amsklp)
+            call cline_child%set('binwidth', params%binwidth)
+            call cline_child%set('edge',     params%edge)
+        end subroutine set_density_envelope
 
         ! low-pass limit of a stage: geometric from lpstart to lpstop over nstages
         real function scheduled_lp( istage )

@@ -294,7 +294,7 @@ contains
         use simple_halfmap_diagnostics, only: write_support_provenance, read_support_provenance, &
             &remove_support_provenance
         use simple_test_utils,          only: assert_char
-        character(len=8), parameter :: KINDS(4) = [character(len=8) :: 'sphere', 'none', 'density', 'explicit']
+        character(len=8), parameter :: KINDS(3) = [character(len=8) :: 'sphere', 'none', 'density']
         type(string)      :: fname
         character(len=32) :: kind, solve
         logical           :: constrained, found, kind_found

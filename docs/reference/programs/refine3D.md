@@ -80,14 +80,14 @@ simple_exec prg=refine3D \
 | `ml_reg` | `yes` | ML regularization. Regularization (ML-style) based on the signal power. `yes` or `no`. |
 | `maxits_rec` | `2` | PCG maximum iterations. Maximum kernel PCG iterations; independent of refine3D outer maxits. |
 | `maxits_ml` | `0` | Regularized-solve PCG iterations. Coupled PCG iterations of the ML-regularized system from the closed-form Wiener start; 0 = closed form only. |
-| `mskfile` | — | PCG support-constraint mask volume. Real-space \[0,1\] mask volume installed as the hard support constraint of every PCG solve (the projected system P H P; experimental focused/support mode); spherical mskdiam support when absent. |
+| `mskfile` | — | Focus mask. Real-space \[0,1\] weights at the particles' box, in the reference's frame: the region whose detail drives alignment. Sets automsk=file, which needs a nonuniform filt_mode: the NU filter keeps its local cutoff inside the mask and takes its coarsest outside; the PCG support and every FSC mask stay the density envelope. |
 | `combine_eo` | `no` | Whether e/o references are combined for final alignment(yes\|no)\{no\}. Whether e/o references are combined for final alignment. `yes` or `no`. |
 
 ### Masking
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `automsk` | `no` | Refinement envelope mode. Density and nu use PCG density support. NU filtering tapers the cutoff with the density envelope (density) or the evidence envelope (nu). no uses spherical support. One of `density`, `nu`, `no`. |
+| `automsk` | `no` | Refinement envelope mode. Density, nu and file use PCG density support. NU filtering tapers the cutoff with the density envelope (density), the evidence envelope (nu) or the focus mask (file, set by mskfile). no uses spherical support. One of `density`, `nu`, `file`, `no`. |
 | `amsklp` | `8` Å | NU evidence smoothing limit. Smoothing scale for the NU evidence envelope in Angstroms. |
 | `nu_msk_sig` | `3` | NU envelope mask threshold. Evidence threshold in MADs above the solvent null; higher gives a tighter mask. |
 | `envfsc` | `no` | Mask-corrected iteration FSC. Correct each refinement iteration's FSC in the automsk mask by phase randomization and use that curve; requires automsk=density or nu. `yes` or `no`. |
