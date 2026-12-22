@@ -368,10 +368,29 @@ from the programs and parameter bindings they contain.
 Program constructors and program-input bindings use the client-neutral
 `visibility` argument. Required inputs are always Standard. Optional inputs
 start as Advanced but may explicitly select Standard, Advanced, or Developer
-according to their program context. Programs without an explicit value
-continue to default to Developer.
+according to their program context.
 
-Visibility changes presentation only. They must never change whether a CLI
+There are no releases: what is on `master` is what people install, so the
+level is what tells a user how far to trust a program or an option.
+
+- Standard and Advanced are proven: used on real data with results the
+  maintainer accepts. The two differ in who needs them, not in how well they
+  work.
+- Developer is everything else, and may change or be removed without notice.
+- New work starts as Developer, and so does an option that switches on
+  unproven behaviour in a proven program (`mlx`). Only the maintainer promotes
+  it. A change that adds or promotes one names the level in its hand-over.
+- When a program is promoted, its optional inputs are reviewed with it: a
+  Standard program whose options are all Developer shows none of them in a GUI.
+
+Every production program (`src/main/ui/simple`, `src/main/ui/single`) names
+its level in its constructor; `cli_chain` in the static gate fails on one that
+does not. The test programs of `simple_test_exec` carry none.
+
+The terminal shows the level too: `prg=list` and the usage text mark Advanced
+and Developer programs and inputs, and leave Standard ones unmarked.
+
+Visibility changes presentation only. It must never change whether a CLI
 key is accepted or how a program executes.
 
 ## User-facing text

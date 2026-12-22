@@ -44,8 +44,15 @@ Silent ones first: nothing reports these.
   it gives a process is defined, is an input of that program and has its default), the gate checks its
   keys are accepted, and `validate_stream_ui_contract` compares it with
   `production/stream_launcher_contract.json`.
-- Visibility is presentation only. Required inputs are Standard (anything else stops); optional
-  inputs default to Advanced, programs to Developer.
+- Visibility is presentation only, and tells users how far to trust a program or an option: Standard and
+  Advanced are proven on real data, Developer is everything else (policy, "Visibility"). New work, and an
+  option that switches on unproven behaviour, starts as Developer; only the maintainer promotes it. Name the
+  level of what you add in the hand-over. Required inputs are Standard (anything else stops); optional inputs
+  default to Advanced. When a program is promoted, review its optional inputs too: a GUI hides Developer ones.
+- Every production program names its `visibility=` in `%new`; `cli_chain` fails the gate without it. Test
+  programs carry none. `prg=list` and the usage text mark Advanced and Developer (`ui_visibility_mark`).
+- After a descriptor change: build, then `python3 scripts/command_reference.py`, which rewrites the pages of
+  `docs/reference/programs/` from the built registry; never edit those by hand.
 - Loud: `make_ui` runs in every front door and stops every program on a bad descriptor (summary
   30-100 characters, display name, placeholder form, a default outside its choices, a duplicate
   name, incomplete category). `simple_ui_visibility_tester.f90` pins input visibility. A test program's
@@ -54,7 +61,8 @@ Silent ones first: nothing reports these.
 ## Adding a program
 
 Descriptor in its category module (`simple/simple_ui_<cat>.f90`, `single/single_ui_<cat>.f90`,
-`simple_test/`) with the module's `UI_CATEGORY`, shared inputs from `simple_ui_params_common.f90`;
+`simple_test/`) with the module's `UI_CATEGORY` and, outside `simple_test/`, `visibility=UI_VIS_DEVELOPER`,
+shared inputs from `simple_ui_params_common.f90`;
 then a route (skill `simple-main-exec`) and a commander. Renames get no alias. Every step and what
 fails silently when it is missed: `references/cli_change_chain.md`.
 

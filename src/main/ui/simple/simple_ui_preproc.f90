@@ -42,26 +42,26 @@ contains
             &'is a program to assign optics groups',& ! descr long
             &'simple_exec',& ! executable
             &.true., &
-            &display_name='Assign Optics Groups') ! requires sp_project
+            &visibility=UI_VIS_STANDARD, display_name='Assign Optics Groups') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! parameter input/output
         call assign_optics_groups%add_input(UI_FILE, 'xmldir', 'dir', 'Directory containing per movie EPU XML files',&
-            & 'Directory containing per movie EPY XML files', 'e.g. /data/datasetid/xml', .false., '', &
-            &visibility=UI_VIS_DEVELOPER)
+            & 'Directory containing per movie EPU XML files', 'e.g. /data/datasetid/xml', .false., '', &
+            &visibility=UI_VIS_ADVANCED)
         call assign_optics_groups%add_input(UI_PARM, 'maxpop', 'num', 'Maximum number of movies/micrographs/stacks in each optics group',&
             & 'Maximum number of movies/micrographs/stacks in each optics group', 'e.g. 100', .false., '', &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call assign_optics_groups%add_input(UI_PARM, 'optics_offset', 'num', 'Numbering offset to apply to optics groups',&
             & 'Numbering offset to apply to optics groups. Aids with combining datasets', 'e.g. 10', .false., '', &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call assign_optics_groups%add_input(UI_PARM, 'tilt_thres', 'num', 'Threshold for hierarchical clustering of beamtilts',&
             & 'Threshold for hierarchical clustering of beamtilts', 'e.g 0.05', .false., 0.05, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call assign_optics_groups%add_input(UI_PARM, 'beamtilt', 'binary', 'Use beamtilts in optics group assignment',&
             &'Use beamtilt values (if found in EPU filenames) during optics group assignment(yes|no){yes}','', .false., 'yes', &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']), &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>
         ! <empty>
         ! search controls
@@ -217,12 +217,12 @@ contains
         ! PROGRAM SPECIFICATION
         call gen_pspecs_and_thumbs%new(&
             &'gen_pspecs_and_thumbs', & ! name
-            &'Correct anisotropic motion in movie frames',& ! summary
+            &'Generate power spectra and thumbnails of integrated movies',& ! summary
             &'is a distributed workflow for generating power spectra and thumbnails&
         & for imported integrated movies',& ! help
             &'simple_exec',& ! executable
             &.true., &
-            &display_name='Power Spectra and Thumbnails') ! requires sp_project
+            &visibility=UI_VIS_DEVELOPER, display_name='Power Spectra and Thumbnails') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
@@ -394,7 +394,7 @@ contains
         &labelled again and, after the rounds listed in retrain, the student trained again. Particles in junk classes &
         &are deselected at the end',& ! help
             &'simple_exec',& ! executable
-            &.true., display_name='Select Particles with the Class Student') ! requires sp_project
+            &.true., visibility=UI_VIS_DEVELOPER, display_name='Select Particles with the Class Student') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         call particle_sieving_2%add_input(UI_FILE, 'infile', 'file', 'Class-average CNN weights', &
             &'Weights file of the class-average CNN, exported by scripts/sscnn/export_fortran.py', &

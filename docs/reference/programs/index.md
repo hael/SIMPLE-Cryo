@@ -23,7 +23,7 @@ Single-particle cryo-EM, from movies to maps.
 | Program | What it does |
 | --- | --- |
 | [consolidate_particles](consolidate_particles.md) | Copies the active particles into one stack. *For developers.* |
-| [export_relion](export_relion.md) | Export a SIMPLE project for use in RELION. *For developers.* |
+| [export_relion](export_relion.md) | Export a SIMPLE project for use in RELION. |
 | [export_starproject](export_starproject.md) | Export a SIMPLE project and its metadata in STAR format. |
 | [extract_subproj](extract_subproj.md) | Extraction of a subproject of time-series of metallic nanoparticles. |
 | [fix_projfile](fix_projfile.md) | Bring a project from an earlier release to the current stack-index contract. *For developers.* |
@@ -34,9 +34,9 @@ Single-particle cryo-EM, from movies to maps.
 | [import_starproject](import_starproject.md) | Import project metadata from a STAR file into a SIMPLE project. |
 | [merge_projects](merge_projects.md) | Merge selected SIMPLE projects with compatible fields. |
 | [new_project](new_project.md) | Create a project directory and initialize its SIMPLE metadata file. |
-| [print_project_field](print_project_field.md) | Print a selected orientation field from a SIMPLE project. *For developers.* |
-| [print_project_info](print_project_info.md) | Print metadata and contents of a SIMPLE project. *For developers.* |
-| [prune_project](prune_project.md) | Discards deselected data from a project. *For developers.* |
+| [print_project_field](print_project_field.md) | Print a selected orientation field from a SIMPLE project. |
+| [print_project_info](print_project_info.md) | Print metadata and contents of a SIMPLE project. |
+| [prune_project](prune_project.md) | Discard deselected particles and stacks from a project. |
 | [reimport_particles](reimport_particles.md) | Re-import denoised particle stack. *For developers.* |
 | [replace_project_field](replace_project_field.md) | Hard substitution of project field. *For developers.* |
 | [select_micrographs](select_micrographs.md) | Select a micrograph subset from an existing project. |
@@ -50,11 +50,11 @@ Single-particle cryo-EM, from movies to maps.
 
 | Program | What it does |
 | --- | --- |
-| [assign_optics_groups](assign_optics_groups.md) | Assign optics groups from microscope metadata. *For developers.* |
+| [assign_optics_groups](assign_optics_groups.md) | Assign optics groups from microscope metadata. |
 | [ctf_estimate](ctf_estimate.md) | Fit CTF parameters from micrograph power spectra. |
 | [extract](extract.md) | Extract particle images from integrated micrographs. |
 | [fractionate_model](fractionate_model.md) | Generate 2D class averages or 3D reconstructions of particle fractions. |
-| [gen_pspecs_and_thumbs](gen_pspecs_and_thumbs.md) | Correct anisotropic motion in movie frames. *For developers.* |
+| [gen_pspecs_and_thumbs](gen_pspecs_and_thumbs.md) | Generate power spectra and thumbnails of integrated movies. *For developers.* |
 | [motion_correct](motion_correct.md) | Correct anisotropic motion and optionally dose-weight movie frames. |
 | [particle_sieving](particle_sieving.md) | Automatically retain high-quality particles with the sieving workflow. |
 | [particle_sieving_2](particle_sieving_2.md) | Sieve particles: a seed solve2D, CNN junk labels and the class student for the rest. *For developers.* |
@@ -129,9 +129,9 @@ Single-particle cryo-EM, from movies to maps.
 
 | Program | What it does |
 | --- | --- |
-| [enhance](enhance.md) | Enhance unprocessed half-maps with local agreement filtering and bounded sharpening. |
+| [enhance](enhance.md) | Enhance unprocessed half-maps with local agreement filtering and bounded sharpening. *For developers.* |
 | [postprocess](postprocess.md) | Sharpened, low-pass filtered display of a reconstructed state. |
-| [postprocess_pdb](postprocess_pdb.md) | Post-process a density map with its B-factor fitted inside a docked atomic-model envelope. |
+| [postprocess_pdb](postprocess_pdb.md) | Post-process a density map with its B-factor fitted inside a docked atomic-model envelope. *For developers.* |
 
 ### Filtering
 
@@ -147,13 +147,13 @@ Single-particle cryo-EM, from movies to maps.
 
 | Program | What it does |
 | --- | --- |
-| [binarize](binarize.md) | Binarization routines for volumes and stacks. *For developers.* |
+| [binarize](binarize.md) | Turn a volume or an image stack into binary masks. |
 | [convert](convert.md) | Convert image data between SPIDER and MRC formats. |
 | [ctf_correct](ctf_correct.md) | Correct particle CTFs in project. |
 | [ctfops](ctfops.md) | Apply a CTF transfer function to an image stack. |
 | [normalize](normalize.md) | Normalize an image stack or volume. |
 | [scale](scale.md) | Re-scaling MRC and SPIDER stacks and volumes. |
-| [split](split.md) | Split a stack into evenly sized substacks. *For developers.* |
+| [split](split.md) | Split a stack into evenly sized substacks. |
 | [split_stack](split_stack.md) | Split a project stack into a chosen number of substacks. *For developers.* |
 | [stack](stack.md) | Combine image files or stacks into one stack. |
 | [stackops](stackops.md) | Edit, filter, transform, or resample an image stack. |
@@ -186,7 +186,7 @@ Single-particle cryo-EM, from movies to maps.
 | [info_stktab](info_stktab.md) | Display the particle-stack entries listed in a stack-table file. |
 | [print_dose_weights](print_dose_weights.md) | Print dose weights used in motion correction. |
 | [print_fsc](print_fsc.md) | Print FSC file produced by REFINE3D. |
-| [print_magic_boxes](print_magic_boxes.md) | List FFT-efficient image sizes for a requested range. *For developers.* |
+| [print_magic_boxes](print_magic_boxes.md) | List FFT-efficient image sizes for a requested range. |
 
 ### Resolution Estimation
 
@@ -234,7 +234,7 @@ Single-particle cryo-EM, from movies to maps.
 
 | Program | What it does |
 | --- | --- |
-| [center](center.md) | Center a volume and propagate shifts to particle images. *For developers.* |
+| [center](center.md) | Center a volume and propagate shifts to particle images. |
 | [detect_calpha](detect_calpha.md) | Find candidate alpha-carbon positions with a built-in Buccaneer-style density target. |
 | [reproject](reproject.md) | Generate projections from a 3D volume at chosen orientations. |
 | [volops](volops.md) | Edit, filter, transform, or resample a 3D volume. |
@@ -288,7 +288,7 @@ Nanoparticle time series, the SINGLE workflows.
 | [autorefine3D_nano](autorefine3D_nano.md) | Automatically refine a metallic nanoparticle structure from particle images. |
 | [import_tilt_series](import_tilt_series.md) | Add an atomic electron tomography tilt series and its angles to a SIMPLE project. |
 | [refine3D_nano](refine3D_nano.md) | Refine a metallic nanoparticle structure from particle images. |
-| [refine_tomo](refine_tomo.md) | Refine the projection poses of an atomic electron tomography tilt series. |
+| [refine_tomo](refine_tomo.md) | Refine the projection poses of an atomic electron tomography tilt series. *For developers.* |
 | [solve3D_nano](solve3D_nano.md) | De novo 3D map determination for a nanoparticle data set. |
 
 ### Atom Analysis

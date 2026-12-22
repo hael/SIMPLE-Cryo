@@ -1,6 +1,6 @@
 ---
 name: simple-docs-site
-description: Use when writing, moving or editing SIMPLE's published documentation under docs/ (the MkDocs site at hael.github.io/SIMPLE-Cryo - algorithm chapters, guides, command reference, tutorials, release notes, installation), when a code change renames or removes something a docs/ page names, when linking between docs/ and AI_notes/, src/ or a skill, or when merging upstream edits made at the old paths under doc/ (moved to docs/ on 2026-12-03 and to AI_notes/ on 2026-12-17).
+description: Use when writing, moving or editing SIMPLE's published documentation under docs/ (the MkDocs site at hael.github.io/SIMPLE-Cryo - algorithm chapters, guides, command reference, tutorials, installation), when a code change renames or removes something a docs/ page names, when linking between docs/ and AI_notes/, src/ or a skill, or when merging upstream edits made at the old paths under doc/ (moved to docs/ on 2026-12-03 and to AI_notes/ on 2026-12-17).
 ---
 
 # `docs/`: the published documentation site
@@ -19,9 +19,10 @@ skill.
 | --- | --- |
 | Algorithm chapters: estimators, models, rationale | `docs/algorithms/` (`README.md`); heterogeneity in `heterogeneity_analysis/` |
 | Task-oriented guides: using SIMPLE, and developing it (debugging, git, cluster setup, Claude Code) | `docs/guides/` (`index.md`) |
-| One page per command: inputs, options, outputs, limitations | `docs/reference/` (`index.md`) |
+| Worked page of a command: examples, outputs, limitations | `docs/reference/` (`index.md`) |
+| One generated page per program: its inputs and their defaults | `docs/reference/programs/` (never edited; see Rules) |
 | Dataset walk-throughs | `docs/tutorials/<dataset>/index.md`, images in `images/` |
-| Release notes, installation, home page | `docs/release_notes/`, `docs/installation.md`, `docs/index.md` |
+| Installation, home page (there are no releases, so no release notes) | `docs/installation.md`, `docs/index.md` |
 | Logo, CSS, MathJax setup | `docs/assets/images/`, `docs/stylesheets/extra.css`, `docs/javascripts/mathjax.js` |
 | Sources of figures and slides, Word guides, the 2017 LaTeX tutorials | `docs/media/` (not published: `exclude_docs`) |
 
@@ -29,14 +30,14 @@ Moved on 2026-12-03: `doc/algorithms/**` to `docs/algorithms/**`; `doc/user_guid
 `docs/guides/project_workflows.md`; `doc/user_guide/simulated_workflows.md` and
 `doc/relocating_project_data.md` to `docs/guides/`; the six command pages of `doc/user_guide/`
 (`reconstruct3D_wave`, `reproject`, `simulate_movie`, `simulate_particles`, `simulate_scattering`,
-`update_project`) to `docs/reference/`; `doc/release_notes/` to `docs/release_notes/`; `doc/index.md` and
+`update_project`) to `docs/reference/`; `doc/index.md` and
 `doc/installation.md` rewritten as `docs/index.md` and `docs/installation.md`. Moved on 2026-12-17: the how-tos a
 person follows from `doc/how2s/` to `docs/guides/` (without the `how2` prefix), the developer media to
 `docs/media/`, and the rest of `doc/` to `AI_notes/`. There is no `doc/` any more (check `doc_layout`).
 
 `mkdocs.yml` has a `nav:`, the site's six tabs: Home, Get started (installation, quickstart, the development
-model, tutorials), User guide (the users' guides of `docs/guides/`), Algorithms, Reference (commands, release
-notes) and Develop (the developers' guides). A section's landing page is its `index.md` (`README.md` in
+model, tutorials), User guide (the users' guides of `docs/guides/`), Algorithms, Reference (commands) and
+Develop (the developers' guides). A section's landing page is its `index.md` (`README.md` in
 `algorithms/`), named first in the section without a title; `use_directory_urls: false` serves `page.md` as
 `page.html`. A new page gets a line in the `nav:` and, with one line, on its section's landing page
 (`docs/algorithms/README.md` keeps reading order). A page the `nav:` leaves out fails `mkdocs build --strict`
@@ -49,7 +50,7 @@ Silent ones first.
 - Every `.md` under `docs/` is published, except `docs/CLAUDE.md` and `docs/media/` (`exclude_docs` in
   `mkdocs.yml`). Never put an `AGENTS.md`, plan, scratch note or other agent file there; plans go to
   `AI_notes/notes/planned/` (`AI_notes/guides/how2write_agent_plans.md`).
-- A page carries none of the record's labels: no dates (release notes aside), section signs, verification
+- A page carries none of the record's labels: no dates, section signs, verification
   banners, `TODO`, or paths and names of the record (`AI_notes/...`, `notes/completed`). Where a page needs the
   record, one sentence says that the maintainers' record is in the `AI_notes` folder. A decision log, a measurement
   campaign or a ruling goes into the note; the page states the result and its reason. `human_docs` enforces it.
@@ -58,6 +59,10 @@ Silent ones first.
   A relative link out of `docs/` breaks on the site. Nothing checks an absolute URL, and files are renamed
   (`simple_rec3D_pcg_strategy.f90` became `simple_rec3D_exec.f90`), so run `scripts/check_docs_site.py` (below)
   after any rename.
+- `docs/reference/programs/` and the block between the markers in `mkdocs.yml` are written by
+  `python3 scripts/command_reference.py` from the UI registry of the build. To change such a page, change the
+  descriptor in `src/main/ui`, build, run the script. The fast gate runs it with `--check`, which also fails on a
+  help text that states another default than the registry.
 - Links inside `docs/` are relative (`[reconstruction](reconstruction.md)`, `../guides/index.md`).
 - Source pointers that are not links, as in a chapter's Implementation section, are repo-relative code spans:
   `src/main/volume/simple_reconstructor.f90`. They name code, never the record.

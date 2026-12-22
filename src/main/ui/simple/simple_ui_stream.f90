@@ -270,7 +270,7 @@ contains
             &'master process that forks streaming programs, collates metadata,'//& ! help
             &'communicates with Nice and provides job control',&
             &'simple_stream',& ! executable
-            &.false., display_name='Coordinate streaming jobs, metadata, and NICE communication') ! requires sp_project
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='Coordinate streaming jobs, metadata, and NICE communication') ! requires sp_project
         ! please note: globally declared inputs not used as allows custom descriptions for GUI
         ! image input/output
         call master%add_input(UI_FILE, 'dir_movies', 'dir',  'Input movies directory',   'Input movies directory',   '', .true.,  '', &
@@ -416,7 +416,7 @@ contains
             &'is a distributed workflow that executes motion_correct, ctf_estimate and pick'//& ! help
             &' in sequence',&
             &'simple_stream',& ! executable
-            &.true., display_name='Run streaming preprocessing as new data arrive') ! requires sp_project
+            &.true., visibility=UI_VIS_DEVELOPER, display_name='Run streaming preprocessing as new data arrive') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call preproc%add_input(UI_FILE, dir_movies, group="data", visibility=UI_VIS_STANDARD)

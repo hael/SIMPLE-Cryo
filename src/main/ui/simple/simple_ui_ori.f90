@@ -33,7 +33,7 @@ contains
         & to yes, then all nptcls orientations are assigned quasi-even projection directions and  random in-plane parameters.&
         & If nstates is set to some integer number > 0, then states are assigned randomly',&
             &'simple_exec',& ! executable
-            &.false., display_name='Create Orientation Files') ! requires sp_project
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='Create Orientation Files') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
@@ -91,7 +91,7 @@ contains
         & only the orientations assigned to state state are rotated. If mul is defined, the origin shifts are multiplied with mul.&
         & If zero=yes, then the shifts are zeroed',&
             &'simple_exec',& ! executable
-            &.false., display_name='Edit Orientations') ! requires sp_project
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='Edit Orientations') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
@@ -162,7 +162,7 @@ contains
         & tables (oritab and oritab2) are inputted, statistics of the distances between the orientations&
         & in the two documents are provided',&
             &'simple_exec',& ! executable
-            &.false., display_name='Orientation Statistics') ! requires sp_project
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='Orientation Statistics') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>

@@ -245,7 +245,7 @@ contains
             &'Analysis of class averages with k-medoids',& ! summary
             &'is a program for analyzing class averages with k-medoids',& ! help
             &'simple_exec',& ! executable
-            &.true., display_name='Match Class Averages') ! requires sp_project
+            &.true., visibility=UI_VIS_DEVELOPER, display_name='Match Class Averages') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
@@ -286,7 +286,7 @@ contains
             &'Analysis of class averages with k-medoids',& ! summary
             &'is a program for analyzing class averages with k-medoids',& ! help
             &'simple_exec',& ! executable
-            &.false., display_name='Match Image Stacks') ! requires sp_project
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='Match Image Stacks') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call match_stacks%add_input(UI_IMG, stk,  required_override=.true., &
@@ -326,7 +326,7 @@ contains
             &'Select particle clusters from a SIMPLE project',& ! summary
             &'is a program for selecting clusters from a project',& ! help
             &'simple_exec',& ! executable
-            &.true., display_name='Select Particle Clusters') ! requires sp_project
+            &.true., visibility=UI_VIS_DEVELOPER, display_name='Select Particle Clusters') ! requires sp_project
         ! TEMPLATE
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output

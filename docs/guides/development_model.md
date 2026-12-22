@@ -15,7 +15,11 @@ We recommend that you clone `master` and update it by pulling `master`. That is 
 Pulling `master` does not give you unfinished or untested code: every change has passed the checks below, and the
 nightly runs show the next morning whether something broke.
 
-There is no release branch now. One will be offered later; until then, `master` is the version to install.
+There are no releases and no release branch: `master` is the version to install.
+
+New programs and options reach `master` before they are proven on real data. They are labelled *developer* until then,
+in the graphical interface, in the lists that `simple_exec` prints and in the
+[command reference](../reference/index.md). For results you rely on, use the programs and options without that label.
 
 ## The checks a change passes
 

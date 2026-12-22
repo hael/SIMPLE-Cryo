@@ -4,6 +4,8 @@
 
 **Post-process with Atomic-Model Envelope.** `postprocess_pdb` docks PDB-derived density to the input map over 100-20 Angstroms and builds a soft envelope with a six-pixel cosine edge, inside which the global B-factor is fitted. The display is the input map with half-map FSC weighting, B-factor sharpening and low-pass filtering at the FSC=0.143 cutoff. No mask is applied: the map keeps the window of its reconstruction, and a map reconstructed on a density or explicit window is refused. Requires matching &lt;map&gt;_even and &lt;map&gt;_odd half-maps beside the input volume; their unmasked FSC determines the filter and the cutoff. Writes &lt;map&gt;_lp, &lt;map&gt;_pproc, the simulated and docked model densities, and a binary FSC curve.
 
+This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
+
 ```text
 simple_exec prg=postprocess_pdb \
   vol1=<file> \

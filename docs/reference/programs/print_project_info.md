@@ -4,8 +4,6 @@
 
 **Print Project Information.** `print_project_info` is a program prints information about a \*.simple project file.
 
-This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
-
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 
 ```text

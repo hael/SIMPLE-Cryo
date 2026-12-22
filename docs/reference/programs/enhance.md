@@ -4,6 +4,8 @@
 
 **Enhance Half-maps.** `enhance` is a deterministic, model-free half-map postprocessor. It estimates outer-shell noise and a conservative molecular envelope, derives local FSC support in overlapping tapered windows, applies FSC-derived Wiener suppression and bounded local Guinier sharpening, and overlap-adds the windows. It writes outvol plus matching _confidence, _locres and _envelope maps. All outputs are interpretation products; only the input half-maps retain resolution authority.
 
+This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
+
 ```text
 simple_exec prg=enhance \
   vol_even=<file> \

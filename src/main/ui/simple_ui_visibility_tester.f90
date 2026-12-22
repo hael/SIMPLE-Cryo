@@ -13,12 +13,12 @@ use simple_string,              only: string
 use simple_ui,                  only: make_ui, make_test_ui, get_prg_ptr, get_test_prg_ptr
 use simple_ui_param,            only: UI_PLACEHOLDER_MAX_LEN, ui_param
 use simple_ui_program,          only: UI_DISPLAY_NAME_MAX_LEN, UI_FILE, UI_PARM, UI_SUMMARY_MAX_LEN, &
-    &category_descriptor, ui_cli_param_choices, ui_cli_param_summary, ui_program, ui_program_input, &
+    &category_descriptor, ui_cli_input_summary, ui_cli_param_choices, ui_cli_param_summary, ui_program, ui_program_input, &
     &ui_activation, ui_activation_equals_any
 use simple_ui_default_values,   only: get_ui_default
 use simple_ui_descriptor_types, only: ui_choices
 use simple_ui_visibility,       only: UI_VIS_STANDARD, UI_VIS_ADVANCED, UI_VIS_DEVELOPER, &
-    &ui_visibility_is_valid, ui_visibility_name
+    &ui_visibility_is_valid, ui_visibility_mark, ui_visibility_name
 implicit none
 private
 public :: run_all_ui_visibility_tests
@@ -51,6 +51,9 @@ contains
         call assert_char('standard',  ui_visibility_name(UI_VIS_STANDARD),  'standard visibility name')
         call assert_char('advanced',  ui_visibility_name(UI_VIS_ADVANCED),  'advanced visibility name')
         call assert_char('developer', ui_visibility_name(UI_VIS_DEVELOPER), 'developer visibility name')
+        call assert_char('',             ui_visibility_mark(UI_VIS_STANDARD),  'the terminal shows no mark for standard')
+        call assert_char(' [advanced]',  ui_visibility_mark(UI_VIS_ADVANCED),  'the terminal marks advanced')
+        call assert_char(' [developer]', ui_visibility_mark(UI_VIS_DEVELOPER), 'the terminal marks developer')
     end subroutine test_visibility_levels
 
     ! labels, help, unit inference, placeholders, choices and CLI summaries of single parameters
@@ -140,11 +143,19 @@ contains
     ! a program descriptor: display name, category, input visibility, groups, activation, overrides, requirements
     subroutine test_program_descriptor()
         type(string), allocatable :: supplied_keys(:)
-        type(ui_param)   :: param
-        type(ui_program) :: ui_prg
+        type(ui_param)         :: param
+        type(ui_program)       :: ui_prg
+        type(ui_program_input) :: input
         write(*,'(A)') 'test_program_descriptor'
         call param%set_param('binary_param', 'binary', 'Binary parameter', 'Binary parameter help', &
             &'', .true., '', choices=ui_choices([character(len=3) :: 'yes', 'no']))
+        input%param      = param
+        input%visibility = UI_VIS_STANDARD
+        cli_text = ui_cli_input_summary(input)
+        call assert_char('Binary parameter (yes|no)', cli_text%to_char(), 'usage text of a standard input')
+        input%visibility = UI_VIS_DEVELOPER
+        cli_text = ui_cli_input_summary(input)
+        call assert_char('Binary parameter (yes|no) [developer]', cli_text%to_char(), 'usage text of a developer input')
         call ui_prg%new('test_program', 'Test program', 'Test program help', 'simple_exec', .false., &
             &visibility=UI_VIS_STANDARD, display_name='Test Program Title')
         call assert_char('Test program', ui_prg%summary%to_char(), 'program short text is the summary')

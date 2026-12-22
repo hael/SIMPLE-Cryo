@@ -4,8 +4,6 @@
 
 **Print a Project Field.** `print_project_field` is a program for printing an orientation field in the project data structure (segment in \*.simple project file).
 
-This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
-
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 
 ```text
@@ -19,7 +17,7 @@ simple_exec prg=print_project_field \
 | --- | --- |
 | `oritype` | Oritype segment in project. One of `mic`, `stk`, `ptcl2D`, `cls2D`, `cls3D`, `ptcl3D`, `out`, `projinfo`, `jobproc`, `compenv`. |
 
-## Developer options
+## Advanced options
 
 | Input | Default | Description |
 | --- | --- | --- |

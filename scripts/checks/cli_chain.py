@@ -23,6 +23,10 @@ first try, so this check fails the gate on each of these:
 - a program of simple_private_exec that has neither a public UI descriptor nor an
   entry in src/main/ui/simple_private_prgs.f90 (its command line is never checked),
   a table entry no dispatch case runs, or a name in the table twice;
+- a program descriptor of src/main/ui/simple or src/main/ui/single whose constructor names
+  no visibility: its level (Standard, Advanced, Developer) is a statement about how far
+  it is proven, so it is written down, not left to the default (the test programs of
+  src/main/ui/simple_test carry none);
 - a retired value of a key (RETIRED_VALUES) named as a word in src/, production/ or
   docs/: release 4 keeps no alias, so a retired value is gone from the code and the
   pages, not only from the choices.
@@ -70,6 +74,7 @@ PRIVATE_PRGS = os.path.join('src', 'main', 'ui', 'simple_private_prgs.f90')
 PRIVATE_DRIVER = os.path.join('production', 'simple_private_exec_driver.f90')
 CMDLINE = os.path.join('src', 'main', 'params', 'simple_cmdline.f90')
 SELF = os.path.join('scripts', 'checks', 'cli_chain.py')
+LABELLED_UI_DIRS = ('simple', 'single')
 UI_JSON = os.path.join('src', 'main', 'ui', 'simple_ui.f90')
 
 
@@ -183,6 +188,25 @@ def ui_inputs(root):
         for key in re.findall(r"(?:%push_(?:req|opt)_key|\bpush_(?:req|opt))\(\s*'([^']+)'", text):
             inputs.append((key, rel))
     return inputs, unresolved, binary
+
+
+def unlabelled_programs(root):
+    """(file, line, program) of every production descriptor whose %new names no visibility; the number read."""
+    out = []
+    nread = 0
+    for rel in fortran_files(root, UI_DIR):
+        if os.path.basename(os.path.dirname(rel)) not in LABELLED_UI_DIRS or rel.endswith('_tester.f90'):
+            continue
+        text = read(root, rel)
+        for match in re.finditer(r"^[ \t]*call\s+\w+%new\((?:[^\n]*&[ \t]*(?:![^\n]*)?\n)*[^\n]*", text, re.M | re.I):
+            # a help text runs over several lines, so join the lines before the strings and the comment go
+            call = re.sub(r"&[ \t]*(?:![^\n]*)?\n[ \t]*&?", ' ', match.group(0))
+            literals = re.findall(r"'((?:[^']|'')*)'", call)
+            code = re.sub(r"'(?:[^']|'')*'", "''", call).split('!')[0]
+            nread += 1
+            if not re.search(r'\bvisibility\s*=', code, re.I):
+                out.append((rel, text[:match.start()].count('\n') + 1, literals[0] if literals else '?'))
+    return out, nread
 
 
 def stream_launcher_keys(root):
@@ -316,6 +340,14 @@ def run(ctx):
             reported.add((key, rel))
             errors.append('%s: input %s is no accepted key: giving it stops the program' % (rel, key))
 
+    # every production program states its level
+    unlabelled, nprograms = unlabelled_programs(root)
+    if not nprograms:
+        errors.append('%s: no program descriptor found in %s' % (UI_DIR, ' or '.join(LABELLED_UI_DIRS)))
+    for rel, lineno, name in unlabelled:
+        errors.append('%s:%d: program %s states no visibility: add visibility=UI_VIS_DEVELOPER, or the level the '
+                      'maintainer chose (ui_layer_policy.md, Visibility)' % (rel, lineno, name))
+
     # the hand-written stream launcher names accepted keys only
     launcher = stream_launcher_keys(root)
     for key, lineno in launcher:
@@ -345,6 +377,7 @@ def run(ctx):
             sys.stderr.write('  ' + error + '\n')
         return 1
     print('Command-line chain consistent: %d accepted keys, %d bindings, %d UI inputs, %d stream launcher keys, '
-          '%d private programs.' % (len(accepted), len(bound), len(inputs), len(launcher), len(dispatched)))
+          '%d private programs, %d labelled programs.' % (len(accepted), len(bound), len(inputs), len(launcher),
+                                                       len(dispatched), nprograms))
     return 0
 

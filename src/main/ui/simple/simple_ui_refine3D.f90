@@ -163,7 +163,7 @@ contains
         ! computer controls
         call refine3D%add_input(UI_COMP, nparts, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
         call refine3D%add_input(UI_COMP, nthr,   required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
-        call refine3D%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_ADVANCED)
+        call refine3D%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
         call refine3D%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
         call refine3D%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
         ! add to ui_hash

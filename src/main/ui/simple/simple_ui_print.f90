@@ -192,7 +192,7 @@ contains
             &'List FFT-efficient image sizes for a requested range',& ! summary
             &'is a program for printing magic box sizes (fast FFT)',& ! help
             &'simple_exec',& ! executable
-            &.false., display_name='List FFT-Efficient Box Sizes') ! requires sp_project
+            &.false., visibility=UI_VIS_STANDARD, display_name='List FFT-Efficient Box Sizes') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
@@ -202,7 +202,7 @@ contains
         call print_magic_boxes%add_input(UI_PARM, box, &
             &visibility=UI_VIS_STANDARD)
         call print_magic_boxes%add_input(UI_PARM, moldiam, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>
         ! <empty>
         ! search controls

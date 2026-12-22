@@ -4,15 +4,13 @@
 
 **Export to RELION.** `export_relion` is a program to export simple project to relion.
 
-This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
-
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 
 ```text
 simple_exec prg=export_relion
 ```
 
-## Developer options
+## Advanced options
 
 | Input | Default | Description |
 | --- | --- | --- |

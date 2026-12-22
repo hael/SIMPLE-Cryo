@@ -413,7 +413,7 @@ contains
             &'is a program for the class averages and the individual (rotated and shifted) particles part of the classto to individual stacks',& ! help
             &'simple_exec',& ! executable
             &.true., &
-            &display_name='Write Class Members') ! requires sp_project
+            &visibility=UI_VIS_DEVELOPER, display_name='Write Class Members') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>

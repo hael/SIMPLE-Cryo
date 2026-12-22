@@ -26,7 +26,7 @@ contains
             &'is a program for validation of reference-based picking',& ! help
             &'simple_exec',& ! executable
             &.false., &
-            &display_name='Validate Reference-Based Picking') ! requires sp_project
+            &visibility=UI_VIS_DEVELOPER, display_name='Validate Reference-Based Picking') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call check_refpick%add_input(UI_FILE, 'filetab', 'file', 'List of files', 'List of files (*.mrcs) to process', 'e.g. mics.txt', .true., '', &
@@ -161,7 +161,7 @@ contains
             &'is a program to validate the PDB atomic model given a 3D experimental density map in MRC',& ! descr long
             &'simple_exec',& ! executable
             &.false., &
-            &display_name='Validate an Atomic Model') ! requires sp_project
+            &visibility=UI_VIS_DEVELOPER, display_name='Validate an Atomic Model') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call model_validate%add_input(UI_IMG, 'vol1', 'file', 'Experimental volume',  'Experimental volume',  'vol.mrc file', .true., '', &

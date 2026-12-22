@@ -4,8 +4,6 @@
 
 **List FFT-Efficient Box Sizes.** `print_magic_boxes` is a program for printing magic box sizes (fast FFT).
 
-This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
-
 ```text
 simple_exec prg=print_magic_boxes \
   smpd=<number> \
@@ -19,7 +17,7 @@ simple_exec prg=print_magic_boxes \
 | `smpd` | Sampling distance. Distance between neighbouring pixels in Angstroms. |
 | `box` | Particle box size(in pixels), even. |
 
-## Developer options
+## Advanced options
 
 | Input | Default | Description |
 | --- | --- | --- |

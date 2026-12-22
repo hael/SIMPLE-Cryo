@@ -27,7 +27,7 @@ contains
             &'spherical masking with automatic diameter estimation',& ! summary
             &'is a program for automated spherical masking',& ! help
             &'simple_exec',& ! executable
-            &.false., display_name='Automatic Spherical Mask') ! requires sp_project
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='Automatic Spherical Mask') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call auto_spher_mask%add_input(UI_IMG, 'vol1', 'file', 'Odd volume',  'Odd volume',  'vol1.mrc file', .true., '', &

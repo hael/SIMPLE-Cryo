@@ -94,26 +94,26 @@ contains
             &'Export a SIMPLE project for use in RELION',& ! summary
             &'is a program to export simple project to relion',&
             &'simple_exec',& ! executable
-            &.true., display_name='Export to RELION') ! requires sp_project
+            &.true., visibility=UI_VIS_STANDARD, display_name='Export to RELION') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
         ! parameter input/output
         call export_relion%add_input(UI_PARM, 'tiltgroupmax', 'num', 'Max movies in a tilt/optics group', &
             'Sub-divide beamtilt/optics groups', '0', .false., 0.0, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call export_relion%add_input(UI_PARM, 'reliongroups', 'num', 'Number of Relion groups based on defocus', &
             'Divide particles into X groups based on defocus for relion', '# micrographs', .false., 0.0, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call export_relion%add_input(UI_FILE, 'xmlloc', 'file', 'Pathname of EPU XML files',&
             'Pathname of EPU XML files ', 'e.g. /data/xml', .false., 'NONE', &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call export_relion%add_input(UI_PARM, 'tilt_thres', 'num', 'Distance threshold',&
             'Distance threshold for hierarchical clustering of beamtilt/shift groups ', '{0.05}', .false., 0.05, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call export_relion%add_input(UI_PARM, 'optics_offset', 'num', 'Offset to apply to optics group numbering', &
             'Offset to apply to optics group numbering', '{0}', .false., 0.0, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         ! <empty>
         ! search controls
         ! <empty>
@@ -436,7 +436,7 @@ contains
         &exactly one image per row. Anything it cannot prove is reported and the input is left unchanged; otherwise it &
         &replaces the input project after writing the repaired project successfully', & ! help
             &'simple_exec',& ! executable
-            &.true., display_name='Fix Project Stack Indices') ! requires sp_project
+            &.true., visibility=UI_VIS_DEVELOPER, display_name='Fix Project Stack Indices') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
@@ -527,7 +527,7 @@ contains
             &'is a program for printing an orientation field in the project data structure (segment in *.simple project file)',& ! help
             &'simple_exec',& ! executable
             &.true., &
-            &display_name='Print a Project Field') ! requires sp_project
+            &visibility=UI_VIS_STANDARD, display_name='Print a Project Field') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
@@ -536,14 +536,14 @@ contains
             &visibility=UI_VIS_STANDARD)
         call print_project_field%add_input(UI_PARM, 'json',     'binary', 'output in JSON format', 'output in JSON format','', .false., 'no', &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']), &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call print_project_field%add_input(UI_PARM, 'boxes',    'binary', 'output coordinates in JSON format', 'output coordinates in JSON format','', .false., 'no', &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']), &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call print_project_field%add_input(UI_PARM, 'sort',     'string', 'sort oris on key', 'sort oris on key', 'e.g. ctfres', .false., '', &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call print_project_field%add_input(UI_PARM, 'plot_key', 'string', 'plot plot_key on , sort on x', 'plot plot_key on , sort on x', 'e.g. dfx', .false., '', &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>
         ! <empty>
         ! search controls
@@ -567,7 +567,7 @@ contains
             &'is a program prints information about a *.simple project file',& ! help
             &'simple_exec',& ! executable
             &.true., &
-            &display_name='Print Project Information') ! requires sp_project
+            &visibility=UI_VIS_STANDARD, display_name='Print Project Information') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call print_project_info%add_input(UI_FILE, projfile, required_override=.true., visibility=UI_VIS_STANDARD)
@@ -592,16 +592,16 @@ contains
         ! PROGRAM SPECIFICATION
         call prune_project%new(&
             &'prune_project',& ! name
-            &'discards deselected data from a project',& ! summary
+            &'Discard deselected particles and stacks from a project',& ! summary
             &'is a program for discarding deselected data (particles,stacks) from a project',& ! help
             &'simple_exec',& ! executable
-            &.true., display_name='Prune Deselected Data') ! requires sp_project
+            &.true., visibility=UI_VIS_STANDARD, display_name='Prune Deselected Data') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
         ! parameter input/output
         call prune_project%add_input(UI_PARM, 'state', 'num', 'State index', 'Index of state to extract', 'give state index', .false., 1., &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>
         ! <empty>
         ! search controls
@@ -625,7 +625,7 @@ contains
             &'hard substitution of project field',& ! summary
             &'is a program for hard substitution of project field, for development purposes',& ! help
             &'simple_exec',& ! executable
-            &.false., display_name='Replace a Project Field') ! requires sp_project
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='Replace a Project Field') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
@@ -868,7 +868,7 @@ contains
             &'Zero particle shifts in a SIMPLE project',& ! summary
             &'is a program that zeroes the shifts in the ptcl2D/ptcl3D fields in the project',& ! help
             &'simple_exec',& ! executable
-            &.true., display_name='Zero Particle Shifts') ! requires sp_project
+            &.true., visibility=UI_VIS_DEVELOPER, display_name='Zero Particle Shifts') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>
@@ -897,7 +897,7 @@ contains
             &'is a program for writing a filetable of selected micrographs',& ! help
             &'simple_exec',& ! executable
             &.true., &
-            &display_name='Write Micrograph File Table') ! requires sp_project
+            &visibility=UI_VIS_DEVELOPER, display_name='Write Micrograph File Table') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call write_mic_filetab%add_input(UI_FILE, 'fname', 'file', 'Filename micrograph list', 'Filename for list of micrograph files (*.mrc)', 'e.g. mics.txt', .true., '', &
@@ -927,7 +927,7 @@ contains
             &'Re-import denoised particle stack',& ! summary
             &'is a program for replacing the project particle stack while preserving particle/class metadata',&
             &'simple_exec',& ! executable
-            &.true., display_name='Re-Import Particles') ! requires sp_project
+            &.true., visibility=UI_VIS_DEVELOPER, display_name='Re-Import Particles') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         call reimport_particles%add_input(UI_IMG, 'stk', 'file', 'Denoised particle stack',&
             &'Denoised particle stack to replace the project stack', 'e.g. denoised.mrcs', .true., '', &

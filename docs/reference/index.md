@@ -35,3 +35,7 @@ List the available programs and inspect a program's inputs with:
 simple_exec prg=list
 simple_exec prg=reproject usage=yes
 ```
+
+Both mark what is not for everyday use: `[advanced]` is for experienced users or less common workflows, and
+`[developer]` is experimental or diagnostic and may change or be removed. Anything without a mark belongs to the usual
+workflow. The marks only inform: every program and input runs the same way whatever its mark.

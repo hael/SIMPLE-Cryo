@@ -56,7 +56,7 @@ contains
         call solve3D%add_input(UI_MASK, nu_evidence_lp, group='mask', visibility=UI_VIS_ADVANCED)
         call solve3D%add_input(UI_MASK, nu_msk_sig, group='mask', visibility=UI_VIS_ADVANCED)
         call solve3D%add_input(UI_MASK, envfsc, group='mask', visibility=UI_VIS_ADVANCED)
-        call solve3D%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_ADVANCED)
+        call solve3D%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
         call solve3D%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
         call solve3D%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
         ! add to ui_hash

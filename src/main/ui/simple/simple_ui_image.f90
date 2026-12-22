@@ -35,10 +35,10 @@ contains
         class(ui_hash), intent(inout) :: prgtab
         call binarize%new(&
             &'binarize',& ! name
-            &'Binarization routines for volumes and stacks',& ! help
-            &'Binarization routines for volumes and stacks',& ! help
+            &'Turn a volume or an image stack into binary masks',& ! summary
+            &'is a program for binarizing volumes and image stacks',& ! help
             &'simple_exec',& ! executable
-            &.false., display_name='Binarize Images or Volumes') ! requires sp_project
+            &.false., visibility=UI_VIS_STANDARD, display_name='Binarize Images or Volumes') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call ctf_correct%add_input(UI_IMG, outstk, &
@@ -46,17 +46,17 @@ contains
         ! parameter input/output
         call binarize%add_input(UI_PARM, 'fill_holes', 'binary', 'Fill holes', 'Fill holes(yes|no){no}','', .false., 'no', &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']), &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call binarize%add_input(UI_PARM, 'ndev', 'num', 'Binarization threshold', 'Binarization threshold in # sigmas', '# sigmas', .false., 0., &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call binarize%add_input(UI_PARM, 'winsz', 'num', 'Half-window size', 'Half-window size(in pixels)', 'winsz in pixels', .false., 15.0, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         call binarize%add_input(UI_IMG, 'vol1', 'file', 'Volume', 'Volume to binarize',&
             & 'input volume e.g. vol.mrc', .false., '', &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_STANDARD)
         call binarize%add_input(UI_IMG, 'stk', 'file', 'Stack', 'Stack to binarize',&
             & 'input stack e.g. imgs.mrcs', .false., '', &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_STANDARD)
         call binarize%add_requirement('input', 'Input data', 'Supply either a volume or an image stack.', &
             [character(len=4) :: 'vol1', 'stk'], max_selected=1)
         ! search controls
@@ -425,7 +425,7 @@ contains
             &'Split a stack into evenly sized substacks',& ! summary
             &'is a program for splitting a stack into evenly partitioned substacks',& ! help
             &'simple_exec',& ! executable
-            &.false., display_name='Split a Stack') ! requires sp_project
+            &.false., visibility=UI_VIS_STANDARD, display_name='Split a Stack') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call split_%add_input(UI_IMG, stk, required_override=.true., &
@@ -456,7 +456,7 @@ contains
             &'Split a project stack into a chosen number of substacks',& ! summary
             &'is a program for splitting a stack into nparts substacks',& ! help
             &'simple_exec',& ! executable
-            &.true., display_name='Split a Project Stack') ! requires sp_project
+            &.true., visibility=UI_VIS_DEVELOPER, display_name='Split a Project Stack') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         ! <empty>

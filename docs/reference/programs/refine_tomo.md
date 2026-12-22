@@ -4,6 +4,8 @@
 
 **Refine Tilt Series.** `refine_tomo` is a workflow that reconstructs on the sphere, masks the density, reconstructs on that mask and refines every projection's rotation and shift continuously in a short pass at a fixed low-pass limit.
 
+This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
+
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 
 ```text

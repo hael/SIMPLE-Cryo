@@ -28,7 +28,6 @@ single_exec prg=tseries_track_particles \
 | Input | Default | Description |
 | --- | --- | --- |
 | `neg` | `yes` | Invert contrast. `yes` or `no`. |
-| `tester` | `no` | Write periodic tester-mode outputs. Periodically write masked reference images and registered particle chunks for debugging. `no` or `yes`. |
 | `fromf` | `1` | Frame to start tracking from. |
 | `offset` | `20` pixels | Shift half-width search bound(in pixels). |
 | `nframesgrp` | `50` | Number of contigous frames to average. # contigous frames to average before tracking. |
@@ -36,3 +35,9 @@ single_exec prg=tseries_track_particles \
 | `cenlp` | `5` Å | Centering low-pass limit. Limit for low-pass filter used in binarisation prior to determination of the center of gravity of the particle and centering. |
 | `filter` | `nlmean` | Alternative filter for particle tracking. One of `no`, `tv`, `nlmean`. |
 | `hp` | `100` Å | High-pass limit. High-pass resolution limit. |
+
+## Developer options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `tester` | `no` | Write periodic tester-mode outputs. Periodically write masked reference images and registered particle chunks for debugging. `no` or `yes`. |

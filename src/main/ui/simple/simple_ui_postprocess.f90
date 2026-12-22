@@ -73,7 +73,7 @@ contains
             &'matching _confidence, _locres and _envelope maps. All outputs are interpretation products; only the input '//&
             &'half-maps retain resolution authority',&
             &'simple_exec',&
-            &.false., visibility=UI_VIS_STANDARD, display_name='Enhance Half-maps')
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='Enhance Half-maps')
         call enhance%add_input(UI_IMG, 'vol_even', 'file', 'Even half-map', &
             &'Unprocessed even half-map with independent noise', 'even_half.mrc file', .true., '', &
             &visibility=UI_VIS_STANDARD)
@@ -102,7 +102,7 @@ contains
             &'volume; their unmasked FSC determines the filter and the cutoff. Writes <map>_lp, <map>_pproc, the '//&
             &'simulated and docked model densities, and a binary FSC curve.',&
             &'simple_exec',&
-            &.false., visibility=UI_VIS_STANDARD, display_name='Post-process with Atomic-Model Envelope')
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='Post-process with Atomic-Model Envelope')
         call postprocess_pdb%add_input(UI_IMG, 'vol1', 'file', 'Volume', &
             &'Input density map with matching _even and _odd half-maps in the same directory', &
             &'e.g. map.mrc', .true., '', visibility=UI_VIS_STANDARD)

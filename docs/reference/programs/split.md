@@ -4,8 +4,6 @@
 
 **Split a Stack.** `split` is a program for splitting a stack into evenly partitioned substacks.
 
-This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
-
 ```text
 simple_exec prg=split \
   stk=<file> \

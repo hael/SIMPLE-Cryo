@@ -49,9 +49,9 @@ route, the NICE web interface and the build without Pixi.
 
 SIMPLE is developed in `master` by continuous integration and continuous delivery: every change is built and tested
 automatically, when it is pushed and again every night. We recommend that you clone `master` and update it with
-`git pull --ff-only` and `pixi run build`, which is how you get the latest developments. A release branch will be
-offered later. [How SIMPLE is developed](https://hael.github.io/SIMPLE-Cryo/guides/development_model.html) describes
-the checks.
+`git pull --ff-only` and `pixi run build`, which is how you get the latest developments. There are no
+releases. [How SIMPLE is developed](https://hael.github.io/SIMPLE-Cryo/guides/development_model.html) describes the
+checks.
 
 ## Tests on real data
 

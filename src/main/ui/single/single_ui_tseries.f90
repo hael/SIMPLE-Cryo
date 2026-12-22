@@ -45,7 +45,7 @@ contains
         call tseries_track_particles%add_input(UI_PARM, 'tester', 'multi', 'Write periodic tester-mode outputs',&
             &'Periodically write masked reference images and registered particle chunks for debugging(no|yes){no}','', .false., 'no', &
             &choices=ui_choices([character(len=3) :: 'no', 'yes']), &
-            &visibility=UI_VIS_ADVANCED)
+            &visibility=UI_VIS_DEVELOPER)
         call tseries_track_particles%add_input(UI_PARM, 'fromf', 'num', 'Frame to start tracking from', 'Frame to start tracking from', 'frame index', .false., 0., &
             &visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>

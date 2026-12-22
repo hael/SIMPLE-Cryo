@@ -27,21 +27,21 @@ contains
             &'Center a volume and propagate shifts to particle images',& ! summary
             &'is a program for centering a volume and mapping the shift parameters back to the particle images',& ! help
             &'simple_exec',& ! executable
-            &.false., display_name='Center a Volume') ! requires sp_project
+            &.false., visibility=UI_VIS_STANDARD, display_name='Center a Volume') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
         call center%add_input(UI_IMG, 'vol1', 'file', 'Volume', 'Volume to center', &
             & 'input volume e.g. vol.mrc', .false., '', &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_STANDARD)
         call center%add_input(UI_IMG, stk, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_STANDARD)
         ! parameter input/output
         call center%add_input(UI_PARM, smpd, &
             &visibility=UI_VIS_STANDARD)
         call center%add_input(UI_FILE, oritab, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_STANDARD)
         call center%add_input(UI_FILE, outfile, &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>
         ! <empty>
         ! search controls
@@ -50,7 +50,7 @@ contains
         call center%add_input(UI_FILT, 'cenlp', 'num', 'Centering low-pass limit', 'Limit for low-pass filter used in binarisation &
         &prior to determination of the center of gravity of the reference volume(s) and centering', 'centering low-pass limit in &
         &Angstroms{30}', .false., 30., &
-            &visibility=UI_VIS_DEVELOPER)
+            &visibility=UI_VIS_ADVANCED)
         ! mask controls
         ! <empty>
         ! computer controls

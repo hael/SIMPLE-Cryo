@@ -9,6 +9,7 @@ integer, parameter, public :: UI_VIS_DEVELOPER = 3
 
 public :: ui_visibility_is_valid
 public :: ui_visibility_name
+public :: ui_visibility_mark
 
 contains
 
@@ -33,5 +34,16 @@ contains
                 name = 'invalid'
         end select
     end function ui_visibility_name
+
+    ! what the terminal shows behind a program or an input of this level: nothing for Standard
+    pure function ui_visibility_mark( visibility ) result( mark )
+        integer, intent(in) :: visibility
+        character(len=:), allocatable :: mark
+        if( visibility == UI_VIS_STANDARD )then
+            mark = ''
+        else
+            mark = ' ['//trim(ui_visibility_name(visibility))//']'
+        endif
+    end function ui_visibility_mark
 
 end module simple_ui_visibility

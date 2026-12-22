@@ -2,9 +2,7 @@
 
 <!-- Written by scripts/command_reference.py from the program registry. Do not edit. -->
 
-**Binarize Images or Volumes.** Binarization routines for volumes and stacks.
-
-This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
+**Binarize Images or Volumes.** `binarize` is a program for binarizing volumes and image stacks.
 
 ```text
 simple_exec prg=binarize \
@@ -24,7 +22,7 @@ simple_exec prg=binarize \
 | `vol1` | Volume to binarize. |
 | `stk` | Stack to binarize. |
 
-## Developer options
+## Advanced options
 
 | Input | Default | Description |
 | --- | --- | --- |

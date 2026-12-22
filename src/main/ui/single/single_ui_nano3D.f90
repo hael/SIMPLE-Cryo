@@ -246,7 +246,7 @@ contains
             &'is a workflow that reconstructs on the sphere, masks the density, reconstructs on that mask and refines '//&
             &'every projection''s rotation and shift continuously in a short pass at a fixed low-pass limit',& ! help
             &'single_exec',& ! executable
-            &.true., visibility=UI_VIS_STANDARD, display_name='Refine Tilt Series') ! requires sp_project
+            &.true., visibility=UI_VIS_DEVELOPER, display_name='Refine Tilt Series') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! search controls
         call refine_tomo%add_input(UI_SRCH, 'trs', 'num', 'Shift bound', &

@@ -324,7 +324,7 @@ contains
         call ptcl_consensus%new('ptcl_consensus', 'Combine corresponding particle solutions', &
             &'Match labels and register orientations and shifts from projects with the same particles and halves. &
             &Use the first project as frame and hand reference. Fallback poses remain active for search.', &
-            &'simple_exec', .true., display_name='Particle consensus')
+            &'simple_exec', .true., visibility=UI_VIS_DEVELOPER, display_name='Particle consensus')
         call ptcl_consensus%add_input(UI_FILE, projtab, required_override=.true., &
             &help_override='Ordered table of SIMPLE projects. Relative paths start at the table directory.', &
             &group='data', visibility=UI_VIS_STANDARD)
@@ -359,7 +359,7 @@ contains
         call ptcl_consensus_report%new('ptcl_consensus_report', 'Score a project against a particle consensus reference', &
             &'Register the 3D poses of a project on the same images to the consensus_reference.txt of a 3D pose or &
             &joint ptcl_consensus run. Report coverage and full rotation angles to the consensus. The project is &
-            &not changed.', 'simple_exec', .false., display_name='Particle consensus report')
+            &not changed.', 'simple_exec', .false., visibility=UI_VIS_DEVELOPER, display_name='Particle consensus report')
         call ptcl_consensus_report%add_input(UI_FILE, projfile, &
             &help_override='Project with the same ordered particle images, halves and point group as the consensus', &
             &group='data', visibility=UI_VIS_STANDARD)

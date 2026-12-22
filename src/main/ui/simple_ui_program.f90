@@ -6,7 +6,7 @@ use simple_linked_list,         only: linked_list, list_iterator
 use simple_ui_param,            only: ui_param
 use simple_ui_descriptor_types, only: ui_choice
 use simple_ui_visibility,       only: UI_VIS_STANDARD, UI_VIS_ADVANCED, UI_VIS_DEVELOPER, &
-    &ui_visibility_is_valid, ui_visibility_name
+    &ui_visibility_is_valid, ui_visibility_mark, ui_visibility_name
 use simple_ui_default_values,   only: get_ui_default
 implicit none
 #include "simple_local_flags.inc"
@@ -25,7 +25,7 @@ character(len=*), parameter :: UI_ENVIRONMENT_KEYS(18) = [character(len=19) :: &
     &'walltime', 'user_account', 'user_email', 'user_project', 'verbose_exit', 'verbose_exit_fname', &
     &'niceprocid', 'niceserver', 'nicedispid', 'worker_server', 'worker_server_nthr', 'worker_priority']
 
-public :: ui_cli_param_choices, ui_cli_param_summary
+public :: ui_cli_param_choices, ui_cli_param_summary, ui_cli_input_summary
 
 type :: category_descriptor
     character(len=32) :: id           = ''
@@ -507,6 +507,12 @@ contains
         ! end select
         write(logfhandle,'(a)') 'Required input parameters are shown in ' // format_str('bold', C_BOLD) // &
             &'; additional input requirements are listed below.'
+        select case( self%visibility )
+            case( UI_VIS_ADVANCED )
+                write(logfhandle,'(a)') 'This is an advanced program: for experienced users or a less common workflow.'
+            case( UI_VIS_DEVELOPER )
+                write(logfhandle,'(a)') 'This is a developer program: experimental or diagnostic, it may change or be removed.'
+        end select
         if (.not. self%img_ios%is_empty()) then
             write(logfhandle,'(a)') format_str('IMAGE INPUT/OUTPUT', C_UNDERLINED)
             call print_param_hash(self%img_ios)
@@ -774,7 +780,7 @@ contains
             call it%getter(tmp)
             select type(t => tmp)
                 type is (ui_program_input)
-                    call ch%push(t%param%key%to_char(), ui_cli_param_summary(t%param))
+                    call ch%push(t%param%key%to_char(), ui_cli_input_summary(t))
                     keys(i) = t%param%key%to_char()
                     req(i)  = t%param%required
                 class default
@@ -863,6 +869,14 @@ contains
         endif
         summary = text
     end function ui_cli_param_summary
+
+    ! an input's line of the usage text: its parameter's summary and the mark of its level in this program
+    function ui_cli_input_summary( input ) result( summary )
+        type(ui_program_input), intent(in) :: input
+        type(string) :: summary, param_summary
+        param_summary = ui_cli_param_summary(input%param)
+        summary = param_summary%to_char()//ui_visibility_mark(input%visibility)
+    end function ui_cli_input_summary
 
     subroutine create_section_from_list( json, program_entry, name, lst )
         use json_module

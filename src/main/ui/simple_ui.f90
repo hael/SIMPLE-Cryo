@@ -13,6 +13,7 @@ use simple_ui_simple_group, only: add_simple_programs
 use simple_ui_stream_group, only: add_stream_programs
 use simple_ui_single_group, only: add_single_programs
 use simple_ui_test_group,   only: add_test_programs
+use simple_ui_visibility,   only: ui_visibility_mark
 implicit none
 
 public :: make_ui, make_test_ui, get_prg_ptr, get_test_prg_ptr
@@ -227,6 +228,11 @@ contains
             enddo
         enddo
 
+        if( present(executable) )then
+            write(logfhandle,'(A)') 'No mark: for the usual workflow. [advanced]: for experienced users or less common workflows.'
+            write(logfhandle,'(A)') '[developer]: experimental or diagnostic, may change or be removed.'
+            write(logfhandle,'(A)') ''
+        endif
         do icategory = 1, size(categories)
             write(logfhandle,'(A)') format_str(trim(categories(icategory)%display_name)//':', C_UNDERLINED)
             do iprogram = 1, size(program_names)
@@ -235,7 +241,12 @@ contains
                     if( trim(program%executable%to_char()) /= trim(executable) ) cycle
                 endif
                 if( trim(program%category%to_char()) == trim(categories(icategory)%id) )then
-                    write(logfhandle,'(A)') program%name%to_char()
+                    if( present(executable) )then
+                        write(logfhandle,'(A)') program%name%to_char()//ui_visibility_mark(program%visibility)
+                    else
+                        ! the test programs carry no level
+                        write(logfhandle,'(A)') program%name%to_char()
+                    endif
                 endif
             enddo
             write(logfhandle,'(A)') ''
