@@ -35,4 +35,6 @@ simple_exec prg=ptcl_consensus \
 
 | Input | Default | Description |
 | --- | --- | --- |
+| `package_dir` | — | Dataset package folder. New folder for the dataset package of a 3D pose or joint consensus: the target's selected particles, a relocatable project of them with their 2D solution, the consensus reference and the maps of the consensus poses. Used with `consensus=pose` or `consensus=joint`. |
 | `prune` | `no` | Automated particles pruning. Whether to prune deselected particles. `yes` or `no`. |
+| `mskdiam` | `0` Å | Mask diameter of the package's reconstruction and of the solve3D its README names. Required with package_dir. Used with `consensus=pose` or `consensus=joint`. |
