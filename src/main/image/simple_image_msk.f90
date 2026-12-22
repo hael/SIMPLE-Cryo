@@ -59,10 +59,10 @@ end type image_msk
 contains
 
     ! Conservative density envelope: low-pass at amsklp (or lp_override),
-    ! Otsu (or explicit) binarization, largest connected component, spherical
-    ! dilation by binwidth layers, outward cosine skirt of edge voxels.
+    ! Otsu (or explicit) binarization, largest connected component, optional hole filling,
+    ! spherical dilation by binwidth layers, outward cosine skirt of edge voxels.
     subroutine automask3D( self, params, vol, l_tight, pix_thres, vol_masked, lp_override, l_report, &
-        &binwidth_override, edge_override, core, dilated )
+        &binwidth_override, edge_override, core, dilated, l_fill_holes )
         class(image_msk),       intent(inout) :: self
         class(parameters),      intent(in)    :: params
         class(image),           intent(in)    :: vol
@@ -73,9 +73,13 @@ contains
         logical,      optional, intent(in)    :: l_report
         integer,      optional, intent(in)    :: binwidth_override, edge_override
         class(image), optional, intent(inout) :: core, dilated
+        logical,      optional, intent(in)    :: l_fill_holes
         integer :: binwidth, edge
         call self%automask3D_field(params, vol, l_tight, binwidth, edge, pix_thres, lp_override, l_report, &
             &binwidth_override, edge_override)
+        if( present(l_fill_holes) )then
+            if( l_fill_holes ) call self%set_edgecc2background(all_boundaries=.true.)
+        endif
         ! Morphological growth and soft edge
         if( present(core) ) call core%copy(self)
         call self%soften(.false., binwidth, edge, dilated)

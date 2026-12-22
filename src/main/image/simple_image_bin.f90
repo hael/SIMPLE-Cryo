@@ -765,12 +765,42 @@ contains
         call self%update_img_rmat
     end subroutine set_largestcc2background
 
-    ! Sets the CC present at the upper left corner as backgound and everything else to foreground
-    subroutine set_edgecc2background( self )
-        class(image_bin), intent(inout) :: self
+    ! Preserve the corner background component, or every boundary component when requested.
+    subroutine set_edgecc2background( self, all_boundaries )
+        class(image_bin),  intent(inout) :: self
+        logical, optional, intent(in)    :: all_boundaries
         type (image_bin) :: img_cc ! connected component image
-        integer          :: seed
+        logical, allocatable :: boundary_cc(:)
+        logical :: l_all_boundaries
+        integer :: seed, i, j, k
+        if( .not. self%bimat_is_set ) call self%set_imat
         call self%find_ccs(img_cc, black=.true.)
+        l_all_boundaries = .false.
+        if( present(all_boundaries) ) l_all_boundaries = all_boundaries
+        if( l_all_boundaries )then
+            allocate(boundary_cc(0:img_cc%nccs), source=.false.)
+            do k = 1, self%bldim(3)
+                do j = 1, self%bldim(2)
+                    do i = 1, self%bldim(1)
+                        if( i == 1 .or. i == self%bldim(1) .or. j == 1 .or. j == self%bldim(2) .or. &
+                            &(self%bldim(3) > 1 .and. (k == 1 .or. k == self%bldim(3))) )then
+                            boundary_cc(img_cc%bimat(i,j,k)) = .true.
+                        endif
+                    enddo
+                enddo
+            enddo
+            boundary_cc(0) = .false.
+            do k = 1, self%bldim(3)
+                do j = 1, self%bldim(2)
+                    do i = 1, self%bldim(1)
+                        self%bimat(i,j,k) = merge(0, 1, boundary_cc(img_cc%bimat(i,j,k)))
+                    enddo
+                enddo
+            enddo
+            call img_cc%kill_bimg
+            call self%update_img_rmat
+            return
+        endif
         seed = img_cc%bimat(1,1,1) ! Corner pixel should belong to the background
         if( seed == 0 )then
             ! The corner is foreground, so it was never labelled in the inverted

@@ -958,7 +958,8 @@ contains
             endif
             if( .not. self%l_nonuniform .and. .not. l_nu_unfiltered ) &
                 &THROW_HARD('automsk=nu requires filt_mode=nonuniform or nonuniform_lpset')
-            if( self%prg == 'mask' .or. self%prg == 'automask' ) THROW_HARD('standalone masking takes automsk=no, density or tight')
+            if( self%prg == 'mask' .or. self%prg == 'automask' .or. self%prg == 'maskops' ) &
+                &THROW_HARD('standalone masking takes automsk=no, density or tight')
             if( .not.(self%nu_msk_sig >= 0. .and. self%amsklp > 0.) ) &
                 &THROW_HARD('automsk=nu requires non-negative nu_msk_sig and positive amsklp')
         endif

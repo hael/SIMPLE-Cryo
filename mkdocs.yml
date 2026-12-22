@@ -226,6 +226,7 @@ nav:
                   - automask: reference/programs/automask.md
                   - automask2D: reference/programs/automask2D.md
                   - mask: reference/programs/mask.md
+                  - maskops: reference/programs/maskops.md
               - "Orientation Processing":
                   - make_oris: reference/programs/make_oris.md
                   - measure_projspace_angres: reference/programs/measure_projspace_angres.md

@@ -209,6 +209,8 @@ contains
 
     ! categories, requirements and CLI summaries of the registered programs
     subroutine test_registered_programs()
+        character(len=16) :: default_value
+        logical           :: found
         write(*,'(A)') 'test_registered_programs'
         call make_ui
         call assert_registered_requirement('binarize', 'input', 1, 1)
@@ -237,6 +239,24 @@ contains
         call assert_registered_category('postprocess_pdb', 'postprocess', 'Post-processing', 69)
         call assert_registered_required_keys('postprocess_pdb', [character(len=7) :: 'vol1', 'pdbfile', 'nthr'])
         call assert_registered_category('automask', 'mask', 'Masking', 100)
+        if( associated(registered_prg) )then
+            call assert_true(registered_prg%has_input('automsk'), 'automask retains its automsk input')
+            call assert_ui_param(registered_prg%filt_ctrls, 'amsklp', 'automask')
+        endif
+        call get_ui_default('simple_exec', 'automask', 'amsklp', found, default_value)
+        call assert_true(found, 'automask amsklp display default is resolved')
+        call assert_char('8.', trim(default_value), 'automask retains its amsklp default')
+        call assert_registered_category('maskops', 'mask', 'Masking', 100)
+        if( associated(registered_prg) )then
+            call assert_int(UI_VIS_DEVELOPER, registered_prg%visibility, 'maskops starts at developer visibility')
+            call assert_true(.not. registered_prg%has_input('automsk'), 'maskops has no automsk input')
+            call assert_ui_param(registered_prg%filt_ctrls, 'amsklp', 'maskops')
+            call assert_ui_param(registered_prg%mask_ctrls, 'fill_holes', 'maskops', &
+                &expected_type='binary', expected_default='no')
+        endif
+        call get_ui_default('simple_exec', 'maskops', 'amsklp', found, default_value)
+        call assert_true(found, 'maskops amsklp display default is resolved')
+        call assert_char('20.', trim(default_value), 'maskops defaults to amsklp=20')
         call assert_registered_category('cls_expansion', 'refine2d', 'Refine 2D Workflows', 30)
         call assert_registered_category('reimport_particles', 'project', 'Project Management', 10)
         call assert_registered_category('split', 'image', 'General Image Processing', 90)

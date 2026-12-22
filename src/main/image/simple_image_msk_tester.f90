@@ -141,11 +141,41 @@ contains
         call test_mask3D_semantics()
         call test_masks_parallel_equals_serial()
         call test_automask2D_mskdiam()
+        call test_automask3D_fill_holes()
         call test_density_support_envelope()
         call test_read_mskfile_domain()
         call test_read_mskfile_stops()
         call unmemoize_mask_coords ! leave no module state behind
     end subroutine run_all_mask_tests
+
+    subroutine test_automask3D_fill_holes()
+        integer,           parameter   :: BOX = 32
+        class(parameters), allocatable :: params
+        real,              allocatable :: rho(:,:,:), core_values(:,:,:)
+        type(image)     :: vol, core
+        type(image_msk) :: msk
+        write(*,'(A)') 'test_automask3D_fill_holes'
+        allocate(params, rho(BOX,BOX,BOX))
+        params%part = 1
+        rho = 0.
+        rho(5:28,5:28,5:28) = 1.
+        rho(12:20,12:20,12:20) = 0.
+        call vol%new([BOX,BOX,BOX], 1.)
+        call vol%set_rmat(rho, .false.)
+        call msk%automask3D(params, vol, .false., pix_thres=0.5, lp_override=2., l_report=.false., &
+            &binwidth_override=0, edge_override=1, core=core)
+        core_values = core%get_rmat()
+        call assert_real(0., core_values(16,16,16), EPS, 'automask3D leaves holes by default')
+        call msk%automask3D(params, vol, .false., pix_thres=0.5, lp_override=2., l_report=.false., &
+            &binwidth_override=0, edge_override=1, core=core, l_fill_holes=.true.)
+        core_values = core%get_rmat()
+        call assert_real(1., core_values(16,16,16), EPS, 'automask3D fills enclosed holes when enabled')
+        call assert_real(0., core_values(1,1,1), EPS, 'automask3D keeps exterior background')
+        call core%kill
+        call msk%kill
+        call vol%kill
+        deallocate(params)
+    end subroutine test_automask3D_fill_holes
 
     ! the density support of the PCG solve (build_rec_density_support: automask3D, not tight, low-passed at
     ! envmsklp) on two Gaussian blobs off the centre of a 144 A box. The support reaches (binwidth + edge) *
@@ -820,6 +850,7 @@ contains
         call test_cc_voxels()
         call test_diameter_cc_3D()
         call test_holes_and_feret()
+        call test_fill_holes_boundaries()
     end subroutine run_all_image_bin_tests
 
     !---------------- the original image_bin examples, with their answers ----------------
@@ -1187,5 +1218,54 @@ contains
         call bimg%kill_bimg
         deallocate(imat)
     end subroutine test_holes_and_feret
+
+    subroutine test_fill_holes_boundaries()
+        integer, parameter   :: BOX = 12
+        integer, allocatable :: imat(:,:,:)
+        type(image_bin) :: bimg
+        write(*,'(A)') 'test_fill_holes_boundaries'
+        allocate(imat(BOX,BOX,BOX), source=1)
+        imat(4:5,4:5,4:5) = 0
+        imat(1,1,1) = 1
+        imat(BOX,6,6) = 0
+        imat(1,7,7) = 0
+        imat(8,8,8) = 0
+        imat(9,9,9) = 0
+        imat(10,10,10) = 0
+        imat(11,11,11) = 0
+        imat(12,12,12) = 0
+        call bimg%new_bimg([BOX,BOX,BOX], 1.)
+        call bimg%set_imat(imat)
+        call bimg%set_edgecc2background(all_boundaries=.true.)
+        call bimg%get_imat(imat)
+        call assert_true(all(imat(4:5,4:5,4:5) == 1), 'hole fill closes enclosed 3D cavity')
+        call assert_int(0, imat(BOX,6,6), 'hole fill keeps first disconnected boundary region')
+        call assert_int(0, imat(1,7,7), 'hole fill keeps second disconnected boundary region')
+        call assert_int(0, imat(8,8,8), 'hole fill keeps a diagonally boundary-connected region')
+        call assert_int(1, imat(1,1,1), 'hole fill handles a foreground corner')
+        imat = 1
+        call bimg%set_imat(imat)
+        call bimg%set_edgecc2background(all_boundaries=.true.)
+        call bimg%get_imat(imat)
+        call assert_true(all(imat == 1), 'hole fill preserves a full mask')
+        imat = 0
+        call bimg%set_imat(imat)
+        call bimg%set_edgecc2background(all_boundaries=.true.)
+        call bimg%get_imat(imat)
+        call assert_true(all(imat == 0), 'hole fill preserves an empty mask')
+        call bimg%kill
+        deallocate(imat)
+        allocate(imat(BOX,BOX,1), source=0)
+        imat(3:10,3:10,1) = 1
+        imat(5:8,5:8,1) = 0
+        call bimg%new_bimg([BOX,BOX,1], 1.)
+        call bimg%set_imat(imat)
+        call bimg%set_edgecc2background(all_boundaries=.true.)
+        call bimg%get_imat(imat)
+        call assert_int(1, imat(6,6,1), 'hole fill closes enclosed 2D cavity')
+        call assert_int(0, imat(1,1,1), 'hole fill preserves 2D exterior')
+        call bimg%kill
+        deallocate(imat)
+    end subroutine test_fill_holes_boundaries
 
 end module simple_image_msk_tester

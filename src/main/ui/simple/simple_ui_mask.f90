@@ -8,6 +8,9 @@ type(ui_program),          target    :: auto_spher_mask
 type(ui_program),          target    :: automask2D
 type(ui_program),          target    :: mask
 type(ui_program),          target    :: automask
+type(ui_program),          target    :: maskops
+
+private :: add_automask_inputs
 
 contains
 
@@ -17,6 +20,7 @@ contains
         call new_automask2D(prgtab)
         call new_mask(prgtab)
         call new_automask(prgtab)
+        call new_maskops(prgtab)
     end subroutine construct_mask_programs
 
     subroutine new_auto_spher_mask( prgtab )
@@ -158,7 +162,6 @@ contains
 
     subroutine new_automask( prgtab )
         class(ui_hash), intent(inout) :: prgtab
-        ! PROGRAM SPECIFICATION
         call automask%new(&
             &'automask',& ! name
             &'Create an automatic envelope mask for a 3D volume',& ! summary
@@ -167,38 +170,45 @@ contains
             &.false., &
             &visibility=UI_VIS_ADVANCED, &
             &display_name='Automatic 3D Envelope Mask') ! requires sp_project
-        ! INPUT PARAMETER SPECIFICATIONS
-        ! image input/output
-        call automask%add_input(UI_IMG, 'vol1', 'file', 'Volume',  'Volume',  'vol1.mrc file', .true., '', &
-            &visibility=UI_VIS_STANDARD)
-        ! parameter input/output
-        call automask%add_input(UI_PARM, smpd, &
-            &visibility=UI_VIS_STANDARD)
-        ! <no additional inputs>
-        ! <empty>
-        ! search controls
-        ! <empty>
-        ! filter controls
-        call automask%add_input(UI_FILT, 'amsklp', 'num', 'Low-pass limit for envelope mask generation',&
-            & 'Low-pass limit for envelope mask generation in Angstroms', 'low-pass limit in Angstroms', .false., 8., &
-            &visibility=UI_VIS_ADVANCED)
-        ! mask controls
-        call automask%add_input(UI_MASK, 'binwidth', 'num', 'Envelope binary layers width',&
-            &'Binary layers grown for molecular envelope in pixels{1}', 'Molecular envelope binary layers width in pixels{1}', .false., 1., &
-            &visibility=UI_VIS_ADVANCED)
-        call automask%add_input(UI_MASK, 'thres', 'num', 'Volume threshold',&
-            &'Volume threshold for envelope mask generation', 'Volume threshold, give 0 if unknown', .false., 0., &
-            &visibility=UI_VIS_ADVANCED)
-        call automask%add_input(UI_MASK, 'edge', 'num', 'Envelope mask soft edge',&
-            &'Cosine edge size for softening molecular envelope in pixels{6}', '# pixels cosine edge{6}', .false., 6., &
-            &visibility=UI_VIS_ADVANCED)
-        call automask%add_input(UI_MASK, automsk, &
-            &visibility=UI_VIS_ADVANCED)
-        ! computer controls
-        call automask%add_input(UI_COMP, nthr, &
-            &visibility=UI_VIS_STANDARD)
-        ! add to ui_hash
+        call add_automask_inputs(automask)
+        call automask%add_input(UI_MASK, automsk, visibility=UI_VIS_ADVANCED)
         call add_ui_program('automask', automask, prgtab, UI_CATEGORY)
     end subroutine new_automask
+
+    subroutine new_maskops( prgtab )
+        class(ui_hash), intent(inout) :: prgtab
+        call maskops%new(&
+            &'maskops',&
+            &'Create an experimental automatic envelope mask for a 3D volume',&
+            &'is a developer program for automated 3D envelope masking',&
+            &'simple_exec',&
+            &.false., visibility=UI_VIS_DEVELOPER, display_name='3D Mask Operations')
+        call add_automask_inputs(maskops)
+        call maskops%add_input(UI_MASK, 'fill_holes', 'binary', 'Fill enclosed holes', &
+            &'Fill background not connected to the box boundary (26-neighbour connectivity) before dilation (yes|no)', &
+            &'', .false., 'no', &
+            &choices=ui_choices([character(len=3) :: 'yes', 'no']), visibility=UI_VIS_DEVELOPER)
+        call add_ui_program('maskops', maskops, prgtab, UI_CATEGORY)
+    end subroutine new_maskops
+
+    subroutine add_automask_inputs( prg )
+        class(ui_program), intent(inout) :: prg
+        call prg%add_input(UI_IMG, 'vol1', 'file', 'Volume', 'Volume', 'vol1.mrc file', .true., '', &
+            &visibility=UI_VIS_STANDARD)
+        call prg%add_input(UI_PARM, smpd, visibility=UI_VIS_STANDARD)
+        call prg%add_input(UI_FILT, 'amsklp', 'num', 'Low-pass limit for envelope mask generation',&
+            &'Low-pass limit for envelope mask generation in Angstroms', 'low-pass limit in Angstroms', .false., 8., &
+            &visibility=UI_VIS_ADVANCED)
+        call prg%add_input(UI_MASK, 'binwidth', 'num', 'Envelope binary layers width',&
+            &'Binary layers grown for molecular envelope in pixels{1}', 'Molecular envelope binary layers width in pixels{1}', .false., 1., &
+            &visibility=UI_VIS_ADVANCED)
+        call prg%add_input(UI_MASK, 'thres', 'num', 'Volume threshold',&
+            &'Volume threshold for envelope mask generation', 'Volume threshold, give 0 if unknown', .false., 0., &
+            &visibility=UI_VIS_ADVANCED)
+        call prg%add_input(UI_MASK, 'edge', 'num', 'Envelope mask soft edge',&
+            &'Cosine edge size for softening molecular envelope in pixels{6}', '# pixels cosine edge{6}', .false., 6., &
+            &visibility=UI_VIS_ADVANCED)
+        call prg%add_input(UI_COMP, nthr, visibility=UI_VIS_STANDARD)
+    end subroutine add_automask_inputs
 
 end module simple_ui_mask

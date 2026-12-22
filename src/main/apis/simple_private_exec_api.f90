@@ -64,7 +64,7 @@ use simple_commanders_checks, only: commander_check_box, commander_check_nptcls,
 use simple_commanders_volops, only: commander_postprocess
 
 ! mask commanders, masking and envelope maskign routines
-use simple_commanders_mask, only: commander_automask
+use simple_commanders_mask, only: commander_automask, commander_maskops
 
 ! imgops commanders, standard image operation routines
 use simple_commanders_imgops, only: commander_scale, commander_binarize

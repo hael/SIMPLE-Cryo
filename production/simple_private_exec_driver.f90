@@ -174,6 +174,7 @@ contains
         ! VOLOPS PROGRAMS
         type(commander_postprocess) :: xpostprocess
         type(commander_automask)    :: xautomask
+        type(commander_maskops)     :: xmaskops
         ! GENERAL IMAGE PROCESSING PROGRAMS
         type(commander_scale)    :: xscale
         type(commander_binarize) :: xbinarize
@@ -282,6 +283,8 @@ contains
                 call xpostprocess%execute(cline)
             case( 'automask' )
                 call xautomask%execute(cline)
+            case( 'maskops' )
+                call xmaskops%execute(cline)
                 ! GENERAL IMAGE PROCESSING PROGRAMS
             case( 'scale' )
                 call xscale%execute(cline)

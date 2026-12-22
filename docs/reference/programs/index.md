@@ -166,6 +166,7 @@ Single-particle cryo-EM, from movies to maps.
 | [automask](automask.md) | Create an automatic envelope mask for a 3D volume. |
 | [automask2D](automask2D.md) | Create an automatic envelope mask for 2D images. |
 | [mask](mask.md) | Apply masks to 2D images or 3D volumes. |
+| [maskops](maskops.md) | Create an experimental automatic envelope mask for a 3D volume. *For developers.* |
 
 ### Orientation Processing
 

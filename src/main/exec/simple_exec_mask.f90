@@ -1,7 +1,7 @@
 !@descr: execution of masking commanders
 module simple_exec_mask
 use simple_cmdline,         only: cmdline
-use simple_commanders_mask, only: commander_auto_spher_mask, commander_mask, commander_automask2D
+use simple_commanders_mask, only: commander_auto_spher_mask, commander_mask, commander_automask2D, commander_maskops
 implicit none
 
 public :: exec_mask_commander
@@ -10,6 +10,7 @@ private
 type(commander_auto_spher_mask) :: xauto_spher_mask
 type(commander_automask2D)      :: xautomask2D
 type(commander_mask)            :: xmask
+type(commander_maskops)         :: xmaskops
 
 contains
 
@@ -28,6 +29,8 @@ contains
                 call xautomask2D%execute(cline)
             case( 'mask' )
                 call xmask%execute(cline)
+            case( 'maskops' )
+                call xmaskops%execute(cline)
             case default
                 l_did_execute = .false.
         end select

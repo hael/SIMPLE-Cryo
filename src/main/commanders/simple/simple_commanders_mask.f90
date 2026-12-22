@@ -19,10 +19,17 @@ type, extends(commander_base) :: commander_automask
     procedure :: execute      => exec_automask
 end type commander_automask
 
+type, extends(commander_base) :: commander_maskops
+  contains
+    procedure :: execute      => exec_maskops
+end type commander_maskops
+
 type, extends(commander_base) :: commander_auto_spher_mask
   contains
     procedure :: execute      => exec_auto_spher_mask
 end type commander_auto_spher_mask
+
+private :: run_automask
 
 contains
 
@@ -113,10 +120,25 @@ contains
     subroutine exec_automask( self, cline )
         class(commander_automask), intent(inout) :: self
         class(cmdline),            intent(inout) :: cline
+        call run_automask(cline, '**** SIMPLE_AUTOMASK NORMAL STOP ****', .false.)
+    end subroutine exec_automask
+
+    subroutine exec_maskops( self, cline )
+        class(commander_maskops), intent(inout) :: self
+        class(cmdline),           intent(inout) :: cline
+        if( cline%defined('automsk') ) THROW_HARD('maskops does not accept automsk')
+        if( .not. cline%defined('amsklp') ) call cline%set('amsklp', 20.)
+        call run_automask(cline, '**** SIMPLE_MASKOPS NORMAL STOP ****', .true.)
+    end subroutine exec_maskops
+
+    subroutine run_automask( cline, stop_message, l_maskops )
+        class(cmdline),   intent(inout) :: cline
+        character(len=*), intent(in)    :: stop_message
+        logical,          intent(in)    :: l_maskops
         type(builder)    :: build
         type(parameters) :: params
         type(image_msk)  :: mskvol
-        logical          :: l_tight
+        logical          :: l_tight, l_fill_holes
         type(string)     :: fname_out
         if(.not.cline%defined('mkdir') ) call cline%set('mkdir','yes')
         call params%new(cline)
@@ -124,21 +146,23 @@ contains
         call build%build_general_tbox(params, cline)
         call build%vol%read(params%vols(1))
         l_tight = trim(params%automsk).eq.'tight'
+        l_fill_holes = l_maskops .and. params%fill_holes.eq.'yes'
         if( cline%defined('thres') )then
             if( params%thres < TINY )then
-                call mskvol%automask3D(params, build%vol, l_tight, vol_masked=build%vol2)
+                call mskvol%automask3D(params, build%vol, l_tight, vol_masked=build%vol2, l_fill_holes=l_fill_holes)
             else
-                call mskvol%automask3D(params, build%vol, l_tight, pix_thres=params%thres, vol_masked=build%vol2)
+                call mskvol%automask3D(params, build%vol, l_tight, pix_thres=params%thres, vol_masked=build%vol2, &
+                    &l_fill_holes=l_fill_holes)
             endif
         else
-            call mskvol%automask3D(params, build%vol, l_tight, vol_masked=build%vol2)
+            call mskvol%automask3D(params, build%vol, l_tight, vol_masked=build%vol2, l_fill_holes=l_fill_holes)
         endif
         call mskvol%write(string(MSKVOL_FILE))
         fname_out = 'automask3D_masked_vol.mrc'
         call build%vol2%write(fname_out)
         write(logfhandle,'(A)') '>>> WROTE OUTPUT '//fname_out%to_char()
-        call simple_end('**** SIMPLE_AUTOMASK NORMAL STOP ****')
-    end subroutine exec_automask
+        call simple_end(stop_message)
+    end subroutine run_automask
 
     subroutine exec_auto_spher_mask( self, cline )
         class(commander_auto_spher_mask), intent(inout) :: self
