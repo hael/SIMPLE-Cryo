@@ -213,6 +213,7 @@ Each note owns its detailed acceptance criteria; this index does not establish a
 
 | Topic | Record | Status and next action |
 | --- | --- | --- |
+| Long refine3D and solve3D routines, style ledger | [Plan](planned/refine3D_solve3D_split_and_style.md) | Planned 2026-12-22 as an unattended run on the M5, not launched; the decisions of its section 3 await the maintainer. |
 | Nightly suite | [Standing triage](planned/nightly_suite_triage.md) | Re-executable plan; each run records fresh findings and feeds the consolidated testing plan. |
 | Tests and CI | [Testing and benchmarking plan](planned/testing_and_benchmarking_plan.md#6-consolidated-test-and-ci-work) | One live list for remaining SINGLE, stream, workflow truth and CI/evidence work. C-alpha belongs to Ruben; runner closeout to Ruben, stream work to Joe/Ruben. |
 | FLEX PCA development | [VCRNAPOL CPU baseline](completed/flex_pca_vcrnapol_cpu_baseline.md) | Release CPU timings for `mode=single`, the numerical reference, and how to use the application, fit and M-step reports to order the GPU work. |
