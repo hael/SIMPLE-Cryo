@@ -74,6 +74,9 @@ Read the output a user would read (the log, the FSC, the written project), not o
 ## 5. What a pass here does not show
 
 - A pass on macOS says nothing about Linux. Report the Linux result only from output you saw.
+- A pass on the base a change was built on says nothing about the tree after a rebase onto newer commits
+  (`git pull --rebase`): they can add a check the change does not meet or change what it calls. Run
+  `./recompile.sh --with-tests` on the rebased tree before it is pushed.
 - The Python floor of the scripts (3.7) is held by CI, not by a newer interpreter on this machine.
 - Two suites of `lib_reconstruction` assert that a plot was rendered. Where ghostscript, gnuplot and ImageMagick
   are missing they fail on that assertion alone, on any commit: read the list of failures before calling it a
