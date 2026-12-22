@@ -137,7 +137,7 @@
 | `simple_commanders_validate` | main/commanders/simple/simple_commanders_validate.f90 | 3 |
 | `simple_commanders_volops` | main/commanders/simple/simple_commanders_volops.f90 | 11 |
 | `simple_commanders_volops_tester` | main/commanders/simple/simple_commanders_volops_tester.f90 | 8 |
-| `simple_compute_route` | main/mlx/simple_compute_route.f90 | 12 |
+| `simple_compute_route` | main/mlx/simple_compute_route.f90 | 13 |
 | `simple_compute_route_tester` | main/mlx/simple_compute_route_tester.f90 | 5 |
 | `simple_convergence` | main/strategies/parallelization/simple_convergence.f90<br>main/strategies/parallelization/simple_convergence_tester.f90 | 64 |
 | `simple_core_module_api` | main/apis/simple_core_api.f90 | 0 |
@@ -146,7 +146,7 @@
 | `simple_ctf_estimate_cost` | main/ctf/simple_ctf_estimate_cost.f90<br>main/ctf/simple_ctf_estimate_cost_tester.f90 | 26 |
 | `simple_ctf_estimate_fit` | main/ctf/simple_ctf_estimate_fit.f90 | 41 |
 | `simple_ctf_estimate_iter` | main/ctf/simple_ctf_estimate_iter.f90 | 3 |
-| `simple_ctf_estimate_strategy` | main/strategies/parallelization/simple_ctf_estimate_strategy.f90 | 17 |
+| `simple_ctf_estimate_strategy` | main/strategies/parallelization/simple_ctf_estimate_strategy.f90 | 16 |
 | `simple_ctf_tester` | main/ctf/simple_ctf_tester.f90 | 13 |
 | `simple_decay_funs` | utils/math/simple_decay_funs.f90 | 8 |
 | `simple_decay_funs_tester` | utils/math/simple_decay_funs_tester.f90 | 6 |
@@ -208,7 +208,7 @@
 | `simple_exec_denoise` | main/exec/simple_exec_denoise.f90 | 1 |
 | `simple_exec_dock` | main/exec/simple_exec_dock.f90 | 1 |
 | `simple_exec_filter` | main/exec/simple_exec_filter.f90 | 1 |
-| `simple_exec_helpers` | main/strategies/parallelization/simple_exec_helpers.f90 | 5 |
+| `simple_exec_helpers` | main/strategies/parallelization/simple_exec_helpers.f90 | 4 |
 | `simple_exec_image` | main/exec/simple_exec_image.f90 | 1 |
 | `simple_exec_mask` | main/exec/simple_exec_mask.f90 | 1 |
 | `simple_exec_ori` | main/exec/simple_exec_ori.f90 | 1 |
@@ -226,7 +226,7 @@
 | `simple_exec_validate` | main/exec/simple_exec_validate.f90 | 1 |
 | `simple_exec_volume` | main/exec/simple_exec_volume.f90 | 1 |
 | `simple_external_reference_pose_initialization` | main/refine3D/simple_external_reference_pose_initialization.f90 | 3 |
-| `simple_extract_strategy` | main/strategies/parallelization/simple_extract_strategy.f90 | 22 |
+| `simple_extract_strategy` | main/strategies/parallelization/simple_extract_strategy.f90 | 18 |
 | `simple_feature_volume` | main/learn/simple_feature_volume.f90 | 9 |
 | `simple_fftw3` | defs/simple_fftw3.f90 | 138 |
 | `simple_file_digest` | fileio/simple_file_digest.f90 | 9 |
@@ -234,12 +234,13 @@
 | `simple_fileio_tester` | fileio/simple_fileio_tester.f90 | 27 |
 | `simple_final_halfmaps` | main/volume/simple_final_halfmaps.f90 | 39 |
 | `simple_final_rec` | main/refine3D/simple_final_rec.f90 | 11 |
+| `simple_flex_bench` | main/flex/simple_flex_bench.f90 | 6 |
 | `simple_flex_cls_expansion` | main/flex/simple_flex_cls_expansion.f90 | 27 |
 | `simple_flex_cls_expansion_tester` | main/flex/simple_flex_cls_expansion_tester.f90 | 7 |
 | `simple_flex_cls_kernel` | main/flex/simple_flex_cls_kernel.f90<br>main/flex/simple_flex_cls_kernel_tester.f90 | 38 |
 | `simple_flex_coupled_op_tester` | main/flex/simple_flex_coupled_op_tester.f90 | 5 |
 | `simple_flex_lattice_volume` | main/flex/fit/simple_flex_lattice_volume.f90 | 16 |
-| `simple_flex_pca_application` | main/flex/run/simple_flex_pca_application.f90<br>main/flex/run/simple_flex_pca_application_tester.f90 | 17 |
+| `simple_flex_pca_application` | main/flex/run/simple_flex_pca_application.f90<br>main/flex/run/simple_flex_pca_application_tester.f90 | 18 |
 | `simple_flex_pca_artifacts` | main/flex/run/simple_flex_pca_artifacts.f90 | 5 |
 | `simple_flex_pca_basis` | main/flex/fit/simple_flex_pca_basis.f90 | 28 |
 | `simple_flex_pca_coupled_op` | main/flex/fit/simple_flex_pca_coupled_op.f90<br>main/flex/fit/simple_flex_pca_coupled_op_tester.f90 | 76 |
@@ -254,7 +255,7 @@
 | `simple_flex_pca_mstep` | main/flex/fit/simple_flex_pca_mstep.f90 | 9 |
 | `simple_flex_pca_pairmerge` | main/flex/fit/simple_flex_pca_pairmerge.f90 | 11 |
 | `simple_flex_pca_plane_cache` | main/flex/fit/simple_flex_pca_plane_cache.f90 | 24 |
-| `simple_flex_pca_planes` | main/flex/fit/simple_flex_pca_planes.f90 | 12 |
+| `simple_flex_pca_planes` | main/flex/fit/simple_flex_pca_planes.f90 | 13 |
 | `simple_flex_pca_plot` | main/flex/simple_flex_pca_plot.f90 | 7 |
 | `simple_flex_pca_polar` | main/flex/fit/simple_flex_pca_polar.f90 | 8 |
 | `simple_flex_pca_posterior` | main/flex/fit/simple_flex_pca_posterior.f90 | 10 |
@@ -269,7 +270,7 @@
 | `simple_flex_pca_tester` | main/flex/simple_flex_pca_tester.f90 | 27 |
 | `simple_flex_pca_util` | main/flex/simple_flex_pca_util.f90 | 6 |
 | `simple_flex_pca_weights` | main/flex/states/simple_flex_pca_weights.f90 | 2 |
-| `simple_flex_probe_fit` | main/flex/fit/simple_flex_probe_fit.f90<br>main/flex/fit/simple_flex_probe_fit_crossfsc.f90<br>main/flex/fit/simple_flex_probe_fit_engine.f90<br>main/flex/fit/simple_flex_probe_fit_estep.f90<br>main/flex/fit/simple_flex_probe_fit_tester.f90<br>main/flex/fit/simple_flex_probe_fit_update.f90 | 77 |
+| `simple_flex_probe_fit` | main/flex/fit/simple_flex_probe_fit.f90<br>main/flex/fit/simple_flex_probe_fit_crossfsc.f90<br>main/flex/fit/simple_flex_probe_fit_engine.f90<br>main/flex/fit/simple_flex_probe_fit_estep.f90<br>main/flex/fit/simple_flex_probe_fit_tester.f90<br>main/flex/fit/simple_flex_probe_fit_update.f90 | 78 |
 | `simple_flex_reconstructor_latent_ops` | main/flex/fit/simple_flex_reconstructor_latent_ops.f90 | 5 |
 | `simple_flex_traj_denoise` | main/flex/simple_flex_traj_denoise.f90 | 18 |
 | `simple_flex_tree` | main/flex/simple_flex_tree.f90 | 13 |
@@ -290,7 +291,7 @@
 | `simple_ftiter` | main/image/simple_ftiter.f90 | 16 |
 | `simple_ftiter_tester` | main/image/simple_ftiter_tester.f90 | 8 |
 | `simple_gauran_tester` | main/image/simple_gauran_tester.f90 | 9 |
-| `simple_gen_pspecs_and_thumbs_strategy` | main/strategies/parallelization/simple_gen_pspecs_and_thumbs_strategy.f90 | 17 |
+| `simple_gen_pspecs_and_thumbs_strategy` | main/strategies/parallelization/simple_gen_pspecs_and_thumbs_strategy.f90 | 16 |
 | `simple_gmm` | utils/clustering/simple_gmm.f90 | 15 |
 | `simple_gmm_tester` | utils/clustering/simple_gmm_tester.f90 | 4 |
 | `simple_gpu_array_device` | main/mlx/simple_gpu_array_device.f90 | 1 |
@@ -420,7 +421,7 @@
 | `simple_motion_align_nano` | main/motion/simple_motion_align_nano.f90 | 13 |
 | `simple_motion_correct` | main/motion/simple_motion_correct.f90 | 13 |
 | `simple_motion_correct_iter` | main/motion/simple_motion_correct_iter.f90 | 3 |
-| `simple_motion_correct_strategy` | main/strategies/parallelization/simple_motion_correct_strategy.f90 | 17 |
+| `simple_motion_correct_strategy` | main/strategies/parallelization/simple_motion_correct_strategy.f90 | 16 |
 | `simple_motion_correct_utils` | main/motion/simple_motion_correct_utils.f90 | 9 |
 | `simple_motion_gain_analysis` | main/motion/simple_motion_gain_analysis.f90 | 5 |
 | `simple_motion_gain_helpers` | main/motion/simple_motion_gain_helpers.f90 | 5 |
@@ -498,7 +499,7 @@
 | `simple_pftc_view_device_mlx` | main/pftc/mlx/simple_pftc_view_device_mlx.f90 | 16 |
 | `simple_pftc_view_lane` | main/pftc/simple_pftc_view_lane.f90 | 10 |
 | `simple_pick_positions_window` | main/gtk/simple_pick_positions_window.f90 | 15 |
-| `simple_pick_strategy` | main/strategies/parallelization/simple_pick_strategy.f90 | 20 |
+| `simple_pick_strategy` | main/strategies/parallelization/simple_pick_strategy.f90 | 19 |
 | `simple_picker_iter` | main/pick/simple_picker_iter.f90 | 3 |
 | `simple_picker_utils` | main/pick/simple_picker_utils.f90 | 3 |
 | `simple_pickref` | main/pick/simple_pickref.f90 | 22 |
@@ -520,7 +521,7 @@
 | `simple_pose_student_align_tester` | main/strategies/parallelization/simple_pose_student_align_tester.f90 | 11 |
 | `simple_posix` | fileio/simple_posix.f90 | 34 |
 | `simple_postprocess_strategy` | main/strategies/parallelization/simple_postprocess_strategy.f90 | 10 |
-| `simple_preprocess_strategy` | main/strategies/parallelization/simple_preprocess_strategy.f90 | 17 |
+| `simple_preprocess_strategy` | main/strategies/parallelization/simple_preprocess_strategy.f90 | 16 |
 | `simple_private_exec_api` | main/apis/simple_private_exec_api.f90 | 0 |
 | `simple_private_prgs` | main/ui/simple_private_prgs.f90 | 12 |
 | `simple_procimgstk` | main/image_processing/simple_procimgstk.f90 | 27 |
@@ -594,7 +595,7 @@
 | `simple_rec_sparse_tester` | main/volume/simple_rec_sparse_tester.f90 | 11 |
 | `simple_rec_trail_store` | main/volume/simple_rec_trail_store.f90<br>main/volume/simple_rec_trail_store_tester.f90 | 25 |
 | `simple_reconstructor` | main/volume/simple_reconstructor.f90<br>main/volume/simple_reconstructor_tester.f90 | 155 |
-| `simple_reextract_strategy` | main/strategies/parallelization/simple_reextract_strategy.f90 | 20 |
+| `simple_reextract_strategy` | main/strategies/parallelization/simple_reextract_strategy.f90 | 19 |
 | `simple_refine2D_fnames` | defs/simple_refine2D_fnames.f90 | 5 |
 | `simple_refine2D_strategy` | main/strategies/parallelization/simple_refine2D_strategy.f90 | 31 |
 | `simple_refine3D_demand` | main/resources/simple_refine3D_demand.f90 | 23 |
@@ -800,7 +801,7 @@
 | `simple_ui_postprocess` | main/ui/simple/simple_ui_postprocess.f90 | 4 |
 | `simple_ui_preproc` | main/ui/simple/simple_ui_preproc.f90 | 12 |
 | `simple_ui_print` | main/ui/simple/simple_ui_print.f90 | 7 |
-| `simple_ui_program` | main/ui/simple_ui_program.f90 | 46 |
+| `simple_ui_program` | main/ui/simple_ui_program.f90 | 47 |
 | `simple_ui_project` | main/ui/simple/simple_ui_project.f90 | 24 |
 | `simple_ui_reconstruct3D` | main/ui/simple/simple_ui_reconstruct3D.f90 | 3 |
 | `simple_ui_refine2D` | main/ui/simple/simple_ui_refine2D.f90 | 13 |
@@ -817,7 +818,7 @@
 | `simple_ui_utils` | main/ui/simple_ui_utils.f90 | 1 |
 | `simple_ui_validate` | main/ui/simple/simple_ui_validation.f90 | 4 |
 | `simple_ui_viewer` | main/ui/simple/simple_ui_viewer.f90 | 3 |
-| `simple_ui_visibility` | main/ui/simple_ui_visibility.f90 | 2 |
+| `simple_ui_visibility` | main/ui/simple_ui_visibility.f90 | 3 |
 | `simple_ui_visibility_tester` | main/ui/simple_ui_visibility_tester.f90 | 28 |
 | `simple_ui_volume` | main/ui/simple/simple_ui_volume.f90 | 5 |
 | `simple_umap` | main/flex/simple_umap.f90 | 8 |

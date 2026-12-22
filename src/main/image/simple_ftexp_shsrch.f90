@@ -96,9 +96,6 @@ contains
         self%ospec%limits(2,2) =   self%maxHWshift
         self%ospec%x = 0.
         self%ospec%x_8 = real(self%ospec%x,dp)
-        ! self%kind_shift = self%reference%get_kind_shift()
-        ! call self%set_dims_and_alloc()
-        ! call self%calc_tmp_cmat12()
         ! the temp matrix is built on the particle only!
         call self%particle%alloc_and_calc_tmp_cmat12(self%reference, self%denominator )
         valid = .false.

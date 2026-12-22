@@ -24,7 +24,6 @@ contains
         call test_gen_job_descr()
         call test_read_line_typed_values()
         call test_set_from_text_and_copy_arg()
-        ! call report_summary()
     end subroutine run_all_cmdline_tests
 
     !-----------------------------------------

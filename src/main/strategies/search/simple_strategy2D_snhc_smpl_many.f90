@@ -48,12 +48,8 @@ contains
             l_prob_objfun = (self%s%p_ptr%cc_objfun == OBJFUN_EUCLID)
             ! shift search on previous best reference
             call self%s%inpl_srch_first
-            ! evaluate all references
-            if( self%s%l_sh_first ) then
-                ! TODO
-            else
-                self%s%xy_first = 0.
-            endif
+            ! evaluate all references, at the shift found first when there is one
+            if( .not. self%s%l_sh_first ) self%s%xy_first = 0.
             call self%s%b_ptr%pftc%gen_many_euclids(s2D%snhc_nrefs_bound, &
                 &s2D%srch_order(1:s2D%snhc_nrefs_bound, self%s%iptcl_batch),&
                 &self%s%iptcl, self%s%xy_first)

@@ -34,7 +34,6 @@ contains
         call test_neighbour_searches()
         call test_sym_dist_table()
         call test_sym_dists_pole()
-        ! call report_summary()
     end subroutine run_all_sym_tests
 
     !---------------- point-group string validation ----------------

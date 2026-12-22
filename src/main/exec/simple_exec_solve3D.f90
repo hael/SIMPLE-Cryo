@@ -2,7 +2,7 @@
 module simple_exec_solve3D
 use simple_cmdline,                 only: cmdline
 use simple_string,                  only: string
-use simple_exec_helpers,            only: restarted_exec, exec_screen
+use simple_exec_helpers,            only: restarted_exec
 use simple_commanders_solve3D,      only: commander_solve3D_cavgs, commander_solve3D,&
     & commander_solve3D_cavgs_conditional_restarts, commander_solve3D_addon
 use simple_commanders_pose_student, only: commander_validate_pose_student
@@ -31,9 +31,7 @@ contains
         l_did_execute = .true.
         select case(trim(which))
             case( 'solve3D' )
-                if( cline%defined('screen') )then
-                    call exec_screen(cline, string('solve3D'), string('simple_exec'))
-                else if( cline%defined('nrestarts') )then
+                if( cline%defined('nrestarts') )then
                     call restarted_exec(cline, string('solve3D'), string('simple_exec'))
                 else
                     call xsolve3D%execute(cline)

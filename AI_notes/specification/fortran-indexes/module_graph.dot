@@ -231,6 +231,7 @@ digraph module_graph {
   "simple_fileio_tester";
   "simple_final_halfmaps";
   "simple_final_rec";
+  "simple_flex_bench";
   "simple_flex_cls_expansion";
   "simple_flex_cls_expansion_tester";
   "simple_flex_cls_kernel";
@@ -2895,6 +2896,14 @@ digraph module_graph {
   "simple_final_rec" -> "simple_state_weight_set";
   "simple_final_rec" -> "simple_syslib";
   "simple_final_rec" -> "simple_vol_pproc_policy";
+  "simple_flex_bench" -> "simple_bench_io";
+  "simple_flex_bench" -> "simple_core_module_api";
+  "simple_flex_bench" -> "simple_defs";
+  "simple_flex_bench" -> "simple_flex_pca_rounds";
+  "simple_flex_bench" -> "simple_matcher_ptcl_io";
+  "simple_flex_bench" -> "simple_parameters";
+  "simple_flex_bench" -> "simple_syslib";
+  "simple_flex_bench" -> "simple_timer";
   "simple_flex_cls_expansion" -> "simple_defs";
   "simple_flex_cls_expansion" -> "simple_error";
   "simple_flex_cls_expansion" -> "simple_flex_pca_posterior";
@@ -2916,12 +2925,14 @@ digraph module_graph {
   "simple_flex_lattice_volume" -> "simple_rec_samples";
   "simple_flex_pca_application" -> "ieee_arithmetic";
   "simple_flex_pca_application" -> "iso_fortran_env";
+  "simple_flex_pca_application" -> "simple_bench_io";
   "simple_flex_pca_application" -> "simple_builder";
   "simple_flex_pca_application" -> "simple_cmdline";
   "simple_flex_pca_application" -> "simple_commanders_flex_pca";
   "simple_flex_pca_application" -> "simple_core_module_api";
   "simple_flex_pca_application" -> "simple_defs";
   "simple_flex_pca_application" -> "simple_fileio";
+  "simple_flex_pca_application" -> "simple_flex_bench";
   "simple_flex_pca_application" -> "simple_flex_pca_basis";
   "simple_flex_pca_application" -> "simple_flex_pca_coupled_op";
   "simple_flex_pca_application" -> "simple_flex_pca_delivery_3d";
@@ -2971,6 +2982,7 @@ digraph module_graph {
   "simple_flex_pca_coupled_op" -> "ieee_arithmetic";
   "simple_flex_pca_coupled_op" -> "simple_cartesian_fourier";
   "simple_flex_pca_coupled_op" -> "simple_core_module_api";
+  "simple_flex_pca_coupled_op" -> "simple_flex_bench";
   "simple_flex_pca_coupled_op" -> "simple_flex_lattice_volume";
   "simple_flex_pca_coupled_op" -> "simple_flex_reconstructor_latent_ops";
   "simple_flex_pca_coupled_op" -> "simple_gridding";
@@ -3017,7 +3029,10 @@ digraph module_graph {
   "simple_flex_pca_embedding_io" -> "simple_syslib";
   "simple_flex_pca_fit_driver" -> "simple_builder";
   "simple_flex_pca_fit_driver" -> "simple_core_module_api";
+  "simple_flex_pca_fit_driver" -> "simple_defs";
   "simple_flex_pca_fit_driver" -> "simple_defs_flex";
+  "simple_flex_pca_fit_driver" -> "simple_fileio";
+  "simple_flex_pca_fit_driver" -> "simple_flex_bench";
   "simple_flex_pca_fit_driver" -> "simple_flex_pca_basis";
   "simple_flex_pca_fit_driver" -> "simple_flex_pca_coupled_op";
   "simple_flex_pca_fit_driver" -> "simple_flex_pca_embed";
@@ -3171,9 +3186,12 @@ digraph module_graph {
   "simple_flex_pca_weights" -> "simple_flex_pca_targets";
   "simple_flex_pca_weights" -> "simple_srch_sort_loc";
   "simple_flex_probe_fit" -> "ieee_arithmetic";
+  "simple_flex_probe_fit" -> "iso_fortran_env";
   "simple_flex_probe_fit" -> "simple_builder";
   "simple_flex_probe_fit" -> "simple_core_module_api";
+  "simple_flex_probe_fit" -> "simple_defs";
   "simple_flex_probe_fit" -> "simple_defs_flex";
+  "simple_flex_probe_fit" -> "simple_flex_bench";
   "simple_flex_probe_fit" -> "simple_flex_lattice_volume";
   "simple_flex_probe_fit" -> "simple_flex_pca_artifacts";
   "simple_flex_probe_fit" -> "simple_flex_pca_basis";
@@ -7719,6 +7737,7 @@ digraph module_graph {
   "simple_ui" -> "simple_ui_single_group";
   "simple_ui" -> "simple_ui_stream_group";
   "simple_ui" -> "simple_ui_test_group";
+  "simple_ui" -> "simple_ui_visibility";
   "simple_ui_cavgproc" -> "simple_ui_modules";
   "simple_ui_descriptor_types" -> "simple_string";
   "simple_ui_dock" -> "simple_ui_modules";

@@ -42,7 +42,6 @@ contains
         call test_project_discovery()
         call test_print_slurm_env_smoke()
         call teardown_test_env()
-        ! call report_summary()
     end subroutine run_all_syslib_tests
 
     !---------------- test environment helpers ----------------

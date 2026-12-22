@@ -579,7 +579,6 @@ contains
                 if( present(box) )then
                     b_half = box / 2
                     x_min  = ix - b_half
-                    !x_max  = ix + box - b_half - 1
                     x_max  = ix + b_half - 1
                     y_min  = iy - b_half
                     y_max  = iy + b_half - 1

@@ -30,7 +30,6 @@ contains
         call test_iterator_index_and_advance()
         call test_end_iterator_behavior()
         call test_kill()
-        ! call report_summary()
         write(*,'(A)') '**** running parametric linked_list tests ****'
         call test_intrinsic_integer()
         call test_real()
@@ -43,7 +42,6 @@ contains
         call test_move_semantics()
         call test_type_safe_wrappers()
         call test_replace_iterator_stability()
-        ! call report_summary()
     end subroutine run_all_list_tests
 
     !------------------- push, size, empty -------------------

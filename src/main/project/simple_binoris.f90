@@ -602,10 +602,7 @@ contains
             write(logfhandle,*) 'filename', self%fname%to_char()
             THROW_HARD('Invalid fromto(2) index, out of range')
         endif
-        nthr = 1
-        ! if( present(wthreads) )then
-        !     if( wthreads ) nthr = omp_get_max_threads()
-        ! endif
+        nthr = 1 ! wthreads is accepted and not used: one thread parses the rows below
         oonly_ctfparams_state_eo = .false.
         if( present(only_ctfparams_state_eo) ) oonly_ctfparams_state_eo = only_ctfparams_state_eo
         if( self%header(isegment)%n_records > 0 .and. self%header(isegment)%n_bytes_per_record > 0 )then

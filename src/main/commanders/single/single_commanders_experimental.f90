@@ -251,7 +251,6 @@ contains
         call build%init_params_and_build_general_tbox(cline, params)
         ! retrieve number of cavgs stack
         call spproj%get_cavgs_stk(cavgs_stk, ncavgs, smpd, fail=.false.)
-        !sz_cls2D = spproj%os_cls2D%get_noris()
         print *, "Number of cavgs ", ncavgs
         call reads%new(params)
         do icavgs = 1, ncavgs

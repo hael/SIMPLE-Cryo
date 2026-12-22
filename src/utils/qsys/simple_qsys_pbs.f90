@@ -37,8 +37,6 @@ contains
         call self%env%push('qsys_submit_cmd',       'qsub')
         ! ### JOB PARAMETERS
         call self%env%push('job_name',              '#PBS -N')
-        !call self%env%push('job_ntasks',            '')                   ! unnecessary
-        !call self%env%push('job_ntasks_per_socket', '')                   ! unnecessary
         call self%env%push('job_cpus_per_task',     '#PBS -l nodes=1:ppn') ! overridden by p%nthr
         call self%env%push('job_memory_per_task',   '#PBS -l mem')
         call self%env%push('job_time',              '#PBS -l walltime')

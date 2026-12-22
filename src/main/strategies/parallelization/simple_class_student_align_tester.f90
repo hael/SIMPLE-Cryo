@@ -39,7 +39,6 @@ contains
         call test_one_class_recovers_planted_pose()
         call test_list_keeps_planted_class()
         call test_team_as_one_thread()
-        ! call report_summary()
     end subroutine run_all_class_student_align_tests
 
     ! a list of the planted class alone: its rotation, and the planted shift (5 px, beyond the 2 px window) as the increment

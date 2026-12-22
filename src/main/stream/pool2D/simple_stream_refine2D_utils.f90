@@ -29,7 +29,7 @@ contains
         logical, optional, intent(in) :: all
         type(string), allocatable :: files(:), folders(:)
         integer :: i
-        !       call simple_rmdir(DIR_SNAPSHOT) ! need snapshots keeping
+        ! the snapshot folder is kept
         call del_file(USER_PARAMS2D)
         call del_file(POOL_PROJFILE)
         call del_file(POOL_DISTR_EXEC_FNAME)

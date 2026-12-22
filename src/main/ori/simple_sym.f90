@@ -1071,7 +1071,6 @@ contains
         integer          :: i,j,cnt
         ! value from (90 -dihedral angle) + 90 =? 109.47
         tester = 1.d0/3.d0
-        ! degree = 180.0 - (acos(tester) * (180.0/pi))
         dt = max(-1.0d0,min(1.0d0,tester))
         degree = 180.d0-(dacos(dt)*(180.d0/dpi))
         cnt = 0
@@ -1293,7 +1292,6 @@ contains
         double precision :: euls(3),radtha,sintha
         double precision :: radone,radtwo,dt
         ! calculate euls(2) from lower/right corner
-        ! radtha = acos(rotmat(3,3))
         dt      = max(-1.0d0,min(1.0d0,rotmat(3,3)))
         radtha  = dacos(dt)
         euls(2) = radtha*(180.d0/dpi)

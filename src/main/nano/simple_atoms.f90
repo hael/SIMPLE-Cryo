@@ -1384,7 +1384,6 @@ contains
         endif
         if( present(mol) )then !pdb2mrc with molecule input instead of pdb file input
             call self%new(mol)
-            !call self%writepdb(pdb_file) ! write the input molecule to a PDB file for record
         else !pdb2mrc with pdb file input
             call self%new(pdb_file)
         endif

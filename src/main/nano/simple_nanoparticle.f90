@@ -8,7 +8,6 @@ use simple_image_msk,  only: image_msk
 use simple_image_bin,  only: image_bin
 use simple_atoms,      only: atoms
 use simple_parameters, only: parameters
-!use simple_linalg
 use simple_nanoparticle_utils
 implicit none
 
@@ -699,17 +698,6 @@ contains
         call thres_detect_conv_atom_denoised(self%img, NBIN_THRESH, ts)
         thresh_opt = ts(1)
         max_corr   = t2c(thresh_opt)
-        ! if( DEBUG )then
-        !     ! exhaustive evaluation of all thresholds for debugging
-        !     do ithres = 2, NBIN_THRESH
-        !         corr = t2c(ts(ithres))
-        !         if( ll_print ) write(logfhandle,*) 'threshold: ', ts(ithres), 'corr: ', corr
-        !         if( corr > max_corr )then
-        !             max_corr   = corr
-        !             thresh_opt = ts(ithres)
-        !         endif
-        !     enddo
-        ! else
         low  = 1
         high = NBIN_THRESH
         do while( low <= high )
@@ -724,7 +712,6 @@ contains
                 high       = mid - 1
             endif
         enddo
-        ! endif
         rt_tot = toc(t_tot)
         if( L_BENCH )then
             call open_bench_report(fnr, 'BINARIZE_AND_FIND_CENTERS')

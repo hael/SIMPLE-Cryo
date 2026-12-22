@@ -21,7 +21,6 @@ contains
         call test_get_keys_and_get_str()
         call test_hash2str_and_strlen()
         call test_copy_and_realloc()
-        ! call report_summary()
     end subroutine run_all_hash_tests
 
     !---------------------------

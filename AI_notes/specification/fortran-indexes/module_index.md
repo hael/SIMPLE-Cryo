@@ -5964,6 +5964,7 @@ Private symbols:
 - `needs_look` — function
 - `new` — subroutine
 - `no_gpu_form` — subroutine
+- `no_room` — subroutine
 - `on_gpu` — function
 - `refused` — function
 - `required` — function
@@ -6341,7 +6342,6 @@ Private symbols:
 - `inmem_execute` — subroutine
 - `inmem_finalize_run` — subroutine
 - `inmem_initialize` — subroutine
-- `set_ctf_estimate_defaults` — subroutine
 
 ---
 ## Module: simple_ctf_tester
@@ -8111,7 +8111,6 @@ Uses:
 - `simple_sp_project`
 
 Public symbols:
-- `exec_screen` — subroutine
 - `restarted_exec` — subroutine
 - `script_exec` — subroutine
 - `set_shmem_flag` — function
@@ -8405,10 +8404,8 @@ Public symbols:
 - `extract_strategy` — type
 
 Private symbols:
-- `apply_defaults_interface` — subroutine
 - `boxfile_from_mic_impl` — function
 - `cleanup_interface` — subroutine
-- `distr_apply_defaults` — subroutine
 - `distr_cleanup` — subroutine
 - `distr_end_message` — function
 - `distr_execute` — subroutine
@@ -8418,13 +8415,11 @@ Private symbols:
 - `exec_interface` — subroutine
 - `finalize_interface` — subroutine
 - `init_interface` — subroutine
-- `inmem_apply_defaults` — subroutine
 - `inmem_cleanup` — subroutine
 - `inmem_end_message` — function
 - `inmem_execute` — subroutine
 - `inmem_finalize_run` — subroutine
 - `inmem_initialize` — subroutine
-- `set_extract_defaults` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `inmem_execute::prepimgbatch` — subroutine
@@ -8869,6 +8864,33 @@ Local symbols (enclosing procedure scope):
 - `calc_final_rec_addon::set_addon_rec_cline` — subroutine
 
 ---
+## Module: simple_flex_bench
+
+Files:
+- `main/flex/simple_flex_bench.f90`
+
+Uses:
+- `simple_bench_io`
+- `simple_core_module_api`
+- `simple_defs`
+- `simple_flex_pca_rounds`
+- `simple_matcher_ptcl_io`
+- `simple_parameters`
+- `simple_syslib`
+- `simple_timer`
+
+Public symbols:
+- `flex_bench` — type
+
+Private symbols:
+- `kill` — subroutine
+- `lap` — subroutine
+- `new` — subroutine
+- `report` — subroutine
+- `resume` — subroutine
+- `stop` — subroutine
+
+---
 ## Module: simple_flex_cls_expansion
 
 Files:
@@ -9058,12 +9080,14 @@ Files:
 Uses:
 - `ieee_arithmetic`
 - `iso_fortran_env`
+- `simple_bench_io`
 - `simple_builder`
 - `simple_cmdline`
 - `simple_commanders_flex_pca`
 - `simple_core_module_api`
 - `simple_defs`
 - `simple_fileio`
+- `simple_flex_bench`
 - `simple_flex_pca_basis`
 - `simple_flex_pca_coupled_op`
 - `simple_flex_pca_delivery_3d`
@@ -9100,6 +9124,7 @@ Private symbols:
 - `app_kill` — subroutine
 - `app_run` — subroutine
 - `arm_result` — type
+- `check_records` — subroutine
 - `embed_all` — subroutine
 - `execute_worker_stage` — subroutine
 - `infer_states` — subroutine
@@ -9205,6 +9230,7 @@ Uses:
 - `ieee_arithmetic`
 - `simple_cartesian_fourier`
 - `simple_core_module_api`
+- `simple_flex_bench`
 - `simple_flex_lattice_volume`
 - `simple_flex_reconstructor_latent_ops`
 - `simple_gridding`
@@ -9436,7 +9462,10 @@ Files:
 Uses:
 - `simple_builder`
 - `simple_core_module_api`
+- `simple_defs`
 - `simple_defs_flex`
+- `simple_fileio`
+- `simple_flex_bench`
 - `simple_flex_pca_basis`
 - `simple_flex_pca_coupled_op`
 - `simple_flex_pca_embed`
@@ -9662,6 +9691,7 @@ Private symbols:
 - `plane_store_read_cache_batch` — subroutine
 - `plane_store_release` — subroutine
 - `plane_store_store` — subroutine
+- `write_bench` — subroutine
 
 ---
 ## Module: simple_flex_pca_plot
@@ -10065,9 +10095,12 @@ Files:
 
 Uses:
 - `ieee_arithmetic`
+- `iso_fortran_env`
 - `simple_builder`
 - `simple_core_module_api`
+- `simple_defs`
 - `simple_defs_flex`
+- `simple_flex_bench`
 - `simple_flex_lattice_volume`
 - `simple_flex_pca_artifacts`
 - `simple_flex_pca_basis`
@@ -10125,6 +10158,7 @@ Private symbols:
 - `dispatch_round` — subroutine
 - `fit_batch_insert` — subroutine
 - `fit_batch_insert` — subroutine
+- `fit_bench` — type
 - `fit_estep_bank_prepare` — subroutine
 - `fit_estep_bank_prepare` — subroutine
 - `fit_estep_batch_begin` — subroutine
@@ -10177,6 +10211,9 @@ Private symbols:
 - `xfsc_setup` — subroutine
 - `xfsc_teardown` — subroutine
 - `xfsc_teardown` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `fit_engine_iterate::report_iteration` — subroutine
 
 ---
 ## Module: simple_flex_reconstructor_latent_ops
@@ -11045,7 +11082,6 @@ Private symbols:
 - `inmem_execute` — subroutine
 - `inmem_finalize_run` — subroutine
 - `inmem_initialize` — subroutine
-- `set_gen_pspecs_and_thumbs_defaults` — subroutine
 
 ---
 ## Module: simple_gmm
@@ -16070,7 +16106,6 @@ Private symbols:
 - `inmem_execute` — subroutine
 - `inmem_finalize_run` — subroutine
 - `inmem_initialize` — subroutine
-- `set_motion_correct_defaults` — subroutine
 
 ---
 ## Module: simple_motion_correct_utils
@@ -19515,7 +19550,6 @@ Private symbols:
 - `inmem_execute` — subroutine
 - `inmem_finalize_run` — subroutine
 - `inmem_initialize` — subroutine
-- `set_pick_defaults` — subroutine
 - `validate_pick_mode` — subroutine
 
 ---
@@ -21027,7 +21061,6 @@ Private symbols:
 - `inmem_execute` — subroutine
 - `inmem_finalize_run` — subroutine
 - `inmem_initialize` — subroutine
-- `set_preprocess_defaults` — subroutine
 
 ---
 ## Module: simple_private_exec_api
@@ -24195,7 +24228,6 @@ Private symbols:
 - `inmem_execute` — subroutine
 - `inmem_finalize_run` — subroutine
 - `inmem_initialize` — subroutine
-- `set_reextract_defaults` — subroutine
 - `validate_reextract_cline` — subroutine
 
 Local symbols (enclosing procedure scope):
@@ -24355,7 +24387,7 @@ Private symbols:
 - `gb_str` — function
 - `gpu_part_device` — subroutine
 - `lanes_insert_fit` — function
-- `master_gpu_fit` — function
+- `master_gpu_fit` — subroutine
 - `pgrp_nsym` — function
 - `planned_demands` — subroutine
 - `updated_ptcls` — function
@@ -32274,6 +32306,7 @@ Uses:
 - `simple_ui_single_group`
 - `simple_ui_stream_group`
 - `simple_ui_test_group`
+- `simple_ui_visibility`
 
 Public symbols:
 - `get_prg_ptr` — subroutine
@@ -32669,6 +32702,7 @@ Public symbols:
 - `takes_no_inputs` — function
 - `ui_activation` — type
 - `ui_activation_equals_any` — function
+- `ui_cli_input_summary` — function
 - `ui_cli_param_choices` — function
 - `ui_cli_param_summary` — function
 - `ui_input_group` — type
@@ -32980,6 +33014,7 @@ Files:
 
 Public symbols:
 - `ui_visibility_is_valid` — function
+- `ui_visibility_mark` — function
 - `ui_visibility_name` — function
 
 ---

@@ -38,7 +38,6 @@ contains
         call test_collision_sanity_many_keys()
         call test_keys_returns_all_keys()
         call test_keys_sorted_returns_sorted_keys()
-        ! call report_summary()
     end subroutine run_all_vrefhash_tests
 
     !---------------- lifecycle / count ----------------

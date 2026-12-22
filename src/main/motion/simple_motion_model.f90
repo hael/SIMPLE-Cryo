@@ -473,25 +473,6 @@ contains
             end do
             call starfile_table__write_ofile(table)
         endif
-        ! Patches shifts,  Unused for now
-        ! if( writepoly )then
-        !     call starfile_table__clear(mc_starfile)
-        !     call starfile_table__setIsList(mc_starfile, .false.)
-        !     call starfile_table__setName(mc_starfile, "local_shift")
-        !     do i = 1, p_ptr%nxpatch
-        !         do j = 1, p_ptr%nypatch
-        !             do iframe = 1, nframes
-        !                 call starfile_table__addObject(mc_starfile)
-        !                 call starfile_table__setValue_int(mc_starfile, EMDL_MICROGRAPH_FRAME_NUMBER, iframe)
-        !                 call starfile_table__setValue_double(mc_starfile, EMDL_IMAGE_COORD_X, patched_centers(i,j,1)/dpscale)
-        !                 call starfile_table__setValue_double(mc_starfile, EMDL_IMAGE_COORD_Y, patched_centers(i,j,2)/dpscale)
-        !                 call starfile_table__setValue_double(mc_starfile, EMDL_MICROGRAPH_SHIFT_X, patched_shifts(1,iframe,i,j)/dpscale)
-        !                 call starfile_table__setValue_double(mc_starfile, EMDL_MICROGRAPH_SHIFT_Y, patched_shifts(2,iframe,i,j)/dpscale)
-        !             enddo
-        !         enddo
-        !     enddo
-        !     call starfile_table__write_ofile(mc_starfile)
-        ! endif
         call starfile_table__close_ofile(table)
         call starfile_table__delete(table)
     end subroutine write_doc

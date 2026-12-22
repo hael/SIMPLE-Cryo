@@ -2315,7 +2315,6 @@ contains
         type(sp_project), intent(inout) :: chunk_project
         type(cmdline),    intent(inout) :: cline
         type(string),     intent(in)    :: partition
-        !call merge_chunk_projfiles(projfiles, outdir, chunk_project, write_proj=.false.)
         call merge_chunk_projfiles_without_sigma2(projfiles, outdir, chunk_project)
         call chunk_project%update_projinfo(cline)
         call chunk_project%update_compenv(cline)

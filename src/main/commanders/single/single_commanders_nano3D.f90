@@ -39,7 +39,6 @@ contains
         class(cmdline),                intent(inout) :: cline
         type(commander_solve3D) :: xsolve3D
         call cline%set('prg',     'solve3D')
-        ! call cline%set('objfun',          'cc')
         call cline%set('pgrp',            'c1')
         call cline%set('force_lp_range', 'yes')
         if( .not. cline%defined('nsample') ) call cline%set('nsample', 5000)

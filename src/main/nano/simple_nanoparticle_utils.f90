@@ -224,7 +224,6 @@ contains
         class(image), intent(inout) :: img
         integer,      intent(in)    :: ncls
         real,         intent(inout) :: ts(ncls)
-        ! type(image) :: binimg
         real,    allocatable :: vec_pos(:), means(:)
         integer, allocatable :: labels(:)
         integer :: MAXITS = 10
@@ -235,14 +234,9 @@ contains
         vec_pos = img%serialize(t1)
         allocate(means(ncls), source=0.)      
         call sortmeans(vec_pos, MAXITS, means, labels) ! clustering with sortmeans to obtain a set of thresholds
-        ! call binimg%new(img%get_ldim(), img%get_smpd())
         do icls = 1, ncls
             ts(icls) = minval(vec_pos, mask=labels == icls)
-            ! call img%binarize(ts(icls), binimg)
-            ! call binimg%write('binarized_thres'//int2str(icls)//'.mrc')
-            ! print *, ts(icls)
         end do
-        ! call binimg%kill
     end subroutine thres_detect_conv_atom_denoised
 
     ! median over atoms of the distance to the nearest other atom; coordinates in ANGSTROMS

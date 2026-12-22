@@ -250,7 +250,6 @@ contains
             allocate( self%stepsz(ndim) )
             self%stepsz = stepsz
         endif
-        !       if(present(verbose_arg)) self%verbose = verbose_arg
         if(present(cfac))        self%cfac    = cfac
         if(present(debug_arg))   self%debug   = debug_arg
         if(present(warn_arg))    self%warn    = warn_arg

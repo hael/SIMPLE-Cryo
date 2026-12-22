@@ -1012,10 +1012,6 @@ contains
         call eigsrt(eigvals_dp, eigvecs_dp, 3, 3)
         eigvals = real(eigvals_dp)
         eigvecs = real(eigvecs_dp)
-        ! identity = matmul(eigvecs, transpose(eigvecs))
-        ! inertia  = matmul(eigvecs, matmul(eye(3)*eigvals, transpose(eigvecs)))
-        ! Reverse rotation matrix
-        ! R = real(transpose(eigvecs))
     end subroutine calc_principal_axes
 
     ! eccentricity — dimensionless
@@ -1400,7 +1396,6 @@ contains
         ! peak interpolation
         if( l_interp )then
             shift = real(pos)
-            ! pos   = pos+itrs+1
             beta  = self1%rmat(cen(1)+pos(1),cen(2)+pos(2), cen(3)+pos(3))
             ! along x
             if( abs(pos(1)) < itrs )then ! within limits

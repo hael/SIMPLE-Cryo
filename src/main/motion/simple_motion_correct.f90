@@ -432,7 +432,6 @@ contains
         call mmodel%set_local_offsets(real(patched_shifts(1,:,:,:)), real(patched_shifts(2,:,:,:)))
         polysz = size(patched_polyn,1)/2
         call mmodel%set_model_coeffs(patched_polyn(1:polysz), patched_polyn(polysz+1:2*polysz))
-        ! end if
         if( L_BENCH )then
             rt_patched = toc(t_patched)
             print *,'rt_patched:      ',rt_patched

@@ -157,7 +157,6 @@ contains
         call cline%set('oritype', 'mic')
         ! parse parameters
         call params%new(cline)
-        ! if( params%stream.ne.'yes' ) THROW_HARD('new streaming only application')
         l_extract   = trim(params%extract).eq.'yes'
         ! read in movies
         call spproj%read( params%projfile )

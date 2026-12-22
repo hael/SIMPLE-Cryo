@@ -115,7 +115,6 @@ contains
         minmax(1) = minval(rvec)
         minmax(2) = maxval(rvec)
         diff      = minmax(2) - minmax(1)
-        !if( diff < TINY ) THROW_HARD('Invalid bounds!')
         if( diff < TINY ) then
             minmax(1) = minmax(1) * 0.9
             minmax(2) = minmax(2) * 1.1
@@ -311,7 +310,6 @@ contains
         integer :: i
         npeaks = 0
         do i = 2,self%nbins-1
-            ! if( self%counts(i) == self%counts(i-1) ) cycle
             if( (self%counts(i) > self%counts(i-1)) .and. (self%counts(i) > self%counts(i+1)) )then
                 npeaks = npeaks+1
             endif

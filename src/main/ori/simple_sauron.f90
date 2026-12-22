@@ -38,9 +38,6 @@ contains
         ! Fortran instrinsic is a bit slower but safer
         read(str, *, iostat=i) rvar
         isreal = i==0
-        ! isreal = .true.
-        ! rvar = str2real(str)
-        ! isreal = sscanf(str(1:l)//C_NULL_CHAR,"%f"//C_NULL_CHAR,rvar) /= 0
     end subroutine str2realdp_local
 
     ! This parser is optimised for real/character output types.

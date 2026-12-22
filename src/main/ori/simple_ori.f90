@@ -1047,8 +1047,6 @@ contains
         if (.not. is_zero(self%get('corr'))  ) return
         ! removed shifts from here as we may want to keep shifts from ini3D
         ! but restart the refinement (not initialize with the class oris)
-        ! if(.not. is_zero(self%get('x'))     )return
-        ! if(.not. is_zero(self%get('y'))     )return
         has_been_searched = .false.
     end function has_been_searched
 

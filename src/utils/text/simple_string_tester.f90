@@ -36,7 +36,6 @@ contains
         call test_list_of_ints2arr()
         call test_ansi_format_str()
         call test_log_format()
-        ! call report_summary()
     end subroutine run_all_string_tests
 
     !---------------- basic lifecycle ----------------

@@ -493,18 +493,7 @@ contains
     subroutine print_cmdline( self, defined_keys )
         class(ui_program),      intent(in) :: self
         type(string), optional, intent(in) :: defined_keys(:)
-        ! type(string), intent(in) :: exec_cmd
         write(logfhandle,'(a)') format_str('USAGE', C_UNDERLINED)
-        ! select case(exec_cmd%to_char())
-        !     case('simple_exec')
-        !         write(logfhandle,'(a)') format_str('bash-3.2$ simple_exec prg=' // self%name%to_char() // ' key1=val1 key2=val2 ...', C_ITALIC)
-        !     case('simple_test_exec')
-        !         write(logfhandle,'(a)') format_str('bash-3.2$ simple_test_exec prg=' // self%name%to_char() // ' key1=val1 key2=val2 ...', C_ITALIC)
-        !     case('single_exec')
-        !         write(logfhandle,'(a)') format_str('bash-3.2$ single_exec prg=' // self%name%to_char() // ' key1=val1 key2=val2 ...', C_ITALIC)
-        !     case DEFAULT
-        !         write(logfhandle,'(a)') format_str('bash-3.2$ ' // exec_cmd%to_char() // ' prg=' // self%name%to_char() // ' key1=val1 key2=val2 ...', C_ITALIC)
-        ! end select
         write(logfhandle,'(a)') 'Required input parameters are shown in ' // format_str('bold', C_BOLD) // &
             &'; additional input requirements are listed below.'
         select case( self%visibility )

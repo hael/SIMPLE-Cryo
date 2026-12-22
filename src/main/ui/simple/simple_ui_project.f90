@@ -139,7 +139,6 @@ contains
             &visibility=UI_VIS_STANDARD, display_name='Export Project to STAR') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
-        ! call export_starproject%set_input('parm_ios', 1, projfile)
         ! parameter input/output
         ! <no additional inputs>
         ! <empty>

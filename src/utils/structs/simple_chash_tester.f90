@@ -22,7 +22,6 @@ contains
         call test_chash2str_and_strlen()
         call test_move_key_to_front()
         call test_sort()
-        ! call report_summary()
     end subroutine run_all_chash_tests
 
     !---------------- construction / destruction ----------------

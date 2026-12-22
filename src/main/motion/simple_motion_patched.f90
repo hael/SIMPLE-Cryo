@@ -299,7 +299,7 @@ contains
         real, parameter :: SCALE = 40.
         type(string)          :: title
         type(CPlot2D_type)    :: plot2D
-        type(CDataSet_type)   :: dataSetStart, dataSet, fit, patch_start !, obs
+        type(CDataSet_type)   :: dataSetStart, dataSet, fit, patch_start
         type(CDataPoint_type) :: point2, p_fit, point
         type(string)          :: ps2pdf_cmd, fname_pdf
         integer               :: l, ipx,ipy, iframe, j, iostat
@@ -355,30 +355,21 @@ contains
                 call CDataSet__new(fit)
                 call CDataSet__SetDrawMarker(fit, C_FALSE)
                 call CDataSet__SetDatasetColor(fit, 0.0_c_double,0.0_c_double,0.0_c_double)
-                ! call CDataSet__new(obs)
-                ! call CDataSet__SetDrawMarker(obs, C_FALSE)
-                ! call CDataSet__SetDatasetColor(obs, 0.5_c_double,0.5_c_double,0.5_c_double)
                 call CDataPoint__new2(real(cx,c_double), real(cy, c_double), p_fit)
                 call CDataSet__AddDataPoint(patch_start, p_fit)
                 call CDataPoint__delete(p_fit)
                 do iframe = 1, self%nframes
-                    ! call CDataPoint__new2(real(cx + SCALE*shifts(iframe,1), c_double),&
-                    !                      &real(cy + SCALE*shifts(iframe,2), c_double), p_obs)
-                    ! call CDataSet__AddDataPoint(obs, p_obs)
                     call self%get_local_shift(iframe,cx,cy, loc_shift)
                     loc_shift = loc_shift - ref_shift
                     call CDataPoint__new2(real(cx + SCALE*loc_shift(1), c_double),&
                                          &real(cy + SCALE*loc_shift(2), c_double), p_fit)
                     call CDataSet__AddDataPoint(fit, p_fit)
                     call CDataPoint__delete(p_fit)
-                    ! call CDataPoint__delete(p_obs)
                 end do
-                ! call CPlot2D__AddDataSet(plot2D, obs)
                 call CPlot2D__AddDataSet(plot2D, fit)
                 call CPlot2D__AddDataSet(plot2D, patch_start)
                 call CDataSet__delete(patch_start)
                 call CDataSet__delete(fit)
-                ! call CDataSet__delete(obs)
             end do
         end do
         call CDataset__delete(dataSet)

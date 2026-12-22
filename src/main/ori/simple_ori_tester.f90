@@ -61,7 +61,6 @@ contains
         call test_ori2json()
         call test_ctfvars_roundtrip()
         call test_cartesian_score_fields()
-        ! call report_summary()
     end subroutine run_all_ori_tests
 
     ! Mirror-frame roundoff is snapped without changing resolved rotations.

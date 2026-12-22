@@ -269,17 +269,6 @@ contains
                 write(logfhandle,'(a,1x,f8.2)') 'MEDIAN  RESOLUTION :', resmed
                 write(logfhandle,'(a,1x,f8.2)') 'AVERAGE RESOLUTION :', resave
                 write(logfhandle,'(a,1x,f8.2)') 'SDEV OF RESOLUTION :', ressdev
-                ! produce a histogram of class populations
-                ! szmax = maxval(pops)
-                ! ! scale to max 50 *:s
-                ! scale = 1.0
-                ! do while( nint(scale*szmax) > hlen )
-                !     scale = scale - 0.001
-                ! end do
-                ! write(logfhandle,'(a)') '>>> HISTOGRAM OF CLASS POPULATIONS'
-                ! do icls=1,ncls
-                !     write(logfhandle,*) pops(icls),"|",('*', j=1,nint(real(pops(icls)*scale)))
-                ! end do
             endif
             if( params%projstats .eq. 'yes' )then
                 if( .not. cline%defined('nspace') ) THROW_HARD('need nspace command line arg to provide projstats')

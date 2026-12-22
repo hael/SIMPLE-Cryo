@@ -997,7 +997,6 @@ contains
             n_abovelow   = 0
             n_abovesig   = 0
             ctfres_shell = -1
-            ! hstart = nint(sqrt(tfun%SpaFreqSqAtNthZero(1,phshift,deg2rad(self%parms%angast)))*real(self%box)/scale) ! ctffind 4.1.9
             hstart = nint(0.1 * real(nshells)) ! ctffind 4.1.14
             do h = hstart,nshells
                 found = ((n_abovelow>3)  .and. (frc(h)<low_threshold))&

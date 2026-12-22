@@ -1292,10 +1292,9 @@ contains
         deallocate(smask,tmp)
     end function calc_ap_pref
 
-    subroutine medoid_from_smat( smat, i_medoid ) !, sdev )
+    subroutine medoid_from_smat( smat, i_medoid )
         real,    intent(in)  :: smat(:,:)
         integer, intent(out) :: i_medoid
-        ! real,    intent(out) :: sdev
         real, allocatable :: sims(:)
         integer :: loc(1), i, j, n
         n = size(smat,1)
@@ -1311,7 +1310,6 @@ contains
         end do
         loc      = maxloc(sims) ! loc(1) now contains the one element most similar to all others
         i_medoid = loc(1)
-        ! sdev     = median(smat(i_medoid,:))
     end subroutine medoid_from_smat
     
     subroutine medoid_ranking_from_smat( smat, i_medoid, rank )
@@ -1329,10 +1327,9 @@ contains
         call reverse(rank)
     end subroutine medoid_ranking_from_smat
 
-    subroutine medoid_from_dmat( dmat, i_medoid ) !, ddev )
+    subroutine medoid_from_dmat( dmat, i_medoid )
         real,    intent(in)  :: dmat(:,:)
         integer, intent(out) :: i_medoid
-        ! real,    intent(out) :: ddev
         real, allocatable :: dists(:)
         integer :: loc(1), i, j, n
         n = size(dmat,1)
@@ -1348,7 +1345,6 @@ contains
         end do
         loc      = minloc(dists) ! loc(1) now contains the one element most similar to all others
         i_medoid = loc(1)
-        ! ddev     = median(dmat(i_medoid,:))
     end subroutine medoid_from_dmat
 
     ! ROBUST STATISTICS
