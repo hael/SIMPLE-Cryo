@@ -66,6 +66,7 @@ contains
     subroutine exec_rec3D_distr_worker( self, cline )
         use simple_rec3D_exec,       only: rec3D_worker_exec
         use simple_state_weight_set, only: state_weight_set
+        use simple_memory_monitor,   only: mem_report
         class(commander_rec3D_worker), intent(inout) :: self
         class(cmdline),                intent(inout) :: cline
         integer, allocatable :: pinds(:)
@@ -97,10 +98,12 @@ contains
             call rec3D_worker_exec(params, build, cline, pinds)
         endif
         call wset%kill
+        call mem_report('rec.worker.returned')
         ! cleanup
         call build%esig%kill
         call build%kill_strategy3D_tbox
         call build%kill_general_tbox
+        call mem_report('rec.tbox.killed')
         call qsys_declare_part_finished(params, string('simple_commanders_rec :: exec_rec3D'))
     end subroutine exec_rec3D_distr_worker
 

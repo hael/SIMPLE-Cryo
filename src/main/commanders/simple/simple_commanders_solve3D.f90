@@ -2296,6 +2296,7 @@ contains
             call starts%new(params%nstarts)
             smpd1 = solve3D_stage_smpd_crop(params, 1)
             lp1   = lpinfo(1)%lp
+            call seed_starts_sigma2
             call starts%stash(0)
             call starts%keep_cline(0, cline_refine3D)
             do istart = 1, params%nstarts
@@ -2349,6 +2350,27 @@ contains
             deallocate(starts)
             call snapshot%kill
         end subroutine exec_stage1_starts
+
+        ! One sigma2 seed for every start: made before the stash that each start restores, so no start seeds its own.
+        ! Without a layout key calc_pspec runs once on this process's threads; nparts=0 would not partition
+        subroutine seed_starts_sigma2
+            use simple_sigma2_bootstrap, only: ensure_sigma2_for_iteration
+            type(cmdline) :: tmpl
+            integer       :: sigma_iter
+            logical       :: l_seeded
+            if( .not. cline_refine3D%defined('objfun') ) return
+            if( cline_refine3D%get_carg('objfun') /= 'euclid' ) return
+            sigma_iter = 1
+            if( cline_refine3D%defined('startit') ) sigma_iter = max(1, cline_refine3D%get_iarg('startit'))
+            tmpl = cline_refine3D
+            call tmpl%delete('nparts')
+            call tmpl%delete('nthr')
+            call ensure_field_halves(spproj, 'ptcl3D', params%projfile)
+            call ensure_sigma2_for_iteration(tmpl, params%projfile, 'ptcl3D', sigma_iter, params%box, params%smpd, &
+                &'SOLVE3D STAGE-1 STARTS', l_seeded)
+            if( l_seeded ) call spproj%read_segment('projinfo', params%projfile)
+            call tmpl%kill
+        end subroutine seed_starts_sigma2
 
         ! the display stage 1's last iteration wrote
         function stage1_last_display() result( fname )

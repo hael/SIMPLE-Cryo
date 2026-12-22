@@ -425,6 +425,7 @@ contains
         enddo
         call rsess%kill
         if( size(selected_pinds) > 0 ) call killimgbatch(build)
+        call mem_report('rec.halves.done')
         ! the record reads the flow's budget and traffic: written before the flow goes
         if( L_BENCH_GLOB )then
             bench%reads  = ptcl_read_counts_since(reads0)
@@ -435,9 +436,11 @@ contains
             else
                 call bench%write(params)
             endif
+            call mem_report('rec.bench.written')
         endif
         if( allocated(own_flow) )then
             call own_flow%kill
+            call mem_report('rec.flow.killed')
             deallocate(own_flow)
             ! a resident lane returns the library's cache when its part is done; elsewhere it goes back here
             if( .not. params%l_distr_worker ) call release_gpu_cache(flow_cache_active, flow_cache_left)

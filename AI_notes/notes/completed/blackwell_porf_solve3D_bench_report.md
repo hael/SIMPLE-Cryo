@@ -3,7 +3,7 @@
 Measured 2026-12-20 for the agent that runs the [GPU whole-run flow](../planned/gpu_whole_run_flow.md) on the M5
 Ultra, as a discrete-card comparison point. One run of each kind; no repeats, so run-to-run noise is not known.
 Sections 2, 4–8 and 10 were corrected, and sections 11–12 added, on 2026-12-20 from the code at `cc8a4341b` and
-MLX v0.32.4's CUDA allocator, without a new run.
+MLX v0.32.4's CUDA allocator, without a new run. Section 13 adds three reruns at `02f7d968` on 2026-12-22.
 
 ## 1. Run and machine
 
@@ -249,3 +249,94 @@ Each is a measurement for one reading above; none was run.
   kernels, page migration and turns.
 - Before the final reconstruction, whether the particle stacks are in the page cache (`fincore`), for the raw
   read of section 8.
+
+## 13. Reruns at `02f7d968` (2026-12-22)
+
+The same command with `memreport=yes` and `nvidia-smi` sampled every second beside it. The baseline is the run of
+sections 1–12 (`4_solve3D`).
+
+| Run | Run directory | Seed | MLX | Iterations | Total | Final |
+| --- | --- | ---: | --- | ---: | ---: | ---: |
+| baseline | HDD | 9143640536829632130 | 0.32.4 | 151 | 962.2 s | 47.5 s |
+| 14 | HDD | 907573822251977163 | 0.32.5 | 156 | 1107.8 s | 82.9 s |
+| 15 | HDD | 1 | 0.32.5 | 163 | 1010.8 s | 48.9 s |
+| NVMe | NVMe | 1 | 0.32.5 | 163 | 1088.9 s | 30.8 s |
+
+HDD is `/usr/local/data1`, one rotational disk under dm-crypt that also holds the particle stack; NVMe is the home
+volume. The NVMe run's stage 1 overlapped ten `simple_test_exec` processes of another user (about 74 of the 112
+cores), which added about 85 s to its stage-1 iterations; its other stages are clean.
+
+- **Totals do not compare across seeds.** The seed sets how long the stages take to converge (stage 8 ran 13
+  iterations at box 160 in run 14, 20 in run 15). With `SIMPLE_SEED=1` both runs 15 and NVMe ran 163 iterations.
+  The log does not print the seed; the `seed` field of `QSYS_RESIDENT_BENCH.txt` holds it. Compare cost per
+  iteration by box: the REC_ASSEMBLE record's `box_crop` gives the box of each REFINE3D_STRATEGY record.
+- **Run-to-run noise is 10–20 %.** Runs 14 and 15 differ that much in assembly at box 88–140 on the same build;
+  one run per configuration does not separate effects smaller than that.
+
+### Cost per iteration
+
+Medians, s per iteration; the iteration is the REFINE3D_STRATEGY total, the assembly the REC_ASSEMBLE total:
+
+| Box | Iteration, baseline | Iteration, run 15 | Assembly, baseline | Assembly, run 14 | Assembly, run 15 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 88 | 3.11 | 2.97 | 0.67 | 0.68 | 0.53 |
+| 100 | 3.62 | 3.39 | 0.85 | 0.79 | 0.65 |
+| 108 | 3.89 | 3.69 | 1.01 | 0.99 | 0.83 |
+| 120 | 4.32 | 4.10 | 1.21 | 1.17 | 1.04 |
+| 130 | 9.57 | 9.10 | 1.80 | 1.69 | 1.59 |
+| 140 | 7.69 | 7.17 | 2.29 | 2.16 | 2.02 |
+| 150 | 11.95 | 10.36 | 4.21 | 3.28 | 3.24 |
+| 160 | 11.96 | 10.17 | 5.17 | 3.85 | 3.70 |
+
+At the baseline's iteration counts run 15's iterations take 758.7 s against 811.9 s. Time outside the iterations is
+149 s in both runs, so the build would take about 908 s against 962 s with the run directory on the HDD, and
+about 890 s with it on the NVMe (the final 18 s shorter, below). An estimate from two runs, not a measurement.
+
+### One-off costs of run 14
+
+- **Kernel compiles.** The kernel cache (`build/mlx_kernels`) keys its entries by MLX version; with 0.32.5, run 14
+  compiled 11 match kernels, about 2 s each, on the first iteration of each new box size (matcher 11.7 s against
+  5.2 s at iteration 1). The file times of the cache show which kernels a run compiled. Later runs compiled none.
+- **Cold page cache.** Before each start's first iteration calc_pspec reads 25,000 particles from the HDD stack:
+  45.6 and 40.9 s for starts 1 and 2 and 8.3 s for start 3, against about 15 s a start in the baseline and 14 s in
+  run 15. Stage 1's time outside its iterations: 46.5 s baseline, 118.9 s run 14, 43.1 s run 15.
+
+### The final's stall on the HDD
+
+The final reconstruction's 14 parts returned in waves on the HDD (run 14: 12.1, 27.6 and 45.1 s; run 15: 7–11 s
+for nine, 29.6 s for five) against 9–12 s in the baseline and 11.9 s in the NVMe run. Each part's own work took
+the usual 7–19 s.
+
+- Phase marks in the part's memory CSV (`rec.halves.done`, `rec.bench.written`, `rec.flow.killed`,
+  `rec.worker.returned`, `rec.tbox.killed`, then `finish`; written only under `memreport=yes`) put the whole wait
+  between `rec.halves.done` and `rec.bench.written`: the append of the part's REC3D bench record, which reads
+  `/proc` and writes a few lines to `BENCH/`, with no call into the library. In run 15 five parts left it at the
+  same instant, 29.2 s, after finishing their work at 9.9–11.4 s.
+- Meanwhile the card sat idle with the stuck parts' 23.4 GB still held. Just before, the parts had written 18.7 GB
+  of accumulators to the run directory.
+- In the NVMe run the largest gap from a part's work to its exit was 0.15 s.
+- Not explained: the global writeback limits (`dirty_ratio` 40, `dirty_background_ratio` 10, 251 GiB) are far
+  above 18.7 GB, so global dirty-page throttling should not apply. Per-device writeback on the encrypted disk or
+  the file system's own waits are candidates; a sample of the stuck processes' `/proc/<pid>/wchan` would tell.
+- The final's master assembly took 16.0–16.3 s in runs 15 and NVMe, against 33–35 s in the baseline and run 14.
+  Cause not measured.
+
+### Disk of the run directory
+
+With the same seed, stages 2–8 cost the same on both disks (iterations 761.6 s NVMe, 765.5 s run 15). The NVMe
+gains the final (30.8 s against 48.9 s) and a little start set-up (9.7–12.9 s against about 14 s a start). For
+timing runs on this host the run directory belongs on the NVMe.
+
+### Stage-1 starts seed sigma2 once
+
+Each start of stage 1 (`nstarts > 1`) restored the run directory from before stage 1, which holds no sigma2 store,
+and its refine3D seeded the store again with calc_pspec, inside the master at the plan's lane threads (5 in stage
+1). `exec_stage1_starts` now seeds the store once before it stashes the run directory, in process on all threads,
+so every start restores the seeded store. With a fixed run seed the starts drew the same calc_pspec sample before
+(identical first-iteration anneal lines), so the change saves time without changing the seed's sample; the shared
+seed can differ from the per-start ones in the last bits (another partition layout).
+
+Checked on PorF with the run directory on the NVMe, `SIMPLE_SEED=1`, through stage 1's second start (the run was
+stopped there): one seed before stage 1, then `SIGMA2 INIT: reusing committed canonical state` in each start. The
+time before a start's first iteration fell from 9.7–12.9 s to 7.3 s for start 1 (the shared seed included) and 2.2 s
+for start 2, about 9 s for every start after the first. The whole run with the shared seed was not completed.
