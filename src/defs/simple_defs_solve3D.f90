@@ -9,6 +9,8 @@ real,             parameter :: FINAL_AUTO_BFAC_MAX_CUTOFF_A = 5.  ! no automatic
 real,             parameter :: FINAL_AUTO_BFAC_FRACTION     = 0.5 ! fraction of the fitted B applied to the final display
 ! a class-average final's resolution document (FINAL_RESOLUTION_FBODY//'_STATE'//NN); a particle final writes none
 character(len=*), parameter :: FINAL_RESOLUTION_FBODY       = 'RESOLUTION_FINAL'
+! fewest PCG iterations of a final's cold solve
+integer,          parameter :: FINAL_REC_MAXITS_FLOOR       = 5
 
 ! First particle stage using the state neighborhood.
 integer, parameter :: PROB_NEIGH_REFINE_STAGE = 6

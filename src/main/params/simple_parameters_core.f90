@@ -57,6 +57,7 @@ contains
         self%outfile='outfile'//trim(METADATA_EXT) ! output document
         self%outstk='' ! output image stack
         self%outvol='' ! output volume{outvol.ext}
+        self%package_dir='' ! new folder for the dataset package of a 3D consensus (ptcl_consensus)
         self%pdbfile2='' ! PDB file, another one
         self%pdbfile='' ! PDB file
         self%pdbfiles='' ! list of PDB files

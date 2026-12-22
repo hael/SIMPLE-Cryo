@@ -211,6 +211,34 @@ a reference field for a project, and
 field against it without changing either. Compare the same particle rows across
 candidates and check coverage along with the angles.
 
+### Sharing a dataset with its consensus
+
+A 3D pose or joint fit can also write a folder that someone else can download,
+run SIMPLE on and score against the consensus. Give the folder's name and the
+mask diameter:
+
+~~~shell
+simple_exec prg=ptcl_consensus projtab=runs.txt pgrp=d2 package_dir=bgal mskdiam=180 nthr=4
+~~~
+
+The folder holds the selected particles in one stack and a SIMPLE project of
+them. That project keeps the 2D classes, in-plane angles, shifts, halves, CTF
+and class FRCs that the runs started from, so `solve3D` samples the particles as
+it did in those runs. It holds no 3D orientations and no class averages. The
+folder also holds the consensus reference written against the project and a
+`README.txt`. Its `ground_truth` folder holds the final reconstruction of the
+consensus poses, as `solve3D` delivers one: the map and its two half maps, a
+sharpened display, the density mask and the FSC table. The resolution is
+measured in that mask and corrected by phase randomization, which removes the
+correlation the mask itself adds. The README gives three commands to run from
+an empty directory: `update_project` points the project at the folder, wherever
+it was copied, then `solve3D` runs, and `ptcl_consensus_report` scores the
+result. The project cannot be used before `update_project` has run. The
+consensus reference in the folder also scores a run on the original data, as
+long as that run kept the same particle selection. The maps
+and the consensus come from the same images and from SIMPLE's own runs, so they
+are a reference for reproducibility, not independent truth.
+
 ## Shared discrete-state model
 
 For `S` discrete conformations, particle `i` carries a state label $s_i$ in

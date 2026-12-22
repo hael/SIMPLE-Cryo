@@ -212,6 +212,7 @@ type :: parameters
     type(string)                   :: outfile          ! output document
     type(string)                   :: outstk           ! output image stack
     type(string)                   :: outvol           ! output volume{outvol.ext}
+    type(string)                   :: package_dir      ! new folder for the dataset package of a 3D consensus (ptcl_consensus)
     type(string)                   :: pdbfile          ! PDB file
     type(string)                   :: pdbfile2         ! PDB file, another one
     type(string)                   :: transfer_tab     ! detect_atoms: the transfer table (_transfer.tsv) to use instead of measuring it

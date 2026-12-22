@@ -502,6 +502,7 @@ contains
         call run_case('consensus=pose oritype=ptcl2D',.false.)
         call execute_command_line('cmp before.simple test.simple',exitstat=stat)
         call assert_int(0,stat,'failed command leaves target byte-identical')
+        call check_package()
         call proj%kill
         call leave_fixture(cwd,root,nfail)
         call gate%check('ptcl_consensus_command',tests_failed==nfail)
@@ -637,6 +638,185 @@ contains
             call execute_command_line('grep -q "not the images of the consensus reference" report.log',exitstat=stat)
             call assert_int(0,stat,'the refusal names the images')
         end subroutine check_reference_report
+
+        ! The dataset package of the joint fit: the target's selected particles, 2D solution and consensus, its
+        ! project relocated by the README's command and bound to the consensus, a final per state whose record
+        ! binds its shipped maps; refused without mskdiam, for a state vote and over an existing folder. Target row
+        ! 5 is deselected, so package row k is target row k+1 from row 5 on.
+        subroutine check_package()
+            use simple_syslib,         only: simple_abspath
+            use simple_final_halfmaps, only: final_fsc_valid
+            character(len=*),  parameter   :: ROOT_PKG = '/simple_dataset_package/pkg'
+            character(len=11), parameter   :: NAMES(3) = [character(len=11) :: 'test.simple', 'a.simple', 'b.simple']
+            integer(kind=8),   parameter   :: IMGBYTES = 64_8*64_8*4_8
+            class(sp_project), allocatable :: rel
+            type(image)  :: a, b
+            type(string) :: stk, pkgdir, here
+            real, allocatable :: angles(:)
+            integer(kind=8) :: sz
+            integer         :: j, k, row, label, raw, hand, nref, unmeasured, relabelled, rejected, within, n, ios
+            integer         :: refused
+            real            :: share, mean_deg
+            call fixture(48,.true.)
+            call set_fixed_seed(7)
+            call a%new([64,64,1],1.25)
+            do k=1,48
+                call a%gauran(0.,1.)
+                call a%write(string('ptcls.mrc'),k)
+            enddo
+            stk = simple_abspath(string('ptcls.mrc'))
+            call execute_command_line('printf "class FRCs" > frcs_src.bin',exitstat=stat)
+            call assert_int(0,stat,'write the class FRCs of the target')
+            do j=1,3
+                call proj%read(string(trim(NAMES(j))))
+                call proj%os_stk%set(1,'stk',stk)
+                call proj%os_stk%set(1,'kv',300.)
+                call proj%os_stk%set(1,'cs',2.7)
+                call proj%os_stk%set(1,'fraca',0.1)
+                if( j==1 )then
+                    call proj%os_stk%set(1,'boxfile','/data/consensus.box')
+                    call proj%os_ptcl2D%set_state(5,0)
+                    call proj%os_ptcl3D%set_state(5,0)
+                    do k=1,48
+                        call proj%os_ptcl2D%set(k,'corr',real(k)/100.)
+                    enddo
+                    call proj%os_cls2D%new(3,is_ptcl=.false.)
+                    call proj%os_cls2D%set_all2single('state',1)
+                    call proj%add_frcs2os_out(string('frcs_src.bin'),'frc2D')
+                endif
+                if( j==3 )then
+                    do k=1,48
+                        call proj%os_ptcl3D%e3set(k,modulo(proj%os_ptcl3D%e3get(k)+merge(186.,6.,k>24),360.))
+                    enddo
+                endif
+                call del_file(string(trim(NAMES(j))))
+                call proj%write(string(trim(NAMES(j))))
+            enddo
+            call execute_command_line('cp test.simple before.simple && mkdir pkg_old',exitstat=stat)
+            call assert_int(0,stat,'save the package target')
+            call run_case('consensus=joint pgrp=d2 package_dir=pkg',.false.)
+            call execute_command_line('grep -q "package_dir requires mskdiam" run.log',exitstat=stat)
+            call assert_int(0,stat,'a package needs mskdiam')
+            call run_case('consensus=state package_dir=pkg mskdiam=60',.false.)
+            call execute_command_line('grep -q "package_dir requires a 3D pose or joint consensus" run.log',exitstat=stat)
+            call assert_int(0,stat,'a state vote writes no package')
+            call run_case('consensus=joint pgrp=d2 package_dir=pkg_old mskdiam=60',.false.)
+            call execute_command_line('grep -q "The package folder exists already" run.log && '// &
+                &'cmp before.simple test.simple',exitstat=stat)
+            call assert_int(0,stat,'an existing folder is refused before the fit')
+            call run_case('consensus=joint pgrp=d2 package_dir=pkg mskdiam=60',.true.)
+            if( stat/=0 ) return
+            pkgdir = simple_abspath(string('pkg'))
+            call assert_true(file_exists('pkg/particles.mrcs') .and. file_exists('pkg/pkg.simple') .and. &
+                &file_exists('pkg/frcs_src.bin') .and. file_exists('pkg/consensus_reference.txt') .and. &
+                &file_exists('pkg/README.txt'),'the package holds particles, project, class FRCs, consensus and README')
+            do j=1,2
+                call assert_true(file_exists('pkg/ground_truth/rec_final_state0'//int2str(j)//'.mrc') .and. &
+                    &file_exists('pkg/ground_truth/rec_final_state0'//int2str(j)//'_pproc.mrc') .and. &
+                    &file_exists('pkg/ground_truth/recvol_state0'//int2str(j)//'.mrc') .and. &
+                    &file_exists('pkg/ground_truth/fsc_state0'//int2str(j)//'.bin'), &
+                    &'the package holds the map, display, working map and corrected FSC of state '//int2str(j))
+                call assert_true(final_fsc_valid(string('pkg/ground_truth'),j,64,1.25), &
+                    &'the final record of state '//int2str(j)//' binds the shipped halves and mask')
+            enddo
+            call execute_command_line('test "$(ls -A pkg/ground_truth | wc -l)" -eq 16',exitstat=stat)
+            call assert_int(0,stat,'the map folder holds the eight files of each state and nothing else')
+            call execute_command_line('ls -a | grep -q "^\.pkg"',exitstat=stat)
+            call assert_true(stat/=0,'no staging folder is left')
+            call simple_getcwd(here)
+            call execute_command_line('grep -rqF "'//here%to_char()//'" pkg',exitstat=stat)
+            call assert_int(1,stat,'no file of the package names the directory it was written in')
+            ! the selected images in row order
+            inquire(file='pkg/particles.mrcs',size=sz)
+            call assert_true(sz==1024_8+47_8*IMGBYTES,'the package stack holds the 47 selected images')
+            call b%new([64,64,1],1.25)
+            do k=1,47
+                row = merge(k,k+1,k<5)
+                call a%read(string('pkg/particles.mrcs'),k)
+                call b%read(string('ptcls.mrc'),row)
+                if( any(a%get_rmat()/=b%get_rmat()) ) exit
+            enddo
+            call assert_int(48,k,'every package image is its target row''s image')
+            call a%kill
+            call b%kill
+            ! the shipped project: the 2D record under the placeholder root, no 3D orientation, no machine
+            call proj%read(string('pkg/pkg.simple'))
+            call assert_int(47,proj%os_ptcl2D%get_noris(),'the package project holds the selected particles')
+            call assert_true(proj%os_stk%get_str(1,'stk')==ROOT_PKG//'/particles.mrcs','the stack under the package root')
+            call assert_false(proj%os_stk%isthere(1,'boxfile'),'no box file of the source')
+            call proj%get_frcs(stk,'frc2D')
+            call assert_true(stk==ROOT_PKG//'/frcs_src.bin','the class FRCs under the package root')
+            call assert_int(3,proj%os_cls2D%get_noris(),'the 2D classes are carried')
+            call assert_true(abs(proj%os_ptcl2D%get(5,'corr')-0.06)<TOL,'the 2D scores follow their particles')
+            call assert_int(0,proj%compenv%get_noris(),'no computing environment of the source')
+            angles = [proj%os_ptcl3D%get_all('e1'),proj%os_ptcl3D%get_all('e2'),proj%os_ptcl3D%get_all('e3')]
+            call assert_true(all(angles==0.),'no 3D orientation in the package')
+            call execute_command_line('grep -q "old_root='//ROOT_PKG//' new_root=\$D" pkg/README.txt && '// &
+                &'grep -q "^simple_exec prg=solve3D pgrp=d2 mskdiam=60.0 nstates=2 " pkg/README.txt',exitstat=stat)
+            call assert_int(0,stat,'the README relocates the project and names the solve3D')
+            ! the README's relocation, as a user runs it
+            call execute_command_line('mkdir run && cd run && export PATH="'//bin%to_char()//':$PATH" && D="'// &
+                &pkgdir%to_char()//'" && eval "$(grep "^simple_exec prg=update_project" "$D/README.txt")" '// &
+                &'> ../update.log 2>&1',exitstat=stat)
+            call assert_int(0,stat,'the README relocates the project')
+            if( stat/=0 )then
+                call execute_command_line('cat update.log')
+                return
+            endif
+            call proj%read(string('run/pkg.simple'))
+            call assert_true(proj%os_stk%get_str(1,'stk')==pkgdir//'/particles.mrcs','the relocated stack')
+            call proj%get_frcs(stk,'frc2D')
+            call assert_true(stk==pkgdir//'/frcs_src.bin','the relocated class FRCs')
+            ! the relocated project holding the published consensus agrees with the package's reference
+            allocate(rel)
+            call rel%read(string('run/pkg.simple'))
+            call proj%read(string('test.simple'))
+            do k=1,47
+                row = merge(k,k+1,k<5)
+                call rel%os_ptcl3D%set_state(k,proj%os_ptcl3D%get_state(row))
+                call rel%os_ptcl3D%set_euler(k,proj%os_ptcl3D%get_euler(row))
+                call rel%os_ptcl3D%set_shift(k,proj%os_ptcl3D%get_2Dshift(row))
+            enddo
+            call rel%write(string('run/pkg.simple'))
+            call rel%kill
+            call execute_command_line('"'//bin%to_char()//'simple_exec" prg=ptcl_consensus_report '// &
+                &'infile=pkg/consensus_reference.txt projfile=run/pkg.simple mkdir=no nthr=1 > report.log 2>&1',exitstat=stat)
+            call assert_int(0,stat,'score the relocated project against the package consensus')
+            if( stat/=0 )then
+                call execute_command_line('cat report.log')
+                return
+            endif
+            open(newunit=u,file='consensus_agreement.csv',status='old',action='read')
+            do j=1,3
+                read(u,*)
+            enddo
+            read(u,*,iostat=ios) label,raw,hand,nref,unmeasured,relabelled,rejected,within,share,n,mean_deg
+            close(u)
+            call assert_true(ios==0 .and. nref==47 .and. n==47 .and. mean_deg<1.e-3, &
+                &'the package consensus is the published consensus of the selected particles')
+            ! the original target, whose selected rows the package copied, scores against the package's reference
+            call execute_command_line('"'//bin%to_char()//'simple_exec" prg=ptcl_consensus_report '// &
+                &'infile=pkg/consensus_reference.txt projfile=test.simple mkdir=no nthr=1 > report.log 2>&1',exitstat=stat)
+            call assert_int(0,stat,'score the source project against the package consensus')
+            if( stat/=0 )then
+                call execute_command_line('cat report.log')
+                return
+            endif
+            open(newunit=u,file='consensus_agreement.csv',status='old',action='read')
+            do j=1,3
+                read(u,*)
+            enddo
+            read(u,*,iostat=ios) label,raw,hand,nref,unmeasured,relabelled,rejected,within,share,n,mean_deg
+            close(u)
+            call assert_true(ios==0 .and. nref==47 .and. n==47 .and. mean_deg<1.e-3, &
+                &'the package consensus maps onto the selected rows of its source')
+            ! a run with another selection (row 5 kept) is refused
+            call execute_command_line('"'//bin%to_char()//'simple_exec" prg=ptcl_consensus_report '// &
+                &'infile=pkg/consensus_reference.txt projfile=a.simple mkdir=no nthr=1 > report.log 2>&1',exitstat=stat)
+            call execute_command_line('grep -q "The project holds neither the particles of the consensus reference" '// &
+                &'report.log',exitstat=refused)
+            call assert_true(stat/=0 .and. refused==0,'a project with another selection is refused')
+        end subroutine check_package
 
         subroutine check_project_angles()
             integer :: j,project,n,ios

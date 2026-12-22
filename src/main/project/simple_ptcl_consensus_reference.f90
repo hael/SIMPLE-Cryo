@@ -18,15 +18,18 @@ character(len=*), parameter :: COLUMNS = 'particle,half,state,e1,e2,e3,x,y'
 contains
 
     ! One line per supported pose: project row, half, state, Euler angles in degrees and shift in pixels of the
-    ! project's sampling. The header names the images by digest, so the file stays valid when the data move.
-    subroutine write_consensus_reference( fname, project, particles, states, supported, pgrp, consensus, nprojects )
-        character(len=*),  intent(in)    :: fname
-        class(sp_project), intent(inout) :: project
-        class(oris),       intent(in)    :: particles
-        integer,           intent(in)    :: states(:)
-        logical,           intent(in)    :: supported(:)
-        character(len=*),  intent(in)    :: pgrp, consensus
-        integer,           intent(in)    :: nprojects
+    ! project's sampling. The header names the images by digest, so the file stays valid when the data move, and
+    ! for a project made of another's selected rows, the images of those rows (source_images).
+    subroutine write_consensus_reference( fname, project, particles, states, supported, pgrp, consensus, nprojects, &
+        &source_images )
+        character(len=*),         intent(in)    :: fname
+        class(sp_project),        intent(inout) :: project
+        class(oris),              intent(in)    :: particles
+        integer,                  intent(in)    :: states(:)
+        logical,                  intent(in)    :: supported(:)
+        character(len=*),         intent(in)    :: pgrp, consensus
+        integer,                  intent(in)    :: nprojects
+        integer(int64), optional, intent(in)    :: source_images ! ptcl_image_digest of the source's selected rows
         real    :: euls(3), xy(2)
         integer :: u, row, ios
         if( size(states) /= particles%get_noris() .or. size(supported) /= size(states) )then
@@ -43,6 +46,7 @@ contains
         write(u,'(a,i0)') '# box=',       project%get_box()
         write(u,'(2a)')   '# smpd=',      fmt_dec(project%get_smpd(), 6)
         write(u,'(a,i0)') '# images=',    ptcl_image_digest(project, particles)
+        if( present(source_images) ) write(u,'(a,i0)') '# source_images=', source_images
         write(u,'(a,i0)') '# active=',    count(states > 0)
         write(u,'(a,i0)') '# supported=', count(supported .and. states > 0)
         write(u,'(a)')    COLUMNS
@@ -58,24 +62,28 @@ contains
     end subroutine write_consensus_reference
 
     ! A ptcl3D-like field over the project's rows: a supported row has its state, half, pose and updatecnt=1, any
-    ! other row state 0. The images must be the project's own. msg is empty on success, else names the refusal.
+    ! other row state 0. The images must be the project's own, or, under source_images, its selected rows (ptcl2D
+    ! state > 0) in order. msg is empty on success, else names the refusal.
     subroutine read_consensus_reference( fname, project, reference, pgrp, msg )
         class(string),     intent(in)    :: fname
         class(sp_project), intent(inout) :: project
         class(oris),       intent(inout) :: reference
         character(len=*),  intent(out)   :: pgrp, msg
+        integer, allocatable :: rowmap(:), selected(:)
         character(len=512) :: line, key, val
-        integer(int64)     :: images, digest
+        integer(int64)     :: images, source_images, digest
         real               :: smpd, project_smpd, euls(3), xy(2)
         integer            :: u, ios, version, nptcls, box, project_box, nsupported, row, half, state, last, nrows, pos, n
-        msg        = ''
-        pgrp       = ''
-        version    = 0
-        nptcls     = -1
-        box        = -1
-        nsupported = -1
-        smpd       = -1.
-        images     = 0_int64
+        integer            :: i
+        msg           = ''
+        pgrp          = ''
+        version       = 0
+        nptcls        = -1
+        box           = -1
+        nsupported    = -1
+        smpd          = -1.
+        images        = 0_int64
+        source_images = 0_int64
         open(newunit=u, file=fname%to_char(), status='old', action='read', iostat=ios)
         if( ios /= 0 )then
             msg = 'Cannot open consensus reference '//fname%to_char()
@@ -105,6 +113,8 @@ contains
                     read(val,*,iostat=ios) smpd
                 case('images')
                     read(val,*,iostat=ios) images
+                case('source_images')
+                    read(val,*,iostat=ios) source_images
                 case('supported')
                     read(val,*,iostat=ios) nsupported
             end select
@@ -122,13 +132,27 @@ contains
             return
         endif
         n = project%os_ptcl3D%get_noris()
-        if( nptcls /= n )then
-            call refuse('The consensus reference describes '//int2str(nptcls)//' particles, the project '//int2str(n))
-            return
+        ! reference row k is project row rowmap(k): the same rows, or the selected rows of its source
+        if( nptcls == n .and. images /= 0_int64 )then
+            digest = ptcl_image_digest(project, project%os_ptcl3D)
+            if( digest == images ) rowmap = [(i,i=1,n)]
         endif
-        digest = ptcl_image_digest(project, project%os_ptcl3D)
-        if( images == 0_int64 .or. images /= digest )then
-            call refuse('The project rows are not the images of the consensus reference')
+        if( .not.allocated(rowmap) .and. source_images /= 0_int64 .and. project%os_ptcl2D%get_noris() == n )then
+            selected = pack([(i,i=1,n)], project%os_ptcl2D%get_all_asint('state') > 0)
+            if( size(selected) == nptcls )then
+                digest = ptcl_image_digest(project, project%os_ptcl3D, selected)
+                if( digest == source_images ) rowmap = selected
+            endif
+        endif
+        if( .not.allocated(rowmap) )then
+            if( source_images /= 0_int64 )then
+                call refuse('The project holds neither the particles of the consensus reference nor, as its selected '// &
+                    &'particles, those they were copied from')
+            else if( nptcls /= n )then
+                call refuse('The consensus reference describes '//int2str(nptcls)//' particles, the project '//int2str(n))
+            else
+                call refuse('The project rows are not the images of the consensus reference')
+            endif
             return
         endif
         project_box  = project%get_box()
@@ -154,7 +178,7 @@ contains
                 call refuse('Unreadable consensus reference row after particle '//int2str(last))
                 return
             endif
-            if( row <= last .or. row > n )then
+            if( row <= last .or. row > nptcls )then
                 call refuse('Consensus reference rows must increase within the project, at '//int2str(row))
                 return
             endif
@@ -162,11 +186,11 @@ contains
                 call refuse('Invalid half or state of consensus reference particle '//int2str(row))
                 return
             endif
-            call reference%set_state(row, state)
-            call reference%set(row, 'eo', half)
-            call reference%set(row, 'updatecnt', 1)
-            call reference%set_euler(row, euls)
-            call reference%set_shift(row, xy)
+            call reference%set_state(rowmap(row), state)
+            call reference%set(rowmap(row), 'eo', half)
+            call reference%set(rowmap(row), 'updatecnt', 1)
+            call reference%set_euler(rowmap(row), euls)
+            call reference%set_shift(rowmap(row), xy)
             last  = row
             nrows = nrows + 1
         enddo

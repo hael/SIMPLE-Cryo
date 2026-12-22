@@ -324,6 +324,7 @@ contains
         call reg%add_dir('dir_target', self%dir_target)
         call reg%add_dir('mic_new_root', self%mic_new_root)
         call reg%add_dir('new_root', self%new_root)
+        call reg%add_dir('package_dir', self%package_dir)
         call reg%add_dir('ptcl_new_root', self%ptcl_new_root)
         call reg%add_dir('star_datadir', self%star_datadir)
         call reg%add_dir('vol_new_root', self%vol_new_root)

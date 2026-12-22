@@ -26,6 +26,7 @@ use simple_sym,                      only: sym, is_valid_pointgroup
 use simple_ptcl_consensus,           only: label_mapping, vote_labels, fit_consensus, same_alignment, &
     &register_for_comparison, compare_projects, deviation_stats, read_pose, compare_orientations
 use simple_ptcl_consensus_reference, only: write_consensus_reference, read_consensus_reference
+use simple_ptcl_consensus_package,   only: check_package_request, write_consensus_package, publish_consensus_package
 implicit none
 public :: run_ptcl_consensus, run_ptcl_consensus_report
 private
@@ -80,6 +81,7 @@ contains
             if( cline%get_carg('mkdir')=='no' ) THROW_HARD('mkdir=no requires a separate target projfile outside projtab')
             call cline%set('projfile',fnames(1))
         endif
+        call check_package_request(cline)
         explicit_n = cline%defined('nstates')
         call params%new(cline)
         call consensus_exec(params,build,explicit_n,fnames)
@@ -199,8 +201,11 @@ contains
             if( .not.planar ) call report_agreement
             call save_poses
             call group%kill
+            if( params%package_dir%strlen_trim() > 0 ) call write_consensus_package(params, target_proj, &
+                &consensus_states, solutions%status==POSE_ACCEPTED, nprojs, pending)
         endif
         call publish
+        if( params%package_dir%strlen_trim() > 0 ) call publish_consensus_package(params, pending)
         call target_proj%kill
     contains
 

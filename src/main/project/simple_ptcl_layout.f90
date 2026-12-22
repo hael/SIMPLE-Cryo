@@ -86,31 +86,40 @@ contains
         deallocate(stack_refs, stack_ids, stack_indices)
     end function ptcl_layout_digest_project
 
-    ! Images of every row: the stack file name without its directory, and the index in that stack. A copied or moved
-    ! project keeps this digest, so a record kept apart from the project can name its particles; 0 when undefined
-    function ptcl_image_digest( project, particles ) result( digest )
+    ! Images of every row, or of the given rows in their order: the stack file name without its directory, and the
+    ! index in that stack. A copied or moved project keeps this digest, so a record kept apart from the project can
+    ! name its particles; 0 when undefined. Every row given in order is every row.
+    function ptcl_image_digest( project, particles, rows ) result( digest )
         use simple_fileio, only: basename
-        type(sp_project), intent(in) :: project
-        class(oris),      intent(in) :: particles
+        type(sp_project),  intent(in) :: project
+        class(oris),       intent(in) :: particles
+        integer, optional, intent(in) :: rows(:)
         character(len=*), parameter   :: IMAGE_LINEAGE = 'particle images'
         type(string),     allocatable :: stack_refs(:)
         integer,          allocatable :: stack_ids(:), stack_indices(:)
         integer(int64) :: digest
         type(string)   :: stack_ref
-        integer        :: i, nptcls, nstks
+        integer        :: i, row, nptcls, nrows, nstks
         digest = 0_int64
         nptcls = particles%get_noris(consider_state=.false.)
+        nrows  = nptcls
+        if( present(rows) ) nrows = size(rows)
         nstks  = project%os_stk%get_noris(consider_state=.false.)
-        if( nptcls < 1 .or. nstks < 1 ) return
-        allocate(stack_refs(nstks), stack_ids(nptcls), stack_indices(nptcls))
+        if( nrows < 1 .or. nstks < 1 ) return
+        if( present(rows) )then
+            if( minval(rows) < 1 .or. maxval(rows) > nptcls ) return
+        endif
+        allocate(stack_refs(nstks), stack_ids(nrows), stack_indices(nrows))
         do i = 1, nstks
             stack_ref     = project%os_stk%get_str(i, 'stk')
             stack_ref     = trim(adjustl(stack_ref%to_char()))
             stack_refs(i) = basename(stack_ref)
         enddo
-        do i = 1, nptcls
-            stack_ids(i)     = particles%get_int(i, 'stkind')
-            stack_indices(i) = particles%get_int(i, 'indstk')
+        do i = 1, nrows
+            row = i
+            if( present(rows) ) row = rows(i)
+            stack_ids(i)     = particles%get_int(row, 'stkind')
+            stack_indices(i) = particles%get_int(row, 'indstk')
         enddo
         digest = ptcl_layout_digest_arrays(IMAGE_LINEAGE, stack_refs, stack_ids, stack_indices)
         call stack_ref%kill

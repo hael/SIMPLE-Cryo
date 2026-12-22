@@ -1,5 +1,6 @@
-!@descr: unit tests of the consensus reference file: round trip, moved data, refused images and files, a scored project
+!@descr: unit tests of the consensus reference file: round trip, moved data, refused images and files, a scored project, source rows
 module simple_ptcl_consensus_reference_tester
+use, intrinsic :: iso_fortran_env,   only: int64
 use simple_test_utils,               only: assert_true, enter_fixture, leave_fixture, tests_failed
 use simple_defs,                     only: dp
 use simple_defs_consensus,           only: orientation_comparison, COMPARE_SCORED
@@ -9,6 +10,7 @@ use simple_sp_project,               only: sp_project
 use simple_sym,                      only: sym
 use simple_ptcl_consensus,           only: compare_orientations
 use simple_ptcl_consensus_reference, only: write_consensus_reference, read_consensus_reference
+use simple_ptcl_layout,              only: ptcl_image_digest
 implicit none
 public :: run_all_ptcl_consensus_reference_tests
 private
@@ -16,6 +18,7 @@ private
 ! Two stacks of 21 and 20 images: an odd count and a second stack exercise the row-to-image map.
 integer,          parameter :: N = 41, NSTK1 = 21
 character(len=*), parameter :: FNAME = 'consensus_reference.txt', TRUNCATED = 'truncated.txt'
+character(len=*), parameter :: COPY_FNAME = 'copy_reference.txt'
 ! Writing to 1e-4 degree and single precision near 360 degrees (spacing 3e-5) move each Euler angle by under
 ! 8e-5 degree: a matrix element by under 3 x 1.4e-6 and the full rotation by under 2.4e-4 degree. Shifts: 1e-3 pixel.
 real(dp),         parameter :: MAT_TOL = 5.e-6_dp, SHIFT_TOL = 6.e-4_dp, ANGLE_TOL = 3.e-4_dp
@@ -38,6 +41,7 @@ contains
         call test_refusals(proj)
         call test_truncated_file(proj)
         call test_scored_project(proj)
+        call test_source_rows(proj)
         call proj%kill
         call leave_fixture(cwd, root, nfail)
     end subroutine run_all_ptcl_consensus_reference_tests
@@ -232,5 +236,80 @@ contains
         call group%kill
         call reference%kill
     end subroutine test_scored_project
+
+    ! A copy of the selected rows (every fifth deselected) in one new stack, its reference written with the digest of
+    ! the source's selected rows: it binds the copy and the source, whose selected rows it fills in order, and
+    ! refuses a source with another selection of as many rows
+    subroutine test_source_rows( proj )
+        class(sp_project), intent(inout) :: proj
+        class(sp_project), allocatable :: copy
+        integer,           allocatable :: rows(:)
+        logical,           allocatable :: supported(:)
+        type(oris)         :: reference
+        character(len=256) :: msg
+        character(len=32)  :: pgrp
+        logical            :: listed, mapped_ok, excluded_ok
+        integer            :: i, k, nsel
+        write(*,'(A)') 'test_source_rows'
+        call assert_true(ptcl_image_digest(proj, proj%os_ptcl3D, [(i,i=1,N)]) == ptcl_image_digest(proj, proj%os_ptcl3D), &
+            &'the image digest of every row in order is that of the field')
+        call proj%os_ptcl2D%new(N, is_ptcl=.true.)
+        do i = 1,N
+            call proj%os_ptcl2D%set_state(i, merge(0, 1, mod(i,5) == 0))
+        enddo
+        allocate(rows, source=pack([(i,i=1,N)], proj%os_ptcl2D%get_all_asint('state') > 0))
+        nsel      = size(rows)
+        supported = supported_rows()
+        allocate(copy)
+        call copy%os_stk%new(1, is_ptcl=.false.)
+        call copy%os_stk%set(1, 'stk',        'particles.mrcs')
+        call copy%os_stk%set(1, 'smpd',       1.25)
+        call copy%os_stk%set(1, 'box',        64)
+        call copy%os_stk%set(1, 'fromp',      1)
+        call copy%os_stk%set(1, 'top',        nsel)
+        call copy%os_stk%set(1, 'nptcls',     nsel)
+        call copy%os_stk%set(1, 'nptcls_stk', nsel)
+        call copy%os_stk%set_state(1, 1)
+        call copy%os_ptcl3D%new(nsel, is_ptcl=.true.)
+        do k = 1,nsel
+            call copy%os_ptcl3D%transfer_ori(k, proj%os_ptcl3D, rows(k))
+            call copy%os_ptcl3D%set_stkind(k, 1)
+            call copy%os_ptcl3D%set(k, 'indstk', k)
+        enddo
+        call write_consensus_reference(COPY_FNAME, copy, copy%os_ptcl3D, copy%os_ptcl3D%get_all_asint('state'), &
+            &supported(rows), 'd2', 'joint', 3, ptcl_image_digest(proj, proj%os_ptcl3D, rows))
+        call read_consensus_reference(string(COPY_FNAME), copy, reference, pgrp, msg)
+        call assert_true(len_trim(msg) == 0, 'the reference binds the copy it was written for '//trim(msg))
+        call reference%kill
+        call read_consensus_reference(string(COPY_FNAME), proj, reference, pgrp, msg)
+        call assert_true(len_trim(msg) == 0, 'the reference binds the source of the copy '//trim(msg))
+        if( len_trim(msg) == 0 )then
+            mapped_ok   = .true.
+            excluded_ok = .true.
+            do i = 1,N
+                listed = proj%os_ptcl2D%get_state(i) > 0
+                if( listed ) listed = proj%os_ptcl3D%get_state(i) > 0
+                if( listed ) listed = supported(i)
+                if( listed )then
+                    if( reference%get_state(i) /= proj%os_ptcl3D%get_state(i) ) mapped_ok = .false.
+                    if( maxval(abs(real(reference%get_mat(i),dp) - real(proj%os_ptcl3D%get_mat(i),dp))) >= MAT_TOL ) &
+                        &mapped_ok = .false.
+                else
+                    if( reference%get_state(i) /= 0 ) excluded_ok = .false.
+                endif
+            enddo
+            call assert_true(mapped_ok,   'each pose of the copy lands on the source row it was copied from')
+            call assert_true(excluded_ok, 'deselected source rows are outside the reference')
+        endif
+        call reference%kill
+        ! as many selected rows, but not the same: only the images tell
+        call proj%os_ptcl2D%set_state(2, 0)
+        call proj%os_ptcl2D%set_state(5, 1)
+        call read_consensus_reference(string(COPY_FNAME), proj, reference, pgrp, msg)
+        call assert_true(index(msg, 'neither') > 0, 'a source with another selection of as many rows is refused')
+        call reference%kill
+        call proj%os_ptcl2D%kill
+        call copy%kill
+    end subroutine test_source_rows
 
 end module simple_ptcl_consensus_reference_tester

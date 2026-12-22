@@ -361,6 +361,15 @@ contains
             &help_override='For 3D poses specify the group shared by all runs and states. Use c1 for no symmetry. Leave blank for 2D.', &
             &group='state', visibility=UI_VIS_STANDARD, activation=ui_activation_equals_any('consensus', [character(len=5) :: 'pose','joint']))
         call ptcl_consensus%add_input(UI_PARM, prune, group='data', visibility=UI_VIS_ADVANCED)
+        call ptcl_consensus%add_input(UI_FILE, 'package_dir', 'dir', 'Dataset package folder', &
+            &'New folder for the dataset package of a 3D pose or joint consensus: the target''s selected particles, &
+            &a relocatable project of them with their 2D solution, the consensus reference and the maps of the consensus poses', &
+            &'e.g. bgal', .false., '', group='data', visibility=UI_VIS_ADVANCED, &
+            &activation=ui_activation_equals_any('consensus', [character(len=5) :: 'pose','joint']))
+        call ptcl_consensus%add_input(UI_MASK, mskdiam, required_override=.false., &
+            &help_override='Mask diameter of the package''s reconstruction and of the solve3D its README names. &
+            &Required with package_dir', group='mask', visibility=UI_VIS_ADVANCED, &
+            &activation=ui_activation_equals_any('consensus', [character(len=5) :: 'pose','joint']))
         call ptcl_consensus%add_input(UI_COMP, nthr, group='compute', visibility=UI_VIS_STANDARD)
         call add_ui_program('ptcl_consensus', ptcl_consensus, prgtab, UI_CATEGORY)
     end subroutine new_ptcl_consensus

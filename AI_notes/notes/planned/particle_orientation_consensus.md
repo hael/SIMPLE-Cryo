@@ -6,6 +6,7 @@
 See [implementation and validation](#implementation-and-validation) for the delivered scope, checks and remaining experiments. The design below records the original acceptance targets.
 The [stage comparison plan](#planned-validation-of-orientation-search-across-solve3d-stages) describes future tester work.
 The [stored reference and `ptcl_consensus_report`](#stored-reference-and-ptcl_consensus_report) (2026-12-21) score a later run against a saved consensus.
+The [dataset package](#dataset-package-package_dir) (built 2026-12-22) writes a downloadable folder per dataset from the consensus run.
 
 ## 1. Goal
 
@@ -1159,6 +1160,7 @@ with the other reports (`REPORTS` in the strategy, so an in-place `state` or
 # box=...
 # smpd=...            6 decimals
 # images=<int64>      ptcl_image_digest of the target's ptcl3D rows
+# source_images=<int64>  a dataset package's only: the digest of the selected rows it was copied from
 # active=4825         rows with a positive consensus state
 # supported=4793      data rows that follow
 particle,half,state,e1,e2,e3,x,y
@@ -1177,9 +1179,14 @@ a fixed lineage. Unlike the layout digest it has no project name or path, so
 the file stays valid for a copied project or data moved to another machine.
 It does not detect a renamed stack file holding the same images.
 
-The reader refuses, with a message and no partial field: an unknown format,
-an incomplete header, another particle count, another image digest or a zero
-digest, another box or a pixel size beyond `SAMPLING_TOL`, rows that do not
+The reader binds the file to the project's rows when the counts and `images`
+agree; otherwise, when the file has `source_images`, to the project's selected
+rows (`ptcl2D` state > 0) in order, when their count is `nptcls` and their image
+digest (`ptcl_image_digest(..., rows)`) is `source_images`: file row k is the
+k-th selected project row, the deselected rows state 0. It refuses, with a
+message and no partial field: an unknown format,
+an incomplete header, neither binding (another particle count, another image
+digest or a zero digest; with `source_images` one message for both), another box or a pixel size beyond `SAMPLING_TOL`, rows that do not
 increase within the project, an invalid half or state, and a row count that
 differs from `supported` (a truncated file). It returns a `ptcl3D`-like `oris`
 over the project's rows: listed rows carry state, half, pose and `updatecnt=1`,
@@ -1244,6 +1251,143 @@ which these runs included.
 **Open.** Shift error against the reference after the origin fit. A report
 over a `pgrp_start` stage that differs from the reference group (the
 mixed-symmetry item above).
+
+### Dataset package (`package_dir`)
+
+**Built, 2026-12-22**, on `0e5d81669` (unstaged). Maintainer request: one folder
+per dataset for a public validation set (a Zenodo record), from which anyone runs
+`solve3D` on the particles and scores the run against the consensus with
+`ptcl_consensus_report`. `ptcl_consensus` writes the folder when given
+`package_dir=<folder>`; a script, not yet written, stitches the folders of
+several datasets into the package (`MANIFEST.tsv`, `MD5SUMS`, one tar per
+folder).
+
+**The folder** (`simple_ptcl_consensus_package`).
+
+| File | Holds |
+| --- | --- |
+| `particles.mrcs` | the target's selected particles (`ptcl2D` state > 0), copied byte for byte in row order (`consolidate_ptcl_stacks`) |
+| `<folder>.simple` | the project of those particles: `ptcl2D` as the runs started from (class, in-plane angle, 2D shift, half, CTF, `corr`), `cls2D`, optics, the stack rows and the `frc2D` entry; `ptcl3D` is `ptcl2D` without angles. No micrographs, `cls3D`, maps, class averages, `projinfo` keys, `compenv` or `jobproc` |
+| the `frc2D` file | the class FRCs, under the source's file name |
+| `consensus_reference.txt` | format 1 against the package project's rows, with `source_images`: it also scores a run of the source data that kept the same selection |
+| `ground_truth/` | the particle final of the supported consensus poses, eight files per state under SIMPLE's names: `rec_final_stateSS.mrc` (the half-map average), `_even.mrc`, `_odd.mrc`, `_pproc.mrc` (the display), `_mask.mrc` (the density mask of the FSC), `_fsc.tsv` (the record: unmasked, masked, randomized and corrected curves), `recvol_stateSS.mrc` (the working map) and `fsc_stateSS.bin` (the corrected curve). Left behind: the mirrored display, the `.provenance` sidecars (they name the scratch project by its path on the writing machine), the scratch project |
+| `README.txt` | the contents and three commands: `update_project` (relocation), `solve3D` (`pgrp`, `mskdiam`, `nstates` when > 1), `ptcl_consensus_report` |
+
+**Rulings (maintainer).**
+
+1. (2026-12-21) Part of `ptcl_consensus`, not a separate program. `outdir` keeps
+   its meaning (the execution directory); the key is `package_dir`, with
+   `mskdiam` required alongside it.
+2. (2026-12-21) The selection and the 2D information are those the runs started
+   from; no 3D orientation in the folder; no class-average images.
+3. (2026-12-22) A SIMPLE project, not a STAR file. The STAR export, then import,
+   loses the `ptcl2D` `corr` scores (the sticky subset's best-first draw), the
+   `cls2D` rows and the `frc2D` entry. Without the last two `solve3D` finds no 2D
+   solution (`l_have2D`), runs `balance=none` and draws the subset at random, so
+   it would not run as the consensus runs did. Replaces the STAR ruling of
+   2026-12-21.
+4. (2026-12-21) Maps of the consensus poses whenever `package_dir` is given.
+5. (2026-12-22) The maps are a particle final (`final_halfmaps=yes`): the FSC in
+   the density mask of the half-map average, corrected by phase randomization.
+   The plain `reconstruct3D` measured in the sphere (on the maintainer's PfCRT:
+   FSC=0.143 at 4.09 A, cFAR 0.21), coarser than the runs reported. The files go
+   into `ground_truth/` under SIMPLE's names, so the record still binds them
+   (`final_fsc_valid` on the shipped folder); the mirrored display, the
+   unfiltered halves, the support text and the diagnostics are left out.
+6. (2026-12-22) The package's reference also scores the runs of the source
+   data: the maintainer's PfCRT run (16905 rows, 16787 selected) was refused
+   against the package's 16787-row reference, and is the same particle set.
+   The reference records the digest of the source's selected rows
+   (`source_images`); the reader maps it onto a project whose selected rows
+   carry that digest. A run with another selection stays refused.
+
+**Relocation.** The project names its files under
+`/simple_dataset_package/<folder>` (`CONSENSUS_PACKAGE_ROOT`), a path that exists
+nowhere: the README's first command is always the same
+`update_project old_root=... new_root=$D projfile_out=$PWD/<folder>.simple`, and
+no path of the machine that wrote the package is published. `update_project`
+refuses equal roots, which a real recorded path would hit for a package used
+where it was written.
+
+**How it runs.** `check_package_request` (before `params%new`) makes
+`package_dir` absolute and refuses a state vote or 2D consensus, a missing or
+non-positive `mskdiam`, an existing folder and a missing parent. After
+`save_poses`, `write_consensus_package` builds the package from the target in
+memory into `<parent>/.<folder>.pending.<pid>/<folder>`: the 2D segments copied,
+the stacks consolidated, `boxfile` dropped, the consensus written against the
+package rows, the particle final in a scratch folder (`reset_final_halfmaps`,
+`run_rec3D` with `final_halfmaps=yes`, `filt_mode=none`, `objfun=cc ml_reg=no`,
+`maxits_rec=FINAL_REC_MAXITS_FLOOR`, then `publish_final_fsc`; `objfun=cc`
+because the Euclidean default needs sigma2 spectra a fresh project lacks), its
+files moved into `ground_truth/` and their record validated there, the project
+written with the placeholder root and read back (rows, paths, classes, no 3D
+angle, the consensus binding). `FINAL_REC_MAXITS_FLOOR` moved from
+`simple_solve3D_utils` to `simple_defs_solve3D` for this. After the target's publication `publish_consensus_package` renames the
+folder into place. A failure leaves the hidden folder.
+
+**Limits.**
+
+- The target defines the package. By default it is the first project of
+  `projtab`, a `solve3D` output whose `ptcl2D`, `cls2D` and `frc2D` are those of
+  its start; `projfile=` outside the table names the start itself.
+- `ground_truth/` comes from the same images and SIMPLE's own runs, not from
+  independent truth; the README says so. Its resolution need not equal a run's
+  final: the package reconstructs only the particles with a supported consensus
+  pose, with `objfun=cc` and no ML regularization, where a run's final may use
+  `euclid` with `ml_reg` on all its particles. Test policy section 6.6
+  ([link](../../policies/test_environment_policy.md#66-real-data-the-dataset-layer-planned))
+  still says a real-data case never judges poses; it needs a ruling before the
+  nightly uses the package.
+- `write_ptcl2D_star` returns without writing when the project has no
+  micrograph records (found on the STAR route, not changed here).
+- The project cannot be used before the README's `update_project`; the README
+  says so and gives the `D=` line to edit.
+
+**Validation.** `multistate_workflows suite=ptcl_consensus` (the
+`ptcl_consensus_command` check, `check_package`) runs the package on the joint
+fixture with a real stack, one deselected particle, class FRCs, `corr` and a
+stack `boxfile`: the three refusals leave the target unchanged; the folder holds
+the files above and no staging folder; `ground_truth/` holds the eight files of
+each of the two states and nothing else, and `final_fsc_valid` accepts each
+state's record there; no file in it names the directory it was written in; image k is the target row's image; the project holds the 47 selected
+rows under the placeholder root, the classes, the scores, no 3D angle, no
+`boxfile` and no `compenv`; the README's `update_project` line, run as written
+from another directory, relocates the stack and the FRCs; the relocated project
+with the published consensus scores under 1e-3 degree on all 47 rows against the
+package's reference.
+
+Evidence, 2026-12-22, Linux, Release build of `0e5d81669` plus this change:
+`suite=ptcl_consensus nthr=4` PASS in 9 s. Planted, each failing only its own
+assertion: the source's `boxfile` kept ("no box file of the source"); the
+provenance sidecars shipped ("no file of the package names the directory it was
+written in"). `unit_project`, `unit_ui`, `unit_core suite=parameters` PASS;
+`simple_check.py cli_chain` consistent; the fast gate 15/15. `consolidate_particles` (its copy now
+`consolidate_ptcl_stacks`), by hand on one stack with a deselected row: the 47
+images byte-identical to the source rows.
+
+The particle final (ruling 5), same day and build: `./recompile.sh --with-tests`
+without warnings, `suite=ptcl_consensus nthr=4` PASS in 12 s, the fast gate
+15/15, the static gate passed. Planted, each failing only its own check: the
+mirrored displays shipped ("the map folder holds the eight files of each state
+and nothing else"); the masks left behind (the package refuses: "The final
+record of the package does not bind its maps, state 1"). The kept fixture
+package's record reads `mask_origin=density_envelope`,
+`correction=phase_randomization`; the fixture is noise, so its curves say
+nothing. Not run: a two-stack consolidation, the README's `solve3D` on real
+data, `ground_truth/` against a known map, the final on the maintainer's PfCRT
+(the corrected resolution against the runs' finals).
+
+The source binding (ruling 6), same day and build: `unit_project` PASS (new
+`test_source_rows` in `suite=consensus_reference`: the copy and its source bind,
+each pose lands on its source row, a selection of as many other rows is
+refused), `suite=ptcl_consensus` PASS in 12 s (the target with row 5
+deselected scores 47 of 47 under 1e-3 degree against the package reference;
+`a.simple`, all 48 selected, is refused), the fast gate 15/15, the static gate
+passed. Planted, each failing only its own check: the reader skipping the
+digest comparison ("a source with another selection of as many rows is
+refused"); the package writing no `source_images` ("score the source project
+against the package consensus"). Not run: the PfCRT run against a regenerated
+package (the package written before this change has no `source_images`).
 
 ### Planned validation of orientation search across solve3D stages
 

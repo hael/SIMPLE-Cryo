@@ -21,6 +21,13 @@ character(len=*),  parameter :: CONSENSUS_REFERENCE_FNAME       = 'consensus_ref
 character(len=*),  parameter :: CONSENSUS_AGREEMENT_FNAME       = 'consensus_agreement.csv'
 character(len=*),  parameter :: CONSENSUS_AGREEMENT_PTCLS_FNAME = 'consensus_agreement_particles.csv'
 integer,           parameter :: CONSENSUS_REFERENCE_FORMAT      = 1
+! The dataset package of a 3D consensus (package_dir). Its project names its files under ROOT/<folder name>, a
+! path that exists nowhere, so that update_project relocates it to wherever the folder is
+character(len=*),  parameter :: CONSENSUS_PACKAGE_ROOT          = '/simple_dataset_package'
+character(len=*),  parameter :: CONSENSUS_PACKAGE_STK_FNAME     = 'particles.mrcs'
+character(len=*),  parameter :: CONSENSUS_PACKAGE_README_FNAME  = 'README.txt'
+! the folder of the particle final made of the consensus poses, its files under SIMPLE's names, which its record binds
+character(len=*),  parameter :: CONSENSUS_PACKAGE_MAP_DIR       = 'ground_truth'
 ! Each reference row with a measured pose: scored, without a candidate pose, in another state or rejected
 integer,           parameter :: COMPARE_SCORED = 1, COMPARE_UNMEASURED = 2, COMPARE_RELABELLED = 3, COMPARE_REJECTED = 4
 character(len=10), parameter :: COMPARE_OUTCOMES(4) = [character(len=10) :: 'scored', 'unmeasured', 'relabelled', 'rejected']
