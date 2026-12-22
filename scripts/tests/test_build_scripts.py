@@ -318,11 +318,17 @@ PIXI_PROJECT_ROOT=$(dirname "$manifest") PIXI_ENVIRONMENT_NAME=$environment COND
         self.env['SIMPLE_NO_PIXI'] = '1'
         self.assertEqual(self.build_with('compile_clean.sh'), ['static', 'configure', 'compile', 'gate', 'install'])
 
-    def test_a_gpu_host_builds_in_the_cuda_environment(self):
-        # python3 is the preflight here: it records its arguments and answers with the exit status $GPU.
-        self.stub_pixi()
+    def stub_gpu_host(self):
+        # A Linux host on every machine the tests run on, unless $KERNEL names another. python3 is the preflight: it
+        # records its arguments in the file returned here and answers with the exit status $GPU.
+        self.stub('uname', 'echo "${KERNEL:-Linux}"')
         self.stub('python3', 'echo "$*" >> "$STEP_LOG.gpu"\nexit $GPU')
-        asked = Path(str(self.log) + '.gpu')
+        self.env.pop('KERNEL', None)
+        return Path(str(self.log) + '.gpu')
+
+    def test_a_gpu_host_builds_in_the_cuda_environment(self):
+        self.stub_pixi()
+        asked = self.stub_gpu_host()
         for gpu, args, environment in (('0', [], 'cuda'), ('1', [], 'default'), ('0', ['--exclude-mlx'], 'default')):
             with self.subTest(gpu=gpu, args=args):
                 self.env['GPU'] = gpu
@@ -331,12 +337,18 @@ PIXI_PROJECT_ROOT=$(dirname "$manifest") PIXI_ENVIRONMENT_NAME=$environment COND
         self.assertEqual(asked.read_text().splitlines(),
                          ['-I ' + str(self.root / 'scripts' / 'mlx_cuda_preflight.py') + ' --pixi-cuda '
                           + str(self.root / 'pixi.toml')] * 2)
+        # only Linux has the cuda environment: a Mac takes the default one and is not asked for a GPU
+        asked.unlink()
+        self.env.update(GPU='0', KERNEL='Darwin')
+        self.build_with('compile_clean.sh')
+        self.assertIn('--environment default --', self.commands[0])
+        self.assertFalse(asked.exists())
+        del self.env['KERNEL']
         self.env.update(GPU='0', SIMPLE_PIXI_ENV='default')
         self.build_with('compile_debug.sh')
         self.assertIn('--environment default --', self.commands[0])
         # recompile.sh keeps the environment whose compilers configured the tree, whatever the GPU
         del self.env['SIMPLE_PIXI_ENV']
-        asked.unlink()
         cache = self.build / 'CMakeCache.txt'
         for gpu, environment in (('1', 'cuda'), ('0', 'default')):
             with self.subTest(tree=environment):
@@ -349,8 +361,7 @@ PIXI_PROJECT_ROOT=$(dirname "$manifest") PIXI_ENVIRONMENT_NAME=$environment COND
     def test_a_pixi_task_moves_to_the_environment_of_the_build(self):
         # pixi run build starts the script inside the default environment: on a GPU host it moves to cuda, once.
         self.stub_pixi()
-        self.stub('python3', 'echo "$*" >> "$STEP_LOG.gpu"\nexit $GPU')
-        asked = Path(str(self.log) + '.gpu')
+        asked = self.stub_gpu_host()
         fresh = ['static', 'configure', 'compile', 'gate', 'install']
         self.env.update(PIXI_PROJECT_ROOT=str(self.root), PIXI_ENVIRONMENT_NAME='default', CONDA_PREFIX='/env', GPU='0')
         self.assertEqual(self.build_with('compile_clean.sh', '--exclude-gtk'), ['pixi'] + fresh)

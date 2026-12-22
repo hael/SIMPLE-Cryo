@@ -548,6 +548,11 @@ if(USE_GTK)
         "-DNO_BUILD_HL=true"
         "-DNO_BUILD_EXAMPLES=true"
     )
+    # The major release alone, never newer than SIMPLE's own target (cmake/MacOSTarget.cmake): the cached library
+    # then survives a minor update of macOS.
+    if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET MATCHES "^([0-9]+)")
+        list(APPEND SIMPLE_GTK_FORTRAN_BUILD_FLAGS "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_MATCH_1}.0")
+    endif()
     # the one target of gtk-fortran's build that SIMPLE links; nothing else of it is built
     set(SIMPLE_GTK_FORTRAN_TARGET "gtk-fortran_static")
     string(JOIN " " SIMPLE_GTK_FORTRAN_RECIPE

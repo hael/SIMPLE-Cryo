@@ -5,6 +5,8 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
 # Auto-detect GCC/GFortran BEFORE project() if user didn’t set compilers
 include(AutoDetectGCC)
+# One macOS target for every language, also BEFORE project()
+include(MacOSTarget)
 
 # ------------------------------------------------------------------------------
 # Project

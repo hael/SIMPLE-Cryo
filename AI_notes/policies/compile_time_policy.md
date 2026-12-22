@@ -133,6 +133,11 @@ code; they cost nothing at run time.
   14.2 and looks for matching GCC and G++ in its directory. With a toolchain
   file or explicit Fortran selection, CMake handles the choice. The hard
   minimum for GNU Fortran is 14.0.
+- **One macOS target for every language.** Before `project()`,
+  `MacOSTarget.cmake` sets `CMAKE_OSX_DEPLOYMENT_TARGET` to the running release,
+  unless the caller names a target. The compilers' own defaults differ, and the
+  linker then warns about every object. A library SIMPLE builds itself with
+  GNU Fortran takes a target no newer than that.
 - **One library, compiled by `scripts/simple_lib_build.py`.** In
   `src/CMakeLists.txt` the target `simple_lib_sources` describes how every
   library source compiles (flags, definitions, include and module directories)

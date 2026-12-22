@@ -656,6 +656,16 @@ and mirrored projector cubes both gave a relative RMS error of 1.606e-6 against 
 `test=gpu_route suite=projector_device` with Xcode selected explicitly reproduced both errors using the checkout's
 MLX and mlx-c. The cause remains open.
 
+### One macOS target (2026-12-21)
+
+Pixi's GNU Fortran 15.3 takes Darwin 27 for macOS 28 and stamped every Fortran object 28.0, while the programs
+link for 27.2.1, the release the pinned MLX is built for. A clean build on the M5 printed 7,714 linker warnings:
+7,154 from SIMPLE's library, 532 from mlx-fortran, 20 from gtk-fortran and 8 from the programs. Now
+`cmake/MacOSTarget.cmake` sets `CMAKE_OSX_DEPLOYMENT_TARGET` to the running release before `project()`, unless the
+caller names one. gtk-fortran is built for the major release, and its cache recipe says so. mlx-fortran
+compiles its own sources for the major release. A lower target was rejected: below 26.2 MLX loses its NAX
+kernels, and below MLX's own the linker reports MLX's libraries.
+
 ### FFTW in Pixi (2026-12-21)
 
 The maintainer selected `-fno-fast-math` for FFTW. The packaged 3.3.11 in the previous lock was compiled
