@@ -3,7 +3,7 @@
 A source opens with one `!@descr: <text>` line, the only one it has, and holds at most one module or submodule.
 A folder that holds sources (Fortran, and what DESCRIBED of the profile adds), and each folder above it up to its
 top folder, has <folder>/<folder>.inf, which opens with such a line. The lines make the code map; more description
-goes into plain comments below.
+goes into at most five more comment lines in a Fortran file.
 """
 import os
 
@@ -11,6 +11,7 @@ from house.fsrc import source_units
 
 NAME = 'descr'
 SUMMARY = 'every source opens with one !@descr: line and holds at most one module unit; every source folder has an .inf'
+LEDGER_RULES = ['file_header']
 TAG = '!@descr:'
 SUFFIXES = ('.c', '.h', '.py', '.sh')
 
@@ -22,6 +23,19 @@ def tag_problem(lines):
     if sum(1 for line in lines if line.strip().startswith(TAG)) > 1:
         return 'more than one !@descr: line'
     return None
+
+
+def excess_header(lines):
+    """Count each line beyond the sixth, so an existing long header cannot grow."""
+    start = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
+    excess = []
+    for i in range(start, len(lines)):
+        line = lines[i].lstrip()
+        if not line.startswith('!') or line.startswith('!$'):
+            break
+        if i >= start + 6:
+            excess.append((i + 1, 'file header exceeds six lines including !@descr:'))
+    return excess
 
 
 def source_folders(ctx):
@@ -46,15 +60,23 @@ def selftest():
         if (tag_problem(text.split('\n')) is None) != ok:
             print('descr: its %s case is judged wrongly: %r' % ('clean' if ok else 'planted', text))
             failed += 1
+    header = ['', '!@descr: test'] + ['! explanation'] * 5
+    if excess_header(header + ['!$ use omp_lib', '! body']) or excess_header(header + ['', '! body']):
+        print('descr: a six-line header was rejected')
+        failed += 1
+    if [n for n, _ in excess_header(header + ['  ! seventh', '! eighth'])] != [8, 9]:
+        print('descr: extra file header lines were missed')
+        failed += 1
     return failed
 
 
 def run(ctx):
     if selftest():
         return 1
-    problems = []
+    problems, headers = [], {}
     for rel in ctx.sources():
         lines = ctx.read(rel).split('\n')
+        headers[rel] = excess_header(lines)
         problem = tag_problem(lines)
         if problem:
             problems.append('%s: %s' % (rel, problem))
@@ -73,4 +95,5 @@ def run(ctx):
         print('descr: ' + problem)
     if ctx.verbose and not problems:
         print('descr: %d sources and %d folders are described' % (len(ctx.sources()), len(folders)))
-    return 1 if problems else 0
+    status = ctx.judge('file_header', headers, 'keep the description and at most five more comment lines')
+    return 1 if problems else status
