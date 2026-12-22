@@ -4227,6 +4227,7 @@ Uses:
 - `simple_linalg`
 - `simple_magic_boxes`
 - `simple_math_ft`
+- `simple_mskfile_rules`
 - `simple_ori`
 - `simple_oris`
 - `simple_parameters`
@@ -4577,6 +4578,7 @@ Uses:
 - `simple_gui_communicator`
 - `simple_halfmap_diagnostics`
 - `simple_master_layout`
+- `simple_mskfile_rules`
 - `simple_project_superset`
 - `simple_ptcl_layout`
 - `simple_refine3d_fnames`
@@ -5544,6 +5546,7 @@ Private symbols:
 - `run_labels_lane_reset` — subroutine
 - `run_labels_public` — subroutine
 - `run_labels_route` — subroutine
+- `run_mskfile_bench` — subroutine
 - `run_pose_student_gate` — subroutine
 - `run_rec_arm` — function
 - `run_refine3D_states` — subroutine
@@ -5690,6 +5693,10 @@ Local symbols (enclosing procedure scope):
 - `run_labels_lane_reset::one_lane_jobs` — subroutine
 - `run_labels_lane_reset::part_products` — subroutine
 - `run_labels_lane_reset::read_part_script` — subroutine
+- `run_mskfile_bench::make_masks` — subroutine
+- `run_mskfile_bench::perturb` — subroutine
+- `run_mskfile_bench::pose_errors` — subroutine
+- `run_mskfile_bench::soft_sphere` — subroutine
 - `run_polar_refinement_loop::measure` — subroutine
 - `run_pose_student_gate::check_posed_project_validation` — subroutine
 - `run_pose_student_gate::enter_stage` — subroutine
@@ -8800,7 +8807,6 @@ Private symbols:
 - `final_stem` — function
 - `get_corrected` — function
 - `get_support` — subroutine
-- `get_support_origin` — function
 - `has_support` — function
 - `kill_measurement` — subroutine
 - `log_check` — subroutine
@@ -9238,6 +9244,7 @@ Uses:
 - `simple_flex_reconstructor_latent_ops`
 - `simple_gridding`
 - `simple_image`
+- `simple_image_msk`
 - `simple_linalg`
 - `simple_math`
 - `simple_ori_utils`
@@ -9283,7 +9290,6 @@ Private symbols:
 - `flex_install_window` — subroutine
 - `flex_mskfile_set` — function
 - `flex_set_window_sphere` — subroutine
-- `flex_support_volume` — subroutine
 - `flex_vector_apply` — subroutine
 - `flex_vector_dot` — function
 - `flex_vector_precond` — subroutine
@@ -9323,7 +9329,6 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `cg_core::audit_terms` — subroutine
-- `flex_support_volume::occupancy` — subroutine
 - `prep_precond::ridge_at` — function
 - `test_flex_coupled_operator::adjoint_add` — subroutine
 - `test_flex_coupled_operator::compare3` — subroutine
@@ -13722,6 +13727,7 @@ Files:
 
 Uses:
 - `simple_core_module_api`
+- `simple_defs_volume`
 - `simple_image`
 - `simple_image_bin`
 - `simple_parameters`
@@ -13733,6 +13739,7 @@ Public symbols:
 - `automask2D_settings_from` — function
 - `density_inoutside_mask` — subroutine
 - `image_msk` — type
+- `read_mskfile` — subroutine
 
 Private symbols:
 - `apply_3Dmask` — subroutine
@@ -13748,6 +13755,9 @@ Private symbols:
 - `soften` — subroutine
 - `take_softened` — subroutine
 
+Local symbols (enclosing procedure scope):
+- `read_mskfile::occupancy` — subroutine
+
 ---
 ## Module: simple_image_msk_tester
 
@@ -13755,13 +13765,17 @@ Files:
 - `main/image/simple_image_msk_tester.f90`
 
 Uses:
+- `simple_cmdline`
 - `simple_defs`
+- `simple_forked_process`
 - `simple_image`
 - `simple_image_bin`
 - `simple_image_msk`
 - `simple_math`
 - `simple_math_ft`
 - `simple_parameters`
+- `simple_string`
+- `simple_string_utils`
 - `simple_syslib`
 - `simple_test_image_fixture`
 - `simple_test_utils`
@@ -13773,6 +13787,9 @@ Public symbols:
 
 Private symbols:
 - `cleanup_nano_mask_files` — subroutine
+- `mskfile_reader_child` — type
+- `read_mskfile_in_child` — subroutine
+- `soft_sphere` — function
 - `symmetric_2d` — function
 - `symmetric_3d` — function
 - `test_automask2D_mskdiam` — subroutine
@@ -13793,6 +13810,8 @@ Private symbols:
 - `test_mask3D_semantics` — subroutine
 - `test_masks_parallel_equals_serial` — subroutine
 - `test_morphology` — subroutine
+- `test_read_mskfile_domain` — subroutine
+- `test_read_mskfile_stops` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `test_bounds_from_mask3D::brute_force_bounds` — subroutine
@@ -13803,6 +13822,8 @@ Local symbols (enclosing procedure scope):
 - `test_masks_parallel_equals_serial::fill` — subroutine
 - `test_masks_parallel_equals_serial::mask_2d` — subroutine
 - `test_masks_parallel_equals_serial::mask_3d` — subroutine
+- `test_read_mskfile_stops::reader_case` — subroutine
+- `test_read_mskfile_stops::write_mask` — subroutine
 
 ---
 ## Module: simple_image_serialize_tester
@@ -15638,27 +15659,6 @@ Private symbols:
 - `test_exp_neg_array` — subroutine
 
 ---
-## Module: simple_mem_estimator
-
-Files:
-- `utils/qsys/simple_mem_estimator.f90`
-
-Uses:
-- `simple_core_module_api`
-- `simple_parameters`
-
-Public symbols:
-- `estimate_mem_usage` — subroutine
-- `estimate_mem_usage_2D` — function
-- `estimate_mem_usage_ctf_estimation` — function
-- `estimate_mem_usage_extract` — function
-- `estimate_mem_usage_motion_corr` — function
-- `estimate_mem_usage_pick` — function
-- `estimate_mem_usage_preprocess` — function
-- `estimate_mem_usage_pspec` — function
-- `estimate_mem_usage_scale` — function
-
----
 ## Module: simple_memoize_ft_maps
 
 Files:
@@ -16358,6 +16358,23 @@ Private symbols:
 - `verify_density` — subroutine
 - `verify_header` — subroutine
 - `voxel_value` — function
+
+---
+## Module: simple_mskfile_rules
+
+Files:
+- `main/params/simple_mskfile_rules.f90`
+
+Uses:
+- `simple_cmdline`
+
+Public symbols:
+- `automsk_refusal` — function
+- `automsk_with_mskfile` — function
+- `center_with_mskfile` — function
+- `mskfile_program_refusal` — function
+- `set_mskfile_automsk` — subroutine
+- `standalone_reconstruct3D` — function
 
 ---
 ## Module: simple_nano_density
@@ -18560,6 +18577,7 @@ Uses:
 - `simple_defs_consensus`
 - `simple_fileio`
 - `simple_magic_boxes`
+- `simple_mskfile_rules`
 - `simple_parameters_registry`
 - `simple_sp_project`
 - `simple_syslib`
@@ -18603,7 +18621,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `resolve_parameter_sources::check_file_formats` — subroutine
-- `resolve_parameter_sources::check_vol` — subroutine
+- `resolve_parameter_sources::check_input_file` — subroutine
 - `resolve_parameter_sources::double_check_file_formats` — subroutine
 - `resolve_parameter_sources::mkfnames` — subroutine
 - `resolve_parameter_sources::read_masks` — subroutine
@@ -18658,6 +18676,8 @@ Uses:
 - `simple_defs`
 - `simple_fileio`
 - `simple_forked_process`
+- `simple_image`
+- `simple_mskfile_rules`
 - `simple_parameters`
 - `simple_sp_project`
 - `simple_string`
@@ -18679,6 +18699,9 @@ Private symbols:
 - `test_envfsc_validation` — subroutine
 - `test_execution_project_copy` — subroutine
 - `test_mirr_proj_binding` — subroutine
+- `test_mskfile_relative_path` — subroutine
+- `test_mskfile_rules` — subroutine
+- `test_mskfile_validation` — subroutine
 - `test_odd_box_refused` — subroutine
 - `test_shift_only` — subroutine
 - `test_sigma2_anneal_defaults` — subroutine
@@ -18690,6 +18713,7 @@ Private symbols:
 Local symbols (enclosing procedure scope):
 - `test_cont_view::view_case` — subroutine
 - `test_envfsc_validation::envfsc_case` — subroutine
+- `test_mskfile_validation::validation_case` — subroutine
 
 ---
 ## Module: simple_particle_extractor
@@ -22328,8 +22352,6 @@ Uses:
 - `simple_cmdline`
 - `simple_core_module_api`
 - `simple_defs_qsys`
-- `simple_mem_estimator`
-- `simple_parameters`
 - `simple_persistent_worker_message_task`
 - `simple_persistent_worker_server`
 - `simple_posix`
@@ -23280,15 +23302,18 @@ Public symbols:
 - `test_rec_gpu` — subroutine
 
 Private symbols:
+- `assert_oracle_pair` — subroutine
 - `card_pass` — subroutine
 - `conformer` — function
 - `diag_value` — function
 - `final_display_names` — subroutine
+- `final_line_probe` — type
 - `final_set_is` — function
 - `fractional_update_then_new_generation` — subroutine
 - `fractional_weights` — subroutine
 - `initial_map_probe` — type
 - `make_project` — subroutine
+- `observe_final_line` — subroutine
 - `observe_initial_map` — subroutine
 - `publish_weights` — subroutine
 - `read_applied_weights` — subroutine
@@ -23299,6 +23324,8 @@ Private symbols:
 - `test_final_replay` — subroutine
 - `test_final_set_stale` — subroutine
 - `test_final_shell_geometry` — subroutine
+- `test_focus_mask_final` — subroutine
+- `test_focus_mask_iteration` — subroutine
 - `test_fractional_phantom` — subroutine
 - `test_gpu_phantom` — subroutine
 - `test_invalid_pending_report` — subroutine
@@ -23320,6 +23347,9 @@ Local symbols (enclosing procedure scope):
 - `final_set_is::add` — subroutine
 - `test_final_replay::replay_in_exec_dir` — subroutine
 - `test_final_replay::replay_state` — subroutine
+- `test_focus_mask_iteration::compare` — subroutine
+- `test_focus_mask_iteration::iteration` — subroutine
+- `test_focus_mask_iteration::read_box` — function
 - `test_invalid_pending_report::tab_positions` — subroutine
 - `test_iteration_fsc_corrected::read_pair` — subroutine
 - `test_nu_final::final_stage` — subroutine
@@ -24650,6 +24680,7 @@ Uses:
 - `simple_fileio`
 - `simple_halfmap_diagnostics`
 - `simple_image`
+- `simple_imghead`
 - `simple_oris`
 - `simple_parameters`
 - `simple_ptcl_layout`
@@ -24683,6 +24714,7 @@ Private symbols:
 - `contains_file` — function
 - `display_sources` — subroutine
 - `get_anchor` — function
+- `hash_mask_voxels` — subroutine
 - `hash_observations` — subroutine
 - `hash_reals` — subroutine
 - `is_reference_generation` — function
@@ -34137,10 +34169,10 @@ Private symbols:
 - `read_tilt_angles` — subroutine
 
 Local symbols (enclosing procedure scope):
-- `exec_refine_tomo::make_mask` — subroutine
 - `exec_refine_tomo::map_res0143` — function
 - `exec_refine_tomo::reconstruct` — subroutine
 - `exec_refine_tomo::scheduled_lp` — function
+- `exec_refine_tomo::set_density_envelope` — subroutine
 - `exec_refine_tomo::write_poses` — subroutine
 
 ---

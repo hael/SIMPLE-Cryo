@@ -925,20 +925,16 @@ contains
         avg%rmat(:avg%ldim(1),:avg%ldim(2),:avg%ldim(3)) = sum(rmat_threads, dim=1)
     end subroutine NLmean3D_eo
 
-    module subroutine ICM2D( self, lambda, verbose )
-        class(image),      intent(inout) :: self
-        real,              intent(in)    :: lambda
-        logical, optional, intent(in)    :: verbose
+    module subroutine ICM2D( self, lambda )
+        class(image), intent(inout) :: self
+        real,         intent(in)    :: lambda
         integer, parameter :: MAXITS  = 3
         integer, parameter :: NQUANTA = 256
         integer     :: n_8(3,8), nsz, i, j, k, m, n
-        real        :: pot_term, pix, min, proba, sigma2t2, x, xmin, transl_tab(NQUANTA), eucl, y, sy, syy, diff, rnsz
+        real        :: pot_term, pix, min, proba, sigma2t2, x, xmin, transl_tab(NQUANTA), y, sy, syy, diff, rnsz
         type(image) :: self_prev
-        logical     :: l_verbose
         if( self%is_3d() ) THROW_HARD('2D images only; ICM')
         if( self%ft )      THROW_HARD('Real space only; ICM')
-        l_verbose = .true.
-        if( present(verbose) ) l_verbose = verbose
         call self%quantize_fwd(NQUANTA, transl_tab)
         call self_prev%copy(self)
         sigma2t2 = 10.
@@ -972,10 +968,6 @@ contains
                     self%rmat(n,m,1) = xmin
                 end do
             end do
-            if( l_verbose )then
-                eucl = self%euclid_norm(self_prev)
-                ! write(logfhandle,'(A,I2,A,F8.4)') 'ICM Iteration ', i, ', Euclidean distance ', eucl
-            endif
             if( i < MAXITS ) self_prev%rmat = self%rmat
         end do
         call self%quantize_bwd(NQUANTA, transl_tab)

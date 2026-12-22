@@ -552,7 +552,7 @@ contains
         real,                   intent(in)    :: smpd        ! sampling distance
         class(ImgHead), pointer     :: ptr => null()
         class(ImgHead), allocatable :: imghed
-        integer         :: io_stat,itmp,dims(3) !,dims_stored(3)
+        integer         :: io_stat,itmp,dims(3)
         integer(kind=8) :: first_byte,hedbyteinds(2),imbyteinds(2),first_hedbyte,byteperpix
         logical         :: arr_is_ready
         real            :: min_val,max_val
@@ -565,12 +565,10 @@ contains
         select type(ptr)
             type is (MrcImgHead)
                 ! Redefine the file dims (to keep track of the index of the last image of the stack)
-                ! dims_stored = dims
                 dims(1)     = ldim(1)
                 dims(2)     = size(rarr,2)
                 dims(3)     = max(last_slice,dims(3))
                 call self%overall_head%setDims(dims)
-                ! dims = dims_stored ! safety
             type is (TiffImgHead)
                 THROW_HARD('Writing is unsupported in TIFF format')
         end select
@@ -784,7 +782,6 @@ contains
         dims(2)     = ldim(2)
         dims(3)     = max(last_slice,dims(3))
         call self%overall_head%setDims(dims)
-        ! dims = dims_stored ! safety
         byteperpix = int(self%overall_head%bytesPerPix(),kind=8)
         ! Work out the position of the first byte
         first_byte = int(self%overall_head%firstDataByte(),kind=8)+int((first_slice-1),kind=8)&

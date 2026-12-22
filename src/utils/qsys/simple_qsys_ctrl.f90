@@ -7,7 +7,6 @@ use simple_qsys_slurm,                     only: qsys_slurm
 use simple_qsys_lsf,                       only: qsys_lsf
 use simple_qsys_persistent_worker,         only: qsys_persistent_worker
 use simple_cmdline,                        only: cmdline
-use simple_parameters,                     only: parameters
 use simple_syslib,                         only: simple_rmfile
 use simple_qsys_lanes,                     only: qsys_lanes
 use simple_string_utils,                   only: posix_quote
@@ -22,10 +21,9 @@ use simple_defs_qsys,                      only: RESIDENT_POLL_MS, RESIDENT_JOB_
     &RESIDENT_BENCH_FAMILY, RESIDENT_DEALT_LOG_FBODY
 use simple_bench_io,                       only: open_bench_report, load_average
 use simple_syslib,                         only: monotonic_ns
-use simple_mem_estimator
-use simple_string_utils,         only: log_item
-use, intrinsic :: iso_c_binding, only: c_int
-use simple_posix,                only: c_usleep
+use simple_string_utils,                   only: log_item
+use, intrinsic :: iso_c_binding,           only: c_int
+use simple_posix,                          only: c_usleep
 implicit none
 
 public :: qsys_ctrl, run_all_qsys_ctrl_tests, run_local_submission_tests, dealt_lane
@@ -331,21 +329,19 @@ contains
 
     ! Write one script per partition in the fromto_part range. Resets
     ! ncomputing_units_avail when not in streaming mode.
-    subroutine prep_part_jobs( self, job_descr, ext, q_descr, outfile_body, part_params, extra_params )
-        class(qsys_ctrl),           intent(inout) :: self
-        class(chash),               intent(inout) :: job_descr      ! base job description (modified in-place, restored on return)
-        class(string),              intent(in)    :: ext            ! output file extension written into outfile keys
-        class(chash),               intent(inout) :: q_descr        ! queue-system metadata
-        class(string),    optional, intent(in)    :: outfile_body   ! base name for per-partition output files
-        class(chash),     optional, intent(in)    :: part_params(:) ! per-partition extra key/value pairs
-        type(parameters), optional, intent(in)    :: extra_params   ! extra parameters passed to memory estimator
+    subroutine prep_part_jobs( self, job_descr, ext, q_descr, outfile_body, part_params )
+        class(qsys_ctrl),        intent(inout) :: self
+        class(chash),            intent(inout) :: job_descr      ! base job description (modified in-place, restored on return)
+        class(string),           intent(in)    :: ext            ! output file extension written into outfile keys
+        class(chash),            intent(inout) :: q_descr        ! queue-system metadata
+        class(string), optional, intent(in)    :: outfile_body   ! base name for per-partition output files
+        class(chash),  optional, intent(in)    :: part_params(:) ! per-partition extra key/value pairs
         type(string) :: outfile_body_local
         integer      :: ipart
         if( job_descr%isthere('prg') ) self%phase_label = job_descr%get('prg')
         if( present(outfile_body) ) outfile_body_local = outfile_body
         do ipart=self%fromto_part(1),self%fromto_part(2)
             call self%augment_partition_job_descr(job_descr, ipart, outfile_body_local, part_params)
-            if(L_USE_AUTO_MEM) call estimate_mem_usage(job_descr, q_descr, extra_params)
             call self%generate_script_part(job_descr, ipart, q_descr)
         end do
         call self%clear_partition_job_descr(job_descr, outfile_body_local, part_params)

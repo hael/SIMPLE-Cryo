@@ -1325,10 +1325,9 @@ interface
         class(image), intent(inout) :: even, odd, avg
     end subroutine NLmean3D_eo
 
-    module subroutine ICM2D( self, lambda, verbose )
-        class(image),      intent(inout) :: self
-        real,              intent(in)    :: lambda
-        logical, optional, intent(in)    :: verbose
+    module subroutine ICM2D( self, lambda )
+        class(image), intent(inout) :: self
+        real,         intent(in)    :: lambda
     end subroutine ICM2D
 
     module subroutine bs_smooth( self, self_b, self_r, lambda )

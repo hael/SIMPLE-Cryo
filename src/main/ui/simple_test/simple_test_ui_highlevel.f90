@@ -126,20 +126,6 @@ contains
         call mini_stream%add_input(UI_PARM, 'suite', 'str', 'Run one molecular suite', &
             &'Choose 6vxx or 1jxy for a focused run; use list to print the accepted names', &
             &'', .false., '')
-        ! image input/output
-        !call mini_stream%add_input(UI_IO, )
-        ! parameter input/output
-        !call mini_stream%add_input(UI_IMG, )
-        ! <no additional inputs>
-        !call mini_stream%add_input(UI_PARM, )
-        ! search controls
-        !call mini_stream%add_input(UI_SRCH, )
-        ! filter controls
-        !call mini_stream%add_input(UI_FILT, )
-        ! mask controls
-        !call mini_stream%add_input(UI_MASK, )
-        ! computer controls
-        !call mini_stream%add_input(UI_COMP, )
         ! add to ui_hash
         call add_ui_program('mini_stream', mini_stream, tsttab, UI_CATEGORY)
     end subroutine new_mini_stream
@@ -466,8 +452,6 @@ contains
             &'simple_test_exec',& ! executable
             &.false., display_name='Simulated Workflow Validation') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
-        ! image input/output
-        !call simulated_workflow%add_input(UI_IO, )
         ! parameter input/output
         call simulated_workflow%add_input(UI_PARM, 'suite', 'multi', 'Molecular suite', &
             &'The simulated system: 6vxx (SARS-CoV-2 spike, c3) or 1jxy (beta-galactosidase, d2); '//&
@@ -477,18 +461,9 @@ contains
         call simulated_workflow%add_input(UI_PARM, 'picker', 'multi', 'Picker under test', &
             &'Particle picker used by the simulated workflow(segdiam|new){segdiam}','', .false., 'segdiam', &
             &choices=ui_choices([character(len=7) :: 'segdiam', 'new']), preserve_default=.true.)
-        ! <no additional inputs>
-        !call simulated_workflow%add_input(UI_PARM, )
-        ! search controls
-        !call simulated_workflow%add_input(UI_SRCH, )
-        ! filter controls
-        !call simulated_workflow%add_input(UI_FILT, )
-        ! mask controls
-        !call simulated_workflow%add_input(UI_MASK, )
         ! computer controls
-        !call simulated_workflow%add_input(UI_COMP, nthr)
-        ! add to ui_hash
         call simulated_workflow%add_input(UI_COMP, mlx, required_override=.false.)
+        ! add to ui_hash
         call add_ui_program('simulated_workflow', simulated_workflow, tsttab, UI_CATEGORY)
     end subroutine new_simulated_workflow
 

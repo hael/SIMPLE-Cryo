@@ -401,7 +401,6 @@ digraph module_graph {
   "simple_math_ctf";
   "simple_math_ft";
   "simple_math_tester";
-  "simple_mem_estimator";
   "simple_memoize_ft_maps";
   "simple_memory_monitor";
   "simple_mic_import";
@@ -427,6 +426,7 @@ digraph module_graph {
   "simple_motion_model_tester";
   "simple_motion_patched";
   "simple_mrc_validate_tester";
+  "simple_mskfile_rules";
   "simple_nano_density";
   "simple_nano_species";
   "simple_nanoparticle";
@@ -1715,6 +1715,7 @@ digraph module_graph {
   "simple_commanders_refine3D" -> "simple_linalg";
   "simple_commanders_refine3D" -> "simple_magic_boxes";
   "simple_commanders_refine3D" -> "simple_math_ft";
+  "simple_commanders_refine3D" -> "simple_mskfile_rules";
   "simple_commanders_refine3D" -> "simple_ori";
   "simple_commanders_refine3D" -> "simple_oris";
   "simple_commanders_refine3D" -> "simple_parameters";
@@ -1837,6 +1838,7 @@ digraph module_graph {
   "simple_commanders_solve3D" -> "simple_gui_communicator";
   "simple_commanders_solve3D" -> "simple_halfmap_diagnostics";
   "simple_commanders_solve3D" -> "simple_master_layout";
+  "simple_commanders_solve3D" -> "simple_mskfile_rules";
   "simple_commanders_solve3D" -> "simple_project_superset";
   "simple_commanders_solve3D" -> "simple_ptcl_layout";
   "simple_commanders_solve3D" -> "simple_refine3d_fnames";
@@ -2992,6 +2994,7 @@ digraph module_graph {
   "simple_flex_pca_coupled_op" -> "simple_flex_reconstructor_latent_ops";
   "simple_flex_pca_coupled_op" -> "simple_gridding";
   "simple_flex_pca_coupled_op" -> "simple_image";
+  "simple_flex_pca_coupled_op" -> "simple_image_msk";
   "simple_flex_pca_coupled_op" -> "simple_linalg";
   "simple_flex_pca_coupled_op" -> "simple_math";
   "simple_flex_pca_coupled_op" -> "simple_ori_utils";
@@ -3809,17 +3812,22 @@ digraph module_graph {
   "simple_image_bin" -> "simple_image";
   "simple_image_bin" -> "simple_neighs";
   "simple_image_msk" -> "simple_core_module_api";
+  "simple_image_msk" -> "simple_defs_volume";
   "simple_image_msk" -> "simple_image";
   "simple_image_msk" -> "simple_image_bin";
   "simple_image_msk" -> "simple_parameters";
   "simple_image_msk" -> "simple_segmentation";
+  "simple_image_msk_tester" -> "simple_cmdline";
   "simple_image_msk_tester" -> "simple_defs";
+  "simple_image_msk_tester" -> "simple_forked_process";
   "simple_image_msk_tester" -> "simple_image";
   "simple_image_msk_tester" -> "simple_image_bin";
   "simple_image_msk_tester" -> "simple_image_msk";
   "simple_image_msk_tester" -> "simple_math";
   "simple_image_msk_tester" -> "simple_math_ft";
   "simple_image_msk_tester" -> "simple_parameters";
+  "simple_image_msk_tester" -> "simple_string";
+  "simple_image_msk_tester" -> "simple_string_utils";
   "simple_image_msk_tester" -> "simple_syslib";
   "simple_image_msk_tester" -> "simple_test_image_fixture";
   "simple_image_msk_tester" -> "simple_test_utils";
@@ -4154,8 +4162,6 @@ digraph module_graph {
   "simple_math_tester" -> "simple_defs";
   "simple_math_tester" -> "simple_math";
   "simple_math_tester" -> "simple_test_utils";
-  "simple_mem_estimator" -> "simple_core_module_api";
-  "simple_mem_estimator" -> "simple_parameters";
   "simple_memoize_ft_maps" -> "simple_core_module_api";
   "simple_memoize_ft_maps" -> "simple_ftiter";
   "simple_memory_monitor" -> "iso_c_binding";
@@ -4315,6 +4321,7 @@ digraph module_graph {
   "simple_mrc_validate_tester" -> "simple_string";
   "simple_mrc_validate_tester" -> "simple_syslib";
   "simple_mrc_validate_tester" -> "simple_test_utils";
+  "simple_mskfile_rules" -> "simple_cmdline";
   "simple_nano_density" -> "simple_atoms";
   "simple_nano_density" -> "simple_defs";
   "simple_nano_density" -> "simple_error";
@@ -4569,6 +4576,7 @@ digraph module_graph {
   "simple_parameters" -> "simple_defs_consensus";
   "simple_parameters" -> "simple_fileio";
   "simple_parameters" -> "simple_magic_boxes";
+  "simple_parameters" -> "simple_mskfile_rules";
   "simple_parameters" -> "simple_parameters_registry";
   "simple_parameters" -> "simple_sp_project";
   "simple_parameters" -> "simple_syslib";
@@ -4582,6 +4590,8 @@ digraph module_graph {
   "simple_parameters_tester" -> "simple_defs";
   "simple_parameters_tester" -> "simple_fileio";
   "simple_parameters_tester" -> "simple_forked_process";
+  "simple_parameters_tester" -> "simple_image";
+  "simple_parameters_tester" -> "simple_mskfile_rules";
   "simple_parameters_tester" -> "simple_parameters";
   "simple_parameters_tester" -> "simple_sp_project";
   "simple_parameters_tester" -> "simple_string";
@@ -5363,8 +5373,6 @@ digraph module_graph {
   "simple_qsys_ctrl" -> "simple_cmdline";
   "simple_qsys_ctrl" -> "simple_core_module_api";
   "simple_qsys_ctrl" -> "simple_defs_qsys";
-  "simple_qsys_ctrl" -> "simple_mem_estimator";
-  "simple_qsys_ctrl" -> "simple_parameters";
   "simple_qsys_ctrl" -> "simple_persistent_worker_message_task";
   "simple_qsys_ctrl" -> "simple_persistent_worker_server";
   "simple_qsys_ctrl" -> "simple_posix";
@@ -5898,6 +5906,7 @@ digraph module_graph {
   "simple_refine3D_provenance" -> "simple_fileio";
   "simple_refine3D_provenance" -> "simple_halfmap_diagnostics";
   "simple_refine3D_provenance" -> "simple_image";
+  "simple_refine3D_provenance" -> "simple_imghead";
   "simple_refine3D_provenance" -> "simple_oris";
   "simple_refine3D_provenance" -> "simple_parameters";
   "simple_refine3D_provenance" -> "simple_ptcl_layout";

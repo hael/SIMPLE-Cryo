@@ -58,7 +58,6 @@ character(len=:), allocatable :: worker_projfile_glob ! a partition worker's inp
 integer :: part_glob ! global part index
 character(len=:), allocatable :: cmdline_glob                          ! global command line string
 logical,          parameter   :: L_BENCH_GLOB                = .true.  ! global benchmarking flag
-logical,          parameter   :: L_USE_AUTO_MEM              = .false. ! auto estimate memory usage for parts
 logical,          parameter   :: L_VERBOSE_GLOB              = .false. ! verbose output or not
 real,             parameter   :: HPLIM_GUINIER               = 10.  ! high-pass limit for Guinier plot (Rosenthal & Henderson 2003; RELION autob_lowres)
 ! general parameters

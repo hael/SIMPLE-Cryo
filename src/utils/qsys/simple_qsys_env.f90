@@ -309,7 +309,6 @@ contains
                     if( .not. persistent_worker%server%is_running()      ) THROW_HARD('cannot reuse existing worker server that is not running;')
                     if( persistent_worker%launch_backend /= qsnam        ) THROW_HARD('cannot reuse existing worker server with different backend; kill the server or use a persistent qsys name')
                     call check_worker_claim
-                    !    if( n_workers > persistent_worker%n_workers          ) THROW_HARD('cannot reuse existing worker server with lower n_workers than requested;')
                     ! a streaming queue turns the server's warm-up cooldown on; none turns it off
                     ! (the sieve's queue reuses the server a streaming stage started)
                     if( sstream ) call persistent_worker%server%set_warmup_cooldown_enabled(.true.)
@@ -489,7 +488,7 @@ contains
             if( .not. l_ok ) THROW_HARD(failure)
             return
         endif
-        call self%qscripts%prep_part_jobs(job_descr, string(MRC_EXT), self%qdescr, outfile_body=algnfbody, part_params=part_params, extra_params=extra_params)
+        call self%qscripts%prep_part_jobs(job_descr, string(MRC_EXT), self%qdescr, outfile_body=algnfbody, part_params=part_params)
         call self%qscripts%schedule_jobs
     end subroutine gen_scripts_and_schedule_jobs
 

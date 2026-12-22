@@ -1269,7 +1269,6 @@ contains
             if( spproj%os_ptcl3D%has_been_sampled() )then
                 ! the ptcl3D field should be clean of sampling at this stage
                 call spproj%os_ptcl3D%clean_entry('sampled')
-                ! call spproj%os_ptcl3D%clean_entry('sampled', 'updatecnt')
                 call spproj%write_segment_inside('ptcl3D', params%projfile)
             endif
         endif
