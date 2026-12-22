@@ -1,7 +1,9 @@
 # SIMPLE-Cryo: the name, the development model, a Pixi install and a new site
 
-Status: planned, for one unattended `arun` run on dell (run `simple_cryo_site`). Written 2026-12-18 on the Mac
-against master `5a218c85d`; nothing is pinned (the run starts from the head it is launched with and records it).
+Status, 2026-12-22: run on 2026-12-18 ([report](simple_cryo_site_and_pixi_report.md)) and on master (`7bcae9cff`); the
+builds and the Pixi environments were reworked from 2026-12-19 to 21 (Progress). Open: section 8 of the report. As
+planned: for one unattended `arun` run on dell (run `simple_cryo_site`). Written 2026-12-18 on the Mac against master
+`5a218c85d`; nothing is pinned (the run starts from the head it is launched with and records it).
 
 ## 1. What the maintainer asked for (2026-12-18)
 

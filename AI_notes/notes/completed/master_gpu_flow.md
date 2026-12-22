@@ -1,10 +1,15 @@
 # Master GPU flow: device lifetime and memory, then the master's step on the card
 
+Delivered, 2026-12-20: the run carried the plan out ([report](master_gpu_flow_report.md)) and its work, reviewed and
+merged, is on master (`5c590164d`). Phase 8 (the operator's finalize, the half-map device, the holder flow) was
+measured and not built; [`gpu_whole_run_flow.md`](../planned/gpu_whole_run_flow.md) follows. The Blackwell check is
+open (`AI_notes/guides/blackwell_test_handoff.md`). The status below is the plan's own, as written.
+
 Status, 2026-12-19: planned, for one unattended run on the M5 Ultra (`master_gpu_flow`), awaiting the maintainer's
 review. Replaces the MLX device lifetime and memory plan (`401296b3d`) and the master-flow plan (`982b00562`). Base:
 SIMPLE's master at the launch and the head of mlx-fortran's `main` that SIMPLE's build fetches, both recorded in
 Phase 0; no pin (ruled). Depends on: the particle flow ([`gpu_particle_flow.md`](gpu_particle_flow.md), in master)
-and the fixes of [`review_gpu_distributed_dead_code.md`](review_gpu_distributed_dead_code.md) (`739a9aabc`).
+and the fixes of [`review_gpu_distributed_dead_code.md`](../planned/review_gpu_distributed_dead_code.md) (`739a9aabc`).
 
 Terms. The *master's step* is what the distributed `refine3D` master does between two passes of its parts: the
 volume assembly (raw sums, each half's PCG operator and solve, FSC and cFAR, the mask-corrected FSC, the ML replay,
@@ -412,8 +417,8 @@ the fixtures' iterations (one dense, one late a set, recorded in Phase 0).
 | `scripts/mlx_cuda_text.py`, `scripts/mlx_cuda_shim.cpp`, `scripts/run_mlx_qualification.sh` | the new folders and kernels' cases | 2, 6, 7, 8, 9 |
 | `AI_notes/policies/mlx_backend_policy.md`, `AI_notes/policies/mlx_reconstruction_policy.md`, `AI_notes/policies/mlx_reprojection_policy.md`, `AI_notes/policies/NU/nonuniform_filtering_policy.md`, `AI_notes/policies/resources_policy.md` | each in the phase that changes what it describes | 2, 3, 4, 5, 6, 7, 8 |
 | `AI_notes/specification/` (by its generators), `AI_notes/guides/blackwell_test_handoff.md`, `AI_notes/notes/README.md` | the map, the Blackwell steps, the index row | 2, 3, 4, 5, 6, 7, 8, 9 |
-| `AI_notes/notes/planned/master_gpu_flow_report.md` | new: the report | 9 |
-| `AI_notes/notes/planned/master_gpu_flow.md` | Progress | each |
+| `AI_notes/notes/completed/master_gpu_flow_report.md` | new: the report | 9 |
+| `AI_notes/notes/completed/master_gpu_flow.md` | Progress | each |
 
 ## Progress
 
@@ -1164,7 +1169,7 @@ tree is the working tree, Phase 7's code (Phase 8 changed documents only), froze
 (its `simple_exec` the same bytes as `p7_final`). Block in `scratch/keep/runs/p9` (`block.log`, `chain/chain.log`,
 `rows.tsv`, `r9.txt`); each run started at load 3 or below (2.2 to 2.6), loads up to 9 at some ends.
 
-**Files changed.** `AI_notes/notes/planned/master_gpu_flow_report.md` (new: the report), `AI_notes/notes/README.md`
+**Files changed.** `AI_notes/notes/completed/master_gpu_flow_report.md` (new: the report), `AI_notes/notes/README.md`
 (the index row), this note.
 
 **Exit items.**

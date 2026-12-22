@@ -141,7 +141,7 @@ nightly and high-level tiers beyond the entries named in section 8.
 
 ```text
  M AI_notes/notes/README.md
- M AI_notes/notes/planned/fast_gate_time.md
+ M AI_notes/notes/completed/fast_gate_time.md
  M AI_notes/policies/test_environment_policy.md
  M AI_notes/specification/fortran-indexes/api_index.md
  M AI_notes/specification/fortran-indexes/module_graph.dot
@@ -191,14 +191,14 @@ nightly and high-level tiers beyond the entries named in section 8.
  M src/utils/qsys/simple_forked_process.f90
  M src/utils/qsys/simple_qsys_ctrl_tester.f90
  M src/utils/qsys/simple_qsys_resident_tester.f90
-?? AI_notes/notes/planned/fast_gate_time_report.md
+?? AI_notes/notes/completed/fast_gate_time_report.md
 ```
 
 `git diff --stat HEAD` (the two Fortran index files are generated):
 
 ```text
  AI_notes/notes/README.md                                                |    1 +
- AI_notes/notes/planned/fast_gate_time.md                                |  454 ++++++++
+ AI_notes/notes/completed/fast_gate_time.md                                |  454 ++++++++
  AI_notes/policies/test_environment_policy.md                            |   12 +-
  AI_notes/specification/fortran-indexes/api_index.md                     | 2286 +++++++++++++++++++-------------------
  AI_notes/specification/fortran-indexes/module_graph.dot                 |   13 +-

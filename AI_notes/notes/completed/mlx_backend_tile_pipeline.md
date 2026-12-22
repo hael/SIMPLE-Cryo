@@ -7,7 +7,7 @@ the plan's own, as written.
 Status, 2026-12-10: planned. Base: `93c642052` (the code check and the gates below were made at `5748397c7`;
 the one commit between, on the wave reference sets and the stage-7 FSC handoff, touches no file of this plan).
 Supersedes: none; it continues
-[`mlx_backend_polar_matching.md`](../planned/mlx_backend_polar_matching.md) ("the first plan": its decisions are cited as
+[`mlx_backend_polar_matching.md`](mlx_backend_polar_matching.md) ("the first plan": its decisions are cited as
 "first plan's decision N", and its Phase 6, the searches on the device, stays held). Depends on: the GPU route of
 the dense table as committed at the base (validated: yes, the third run's two ten-seed verdicts and this
 session's gates); mlx-fortran at the head of the maintainer's checkout, `c7f3058` when this was written

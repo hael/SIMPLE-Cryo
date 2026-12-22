@@ -245,8 +245,8 @@ submitting thread during the device's calls; an overlap of the next tile's devic
 ## `git status --porcelain`
 
      M AI_notes/notes/README.md
-     M AI_notes/notes/planned/mlx_backend_polar_matching.md
-     M AI_notes/notes/planned/mlx_backend_polar_matching_report.md
+     M AI_notes/notes/completed/mlx_backend_polar_matching.md
+     M AI_notes/notes/completed/mlx_backend_polar_matching_report.md
      M AI_notes/policies/README.md
      M AI_notes/policies/test_environment_policy.md
      M docs/installation.md

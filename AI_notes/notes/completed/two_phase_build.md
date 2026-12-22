@@ -1,6 +1,6 @@
 # A two-phase build: is the clean build's wall time the module chain, and can the build system remove it?
 
-Status, 2026-12-21: run; the verdict of decision 11 fails (median 75.72 s against 75 s), nothing is integrated;
+Status, 2026-12-21: run; the verdict of decision 11 fails (median 75.72 s against 75 s), nothing integrated by the run;
 report in `two_phase_build_report.md`. Base: `abe7345b0` (written against `949b83cb4`).
 Followed by, 2026-12-21: the maintainer had the build integrated with its jobs capped at the physical cores,
 where the run measured 66.6 s against 126.8 s: [two_phase_build_integration.md](two_phase_build_integration.md).
@@ -227,8 +227,8 @@ of the table.
 
 | file | what | phases |
 | --- | --- | --- |
-| `AI_notes/notes/planned/two_phase_build.md` | Progress | 0 1 2 |
-| `AI_notes/notes/planned/two_phase_build_report.md` | the report | 2 |
+| `AI_notes/notes/completed/two_phase_build.md` | Progress | 0 1 2 |
+| `AI_notes/notes/completed/two_phase_build_report.md` | the report | 2 |
 | `AI_notes/notes/README.md` | the plan's row | 2 |
 | `AI_notes/policies/compile_time_policy.md` | on a failed verdict only: one row in "What does not work" (decision 14) | 2 |
 
@@ -457,7 +457,7 @@ names 80 and is not moved.
 Machine, base and environment as before; tree A as left by Phase 1's last make run (configured by
 `profile_build.sh`, its objects equal to A's manifest). No ruling was given. Files changed in `repo/`: this plan (the
 status line and this entry), `AI_notes/notes/README.md` (the plan's row), `AI_notes/policies/compile_time_policy.md`
-(one row in "What does not work", decision 14 on a failed verdict), `AI_notes/notes/planned/two_phase_build_report.md`
+(one row in "What does not work", decision 14 on a failed verdict), `AI_notes/notes/completed/two_phase_build_report.md`
 (new). Evidence: `scratch/keep/tools/cases.sh` and `cases_analyze.py`, `logs/phase2/`, `profiles/phase2/`,
 `tables/cases.txt`.
 
@@ -492,7 +492,7 @@ row in `AI_notes/notes/README.md`; the report, which also lists the policy's sta
 **Exit items.**
 - `scripts/check_tree.sh` passes on `repo/`: 21 checks, 1,020 findings in the ledger, run with `TMPDIR` on an
   executable scratch directory (Phase 0, environment) (`logs/phase2/check_tree_repo.log`).
-- The report exists: `AI_notes/notes/planned/two_phase_build_report.md`.
+- The report exists: `AI_notes/notes/completed/two_phase_build_report.md`.
 - `repo/` differs from the base only in the four files of the table (`git status --porcelain`, `logs/phase2/git_status.txt`).
 
 **Decisions taken under delegation.** (a) The cases ran in tree A itself, a copy built as A by `profile_build.sh`,

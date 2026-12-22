@@ -274,6 +274,6 @@ class of solution seed by seed on the first three (16, 6 and 3 seeds). FlhB ends
 to three FSC shells below the CPU-only route. CUDA is checked as text only; Linux
 was not built.
 
-Plan, progress and report: AI_notes/notes/planned/gpu_particle_flow.md,
+Plan, progress and report: AI_notes/notes/completed/gpu_particle_flow.md,
 gpu_particle_flow_report.md.
 ```

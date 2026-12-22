@@ -263,7 +263,7 @@ Each of these was built, measured and reverted.
 | Splitting chain-link commanders (`refine3D`, `solve3D`) into parent and submodules | No gain: the parents still waited for the modules they themselves import. |
 | Contract/implementation split of the whole commander layer (September 2026) | 16 % faster clean build, no gain for edits or interface changes, 56 extra files; rejected (`AI_notes/notes/rejected/contract_submodule_architecture.md`). |
 | `-funroll-loops` in the Release flags | Kernel suites unchanged, one end-to-end workflow about 3 % faster: not worth the compile time. |
-| More compile jobs than physical cores (80 jobs on 40 cores with SMT) | Interfaces first, the library took 75.7 s at 80 jobs and 66.6 s at 40 (`AI_notes/notes/planned/two_phase_build_report.md`). `simple_lib_build.py` caps its jobs at the physical cores. |
+| More compile jobs than physical cores (80 jobs on 40 cores with SMT) | Interfaces first, the library took 75.7 s at 80 jobs and 66.6 s at 40 (`AI_notes/notes/completed/two_phase_build_report.md`). `simple_lib_build.py` caps its jobs at the physical cores. |
 
 ## Evidence
 
@@ -277,7 +277,7 @@ Clean Release builds with tests; GNU Fortran 16.2.0 unless stated.
 | High-level test commander split into seven submodules | Mac, 11 jobs | Its span 18.0 s to 7.2 s; it no longer ends the build |
 | Whole follow-up batch | Mac, 11 jobs | 179.3 s to 159.9 s wall, 1375 s to 1256 s summed, no warnings, fast gate passing |
 | Both batches (commit 8aedefec5) | Linux, 80 jobs, GNU Fortran 15.2.1 | 118.7 s wall, 1358 s summed; the same host took 225.3 s before the first batch (GNU Fortran 16.2.0) |
-| Library compiled by `simple_lib_build.py`, interfaces first (2026-12-21) | Linux, 40 cores, GNU Fortran 15.2.1 | Library phase 125.9 s to 68.6 s, objects and modules byte-identical; `compile_clean.sh` 127.7 s; an interface change in `simple_oris` 118.0 s to 68.4 s (`AI_notes/notes/planned/two_phase_build_integration.md`) |
+| Library compiled by `simple_lib_build.py`, interfaces first (2026-12-21) | Linux, 40 cores, GNU Fortran 15.2.1 | Library phase 125.9 s to 68.6 s, objects and modules byte-identical; `compile_clean.sh` 127.7 s; an interface change in `simple_oris` 118.0 s to 68.4 s (`AI_notes/notes/completed/two_phase_build_integration.md`) |
 | The same library, cores limited with `taskset` | Linux, 12 and 24 cores | make 312.1 s and 217.9 s; the script 174.1 s (one pass) and 113.1 s (interfaces first) |
 
 The 2026-10-04 profiles are kept in `build_profile/` on the machine that made

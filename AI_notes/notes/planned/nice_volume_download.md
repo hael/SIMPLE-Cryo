@@ -1,7 +1,8 @@
 # NICE volume viewer: download the displayed volume or all volumes as a ZIP
 
-Status, 2026-12-01: planned. Base: `0de946a07`. Supersedes: none. Depends on: the
-`nice_lite:volume` route and `_cls3D_volume_viewer.html` at the base (validated: yes).
+Status, 2026-12-22: on master (`fdeec9094`, `09c3b9308`; [report](nice_volume_download_report.md)). Open: the browser
+checks of the batch solve3D page and the two stream pages. As planned on 2026-12-01: Base: `0de946a07`. Supersedes:
+none. Depends on: the `nice_lite:volume` route and `_cls3D_volume_viewer.html` at the base (validated: yes).
 Consolidated the same day, before any phase ran.
 
 ## 1. Why

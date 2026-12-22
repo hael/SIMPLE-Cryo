@@ -2,7 +2,7 @@
 
 A read-only review of master at `fedd07571` (after the pull of the memory-rule commits `bb5fef9c3` and `4eb325dff`)
 together with the unmerged Phase 5 of `gpu_particle_flow`, before the nightly tests and the start of
-[the master GPU flow run](master_gpu_flow.md). Three reviewing agents read the code; the findings marked *verified* were
+[the master GPU flow run](../completed/master_gpu_flow.md). Three reviewing agents read the code; the findings marked *verified* were
 checked in the source by the session that wrote this note, the others are the reviewers' reading. The maintainer
 ruled "fix and delete" the same day; what was done is marked *done* and section 6 records the change and its tests.
 

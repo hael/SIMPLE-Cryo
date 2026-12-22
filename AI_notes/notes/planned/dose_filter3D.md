@@ -1,12 +1,11 @@
 # Dose-series accumulation under a temporal attenuation model
 
-Initial design, 3 November 2026, against SIMPLE `69c6c9d78` plus the working-tree
-`fractionate_model` changes. Producer integration is implemented and committed (section 10). The consumer,
-`dose_filter3D`, is implemented in the working tree: its implementation and corrections are in section 11. The re-extraction of particles under the measured curve
-(`reextract dose_weighting=measured`) is in section 12, its uncertainty and comparison corrections in 12.1, and
-the validation to redo after these changes in section 13. This
-note supersedes the `dose_filter3D_implementation_note.md` draft and incorporates the contract decisions of
-section 9.
+Initial design, 3 November 2026, against SIMPLE `69c6c9d78` plus the working-tree `fractionate_model` changes.
+Producer integration is implemented and committed (section 10). The consumer, `dose_filter3D`, is on master since
+`2407edcba` (2026-11-06): its implementation and corrections are in section 11. The re-extraction of particles under
+the measured curve (`reextract dose_weighting=measured`) is in section 12, its uncertainty and comparison corrections
+in 12.1, and the validation to redo after these changes in section 13. This note supersedes the
+`dose_filter3D_implementation_note.md` draft and incorporates the contract decisions of section 9.
 
 Working name: `dose_filter3D`. The voltage, box and doses come from the manifest, not the command line.
 

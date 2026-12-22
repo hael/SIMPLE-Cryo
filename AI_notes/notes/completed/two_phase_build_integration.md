@@ -1,8 +1,8 @@
 # The library built interfaces first: `scripts/simple_lib_build.py`
 
-Status, 2026-12-21: built and measured on `fwl-c142338` in a scratch copy of the tree, through Pixi's
-CMake 4.5.1 and the system's 3.26.5; committed at the maintainer's request. Base: `9be289ab3`. Follows: [two_phase_build.md](two_phase_build.md) and its
-[report](two_phase_build_report.md). Not measured: macOS (section 6).
+Status, 2026-12-21: built and measured on `fwl-c142338` in a scratch copy of the tree, through Pixi's CMake 4.5.1 and
+the system's 3.26.5; committed at the maintainer's request (`cf49557ff`). Base: `9be289ab3`. Follows:
+[two_phase_build.md](two_phase_build.md) and its [report](two_phase_build_report.md). Not measured: macOS (section 6).
 
 ## 1. Why
 

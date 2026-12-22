@@ -5,7 +5,7 @@ mlx-fortran for the probability tables of `refine=prob` and `prob_neigh`, and th
 (its preparation, its residual and its insertion, section 11); the build option that brings the library in, the
 run-time key that chooses the route, the seam between host and device code, the budget, and the tests. Status:
 workflow timings on Apple silicon (the M5 Ultra). Section 9 records the scope of the Blackwell run.
-The plans and their records are `AI_notes/notes/planned/mlx_backend_polar_matching.md`
+The plans and their records are `AI_notes/notes/completed/mlx_backend_polar_matching.md`
 (contract, architecture, decisions) with its report, `mlx_backend_tile_pipeline.md` beside it with its report (the
 tile route that sections 7 and 8 measured, removed since), and `gpu_particle_flow.md` (the route of sections 1, 4,
 5, 6 and 11).

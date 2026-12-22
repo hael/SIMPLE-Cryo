@@ -152,7 +152,7 @@ two priors or wavelength implementations in a comparison. The new regularizer's 
 belongs to its own work. Do not assume it has landed.
 
 **Queue.** Recheck [continuous pose on the GPU](continuous_pose_gpu.md),
-[particle flow](gpu_particle_flow.md) and the [rejected mixed execution proposal](../rejected/mixed_cpu_gpu_parts.md) before
+[particle flow](../completed/gpu_particle_flow.md) and the [rejected mixed execution proposal](../rejected/mixed_cpu_gpu_parts.md) before
 touching the same calculators or matcher. The particle flow has code in `3a1a91f19`.
 Coordinate defocus work with the [optics survey](next_release/ctf_refinement_aberrations_ewald_plan.md).
 One implementation of each lens derivative serves both models.

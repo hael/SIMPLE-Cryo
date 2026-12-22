@@ -55,7 +55,7 @@ part on the GPU route ([MLX policy](../../policies/mlx_backend_policy.md), secti
 node finishes the same iteration sooner when some of its cores run whole parts on the CPU route beside the GPU
 lanes. On the Blackwell workstation it is also a question of memory: before the device budget existed, its card
 (47.8 GiB) held two or three parts in mlx-fortran's toy, and the host's searches ran on 16 or 24 of its 96 cores
-([MLX plan](../planned/mlx_backend_polar_matching.md), decision 29).
+([MLX plan](../completed/mlx_backend_polar_matching.md), decision 29).
 
 **The opportunity: a node's capacity.** Measured on the M5 in run `resources_a`'s Phase 0 block (bgal, median wall
 of the dense iterations, so the rate is passes over the iteration's sample per second):

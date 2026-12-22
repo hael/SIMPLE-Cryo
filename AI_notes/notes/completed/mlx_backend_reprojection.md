@@ -10,7 +10,7 @@ LM engine). The last Progress entry says what was changed from this plan and wha
 [`AI_notes/policies/mlx_reprojection_policy.md`](../../policies/mlx_reprojection_policy.md). Base of the run:
 the plan's own commit (the code check and the first measurements were made at `287e7e096`).
 Supersedes: none; it follows [`mlx_backend_tile_pipeline.md`](mlx_backend_tile_pipeline.md) ("the fourth run")
-and the first plan [`mlx_backend_polar_matching.md`](../planned/mlx_backend_polar_matching.md), whose Phase 6 (the searches
+and the first plan [`mlx_backend_polar_matching.md`](mlx_backend_polar_matching.md), whose Phase 6 (the searches
 on the device) is closed by section 1. Depends on: the GPU route as committed at the base (validated: yes, the
 fourth run's gates and this session's two real-data runs); mlx-fortran at the head of the maintainer's checkout,
 `55f27a0` when this was written (validated: yes for custom kernels, `mlx_from` and `mlx_to`, which the route uses

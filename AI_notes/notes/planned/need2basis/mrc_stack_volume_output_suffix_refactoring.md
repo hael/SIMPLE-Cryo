@@ -107,7 +107,7 @@ rename volumes and standalone images.
 The underlying I/O path already treats `.mrc` and `.mrcs` as the same storage
 format. [`image%read` and `image%write`](../../../../src/main/image/simple_image_io.f90)
 use the presence of an image index to address a stack member, while
-[`stack_io`](../../../../src/fileio/simple_stack_io.f90) provides an explicitly
+[`stack_io`](../../../../src/main/image/simple_stack_io.f90) provides an explicitly
 stack-oriented API. Those semantics should remain unchanged.
 
 ## 4. Target parameter model

@@ -1,10 +1,10 @@
 # Learned features that obey the projection-slice theorem: the radial pose students
 
 Status, 2026-12-16: a scientific introduction to the two experimental architectures of the pose student,
-`student_arch=radial` and `student_arch=volume`. It describes the implementation in the working tree
-(uncommitted, on `5c9de89d7`). The motivation, the planned comparison and the first workflow check are in
-section 7 of [`polar_student_future_directions.md`](polar_student_future_directions.md). Machine-learning terms
-are defined where they first appear.
+`student_arch=radial` and `student_arch=volume`. It describes the implementation, on master since `766813f33`
+(2026-12-17). The motivation, the planned comparison and the first workflow check are in section 7 of
+[`polar_student_future_directions.md`](polar_student_future_directions.md). Machine-learning terms are defined where
+they first appear.
 
 ## Summary
 

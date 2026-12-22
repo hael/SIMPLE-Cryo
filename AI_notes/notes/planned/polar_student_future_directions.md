@@ -235,7 +235,7 @@ Second, check the gradient used to learn the volume. For the actual polar projec
 section residuals $g$, verify $\operatorname{Re}\langle PU,g\rangle=\operatorname{Re}\langle U,P^*g\rangle$ on
 oblique sections. The backprojection used for training must match the interpolation weights, padding scale and
 Hermitian half-ring convention of `fproject_polar_batch_opt`.
-[Polar projector](../../../src/main/image/simple_projector_pft_batch.f90)
+[Polar projector](../../../src/main/pftc/simple_projector_pft_batch.f90)
 
 ### 7.5 Three steps: tune within a data set, pretrain, then solve
 

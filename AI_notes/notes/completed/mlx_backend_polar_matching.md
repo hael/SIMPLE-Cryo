@@ -1,8 +1,11 @@
 # The MLX backend, first class: the polar calculator's dense fill and shift screen on the GPU through mlx-fortran
 
+Closed, 2026-12-22: Phases 0 to 5 and 7 to 10 are on master and Phase 6 was superseded before it began. Nothing is
+left to do from this plan; the checks on NVIDIA are in `AI_notes/guides/blackwell_test_handoff.md`.
+
 Status, 2026-12-10: the third run's work is on master (`5748397c7`). What follows it, the copies made on the
 device, their shared half and the device beside the team's searches, is planned in
-[`mlx_backend_tile_pipeline.md`](../completed/mlx_backend_tile_pipeline.md). Phase 6 here, held, is superseded by
+[`mlx_backend_tile_pipeline.md`](mlx_backend_tile_pipeline.md). Phase 6 here, held, is superseded by
 [`gpu_particle_flow.md`](gpu_particle_flow.md) (2026-12-16).
 
 Names, 2026-12-10 (Hans: "joint_inpl_screen would be a more informative name", "candidate_pool would be better
@@ -74,7 +77,7 @@ Depends on:
 - the toy's device forms of the dense rows, of the screen as rows and of the patch
   (`mlxf_joint_search_report.md` there; validated: yes on synthetic particles on the M5's GPU, and their replays
   bit for bit on CUDA on the Blackwell card (the third visit); no on real data; no in SIMPLE);
-- [polar_shift_rows_and_patch.md](../completed/polar_shift_rows_and_patch.md) (run and committed as `de5630b5b`, 2026-12-07; validated: yes on bgal and the
+- [polar_shift_rows_and_patch.md](polar_shift_rows_and_patch.md) (run and committed as `de5630b5b`, 2026-12-07; validated: yes on bgal and the
   6vxx profile, the read on the M5 made): the rows are production's screen on the CPU route for both maps, and
   this plan's reference of the device's rows (decision 20); its patch was measured on the CPU and dropped;
 - construction errors of the library as statuses (mlx-fortran's rank 2u, `mlxf_checked_construction_report.md`;
@@ -112,7 +115,7 @@ the patch after the screen's read on real data (decision 3). This plan puts the 
 gives the calculator a device state, runs the dense rows and the screen of the map path on the GPU behind a key
 that is off by default, and brings the first real-data comparison of the two routes to the maintainer's read.
 
-Since those numbers, the CPU route itself screens by rows (`de5630b5b`, [polar_shift_rows_and_patch_report.md](../completed/polar_shift_rows_and_patch_report.md)):
+Since those numbers, the CPU route itself screens by rows (`de5630b5b`, [polar_shift_rows_and_patch_report.md](polar_shift_rows_and_patch_report.md)):
 on bgal a screened pair's thread-time fell from 94 to 102 µs to 32.7 µs, the dense fill takes 21 to 27 % fewer
 thread-seconds a particle and iteration, and of its thread-seconds the screen is now 14 % and the searches in the
 cells 47 % (32 % and 39 % before). The toy's gains above were against the maps on the host, so they overstate what
@@ -1285,8 +1288,8 @@ of `scripts/`, Phase 8 makes it a check of `scripts/checks/`.
 | `AI_notes/policies/mlx_backend_policy.md`, `AI_notes/policies/README.md` | new: the policy page; its row | 5 |
 | `AI_notes/policies/test_environment_policy.md` | the checks, the entry, the suite; the budget's number, the library tier's count and the row of `lib_polar_matching` (9, decision 53) | 5, 9 |
 | `docs/installation.md` | the optional build | 5 |
-| `AI_notes/notes/planned/mlx_backend_polar_matching.md` | Progress | each |
-| `AI_notes/notes/planned/mlx_backend_polar_matching_report.md` | new: the report (the first run's short form in 3, ported in 8, rewritten for the read in 9) | 3, 5, 6, 8, 9 |
+| `AI_notes/notes/completed/mlx_backend_polar_matching.md` | Progress | each |
+| `AI_notes/notes/completed/mlx_backend_polar_matching_report.md` | new: the report (the first run's short form in 3, ported in 8, rewritten for the read in 9) | 3, 5, 6, 8, 9 |
 | `AI_notes/notes/README.md` | the index row | 5 |
 
 ## Progress
@@ -2164,7 +2167,7 @@ of `scripts/`, Phase 8 makes it a check of `scripts/checks/`.
 
   | # | File of the first run | Account | Proof |
   | --- | --- | --- | --- |
-  | 1 | `AI_notes/notes/planned/mlx_backend_polar_matching.md` | dropped: the note is master's (decision 51) | nothing of the first run's copy taken |
+  | 1 | `AI_notes/notes/completed/mlx_backend_polar_matching.md` | dropped: the note is master's (decision 51) | nothing of the first run's copy taken |
   | 2 | `production/CMakeLists.txt` | merged | patch whole; master's change is elsewhere in the file |
   | 3 | `scripts/run_fast_gate.sh` | converted: only the checker of handle lifetimes kept, after `simple_check.py all`; the library's prefix read from `CMakeFiles/Makefile.cmake` | by hand (the hunk did not apply); the checker runs in the MLX build, 13 files, no finding |
   | 4 | `src/CMakeLists.txt` | merged | patch whole; master's change is elsewhere in the file |
@@ -2192,7 +2195,7 @@ of `scripts/`, Phase 8 makes it a check of `scripts/checks/`.
   | 26 | `src/main/ui/simple_ui_params_common.f90` | merged (master: format only) | port == formatter on the first run's text, byte for byte |
   | 27 | `src/utils/qsys/simple_qsys_ctrl.f90` | merged (master: format only) | port == formatter on the first run's text, byte for byte |
   | 28 | `src/utils/qsys/simple_qsys_ctrl_tester.f90` | merged (master: format and the order of declarations) | port == first run's formatted text plus master's lines, white space ignored |
-  | 29 | `AI_notes/notes/planned/mlx_backend_polar_matching_report.md` | taken as it is (rewritten in Phase 9) | identical |
+  | 29 | `AI_notes/notes/completed/mlx_backend_polar_matching_report.md` | taken as it is (rewritten in Phase 9) | identical |
   | 30 | `scripts/check_mlx_seam.py` | converted to `scripts/checks/mlx_seam.py`, a check of the gate's list | rules and plants unchanged; header, messages and entry point changed |
   | 31 | `src/main/commanders/test/simple_test_pftc_host_device_fixture.f90` | taken (new) | formatted with `--indent`: white space only |
   | 32 | `src/main/mlx/simple_compute_route.f90` | taken (new) | formatted with `--indent`: white space only |

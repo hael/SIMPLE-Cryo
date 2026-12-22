@@ -1,13 +1,13 @@
 # GPU practices of RELION, CryoLike and cryojax, tested in SIMPLE's matching part
 
-Status, 2026-12-16: superseded by [`gpu_particle_flow.md`](gpu_particle_flow.md). The unattended run `relion_gpu` on the
+Status, 2026-12-16: superseded by [`gpu_particle_flow.md`](../completed/gpu_particle_flow.md). The unattended run `relion_gpu` on the
 M5 Ultra ended on 2026-12-16 and kept nothing; its report is in the run's folder,
 `~/agent_runs/relion_gpu/repo/doc/implementation_notes/planned/relion_gpu_practices_report.md`. As planned on 2026-12-15:
 No pinned base (ruled 2026-12-08 and 2026-12-13; this departs from `AI_notes/guides/how2write_agent_plans.md`, "Pin the
 base"): written against SIMPLE `a1dcb9748` and mlx-fortran `f0c2ac2`; Phase 0 re-reads every premise on the two heads
 and records the commits it builds. Depends on: the dense tile pipeline
 ([MLX policy](../../policies/mlx_backend_policy.md); validated: M5 real data yes, CUDA real data no). Queue: the run
-`mixed_m5` holds the M5 and must have ended; the code phases of the [mixed-lanes](../rejected/mixed_cpu_gpu_parts.md) and
+`mixed_m5` holds the M5 and must have ended; the code phases of the [mixed-lanes](mixed_cpu_gpu_parts.md) and
 [resident-lanes](../completed/qsys_resident_lanes.md) plans edit `qsys` and `resources`, not the files of this plan's table.
 
 Terms. A *lane* is a worker process slot with its threads; a *part* the rows one lane matches in an iteration. The
@@ -247,7 +247,7 @@ in `simple_eul_prob_tab_utils.f90`; no command-line key; three seeds; the bench 
 | `scripts/checks/mlx_seam.py` | the seam check, if a rule's words change | 2, 3 |
 | `AI_notes/policies/mlx_backend_policy.md`, `AI_notes/policies/3D/refine3D_policy.md`, `AI_notes/notes/README.md` | the policies and the index row | 4 |
 | `doc/implementation_notes/planned/relion_gpu_practices_report.md` | new: the report | 4 |
-| `AI_notes/notes/planned/relion_gpu_practices.md` | Progress | each |
+| `AI_notes/notes/rejected/relion_gpu_practices.md` | Progress | each |
 
 ## Progress
 

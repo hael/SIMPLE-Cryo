@@ -131,7 +131,7 @@ in [`src/main/mlx/`](../../src/main/mlx/) compile in both builds.
 
 Exercise exact fit, one byte short, the last partial tile, the largest shape and several states. Shrink
 the number of outstanding chunks before refusing a load. In matching, when only one chunk fits, wait for
-its release before queuing the next. [The multi-state failure](../notes/planned/gpu_particle_flow_report.md)
+its release before queuing the next. [The multi-state failure](../notes/completed/gpu_particle_flow_report.md)
 surfaced only when both lattices, a held batch and late buffer release overlapped. Check measured peak
 against the estimate on real passes too.
 

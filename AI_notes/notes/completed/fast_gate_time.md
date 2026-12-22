@@ -1,5 +1,8 @@
 # The fast gate's time: is every test needed, and is each one cheap?
 
+Delivered, 2026-12-19: the run carried the plan out ([report](fast_gate_time_report.md)) and its work is on master
+(`996868fcb`). The Linux box at work, whose times started it, was not measured. The text below is the plan's own.
+
 One unattended run on dell. Two phases, one session continued: Phase 0 measures and triages, Phase 1 changes the
 tests and reports. It ends for the maintainer's read; nothing is committed.
 
@@ -154,8 +157,8 @@ Release on the work box); proposals not done (decision 7's larger redesigns); `g
 | `AI_notes/policies/test_environment_policy.md` | decision 10 | 1 |
 | `.github/skills/simple-architecture/SKILL.md` | decision 10, ruling R5 | 1 |
 | `AI_notes/notes/README.md` | the plan's row | 1 |
-| `AI_notes/notes/planned/fast_gate_time.md` | Progress | 0 1 |
-| `AI_notes/notes/planned/fast_gate_time_report.md` | the report | 1 |
+| `AI_notes/notes/completed/fast_gate_time.md` | Progress | 0 1 |
+| `AI_notes/notes/completed/fast_gate_time_report.md` | the report | 1 |
 
 ## 6. Rules and stops
 

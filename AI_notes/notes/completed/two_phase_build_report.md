@@ -193,16 +193,16 @@ Data-dependent items: none.
 
 ```
  M AI_notes/notes/README.md
- M AI_notes/notes/planned/two_phase_build.md
+ M AI_notes/notes/completed/two_phase_build.md
  M AI_notes/policies/compile_time_policy.md
-?? AI_notes/notes/planned/two_phase_build_report.md
+?? AI_notes/notes/completed/two_phase_build_report.md
 ```
 
 `git diff --stat` (tracked files; the report is new and untracked):
 
 ```
  AI_notes/notes/README.md                  |   2 +-
- AI_notes/notes/planned/two_phase_build.md | 266 +++++++++++++++++++++++++++++-
+ AI_notes/notes/completed/two_phase_build.md | 266 +++++++++++++++++++++++++++++-
  AI_notes/policies/compile_time_policy.md  |   1 +
  3 files changed, 267 insertions(+), 2 deletions(-)
 ```

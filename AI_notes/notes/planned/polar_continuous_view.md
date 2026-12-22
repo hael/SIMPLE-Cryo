@@ -4,8 +4,9 @@ The solver comparison below records the original design. Both polar modes of
 `refine3D_auto` use `cont_view=lm`. The PorF report gives current commands and
 the revision for reproducing the original arms. [PorF commands](polar_continuous_view_report.md#8-for-hans-the-porf-arms-and-the-verdict-rule) · [Current solver and M2 results](continuous_pose_gpu.md)
 
-Status, 2026-11-17: planned. Base: `e94681175`. Depends on: the batch-capacity floor in
-`simple_matcher_memory.f90`, in the working tree (validated: no); LM in the optimizer factory,
+Status, 2026-12-22: Phases 0 to 2 are on master (`e69777bfa`, [report](polar_continuous_view_report.md)); Phase 3, the
+PorF arms and the verdicts, is open and is Hans's. As planned on 2026-11-17: Base: `e94681175`. Depends on: the
+batch-capacity floor in `simple_matcher_memory.f90`, in the working tree (validated: no); LM in the optimizer factory,
 Phases 1-2 of `lm_optimizer.md` (validated: no). If accepted, replaces sections 6.2-6.5 of
 `refine3d_local_cartesian_priors_todo.md` (banner added then).
 

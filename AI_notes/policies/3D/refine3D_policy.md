@@ -18,7 +18,6 @@ Related workflow policies:
 - [automasking_policy.md](automasking_policy.md)
 - [nonuniform filtering policy](../NU/nonuniform_filtering_policy.md)
 - [reconstruct3D_policy.md](reconstruct3D_policy.md)
-- [particle cache policy](../2D/particle_cache_policy.md)
 - [separate_alignment_and_reconstruction_for_multistate_peak_mem_reduction.md](separate_alignment_and_reconstruction_for_multistate_peak_mem_reduction.md)
 
 ## 1. Scope
@@ -1318,9 +1317,8 @@ insertion prepares the others again from the buffer's raw images, or from the
 stacks where the buffer did not fit. Do not add further reads unless the
 performance contract is explicitly changed.
 
-The downscaled particle cache is a 2D-only feature: `refine3D` rejects
-`cache=yes` and always reads the original full-size stacks (see
-`AI_notes/policies/2D/particle_cache_policy.md`).
+`refine3D` always reads the original full-size stacks. The downscaled particle
+disk cache is retired (`AI_notes/policies/2D/particle_cache_policy.md`).
 
 ### Continuous view refinement on polar sections (`cont_view`)
 

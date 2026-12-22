@@ -2,9 +2,9 @@
 
 How SIMPLE reads particle images from stack files: many small per-micrograph
 stacks in a stream project, or a few large ones. The layout on disk is never
-changed for reading's sake: reading rewrites no particle into another file. The
-2D particle cache (`2D/particle_cache_policy.md`) and `consolidate_particles`
-(`project_stack_indexing_policy.md`) are separate products, made on request.
+changed for reading's sake: reading rewrites no particle into another file.
+`consolidate_particles` (`project_stack_indexing_policy.md`) is a separate product,
+made on request; the 2D particle cache is retired (`2D/particle_cache_policy.md`).
 The design and its measurements are in
 `AI_notes/notes/completed/particle_io_few_particle_stacks.md`.
 
