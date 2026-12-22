@@ -745,7 +745,10 @@ contains
         enddo
         call proj%os_ptcl2D%set_state(8, 0)
         call proj%os_ptcl3D%set_state(8, 0)
+        call proj%projinfo%new(1, is_ptcl=.false.)
+        call proj%projinfo%set(1, 'sigma2_state', 'sigma2_state.bin')
         call proj%prune_particles
+        call assert_false(proj%projinfo%isthere(1, 'sigma2_state'), 'a prune that removes particles drops sigma2')
         call assert_int(2, proj%get_nstks(),            'the state 0 stack is dropped')
         call assert_int(6, proj%os_ptcl2D%get_noris(),  'ptcl2D rows: only the particles of kept stacks')
         call assert_int(6, proj%os_ptcl3D%get_noris(),  'ptcl3D rows: only the particles of kept stacks')
@@ -761,6 +764,11 @@ contains
             call assert_int(NEW_INDSTKS(i), proj%os_ptcl2D%get_int(i, 'indstk'), 'ptcl2D physical index preserved')
             call assert_int(NEW_INDSTKS(i), proj%os_ptcl3D%get_int(i, 'indstk'), 'ptcl3D physical index preserved')
         enddo
+        ! every row active: the layout is unchanged and the registration stays
+        call proj%projinfo%set(1, 'sigma2_state', 'sigma2_state.bin')
+        call proj%prune_particles
+        call assert_int(6, proj%os_ptcl2D%get_noris(), 'a prune of active rows removes none')
+        call assert_true(proj%projinfo%isthere(1, 'sigma2_state'), 'a prune that removes nothing keeps sigma2')
         call proj%kill
         deallocate(proj)
     end subroutine test_prune_particles

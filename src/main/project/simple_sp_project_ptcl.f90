@@ -540,6 +540,8 @@ contains
         self%os_mic    = os_mic
         self%os_ptcl2d = os_ptcl2D
         self%os_ptcl3d = os_ptcl3D
+        ! removed particles change the particle layout, so a registered sigma2 state no longer applies
+        if( nptcls_eff < nptcls_tot ) call self%projinfo%delete_entry('sigma2_state')
         ! cleanup
         call os_stk%kill
         call os_mic%kill
