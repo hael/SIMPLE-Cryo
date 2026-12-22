@@ -82,10 +82,13 @@ The last all-particle reconstruction of `refine3D`, `refine3D_auto`,
    $A=(E+O)/2$ is delivered as `rec_final_stateSS.mrc`, $E$ and $O$ as `_even.mrc` and
    `_odd.mrc`, unmasked, unsharpened and unfiltered.
 2. **One mask.** $M$ is the density envelope of $A$ (or the explicit `mskfile`),
-   delivered as `_mask.mrc`. It is the FSC mask and the support of the shipped
-   reconstruction. Under `automsk=nu` $M$ is the last refinement iteration's NU
-   evidence envelope, kept before the final as `final_nu_envmask3D_stateSS.mrc`,
-   and the support stays the density envelope. It never masks the display.
+   delivered as `_mask.mrc`. It is the FSC mask. Under `automsk=density` and
+   with a `mskfile` it is also the support of the working reconstruction the
+   run leaves as its reference; under `automsk=no` without a `mskfile` that
+   reconstruction is solved on the sphere. Under `automsk=nu` $M$ is the last
+   refinement iteration's NU evidence envelope, kept before the final as
+   `final_nu_envmask3D_stateSS.mrc`, and the support is the density envelope.
+   It never masks the display.
 3. **The corrected FSC.** The FSC of $M E$ and $M O$ is corrected for the
    correlation the mask adds by randomizing the phases of both halves beyond the
    first shell where the unmasked FSC falls below 0.8, with RELION's formula

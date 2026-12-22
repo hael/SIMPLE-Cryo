@@ -154,8 +154,8 @@ source pointers confined to the last section.
 11. [Nonuniform filtering](nonuniform_filtering.md). A spatially varying
     cutoff chosen by cross-half squared prediction error and an
     ordered smoothness prior.
-12. [Automasking in 3D refinement](automasking.md). How density and NU evidence
-    guide reconstruction, local filtering and FSC measurement.
+12. [Automasking in 3D refinement](automasking.md). How density and NU evidence,
+    or an explicit mask, guide reconstruction, local filtering and FSC measurement.
 13. [Map postprocessing](postprocessing.md). The display of a state: FSC
     weight, global sharpening and low-pass of the map reconstructed on the
     sphere, with one window and no density mask, and RELION's recipe for a
