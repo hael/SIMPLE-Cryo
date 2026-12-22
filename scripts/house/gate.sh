@@ -7,7 +7,8 @@
 #                                       newest python3.N on PATH
 #     gate_run scripts/<check>.py ...   one check: the last line of its standard output, or all it printed and the end
 #                                       of the gate if it fails
-#     gate_untracked src production     warn, never fail, about sources there that git does not track
+#     gate_untracked src production     warn, never fail, about sources there that git does not track, and about pages
+#                                       and scripts under docs, AI_notes, scripts and benchmarks
 #     gate_end
 #
 # Status of the gate: 0 every check passed, 1 a rule is broken, 2 it could not run (no Python 3.7 or newer).
@@ -47,13 +48,21 @@ gate_run() {
     tail -n 1 "$GATE_OUT"
 }
 
-# the builds glob their sources, so an untracked file compiles here and is missing from a commit
+# The builds glob their sources and the checks read the disk, so an untracked source, page or script passes here
+# and is missing from a commit.
 gate_untracked() {
-    local files
     git --no-optional-locks rev-parse --is-inside-work-tree > /dev/null 2>&1 || return 0
-    files=$(git --no-optional-locks ls-files --others --exclude-standard -- "$@" | grep -E '\.([Ff](90|08)|inc|c|cpp|h|hpp)$')
+    gate_warn_untracked '\.([Ff](90|08)|inc|c|cpp|h|hpp)$' 'source file(s) git does not track build here' "$@"
+    gate_warn_untracked '\.(md|sh|py)$' 'page(s) or script(s) git does not track pass here' docs AI_notes scripts benchmarks
+}
+
+# gate_warn_untracked PATTERN TEXT FOLDER...
+gate_warn_untracked() {
+    local pattern="$1" text="$2" files
+    shift 2
+    files=$(git --no-optional-locks ls-files --others --exclude-standard -- "$@" | grep -E "$pattern")
     [ -n "$files" ] || return 0
-    echo "check_tree: warning: $(echo "$files" | wc -l | tr -d ' ') source file(s) git does not track build here and are missing from a commit:" >&2
+    echo "check_tree: warning: $(echo "$files" | wc -l | tr -d ' ') $text and are missing from a commit:" >&2
     echo "$files" | head -n 20 | sed 's/^/    /' >&2
 }
 
