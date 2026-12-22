@@ -216,8 +216,7 @@ set(SIMPLE_BLAS_TEAM_STATUS "ON (${SIMPLE_OPENBLAS_FLAVOUR} OpenBLAS stays on th
 list(APPEND SIMPLE_LIBRARIES "${SIMPLE_OPENBLAS_LIBRARY}")
 # ------------------------------------------------------------------------------
 # FFTW3 (required)
-# Pixi builds both precisions with the same floating-point policy as the
-# mlx-fortran tests. Native installations keep the existing package search.
+# Pixi builds both precisions with -fno-fast-math. Native installations use the package search.
 # ------------------------------------------------------------------------------
 include(PinnedFFTW)
 if(NOT FFTW_PIXI_BUILD)

@@ -1,5 +1,4 @@
-# Shared recipe for SIMPLE and the mlx-fortran test executable. Bind static
-# archives by path so the loader cannot substitute a fast-math build.
+# Bind static FFTW archives by path so the loader cannot substitute a fast-math build.
 set(FFTW_PIN 3.3.11)
 
 # Keep the choice on Make's automatic reconfigure outside the Pixi shell.

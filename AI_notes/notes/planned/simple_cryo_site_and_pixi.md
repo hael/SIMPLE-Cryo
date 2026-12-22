@@ -678,7 +678,7 @@ fixed. Leave all numerical tolerances in place.
 The default and CUDA environments now provide the toolchain. CMake verifies the release archive and builds
 static single and double precision FFTW with pthreads and the platform SIMD codelets. The cache key includes
 the source digest, target system, compiler, precision, configure options and flags. The native package search
-stays available outside Pixi. Keep `cmake/PinnedFFTW.cmake` and the copy under `test/` in mlx-fortran in sync.
+stays available outside Pixi. SIMPLE maintains the recipe in `cmake/PinnedFFTW.cmake`.
 Check both fresh and cached builds, the linked libraries, the static checks and both platforms' fast suites.
 
 The new lock removed FFTW on the four platforms and two unused macOS libgfortran
