@@ -46,6 +46,34 @@ class MetalToolchain(unittest.TestCase):
             self.assertEqual(self.selection(), '')
 
 
+class PixiCudaEnvironment(unittest.TestCase):
+    """The preflight's --pixi-cuda: whether this host runs the cuda environment of a pixi.toml"""
+    MANIFEST = ('[feature.cuda]\nplatforms = ["linux-64"]\n\n[feature.cuda.dependencies]\n'
+                'cuda-version = "13.5.*"\ncudnn = "9.*"\n')
+
+    def runs(self, text, host=('Linux', 'x86_64'), driver=13050, device=True):
+        with patch.object(Path, 'read_text', return_value=text), \
+                patch.object(preflight.platform, 'system', return_value=host[0]), \
+                patch.object(preflight.platform, 'machine', return_value=host[1]), \
+                patch.object(preflight, 'driver_with_devices', return_value=object() if device else None), \
+                patch.object(preflight, 'driver_version', return_value=driver):
+            return preflight.runs_pixi_cuda(Path('pixi.toml'))
+
+    def test_the_host_runs_the_cuda_environment(self):
+        self.assertTrue(self.runs(self.MANIFEST))
+        self.assertTrue(self.runs(self.MANIFEST, driver=14000))
+        self.assertFalse(self.runs(self.MANIFEST, driver=12080))  # a driver that runs CUDA 12 only
+        self.assertFalse(self.runs(self.MANIFEST, device=False))  # no visible GPU
+        self.assertFalse(self.runs(self.MANIFEST, host=('Linux', 'aarch64')))
+        self.assertFalse(self.runs(self.MANIFEST, host=('Darwin', 'arm64')))
+        self.assertFalse(self.runs('[dependencies]\ncuda-version = "13.5.*"\n'))  # no cuda environment
+
+    def test_the_checkouts_manifest_has_a_cuda_environment(self):
+        platforms, major = preflight.pixi_cuda((ROOT / 'pixi.toml').read_text())
+        self.assertIn('linux-64', platforms)
+        self.assertGreaterEqual(major, 13)
+
+
 class BuildScripts(unittest.TestCase):
     def setUp(self):
         # Honour TMPDIR. Otherwise prefer the checkout, since /tmp may be mounted noexec.
@@ -263,16 +291,20 @@ step() {
         self.assertIn('URL_HASH "SHA256=${hash}"', recipe)
         self.assertNotRegex(recipe, r'-(ffast-math|Ofast)\b')
 
-    def test_pixi_reruns_the_script_inside_its_environment(self):
+    def stub_pixi(self):
         # The stub enters the "environment" as pixi run does: it names the checkout and runs the command after --.
         (self.root / 'pixi.toml').touch()
         self.stub('pixi', '''step pixi "$@"
 while [[ $# -gt 0 && $1 != -- ]]; do
     if [[ $1 == --manifest-path ]]; then manifest=$2; fi
+    if [[ $1 == --environment ]]; then environment=$2; fi
     shift
 done
 shift
-PIXI_PROJECT_ROOT=$(dirname "$manifest") CONDA_PREFIX=/env exec "$@"''')
+PIXI_PROJECT_ROOT=$(dirname "$manifest") PIXI_ENVIRONMENT_NAME=$environment CONDA_PREFIX=/env exec "$@"''')
+
+    def test_pixi_reruns_the_script_inside_its_environment(self):
+        self.stub_pixi()
         self.assertEqual(self.build_with('compile_clean.sh', '--exclude-gtk'),
                          ['pixi', 'static', 'configure', 'compile', 'gate', 'install'])
         self.assertIn('--manifest-path ' + str(self.root / 'pixi.toml') + ' --environment default -- '
@@ -285,6 +317,58 @@ PIXI_PROJECT_ROOT=$(dirname "$manifest") CONDA_PREFIX=/env exec "$@"''')
         self.assertEqual(self.build_with('compile_clean.sh', '--help'), [])
         self.env['SIMPLE_NO_PIXI'] = '1'
         self.assertEqual(self.build_with('compile_clean.sh'), ['static', 'configure', 'compile', 'gate', 'install'])
+
+    def test_a_gpu_host_builds_in_the_cuda_environment(self):
+        # python3 is the preflight here: it records its arguments and answers with the exit status $GPU.
+        self.stub_pixi()
+        self.stub('python3', 'echo "$*" >> "$STEP_LOG.gpu"\nexit $GPU')
+        asked = Path(str(self.log) + '.gpu')
+        for gpu, args, environment in (('0', [], 'cuda'), ('1', [], 'default'), ('0', ['--exclude-mlx'], 'default')):
+            with self.subTest(gpu=gpu, args=args):
+                self.env['GPU'] = gpu
+                self.assertEqual(self.build_with('compile_clean.sh', *args)[0], 'pixi')
+                self.assertIn('--environment ' + environment + ' --', self.commands[0])
+        self.assertEqual(asked.read_text().splitlines(),
+                         ['-I ' + str(self.root / 'scripts' / 'mlx_cuda_preflight.py') + ' --pixi-cuda '
+                          + str(self.root / 'pixi.toml')] * 2)
+        self.env.update(GPU='0', SIMPLE_PIXI_ENV='default')
+        self.build_with('compile_debug.sh')
+        self.assertIn('--environment default --', self.commands[0])
+        # recompile.sh keeps the environment whose compilers configured the tree, whatever the GPU
+        del self.env['SIMPLE_PIXI_ENV']
+        asked.unlink()
+        cache = self.build / 'CMakeCache.txt'
+        for gpu, environment in (('1', 'cuda'), ('0', 'default')):
+            with self.subTest(tree=environment):
+                self.env.update(GPU=gpu, FC=str(self.root / '.pixi' / 'envs' / environment / 'bin' / 'gfortran'))
+                cache.write_text('BUILD_TESTS:BOOL=OFF\nCMAKE_Fortran_COMPILER:FILEPATH=' + self.env['FC'] + '\n')
+                self.assertEqual(self.build_with('recompile.sh')[-3:], ['pixi', 'compile', 'install'])
+                self.assertIn('--environment ' + environment + ' --', self.commands[0])
+        self.assertFalse(asked.exists())
+
+    def test_a_pixi_task_moves_to_the_environment_of_the_build(self):
+        # pixi run build starts the script inside the default environment: on a GPU host it moves to cuda, once.
+        self.stub_pixi()
+        self.stub('python3', 'echo "$*" >> "$STEP_LOG.gpu"\nexit $GPU')
+        asked = Path(str(self.log) + '.gpu')
+        fresh = ['static', 'configure', 'compile', 'gate', 'install']
+        self.env.update(PIXI_PROJECT_ROOT=str(self.root), PIXI_ENVIRONMENT_NAME='default', CONDA_PREFIX='/env', GPU='0')
+        self.assertEqual(self.build_with('compile_clean.sh', '--exclude-gtk'), ['pixi'] + fresh)
+        self.assertIn('--environment cuda -- ' + str(self.root / 'compile_clean.sh') + ' --exclude-gtk', self.commands[0])
+        self.assertEqual(len(asked.read_text().splitlines()), 1)
+        # it stays where it is when that is the build's environment
+        for inside, gpu, chosen in (('default', '1', ''), ('cuda', '0', ''), ('default', '0', 'default')):
+            with self.subTest(inside=inside, gpu=gpu, chosen=chosen):
+                self.env.update(PIXI_ENVIRONMENT_NAME=inside, GPU=gpu, SIMPLE_PIXI_ENV=chosen)
+                self.assertEqual(self.build_with('compile_clean.sh'), fresh)
+        self.env.update(PIXI_ENVIRONMENT_NAME='default', SIMPLE_PIXI_ENV='', GPU='0')
+        self.assertEqual(self.build_with('compile_clean.sh', '--exclude-mlx'), fresh)
+        # pixi run recompile follows the tree's environment
+        self.env['FC'] = str(self.root / '.pixi' / 'envs' / 'cuda' / 'bin' / 'gfortran')
+        (self.build / 'CMakeCache.txt').write_text('BUILD_TESTS:BOOL=OFF\nCMAKE_Fortran_COMPILER:FILEPATH='
+                                                   + self.env['FC'] + '\n')
+        self.assertEqual(self.build_with('recompile.sh')[0], 'pixi')
+        self.assertIn('--environment cuda --', self.commands[0])
 
     def test_inside_pixi_the_platform_arguments_reach_cmake(self):
         (self.root / 'pixi.toml').touch()

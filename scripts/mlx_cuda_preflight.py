@@ -23,6 +23,9 @@ GCC_LIMIT = re.compile(r"gcc versions later than (\d+) are not supported")
 # The variables that name a toolkit, the first one set winning.
 TOOLKIT_VARIABLES = ("CUDA_HOME", "CUDA_PATH", "CUDAToolkit_ROOT")
 NVCC_RELEASE = re.compile(r"release (\d+\.\d+)")
+# Pixi's names of the platforms SIMPLE's environments may list, by (platform.system(), platform.machine()).
+PIXI_PLATFORMS = {("Linux", "x86_64"): "linux-64", ("Linux", "aarch64"): "linux-aarch64",
+                  ("Darwin", "arm64"): "osx-arm64", ("Darwin", "x86_64"): "osx-64"}
 
 
 def supported_cuda(version):
@@ -92,22 +95,49 @@ def driver_with_devices():
     return driver
 
 
+def driver_version(driver):
+    """The CUDA API version the driver runs, as cuDriverGetVersion gives it (13050 for 13.5)."""
+    version = ctypes.c_int()
+    driver.cuDriverGetVersion(ctypes.byref(version))
+    return version.value
+
+
 def gpu():
     """Read the first CUDA-visible target, which is the target MLX builds for by default."""
     driver = driver_with_devices()
     if driver is None:
         return None
-    device, major, minor, version = (ctypes.c_int() for _ in range(4))
+    device, major, minor = (ctypes.c_int() for _ in range(3))
     if driver.cuDeviceGet(ctypes.byref(device), 0):
         raise ValueError("cannot open the first visible CUDA GPU")
     # CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR and _MINOR.
     if (driver.cuDeviceGetAttribute(ctypes.byref(major), 75, device)
             or driver.cuDeviceGetAttribute(ctypes.byref(minor), 76, device)):
         raise ValueError("cannot read the CUDA GPU's compute capability")
-    driver.cuDriverGetVersion(ctypes.byref(version))
+    version = driver_version(driver)
     driver_release = run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"])
-    api_version = "CUDA API {}.{}".format(version.value // 1000, version.value % 1000 // 10)
-    return (major.value, minor.value), (driver_release.splitlines() or [api_version])[0], version.value // 1000
+    api_version = "CUDA API {}.{}".format(version // 1000, version % 1000 // 10)
+    return (major.value, minor.value), (driver_release.splitlines() or [api_version])[0], version // 1000
+
+
+def pixi_cuda(text):
+    """The platforms and the CUDA major of the cuda environment of a pixi.toml's text ([feature.cuda] and its
+    cuda-version pin), or None without one. Read with patterns: the Python of the build has no TOML parser."""
+    platforms = re.search(r'^\[feature\.cuda\]\s*^platforms\s*=\s*\[([^\]]*)\]', text, re.MULTILINE)
+    major = re.search(r'^cuda-version\s*=\s*"(\d+)', text, re.MULTILINE)
+    if not (platforms and major):
+        return None
+    return re.findall(r'"([^"]+)"', platforms.group(1)), int(major.group(1))
+
+
+def runs_pixi_cuda(manifest):
+    """Whether this host runs the cuda environment of the pixi.toml `manifest`: it is one of the environment's
+    platforms and has a visible CUDA GPU whose driver runs the environment's CUDA major (Pixi's __cuda)."""
+    environment = pixi_cuda(Path(manifest).read_text())
+    if environment is None or PIXI_PLATFORMS.get((platform.system(), platform.machine())) not in environment[0]:
+        return False
+    driver = driver_with_devices()
+    return driver is not None and driver_version(driver) // 1000 >= environment[1]
 
 
 def cuda_search():
@@ -437,6 +467,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="output the build selection as JSON")
     parser.add_argument("--has-device", action="store_true", help="exit successfully if a CUDA GPU is visible")
+    parser.add_argument("--pixi-cuda", type=Path, metavar="PIXI_TOML",
+                        help="exit successfully if this host runs the cuda environment of PIXI_TOML")
     parser.add_argument("--runtime", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--package", type=Path, help="check an existing mlx-c prefix")
     parser.add_argument("--expected-toolkit", type=Path, help="toolkit selected for this build")
@@ -445,6 +477,8 @@ def main():
     try:
         if args.has_device:
             return 0 if driver_with_devices() is not None else 1
+        if args.pixi_cuda:
+            return 0 if runs_pixi_cuda(args.pixi_cuda) else 1
         if args.runtime:
             check_runtime(args.runtime)
         else:

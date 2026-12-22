@@ -605,6 +605,38 @@ CUDA 12 (dell: 550, 12.4) cannot install that environment (Pixi's `__cuda >=13`)
 site's 13.x there by its runtime probe, keeping 12.8. The site's `cuda/13.2` module lacks the `include` and `lib64`
 links beside `targets/`: CMake 3.26 does not find it, CMake 4.5 (Pixi's) does.
 
+### The `cuda` environment by itself (2026-12-21)
+
+Hans: "make the scripts pick cuda when a GPU is visible." This replaces "the scripts do not switch to the `cuda`
+environment by themselves" of the one-build-folder entry. The case that showed the need: the home dell (RTX PRO 2000
+Blackwell, sm_120, driver 620.70.10) with CUDA 13.5 and cuDNN 9.29 from NVIDIA's RPMs. In the default environment the
+preflight selected them, and MLX's `mlx/backend/cuda/conv.cpp` stopped on `cudnn.h: No such file or directory`: the
+RPM puts the header in `/usr/include`, CMake drops `-I/usr/include` as an implicit directory, and conda-forge's g++
+searches only its sysroot. `SIMPLE_PIXI_ENV=cuda ./compile_clean.sh` built there (MLX for sm_120a with conda-forge's
+CUDA 13.5 and cuDNN 9.26, fast gate 15 of 15, `info_machine`: usable, custom kernels included).
+
+`scripts/simple_build.sh` (`simple_pixi_env`) now chooses the environment before it reruns the script under Pixi:
+`SIMPLE_PIXI_ENV` when set; for `recompile.sh` the environment under whose `.pixi/envs/<name>/bin/` the tree's cached
+Fortran compiler lies (default otherwise), without asking the GPU, so a tree keeps its toolchain; for a fresh build
+`cuda` when `--exclude-mlx` is absent, the host is Linux and `scripts/mlx_cuda_preflight.py --pixi-cuda pixi.toml`
+succeeds, `default` when not. `--pixi-cuda` reads the `cuda` environment's platforms (`[feature.cuda]`) and its
+`cuda-version` major from `pixi.toml` with patterns (no TOML parser in Python 3.7) and requires this platform, a
+visible GPU and a driver whose CUDA major reaches that pin, so the CUDA-12 driver of the entry above keeps the default
+environment and the site's toolkit. It runs under the `python3` on `PATH` before Pixi (3.6 on the dell works).
+
+Hans, the same evening: "make pixi run build pick cuda too." A script started inside one of the checkout's
+environments (a task, `pixi shell`; `PIXI_ENVIRONMENT_NAME` set) applies the same choice and reruns under
+`pixi run --environment <choice>` when the choice is another environment, so `pixi run build` moves to `cuda` on a GPU
+host and `pixi run recompile` follows a `cuda` tree. Every rerun exports `SIMPLE_PIXI_ENV` with its choice, so the
+inner run neither asks the GPU again nor moves on. Measured on the dell: inside `pixi run -e default`, a nested
+`pixi run -e cuda` sets `PIXI_ENVIRONMENT_NAME`, `CONDA_PREFIX`, `FC`, `CC`, `CXX` and `CUDA_HOME` as a direct one
+does; it adds conda's `CONDA_BACKUP_*`, `CONDA_ENV_SHLVL_2_*` and `CONDA_SHLVL=2`, and leaves
+`.pixi/envs/default/bin` behind `.pixi/envs/cuda/bin` on `PATH` (harmless: `cuda` holds every package of `default`).
+`pixi run -e default build` cannot be told apart from `pixi run build`: `SIMPLE_PIXI_ENV=default` or `--exclude-mlx`
+keeps a GPU host in `default`. Tests: `PixiCudaEnvironment`, `test_a_gpu_host_builds_in_the_cuda_environment` and
+`test_a_pixi_task_moves_to_the_environment_of_the_build` in `scripts/tests/test_build_scripts.py`, each failing on the
+scripts before its change.
+
 ### Editor setup (2026-12-21)
 
 SIMPLE no longer installs fortls or registers a Claude Code plugin. The CMake option, target and installer are

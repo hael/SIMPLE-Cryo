@@ -132,8 +132,8 @@ pixi run build -DUSE_GTK=OFF
 ```
 
 The options are listed under [Build options](#build-options). `pixi run build-nice` builds SIMPLE with
-the [NICE web interface](#nice-the-web-interface), and `pixi run -e cuda build` builds it in a second environment
-with NVIDIA's CUDA compiler and libraries, for [the GPU route](#the-gpu-route-mlx) on Linux.
+the [NICE web interface](#nice-the-web-interface). On a Linux machine with an NVIDIA GPU, the build moves to a second
+environment, `cuda`, with NVIDIA's CUDA compiler and libraries, for [the GPU route](#the-gpu-route-mlx).
 
 ### Where Pixi keeps its files
 
@@ -144,9 +144,13 @@ see where.
 
 The build scripts in the checkout's root (`./compile_clean.sh`, `./compile_debug.sh`, `./compile_gui.sh`,
 `./recompile.sh`) are what the tasks run. Called directly, they also run in the Pixi environment when Pixi is
-installed, so every route builds the one `build/` with the same compilers. `SIMPLE_PIXI_ENV=cuda` selects the `cuda`
-environment, and `SIMPLE_NO_PIXI=1` builds with the compilers on `PATH` instead, as does a machine without Pixi.
-`./recompile.sh` stops when `build/` was configured with other compilers than the ones it would use.
+installed, so every route builds the one `build/` with the same compilers. On Linux with an NVIDIA GPU whose driver
+runs the `cuda` environment's CUDA, a fresh build runs in that environment, unless `--exclude-mlx` leaves MLX out;
+elsewhere it runs in the default one. `./recompile.sh` runs in the environment that configured `build/`. The Pixi
+tasks follow the same rule, since they run these scripts.
+`SIMPLE_PIXI_ENV` names the environment instead (`default` or `cuda`), and `SIMPLE_NO_PIXI=1` builds with the
+compilers on `PATH`, as does a machine without Pixi. `./recompile.sh` stops when `build/` was configured with other
+compilers than the ones it would use.
 
 Both `pixi shell` and `pixi run` select the environment's GFortran and set `CC` and `CXX` to Clang on macOS
 or GCC and G++ on Linux. For example, run `pixi run ctest --test-dir build -L fast` to use the environment's
@@ -483,11 +487,13 @@ route needs.
 
     The GPU route needs NVIDIA's driver, the CUDA toolkit (12.8 or newer up to 13.x, except 13.1, which MLX refuses)
     and cuDNN 9. CUDA 13 needs driver 580 or newer. With Pixi, the `cuda` environment supplies CUDA 13.5 and cuDNN 9
-    from conda-forge; on a node with the driver, build there:
+    from conda-forge. On a node whose driver runs CUDA 13, the build moves there by itself:
 
     ```shell
-    pixi run -e cuda build
+    pixi run build
     ```
+
+    `./compile_clean.sh` does the same. To build without the GPU route on such a node, add `--exclude-mlx`.
 
     The `cuda` environment downloads about 2 GB and sets `CUDA_HOME` to its own toolkit, even if your shell
     points to another installation. You can leave your shell settings unchanged.

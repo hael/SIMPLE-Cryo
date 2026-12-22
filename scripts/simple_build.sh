@@ -1,7 +1,9 @@
 # Shared by compile_clean.sh, compile_debug.sh, compile_gui.sh and recompile.sh, and by the Pixi tasks that call them.
 # A build runs inside the checkout's Pixi environment (pixi.toml) when Pixi is installed, so that every route compiles
 # with the same toolchain into the one build/. Without Pixi, or with SIMPLE_NO_PIXI=1, it uses the compilers on PATH.
-# SIMPLE_PIXI_ENV names another Pixi environment (cuda). Keep this compatible with the system Bash on macOS.
+# The environment is cuda on a host that runs it (simple_pixi_env), default otherwise; SIMPLE_PIXI_ENV names one.
+# A script that a Pixi task or shell started in another of the checkout's environments reruns in the build's own.
+# Keep this compatible with the system Bash on macOS.
 source "$(dirname "${BASH_SOURCE[0]}")/simple_build_jobs.sh" || exit $?
 
 simple_build_usage() {
@@ -22,7 +24,33 @@ simple_build_usage() {
         echo "Recreates build/ after static checks pass, with the tests and the fast gate."
         echo "--exclude-tests skips building and running tests."
     fi
-    echo "Runs in the Pixi environment when Pixi is installed (SIMPLE_PIXI_ENV selects one, SIMPLE_NO_PIXI=1 none)."
+    echo "Runs in a Pixi environment when Pixi is installed, from a Pixi task too: cuda on a Linux host whose NVIDIA"
+    echo "driver runs it (not with --exclude-mlx), else default; recompile.sh keeps the tree's. SIMPLE_PIXI_ENV names"
+    echo "one, SIMPLE_NO_PIXI=1 none."
+}
+
+# simple_pixi_env ROOT BUILD MODE MLX: the Pixi environment of a build. SIMPLE_PIXI_ENV when set; for an incremental
+# build the environment whose Fortran compiler configured BUILD; otherwise cuda when MLX is not excluded and the host
+# runs that environment (Linux, a visible NVIDIA GPU whose driver runs its CUDA: scripts/mlx_cuda_preflight.py),
+# and default when not.
+simple_pixi_env() {
+    local cached
+    if [[ -n ${SIMPLE_PIXI_ENV:-} ]]; then
+        printf '%s\n' "$SIMPLE_PIXI_ENV"
+    elif [[ $3 == incremental ]]; then
+        cached=$(sed -n 's/^CMAKE_Fortran_COMPILER:[A-Z]*=//p' "$2/CMakeCache.txt" 2>/dev/null || true)
+        case $cached in
+            */.pixi/envs/*/bin/*) cached=${cached%/bin/*}; printf '%s\n' "${cached##*/}" ;;
+            *) echo default ;;
+        esac
+    elif [[ $4 != OFF && $(uname -s) == Linux ]] &&
+            python3 -I "$1/scripts/mlx_cuda_preflight.py" --pixi-cuda "$1/pixi.toml" >/dev/null 2>&1; then
+        echo "${0##*/}: this host's NVIDIA GPU runs Pixi's cuda environment: building there" \
+             "(SIMPLE_PIXI_ENV=default for the default one)." >&2
+        echo cuda
+    else
+        echo default
+    fi
 }
 
 # The Pixi executable, from PATH or where Pixi's installer puts it; nothing when Pixi is not installed.
@@ -69,7 +97,7 @@ simple_build() {
     set -euo pipefail
     local mode=$1 root build jobs="" tests=ON gtk=ON mlx=auto traps=OFF gate=yes reconfigure=no static=yes
     local sources stamp python gate_python="" archopt=auto no_gate=no
-    local options cached compiler pixi have_tests prefix
+    local options cached compiler pixi environment="" have_tests prefix
     local cmake_defs=() args=("${@:2}")
     shift
     root=$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -110,13 +138,25 @@ simple_build() {
         esac
         shift
     done
-    if [[ -f $root/pixi.toml && -z ${SIMPLE_NO_PIXI:-} ]] && ! simple_pixi_active "$root"; then
+    if [[ -f $root/pixi.toml && -z ${SIMPLE_NO_PIXI:-} ]]; then
         pixi=$(simple_pixi)
-        if [[ -n $pixi ]]; then
-            exec "$pixi" run --manifest-path "$root/pixi.toml" --environment "${SIMPLE_PIXI_ENV:-default}" -- \
+        if ! simple_pixi_active "$root"; then
+            if [[ -n $pixi ]]; then
+                environment=$(simple_pixi_env "$root" "$build" "$mode" "$mlx")
+            else
+                echo "${0##*/}: Pixi is not installed; building with the compilers on PATH (SIMPLE_NO_PIXI=1 silences this)."
+            fi
+        elif [[ -n $pixi && -n ${PIXI_ENVIRONMENT_NAME:-} ]]; then
+            # Started inside one of the checkout's environments (a Pixi task, pixi shell): the build's own if another.
+            environment=$(simple_pixi_env "$root" "$build" "$mode" "$mlx")
+            if [[ $environment == "$PIXI_ENVIRONMENT_NAME" ]]; then environment=""; fi
+        fi
+        if [[ -n $environment ]]; then
+            # The rerun keeps the choice: it neither asks the GPU again nor moves on.
+            export SIMPLE_PIXI_ENV=$environment
+            exec "$pixi" run --manifest-path "$root/pixi.toml" --environment "$environment" -- \
                 "$root/${0##*/}" ${args[@]+"${args[@]}"}
         fi
-        echo "${0##*/}: Pixi is not installed; building with the compilers on PATH (SIMPLE_NO_PIXI=1 silences this)."
     fi
     if [[ $no_gate == yes ]]; then gate=no; fi
     jobs=$(simple_build_jobs "$jobs")
