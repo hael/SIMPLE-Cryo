@@ -20,7 +20,8 @@
 !   check_job_lost does so every JOB_LIVENESS_S; a job gone at two checks in a
 !   row (one miss can be a scheduler's completing state) has its exit status
 !   written as JOB_LOST_EXIT_CODE, so every caller takes its failure path. A job
-!   its queue refused or ignored gets JOB_REFUSED_EXIT_CODE from the master
+!   its queue refused or ignored gets JOB_REFUSED_EXIT_CODE from the master, and a
+!   task a persistent worker cannot start gets it from the worker
 !   (write_refused_status), with the same effect.
 !
 !   cancel_unfinished_jobs cancels every such job recorded under a directory,
@@ -203,8 +204,8 @@ contains
         l_lost = .true.
     end function check_job_lost
 
-    ! A job its queue refused or ignored never writes a status: the master writes JOB_REFUSED_EXIT_CODE as its exit
-    ! status, so that it fails as any failed job does.
+    ! A job its queue refused or ignored, or its worker could not start, never writes a status: the master or the
+    ! worker writes JOB_REFUSED_EXIT_CODE as its exit status, so that it fails as any failed job does.
     subroutine write_refused_status( exit_code_fname )
         class(string), intent(in) :: exit_code_fname
         if( .not. write_status(exit_code_fname, JOB_REFUSED_EXIT_CODE) )then

@@ -375,7 +375,7 @@ contains
             call self%myqsys%write_instr(job_descr, fhandle=funit)
         endif
         call write_seed_export(funit)
-        write(funit,'(a)') 'cd '//trim(CWD_GLOB)
+        write(funit,'(a)') 'cd '//posix_quote(trim(CWD_GLOB))
         write(funit,'(a)') ''
         ! the part records itself, and its exit status, so that the master sees a part that fails
         ! or vanishes (update_queue)
@@ -429,7 +429,7 @@ contains
             call self%myqsys%write_instr(job_descr, fhandle=funit)
         endif
         call write_seed_export(funit)
-        write(funit,'(a)') 'cd '//trim(CWD_GLOB)
+        write(funit,'(a)') 'cd '//posix_quote(trim(CWD_GLOB))
         write(funit,'(a)') ''
         ! an asynchronous job first records its pid, host and scheduler job id next to its exit-status
         ! file, so that it can be cancelled (simple_qsys_job_record: cancel_queued_job)
@@ -503,7 +503,7 @@ contains
             call self%myqsys%write_instr(jobs_descr(1), fhandle=funit)
         endif
         call write_seed_export(funit)
-        write(funit,'(a)') 'cd '//trim(CWD_GLOB)
+        write(funit,'(a)') 'cd '//posix_quote(trim(CWD_GLOB))
         write(funit,'(a)') ''
         if( present(exit_code_fname) ) call write_job_record(funit, exit_code_fname)
         ! compose the command line
@@ -577,7 +577,7 @@ contains
             call self%myqsys%write_instr(job_descr, fhandle=funit)
         endif
         call write_seed_export(funit)
-        write(funit,'(a)') 'cd '//trim(CWD_GLOB)
+        write(funit,'(a)') 'cd '//posix_quote(trim(CWD_GLOB))
         write(funit,'(a)') ''
         ! compose the command line
         job_str = job_descr%chash2str()
@@ -632,7 +632,8 @@ contains
                     qsys_cmd = self%myqsys%submit_cmd()//' '//script_name%to_char()//' '//SUPPRESS_MSG//'&'
                 class is(qsys_persistent_worker)
                     ! Worker backend: enqueue and move to next partition without blocking.
-                    if( .not. self%dispatch_task_to_persistent_worker(simple_abspath(script_name), self%nthr_worker) )then
+                    if( .not. self%dispatch_task_to_persistent_worker(simple_abspath(script_name), self%nthr_worker,&
+                        &self%jobs_exit_code_fnames(ipart)) )then
                         call write_refused_status(self%jobs_exit_code_fnames(ipart))
                     endif
                     cycle
@@ -672,7 +673,8 @@ contains
             class is (qsys_local)
                 cmd = self%myqsys%submit_cmd()//' '//filepath(string(CWD_GLOB),script_name)//' '//SUPPRESS_MSG//'&'
             class is (qsys_persistent_worker)
-                if( self%dispatch_task_to_persistent_worker(filepath(string(CWD_GLOB),script_name), self%nthr_worker) ) return
+                if( self%dispatch_task_to_persistent_worker(filepath(string(CWD_GLOB),script_name), self%nthr_worker,&
+                    &exit_code_fname) ) return
                 if( .not. present(exit_code_fname) ) THROW_HARD('the persistent worker queue refused '//script_name%to_char())
                 call write_refused_status(exit_code_fname)
                 return
@@ -694,11 +696,13 @@ contains
 
     ! Enqueue a script as a normal-priority task on the shared persistent worker server; .false. when no
     ! server runs or its queue refuses the task, which then never runs.
-    ! nthr is the number of thread slots required by the task.
-    logical function dispatch_task_to_persistent_worker( self, script_path, nthr ) result( l_queued )
-        class(qsys_ctrl), intent(inout) :: self
-        type(string),     intent(in)    :: script_path ! absolute path of the script to enqueue
-        integer,          intent(in)    :: nthr        ! thread slots required by this task
+    ! nthr is the number of thread slots required by the task. The worker writes the refused status to
+    ! exit_code_fname, the exit status the script would write, when it cannot start the queued task.
+    logical function dispatch_task_to_persistent_worker( self, script_path, nthr, exit_code_fname ) result( l_queued )
+        class(qsys_ctrl),        intent(inout) :: self
+        type(string),            intent(in)    :: script_path     ! absolute path of the script to enqueue
+        integer,                 intent(in)    :: nthr            ! thread slots required by this task
+        class(string), optional, intent(in)    :: exit_code_fname ! relative to the directory the script runs in, or absolute
         type(qsys_persistent_worker_message_task) :: task_msg
         l_queued = .false.
         if( .not. associated(persistent_worker%server) ) then
@@ -708,15 +712,13 @@ contains
         call task_msg%new()
         task_msg%nthr        = nthr
         task_msg%script_path = script_path%to_char()
+        if( present(exit_code_fname) )then
+            task_msg%exit_code_path = exit_code_fname%to_char()
+            if( task_msg%exit_code_path(1:1) /= '/' ) task_msg%exit_code_path = trim(CWD_GLOB)//'/'//exit_code_fname%to_char()
+        endif
         task_msg%priority    = self%worker_priority
         l_queued = persistent_worker%server%queue_task(task_msg, string('norm'))
-        if( .not. l_queued ) then
-            if( self%worker_priority ) then
-                write(logfhandle,'(A,A)') '>>> QSYS_CTRL dispatch_task_to_persistent_worker: high-priority queue full; dropped job_id ', int2str(task_msg%job_id)
-            else
-                write(logfhandle,'(A,A)') '>>> QSYS_CTRL dispatch_task_to_persistent_worker: normal-priority queue full; dropped job_id ', int2str(task_msg%job_id)
-            end if
-        end if
+        if( .not. l_queued ) write(logfhandle,'(A,A)') '>>> QSYS_CTRL dispatch_task_to_persistent_worker: refused ', script_path%to_char()
         call self%service_persistent_worker_warmup()
         call task_msg%kill
     end function dispatch_task_to_persistent_worker

@@ -13,9 +13,10 @@ use simple_persistent_worker_message_types, only: WORKER_HEARTBEAT_MSG, WORKER_T
 use simple_string,                          only: string
 implicit none
 
-integer, parameter :: TEST_NWORKERS           = 1
-integer, parameter :: TEST_NTHR_WORKERS       = 1
-integer, parameter :: MAX_QUEUE_FILL_ATTEMPTS = 1200
+integer,          parameter :: TEST_NWORKERS           = 1
+integer,          parameter :: TEST_NTHR_WORKERS       = 1
+integer,          parameter :: MAX_QUEUE_FILL_ATTEMPTS = 1200
+character(len=*), parameter :: TEST_SCRIPT             = '/dev/null' ! exists everywhere, and no worker runs it here
 
 public  :: run_all_persistent_worker_server_tests
 private
@@ -41,6 +42,7 @@ contains
         call test_claim_warmup_marks_launch_pending_and_clears_requests()
         call test_startup_pending_prevents_duplicate_warmup_claim()
         call test_queue_task_priority_requests()
+        call test_queue_task_refuses_bad_paths()
         call test_queue_task_eventually_rejects_when_full()
         call test_forget_inherited_persistent_worker()
 
@@ -304,7 +306,7 @@ contains
         allocate(startup_ids(1))
         startup_ids = [1]
         call server%mark_worker_slots_launch_pending(startup_ids)
-        call build_test_task(task, '/tmp/pw_startup_pending.sh', 1)
+        call build_test_task(task, TEST_SCRIPT, 1)
         queued = server%queue_task(task, string('norm'))
         call assert_true(queued, 'queue_task should accept work while startup slot is pending')
         call server%claim_warmup_worker_ids(claimed_ids, n_claimed)
@@ -321,20 +323,36 @@ contains
         write(*,'(A)') 'test_queue_task_priority_requests'
         call server%new(TEST_NWORKERS, TEST_NTHR_WORKERS)
         call assert_true(server%is_running(), 'server must be running for queue_task priority tests')
-        call build_test_task(task, '/tmp/pw_high.sh', 1)
+        call build_test_task(task, TEST_SCRIPT, 1)
         queued = server%queue_task(task, string('high'))
         call assert_true(queued, 'queue_task(high) should be accepted while queue has capacity')
-        call build_test_task(task, '/tmp/pw_norm.sh', 1)
+        call build_test_task(task, TEST_SCRIPT, 1)
         queued = server%queue_task(task, string('norm'))
         call assert_true(queued, 'queue_task(norm) should be accepted while queue has capacity')
-        call build_test_task(task, '/tmp/pw_low.sh', 1)
+        call build_test_task(task, TEST_SCRIPT, 1)
         queued = server%queue_task(task, string('low'))
         call assert_true(queued, 'queue_task(low) should be accepted while queue has capacity')
-        call build_test_task(task, '/tmp/pw_unknown.sh', 1)
+        call build_test_task(task, TEST_SCRIPT, 1)
         queued = server%queue_task(task, string('unexpected_priority'))
         call assert_true(queued, 'queue_task(unknown priority) should be accepted while queue has capacity')
         call server%kill()
     end subroutine test_queue_task_priority_requests
+
+    ! a task whose script cannot be run never enters the queue
+    subroutine test_queue_task_refuses_bad_paths()
+        type(persistent_worker_server)            :: server
+        type(qsys_persistent_worker_message_task) :: task
+        write(*,'(A)') 'test_queue_task_refuses_bad_paths'
+        call server%new(TEST_NWORKERS, TEST_NTHR_WORKERS)
+        call assert_true(server%is_running(), 'server must be running for the refusal test')
+        call build_test_task(task, '/no_such_directory/no_such_script.sh', 1)
+        call assert_false(server%queue_task(task, string('norm')), 'a script that does not exist is refused')
+        call build_test_task(task, 'relative.sh', 1)
+        call assert_false(server%queue_task(task, string('norm')), 'a relative script path is refused')
+        call build_test_task(task, TEST_SCRIPT, 1)
+        call assert_true(server%queue_task(task, string('norm')), 'a refused task leaves the queue usable')
+        call server%kill()
+    end subroutine test_queue_task_refuses_bad_paths
 
     subroutine test_queue_task_eventually_rejects_when_full()
         type(persistent_worker_server)            :: server
@@ -347,7 +365,7 @@ contains
         success_count        = 0
         first_failure_index  = 0
         do i = 1, MAX_QUEUE_FILL_ATTEMPTS
-            call build_test_task(task, '/tmp/pw_fill.sh', 1)
+            call build_test_task(task, TEST_SCRIPT, 1)
             queued = server%queue_task(task, string('norm'))
             if( queued ) then
                 success_count = success_count + 1

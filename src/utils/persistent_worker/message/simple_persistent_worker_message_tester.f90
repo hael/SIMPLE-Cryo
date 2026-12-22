@@ -1,7 +1,11 @@
 !@descr: unit tests for persistent-worker wire message modules
 ! Pins the message-type enum values and, per message type, new/kill and the raw serialise/transfer
-! round trip (buffer length = sizeof).
+! round trip (buffer length = sizeof), and which script paths a task may carry.
 module simple_persistent_worker_message_tester
+use simple_defs,                                only: STDLEN
+use simple_string,                              only: string
+use simple_string_utils,                        only: int2str
+use simple_syslib,                              only: simple_getcwd, get_process_id, del_file
 use simple_timer,                               only: timer_int_kind
 use simple_test_utils,                          only: assert_true, assert_int
 use simple_persistent_worker_message_types,     only: WORKER_TERMINATE_MSG, WORKER_HEARTBEAT_MSG, WORKER_TASK_MSG, WORKER_STATUS_MSG, WORKER_NEW_TASK_MSG
@@ -24,6 +28,7 @@ contains
         call test_base_message_new_kill_and_serialise()
         call test_heartbeat_new_kill_and_serialise()
         call test_task_new_kill_and_serialise()
+        call test_task_path_fault()
         call test_status_new_kill_and_serialise()
         call test_terminate_new_kill_and_serialise()
         write(*,'(A)') '**** persistent worker message tests done ****'
@@ -123,6 +128,7 @@ contains
         msg%submitted  = .true.
         msg%priority   = .true.
         msg%script_path = '/tmp/task_0021.sh'
+        msg%exit_code_path = '/tmp/EXIT_CODE_JOB_21'
         call msg%serialise(buffer)
         call assert_int(int(sizeof(msg), kind=4), len(buffer), 'task serialise buffer length equals sizeof(task)')
         decoded = transfer(buffer, decoded)
@@ -136,6 +142,8 @@ contains
         call assert_true(decoded%submitted, 'task roundtrip submitted')
         call assert_true(decoded%priority, 'task roundtrip priority')
         call assert_true(trim(decoded%script_path) == '/tmp/task_0021.sh', 'task roundtrip script_path')
+        call assert_true(trim(decoded%exit_code_path) == '/tmp/EXIT_CODE_JOB_21', 'task roundtrip exit_code_path')
+        call assert_true(len(buffer) <= 1460, 'a task fits the 1460-byte socket buffer')
 
         call msg%kill()
         call assert_int(0, msg%msg_type,                'task kill() resets msg_type')
@@ -148,7 +156,39 @@ contains
         call assert_true(.not. msg%submitted,           'task kill() resets submitted')
         call assert_true(.not. msg%priority,            'task kill() resets priority')
         call assert_true(len_trim(msg%script_path) == 0,'task kill() resets script_path')
+        call assert_true(len_trim(msg%exit_code_path) == 0,'task kill() resets exit_code_path')
     end subroutine test_task_new_kill_and_serialise
+
+    ! which script paths a worker may run: spaces, quotes and accented letters are part of folder names, and bash
+    ! gets the path as one argument
+    subroutine test_task_path_fault()
+        type(qsys_persistent_worker_message_task) :: msg
+        character(len=:), allocatable :: cwd, script
+        type(string) :: dir
+        integer      :: unit
+        write(*,'(A)') 'test_task_path_fault'
+        call simple_getcwd(dir)
+        cwd    = dir%to_char()
+        script = 'worker task''s é+~ '//int2str(get_process_id())//'.sh'
+        open(newunit=unit, file=script, status='new', action='write')
+        close(unit)
+        call msg%new()
+        call assert_true(len(msg%path_fault()) > 0, 'a task without a script is refused')
+        msg%script_path = cwd//'/'//script
+        call assert_true(len(msg%path_fault()) == 0, 'a script with spaces, a quote and other characters may run')
+        msg%script_path = script
+        call assert_true(len(msg%path_fault()) > 0, 'a relative path is refused, though the file is there')
+        msg%script_path = cwd//'/'//script//'.none'
+        call assert_true(len(msg%path_fault()) > 0, 'a script that does not exist is refused')
+        msg%script_path = cwd//'/'//script//achar(10)
+        call assert_true(index(msg%path_fault(), 'control character') > 0, 'a line break is refused')
+        msg%script_path = '/'//repeat('a', STDLEN-1)
+        call assert_true(index(msg%path_fault(), 'too long') > 0, 'a path that fills its field is refused')
+        msg%script_path    = cwd//'/'//script
+        msg%exit_code_path = '/'//repeat('a', STDLEN-1)
+        call assert_true(index(msg%path_fault(), 'too long') > 0, 'an exit-status path that fills its field is refused')
+        call del_file(script)
+    end subroutine test_task_path_fault
 
     subroutine test_status_new_kill_and_serialise()
         character(len=:), allocatable :: buffer

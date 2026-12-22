@@ -1,7 +1,8 @@
 !@descr: SIMPLE persistent worker: heartbeats a worker server and runs dispatched bash scripts in pthread slots
 ! Args: server=<ips> port=<n> (required), worker_id=<slot from qsys_env>, nthr=<slots, default 1>.
 ! TASK -> free slot runs `bash script`; STATUS ignored; TERMINATE or lost server -> cleanup,
-! which cancels the threads of unfinished scripts. Script-path validation is currently bypassed.
+! which cancels the threads of unfinished scripts. A task that cannot start (its script path refused by the
+! task's path_fault, no free slot, no thread, no bash) gets the refused exit status its master polls.
 program simple_persistent_worker
 use simple_core_module_api
 use simple_posix,                               only: c_pthread_t, c_pthread_mutex_t, c_pthread_create, c_pthread_join, &
@@ -10,6 +11,7 @@ use simple_posix,                               only: c_pthread_t, c_pthread_mut
 use iso_c_binding,                              only: c_int
 use iso_fortran_env,                            only: output_unit
 use simple_jiffys,                              only: simple_print_git_version, simple_print_timer
+use simple_qsys_job_record,                     only: write_refused_status
 use simple_ipc_tcp_socket_client,               only: ipc_tcp_socket_client
 use simple_persistent_worker_server,            only: TCP_BUFSZ
 use simple_persistent_worker_message_heartbeat, only: qsys_persistent_worker_message_heartbeat
@@ -47,6 +49,7 @@ end type worker_thread_args
 ! ------------------------------------------------------------------
 ! Communication buffers
 character(len=:),       allocatable, target :: buffer ! serialised outgoing message
+character(len=:),       allocatable         :: fault  ! why a task cannot be run
 character(kind=c_char), target              :: reply_buffer(TCP_BUFSZ)
 
 ! Argument parsing temporaries
@@ -72,8 +75,7 @@ logical                 :: found, l_terminate
 logical                 :: cleanup_hard_fail
 logical                 :: joined_ok
 logical                 :: slot_started, slot_complete
-logical                 :: safe_path
-integer                 :: argcnt, iarg, cmdlen, reply_len, buffer_type, i, rc, server_len
+integer                 :: argcnt, iarg, reply_len, buffer_type, i, rc, server_len
 integer(timer_int_kind) :: t0
 real(dp)                :: rt_exec
 type(c_ptr)             :: thread_retval
@@ -189,20 +191,13 @@ do while (.not. l_terminate)
             case(WORKER_NEW_TASK_MSG)
                 ! Server dispatched a task — validate then execute
                 task_msg = transfer(reply_buffer, task_msg)
-                cmdlen   = len_trim(task_msg%script_path)
-                if( cmdlen == 0 ) then
-                    write(*,*) 'Worker: received TASK with empty script_path — ignored'
+                fault    = task_msg%path_fault()
+                if( len(fault) > 0 ) then
+                    call refuse_task(task_msg, fault)
                 else
-                    !  safe_path = is_safe_script_path(task_msg%script_path)
-                    safe_path = .true. ! for testing, accept all paths; implement real checks in production
-                    if( .not. safe_path ) then
-                        write(*,*) 'Worker: rejected TASK due to unsafe or missing script_path:', &
-                                   trim(task_msg%script_path)
-                    else
-                        write(*,*) 'Worker: dispatching job_id', task_msg%job_id, &
-                                   'script:', trim(task_msg%script_path)
-                        call start_worker_thread(task_msg)
-                    end if
+                    write(*,*) 'Worker: dispatching job_id', task_msg%job_id, &
+                               'script:', trim(task_msg%script_path)
+                    call start_worker_thread(task_msg)
                 end if
 
             case default
@@ -275,8 +270,8 @@ call simple_print_timer(rt_exec)
 contains
 
     ! Find the first idle thread slot, populate it with `task`, and
-    ! spawn a new pthread.  If no slot is free the task is dropped and
-    ! a warning is printed (the server has already removed it from its queue).
+    ! spawn a new pthread.  If no slot is free or no thread can be made the task is
+    ! refused (the server has already removed it from its queue).
     subroutine start_worker_thread( task )
         type(qsys_persistent_worker_message_task), intent(in) :: task
         integer     :: slot_rc, create_rc, slot_i
@@ -357,7 +352,7 @@ contains
                         threads(slot_i)%exit_code = create_rc
                         slot_rc = c_pthread_mutex_unlock(threads(slot_i)%mutex)
                     end if
-                    write(*,*) 'Worker: c_pthread_create failed for job_id', task%job_id
+                    call refuse_task(task, 'no thread could be made')
                 end if
                 return
             end if
@@ -366,7 +361,7 @@ contains
                 write(*,*) 'Worker: c_pthread_mutex_unlock failed for slot', slot_i, 'rc=', slot_rc
             end if
         end do
-        write(*,*) 'Worker: no free thread slot for job_id', task%job_id, '— task dropped'
+        call refuse_task(task, 'no thread slot is free')
     end subroutine start_worker_thread
 
     ! pthread body: execute the task script and record the exit code.
@@ -380,6 +375,7 @@ contains
         write(*,*) 'Worker thread: starting job_id', thread_args%task_msg%job_id, &
                    'script:', trim(thread_args%task_msg%script_path)
         exitstat = c_run_worker_script(trim(thread_args%task_msg%script_path)//c_null_char)
+        if( exitstat < 0 ) call refuse_task(thread_args%task_msg, 'bash could not be started')
         ! Record results under the mutex
         lock_rc = c_pthread_mutex_lock(thread_args%mutex)
         if( lock_rc /= 0 ) then
@@ -438,25 +434,16 @@ contains
         joined_ok = .true.
     end subroutine join_slot_with_timeout
 
-    ! Validate script path from server before execution.
-    ! Rules: absolute path, file exists, and only safe ASCII path chars.
-    logical function is_safe_script_path( script_path )
-        character(len=*), intent(in) :: script_path
-        character(len=*), parameter   :: allowed = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-'
-        character(len=:), allocatable :: path_trim
-        logical :: exists
-        integer :: j, n
-        is_safe_script_path = .false.
-        n = len_trim(script_path)
-        if( n <= 0 ) return
-        path_trim = trim(script_path)
-        if( path_trim(1:1) /= '/' ) return
-        do j = 1, len(path_trim)
-            if( index(allowed, path_trim(j:j)) == 0 ) return
-        end do
-        inquire(file=path_trim, exist=exists)
-        if( .not. exists ) return
-        is_safe_script_path = .true.
-    end function is_safe_script_path
+    ! A task that never starts writes no exit status, and its master would wait for one: the refused status is
+    ! written for it, as the master does for a task its queue refuses. A status already there is kept.
+    subroutine refuse_task( task, reason )
+        type(qsys_persistent_worker_message_task), intent(in) :: task
+        character(len=*),                          intent(in) :: reason
+        type(string) :: exit_code_fname
+        write(*,*) 'Worker: refused job_id', task%job_id, 'since ', reason, ', script: ', trim(task%script_path)
+        if( len_trim(task%exit_code_path) == 0 ) return
+        exit_code_fname = trim(task%exit_code_path)
+        if( .not. file_exists(exit_code_fname) ) call write_refused_status(exit_code_fname)
+    end subroutine refuse_task
 
 end program simple_persistent_worker

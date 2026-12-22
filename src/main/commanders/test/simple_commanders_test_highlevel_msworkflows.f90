@@ -1608,7 +1608,12 @@ contains
                 read(funit,'(a)', iostat=ios) buf
                 if( ios /= 0 ) exit
                 if( index(buf, 'export SIMPLE_SEED=') == 1 ) read(buf(20:), *) seed
-                if( index(buf, 'cd ') == 1 ) orig = trim(buf(4:))
+                ! the directory is quoted; a pass frozen by an older build has it bare
+                if( index(buf, 'cd ''') == 1 )then
+                    orig = buf(5:len_trim(buf)-1)
+                else if( index(buf, 'cd ') == 1 )then
+                    orig = trim(buf(4:))
+                endif
                 k1 = index(buf, 'simple_private_exec ')
                 k2 = index(buf, ' >> ')
                 if( k1 > 0 .and. k2 > k1 .and. index(buf, 'prg=') > 0 ) cmds(p) = buf(k1+20:k2-1)

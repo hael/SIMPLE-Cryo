@@ -4613,12 +4613,16 @@ digraph module_graph {
   "simple_persistent_worker_message_terminate" -> "simple_defs";
   "simple_persistent_worker_message_terminate" -> "simple_persistent_worker_message_base";
   "simple_persistent_worker_message_terminate" -> "simple_persistent_worker_message_types";
+  "simple_persistent_worker_message_tester" -> "simple_defs";
   "simple_persistent_worker_message_tester" -> "simple_persistent_worker_message_base";
   "simple_persistent_worker_message_tester" -> "simple_persistent_worker_message_heartbeat";
   "simple_persistent_worker_message_tester" -> "simple_persistent_worker_message_status";
   "simple_persistent_worker_message_tester" -> "simple_persistent_worker_message_task";
   "simple_persistent_worker_message_tester" -> "simple_persistent_worker_message_terminate";
   "simple_persistent_worker_message_tester" -> "simple_persistent_worker_message_types";
+  "simple_persistent_worker_message_tester" -> "simple_string";
+  "simple_persistent_worker_message_tester" -> "simple_string_utils";
+  "simple_persistent_worker_message_tester" -> "simple_syslib";
   "simple_persistent_worker_message_tester" -> "simple_test_utils";
   "simple_persistent_worker_message_tester" -> "simple_timer";
   "simple_persistent_worker_server" -> "iso_c_binding";

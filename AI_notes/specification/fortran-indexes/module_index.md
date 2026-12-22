@@ -18896,6 +18896,7 @@ Public symbols:
 Private symbols:
 - `kill_qsys_persistent_worker_message_task` — subroutine
 - `new_qsys_persistent_worker_message_task` — subroutine
+- `path_fault` — function
 - `serialise_qsys_persistent_worker_message_task` — subroutine
 
 ---
@@ -18924,12 +18925,16 @@ Files:
 - `utils/persistent_worker/message/simple_persistent_worker_message_tester.f90`
 
 Uses:
+- `simple_defs`
 - `simple_persistent_worker_message_base`
 - `simple_persistent_worker_message_heartbeat`
 - `simple_persistent_worker_message_status`
 - `simple_persistent_worker_message_task`
 - `simple_persistent_worker_message_terminate`
 - `simple_persistent_worker_message_types`
+- `simple_string`
+- `simple_string_utils`
+- `simple_syslib`
 - `simple_test_utils`
 - `simple_timer`
 
@@ -18942,6 +18947,7 @@ Private symbols:
 - `test_message_type_enum_values` — subroutine
 - `test_status_new_kill_and_serialise` — subroutine
 - `test_task_new_kill_and_serialise` — subroutine
+- `test_task_path_fault` — subroutine
 - `test_terminate_new_kill_and_serialise` — subroutine
 
 ---
@@ -19043,6 +19049,7 @@ Private symbols:
 - `test_previous_heartbeat_layout` — subroutine
 - `test_queue_task_eventually_rejects_when_full` — subroutine
 - `test_queue_task_priority_requests` — subroutine
+- `test_queue_task_refuses_bad_paths` — subroutine
 - `test_script_signals` — subroutine
 - `test_server_default_state` — subroutine
 - `test_startup_pending_prevents_duplicate_warmup_claim` — subroutine
@@ -22372,6 +22379,7 @@ Private symbols:
 - `test_single_job_scripts` — subroutine
 - `test_streaming_stack` — subroutine
 - `test_worker_refused_parts` — subroutine
+- `test_worker_tasks` — subroutine
 - `update_queue` — subroutine
 - `worker_warmup_callback` — subroutine
 - `write_job_record` — subroutine

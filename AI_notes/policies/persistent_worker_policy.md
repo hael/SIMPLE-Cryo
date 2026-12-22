@@ -228,14 +228,26 @@ Generated SIMPLE bash scripts remain the unit of distributed work.
 
 When the active qsys object is `qsys_persistent_worker`,
 `qsys_ctrl` calls `dispatch_task_to_persistent_worker`, creates a
-`qsys_persistent_worker_message_task`, fills `nthr` and `script_path`, sets
-`priority` from `worker_priority`, and queues the task.
+`qsys_persistent_worker_message_task`, fills `nthr`, `script_path` and
+`exit_code_path` (the absolute path of the exit status the script writes, when
+it writes one), sets `priority` from `worker_priority`, and queues the task.
+
+The task's `path_fault` says whether its script can be run: an absolute path
+without control characters, of an existing file, that does not fill its field (it
+may have been cut). Every other character is allowed, since bash gets the path as
+one argument. The generated scripts quote the directory they enter. `queue_task`
+refuses a task with a fault before it is sent, and the worker checks again on its
+own node.
 
 If the worker server is missing or its queue refuses the task, the dispatch
 returns `.false.` and the master writes `JOB_REFUSED_EXIT_CODE` (253) as the
 part's exit status (`write_refused_status`): the part fails at the next poll and
 the stage stops on it like any failed part. A single script submitted without an
 exit-status file stops the master at once.
+
+A worker that cannot start a task it was given (a path fault, no free slot, no
+thread, no bash) writes the same status to `exit_code_path`, unless a status is
+there already. A task without that path is only reported in the worker's log.
 
 The existing scheduler remains the source of truth for completion, from the
 files each generated script writes. A part is done if and only if it declared
@@ -352,14 +364,12 @@ These are current implementation facts, not desired end-state contracts:
 - workers do not send completion acknowledgements back to the server
 - task timing fields in `qsys_persistent_worker_message_task` exist, but the
   production path does not currently maintain them end-to-end
-- enqueue failure is logged but not returned to `qsys_ctrl` as a failed
-  submission
+- the listener accepts a task from any process that can connect to its port, and
+  the path check does not tell who sent it
 - `qsys_env%kill()` does not kill the persistent-worker server; final shutdown
   is done by top-level executables
 - top-level shutdown kills the server but does not deallocate and nullify the
   module-level server pointer
-- `simple_persistent_worker` contains `is_safe_script_path`, but the task path
-  currently bypasses it with `safe_path = .true.`
 - `qsys_env` strips `_worker` in the local backend-selection variable; code that
   reads `qdescr('qsys_name')` still needs to be checked for `_worker` names
 - liveness checks and cancellation use the job record the script writes
@@ -390,8 +400,8 @@ removed.
   transfer body; extended types are never sent through the base `serialise`.
 - Worker slots use `nthr == 0` as the idle signal.
 - Worker task execution remains explicit `bash <script_path>`.
-- Production use must not claim script-path validation is active while
-  `safe_path = .true.` remains in the worker.
+- A task that never starts gets the refused exit status when its master polls one:
+  from the master when the queue refuses it, from the worker otherwise.
 
 ## 12. Review Checklist
 
@@ -401,7 +411,7 @@ For persistent-worker changes, check:
 - Are worker-server reuse checks still preventing incompatible pool reuse?
 - Does `qsys_ctrl` still have a valid completion path if worker dispatch
   succeeds?
-- Can enqueue failure be observed by the scheduler, or is it still only logged?
+- Does every way a task can fail to start still write the refused exit status?
 - Are task-queue ownership rules explicit for every priority path in use?
 - Are server mutex boundaries free of blocking socket writes?
 - Are worker thread slots claimed before pthread creation and joined before

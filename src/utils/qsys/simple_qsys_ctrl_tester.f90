@@ -7,12 +7,14 @@
 ! also submits real local jobs.
 ! The script regressions pin the part scripts of the local queue and of the persistent workers' dispatch
 ! byte for byte, and run real local parts through a stand-in executable: ranges, records, statuses,
-! sentinels and computing units, and a part that fails before its sentinel. A resident lane's command equals
+! sentinels and computing units, and a part that fails before its sentinel. A server and a real worker process
+! run and refuse jobs in a directory with a space in its name. A resident lane's command equals
 ! the part script's, its thread count applied only when the lane's team differs from the described one.
 ! Scripts are written in the suite's directory and deleted.
 submodule (simple_qsys_ctrl) simple_qsys_ctrl_tester
 use simple_qsys_job_record, only: cancel_unfinished_jobs, job_left_unfinished, fresh_job_dir, query_job, JOB_ALIVE,&
     &JOB_GONE, JOB_UNKNOWN
+use simple_syslib,          only: self_exe_path
 use simple_test_utils
 implicit none
 
@@ -36,6 +38,7 @@ contains
         call test_cancel_unfinished_jobs()
         call test_job_liveness()
         call test_failed_parts()
+        call test_worker_tasks()
         call test_worker_refused_parts()
         call test_part_script_bytes()
         call test_assignment_line_threads()
@@ -148,7 +151,7 @@ contains
                 n = n + 1
                 lines(n) = seed
             endif
-            lines(n+1) = 'cd '//trim(CWD_GLOB)
+            lines(n+1) = 'cd '''//trim(CWD_GLOB)//''''
             lines(n+2) = ''
             lines(n+3) = '{ echo $$; hostname; if [ -n "${SLURM_JOB_ID:-}" ]; then echo "slurm ${SLURM_JOB_ID}";'//&
                 &' elif [ -n "${LSB_JOBID:-}" ]; then echo "lsf ${LSB_JOBID}"; elif [ -n "${PBS_JOBID:-}" ];'//&
@@ -427,6 +430,75 @@ contains
         call qsys_obj%kill
         call leave_fixture(cwd_saved, root, nfail0)
     end subroutine test_failed_parts
+
+    ! a server and a real worker process, in a directory with a space in its name: a job runs in that directory
+    ! and writes its status, one whose script is gone when the worker gets it is reported refused by the worker,
+    ! and one that never had a script is refused before it is queued
+    subroutine test_worker_tasks()
+        character(len=*),             parameter           :: STAND_IN = 'stand_in.sh', RAN = 'ran.txt'
+        integer,                      parameter           :: NPOLLS = 750 ! fifteen seconds
+        integer,                      allocatable, target :: parts(:,:)
+        type(qsys_persistent_worker), target              :: worker_obj
+        type(qsys_ctrl) :: ctrl
+        type(chash)     :: job_descr, q_descr
+        type(string)    :: cwd_saved, root, exe, worker, cwd_glob_saved
+        integer         :: nfail0, funit, ios, it, code
+        integer(c_int)  :: rc
+        logical         :: err
+        write(*,'(A)') 'test_worker_tasks'
+        nfail0         = tests_failed
+        cwd_glob_saved = CWD_GLOB
+        call assert_false(associated(persistent_worker%server), 'no persistent worker server runs before the test')
+        exe    = self_exe_path()
+        worker = get_fpath(exe)//'simple_persistent_worker'
+        call enter_fixture('qsys worker tasks', cwd_saved, root)
+        CWD_GLOB = root%to_char()
+        open(newunit=funit, file=STAND_IN, status='new', action='write')
+        write(funit,'(a)') '#!/bin/bash'
+        write(funit,'(a)') 'pwd > '//RAN
+        close(funit)
+        ios = simple_chmod(STAND_IN, '+x')
+        allocate(persistent_worker%server)
+        call persistent_worker%server%new(1, 1)
+        call assert_true(persistent_worker%server%is_running(), 'the server runs')
+        parts = split_nobjs_even(NPTCLS, NPARTS)
+        call worker_obj%new()
+        call ctrl%new(string('./'//STAND_IN), worker_obj, parts, [1, NPARTS], NCUNITS, .false.)
+        call job_descr%new(10)
+        call job_descr%set('prg', 'refine3D')
+        call q_descr%new(10)
+        call q_descr%set('qsys_name', 'slurm_worker')
+        call ctrl%generate_script(job_descr, q_descr, string('./'//STAND_IN), string('good.sh'), exit_code_fname=string('EXIT_GOOD'))
+        call ctrl%generate_script(job_descr, q_descr, string('./'//STAND_IN), string('gone.sh'), exit_code_fname=string('EXIT_GONE'))
+        call ctrl%submit_script(string('never.sh'), exit_code_fname=string('EXIT_NEVER'))
+        call read_exit_code(string('EXIT_NEVER'), code, err)
+        call assert_true((.not. err) .and. code == JOB_REFUSED_EXIT_CODE, 'a job without a script is refused at once')
+        call ctrl%submit_script(string('gone.sh'), exit_code_fname=string('EXIT_GONE'))
+        call ctrl%submit_script(string('good.sh'), exit_code_fname=string('EXIT_GOOD'))
+        call assert_false(file_exists('EXIT_GONE'), 'a queued job has no status yet')
+        call del_file('gone.sh')
+        call exec_cmdline('cd / && '//posix_quote(worker%to_char())//' server=127.0.0.1 port='//&
+            &int2str(persistent_worker%server%get_port())//' worker_id=1 nthr=1 > '//posix_quote(root%to_char()//'/worker.log')//' 2>&1 &')
+        do it = 1, NPOLLS
+            if( file_exists('EXIT_GONE') .and. file_exists('EXIT_GOOD') ) exit
+            rc = c_usleep(PART_POLL_US)
+        end do
+        rc = c_usleep(PART_POLL_US) ! the shell makes the status file before it writes it
+        call read_exit_code(string('EXIT_GONE'), code, err)
+        call assert_true((.not. err) .and. code == JOB_REFUSED_EXIT_CODE, 'the worker reports a job it cannot start as refused')
+        call read_exit_code(string('EXIT_GOOD'), code, err)
+        call assert_true((.not. err) .and. code == 0, 'a job in a directory with a space in its name succeeds')
+        call assert_true(file_exists(RAN), 'and runs in that directory')
+        call persistent_worker%server%kill()
+        deallocate(persistent_worker%server)
+        nullify(persistent_worker%server)
+        call job_descr%kill
+        call q_descr%kill
+        call ctrl%kill
+        call worker_obj%kill
+        CWD_GLOB = cwd_glob_saved%to_char()
+        call leave_fixture(cwd_saved, root, nfail0)
+    end subroutine test_worker_tasks
 
     ! parts the persistent workers' queue refuses (here no server runs) fail at once with the refused status
     subroutine test_worker_refused_parts()

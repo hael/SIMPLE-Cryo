@@ -256,19 +256,24 @@ contains
     ! Submit `task` to the listener thread over the server's own client connection.
     ! Queue selection is encoded in task%priority (.true. => high-priority queue,
     ! .false. => normal-priority queue).
-    ! Returns .false. if no valid status reply is received or if the listener
-    ! rejects the task.
+    ! Returns .false. if the task's script cannot be run (path_fault), if no valid status reply is received
+    ! or if the listener rejects the task.
     function queue_task( self, task, priority ) result( queued )
         class(persistent_worker_server),           intent(inout) :: self
         type(qsys_persistent_worker_message_task), intent(inout) :: task
         type(string),                              intent(in)    :: priority
-        character(len=:),       allocatable :: snd_buffer
+        character(len=:),       allocatable :: snd_buffer, fault
         character(kind=c_char), target      :: rcv_buffer(TCP_BUFSZ)
         logical                                     :: queued
         type(qsys_persistent_worker_message_status) :: status_reply
         integer                                     :: nread, expected_status_bytes
         logical                                     :: sent
-        queued        = .false.
+        queued = .false.
+        fault  = task%path_fault()
+        if( len(fault) > 0 )then
+            write(logfhandle,'(4A)') '>>> PERSISTENT_WORKER_SERVER queue_task: task refused, ', fault, ': ', trim(task%script_path)
+            return
+        endif
         task%msg_type = WORKER_NEW_TASK_MSG ! set the message type for the listener to identify this as a new task submission from the master
         if( DEBUG ) write(logfhandle,'(A,A)') '>>> PERSISTENT_WORKER_SERVER queue_task: requested priority ', priority%to_char()
         call task%serialise(snd_buffer) ! serialize the task into a wire buffer for sending to the listener thread
