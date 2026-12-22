@@ -1,10 +1,9 @@
 !@descr: unit tests for the job controller of the queue systems (simple_qsys_ctrl) on the local backend
 ! The unit tests build the controller over the local backend and read its state and the scripts it writes
-! (partition scripts carrying fromp/top/part/nparts, single-job scripts from a chash or a
-! cmdline, a multi-job script), the job-status round trip, the computing-unit bookkeeping and
-! the streaming stack (size, particle range, done/fail stacks), and the batch parts that
-! failed (any exit status without the finished sentinel, a lost one, or a refused submission). The platform suite
-! also submits real local jobs.
+! (partition scripts carrying fromp/top/part/nparts, single-job scripts from a chash or a cmdline, a multi-job
+! script), the job-status round trip, the computing-unit bookkeeping and the streaming stack (size, particle range,
+! done/fail stacks), and the batch parts that failed (any exit status without the finished sentinel, a lost one, or
+! a refused submission). The platform suite also submits real local jobs.
 ! The script regressions pin the part scripts of the local queue and of the persistent workers' dispatch
 ! byte for byte, and run real local parts through a stand-in executable: ranges, records, statuses,
 ! sentinels and computing units, and a part that fails before its sentinel. A server and a real worker process

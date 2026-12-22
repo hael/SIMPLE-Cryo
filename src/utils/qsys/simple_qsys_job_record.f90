@@ -15,14 +15,13 @@
 !   host without a scheduler id, and the jobs a program queues itself are not
 !   cancelled.
 !
-!   Liveness: query_job asks the scheduler, or the
-!   host, whether a recorded job without an exit status still exists, and
-!   check_job_lost does so every JOB_LIVENESS_S; a job gone at two checks in a
-!   row (one miss can be a scheduler's completing state) has its exit status
-!   written as JOB_LOST_EXIT_CODE, so every caller takes its failure path. A job
-!   its queue refused or ignored gets JOB_REFUSED_EXIT_CODE from the master, and a
-!   task a persistent worker cannot start gets it from the worker
-!   (write_refused_status), with the same effect.
+!   Liveness: query_job asks the scheduler, or the host, whether a recorded job
+!   without an exit status still exists, and check_job_lost does so every
+!   JOB_LIVENESS_S; a job gone at two checks in a row (one miss can be a scheduler's
+!   completing state) has its exit status written as JOB_LOST_EXIT_CODE, so every
+!   caller takes its failure path. A job its queue refused or ignored gets
+!   JOB_REFUSED_EXIT_CODE from the master, and a task a persistent worker cannot
+!   start gets it from the worker (write_refused_status), with the same effect.
 !
 !   cancel_unfinished_jobs cancels every such job recorded under a directory,
 !   for a process that ended without cancelling its own (a stream stage the
