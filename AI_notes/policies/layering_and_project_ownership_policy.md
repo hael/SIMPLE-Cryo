@@ -301,9 +301,8 @@ write-and-reread around the `prob_align` step) are gone from the list.
   (`single_exec_atom.f90`, `single_exec_trajectory.f90`, `single_exec_nano2D.f90`),
   a normalization of `cline` that section 2 leaves to the commander.
 - **Routers choose by key.** `solve3D_cavgs` with `nrestarts_collapse` dispatches to
-  `commander_solve3D_cavgs_conditional_restarts`, and `solve3D` with `screen` to `exec_screen`
-  (unreachable: `screen` is no accepted key, so `cmdline%parse` stops first), a choice of
-  workflow that section 2 leaves to the commander.
+  `commander_solve3D_cavgs_conditional_restarts`, a choice of workflow that section 2 leaves to
+  the commander.
 - **Front doors write the project.** After the commander returns, `production/simple_exec.f90`,
   `single_exec.f90` and `simple_stream.f90` rewrite the project's job descriptions
   (`update_job_descriptions_in_project`), a project write outside any commander.

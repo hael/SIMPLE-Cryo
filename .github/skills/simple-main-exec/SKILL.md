@@ -33,8 +33,7 @@ Silent ones first: nothing reports these.
   family, `classify3D_refs`, `autorefine3D_nano`) runs the program that many times as child
   processes (`restarted_exec`); a child's non-zero exit is only reported.
 - `script=yes` builds a `parameters` with `mkdir=no`, writes a queue script and exits before routing
-  (`script_exec`). `solve3D_cavgs` with `nrestarts_collapse` routes to a second commander, and
-  `solve3D` with `screen` to `exec_screen` (unreachable: `screen` is no accepted key); the front
+  (`script_exec`). `solve3D_cavgs` with `nrestarts_collapse` routes to a second commander; the front
   doors rewrite the project's job descriptions after the commander (policy section 8).
 - `strategies/parallelization/simple_exec_helpers.f90` is library code: commanders get `set_shmem_flag` (deletes `nparts` when
   it is 1) through `simple_commanders_api`, and strategies call it too; a distributed master's threads come
