@@ -16,7 +16,6 @@ make = "*"
 perl = "*"
 git = "*"
 pkg-config = "*"
-fftw = { version = "*", build = "nompi*" }
 libtiff = "*"
 libjpeg-turbo = "*"
 zlib = "*"

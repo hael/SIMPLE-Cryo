@@ -104,7 +104,7 @@ string(MAKE_C_IDENTIFIER
     SIMPLE_NUMERICS_CACHE_KEY
 )
 set(SIMPLE_NUMERICS_CACHE_ROOT "${CMAKE_SOURCE_DIR}/.deps/numerics" CACHE PATH
-    "Persistent cache for SIMPLE's pinned OpenBLAS build")
+    "Persistent cache for SIMPLE's pinned OpenBLAS and FFTW builds")
 set(SIMPLE_NUMERICS_INSTALL_PREFIX
     "${SIMPLE_NUMERICS_CACHE_ROOT}/${SIMPLE_NUMERICS_CACHE_KEY}/openblas-${SIMPLE_OPENBLAS_VERSION}"
 )
@@ -216,10 +216,22 @@ set(SIMPLE_BLAS_TEAM_STATUS "ON (${SIMPLE_OPENBLAS_FLAVOUR} OpenBLAS stays on th
 list(APPEND SIMPLE_LIBRARIES "${SIMPLE_OPENBLAS_LIBRARY}")
 # ------------------------------------------------------------------------------
 # FFTW3 (required)
-#   Uses custom FindFFTW.cmake (FFTW::FFTW imported target)
+# Pixi builds both precisions with the same floating-point policy as the
+# mlx-fortran tests. Native installations keep the existing package search.
 # ------------------------------------------------------------------------------
-find_package(FFTW) # (required)
-if(FFTW_FOUND)
+include(PinnedFFTW)
+if(NOT FFTW_PIXI_BUILD)
+    find_package(FFTW)
+endif()
+if(FFTW_PIXI_BUILD)
+    foreach(name IN ITEMS fftw3f fftw3)
+        build_pinned_fftw("${SIMPLE_NUMERICS_CACHE_ROOT}" "${name}")
+        if(TARGET ${name}_ep)
+            list(APPEND SIMPLE_DEPENDENCY_TARGETS ${name}_ep)
+        endif()
+    endforeach()
+    list(APPEND SIMPLE_LIBRARIES "${fftw3f_threads_archive}" "${fftw3f_archive}" "${fftw3_archive}")
+elseif(FFTW_FOUND)
     # Single-precision FFTW
     find_library(FFTW_FLOAT_LIBRARY
         NAMES fftw3f libfftw3f libfftw3f-3

@@ -623,3 +623,33 @@ rebuilt and installed with all 15 fast tests passing. The separate `mlx` test pa
 and mirrored projector cubes both gave a relative RMS error of 1.606e-6 against a bound of 1.334e-6. Running
 `test=gpu_route suite=projector_device` with Xcode selected explicitly reproduced both errors using the checkout's
 MLX and mlx-c. The cause remains open.
+
+### FFTW in Pixi (2026-12-21)
+
+The maintainer selected `-fno-fast-math` for FFTW. The packaged 3.3.11 in the previous lock was compiled
+with `-ffast-math` on Linux x86-64 and Apple silicon. On Blackwell, toggling this flag in otherwise identical
+builds reproduced both CPU references in the mlx-fortran reproject check byte for byte. The GPU values stayed
+fixed. Leave all numerical tolerances in place.
+
+The default and CUDA environments now provide the toolchain. CMake verifies the release archive and builds
+static single and double precision FFTW with pthreads and the platform SIMD codelets. The cache key includes
+the source digest, target system, compiler, precision, configure options and flags. The native package search
+stays available outside Pixi. Keep `cmake/PinnedFFTW.cmake` and the copy under `test/` in mlx-fortran in sync.
+Check both fresh and cached builds, the linked libraries, the static checks and both platforms' fast suites.
+
+The new lock removed FFTW on the four platforms and two unused macOS libgfortran
+metapackages. Pixi reported no upgrades. Both projects' checks rejected a planted
+fast-math recipe. The site check and strict MkDocs build passed.
+
+The M3 Pro Release build used the new lock and passed all 15 fast entries, first
+with the older cached MLX 0.32.4 and again with 0.32.5. Both FFTW precisions were
+reused on the second configure. All seven installed programs passed signature
+verification. On Linux x86-64 the locked CPU build passed 15/15. A CUDA build with
+MLX 0.32.5 and the older Pixi environment still containing packaged FFTW also
+passed 15/15. None of the 21 installed binaries loaded FFTW dynamically.
+The archives recorded `-O3 -fno-fast-math` with NEON on Apple silicon and
+SSE2/AVX on Linux x86-64. Intel Mac and Linux ARM64 remain untested.
+
+With MLX 0.32.5, the installed executables on both the M3 Pro and the RTX PRO 5000
+passed all 133 projector checks and all 14 polar checks with `test=gpu_route mlx=yes`.
+Native configure on the Mac still selected the Homebrew libraries.

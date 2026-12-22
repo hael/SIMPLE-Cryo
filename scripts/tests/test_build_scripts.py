@@ -252,6 +252,17 @@ step() {
         cache.write_text('BUILD_TESTS:BOOL=ON\n')
         self.assertEqual(self.build_with('run_tests.sh', 'list'), ['ctest'])
 
+    def test_pixi_fftw(self):
+        self.assertNotRegex((ROOT / 'pixi.toml').read_text(), r'(?m)^\s*fftw\s*=')
+        self.assertNotIn('/fftw-', (ROOT / 'pixi.lock').read_text())
+        dependencies = (ROOT / 'cmake/Dependencies.cmake').read_text()
+        self.assertIn('build_pinned_fftw("${SIMPLE_NUMERICS_CACHE_ROOT}" "${name}")', dependencies)
+        recipe = (ROOT / 'cmake/PinnedFFTW.cmake').read_text()
+        self.assertIn('set(flags "-O3 -fno-fast-math")', recipe)
+        self.assertIn('"CFLAGS=${flags}"', recipe)
+        self.assertIn('URL_HASH "SHA256=${hash}"', recipe)
+        self.assertNotRegex(recipe, r'-(ffast-math|Ofast)\b')
+
     def test_pixi_reruns_the_script_inside_its_environment(self):
         # The stub enters the "environment" as pixi run does: it names the checkout and runs the command after --.
         (self.root / 'pixi.toml').touch()

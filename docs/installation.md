@@ -22,7 +22,7 @@ section says otherwise.
     - Git and curl.
     - About 5 GB of disk for the environment, the build, SIMPLE's caches and Pixi's package cache.
     - A network connection for the first build: it downloads the environment from conda-forge, and SIMPLE's pinned
-      OpenBLAS and gtk-fortran from GitHub.
+      OpenBLAS and gtk-fortran from GitHub and FFTW from www.fftw.org.
 
 === "macOS"
 
@@ -31,7 +31,7 @@ section says otherwise.
     - Git and curl, which the Command Line Tools provide.
     - About 5 GB of disk for the environment, the build, SIMPLE's caches and Pixi's package cache.
     - A network connection for the first build: it downloads the environment from conda-forge, and SIMPLE's pinned
-      OpenBLAS and gtk-fortran from GitHub.
+      OpenBLAS and gtk-fortran from GitHub and FFTW from www.fftw.org.
     - On Apple silicon, [set up Xcode and Metal](#the-gpu-route-mlx) before building, or run
       `pixi run build --exclude-mlx` for a CPU-only build.
 
@@ -63,9 +63,12 @@ The task runs `./compile_clean.sh` in that environment: it checks the source tre
 with tests in `build/`, compiles it and runs the fast test suites. Once they pass, it installs SIMPLE into `build/`.
 Run `pixi task list` to see all tasks.
 
-The first build takes a few minutes on a multicore workstation; most of it is compiling, SIMPLE's own OpenBLAS
-included, which later builds reuse from `.deps/`. `pixi run recompile` compiles only what changed, without the
-tests. The compiler runs as many jobs as the machine has cores; `pixi run build --jobs 8` runs eight.
+The first build takes a few minutes on a multicore workstation. SIMPLE compiles FFTW 3.3.11 in single and
+double precision with `-O3 -fno-fast-math` to preserve the rounding assumptions of the numerical checks.
+The executables link these archives directly. Later builds reuse FFTW and OpenBLAS from `.deps/`.
+After switching from a build that used the packaged FFTW, run `pixi run build` once to relink every program.
+For everyday changes, `pixi run recompile` compiles only what changed and skips the tests. The compiler
+uses as many jobs as the machine has cores by default. Use `pixi run build --jobs 8` to run eight.
 
 <figure class="figure-placeholder" style="--figure-width: 640px; --figure-ratio: 16 / 7" markdown>
 <div class="figure-placeholder__box" markdown>:material-image-outline:</div>
@@ -135,7 +138,7 @@ with NVIDIA's CUDA compiler and libraries, for [the GPU route](#the-gpu-route-ml
 ### Where Pixi keeps its files
 
 Pixi keeps the environment in `.pixi/` and builds and installs SIMPLE in `build/`. The libraries SIMPLE builds
-itself (OpenBLAS, gtk-fortran, mlx-fortran) and their downloads persist in `.deps/`, apart for each toolchain, so a
+itself (OpenBLAS, FFTW, gtk-fortran, mlx-fortran) and their downloads persist in `.deps/`, apart for each toolchain, so a
 fresh build does not rebuild them. Pixi also caches packages in your home folder across checkouts. Run `pixi info` to
 see where.
 
@@ -398,13 +401,13 @@ curl -fLO https://www.fftw.org/fftw-3.3.11.tar.gz
 tar -xzf fftw-3.3.11.tar.gz
 cd fftw-3.3.11
 
-./configure --prefix="$HOME/.local/fftw" --enable-shared --enable-threads
+CFLAGS="-O3 -fno-fast-math" ./configure --prefix="$HOME/.local/fftw" --enable-shared --enable-threads
 make -j8
 make check
 make install
 make distclean
 
-./configure --prefix="$HOME/.local/fftw" --enable-shared --enable-float --enable-threads
+CFLAGS="-O3 -fno-fast-math" ./configure --prefix="$HOME/.local/fftw" --enable-shared --enable-float --enable-threads
 make -j8
 make check
 make install
@@ -607,6 +610,9 @@ The first configuration downloads SHA-256-pinned OpenBLAS and, with GTK enabled,
 `.deps/downloads/`. Their built libraries persist in `.deps/numerics/` and `.deps/gtk/`, keyed to the
 platform and the toolchain; with `USE_MLX=ON`, mlx-fortran's clone, build and installation are in `.deps/mlx/`. Clean
 builds reuse compatible cached libraries.
+
+For Pixi builds, CMake also verifies the SHA-256 of `fftw-3.3.11.tar.gz` before extracting it. To build
+without downloading that archive, put it in `.deps/numerics/downloads/` before the first build.
 
 For an offline core build without Pixi, install the system dependencies and copy the matching source archives from a
 connected machine into the same `.deps/downloads/` paths. NICE also
