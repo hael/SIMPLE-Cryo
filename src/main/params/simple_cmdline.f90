@@ -53,10 +53,13 @@ type cmdline
     procedure          :: check
     procedure          :: printline
     procedure          :: read
+    procedure          :: write_file
+    procedure          :: read_file
     procedure          :: defined
     procedure          :: get_rarg
     procedure          :: get_iarg
     procedure          :: get_carg
+    procedure          :: is_text
     procedure          :: gen_job_descr
     procedure          :: kill
 end type cmdline
@@ -708,6 +711,63 @@ contains
             call self%parse_command_line_value(i, arg(i), allowed_args)
         enddo
     end subroutine read
+
+    ! whether key is defined and holds text, which get_carg may be asked for
+    logical function is_text( self, key )
+        class(cmdline),   intent(in) :: self
+        character(len=*), intent(in) :: key
+        integer :: which
+        is_text = .false.
+        which   = self%lookup(key)
+        if( which > 0 ) is_text = self%cmds(which)%carg%is_allocated()
+    end function is_text
+
+    ! every defined key with its value to a text file, the reals to their last bit: what one process hands another whole
+    subroutine write_file( self, fname )
+        class(cmdline), intent(in) :: self
+        class(string),  intent(in) :: fname
+        integer :: i, funit, io_stat
+        call fopen(funit, file=fname, status='REPLACE', action='WRITE', iostat=io_stat)
+        call fileiochk('write_file; cmdline', io_stat)
+        do i = 1,self%argcnt
+            if( .not. self%cmds(i)%defined ) cycle
+            if( self%cmds(i)%carg%is_allocated() )then
+                write(funit,'(A,1X,A,1X,A)') self%cmds(i)%key%to_char(), 'c', self%cmds(i)%carg%to_char()
+            else
+                write(funit,'(A,1X,A,1X,ES25.17E3)') self%cmds(i)%key%to_char(), 'r', self%cmds(i)%rarg
+            endif
+        enddo
+        call fclose(funit)
+    end subroutine write_file
+
+    ! the command line write_file wrote, in its order
+    subroutine read_file( self, fname )
+        class(cmdline), intent(inout) :: self
+        class(string),  intent(in)    :: fname
+        character(len=XLONGSTRLEN) :: line
+        real(dp)                   :: rval
+        integer                    :: funit, io_stat, pos
+        call self%kill
+        call fopen(funit, file=fname, status='OLD', action='READ', iostat=io_stat)
+        call fileiochk('read_file; cmdline', io_stat)
+        do
+            read(funit,'(A)',iostat=io_stat) line
+            if( io_stat /= 0 ) exit
+            pos = index(line, ' ')
+            if( pos < 2 ) cycle
+            select case( line(pos+1:pos+1) )
+                case('r')
+                    read(line(pos+3:),*,iostat=io_stat) rval
+                    call fileiochk('read_file; cmdline; '//line(:pos-1), io_stat)
+                    call self%set_1(line(:pos-1), rval)
+                case('c')
+                    call self%set_3(line(:pos-1), trim(line(pos+3:)))
+                case DEFAULT
+                    THROW_HARD('not a command-line file: '//fname%to_char())
+            end select
+        enddo
+        call fclose(funit)
+    end subroutine read_file
 
     ! for checking the existence of of arg
     function defined( self, key ) result( def )

@@ -99,6 +99,7 @@ use simple_solve3D_symmetry_tester,           only: run_all_solve3D_symmetry_tes
 use simple_rec3D_wave_strategy_tester,        only: run_all_rec3D_wave_lib_tests
 use simple_solve3D_manifest_tester,           only: run_all_solve3D_manifest_tests
 use simple_solve3D_reseed_tester,             only: run_all_solve3D_reseed_tests
+use simple_solve3D_starts,                    only: run_all_solve3D_starts_tests
 use simple_solve2D_controller,                only: run_all_solve2D_stage_rule_tests
 use simple_state_assignment,                  only: run_all_state_assignment_tests
 use simple_project_superset_tester,           only: run_all_project_superset_tests
@@ -566,6 +567,7 @@ contains
         call add_suite(s, n, 'density cutoff taper',      test_density_cutoff_taper)
         call add_suite(s, n, 'half-map enhancement',      run_all_halfmap_enhancer_tests)
         call add_suite(s, n, 'solve3D_cavgs stage rules', run_all_solve3D_reseed_tests)
+        call add_suite(s, n, 'solve3D stage-1 starts', run_all_solve3D_starts_tests)
         call add_suite(s, n, 'state assignment rules',    run_all_state_assignment_tests)
         call add_suite(s, n, 'atomic prior',              run_all_rec_atomic_prior_tests)
         call add_suite(s, n, 'rec lattice',               run_all_rec_lattice_tests)

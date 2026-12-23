@@ -64,7 +64,7 @@ A part's share of the device is one rule on both paths (`gpu_budget`): the devic
 | `node` (`simple_node.f90`) | the survey: processors, core kinds, physical memory, memory in use, the process's own footprint, what its waiting resident lanes hold, the cgroup v2 headroom on Linux, and the GPU when asked (`gpu_device`: usable, memory, largest buffer, whether it shares host memory) |
 | `allowance` (`simple_node.f90`) | the node under `ncpus` and `ngpus`: host memory is the headroom (free memory, or less under a cgroup limit, plus the process's own footprint and its waiting lanes', which its next parts use again) less 10 % of physical memory |
 | `demand` (`simple_resource_demand.f90`) | what one process of one role needs: named host and device terms, each fixed, per batch particle or per thread |
-| `simple_refine3D_demand.f90` | the estimators of a part's iteration, the master's iteration and the native final; `plan_refine3D`, `admit_refine3D`, and `plan_children` (`solve3D`'s children, charged a reconstruction at the particles' box) |
+| `simple_refine3D_demand.f90` | the estimators of a part's iteration, the master's iteration and the native final; `plan_refine3D`, `admit_refine3D`, and `plan_children` (`solve3D`'s children, charged a reconstruction at the particles' box), `plan_refine3D_starts` (its stage-1 starts, whole runs side by side) |
 | `resource_plan` (`simple_resource_plan.f90`) | the decisions, made by pure type-bound procedures from an allowance and demands |
 | `allocation_record` (`simple_allocation_record.f90`) | a part's allocation as text, carried in its resident lane's JOB and read back by the part |
 | `simple_resource_records.f90` | the `RESOURCES` bench records |
@@ -205,6 +205,14 @@ function beside its allocation, and remeasure; never raise S instead.
   native final's assembly. Not a `refine3D` iteration at the native box, which would refuse a large set that a
   layout given by hand runs. Charging nothing gave one lane per team: on a card of 47.8 GiB, 22 parts whose work
   shares could not hold the insertion at box 240.
+- The stage-1 starts of `solve3D` (`nstarts > 1`) are whole runs without parts, one a lane
+  (`plan_refine3D_starts`). They share the cores the stage's layout would take (`nthr` for each part at once, every
+  core with `nparts=0`), under `ncpus`: as many at once as end in the fewest rounds, and the fewest such lanes, each
+  with an even team of at least five threads or the given `nthr`. A lane is charged an iteration over all updated
+  particles and the assembly. On the GPU its share of the card must hold the PCG, the model cube and the insertion;
+  a count whose shares do not is passed over for a smaller one. Under two at once there is no such plan and the
+  starts run in turn. A run without parts takes `ncunits` as the number of runs beside it, for its share of the card
+  and of the particle buffer's memory (`runs_side_by_side`).
 
 ## Tests
 

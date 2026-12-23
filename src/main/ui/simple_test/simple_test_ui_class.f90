@@ -189,7 +189,7 @@ contains
         call unit_reconstruction%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
             &'One sub-suite of this area to run alone (rec3d_backend, observation_noise, class_average_carry_over, class_average_in_plane_entries, &
             &trailing_chain_identity, trailing_chain_store, state_assembly_record, pcg_master, volume_writer, refine3d_provenance, dose_series_manifest, frozen_accumulator, volume_pair_metrics, mask_metrics, symmetry_axis_candidates, fsc_phase_repeatability, iteration_fsc_correction, &
-            &nonuniform_filtering, nu_envelope_fallback, density_cutoff_taper, half_map_enhancement, solve3d_cavgs_stage_rules, state_assignment_rules, atomic_prior, rec_lattice, &
+            &nonuniform_filtering, nu_envelope_fallback, density_cutoff_taper, half_map_enhancement, solve3d_cavgs_stage_rules, solve3d_stage_1_starts, state_assignment_rules, atomic_prior, rec_lattice, &
             &batch_accumulation, wave_field, wave_imaging, wave_multislice, wave_projector, wave_simulation)', '', .false., '')
         call add_ui_program('unit_reconstruction', unit_reconstruction, tsttab, UI_CATEGORY)
     end subroutine new_unit_reconstruction

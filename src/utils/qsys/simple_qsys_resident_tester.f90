@@ -14,13 +14,13 @@ use simple_defs_qsys,            only: RESIDENT_MAX_COMMAND_CHARS, RESIDENT_MAX_
     &RESIDENT_ORPHAN_EXIT_CODE, RESIDENT_PART_LOG_FBODY
 use simple_string_utils,         only: int2str, int2str_pad, posix_quote
 use simple_syslib,               only: self_exe_path, allowed_cpus, cpu_list, file_exists, exec_cmdline, simple_getcwd,&
-    &get_process_id, simple_mkdir
+    &get_process_id, simple_mkdir, simple_rmdir
 use simple_fileio,               only: stemname
 use simple_cmdline,              only: cmdline
 use simple_chash,                only: chash
 use simple_map_reduce,           only: split_nobjs_even
 use simple_qsys_local,           only: qsys_local
-use simple_qsys_ctrl,            only: qsys_ctrl
+use simple_qsys_ctrl,            only: qsys_ctrl, dealt_log_name
 use simple_qsys_lanes,           only: qsys_lanes
 use simple_qsys_resident_lane,   only: qsys_resident_lane, declare_resident_part_finished, LANE_EXIT_OK, LANE_EXIT_CHANNEL
 use simple_forked_process,       only: forked_process, FORK_STATUS_RUNNING, FORK_STATUS_STOPPED
@@ -493,6 +493,7 @@ contains
         write(line,'(i0,1x,i0)') get_process_id(), monotonic_ns()
         call put_marker(ctl, 'exit_'//int2str(part), trim(line))
         call put_marker(ctl, 'seed_'//int2str(part), seed_state())
+        call put_marker(ctl, 'log_'//int2str(part), frame%get_log())
         if( .not. file_exists(ctl//'/undeclared_'//int2str(part)) ) call declare_resident_part_finished()
     end subroutine fixture_job
 
@@ -735,6 +736,8 @@ contains
             call assert_int(pids(j), marker_int(root, 'enter_'//int2str(j), 5), 'round 2, job '//int2str(j)//' on the same lane')
             call assert_int(1, marker_int(root, 'first_enter_'//int2str(j), 3), 'round 1 ran the first round''s command')
             call assert_int(2, marker_int(root, 'enter_'//int2str(j), 3), 'round 2 the second''s')
+            call assert_char(root%to_char()//'/job_dir_'//int2str(j)//'/'//dealt_log_name('fixture job', j),&
+                &marker_text(root, 'log_'//int2str(j)), 'round 2''s log lies in the job''s directory')
             call assert_false(file_exists(root%to_char()//'/duplicate_'//int2str(j)), 'once a round')
         enddo
         call assert_true(marker_int8(root, 'first_enter_3', 6) >= marker_int8(root, 'first_exit_1', 2),&
@@ -1080,6 +1083,14 @@ contains
         call assert_true(kind == RESIDENT_EVENT_DONE .and. done%get_status() == RESIDENT_JOB_UNDECLARED, 'and runs')
         call assert_true(file_exists(cwd_of_case(root)//'/other_run/part5.log') .and.&
             &file_exists(cwd_of_case(root)//'/other_run/simple_ui.json'), 'in that directory')
+        ! that run removes its directory, where the lane still stands: the next job finds its own
+        call simple_rmdir(string(cwd_of_case(root)//'/other_run'))
+        call simple_mkdir(cwd_of_case(root)//'/third_run')
+        call assert_true(pool%dispatch(1, pool%next_pass_id(), 6, cwd_of_case(root)//'/third_run/part6.log',&
+            &'prg=write_ui_json', .false., 0_int64), 'a part is sent to a lane whose directory is gone')
+        call pool%wait_event(WAIT_MS, kind, ilane, done)
+        call assert_true(kind == RESIDENT_EVENT_DONE .and. done%get_status() == RESIDENT_JOB_UNDECLARED, 'and runs')
+        call assert_true(file_exists(cwd_of_case(root)//'/third_run/simple_ui.json'), 'in its own directory')
         call assert_true(pool%dispatch(1, pool%next_pass_id(), 4, '/no_such_directory/'//RESIDENT_PART_LOG_FBODY//'4.log',&
             &'prg=print_ui_json', .false., 0_int64), 'a part whose log''s directory does not exist is sent')
         call pool%wait_event(WAIT_MS, kind, ilane, done)
@@ -1246,13 +1257,14 @@ contains
     end subroutine run_fixture_master
 
     ! two rounds of NDEALT dealt jobs, the round riding in each job's fromp; after the first its markers are put
-    ! aside under first_; a failed round leaves the reason and ends non-zero
+    ! aside under first_, and the second round gives each job a directory of its own; a failed round leaves the reason and ends non-zero
     subroutine run_dealt_rounds( self, pool, ctrl, job )
         class(fixture_master), intent(inout) :: self
         type(qsys_resident),   intent(inout) :: pool
         type(qsys_ctrl),       intent(inout) :: ctrl
         type(chash),           intent(in)    :: job
-        type(chash) :: descrs(NDEALT)
+        type(chash)  :: descrs(NDEALT)
+        type(string) :: dirs(NDEALT)
         character(len=:), allocatable :: failure
         integer :: iround, j, status
         logical :: ok
@@ -1261,7 +1273,15 @@ contains
                 descrs(j) = job
                 call descrs(j)%set('fromp', int2str(iround))
             enddo
-            call ctrl%schedule_dealt(pool, descrs, 'fixture job', self%at_once, ok, failure)
+            if( iround == 1 )then
+                call ctrl%schedule_dealt(pool, descrs, 'fixture job', self%at_once, ok, failure)
+            else
+                do j = 1, NDEALT
+                    dirs(j) = self%ctl//'/job_dir_'//int2str(j)
+                    call simple_mkdir(dirs(j))
+                enddo
+                call ctrl%schedule_dealt(pool, descrs, 'fixture job', self%at_once, ok, failure, dirs)
+            endif
             do j = 1, NDEALT
                 call descrs(j)%kill
             enddo

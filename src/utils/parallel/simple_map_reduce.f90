@@ -25,6 +25,14 @@ contains
         even_team = max(1, ncores / max(1, nlanes))
     end function even_team
 
+    ! the whole runs side by side that a process of nparts parts and ncunits computing units belongs to: a run without
+    ! parts is one of its ncunits; a run of parts is alone
+    pure integer function runs_side_by_side( nparts, ncunits )
+        integer, intent(in) :: nparts, ncunits
+        runs_side_by_side = 1
+        if( nparts <= 1 ) runs_side_by_side = max(1, ncunits)
+    end function runs_side_by_side
+
     ! for generating balanced partitions of nobjs objects
     function split_nobjs_even( nobjs, nparts, szmax ) result( parts )
         integer,           intent(in)  :: nobjs, nparts

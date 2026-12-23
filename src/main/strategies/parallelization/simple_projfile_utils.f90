@@ -1624,16 +1624,19 @@ contains
     !
     ! The routine validates every target in the selected scope before changing
     ! any project field. Paths must match old_root on a path-component boundary.
-    subroutine remap_project_paths( proj, old_root, new_root, nremapped, scope, require_match )
+    ! quiet: the paths changed are not listed.
+    subroutine remap_project_paths( proj, old_root, new_root, nremapped, scope, require_match, quiet )
         class(sp_project),          intent(inout) :: proj
         class(string),              intent(in)    :: old_root, new_root
         integer,                    intent(out)   :: nremapped
         character(len=*), optional, intent(in)    :: scope
-        logical,          optional, intent(in)    :: require_match
+        logical,          optional, intent(in)    :: require_match, quiet
         character(len=:), allocatable :: old_root_norm, new_root_norm
         character(len=5) :: scope_here
         integer          :: nmatched, nmissing
-        logical          :: require_match_here
+        logical          :: require_match_here, l_list
+        l_list = .true.
+        if( present(quiet) ) l_list = .not. quiet
         scope_here = 'all'
         if( present(scope) ) scope_here = trim(adjustl(scope))
         select case(trim(scope_here))
@@ -1676,7 +1679,7 @@ contains
         nremapped = 0
         nmissing  = 0
         call process_scope(.true., nremapped, nmissing)
-        write(logfhandle,'(A,A,A,I0)') '>>> REMAP_PROJECT_PATHS SCOPE=', trim(scope_here), &
+        if( l_list ) write(logfhandle,'(A,A,A,I0)') '>>> REMAP_PROJECT_PATHS SCOPE=', trim(scope_here), &
             &' UPDATED PATHS: ', nremapped
 
     contains
@@ -1771,6 +1774,7 @@ contains
                 endif
                 if( apply_changes )then
                     call os%set(i, key, path_new)
+                    if( .not. l_list ) cycle
                     write(logfhandle,'(A,A,A,I0,A,A)') '>>> REMAPPED: segment=', trim(segment), &
                         ' row=', i, ' key=', trim(key)
                     write(logfhandle,'(A)') '>>>   old: '//path_old%to_char()

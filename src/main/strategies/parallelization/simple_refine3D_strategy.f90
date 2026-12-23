@@ -28,6 +28,7 @@ use simple_strategy3D_cont,     only: check_cont_seeds
 use simple_refine3D_startup,    only: refine3D_startup
 use simple_string_utils,        only: log_item
 use simple_gpu_open,            only: parts_mlx_key
+use simple_map_reduce,          only: runs_side_by_side
 use simple_gpu_device,          only: gpu_session
 use simple_gpu_traffic,         only: gpu_traffic
 use simple_projector_device,    only: projector_device
@@ -1338,13 +1339,14 @@ contains
         type(compute_route) :: route
         type(gpu_budget)    :: budget
         integer(int64)      :: room, need
-        integer             :: status, fit
+        integer             :: status, fit, nshare
         call traffic%new
-        ! the master projects alone: no part shares the device then; the projection is one custom kernel
+        ! no part shares the device then, the whole runs beside this one do; the projection is one custom kernel
+        nshare = runs_side_by_side(params%nparts, params%ncunits)
         if( params%l_cart_refine )then
-            call open_gpu_route(params%mlx, .true., 1, route, budget, traffic, no_form='a Cartesian pass''s model')
+            call open_gpu_route(params%mlx, .true., nshare, route, budget, traffic, no_form='a Cartesian pass''s model')
         else
-            call open_gpu_route(params%mlx, .true., 1, route, budget, traffic)
+            call open_gpu_route(params%mlx, .true., nshare, route, budget, traffic)
         endif
         if( route%on_gpu() )then
             call session%new(status, message)

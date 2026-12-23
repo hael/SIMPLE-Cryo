@@ -42,6 +42,11 @@ type, extends(commander_base) :: commander_refine3D_distr_worker
     procedure :: execute      => exec_refine3D_distr_worker
 end type commander_refine3D_distr_worker
 
+type, extends(commander_base) :: commander_refine3D_start
+  contains
+    procedure :: execute      => exec_refine3D_start
+end type commander_refine3D_start
+
 contains
 
     subroutine exec_refine3D_auto( self, cline )
@@ -2087,5 +2092,14 @@ contains
         call build%kill_strategy3D_tbox
         call build%kill_general_tbox
     end subroutine exec_refine3D_distr_worker
+
+    ! one of several whole runs side by side, on a resident lane
+    subroutine exec_refine3D_start( self, cline )
+        use simple_refine3D_starts, only: run_refine3D_start
+        class(commander_refine3D_start), intent(inout) :: self
+        class(cmdline),                  intent(inout) :: cline
+        type(commander_refine3D) :: xrefine3D
+        call run_refine3D_start(xrefine3D)
+    end subroutine exec_refine3D_start
 
 end module simple_commanders_refine3D

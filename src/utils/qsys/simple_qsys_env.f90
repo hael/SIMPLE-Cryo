@@ -21,7 +21,7 @@ use simple_qsys_sge,                 only: qsys_sge
 use simple_string_utils,             only: log_item, lowercase
 implicit none
 
-public :: qsys_env
+public :: qsys_env, run_takes_lanes
 public :: forget_warmup_envs
 public :: run_all_qsys_env_tests
 public :: register_warmup_env, unregister_warmup_env, is_warmup_owner, n_warmup_envs
@@ -246,20 +246,13 @@ contains
         if( present(qsys_partition) ) call self%qdescr%set('qsys_partition', qsys_partition) ! overrides env file and params
         call self%qdescr%set('job_nparts', int2str(params%nparts)) ! overrides env file
         if( present(qsys_name) ) call self%qdescr%set('qsys_name', qsys_name)
-        qsnam = self%qdescr%get('qsys_name')
-        if( qsnam%strlen_trim() == 0 )then
-            qsnam = string(trim(params%qsys_name))
-            if( qsnam%strlen_trim() == 0 )then
-                qsnam = simple_getenv('SIMPLE_QSYS', iostat)
-                if( iostat /= 0 ) THROW_HARD('SIMPLE_QSYS is not defined in your environment; qsys_env::new')
-            endif
-            call self%qdescr%set('qsys_name', qsnam)
-        endif
+        qsnam = requested_queue(self%qdescr, params)
+        call self%qdescr%set('qsys_name', qsnam)
         qsnam_requested = qsnam
         ! the local queue runs its parts on resident lanes, script generation none; the persistent workers serve the
         ! cluster queues
         if( qsnam == 'local_worker' ) THROW_HARD('qsys_name=local_worker is not supported; use qsys_name=local')
-        self%l_resident = qsnam == 'local' .and. trim(params%script) /= 'yes'
+        self%l_resident = takes_lanes(qsnam, params)
         ! lanes on this node whose threads neither the command line nor the caller gives: its cores divided evenly
         if( self%l_resident .and. params%l_nthr_absent .and. .not. present(qsys_nthr) )then
             self%lane_nthr = divided_cores(params%ncpus, self%command_lanes())
@@ -492,6 +485,49 @@ contains
     end subroutine gen_scripts_and_schedule_jobs
 
     ! whether this environment's parts run on resident lanes
+    ! the queue a job description names, else the command line's, else the environment's
+    type(string) function requested_queue( qdescr, params ) result( qsnam )
+        class(chash),      intent(in) :: qdescr
+        class(parameters), intent(in) :: params
+        integer :: iostat
+        qsnam = ''
+        if( qdescr%isthere('qsys_name') ) qsnam = qdescr%get('qsys_name')
+        if( qsnam%strlen_trim() > 0 ) return
+        qsnam = string(trim(params%qsys_name))
+        if( qsnam%strlen_trim() > 0 ) return
+        qsnam = simple_getenv('SIMPLE_QSYS', iostat)
+        if( iostat /= 0 ) THROW_HARD('SIMPLE_QSYS is not defined in your environment; qsys_env::requested_queue')
+    end function requested_queue
+
+    logical function takes_lanes( qsnam, params )
+        class(string),     intent(in) :: qsnam
+        class(parameters), intent(in) :: params
+        takes_lanes = .false.
+        if( trim(params%script) /= 'yes' ) takes_lanes = qsnam == 'local'
+    end function takes_lanes
+
+    ! whether an environment of the run params describes runs its jobs on resident lanes, asked without making one
+    logical function run_takes_lanes( params )
+        use simple_sp_project, only: sp_project
+        class(parameters), intent(in) :: params
+        type(sp_project) :: spproj
+        type(ori)        :: compenv_o
+        type(chash)      :: qdescr
+        type(string)     :: qsnam
+        call qdescr%new(1)
+        if( params%projfile /= '' )then
+            call spproj%read_segment('compenv', params%projfile)
+            call spproj%compenv%get_ori(1, compenv_o)
+            qdescr = compenv_o%ori2chash()
+        endif
+        qsnam           = requested_queue(qdescr, params)
+        run_takes_lanes = takes_lanes(qsnam, params)
+        call compenv_o%kill
+        call spproj%kill
+        call qdescr%kill
+        call qsnam%kill
+    end function run_takes_lanes
+
     logical function runs_resident( self )
         class(qsys_env), intent(in) :: self
         runs_resident = self%l_resident
@@ -510,16 +546,17 @@ contains
     ! Runs the jobs of job_descrs on the resident lanes, each on the lane it is dealt to every time (the controller's
     ! dealt_lane), at most at_once lanes at a time, and returns when all are done; a failure stops the run as a
     ! part's does
-    subroutine schedule_dealt_jobs( self, job_descrs, label, at_once )
-        class(qsys_env),  intent(inout) :: self
-        class(chash),     intent(in)    :: job_descrs(:)
-        character(len=*), intent(in)    :: label
-        integer,          intent(in)    :: at_once
+    subroutine schedule_dealt_jobs( self, job_descrs, label, at_once, dirs )
+        class(qsys_env),         intent(inout) :: self
+        class(chash),            intent(in)    :: job_descrs(:)
+        character(len=*),        intent(in)    :: label
+        integer,                 intent(in)    :: at_once
+        class(string), optional, intent(in)    :: dirs(:) ! the directory each job runs in
         character(len=:), allocatable :: failure
         logical :: l_ok
         if( .not. self%l_resident ) THROW_HARD('dealt jobs run on resident lanes; schedule_dealt_jobs')
         call self%start_resident_pool()
-        call self%qscripts%schedule_dealt(self%pool, job_descrs, label, at_once, l_ok, failure)
+        call self%qscripts%schedule_dealt(self%pool, job_descrs, label, at_once, l_ok, failure, dirs)
         if( .not. l_ok ) THROW_HARD(failure)
     end subroutine schedule_dealt_jobs
 

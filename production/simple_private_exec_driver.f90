@@ -91,7 +91,7 @@ contains
         integer,                    intent(out) :: status
         integer(int64),             intent(out) :: gpu_active, gpu_cached
         character(len=:), allocatable :: log, command
-        type(string) :: cwd, logdir
+        type(string) :: logdir
         integer      :: chdir_status
         gpu_active = -1_int64
         gpu_cached = -1_int64
@@ -101,11 +101,9 @@ contains
         if( len(log) < 1 ) return
         logdir = stemname(string(log))
         if( .not. dir_exists(logdir) ) return
-        call simple_getcwd(cwd)
-        if( .not. (logdir == cwd) )then
-            call simple_chdir(logdir, chdir_status)
-            if( chdir_status /= 0 ) return
-        endif
+        ! always, without asking for the current one: the last job's directory may be gone
+        call simple_chdir(logdir, chdir_status)
+        if( chdir_status /= 0 ) return
         call run_private_exec_line(command, log)
         call release_gpu_cache(gpu_active, gpu_cached)
         status = RESIDENT_JOB_OK
@@ -164,6 +162,7 @@ contains
         type(commander_assign_cavgs_states)   :: xassign_cavgs_states
         ! REFINE3D PROGRAMS
         type(commander_refine3D_distr_worker) :: xrefine3D_worker
+        type(commander_refine3D_start)        :: xrefine3D_start
         type(commander_calc_pspec)            :: xcalc_pspec
         type(commander_calc_pspec_assemble)   :: xcalc_pspec_assemble
         type(commander_commit_sigma2)         :: xcommit_sigma2
@@ -258,6 +257,8 @@ contains
                 ! REFINE3D PROGRAMS
             case( 'refine3D' )
                 call xrefine3D_worker%execute(cline)
+            case( 'refine3D_start' )
+                call xrefine3D_start%execute(cline)
             case( 'calc_pspec' )
                 call xcalc_pspec%execute(cline)
             case( 'calc_pspec_assemble' )

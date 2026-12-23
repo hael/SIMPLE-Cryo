@@ -26,7 +26,7 @@ use, intrinsic :: iso_c_binding,           only: c_int
 use simple_posix,                          only: c_usleep
 implicit none
 
-public :: qsys_ctrl, run_all_qsys_ctrl_tests, run_local_submission_tests, dealt_lane
+public :: qsys_ctrl, run_all_qsys_ctrl_tests, run_local_submission_tests, dealt_lane, dealt_log_name
 private
 #include "simple_local_flags.inc"
 
@@ -975,9 +975,9 @@ contains
 
     ! Runs the jobs of job_descrs (label names them in the log) on the pool's lanes, job j on lane dealt_lane(j) and
     ! on no other, a lane's jobs in their order, at most at_once lanes at a time (the lanes in turn beyond that):
-    ! what a lane holds for a job stays with it. ok is .false. (the pool stopped, failure saying why) on a lane's
+    ! what a lane holds for a job stays with it. A job runs in its directory of dirs, else in this one. ok is .false. (the pool stopped, failure saying why) on a lane's
     ! failure or a job rejected or undeclared
-    subroutine schedule_dealt( self, pool, job_descrs, label, at_once, ok, failure )
+    subroutine schedule_dealt( self, pool, job_descrs, label, at_once, ok, failure, dirs )
         class(qsys_ctrl),              intent(inout) :: self
         class(qsys_resident),          intent(inout) :: pool
         class(chash),                  intent(in)    :: job_descrs(:)
@@ -985,6 +985,7 @@ contains
         integer,                       intent(in)    :: at_once
         logical,                       intent(out)   :: ok
         character(len=:), allocatable, intent(out)   :: failure
+        class(string),    optional,    intent(in)    :: dirs(:)
         type(qsys_resident_frame) :: done
         type(resident_part), allocatable :: jobs(:)
         integer,             allocatable :: next(:)
@@ -996,6 +997,9 @@ contains
         ok      = .false.
         failure = ''
         njobs   = size(job_descrs)
+        if( present(dirs) )then
+            if( size(dirs) /= njobs ) THROW_HARD('a directory for each dealt job; schedule_dealt')
+        endif
         nlanes  = pool%get_nlanes()
         ! a pass identity of its own: a DONE of an earlier pass completes nothing
         pass_id = pool%next_pass_id()
@@ -1092,7 +1096,7 @@ contains
             if( pool%get_nthr() > 0 ) call descr%set('nthr', int2str(pool%get_nthr()))
             line = descr%chash2str()
             call descr%kill
-            log  = filepath(string(CWD_GLOB), string(job_log(jjob)))
+            log  = job_log(jjob)
             call del_file(log)
             jobs(jjob)%lane    = jlane
             jobs(jjob)%pid     = pool%get_lane_pid(jlane)
@@ -1104,16 +1108,17 @@ contains
             if( .not. l_sent ) call fail(pool%get_failure())
         end function send_job
 
-        ! a dealt job's log, named for its kind too: a later kind of job on the lane leaves it in place
-        function job_log( jjob ) result( name )
+        ! a dealt job's log, in the directory the job runs in
+        function job_log( jjob ) result( log )
             integer, intent(in) :: jjob
-            character(len=:), allocatable :: name
-            integer :: i
-            name = label
-            do i = 1, len(name)
-                if( name(i:i) == ' ' ) name(i:i) = '_'
-            enddo
-            name = RESIDENT_DEALT_LOG_FBODY//name//'_'//int2str(jjob)//'.log'
+            character(len=:), allocatable :: log
+            type(string) :: fname
+            if( present(dirs) )then
+                fname = filepath(dirs(jjob), string(dealt_log_name(label, jjob)))
+            else
+                fname = filepath(string(CWD_GLOB), string(dealt_log_name(label, jjob)))
+            endif
+            log = fname%to_char()
         end function job_log
 
         subroutine fail( why )
@@ -1147,6 +1152,19 @@ contains
         end subroutine write_dealt_bench
 
     end subroutine schedule_dealt
+
+    ! the name of a dealt job's log, its kind in it: a later kind of job on the lane leaves it in place
+    function dealt_log_name( label, ijob ) result( name )
+        character(len=*), intent(in) :: label
+        integer,          intent(in) :: ijob
+        character(len=:), allocatable :: name
+        integer :: i
+        name = label
+        do i = 1, len(name)
+            if( name(i:i) == ' ' ) name(i:i) = '_'
+        enddo
+        name = RESIDENT_DEALT_LOG_FBODY//name//'_'//int2str(ijob)//'.log'
+    end function dealt_log_name
 
     ! the identity of the last resident pass
     integer(int64) function get_resident_pass_id( self )

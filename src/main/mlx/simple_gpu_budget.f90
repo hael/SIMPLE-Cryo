@@ -60,12 +60,14 @@ contains
         gpu_runtime_reserve = merge(RUNTIME_RESERVE_HOST, RUNTIME_RESERVE_OWN, shares_host)
     end function gpu_runtime_reserve
 
-    ! The parts that share one device: those of nparts that run at once (nconcurrent: the lanes or computing units;
-    ! below 1, all of them), at least one
+    ! The processes that share one device: those of nparts parts that run at once (nconcurrent: the lanes or computing
+    ! units; below 1, all of them), or the nconcurrent whole runs side by side of which one without parts is one
     pure integer function gpu_share_count( nparts, nconcurrent )
         integer, intent(in) :: nparts, nconcurrent
         gpu_share_count = max(1, nparts)
-        if( nconcurrent > 0 ) gpu_share_count = max(1, min(nparts, nconcurrent))
+        if( nconcurrent < 1 ) return
+        gpu_share_count = nconcurrent
+        if( nparts > 1 ) gpu_share_count = min(nparts, nconcurrent)
     end function gpu_share_count
 
     ! One part's share of a device of device_bytes that nparts parts use at once: its even part less the runtime's

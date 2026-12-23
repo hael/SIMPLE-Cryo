@@ -274,6 +274,11 @@ contains
         call push_opt('outfile')
         call push_opt('oritype')
 
+        ! REFINE3D_START, one of several whole refine3D runs side by side; its command line is in its directory
+        call add_private_prg('refine3D_start')
+        ! required keys
+        call push_req('nthr')
+
         ! CALC_PSPEC, for asssembling power spectra for refine3D
         call add_private_prg('calc_pspec')
         ! required keys

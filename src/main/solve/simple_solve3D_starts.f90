@@ -1,19 +1,22 @@
-!@descr: the stage-1 starts of solve3D: run-directory stashes, docked map agreement, the weighted starting volume
-! Stage 1 is run from 2 to STARTS_MAX random starts. Each start's run directory is stashed; the stage maps are
-! docked pairwise in both hands; the pair agreements give each start's signal fraction and weight. The
-! best start's state continues, its volumes replaced by the weighted average of all starts in its frame.
-! The stashes are removed once the average is made.
+!@descr: the stage-1 starts of solve3D: their directories and runs, docked map agreement, the weighted starting volume
+! Stage 1 is run from 2 to STARTS_MAX random starts, each in a directory of its own with its own project file, side
+! by side where the node holds them; the stage maps are docked pairwise in both hands; the pair agreements give each
+! start's signal fraction and weight. The best start's state continues, its volumes replaced by the weighted average
+! of all starts in its frame. The directories are removed once the average is made.
 module simple_solve3D_starts
 use simple_core_module_api
 use simple_cmdline,         only: cmdline
+use simple_commander_base,  only: commander_base
 use simple_image,           only: image
+use simple_bench_io,        only: BENCH_DIR
 use simple_dock_vols,       only: dock_vols
 use simple_volpair_metrics, only: compare_volpair
-use simple_defs_solve3D,    only: STARTS_MAX, STARTS_DIR_BODY, STARTS_REPORT_FNAME, STARTS_DOCK_HP, &
+use simple_defs_solve3D,    only: STARTS_MAX, STARTS_DIR_BODY, STARTS_DISPLAY, STARTS_REPORT_FNAME, STARTS_DOCK_HP, &
     &STARTS_AGREE_HP, STARTS_AGREE_MIN, STARTS_SIGNAL_MAX
 implicit none
 
 public :: solve3D_starts
+public :: run_all_solve3D_starts_tests
 private
 #include "simple_local_flags.inc"
 
@@ -28,27 +31,39 @@ type :: solve3D_starts
     logical,       allocatable :: l_mirr(:,:) ! the better hand of the pair is the mirrored one
     real,          allocatable :: signal(:)   ! a start's signal fraction, from the pair agreements
     real,          allocatable :: weights(:)  ! normalized weights of the average
-    type(cmdline), allocatable :: clines(:)   ! the stage command line: 0 before stage 1, k after start k
+    type(cmdline), allocatable :: clines(:)   ! each start's stage command line, after its run as the run left it
+    type(string),  allocatable :: dirs(:)     ! each start's directory, absolute
+    type(string)               :: rundir      ! the run's directory, absolute
+    type(string)               :: projfile    ! the project file's name in each of them
     logical                    :: l_scored = .false.
   contains
     procedure :: new
-    procedure :: stash
-    procedure :: restore
-    procedure :: keep_cline
-    procedure :: give_cline
+    procedure :: prepare
+    procedure :: enter
+    procedure :: leave
+    procedure :: run
     procedure :: score
+    procedure :: adopt
     procedure :: blend
     procedure :: get_ref
     procedure :: write_report
-    procedure :: remove_stashes
+    procedure :: remove_dirs
     procedure :: kill
 end type solve3D_starts
 
+interface
+    ! white-box tests (submodule simple_solve3D_starts_tester, built only with BUILD_TESTS=ON)
+    module subroutine run_all_solve3D_starts_tests()
+    end subroutine run_all_solve3D_starts_tests
+end interface
+
 contains
 
-    subroutine new( self, nstarts )
+    ! nstarts starts of the project file projfile in the working directory, which is the run's
+    subroutine new( self, nstarts, projfile )
         class(solve3D_starts), intent(inout) :: self
         integer,               intent(in)    :: nstarts
+        class(string),         intent(in)    :: projfile
         integer :: k
         if( nstarts < 2 .or. nstarts > STARTS_MAX ) THROW_HARD('number of starts out of range; new')
         call self%kill
@@ -57,46 +72,117 @@ contains
         allocate(self%l_mirr(self%n,self%n), source=.false.)
         allocate(self%signal(self%n),  source=0.)
         allocate(self%weights(self%n), source=0.)
-        allocate(self%clines(0:self%n))
-        do k = 0, self%n
-            call simple_rmdir(stash_dir(k))
+        allocate(self%clines(self%n), self%dirs(self%n))
+        call simple_getcwd(self%rundir)
+        self%projfile = basename(projfile)
+        do k = 1, self%n
+            self%dirs(k) = self%rundir//'/'//STARTS_DIR_BODY//int2str(k)
+            call simple_rmdir(self%dirs(k))
         enddo
     end subroutine new
 
-    type(string) function stash_dir( k ) result( dir )
+    type(string) function start_dir( k ) result( dir )
         integer, intent(in) :: k
         dir = STARTS_DIR_BODY//int2str(k)//'/'
-    end function stash_dir
+    end function start_dir
 
-    ! copy every regular file of the run directory to stash k
-    subroutine stash( self, k )
-        class(solve3D_starts), intent(in) :: self
-        integer,               intent(in) :: k
+    ! start k's directory: a copy of every regular file of the run directory, the project file made its own, and the
+    ! stage's command line with the files it names in the run directory replaced by the copies
+    subroutine prepare( self, k, cline )
+        class(solve3D_starts), intent(inout) :: self
+        integer,               intent(in)    :: k
+        class(cmdline),        intent(in)    :: cline
         type(string), allocatable :: files(:)
-        type(string) :: dir
-        integer      :: i
-        if( k < 0 .or. k > self%n ) THROW_HARD('stash index out of range; stash')
-        dir = stash_dir(k)
-        call simple_rmdir(dir)
-        call simple_mkdir(dir)
+        integer :: i
+        if( k < 1 .or. k > self%n ) THROW_HARD('start out of range; prepare')
+        call simple_mkdir(self%dirs(k))
         call simple_list_files('*', files)
         do i = 1, size(files)
-            call simple_copy_file(files(i), dir//files(i))
+            call simple_copy_file(files(i), self%dirs(k)//'/'//files(i))
         enddo
-        if( allocated(files) ) deallocate(files)
-    end subroutine stash
+        call move_project(self%dirs(k)//'/'//self%projfile, self%rundir, self%dirs(k))
+        self%clines(k) = cline
+        call move_cline(self%clines(k), self%rundir, self%dirs(k))
+        call self%clines(k)%set('projfile', self%dirs(k)//'/'//self%projfile)
+        call self%clines(k)%delete('endit')
+    end subroutine prepare
 
-    ! make the regular files of the run directory those of stash k: files the stash lacks are removed, files that
-    ! differ are copied back
-    subroutine restore( self, k )
+    ! the working directory becomes start k's until leave
+    subroutine enter( self, k )
         class(solve3D_starts), intent(in) :: self
         integer,               intent(in) :: k
+        if( k < 1 .or. k > self%n ) THROW_HARD('start out of range; enter')
+        call simple_chdir(self%dirs(k))
+        CWD_GLOB = self%dirs(k)%to_char()
+    end subroutine enter
+
+    subroutine leave( self )
+        class(solve3D_starts), intent(in) :: self
+        call simple_chdir(self%rundir)
+        CWD_GLOB = self%rundir%to_char()
+    end subroutine leave
+
+    ! Every start's refine3D in its directory: side by side on the resident lanes where at least two fit at once, in
+    ! turn in this process's layout otherwise
+    subroutine run( self, xrefine3D )
+        use simple_refine3D_starts, only: run_refine3D_starts
+        class(solve3D_starts), intent(inout) :: self
+        class(commander_base), intent(inout) :: xrefine3D
+        type(string), allocatable :: logs(:)
+        type(string) :: display
+        integer      :: k
+        logical      :: l_ran
+        call run_refine3D_starts(self%dirs, self%clines, logs, l_ran)
+        do k = 1, self%n
+            write(logfhandle,'(A)') '>>>'
+            write(logfhandle,'(A,I2,A,I2)') '>>> SOLVE3D STAGE-1 START ', k, ' OF ', self%n
+            if( l_ran )then
+                call show_log(logs(k))
+                call del_file(logs(k))
+            else
+                call self%enter(k)
+                call xrefine3D%execute(self%clines(k))
+                call self%leave
+            endif
+            ! the starts may end at different iterations: their displays are averaged under one name
+            display = start_dir(k)//last_display(self%clines(k))
+            if( file_exists(display) ) call simple_copy_file(display, start_dir(k)//STARTS_DISPLAY)
+        enddo
+    end subroutine run
+
+    ! the display the last iteration of the run that left cline wrote
+    type(string) function last_display( cline ) result( fname )
+        use simple_refine3D_fnames, only: refine3D_iter_vol_fname
+        class(cmdline), intent(in) :: cline
+        fname = refine3D_iter_vol_fname(1, cline%get_iarg('endit'), PPROC_SUFFIX)
+    end function last_display
+
+    ! the text of a start's log in this run's
+    subroutine show_log( fname )
+        class(string), intent(in) :: fname
+        character(len=XLONGSTRLEN) :: line
+        integer                    :: funit, io_stat
+        call fopen(funit, file=fname, status='OLD', action='READ', iostat=io_stat)
+        if( io_stat /= 0 ) return
+        do
+            read(funit,'(A)',iostat=io_stat) line
+            if( io_stat /= 0 ) exit
+            write(logfhandle,'(A)') trim(line)
+        enddo
+        call fclose(funit)
+    end subroutine show_log
+
+    ! The continuing start's state becomes the run's: the regular files of the run directory are made those of the
+    ! start's (files it lacks are removed, files that differ copied), the project and the command line name them here
+    subroutine adopt( self, cline )
+        class(solve3D_starts), intent(in)    :: self
+        type(cmdline),         intent(inout) :: cline
         type(string), allocatable :: files(:)
         type(string) :: dir, fname
         integer      :: i
-        if( k < 0 .or. k > self%n ) THROW_HARD('stash index out of range; restore')
-        dir = stash_dir(k)
-        if( .not. dir_exists(dir) ) THROW_HARD('stash directory missing; restore')
+        if( .not. self%l_scored ) THROW_HARD('the starts are not scored; adopt')
+        dir = start_dir(self%iref)
+        if( .not. dir_exists(dir) ) THROW_HARD('directory of a start missing; adopt')
         call simple_list_files('*', files)
         do i = 1, size(files)
             if( .not. file_exists(dir//files(i)) ) call del_file(files(i))
@@ -107,26 +193,52 @@ contains
             if( files_identical(files(i), fname) ) cycle
             call simple_copy_file(files(i), fname)
         enddo
-        if( allocated(files) ) deallocate(files)
-    end subroutine restore
+        call move_project(self%rundir//'/'//self%projfile, self%dirs(self%iref), self%rundir)
+        cline = self%clines(self%iref)
+        call move_cline(cline, self%dirs(self%iref), self%rundir)
+        call cline%set('projfile', self%rundir//'/'//self%projfile)
+    end subroutine adopt
 
-    subroutine keep_cline( self, k, cline )
-        class(solve3D_starts), intent(inout) :: self
-        integer,               intent(in)    :: k
-        class(cmdline),        intent(in)    :: cline
-        if( k < 0 .or. k > self%n ) THROW_HARD('index out of range; keep_cline')
-        self%clines(k) = cline
-    end subroutine keep_cline
+    ! the project file, copied from directory from to directory to, belongs to the latter: its own path and those of
+    ! the maps and curves it registers there
+    subroutine move_project( projfile, from, to )
+        use simple_projfile_utils, only: remap_project_paths
+        use simple_sp_project,     only: sp_project
+        class(string), intent(in) :: projfile, from, to
+        type(sp_project) :: spproj
+        integer          :: nmoved
+        call spproj%read_segment('projinfo', projfile)
+        call spproj%read_segment('out',      projfile)
+        call spproj%update_projinfo(projfile)
+        call spproj%write_segment_inside('projinfo', projfile)
+        if( spproj%os_out%get_noris() > 0 )then
+            call remap_project_paths(spproj, from, to, nmoved, scope='vol', require_match=.false., quiet=.true.)
+            if( nmoved > 0 ) call spproj%write_segment_inside('out', projfile)
+        endif
+        call spproj%kill
+    end subroutine move_project
 
-    subroutine give_cline( self, k, cline )
-        class(solve3D_starts), intent(in)    :: self
-        integer,               intent(in)    :: k
-        type(cmdline),         intent(inout) :: cline
-        if( k < 0 .or. k > self%n ) THROW_HARD('index out of range; give_cline')
-        cline = self%clines(k)
-    end subroutine give_cline
+    ! the values of cline that name a file of directory from name its copy in directory to
+    subroutine move_cline( cline, from, to )
+        class(cmdline), intent(inout) :: cline
+        class(string),  intent(in)    :: from, to
+        type(string), allocatable :: keys(:)
+        type(string) :: val, path, copy
+        integer      :: i
+        keys = cline%get_keys()
+        do i = 1, size(keys)
+            if( .not. cline%is_text(keys(i)%to_char()) ) cycle
+            val = cline%get_carg(keys(i)%to_char())
+            if( index(val%to_char(), '/') == 0 ) cycle
+            if( .not. file_exists(val) ) cycle
+            path = simple_abspath(val)
+            if( stemname(path) /= from ) cycle
+            copy = to//'/'//basename(path)
+            if( file_exists(copy) ) call cline%set(keys(i)%to_char(), copy)
+        enddo
+    end subroutine move_cline
 
-    ! Pair agreements of the starts' stage maps (the stage-1 state map in each stash), each start's signal fraction and
+    ! Pair agreements of the starts' stage maps (the stage-1 state map in each directory), each start's signal fraction and
     ! weight, and the start that continues. With maps of one signal and independent errors the agreement of a
     ! pair is the product of the two signal amplitudes c: log agree(i,j) = log c(i) + log c(j), solved by least
     ! squares (exact for three starts: signal(i) = agree(i,j)*agree(i,k)/agree(j,k)); two starts share theirs.
@@ -140,7 +252,7 @@ contains
         logical         :: l_m
         do i = 1, self%n - 1
             do j = i + 1, self%n
-                call dock_pair(docker, stash_dir(i)//snapshot, stash_dir(j)//snapshot, smpd, lp, mskdiam, a, l_m)
+                call dock_pair(docker, start_dir(i)//snapshot, start_dir(j)//snapshot, smpd, lp, mskdiam, a, l_m)
                 call docker%kill
                 a = min(1., max(STARTS_AGREE_MIN, a))
                 self%agree(i,j)  = a
@@ -244,7 +356,7 @@ contains
     end subroutine mirror_vol
 
     ! Replace each volume of vols in the run directory, which holds the continuing start's state, by the
-    ! weighted average of the starts' volumes in that start's frame; a volume a stash lacks is left as it is
+    ! weighted average of the starts' volumes in that start's frame; a volume a start lacks is left as it is
     subroutine blend( self, snapshot, vols, smpd, lp, mskdiam )
         class(solve3D_starts), intent(inout) :: self
         class(string),         intent(in)    :: snapshot, vols(:)
@@ -260,9 +372,9 @@ contains
         call find_ldim_nptcls(snapshot, ldim_snap, nptcls)
         do j = 1, self%n
             if( j == self%iref ) cycle
-            call dock_pair(docker, snapshot, stash_dir(j)//snapshot, smpd, lp, mskdiam, a, l_m)
+            call dock_pair(docker, snapshot, start_dir(j)//snapshot, smpd, lp, mskdiam, a, l_m)
             do iv = 1, size(vols)
-                src = stash_dir(j)//vols(iv)
+                src = start_dir(j)//vols(iv)
                 rot = rot_fname(j, iv)
                 if( .not. file_exists(src) ) cycle
                 call find_ldim_nptcls(src, ldim, nptcls)
@@ -337,13 +449,21 @@ contains
         call fclose(funit)
     end subroutine write_report
 
-    subroutine remove_stashes( self )
+    ! the starts' directories go; each start's bench records stay under the run's
+    subroutine remove_dirs( self )
         class(solve3D_starts), intent(in) :: self
-        integer :: k
-        do k = 0, self%n
-            call simple_rmdir(stash_dir(k))
+        type(string) :: bench
+        integer      :: k
+        do k = 1, self%n
+            bench = start_dir(k)//BENCH_DIR
+            if( dir_exists(bench) )then
+                call simple_mkdir(string(BENCH_DIR))
+                call simple_rmdir(string(BENCH_DIR//'/'//STARTS_DIR_BODY//int2str(k)))
+                call simple_rename(bench, string(BENCH_DIR//'/'//STARTS_DIR_BODY//int2str(k)))
+            endif
+            call simple_rmdir(self%dirs(k))
         enddo
-    end subroutine remove_stashes
+    end subroutine remove_dirs
 
     subroutine kill( self )
         class(solve3D_starts), intent(inout) :: self
@@ -354,6 +474,7 @@ contains
             enddo
             deallocate(self%clines)
         endif
+        if( allocated(self%dirs)    ) deallocate(self%dirs)
         if( allocated(self%agree)   ) deallocate(self%agree)
         if( allocated(self%l_mirr)  ) deallocate(self%l_mirr)
         if( allocated(self%signal)  ) deallocate(self%signal)

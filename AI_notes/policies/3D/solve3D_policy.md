@@ -1119,10 +1119,23 @@ before symmetry processing and the next stage's change of sampling. A boundary
 reconstruction for a later stage uses the input stem `startvol_stateSS_stageNN`
 (a working input of the next stage, not an output). With multiple starts, the
 stage-1 display is the weighted average of the starts' displays in the continuing
-start's frame; the per-start copies of the run directory are removed once it is
+start's frame; the starts' directories are removed once it is
 made, and `stage1_starts.txt` keeps the agreement matrix and the weights. The
 snapshot itself is taken before the average rewrites the volumes, because the
 reference-set record it validates stores their content digests.
+
+Each start of `nstarts > 1` runs in a directory of its own, `stage1_start<k>`: a
+copy of the run directory with its own project file, whose paths and command line
+name the copies (`solve3D_starts%prepare`). The master draws the starts' random
+orientations and noise volumes there, in the starts' order, before any runs. It
+stays the only writer of the run's project: the continuing start's files, poses
+and command line are taken back after the scoring (`adopt`). Each start is a whole
+shared-memory `refine3D`, one job on one resident lane, as many at once as the plan
+holds ([resources policy](../resources_policy.md)); its command line travels as a
+file, so no value is rounded. The starts run in turn, in the run's own layout, on a
+cluster queue, under `script=yes` and where no two fit at once. A start's result
+does not depend on which of the two it was. A failed start stops the run with the
+path of its log; the logs of finished starts are appended to the run's in order.
 
 Final outputs use the `rec_final_stateSS` stem. A particle final (solve3D,
 refine3D_auto, refine3D_states, classify3D_refs) delivers the set of

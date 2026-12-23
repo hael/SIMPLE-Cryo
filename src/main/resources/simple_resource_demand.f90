@@ -24,6 +24,7 @@ type :: demand
     procedure :: new
     procedure :: add_host
     procedure :: add_device
+    procedure :: add_demand
     procedure :: role_name
     procedure :: host_bytes
     procedure :: device_bytes
@@ -62,6 +63,16 @@ contains
         integer,          intent(in)    :: scaling
         call self%add_term(name, nbytes, scaling, .true.)
     end subroutine add_device
+
+    ! every term of other, for a process that takes both roles
+    subroutine add_demand( self, other )
+        class(demand), intent(inout) :: self
+        class(demand), intent(in)    :: other
+        integer :: i
+        do i = 1, other%nterms
+            call self%add_term(trim(other%names(i)), other%bytes(i), other%scaling(i), other%on_device(i))
+        end do
+    end subroutine add_demand
 
     subroutine add_term( self, name, nbytes, scaling, l_device )
         class(demand),    intent(inout) :: self

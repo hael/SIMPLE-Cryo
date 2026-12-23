@@ -11,6 +11,7 @@ use simple_cmdline,                only: cmdline
 use simple_parameters,             only: parameters
 use simple_sp_project,             only: sp_project
 use simple_string,                 only: string
+use simple_map_reduce,             only: runs_side_by_side
 implicit none
 
 public :: master_threads, set_master_threads, ptcl_buffer_budget, ptcl_buffer_share
@@ -61,7 +62,9 @@ contains
                 job_memory_mb = spproj%compenv%get_int(1, 'job_memory_per_task')
             endif
         endif
-        budget = ptcl_buffer_share(params%nparts, qsys%to_char(), job_memory_mb, alloc)
+        ! a whole run beside others counts them as its parts
+        budget = ptcl_buffer_share(max(params%nparts, runs_side_by_side(params%nparts, params%ncunits)), qsys%to_char(), &
+            &job_memory_mb, alloc)
     end function ptcl_buffer_budget
 
     ! the particle buffer's budget in bytes of one process of a run of nparts parts: a part of a planned layout has

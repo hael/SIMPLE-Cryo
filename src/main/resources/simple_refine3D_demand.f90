@@ -8,6 +8,7 @@ implicit none
 
 public :: refine3D_part_demand, refine3D_master_demand, refine3D_state_demand, refine3D_final_demand
 public :: plan_refine3D, admit_refine3D, plan_children, plan_allowed, looks_at_gpu
+public :: plan_refine3D_starts, plan_starts_allowed
 private
 
 contains
@@ -230,6 +231,85 @@ contains
         call survey%kill
     end subroutine plan_children
 
+    ! The plan of nstarts whole runs of the refine3D that params describes, side by side on this node: the cores its
+    ! layout would take (nthr for each part at once, every core where no team is given or the layout is planned), under
+    ! ncpus. The plan does not fit where fewer than two would run at once
+    subroutine plan_refine3D_starts( params, nstarts, plan )
+        use simple_node,          only: node, allowance
+        use simple_resource_plan, only: resource_plan
+        class(parameters),    intent(in)    :: params
+        integer,              intent(in)    :: nstarts
+        class(resource_plan), intent(inout) :: plan
+        type(node)      :: survey
+        type(allowance) :: allowed
+        integer         :: ncores
+        ncores = params%ncpus
+        if( params%nparts > 0 .and. .not. params%l_nthr_absent )then
+            ncores = params%nthr * max(1, min(params%ncunits, params%nparts))
+            if( params%ncpus > 0 ) ncores = min(ncores, params%ncpus)
+        endif
+        call survey%new(look_gpu=looks_at_gpu(params))
+        call allowed%new(survey, ncores, params%ngpus)
+        call plan_starts_allowed(params, allowed, max(0_int64, survey%own_footprint_bytes()), nstarts, plan)
+        call allowed%kill
+        call survey%kill
+    end subroutine plan_refine3D_starts
+
+    ! The plan of nstarts whole runs under an allowance: as many at once as finish them in the fewest rounds, the fewest
+    ! such lanes, each with an even part of the cores (RES_LANE_MIN_NTHR threads or the given team, if smaller). A run
+    ! is charged its iteration and its assembly and holds what this process holds (held bytes); on the GPU its share of
+    ! the device holds its PCG, its model cube and its insertion, as it would alone. Not fitting: fewer than two at once
+    subroutine plan_starts_allowed( params, allowed, held, nstarts, plan )
+        use simple_node,           only: allowance
+        use simple_resource_plan,  only: resource_plan, PLAN_NO_CORES
+        use simple_defs_resources, only: RES_SAFETY_PART, RES_SAFETY_MASTER, RES_LANE_MIN_NTHR
+        class(parameters),    intent(in)    :: params
+        class(allowance),     intent(in)    :: allowed
+        integer(int64),       intent(in)    :: held
+        integer,              intent(in)    :: nstarts
+        class(resource_plan), intent(inout) :: plan
+        type(demand) :: run_cpu, run_gpu, assembly, unused, waiting
+        character(len=:), allocatable :: why
+        integer :: least, nlanes, nupd
+        logical :: l_gpu, l_pcg, l_fits
+        call plan%refuse(PLAN_NO_CORES, 'the cores hold one run at a time')
+        l_gpu = trim(params%mlx) /= 'no' .and. allowed%gpus() > 0
+        least = RES_LANE_MIN_NTHR
+        if( .not. params%l_nthr_absent ) least = max(1, min(least, params%nthr))
+        nupd  = updated_ptcls(params)
+        call run_cpu%new('run')
+        call run_gpu%new('run')
+        call waiting%new('master')
+        do nlanes = min(nstarts, allowed%cores() / least), 2, -1
+            if( rounds(nlanes - 1) == rounds(nlanes) ) cycle
+            if( l_gpu )then
+                call master_gpu_fit(allowed, params%box_crop, .true., l_pcg, l_fits, why, nsharers=nlanes)
+                if( l_fits ) l_fits = lanes_insert_fit(allowed, nlanes, params%box_crop, why)
+                if( .not. l_fits ) cycle
+            endif
+            call planned_demands(params, nupd, allowed%team(nlanes), l_gpu, l_gpu, .false., nlanes, held, run_cpu, run_gpu, &
+                &assembly, unused)
+            call run_cpu%add_demand(assembly)
+            call run_gpu%add_demand(assembly)
+            call plan%new(allowed, nlanes, run_cpu, run_gpu, waiting, RES_SAFETY_PART, RES_SAFETY_MASTER, nupd, l_gpu)
+            if( plan%fits() ) exit
+        end do
+        call run_cpu%kill
+        call run_gpu%kill
+        call assembly%kill
+        call unused%kill
+        call waiting%kill
+
+    contains
+
+        ! the most runs any of n lanes takes
+        pure integer function rounds( n )
+            integer, intent(in) :: n
+            rounds = (nstarts + n - 1) / n
+        end function rounds
+
+    end subroutine plan_starts_allowed
+
     ! whether a plan looks at the node's GPU: the key asks for it, the caps leave one and the build has the route
     logical function looks_at_gpu( params )
         use simple_compute_route, only: gpu_route_built
@@ -353,8 +433,8 @@ contains
     ! The PCG and the model on the device alone, as the master's steps run (no part shares the device then) or one lane's
     ! PCG at its turn: l_pcg, rec_device_fit of the twice padded box against the device less the runtime's reserve and
     ! the largest buffer; l_fits, that and, for refine3D (l_model), the model's cube beside the PCG's resident vectors
-    ! (projector_volume_fit), why its bytes
-    subroutine master_gpu_fit( allowed, box, l_model, l_pcg, l_fits, why )
+    ! (projector_volume_fit), why its bytes. nsharers: the share of one of that many whole runs at once instead
+    subroutine master_gpu_fit( allowed, box, l_model, l_pcg, l_fits, why, nsharers )
         use simple_node,             only: allowance
         use simple_defs,             only: OSMPL_PAD_FAC, KBWINSZ
         use simple_gpu_budget,       only: gpu_budget
@@ -365,10 +445,13 @@ contains
         logical,                       intent(in)  :: l_model
         logical,                       intent(out) :: l_pcg, l_fits
         character(len=:), allocatable, intent(out) :: why
+        integer,          optional,    intent(in)  :: nsharers
         type(gpu_budget) :: budget
         integer(int64)   :: share, need, room
-        integer          :: status
-        call budget%new(allowed%device_bytes(), allowed%largest_buffer_bytes(), 1, allowed%shares_host())
+        integer          :: status, nshare
+        nshare = 1
+        if( present(nsharers) ) nshare = nsharers
+        call budget%new(allowed%device_bytes(), allowed%largest_buffer_bytes(), nshare, allowed%shares_host())
         ! as the master's pass fits them: a device that does not report its memory refuses nothing
         share = -1_int64
         if( budget%device_memory() > 0 ) share = budget%share_bytes()

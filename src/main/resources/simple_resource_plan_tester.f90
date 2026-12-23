@@ -20,6 +20,7 @@ contains
         call test_plan_table
         call test_given_team
         call test_planned_iteration
+        call test_planned_starts
         call test_planned_children
         call test_admission
         call test_pcg_fit_limits
@@ -289,6 +290,70 @@ contains
         call allowed%kill
         call described%kill
     end subroutine test_planned_iteration
+
+    ! Whole runs side by side on a described node: as many at once as finish in the fewest rounds, on the fewest such
+    ! lanes, with even teams; none side by side where the cores or the memory hold one, and no GPU lanes a small card
+    ! cannot serve
+    subroutine test_planned_starts()
+        use simple_parameters,      only: parameters
+        use simple_refine3D_demand, only: plan_starts_allowed
+        class(parameters), allocatable :: params
+        type(resource_plan) :: plan
+        write(*,'(A)') 'test_planned_starts'
+        allocate(params)
+        params%nptcls        = 5000
+        params%nspace        = 500
+        params%box           = 256
+        params%smpd          = 1.3
+        params%box_crop      = 88
+        params%box_croppd    = 176
+        params%smpd_crop     = 3.78
+        params%pftsz         = 72
+        params%kfromto       = [2,20]
+        params%msk_crop      = 24.
+        params%trs           = 5.
+        params%shift_sigma   = 3.
+        params%fromp         = 1
+        params%top           = params%nptcls
+        params%pgrp          = 'c1'
+        params%refine        = 'prob_neigh'
+        params%mlx           = 'no'
+        params%l_nthr_absent = .true.
+        call expect(30, 128, 0, 3, 3, 10, 'three starts on 30 cores')
+        call expect(30, 128, 0, 5, 5, 6,  'five starts on 30 cores')
+        call expect(24, 128, 0, 5, 3, 8,  'five starts on 24 cores: four lanes would take two rounds as three do')
+        call expect(12, 128, 0, 3, 2, 6,  'three starts on 12 cores')
+        call expect(8,  128, 0, 3, 0, 0,  'eight cores hold one team of five')
+        call expect(30, 2,   0, 3, 0, 0,  'memory for less than two')
+        ! a given team smaller than the least makes lanes of its own size
+        params%nthr          = 1
+        params%l_nthr_absent = .false.
+        call expect(3,  128, 0, 3, 3, 1,  'three lanes of one given thread')
+        call expect(1,  128, 0, 3, 0, 0,  'one core')
+        params%l_nthr_absent = .true.
+        params%mlx           = 'yes'
+        call expect(30, 128, 64, 3, 3, 10, 'three starts share a large card')
+        call assert_int(3, plan%gpu_lanes(), 'on the GPU')
+        call expect(30, 128, 1, 3, 0, 0,   'a card of 1 GB holds no two')
+        call plan%kill
+
+    contains
+
+        subroutine expect( ncores, host_gb, card_gb, nstarts, nlanes, team, what )
+            integer,          intent(in) :: ncores, host_gb, card_gb, nstarts, nlanes, team
+            character(len=*), intent(in) :: what
+            type(node)      :: described
+            type(allowance) :: allowed
+            call described%new_described(ncores, host_gb * GB, 0_int64, merge(1, 0, card_gb > 0), card_gb * GB, .false.)
+            call allowed%new(described, 0, -1)
+            call plan_starts_allowed(params, allowed, GB / 10_int64, nstarts, plan)
+            call assert_true(plan%fits() .eqv. (nlanes > 0), what//': side by side or not')
+            if( nlanes < 1 .or. .not. plan%fits() ) return
+            call assert_int(nlanes, plan%lanes(), what//': the lanes')
+            call assert_int(team, plan%lane_threads(), what//': their threads')
+        end subroutine expect
+
+    end subroutine test_planned_starts
 
     ! solve3D's children on the GPU at a box of 240 on a described workstation of 112 processors with a card of
     ! 47.8 GiB: the insertion's work counts the blocks of its half lattice that the planes' sphere reaches (counted

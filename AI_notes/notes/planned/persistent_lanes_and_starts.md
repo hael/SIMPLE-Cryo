@@ -174,3 +174,38 @@ Wall time of `solve3D`, one run each: bgal 97.2 s to 94.9 s, strep 63.7 s to 58.
 A lane's resident set at the start of a part reaches 4.4 GB late in bgal, against 3.0 GB in the base.
 
 Not verified: Linux (the reading of another process's memory there is new code, not yet compiled) and CUDA.
+
+### Phase 2, 2026-12-22: starts side by side, done on the M5
+
+- A start is a whole shared-memory `refine3D`, one job on one lane, in its own directory (`simple_refine3D_starts.f90`;
+  private program `refine3D_start`). The directories and what the run takes back are `simple_solve3D_starts.f90`'s.
+- The master draws every start's orientations and volumes before any runs. With `nstarts > 1` starts 2 and on therefore
+  differ from the base's, as section 6 allows.
+- The planner's count: `plan_refine3D_starts`. Three starts on the M5 take three lanes of 10 threads, on both routes.
+- Found on the way: a lane whose last job's directory had been removed reported an error at its next job, which then
+  ran. A lane now changes to a job's directory without asking for its current one.
+
+| Check | Result |
+| --- | --- |
+| Three starts on three lanes against the same three in turn, `mlx=no`, one thread | every map, curve, sigma2 file and project record the same; only paths and timings differ |
+| `nstarts=1`, strep `solve3D`, every stage, `mlx=no`, one thread, against the base | 155 payloads, none differ (build before the lane's directory fix) |
+| Five starts on three lanes | finish |
+| A lane killed inside a start | the run stops with the lane, the start and its log's path; no lane left |
+| `nparts=0`; two starts where the cores hold one | three at once; in turn |
+| Whole `solve3D`, bgal, three starts, `mlx=yes` | ends normally on one set of lanes, 100.6 s |
+| `forked_process`, `unit_parallel`, `unit_reconstruction`, `unit_core`, `unit_ui`, fast gate | pass |
+
+Stage 1 with three starts, `nparts=3 ncunits=3 nthr=10`, wall time in seconds, every run made:
+
+| Data, route | In turn (Phase 1's build) | Side by side | Of which the starts |
+| --- | ---: | ---: | ---: |
+| beta-galactosidase, `mlx=yes` | 28.7 | 18.9, 20.3, 29.7 | 10 |
+| beta-galactosidase, `mlx=no` | 33.3, 37.7 | 22.9, 24.5, 32.8 | 13 |
+| streptavidin, `mlx=yes` | 35.0 | 24.4 | 13 |
+| streptavidin, `mlx=no` | 49.3 | 31.4 | 23 |
+
+The rest of stage 1 is the docking of the starts, 8 to 20 s for three and about 40 s for five on a busy machine. It is
+now up to half of the stage or more, and its spread is the spread of the table. The docks run one after another at about
+0.6 s each, no faster on 30 threads than on 10, and the average docks again the pairs that the scoring docked.
+
+Not verified: Linux, CUDA, a cluster queue. `script=yes` only writes the job script, as before.

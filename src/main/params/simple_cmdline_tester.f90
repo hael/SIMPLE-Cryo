@@ -24,7 +24,44 @@ contains
         call test_gen_job_descr()
         call test_read_line_typed_values()
         call test_set_from_text_and_copy_arg()
+        call test_file_round_trip()
     end subroutine run_all_cmdline_tests
+
+    ! a command line comes back from its file as it was: the reals to the last bit, a text with blanks, the order
+    subroutine test_file_round_trip()
+        use simple_syslib, only: del_file
+        type(cmdline) :: cline, back
+        type(string)  :: fname, val
+        type(string), allocatable :: keys(:), keys_back(:)
+        integer :: i
+        write(*,'(A)') 'test_file_round_trip'
+        fname = 'cmdline_round_trip.txt'
+        call cline%set('lp',       1.d0 / 3.d0)
+        call cline%set('trs',      -2.7182818e-7)
+        call cline%set('maxits',   20)
+        call cline%set('projfile', '/a dir/of blanks.simple')
+        call cline%set('mkdir',    'no')
+        call cline%write_file(fname)
+        call back%set('nspace', 1)
+        call back%read_file(fname)
+        call assert_int(5, back%get_argcnt(), 'the five keys and no older one')
+        call assert_true(back%get_rarg('lp') == cline%get_rarg('lp'), 'a third comes back to its last bit')
+        call assert_true(back%get_rarg('trs') == cline%get_rarg('trs'), 'so does a small negative number')
+        call assert_int(20, back%get_iarg('maxits'), 'an integer')
+        val = back%get_carg('projfile')
+        call assert_char('/a dir/of blanks.simple', val%to_char(), 'a text with blanks')
+        call assert_true(back%is_text('mkdir'), 'a text key is text')
+        call assert_false(back%is_text('lp'), 'a number is not')
+        call assert_false(back%is_text('nspace'), 'nor is a key that is absent')
+        keys      = cline%get_keys()
+        keys_back = back%get_keys()
+        do i = 1, size(keys)
+            call assert_true(keys(i) == keys_back(i), 'the order of the keys')
+        enddo
+        call del_file(fname)
+        call cline%kill
+        call back%kill
+    end subroutine test_file_round_trip
 
     !-----------------------------------------
     ! 1. basic setters / numeric getters

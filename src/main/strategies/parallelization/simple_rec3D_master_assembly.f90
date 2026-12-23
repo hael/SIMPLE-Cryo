@@ -3,6 +3,7 @@ submodule (simple_rec3D_master) simple_rec3D_master_assembly
 use simple_defs,               only: logfhandle, OSMPL_PAD_FAC
 use simple_defs_fname,         only: MRC_EXT, PPROC_SUFFIX
 use simple_gpu_open,           only: open_gpu_route
+use simple_map_reduce,         only: runs_side_by_side
 use simple_memory_monitor,     only: mem_monitor_is_enabled
 use simple_nu_filter_device,   only: NU_DEVICE_LABELS
 use simple_rec3D_exec,         only: build_rec_state_support, commit_rec_states, rec3D_master_nthr, rec_raw_provenance, &
@@ -126,8 +127,8 @@ contains
             ! the route after the device's setup: logged only when it fell back to the host
             call self%gpu_pass%log_fallback('PCG')
         else
-            ! the master solves alone: no part shares the device then; the PCG device runs no custom kernel
-            call open_gpu_route(self%params%mlx, .false., 1, self%rec_route, self%rec_budget, self%rec_traffic)
+            ! no part shares the device then, the whole runs beside this one do; the PCG device runs no custom kernel
+            call open_gpu_route(self%params%mlx, .false., runs_side_by_side(self%params%nparts, self%params%ncunits), self%rec_route, self%rec_budget, self%rec_traffic)
             ! the session holds the GPU and the PCG's cache limit through the sequential half solves
             if( self%rec_route%on_gpu() )then
                 call self%rec_session%new(rec_status, rec_message)
