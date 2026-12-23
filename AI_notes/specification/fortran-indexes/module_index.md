@@ -3659,10 +3659,15 @@ Public symbols:
 - `commander_automask` — type
 - `commander_automask2D` — type
 - `commander_mask` — type
+- `commander_maskops` — type
 - `exec_auto_spher_mask` — subroutine
 - `exec_automask` — subroutine
 - `exec_automask2D` — subroutine
 - `exec_mask` — subroutine
+- `exec_maskops` — subroutine
+
+Private symbols:
+- `run_automask` — subroutine
 
 ---
 ## Module: simple_commanders_mic_subset
@@ -4085,6 +4090,7 @@ Files:
 Uses:
 - `simple_commanders_api`
 - `simple_gui_communicator`
+- `simple_ptcl_consolidation`
 - `simple_starproject`
 - `simple_stream_watcher`
 
@@ -4107,11 +4113,6 @@ Public symbols:
 - `exec_scale_project` — subroutine
 - `exec_split_stack` — subroutine
 - `exec_zero_project_shifts` — subroutine
-
-Local symbols (enclosing procedure scope):
-- `exec_consolidate_particles::copy_run` — subroutine
-- `exec_consolidate_particles::open_src` — subroutine
-- `exec_consolidate_particles::report_progress` — subroutine
 
 ---
 ## Module: simple_commanders_ptcl_subset
@@ -4148,6 +4149,7 @@ Uses:
 - `simple_builder`
 - `simple_commanders_api`
 - `simple_matcher_2dprep`
+- `simple_memory_monitor`
 - `simple_parameters`
 - `simple_rec3d_exec`
 - `simple_rec3d_strategy`
@@ -4583,6 +4585,7 @@ Uses:
 - `simple_ptcl_layout`
 - `simple_refine3d_fnames`
 - `simple_resource_plan`
+- `simple_sigma2_bootstrap`
 - `simple_sigma2_state`
 - `simple_sigma2_state_file`
 - `simple_solve3d_addon_report`
@@ -4631,6 +4634,7 @@ Local symbols (enclosing procedure scope):
 - `exec_solve3D::reset_ptcl3D_from_ptcl2D_selection` — subroutine
 - `exec_solve3D::run_missing_update` — subroutine
 - `exec_solve3D::run_multistate_final_assignment` — subroutine
+- `exec_solve3D::seed_starts_sigma2` — subroutine
 - `exec_solve3D::set_balance_default` — subroutine
 - `exec_solve3D::stage1_last_display` — function
 - `exec_solve3D::start_from_frozen_artifact` — subroutine
@@ -5711,6 +5715,7 @@ Local symbols (enclosing procedure scope):
 - `run_solve3D_addon_nu_final::run_case` — subroutine
 - `test_consensus_command::check_joint` — subroutine
 - `test_consensus_command::check_legacy_report` — subroutine
+- `test_consensus_command::check_package` — subroutine
 - `test_consensus_command::check_project_angles` — subroutine
 - `test_consensus_command::check_reference_report` — subroutine
 - `test_consensus_command::fixture` — subroutine
@@ -11193,6 +11198,7 @@ Public symbols:
 - `gpu_runtime_reserve` — function
 - `gpu_share_bytes` — function
 - `gpu_share_count` — function
+- `gpu_work_charge` — function
 
 Private symbols:
 - `cache_bytes` — function
@@ -13793,6 +13799,7 @@ Private symbols:
 - `symmetric_2d` — function
 - `symmetric_3d` — function
 - `test_automask2D_mskdiam` — subroutine
+- `test_automask3D_fill_holes` — subroutine
 - `test_bounds_from_mask3D` — subroutine
 - `test_cc_bookkeeping` — subroutine
 - `test_cc_voxels` — subroutine
@@ -13803,6 +13810,7 @@ Private symbols:
 - `test_diameter_cc_3D` — subroutine
 - `test_disc_and_cos_edge` — subroutine
 - `test_estimate_spher_mask_diam` — subroutine
+- `test_fill_holes_boundaries` — subroutine
 - `test_graphene_mask` — subroutine
 - `test_holes_and_feret` — subroutine
 - `test_image_bin_examples` — subroutine
@@ -21694,6 +21702,49 @@ Local symbols (enclosing procedure scope):
 - `register_frame::fit_branch` — subroutine
 
 ---
+## Module: simple_ptcl_consensus_package
+
+Files:
+- `main/strategies/parallelization/simple_ptcl_consensus_package.f90`
+
+Uses:
+- `simple_cmdline`
+- `simple_defs`
+- `simple_defs_consensus`
+- `simple_defs_fname`
+- `simple_defs_solve3d`
+- `simple_error`
+- `simple_fileio`
+- `simple_final_halfmaps`
+- `simple_oris`
+- `simple_parameters`
+- `simple_ptcl_consensus_reference`
+- `simple_ptcl_consolidation`
+- `simple_ptcl_layout`
+- `simple_rec3d_strategy`
+- `simple_refine3d_fnames`
+- `simple_sp_project`
+- `simple_string`
+- `simple_string_utils`
+- `simple_syslib`
+
+Public symbols:
+- `check_package_request` — subroutine
+- `publish_consensus_package` — subroutine
+- `write_consensus_package` — subroutine
+
+Private symbols:
+- `staging_dir` — function
+
+Local symbols (enclosing procedure scope):
+- `write_consensus_package::check_package` — subroutine
+- `write_consensus_package::reconstruct` — subroutine
+- `write_consensus_package::ships` — function
+- `write_consensus_package::strip_3D` — subroutine
+- `write_consensus_package::write_project` — subroutine
+- `write_consensus_package::write_readme` — subroutine
+
+---
 ## Module: simple_ptcl_consensus_reference
 
 Files:
@@ -21723,11 +21774,13 @@ Files:
 - `main/project/simple_ptcl_consensus_reference_tester.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_defs`
 - `simple_defs_consensus`
 - `simple_oris`
 - `simple_ptcl_consensus`
 - `simple_ptcl_consensus_reference`
+- `simple_ptcl_layout`
 - `simple_sp_project`
 - `simple_string`
 - `simple_sym`
@@ -21743,6 +21796,7 @@ Private symbols:
 - `test_refusals` — subroutine
 - `test_round_trip` — subroutine
 - `test_scored_project` — subroutine
+- `test_source_rows` — subroutine
 - `test_truncated_file` — subroutine
 
 Local symbols (enclosing procedure scope):
@@ -21768,6 +21822,7 @@ Uses:
 - `simple_oris`
 - `simple_parameters`
 - `simple_ptcl_consensus`
+- `simple_ptcl_consensus_package`
 - `simple_ptcl_consensus_reference`
 - `simple_rnd`
 - `simple_sp_project`
@@ -21830,6 +21885,30 @@ Private symbols:
 - `check_many_frames` — subroutine
 - `check_medoid` — subroutine
 - `check_partial_origin` — subroutine
+
+---
+## Module: simple_ptcl_consolidation
+
+Files:
+- `main/project/simple_ptcl_consolidation.f90`
+
+Uses:
+- `simple_defs`
+- `simple_error`
+- `simple_fileio`
+- `simple_imghead`
+- `simple_sp_project`
+- `simple_string`
+- `simple_syslib`
+- `simple_timer`
+
+Public symbols:
+- `consolidate_ptcl_stacks` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `consolidate_ptcl_stacks::copy_run` — subroutine
+- `consolidate_ptcl_stacks::open_src` — subroutine
+- `consolidate_ptcl_stacks::report_progress` — subroutine
 
 ---
 ## Module: simple_ptcl_layout
@@ -25166,12 +25245,14 @@ Uses:
 - `simple_defs`
 - `simple_defs_resources`
 - `simple_error`
+- `simple_eul_prob_tab_utils`
 - `simple_gpu_budget`
 - `simple_master_layout`
 - `simple_node`
 - `simple_nu_filter_device`
 - `simple_parameters`
 - `simple_pcg_solver`
+- `simple_polarft_calc`
 - `simple_projector_device`
 - `simple_qsys_lanes`
 - `simple_rec3d_exec`
@@ -25220,6 +25301,7 @@ Private symbols:
 - `parts` — function
 - `plan_most` — subroutine
 - `refuse` — subroutine
+- `term_bytes` — function
 - `test_admission` — subroutine
 - `test_admission_master_device` — subroutine
 - `test_admission_sequence` — subroutine
@@ -25230,6 +25312,7 @@ Private symbols:
 - `test_given_team` — subroutine
 - `test_lane_assembly_charge` — subroutine
 - `test_master_layout` — subroutine
+- `test_match_work_cap` — subroutine
 - `test_model_cube_fit` — subroutine
 - `test_nu_bank_fit` — subroutine
 - `test_pcg_fit_agreement` — subroutine
@@ -25246,8 +25329,9 @@ Private symbols:
 - `why_not` — function
 
 Local symbols (enclosing procedure scope):
+- `test_match_work_cap::part_terms` — subroutine
+- `test_match_work_cap::whole_work` — function
 - `test_planned_children::reached_blocks` — function
-- `test_state_demand::term_bytes` — function
 
 ---
 ## Module: simple_resource_records
@@ -32679,6 +32763,10 @@ Public symbols:
 - `new_automask` — subroutine
 - `new_automask2D` — subroutine
 - `new_mask` — subroutine
+- `new_maskops` — subroutine
+
+Private symbols:
+- `add_automask_inputs` — subroutine
 
 ---
 ## Module: simple_ui_modules

@@ -143,8 +143,10 @@ function beside its allocation, and remeasure; never raise S instead.
   resident (`match_resident_bytes`), the work a match puts in flight with every chunk of the screen in flight
   (`match_work_bytes`) and, with the particles on the device, a held batch per particle (`ptcl_prep_held_bytes`
   through `pftc_match_flight_bytes`), each from the parameters through the size functions the devices size
-  themselves by, never the work share's cap; a part's `RESOURCES` record charges the same routine beside its
-  measurement. The master's PCG device is charged its peak, its resident vectors, a state's kept operators and the
+  themselves by. The match's work is charged up to the work share's cap and no further (`gpu_work_charge`): the
+  device takes chunks out of flight until the work is within its share. The cap is a bound on that charge, never
+  its estimate: a match below it is charged its own work. A part's `RESOURCES` record charges the same routine beside
+  its measurement. The master's PCG device is charged its peak, its resident vectors, a state's kept operators and the
   cache it may keep until released, by the port's functions (`rec_device_peak_bytes`, `rec_device_resident_bytes`,
   `rec_device_held_bytes`, `rec_device_cache_bytes`).
   Where the device or the headroom does not hold them, the plan has fewer lanes with larger teams.

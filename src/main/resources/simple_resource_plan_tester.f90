@@ -34,6 +34,7 @@ contains
         call test_state_demand
         call test_lane_assembly_charge
         call test_planned_states
+        call test_match_work_cap
         call test_admission_sequence
         call test_allocation_records
         call test_master_layout
@@ -802,24 +803,6 @@ contains
         call master%kill
         call lane%kill
         call alone%kill
-
-    contains
-
-        ! the bytes of the demand's term of that name, 0 when it has none
-        integer(int64) function term_bytes( d, name ) result( nbytes )
-            type(demand),     intent(in) :: d
-            character(len=*), intent(in) :: name
-            character(len=:), allocatable :: tname
-            integer(int64) :: tbytes
-            integer        :: i
-            logical        :: l_device
-            nbytes = 0_int64
-            do i = 1, d%nterms_held()
-                call d%term(i, 1, 1, tname, tbytes, l_device)
-                if( tname == name ) nbytes = nbytes + tbytes
-            end do
-        end function term_bytes
-
     end subroutine test_state_demand
 
     ! Three lanes on the M5's shared memory (77.8 GB of device, 4 GiB a process kept back) whose part is charged 22.5 GB
@@ -913,6 +896,87 @@ contains
         call described%kill
     end subroutine test_planned_states
 
+    ! Three states of 2500 directions at a box of 128 in one part on the M5 (30 cores, 96 GiB, 83.5 GB of it the
+    ! device's). With every chunk of the screen in flight the match would take 8773309952 bytes, but the device never
+    ! puts more than 4 GiB in flight: the part is charged that, above the largest allocator peak measured on the M5, and
+    ! fits 47 GB of headroom. One state of 500 directions takes less than the cap and is charged its own work
+    subroutine test_match_work_cap()
+        use simple_parameters,         only: parameters
+        use simple_refine3D_demand,    only: plan_allowed, refine3D_part_demand
+        use simple_polarft_calc,       only: match_work_bytes
+        use simple_eul_prob_tab_utils, only: disk_radius_px
+        integer(int64),    parameter   :: MEM = 103079215104_int64, MEASURED_PEAK = 7018083468_int64
+        integer,           parameter   :: BATCH = 1500
+        class(parameters), allocatable :: params
+        type(node)          :: described
+        type(allowance)     :: allowed
+        type(resource_plan) :: plan
+        type(demand)        :: part
+        integer(int64)      :: work
+        write(*,'(A)') 'test_match_work_cap'
+        allocate(params)
+        params%nptcls        = 80000
+        params%nspace        = 2500
+        params%box           = 128
+        params%smpd          = 3.
+        params%box_crop      = 128
+        params%box_croppd    = 256
+        params%smpd_crop     = 3.
+        params%pftsz         = 160
+        params%kfromto       = [2,63]
+        params%msk_crop      = 50.
+        params%trs           = 4.
+        params%shift_sigma   = 10.
+        params%fromp         = 1
+        params%top           = params%nptcls
+        params%pgrp          = 'c1'
+        params%refine        = 'prob'
+        params%nstates       = 3
+        params%mlx           = 'yes'
+        params%l_nthr_absent = .true.
+        work = whole_work()
+        call part_terms()
+        call assert_true(work == 8773309952_int64, 'three states: the match''s work with every chunk in flight')
+        call assert_true(term_bytes(part, 'GPU work') == 4294967296_int64, 'is charged the 4 GiB the device takes at most')
+        call assert_true(term_bytes(part, 'GPU references') == 2872760320_int64, 'beside its references')
+        call assert_true(part%device_bytes(BATCH) >= MEASURED_PEAK, 'the measured peak of the device is within the charge')
+        ! 45.77 GB in use and a tenth of the memory kept back leave 47 GB
+        call described%new_described(30, MEM, 45770000000_int64, 1, 83500000000_int64, .true.)
+        call allowed%new(described, 0, -1)
+        call plan_allowed(params, allowed, 281000000_int64, .false., .true., plan, described%gpu_why_not())
+        if( plan%fits() )then
+            write(*,'(A)') 'three states: '//plan%describe()
+        else
+            write(*,'(A)') 'three states, no plan: '//plan%why_not()
+        endif
+        call assert_true(plan%fits(), '47 GB of headroom hold the part beside the master')
+        params%nstates = 1
+        params%nspace  = 500
+        work = whole_work()
+        call part_terms()
+        call assert_true(work < 4294967296_int64 .and. term_bytes(part, 'GPU work') == work, &
+            &'one state of 500 directions is charged its own work')
+        call plan%kill
+        call part%kill
+        call allowed%kill
+        call described%kill
+
+    contains
+
+        ! the match's work with every chunk of the screen in flight
+        integer(int64) function whole_work()
+            whole_work = match_work_bytes(params%pftsz, [2,64], params%box, params%box_crop, params%msk_crop, params%trs, &
+                &disk_radius_px(params%shift_sigma, params%smpd, params%box), params%nspace, params%nstates)
+        end function whole_work
+
+        ! the part's demand on the GPU at the batch, no cache counted
+        subroutine part_terms()
+            call refine3D_part_demand(params, params%nptcls, BATCH, 54, 30, .true., .true., .false., .true., 0_int64, &
+                &0_int64, .true., part)
+        end subroutine part_terms
+
+    end subroutine test_match_work_cap
+
     ! An iteration's admissions on the M5's three GPU lanes beside the master's 20 GB of device work, each against the
     ! headroom handed to it (never the start's): full, reduced, full, none. The parts and the lanes stay; the lane
     ! table admits what the plan admits, and the log line says the same
@@ -988,6 +1052,21 @@ contains
     end subroutine test_allocation_records
 
     ! ---- fixtures ----
+
+    ! the bytes of the demand's term of that name for one particle and one thread, 0 when it has none
+    integer(int64) function term_bytes( d, name ) result( nbytes )
+        type(demand),     intent(in) :: d
+        character(len=*), intent(in) :: name
+        character(len=:), allocatable :: tname
+        integer(int64) :: tbytes
+        integer        :: i
+        logical        :: l_device
+        nbytes = 0_int64
+        do i = 1, d%nterms_held()
+            call d%term(i, 1, 1, tname, tbytes, l_device)
+            if( tname == name ) nbytes = nbytes + tbytes
+        end do
+    end function term_bytes
 
     ! a described node under the caps, a part of 20 GB fixed and 1 MB per particle (1 GB on the device) and a master
     ! of 4 GB

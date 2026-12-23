@@ -2,7 +2,7 @@
 module simple_gpu_traffic_tester
 use, intrinsic :: iso_fortran_env, only: int64, real64
 use simple_defs,                   only: GIB
-use simple_gpu_budget,             only: gpu_budget, gpu_runtime_reserve
+use simple_gpu_budget,             only: gpu_budget, gpu_runtime_reserve, gpu_work_charge
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_REFS, GPU_SENT_PTCLS, GPU_FETCHED_DENSE, &
     &GPU_START_REFS
 use simple_test_utils,             only: assert_true, assert_int
@@ -106,6 +106,9 @@ contains
         call assert_true(b%share_bytes() == 0_int64, 'memory shared with the host: the larger reserve leaves no share')
         call assert_true(gpu_runtime_reserve(.true.) == 4_int64 * GIB .and. gpu_runtime_reserve(.false.) == GIB, &
             &'the reserves a plan counts with are the budget''s')
+        call assert_true(gpu_work_charge(4_int64 * GIB - 1_int64) == 4_int64 * GIB - 1_int64, &
+            &'a plan charges a match below the cap its own work')
+        call assert_true(gpu_work_charge(9_int64 * GIB) == 4_int64 * GIB, 'and one above it the cap')
         call b%kill
     end subroutine test_budget
 

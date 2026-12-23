@@ -92,14 +92,15 @@ contains
     end subroutine children_part_demand
 
     ! A GPU part's terms on the matching device, on the widest band of the pass (from params%kfromto(1) to the
-    ! cropped box's edge): its references resident and its work in flight, as the device's load counts them; with
-    ! l_card, a batch's particles held on the device, each counted as the match makes room for it
+    ! cropped box's edge): its references resident and its work in flight, as the device's load counts them and within
+    ! the most it takes; with l_card, a batch's particles held on the device, as the match makes room for them
     subroutine gpu_part_device( params, l_card, d )
         use simple_math_ft,            only: fdim
         use simple_polarft_calc,       only: match_resident_bytes, match_work_bytes
         use simple_pftc_device,        only: pftc_match_flight_bytes
         use simple_ptcl_prep_device,   only: ptcl_prep_held_bytes
         use simple_eul_prob_tab_utils, only: disk_radius_px
+        use simple_gpu_budget,         only: gpu_work_charge
         class(parameters), intent(in)    :: params
         logical,           intent(in)    :: l_card
         class(demand),     intent(inout) :: d
@@ -109,8 +110,8 @@ contains
         radius_disk = disk_radius_px(params%shift_sigma, params%smpd, params%box)
         call d%add_device('GPU references', match_resident_bytes(params%pftsz, band, params%box, params%box_crop, &
             &params%msk_crop, params%trs, radius_disk, params%nspace, params%nstates), DEMAND_FIXED)
-        call d%add_device('GPU work', match_work_bytes(params%pftsz, band, params%box, params%box_crop, params%msk_crop, &
-            &params%trs, radius_disk, params%nspace, params%nstates), DEMAND_FIXED)
+        call d%add_device('GPU work', gpu_work_charge(match_work_bytes(params%pftsz, band, params%box, params%box_crop, &
+            &params%msk_crop, params%trs, radius_disk, params%nspace, params%nstates)), DEMAND_FIXED)
         if( l_card ) call d%add_device('GPU held batch', pftc_match_flight_bytes(0_int64, 0_int64, 0, &
             &ptcl_prep_held_bytes(params%pftsz, band(2) - band(1) + 1, 1)), DEMAND_PER_PTCL)
     end subroutine gpu_part_device
