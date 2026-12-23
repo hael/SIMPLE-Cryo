@@ -11,10 +11,80 @@ contains
     module subroutine run_all_flex_probe_fit_tests()
         write(*,'(A)') '**** running all flex probe-fit tests ****'
         call test_probe_part_codec()
+        call test_paired_prior()
         call test_polar_bank_symmetry('c1')
         call test_polar_bank_symmetry('d2')
         call test_polar_bank_symmetry('c4')
     end subroutine run_all_flex_probe_fit_tests
+
+    ! The two halves have different, exactly soluble two-cluster priors. A reused worker
+    ! receives the next round's precision products even when its local shard is tiny.
+    subroutine test_paired_prior()
+        use simple_flex_pca_stages, only: PCA_STAGE_PROBE
+        character(len=*),     parameter   :: PRIOR_FILE = 'test_flex_probe_prior.bin'
+        type(flex_probe_fit), allocatable :: master(:), worker(:)
+        integer  :: f
+        real(dp) :: scale
+        allocate(master(2), worker(2))
+        do f = 1, 2
+            associate( m => master(f), w => worker(f) )
+                m%spec%id = f
+                m%model%ncomp = 1
+                m%spec%kmix = 2
+                m%spec%l_mix_req = .true.
+                m%spec%n_mix_warm = 1
+                m%spec%npp = 5
+                m%iter%nval = 4
+                allocate(m%iter%gam_sum(1), source=40.d0*f*f)
+                allocate(m%model%z(5,1))
+                m%model%z(:,1) = f*[-4.d0,-2.d0,0.d0,2.d0,4.d0]
+                w%spec%id = f
+                w%model%ncomp = 1
+                w%spec%kmix = 2
+                w%spec%npp = 2
+            end associate
+        end do
+        call exchange_prior(PRIOR_FILE, master, PCA_STAGE_PROBE, 1, reading=.false.)
+        call exchange_prior(PRIOR_FILE, worker, PCA_STAGE_PROBE, 1, reading=.true.)
+        do f = 1, 2
+            call assert_true(.not. worker(f)%history%l_mix_active, 'plain first round on both shards')
+            call update_mixture(master(f), 1)
+            call assert_true(master(f)%history%l_mix_active .and. .not. master(f)%history%l_mix_used, &
+                &'initialisation changes the next prior only')
+            master(f)%history%l_mix_used = master(f)%history%l_mix_active
+        end do
+        call exchange_prior(PRIOR_FILE, master, PCA_STAGE_PROBE, 2, reading=.false.)
+        call exchange_prior(PRIOR_FILE, worker, PCA_STAGE_PROBE, 2, reading=.true.)
+        do f = 1, 2
+            scale = real(f,dp)
+            associate( h => worker(f)%history )
+                call assert_true(h%l_mix_active .and. worker(f)%spec%npp_global == 5, 'active prior and whole fit size')
+                call assert_true(h%mix_Ominv(1,1) == 1.d0/scale**2 .and. all(abs(h%mix_Omxi) == 3.d0/scale), &
+                    &'half-specific precision and means from all nonzero rows')
+                call assert_true(all(h%mix_xiOx == 9.d0) .and. all(abs(h%mix_lpi + log(2.d0)) < 1.d-12), &
+                    &'equal weights and component offsets')
+            end associate
+            ! Responsibilities 1:3, means 2 and 4, unit conditional variance.
+            associate( h => master(f)%history )
+                allocate(h%dm_sr(2), source=[1.d0,3.d0])
+                allocate(h%dm_sm(1,2), h%dm_smm(1,1,2), h%dm_sai(1,1))
+                h%dm_sm(1,:) = [2.d0,12.d0]
+                h%dm_smm(1,1,:) = [4.d0,48.d0]
+                h%dm_sai = 4.d0
+            end associate
+            call update_mixture(master(f), 2)
+            call assert_true(all(master(f)%history%mix_pi == [0.25d0,0.75d0]) .and. &
+                &all(master(f)%history%mix_Omxi(1,:) == [2.d0,4.d0]), 'active round uses reduced moments')
+        end do
+        call exchange_prior(PRIOR_FILE, master, PCA_STAGE_PROBE, 3, reading=.false.)
+        call exchange_prior(PRIOR_FILE, worker, PCA_STAGE_PROBE, 3, reading=.true.)
+        call del_file(PRIOR_FILE)
+        do f = 1, 2
+            call assert_true(all(worker(f)%history%mix_Omxi(1,:) == [2.d0,4.d0]), 'reused worker receives updated prior')
+            call master(f)%kill
+            call worker(f)%kill
+        end do
+    end subroutine test_paired_prior
 
     ! Symmetry mates of exact bank directions retain their known in-plane rotations.
     ! Inputs use explicit C4 rotations and D2 sign flips, independently of the symmetry mapper.
@@ -48,7 +118,9 @@ contains
         np = NPOSE*nsym
         call field%new(np, is_ptcl=.true.)
         build%spproj_field => field
-        call dirs%new(cov_polar_ndir(np), is_ptcl=.false.)
+        ! 50,000 global particles imply 1,250 directions even on a small shard.
+        fit%spec%npp_global = 50000
+        call dirs%new(1250, is_ptcl=.false.)
         call build%pgrpsyms%build_refspiral(dirs)
         allocate(saved_euls(3,np))
         raw_snap_error = 0.
@@ -144,22 +216,24 @@ contains
         integer                     :: q, p, funit
         real                        :: xr, xi
         src%ncomp  = 2
-        src%nval   = 17
+        src%nval   = 4
         src%nll_sum = 1.25d0
         allocate(src%gam_sum(2))
         allocate(src%mix_sr(2), src%mix_sm(2,2), src%mix_smm(2,2,2), src%mix_sainv(2,2))
-        allocate(src%z_sub(5,2)); src%nz = 5
+        allocate(src%z_warm(5,2))
+        allocate(src%pinds(5), source=[1,2,5,6,9])
+        allocate(dst%pinds(5), source=src%pinds)
         allocate(src%kpk_e(3,4), src%kpk_o(3,4), src%rpk_e(2,4), src%rpk_o(2,4))
         dst%ncomp = src%ncomp
         allocate(dst%gam_sum(2), source=0.d0)
         allocate(dst%mix_sr(2), dst%mix_sm(2,2), dst%mix_smm(2,2,2), dst%mix_sainv(2,2), source=0.d0)
-        allocate(dst%z_sub(5,2), source=0.d0)
+        allocate(dst%z_warm(5,2), source=0.d0)
         allocate(dst%kpk_e(3,4), dst%kpk_o(3,4), source=0.)
         allocate(dst%rpk_e(2,4), dst%rpk_o(2,4), source=cmplx(0.,0.))
         call seed_rnd_fixed(20261008)
         call random_number(src%gam_sum); call random_number(src%mix_sr)
         call random_number(src%mix_sm); call random_number(src%mix_smm)
-        call random_number(src%mix_sainv); call random_number(src%z_sub)
+        call random_number(src%mix_sainv); call random_number(src%z_warm)
         call random_number(src%kpk_e); call random_number(src%kpk_o)
         do p = 1, 4
             do q = 1, 2
@@ -180,11 +254,11 @@ contains
         ! changes or an implementation returns after a successful read without deleting.
         call del_file(fname)
         pass = src%ncomp == dst%ncomp .and. src%nval == dst%nval .and. src%nll_sum == dst%nll_sum
-        pass = pass .and. src%nz == dst%nz
+        pass = pass .and. size(src%pinds) == dst%nrows
         pass = pass .and. all(src%gam_sum == dst%gam_sum)
         pass = pass .and. all(src%mix_sr == dst%mix_sr) .and. all(src%mix_sm == dst%mix_sm)
         pass = pass .and. all(src%mix_smm == dst%mix_smm) .and. all(src%mix_sainv == dst%mix_sainv)
-        pass = pass .and. all(src%z_sub == dst%z_sub)
+        pass = pass .and. all(src%z_warm == dst%z_warm)
         pass = pass .and. all(src%kpk_e == dst%kpk_e) .and. all(src%kpk_o == dst%kpk_o)
         pass = pass .and. all(src%rpk_e == dst%rpk_e) .and. all(src%rpk_o == dst%rpk_o)
         call fname%kill

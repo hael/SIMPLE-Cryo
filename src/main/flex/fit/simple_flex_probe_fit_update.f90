@@ -431,6 +431,7 @@ contains
         do q = 1, fit%model%ncomp
             fit%iter%prior(q) = 1.d0 / max(fit%model%eigvals(q), DTINY)
         end do
+        fit%iter%iteration = it_eff
         ! MCFA bookkeeping. l_mix_used freezes which prior THIS iteration's E-step runs
         ! under (the M-step hook below flips l_mix_active mid-iteration); a basis dimension
         ! change invalidates xi/Omega, so the mixture re-warms and re-initialises.
@@ -440,6 +441,9 @@ contains
             if( allocated(fit%history%rhs0th) )then
                 if( size(fit%history%rhs0th,1) /= fit%model%ncomp )then
                     deallocate(fit%history%rhs0th, fit%history%mkth, fit%history%lwth, fit%history%rkth, fit%history%mxa_sr, fit%history%mxa_sm, fit%history%mxa_smm, fit%history%mxa_sainv)
+                    deallocate(fit%history%dm_sr, fit%history%dm_sm, fit%history%dm_smm, fit%history%dm_sai)
+                    deallocate(fit%model%z)
+                    allocate(fit%model%z(fit%spec%npp,fit%model%ncomp))
                     if( allocated(fit%history%mix_xi) ) deallocate(fit%history%mix_xi, fit%history%mix_Om, fit%history%mix_Ominv, fit%history%mix_pi, &
                         &fit%history%mix_Omxi, fit%history%mix_xiOx, fit%history%mix_lpi)
                     if( fit%history%l_mix_active ) write(logfhandle,'(A)') &
@@ -449,10 +453,13 @@ contains
                 endif
             endif
             if( .not. allocated(fit%history%rhs0th) )then
+                allocate(fit%history%dm_sr(fit%spec%kmix), fit%history%dm_sm(fit%model%ncomp,fit%spec%kmix), &
+                    &fit%history%dm_smm(fit%model%ncomp,fit%model%ncomp,fit%spec%kmix), fit%history%dm_sai(fit%model%ncomp,fit%model%ncomp))
                 allocate(fit%history%rhs0th(fit%model%ncomp,nthr), fit%history%mkth(fit%model%ncomp,fit%spec%kmix,nthr), fit%history%lwth(fit%spec%kmix,nthr), &
                     &fit%history%rkth(fit%spec%kmix,nthr), fit%history%mxa_sr(fit%spec%kmix,nthr), fit%history%mxa_sm(fit%model%ncomp,fit%spec%kmix,nthr), &
                     &fit%history%mxa_smm(fit%model%ncomp,fit%model%ncomp,fit%spec%kmix,nthr), fit%history%mxa_sainv(fit%model%ncomp,fit%model%ncomp,nthr))
             endif
+            fit%history%dm_sr = 0.d0; fit%history%dm_sm = 0.d0; fit%history%dm_smm = 0.d0; fit%history%dm_sai = 0.d0
             fit%history%mxa_sr = 0.d0; fit%history%mxa_sm = 0.d0; fit%history%mxa_smm = 0.d0; fit%history%mxa_sainv = 0.d0
         endif
         ! the M-step system at this rank: the solver's lattice, support and packed sums

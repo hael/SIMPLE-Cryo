@@ -10477,6 +10477,8 @@ Private symbols:
 - `cov_polar_ndir` — function
 - `device_model` — function
 - `dispatch_round` — subroutine
+- `exchange_prior` — subroutine
+- `exchange_prior` — subroutine
 - `fit_batch_insert` — subroutine
 - `fit_batch_insert` — subroutine
 - `fit_bench` — type
@@ -10518,7 +10520,6 @@ Private symbols:
 - `prepare_models` — subroutine
 - `probe_fit_merge_stash` — subroutine
 - `probe_fit_merge_stash` — subroutine
-- `probe_part_mixture_from_threads` — subroutine
 - `project_host` — subroutine
 - `project_host` — subroutine
 - `reduce_probe_parts` — subroutine
@@ -10526,8 +10527,11 @@ Private symbols:
 - `reduce_single_fit_parts` — subroutine
 - `subtract_mean_banded` — subroutine
 - `subtract_mean_banded` — subroutine
+- `test_paired_prior` — subroutine
 - `test_polar_bank_symmetry` — subroutine
 - `test_probe_part_codec` — subroutine
+- `update_mixture` — subroutine
+- `update_mixture` — subroutine
 - `write_probe_part_fit` — subroutine
 - `write_probe_part_fit` — subroutine
 - `write_probe_part_kernels` — subroutine

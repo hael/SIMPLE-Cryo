@@ -310,12 +310,11 @@ contains
     ! pin_origin (K=1) keeps xi at 0 and Omega diagonal -- the plain-PPCA reduction.
     ! The MCFA M-step from the reduced sufficient statistics (sr, sm, smm, sai) into the fit's
     ! mixture (weights, means, the tied covariance and its inverse and log-determinant).
-    subroutine mcfa_mstep( fit, sr, sm, smm, sai )
+    subroutine mcfa_mstep( fit )
         class(flex_fit), intent(inout) :: fit
-        real(dp),        intent(in)    :: sr(fit%spec%kmix), sm(fit%model%ncomp,fit%spec%kmix)
-        real(dp),        intent(in)    :: smm(fit%model%ncomp,fit%model%ncomp,fit%spec%kmix), sai(fit%model%ncomp,fit%model%ncomp)
         integer :: k, r2
-        associate( ncomp => fit%model%ncomp, kmix => fit%spec%kmix, nval => fit%iter%nval, pin_origin => (fit%spec%kmix == 1), &
+        associate( sr => fit%history%dm_sr, sm => fit%history%dm_sm, smm => fit%history%dm_smm, sai => fit%history%dm_sai, &
+            &ncomp => fit%model%ncomp, kmix => fit%spec%kmix, nval => fit%iter%nval, pin_origin => (fit%spec%kmix == 1), &
             &ppi => fit%history%mix_pi, xi => fit%history%mix_xi, Om => fit%history%mix_Om, Ominv => fit%history%mix_Ominv, ldOm => fit%history%ldOm_mix )
             do k = 1, kmix
                 ppi(k) = max(sr(k)/real(max(1,nval),dp), 1.d-4)

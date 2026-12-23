@@ -33,7 +33,7 @@ type :: flex_fit_spec
     type(string)         :: meta_fname ! probe-state file (default COV_PROBE_META)
     type(flex_selection) :: sel        ! this fit's half of the master's selection
     integer, allocatable :: ppinds(:)  ! probe-stage subsample; owned per fit (the banked-
-    integer              :: npp         = 0
+    integer              :: npp = 0, npp_global = 0 ! local selection and full fit size for the polar grid
     real(dp)             :: conv_thresh = 0.d0
     logical              :: l_mix_req   = .false.
     integer              :: kmix           = 0, n_mix_warm = 3
@@ -57,8 +57,7 @@ type :: flex_fit_history
     real(dp),    allocatable :: mix_Omxi(:,:), mix_xiOx(:), mix_lpi(:)
     real(dp),    allocatable :: rhs0th(:,:), mkth(:,:,:), lwth(:,:), rkth(:,:)
     real(dp),    allocatable :: mxa_sr(:,:), mxa_sm(:,:,:), mxa_smm(:,:,:,:), mxa_sainv(:,:,:)
-    real(dp),    allocatable :: dm_sr(:), dm_sm(:,:), dm_smm(:,:,:), dm_sai(:,:), dm_z(:,:)
-    integer                  :: dm_nz = 0
+    real(dp),    allocatable :: dm_sr(:), dm_sm(:,:), dm_smm(:,:,:), dm_sai(:,:)
   contains
     procedure :: kill => flex_fit_history_kill
 end type flex_fit_history
@@ -79,6 +78,7 @@ end type flex_fit_diag
 
 ! per-iteration workspace: prior, thread scratch, batch rows, Gamma and likelihood accumulators, projection planes
 type :: flex_fit_iter
+    integer                        :: iteration = 0
     real(dp),          allocatable :: prior(:)
     real(dp),          allocatable :: Gth(:,:,:), Ath(:,:,:), bth(:,:), cth(:,:), zth(:,:)
     real(dp),          allocatable :: Ainvth(:,:,:), Acpth(:,:,:)
@@ -107,8 +107,9 @@ type :: flex_probe_part
     real,     allocatable :: kpk_e(:,:), kpk_o(:,:)   ! packed PCG pair kernels
     complex,  allocatable :: rpk_e(:,:), rpk_o(:,:)   ! packed PCG right-hand sides
     real(dp), allocatable :: mix_sr(:), mix_sm(:,:), mix_smm(:,:,:), mix_sainv(:,:) ! MCFA additive statistics
-    real(dp), allocatable :: z_sub(:,:)               ! writer: this part's latent subsample; reader: the pool
-    integer               :: nz             = 0       ! rows of z_sub in use (the pool's fill on the reader)
+    real(dp), allocatable :: z_warm(:,:)              ! ordered latent rows only during initialisation
+    integer,  allocatable :: pinds(:)                 ! global particle ids in fit order
+    integer               :: nrows = 0, iteration = 0, fit_id = 0
     logical               :: l_mix_borrowed = .false. ! restore returns the mixture buffers to the fit
   contains
     procedure :: kill => probe_part_kill
@@ -224,7 +225,7 @@ contains
         call self%sel%kill
         call self%fprefix%kill
         call self%meta_fname%kill
-        self%id = 0; self%npp = 0
+        self%id = 0; self%npp = 0; self%npp_global = 0
     end subroutine flex_fit_spec_kill
 
     subroutine flex_fit_history_kill( self )
@@ -250,8 +251,6 @@ contains
         if( allocated(self%dm_sm)    ) deallocate(self%dm_sm)
         if( allocated(self%dm_smm)   ) deallocate(self%dm_smm)
         if( allocated(self%dm_sai)   ) deallocate(self%dm_sai)
-        if( allocated(self%dm_z)     ) deallocate(self%dm_z)
-        self%dm_nz = 0
         self%l_mix_active = .false.; self%l_mix_used = .false.
         ! ---- previous-basis images ----
         if( allocated(self%prev_real) )then
@@ -319,16 +318,20 @@ contains
             end do
             deallocate(self%basis_fpls)
         endif
+        self%iteration = 0
         self%nll_tot = 0.d0; self%nval = 0
     end subroutine flex_fit_iter_kill
 
     ! Hand the fit's reducible sums to the payload value without copying: Gamma, the packed kernels and
-    ! right-hand sides, the scalars, and (on a reducing master) the mixture reduce buffers.
+    ! right-hand sides, the scalars, and the particle order and the mixture reduce buffers.
     ! probe_part_restore gives them back.
-    subroutine probe_part_borrow( part, fit, l_mix_buffers )
+    subroutine probe_part_borrow( part, fit )
         type(flex_probe_part), intent(inout) :: part
         class(flex_fit),       intent(inout) :: fit
-        logical,               intent(in)    :: l_mix_buffers
+        part%iteration = fit%iter%iteration
+        part%fit_id = fit%spec%id
+        part%nrows = 0
+        call move_alloc(fit%spec%ppinds, part%pinds)
         part%ncomp   = fit%model%ncomp
         part%nval    = fit%iter%nval
         part%nll_sum = fit%iter%nll_tot
@@ -337,14 +340,13 @@ contains
         call move_alloc(fit%mstep%kpk_o,   part%kpk_o)
         call move_alloc(fit%mstep%rpk_e,   part%rpk_e)
         call move_alloc(fit%mstep%rpk_o,   part%rpk_o)
-        part%l_mix_borrowed = l_mix_buffers
-        if( l_mix_buffers )then
+        part%l_mix_borrowed = fit%spec%l_mix_req
+        if( fit%spec%l_mix_req )then
             call move_alloc(fit%history%dm_sr,  part%mix_sr)
             call move_alloc(fit%history%dm_sm,  part%mix_sm)
             call move_alloc(fit%history%dm_smm, part%mix_smm)
             call move_alloc(fit%history%dm_sai, part%mix_sainv)
-            call move_alloc(fit%history%dm_z,   part%z_sub)
-            part%nz = fit%history%dm_nz
+            if( .not. fit%history%l_mix_used ) call move_alloc(fit%model%z, part%z_warm)
         endif
     end subroutine probe_part_borrow
 
@@ -358,13 +360,13 @@ contains
         call move_alloc(part%kpk_o,   fit%mstep%kpk_o)
         call move_alloc(part%rpk_e,   fit%mstep%rpk_e)
         call move_alloc(part%rpk_o,   fit%mstep%rpk_o)
+        call move_alloc(part%pinds, fit%spec%ppinds)
         if( part%l_mix_borrowed )then
             call move_alloc(part%mix_sr,    fit%history%dm_sr)
             call move_alloc(part%mix_sm,    fit%history%dm_sm)
             call move_alloc(part%mix_smm,   fit%history%dm_smm)
             call move_alloc(part%mix_sainv, fit%history%dm_sai)
-            call move_alloc(part%z_sub,     fit%history%dm_z)
-            fit%history%dm_nz = part%nz
+            if( allocated(part%z_warm) ) call move_alloc(part%z_warm, fit%model%z)
             part%l_mix_borrowed = .false.
         endif
     end subroutine probe_part_restore
@@ -381,8 +383,10 @@ contains
         if( allocated(self%mix_sm) )    deallocate(self%mix_sm)
         if( allocated(self%mix_smm) )   deallocate(self%mix_smm)
         if( allocated(self%mix_sainv) ) deallocate(self%mix_sainv)
-        if( allocated(self%z_sub) )     deallocate(self%z_sub)
-        self%ncomp = 0; self%nval = 0; self%nll_sum = 0.d0; self%nz = 0
+        if( allocated(self%z_warm) ) deallocate(self%z_warm)
+        if( allocated(self%pinds) ) deallocate(self%pinds)
+        self%iteration = 0; self%fit_id = 0
+        self%ncomp = 0; self%nval = 0; self%nll_sum = 0.d0; self%nrows = 0
     end subroutine probe_part_kill
 
     subroutine cleanup_plane( fpl )

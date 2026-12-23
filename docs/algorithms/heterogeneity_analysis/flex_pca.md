@@ -59,7 +59,7 @@ deliberately over-estimated so the first-iteration prior is weak. Starting
 from geometry rather than from a data moment makes two runs comparable and
 avoids seeding the EM inside a noise subspace.
 
-**E-step.** For each particle, with $G_i$ the `r x r` Gram matrix of the
+**E-step.** The first iteration uses a Gaussian prior. For each particle, with $G_i$ the `r x r` Gram matrix of the
 projected basis at that particle's pose and $b_i$ the projected-basis inner
 products with the residual,
 
@@ -74,6 +74,25 @@ $$
 
 The contrast $a_i$ is fitted in closed form against the projected mean,
 $a_i=\frac{\langle T\mu,y_i\rangle}{\langle T\mu,T\mu\rangle}$, clamped to `[0.1, 5]`.
+
+After this warm-up, each fit uses its own 16-component Gaussian mixture
+prior with a common covariance across components. The posterior mean and
+second moment are averages of the component moments weighted by their
+posterior probabilities. The second moment includes the spread between
+component means. A change in basis dimension restarts the warm-up.
+
+With `nparts>1`, the master initializes each mixture from the ordered
+latent coordinates of its entire half. It updates the mixture once per
+iteration from the statistics summed over all parts. Workers use the same
+prior and projection grid for that half. The joint iteration starts with
+the full selection’s mean scale and a fresh Gaussian prior. The 16 components
+do not determine how many state maps are delivered.
+
+Distributed CPU fits can give different assignments from earlier builds
+that omitted the mixture update. Run the master and all workers from the
+same build. The temporary part files use format 14, which is incompatible
+with format 13. The master shares the current prior through
+`flex_pca_probe.txt.prior` and removes it after the workers finish.
 
 **M-step.** The basis volumes are updated by weighted backprojection of
 the residuals, coupled per Fourier voxel through the posterior second

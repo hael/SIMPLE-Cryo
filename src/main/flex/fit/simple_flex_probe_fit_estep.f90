@@ -295,7 +295,7 @@ contains
             endif
             fit%estep%nsamp_es = fit%estep%pg_es%nsamp; fit%estep%nsamp2_es = 2*fit%estep%nsamp_es; fit%estep%nk_es = fit%estep%pg_es%nk
             ! shared direction table: same refspiral + count derivation as the polar embed
-            fit%estep%ndir_es = cov_polar_ndir(fit%spec%npp)
+            fit%estep%ndir_es = cov_polar_ndir(max(fit%spec%npp, fit%spec%npp_global))
             call dirs_es%new(fit%estep%ndir_es, is_ptcl=.false.)
             call build%pgrpsyms%build_refspiral(dirs_es)
             allocate(fit%estep%rmatb_es(3,3,fit%estep%ndir_es), fit%estep%nrmb_es(3,fit%estep%ndir_es))
@@ -556,14 +556,11 @@ contains
             &fit%iter%valid_e, fit%iter%valid_o, batchsz)
     end subroutine fit_batch_insert
 
-    ! In-process end-of-iteration reductions (thread sums) and the MCFA mixture M-step or its
-    ! initialisation. Runs on the shared-memory master and inside workers; the distributed master
-    ! takes its sums from reduce_probe_parts.
-    module subroutine fit_iter_reduce( fit, it_eff, nthr , rounds)
-        class(flex_pca_rounds), intent(inout) :: rounds
-        class(flex_probe_fit),  intent(inout) :: fit
-        integer,                intent(in)    :: it_eff, nthr
-        integer :: q, kk2
+    ! Shared fits and workers fold threads in the same order. A distributed master folds parts.
+    module subroutine fit_iter_reduce( fit, it_eff, nthr )
+        class(flex_probe_fit), intent(inout) :: fit
+        integer,               intent(in)    :: it_eff, nthr
+        integer :: q, tt
         ! reduce the EM Gamma accumulator before ncomp is replaced below; Gamma travels between
         ! parts as a sum and is divided by the reduced nval
         fit%iter%nval = sum(fit%iter%nval_thr)
@@ -582,42 +579,35 @@ contains
         do q = 1, fit%model%ncomp
             fit%iter%gam_sum(q) = sum(fit%iter%gam_thr(q,:))
         end do
-        ! MCFA: mixture M-step, or its (re)initialisation from the current latents; runs on the
-        ! master with this iteration's accumulators complete
-        if( fit%spec%l_mix_req .and. .not. rounds%is_worker() )then
-            if( fit%history%l_mix_active )then
-                block
-                    real(dp), allocatable :: rr_sr(:), rr_sm(:,:), rr_smm(:,:,:), rr_sai(:,:)
-                    integer :: tt, kk3
-                    allocate(rr_sr(fit%spec%kmix), rr_sm(fit%model%ncomp,fit%spec%kmix), &
-                        &rr_smm(fit%model%ncomp,fit%model%ncomp,fit%spec%kmix), rr_sai(fit%model%ncomp,fit%model%ncomp))
-                    rr_sr = 0.d0; rr_sm = 0.d0; rr_smm = 0.d0; rr_sai = 0.d0
-                    do tt = 1, nthr
-                        rr_sr  = rr_sr  + fit%history%mxa_sr(:,tt)
-                        rr_sm  = rr_sm  + fit%history%mxa_sm(:,:,tt)
-                        rr_sai = rr_sai + fit%history%mxa_sainv(:,:,tt)
-                        do kk3 = 1, fit%spec%kmix
-                            rr_smm(:,:,kk3) = rr_smm(:,:,kk3) + fit%history%mxa_smm(:,:,kk3,tt)
-                        end do
-                    end do
-                    if( allocated(fit%history%dm_sr) .and. rounds%nparts() > 1 )then
-                        ! distributed: the reduce already summed every part's thread-sums
-                        call mcfa_mstep(fit, fit%history%dm_sr, fit%history%dm_sm, fit%history%dm_smm, fit%history%dm_sai)
-                    else
-                        call mcfa_mstep(fit, rr_sr, rr_sm, rr_smm, rr_sai)
-                    endif
-                    deallocate(rr_sr, rr_sm, rr_smm, rr_sai)
-                end block
+        if( fit%history%l_mix_used )then
+            associate( h => fit%history )
+                do tt = 1, nthr
+                    h%dm_sr  = h%dm_sr  + h%mxa_sr(:,tt)
+                    h%dm_sm  = h%dm_sm  + h%mxa_sm(:,:,tt)
+                    h%dm_smm = h%dm_smm + h%mxa_smm(:,:,:,tt)
+                    h%dm_sai = h%dm_sai + h%mxa_sainv(:,:,tt)
+                end do
+            end associate
+        endif
+        call fit%mstep%reduce_local
+    end subroutine fit_iter_reduce
+
+    ! Only a master advances the prior, once the whole fit has contributed.
+    module subroutine update_mixture( fit, it_eff )
+        class(flex_probe_fit), intent(inout) :: fit
+        integer,               intent(in)    :: it_eff
+        integer :: kk2
+        if( fit%spec%l_mix_req )then
+            if( fit%history%l_mix_used )then
+                ! Each successful posterior contributes one unit of responsibility.
+                if( abs(sum(fit%history%dm_sr)-fit%iter%nval) > 1.d-8*max(1,fit%iter%nval) ) &
+                    &THROW_HARD('FLEX mixture responsibilities disagree with the valid count')
+                call mcfa_mstep(fit)
             else if( it_eff >= fit%spec%n_mix_warm )then
                 allocate(fit%history%mix_xi(fit%model%ncomp,fit%spec%kmix), fit%history%mix_Om(fit%model%ncomp,fit%model%ncomp), fit%history%mix_Ominv(fit%model%ncomp,fit%model%ncomp), &
                     &fit%history%mix_pi(fit%spec%kmix), fit%history%mix_Omxi(fit%model%ncomp,fit%spec%kmix), fit%history%mix_xiOx(fit%spec%kmix), fit%history%mix_lpi(fit%spec%kmix))
-                if( rounds%nparts() > 1 .and. fit%history%dm_nz > 0 )then
-                    ! distributed: seed from the pooled per-part latent subsample
-                    call mcfa_init(fit%history%dm_z(:fit%history%dm_nz,:), fit%history%dm_nz, fit%model%ncomp, fit%spec%kmix, fit%iter%gam_sum, fit%iter%nval, &
-                        &fit%history%mix_xi, fit%history%mix_pi, fit%history%mix_Om)
-                else
-                    call mcfa_init(fit%model%z, size(fit%model%z,1), fit%model%ncomp, fit%spec%kmix, fit%iter%gam_sum, fit%iter%nval, fit%history%mix_xi, fit%history%mix_pi, fit%history%mix_Om)
-                endif
+                call mcfa_init(fit%model%z, fit%spec%npp, fit%model%ncomp, fit%spec%kmix, fit%iter%gam_sum, fit%iter%nval, &
+                    &fit%history%mix_xi, fit%history%mix_pi, fit%history%mix_Om)
                 call mcfa_condition(fit%model%ncomp, fit%spec%kmix == 1, fit%history%mix_Om, fit%history%mix_Ominv, fit%history%ldOm_mix)
                 fit%history%l_mix_active = .true.
                 write(logfhandle,'(A,I0,A,I0)') '>>> FLEX_PCA MIX initialised: K=',fit%spec%kmix, &
@@ -635,8 +625,7 @@ contains
                 call flush(logfhandle)
             endif
         endif
-        call fit%mstep%reduce_local
-    end subroutine fit_iter_reduce
+    end subroutine update_mixture
 
     ! The E-step accumulate pass of one iteration over the fits' merged read list (sorted by
     ! project row; each fit's ppinds is ascending -- hazard 1): the shared-memory master runs it

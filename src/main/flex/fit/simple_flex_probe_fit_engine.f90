@@ -27,25 +27,7 @@ contains
         integer(timer_int_kind) :: t_red
         t_red = tic()
         do f = 1, 2
-            if( fits(f)%spec%l_mix_req )then
-                ! a rank change between iterations leaves these at the old ncomp; the part files carry
-                ! the new one, and buffers sized from stale arrays misalign every read that follows
-                if( allocated(fits(f)%history%dm_sm) )then
-                    if( size(fits(f)%history%dm_sm,1) /= fits(f)%model%ncomp .or. size(fits(f)%history%dm_sr) /= fits(f)%spec%kmix )then
-                        deallocate(fits(f)%history%dm_sr, fits(f)%history%dm_sm, fits(f)%history%dm_smm, fits(f)%history%dm_sai, fits(f)%history%dm_z)
-                    endif
-                endif
-                if( .not. allocated(fits(f)%history%dm_sr) )then
-                    allocate(fits(f)%history%dm_sr(fits(f)%spec%kmix), fits(f)%history%dm_sm(fits(f)%model%ncomp,fits(f)%spec%kmix), &
-                        &fits(f)%history%dm_smm(fits(f)%model%ncomp,fits(f)%model%ncomp,fits(f)%spec%kmix), &
-                        &fits(f)%history%dm_sai(fits(f)%model%ncomp,fits(f)%model%ncomp))
-                    allocate(fits(f)%history%dm_z(MIX_ZSUB_MAX*rounds%nparts(), fits(f)%model%ncomp))
-                endif
-                fits(f)%history%dm_sr = 0.d0; fits(f)%history%dm_sm = 0.d0; fits(f)%history%dm_smm = 0.d0
-                fits(f)%history%dm_sai = 0.d0; fits(f)%history%dm_nz = 0
-            endif
-            ! the fit's own accumulators fold in place: borrowed, never copied
-            call probe_part_borrow(acc(f), fits(f), l_mix_buffers=fits(f)%spec%l_mix_req)
+            call probe_part_borrow(acc(f), fits(f))
         end do
         do ipart = 1, rounds%nparts()
             fname = rounds%part_fname('probe', ipart, params%numlen)
@@ -57,6 +39,7 @@ contains
             call fname%kill
         end do
         do f = 1, 2
+            if( acc(f)%nrows /= fits(f)%spec%npp ) THROW_HARD('incomplete paired probe selection')
             call probe_part_restore(acc(f), fits(f))
             call acc(f)%kill
         end do
@@ -82,6 +65,7 @@ contains
             call close_probe_part_read(funit, fname)
             call fname%kill
         end do
+        if( part%nrows /= size(part%pinds) ) THROW_HARD('incomplete probe selection')
         write(logfhandle,'(A,I0,A,I0,A,F8.1)') '>>> FLEX_PCA reduced probe parts=',rounds%nparts(), &
             &'  valid particles=',part%nval,'  seconds=',toc(t_red)
         call flush(logfhandle)
@@ -113,20 +97,20 @@ contains
         kmix_w = 0
         if( allocated(part%mix_sr) ) kmix_w = size(part%mix_sr)
         subhdr = [part%ncomp, size(part%kpk_e,1), part%nval, kmix_w]
-        write(funit, iostat=io_stat) subhdr
+        write(funit, iostat=io_stat) subhdr, part%iteration, part%fit_id, size(part%pinds), part%pinds
         call fileiochk('write_probe_part_fit; sub-header', io_stat)
         write(funit, iostat=io_stat) part%gam_sum, part%nll_sum
         call fileiochk('write_probe_part_fit; gamma and loglik', io_stat)
         if( kmix_w > 0 )then
             write(funit, iostat=io_stat) part%mix_sr, part%mix_sm, part%mix_smm, part%mix_sainv
             call fileiochk('write_probe_part_fit; mixture payload', io_stat)
-            if( allocated(part%z_sub) )then
-                write(funit, iostat=io_stat) size(part%z_sub,1)
-                write(funit, iostat=io_stat) part%z_sub
+            if( allocated(part%z_warm) )then
+                if( size(part%z_warm,1) /= size(part%pinds) ) THROW_HARD('probe latent row mismatch')
+                write(funit, iostat=io_stat) size(part%pinds), part%z_warm
             else
                 write(funit, iostat=io_stat) 0
             endif
-            call fileiochk('write_probe_part_fit; z subsample', io_stat)
+            call fileiochk('write_probe_part_fit; warm-up rows', io_stat)
         endif
         call write_probe_part_kernels(funit, part%kpk_e, part%kpk_o, part%rpk_e, part%rpk_o, 'write_probe_part_fit')
     end subroutine write_probe_part_fit
@@ -242,14 +226,25 @@ contains
     module subroutine fold_probe_part_fit( funit, part )
         integer,               intent(in)    :: funit
         type(flex_probe_part), intent(inout) :: part
-        real(dp), allocatable :: gbuf(:), zbuf(:,:)
+        real(dp), allocatable :: gbuf(:)
+        integer,  allocatable :: rows(:)
         real(dp), allocatable :: msr(:), msm(:,:), msmm(:,:,:), msai(:,:)
         real(dp) :: nllbuf
-        integer  :: io_stat, subhdr(4), q, nz_part
-        read(funit, iostat=io_stat) subhdr
+        integer  :: io_stat, subhdr(4), iteration, fit_id, nrows, nz_part, first, last
+        read(funit, iostat=io_stat) subhdr, iteration, fit_id, nrows
         call fileiochk('fold_probe_part_fit; sub-header', io_stat)
         if( subhdr(1) /= part%ncomp ) THROW_HARD('probe part per-fit ncomp mismatch')
         if( subhdr(2) /= size(part%kpk_e,1) ) THROW_HARD('probe part per-fit npairs mismatch')
+        if( iteration /= part%iteration .or. fit_id /= part%fit_id ) THROW_HARD('wrong probe iteration or fit')
+        if( nrows < 1 .or. nrows > size(part%pinds)-part%nrows ) THROW_HARD('invalid probe part length')
+        if( subhdr(3) < 0 .or. subhdr(3) > nrows ) THROW_HARD('invalid probe valid count')
+        first = part%nrows+1
+        last = part%nrows+nrows
+        allocate(rows(nrows))
+        read(funit, iostat=io_stat) rows
+        call fileiochk('fold_probe_part_fit; selected particles', io_stat)
+        if( any(rows /= part%pinds(first:last)) ) THROW_HARD('probe part out of selection order')
+        part%nrows = last
         allocate(gbuf(size(part%gam_sum)))
         read(funit, iostat=io_stat) gbuf, nllbuf
         call fileiochk('fold_probe_part_fit; gamma and loglik', io_stat)
@@ -271,20 +266,11 @@ contains
             part%mix_sainv = part%mix_sainv + msai
             deallocate(msr, msm, msmm, msai)
             read(funit, iostat=io_stat) nz_part
-            call fileiochk('fold_probe_part_fit; z subsample count', io_stat)
-            if( nz_part < 0 .or. nz_part > 1000000 ) THROW_HARD('corrupt probe part latent count')
+            call fileiochk('fold_probe_part_fit; warm-up count', io_stat)
+            if( nz_part /= merge(nrows,0,allocated(part%z_warm)) ) THROW_HARD('wrong probe warm-up count')
             if( nz_part > 0 )then
-                allocate(zbuf(nz_part, size(part%mix_sm,1)))
-                read(funit, iostat=io_stat) zbuf
-                call fileiochk('fold_probe_part_fit; z subsample', io_stat)
-                if( allocated(part%z_sub) )then
-                    do q = 1, nz_part
-                        if( part%nz >= size(part%z_sub,1) ) exit
-                        part%nz = part%nz + 1
-                        part%z_sub(part%nz,:) = zbuf(q,:)
-                    end do
-                endif
-                deallocate(zbuf)
+                read(funit, iostat=io_stat) part%z_warm(first:last,:)
+                call fileiochk('fold_probe_part_fit; warm-up rows', io_stat)
             endif
         else
             if( subhdr(4) /= 0 ) THROW_HARD('probe part carries an unexpected mixture block')
@@ -399,6 +385,7 @@ contains
         do f = 1, nfits
             call fits(f)%estep_begin_stage(params, nthr)
         end do
+        if( rounds%is_worker() ) call exchange_prior(COV_PROBE_META//'.prior', fits, params%stage, it_glob, reading=.true.)
         ! ---- CROSS-FIT-FSC setup: the ridge defaults OFF; only the paired master is a writer ----
         call xfsc_setup(xfctx, params, fits(1)%spec%kfr_ann, nfits == 2, .not. rounds%is_worker())
         l_distr = rounds%distributed()
@@ -444,18 +431,21 @@ contains
                 ! fold the thread accumulators (the distributed reduce above sums every worker's
                 ! contribution into the fit accumulators instead)
                 do f = 1, nfits
-                    call fits(f)%iter_reduce(it_eff, nthr, rounds=rounds)
+                    call fits(f)%iter_reduce(it_eff, nthr)
                 end do
                 call bench%lap('local reduction')
                 if( rounds%is_worker() )then
                     ! a worker ships its accumulators and stops: no master tail runs here
-                    call write_worker_parts(params, fits, nfits, nthr, rounds)
+                    call write_worker_parts(params, fits, nfits, rounds)
                     call bench%stop('write worker part')
                     call report_iteration
                     call xfsc_teardown(xfctx)
                     return
                 endif
             endif
+            do f = 1, nfits
+                call update_mixture(fits(f), it_eff)
+            end do
             ! ---- per-fit master tails ----
             do f = 1, nfits
                 if( nfits == 2 )then
@@ -604,7 +594,10 @@ contains
         class(parameters),      intent(inout) :: params
         integer,                intent(in)    :: nfits, it_eff, niters_eff
         type(flex_probe_fit),   intent(inout) :: fits(nfits)
-        integer :: f
+        integer :: f, stage
+        stage = PCA_STAGE_PROBE
+        if( fits(1)%spec%fprefix%to_char() == 'flex_pca_fullset_pc' ) stage = PCA_STAGE_FULLSET
+        call exchange_prior(COV_PROBE_META//'.prior', fits, stage, it_eff, reading=.false.)
         if( nfits == 2 )then
             do f = 1, 2
                 call save_probe_state(fits(f)%model%ncomp, fits(f)%model%eigvals, fits(f)%model%sig2_eff, &
@@ -617,7 +610,7 @@ contains
         else
             call save_probe_state(fits(1)%model%ncomp, fits(1)%model%eigvals, fits(1)%model%sig2_eff)
             ! the joint fit after the merge refines the full-set basis, not fit A's
-            if( fits(1)%spec%fprefix%to_char() == 'flex_pca_fullset_pc' )then
+            if( stage == PCA_STAGE_FULLSET )then
                 call rounds%run_stage(params, flex_stage_request(stage=PCA_STAGE_FULLSET, &
                     &label='joint-fit iteration', which_iter=it_eff, maxits=niters_eff, nfits=1))
             else
@@ -627,6 +620,7 @@ contains
             call bench%lap('dispatch and wait')
             call reduce_single_fit_parts(params, fits(1), rounds)
         endif
+        call del_file(COV_PROBE_META//'.prior')
     end subroutine dispatch_round
 
     ! Distributed master, single fit: fold every worker's part into the fit's accumulators
@@ -637,34 +631,17 @@ contains
         type(flex_probe_fit),   intent(inout) :: fit
         class(flex_pca_rounds), intent(inout) :: rounds
         type(flex_probe_part) :: part
-        if( fit%spec%l_mix_req )then
-            if( allocated(fit%history%dm_sm) )then
-                if( size(fit%history%dm_sm,1) /= fit%model%ncomp .or. size(fit%history%dm_sr) /= fit%spec%kmix ) &
-                    &deallocate(fit%history%dm_sr, fit%history%dm_sm, fit%history%dm_smm, fit%history%dm_sai, fit%history%dm_z)
-            endif
-            if( .not. allocated(fit%history%dm_sr) )then
-                allocate(fit%history%dm_sr(fit%spec%kmix), fit%history%dm_sm(fit%model%ncomp,fit%spec%kmix), &
-                    &fit%history%dm_smm(fit%model%ncomp,fit%model%ncomp,fit%spec%kmix), fit%history%dm_sai(fit%model%ncomp,fit%model%ncomp))
-                allocate(fit%history%dm_z(MIX_ZSUB_MAX*rounds%nparts(), fit%model%ncomp))
-            endif
-            fit%history%dm_sr = 0.d0; fit%history%dm_sm = 0.d0; fit%history%dm_smm = 0.d0; fit%history%dm_sai = 0.d0; fit%history%dm_nz = 0
-        endif
-        call probe_part_borrow(part, fit, l_mix_buffers=fit%spec%l_mix_req)
+        call probe_part_borrow(part, fit)
         call reduce_probe_parts(params, rounds, part)
         call probe_part_restore(part, fit)
-        if( fit%spec%l_mix_req )then
-            write(logfhandle,'(A,I0,A,I0)') '>>> FLEX_PCA MIX distributed reduce: kmix=', &
-                &fit%spec%kmix,'  pooled latent subsample rows=',fit%history%dm_nz
-            call flush(logfhandle)
-        endif
         call part%kill
     end subroutine reduce_single_fit_parts
 
     ! A worker's part for this iteration: one container holding one fit, or both fits'
     ! accumulator blocks in fit order for the paired engine.
-    subroutine write_worker_parts( params, fits, nfits, nthr, rounds )
+    subroutine write_worker_parts( params, fits, nfits, rounds )
         class(parameters),      intent(in)    :: params
-        integer,                intent(in)    :: nfits, nthr
+        integer,                intent(in)    :: nfits
         type(flex_probe_fit),   intent(inout) :: fits(nfits)
         class(flex_pca_rounds), intent(inout) :: rounds
         type(flex_probe_part) :: part
@@ -673,9 +650,7 @@ contains
         pfname = rounds%part_fname('probe', params%part, params%numlen)
         call open_probe_part_write(pfname, nfits, funit, tmp_fname)
         do f = 1, nfits
-            fits(f)%iter%nll_tot = sum(fits(f)%iter%nll_thr)
-            if( fits(f)%spec%l_mix_req ) call probe_part_mixture_from_threads(part, fits(f), nthr, MIX_ZSUB_MAX)
-            call probe_part_borrow(part, fits(f), l_mix_buffers=.false.)
+            call probe_part_borrow(part, fits(f))
             call write_probe_part_fit(funit, part)
             call probe_part_restore(part, fits(f))
             call part%kill
@@ -689,33 +664,53 @@ contains
         call pfname%kill
     end subroutine write_worker_parts
 
-    ! A worker's MCFA payload: the thread-summed additive statistics and a bounded deterministic
-    ! stride subsample of this part's latents (the master seeds mcfa_init from the pool).
-    subroutine probe_part_mixture_from_threads( part, fit, nthr, nzsub_max )
-        type(flex_probe_part), intent(inout) :: part
-        type(flex_probe_fit),  intent(in)    :: fit
-        integer,               intent(in)    :: nthr, nzsub_max
-        integer :: tt2, kk4, nzs, izs, istep
-        allocate(part%mix_sr(fit%spec%kmix), part%mix_sm(fit%model%ncomp,fit%spec%kmix), &
-            &part%mix_smm(fit%model%ncomp,fit%model%ncomp,fit%spec%kmix), part%mix_sainv(fit%model%ncomp,fit%model%ncomp))
-        part%mix_sr = 0.d0; part%mix_sm = 0.d0; part%mix_smm = 0.d0; part%mix_sainv = 0.d0
-        do tt2 = 1, nthr
-            part%mix_sr    = part%mix_sr    + fit%history%mxa_sr(:,tt2)
-            part%mix_sm    = part%mix_sm    + fit%history%mxa_sm(:,:,tt2)
-            part%mix_sainv = part%mix_sainv + fit%history%mxa_sainv(:,:,tt2)
-            do kk4 = 1, fit%spec%kmix
-                part%mix_smm(:,:,kk4) = part%mix_smm(:,:,kk4) + fit%history%mxa_smm(:,:,kk4,tt2)
-            end do
+    ! Temporary companion to the published scalar metadata. Close before dispatch and keep
+    ! until the barrier. Workers need only the four posterior factors from the frozen prior.
+    module subroutine exchange_prior( fname, fits, stage, iteration, reading )
+        character(len=*),     intent(in)    :: fname
+        type(flex_probe_fit), intent(inout) :: fits(:)
+        integer,              intent(in)    :: stage, iteration
+        logical,              intent(in)    :: reading
+        integer :: u, ios, f, header(4), identity(3), n, k
+        logical :: active
+        if( reading )then
+            call fopen(u, file=string(fname), access='STREAM', action='READ', status='OLD', iostat=ios)
+            call fileiochk('open FLEX prior', ios)
+            read(u,iostat=ios) header
+            call fileiochk('read FLEX prior header', ios)
+            if( any(header /= [PROBE_PART_VERSION,stage,iteration,size(fits)]) ) THROW_HARD('wrong FLEX prior round')
+        else
+            call fopen(u, file=string(fname), access='STREAM', action='WRITE', status='REPLACE', iostat=ios)
+            call fileiochk('create FLEX prior', ios)
+            write(u,iostat=ios) PROBE_PART_VERSION, stage, iteration, size(fits)
+            call fileiochk('write FLEX prior header', ios)
+        endif
+        do f = 1, size(fits)
+            associate( h => fits(f)%history, s => fits(f)%spec )
+                n = fits(f)%model%ncomp
+                k = s%kmix
+                if( reading )then
+                    read(u,iostat=ios) identity, s%npp_global, active
+                    call fileiochk('read FLEX prior identity', ios)
+                    if( any(identity /= [s%id,n,k]) .or. s%npp_global < s%npp ) THROW_HARD('wrong FLEX prior fit')
+                    if( allocated(h%mix_Ominv) ) deallocate(h%mix_Ominv, h%mix_Omxi, h%mix_xiOx, h%mix_lpi)
+                    h%l_mix_active = active
+                    if( active )then
+                        allocate(h%mix_Ominv(n,n), h%mix_Omxi(n,k), h%mix_xiOx(k), h%mix_lpi(k))
+                        read(u,iostat=ios) h%mix_Ominv, h%mix_Omxi, h%mix_xiOx, h%mix_lpi
+                        call fileiochk('read FLEX prior factors', ios)
+                    endif
+                else
+                    write(u,iostat=ios) s%id, n, k, s%npp, h%l_mix_used
+                    call fileiochk('write FLEX prior identity', ios)
+                    if( h%l_mix_used )then
+                        write(u,iostat=ios) h%mix_Ominv, h%mix_Omxi, h%mix_xiOx, h%mix_lpi
+                        call fileiochk('write FLEX prior factors', ios)
+                    endif
+                endif
+            end associate
         end do
-        ! deterministic stride subsample of this part's latents (bounded)
-        nzs   = min(nzsub_max, fit%spec%npp)
-        istep = max(1, fit%spec%npp / max(1,nzs))
-        nzs   = min(nzs, (fit%spec%npp + istep - 1)/istep)
-        allocate(part%z_sub(nzs,fit%model%ncomp))
-        do izs = 1, nzs
-            part%z_sub(izs,:) = fit%model%z(min(fit%spec%npp, 1 + (izs-1)*istep), :)
-        end do
-        part%nz = nzs
-    end subroutine probe_part_mixture_from_threads
+        call fclose(u)
+    end subroutine exchange_prior
 
 end submodule simple_flex_probe_fit_engine

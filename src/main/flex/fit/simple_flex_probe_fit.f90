@@ -37,8 +37,7 @@ integer,  parameter :: COV_EM_MIX         = 16
 ! consensus resolution shells deflated out of every basis volume each M-step (the background and
 ! dilation templates are added on top)
 integer,  parameter :: COV_EM_DEFLATE     = 4
-integer,  parameter :: PROBE_PART_VERSION = 13
-integer,  parameter :: MIX_ZSUB_MAX       = 2000
+integer,  parameter :: PROBE_PART_VERSION = 14
 
 type, extends(flex_fit) :: flex_probe_fit
   contains
@@ -136,11 +135,22 @@ interface
         integer,               intent(in)    :: eo(:), batchsz
     end subroutine fit_batch_insert
 
-    module subroutine fit_iter_reduce( fit, it_eff, nthr , rounds)
-        class(flex_pca_rounds), intent(inout) :: rounds
-        class(flex_probe_fit),  intent(inout) :: fit
-        integer,                intent(in)    :: it_eff, nthr
+    module subroutine fit_iter_reduce( fit, it_eff, nthr )
+        class(flex_probe_fit), intent(inout) :: fit
+        integer,               intent(in)    :: it_eff, nthr
     end subroutine fit_iter_reduce
+
+    module subroutine update_mixture( fit, it_eff )
+        class(flex_probe_fit), intent(inout) :: fit
+        integer,               intent(in)    :: it_eff
+    end subroutine update_mixture
+
+    module subroutine exchange_prior( fname, fits, stage, iteration, reading )
+        character(len=*),     intent(in)    :: fname
+        type(flex_probe_fit), intent(inout) :: fits(:)
+        integer,              intent(in)    :: stage, iteration
+        logical,              intent(in)    :: reading
+    end subroutine exchange_prior
 
     module subroutine fit_estep_pass( params, build, plane_store, fits, means, nfits, it_eff, nthr, bench )
         type(fit_bench),              intent(inout) :: bench

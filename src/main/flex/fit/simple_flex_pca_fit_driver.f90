@@ -27,6 +27,9 @@ private
 
 public :: run_flex_pca_paired, probe_worker_pass, embed_worker_pass
 
+! The default scale belongs to the joint fit over the full selection.
+character(len=*), parameter :: HALF_SCALE(2) = ['flex_pca_mean_scale_fitA.bin','flex_pca_mean_scale_fitB.bin']
+
 contains
 
     ! Paired engine: two resident probe fits over the mod-4 halves of the selection, advanced by one
@@ -90,15 +93,8 @@ contains
             ! too or T0 compares different means). Shared memory: estimate_mean_scale writes
             ! no cache file here (rounds%is_master() is false), so no fname clash.
             call init_mean_volume(params, fits(f)%model%mean_vol)
-            ! per-fit cache namespace: on the DISTRIBUTED master estimate_mean_scale writes the
-            ! fitted radial scale for the workers to apply (per-fit files, or the two fits clash)
-            if( f == FLEX_FIT_A )then
-                call estimate_mean_scale(params, build, plane_store, fits(f)%model%mean_vol, fits(f)%spec%sel%pinds, &
-                    &fits(f)%spec%sel%nptcls, cache_fname='flex_pca_mean_scale.bin', rounds=rounds)
-            else
-                call estimate_mean_scale(params, build, plane_store, fits(f)%model%mean_vol, fits(f)%spec%sel%pinds, &
-                    &fits(f)%spec%sel%nptcls, cache_fname='flex_pca_mean_scale_fitB.bin', rounds=rounds)
-            endif
+            call estimate_mean_scale(params, build, plane_store, fits(f)%model%mean_vol, fits(f)%spec%sel%pinds, &
+                &fits(f)%spec%sel%nptcls, cache_fname=HALF_SCALE(f), rounds=rounds)
             ! deterministic data-free basis; its calibration pass runs on the fit's half ->
             ! per-fit sig2/gamma0; the init eigenvolume write uses the fit's namespace
             call init_basis_datafree(params, build, fits(f)%mstep%env, fits(f)%model, fits(f)%spec%sel, col_sep, neigs_req, &
@@ -293,13 +289,7 @@ contains
             ! per-fit mean: deterministic rebuild from vol1 + the MASTER-fitted per-fit radial
             ! scale (a worker must never re-fit the scale on its own shard)
             call init_mean_volume(params, fits(f)%model%mean_vol)
-            if( f == FLEX_FIT_A )then
-                call apply_cached_mean_scale(params, fits(f)%model%mean_vol, &
-                    &cache_fname='flex_pca_mean_scale.bin')
-            else
-                call apply_cached_mean_scale(params, fits(f)%model%mean_vol, &
-                    &cache_fname='flex_pca_mean_scale_fitB.bin')
-            endif
+            call apply_cached_mean_scale(params, fits(f)%model%mean_vol, cache_fname=HALF_SCALE(f))
             ! per-fit basis + meta, refreshed by the master before this round was scheduled
             call load_probe_state(nc_load, ev_load, s2_load, fname=fits(f)%spec%meta_fname%to_char())
             fits(f)%model%ncomp    = nc_load

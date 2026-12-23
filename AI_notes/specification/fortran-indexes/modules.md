@@ -279,7 +279,7 @@
 | `simple_flex_pca_tester` | main/flex/simple_flex_pca_tester.f90 | 27 |
 | `simple_flex_pca_util` | main/flex/simple_flex_pca_util.f90 | 6 |
 | `simple_flex_pca_weights` | main/flex/states/simple_flex_pca_weights.f90 | 2 |
-| `simple_flex_probe_fit` | main/flex/fit/simple_flex_probe_fit.f90<br>main/flex/fit/simple_flex_probe_fit_crossfsc.f90<br>main/flex/fit/simple_flex_probe_fit_engine.f90<br>main/flex/fit/simple_flex_probe_fit_estep.f90<br>main/flex/fit/simple_flex_probe_fit_tester.f90<br>main/flex/fit/simple_flex_probe_fit_update.f90 | 89 |
+| `simple_flex_probe_fit` | main/flex/fit/simple_flex_probe_fit.f90<br>main/flex/fit/simple_flex_probe_fit_crossfsc.f90<br>main/flex/fit/simple_flex_probe_fit_engine.f90<br>main/flex/fit/simple_flex_probe_fit_estep.f90<br>main/flex/fit/simple_flex_probe_fit_tester.f90<br>main/flex/fit/simple_flex_probe_fit_update.f90 | 93 |
 | `simple_flex_reconstructor_latent_ops` | main/flex/fit/simple_flex_reconstructor_latent_ops.f90 | 5 |
 | `simple_flex_solve_device` | main/flex/simple_flex_solve_device.f90 | 5 |
 | `simple_flex_solve_device_factory` | main/flex/simple_flex_solve_device_factory.f90 | 2 |
