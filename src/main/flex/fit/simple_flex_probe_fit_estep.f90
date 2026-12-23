@@ -2,6 +2,8 @@
 submodule (simple_flex_probe_fit) simple_flex_probe_fit_estep
 !$ use omp_lib,                           only: omp_get_thread_num, omp_get_wtime
 use simple_core_module_api,               only: dtiny, logfhandle, maximgbatchsz, oris, osmpl_pad_fac, tic, timer_int_kind, toc
+use, intrinsic :: iso_fortran_env,        only: int64
+use simple_flex_estep_device,             only: flex_estep_device, flex_estep_model, flex_estep_rows, flex_estep_fit
 use simple_math,                          only: ceil_div, floor_div
 use simple_flex_pca_polar,                only: polar_grid_build, polar_project_recs, polar_relative_inplane, &
     &polar_assign_directions, polar_sample_particle_fused
@@ -14,21 +16,234 @@ implicit none
 
 contains
 
+    module subroutine project_host( self )
+        class(fit_batch), intent(inout) :: self
+        integer :: i, f, ithr
+        !$omp parallel do default(shared) schedule(dynamic) proc_bind(close) private(i,f,ithr)
+        do i = 1, size(self%owner)
+            if( self%poses(i)%isstatezero() ) cycle
+            ithr = omp_get_thread_num() + 1
+            f = self%owner(i)
+            call self%fits(f)%estep_particle(self%means(f)%p, self%poses(i), self%planes(i), self%row(i), i, ithr)
+        end do
+        !$omp end parallel do
+    end subroutine project_host
+
+    ! Retain the plane disc and the single extra tap on either side of
+    ! each polar sample. Uncropped input stacks may be much larger.
+    subroutine plane_extent( fit, hlo, klo, width, area )
+        type(flex_probe_fit), intent(in)  :: fit
+        integer,              intent(out) :: hlo, klo, width, area
+        integer :: edge
+        associate( b=>fit%estep )
+            edge = b%nyqb_es+1
+            hlo = max(b%hlo_es,-edge)
+            klo = max(b%klo_es,-edge)
+            width = min(b%hhi_es,edge)-hlo+1
+            area = width*(1-klo)
+        end associate
+    end subroutine plane_extent
+
+    ! All resident allocations are admitted before the first model is uploaded.
+    subroutine prepare_models( batch, build, plane, device )
+        type(fit_batch),                   intent(inout) :: batch
+        type(builder),                     intent(inout) :: build
+        type(fplane_type),                 intent(in)    :: plane
+        class(flex_estep_device), pointer, intent(inout) :: device
+        integer(int64) :: resident, scratch, largest, insertion
+        integer        :: f, q, hlo, klo, width, area
+        logical        :: ok
+        resident = 0
+        scratch = 0
+        largest = 0
+        insertion = 0
+        ok = .true.
+        do f = 1,batch%nfits
+            associate( fit => batch%fits(f), b => batch%fits(f)%estep )
+                call prepare_grid(build,fit,batch%means(f)%p,plane)
+                if( associated(fit%mstep%insertion) ) insertion = max(insertion,fit%mstep%insertion%peak_bound)
+                call plane_extent(fit,hlo,klo,width,area)
+                if( ok ) call flex_estep_fit(2*b%nyqr_es,fit%model%ncomp+1,b%ndir_es,b%nsamp_es, &
+                    &b%nk_es+b%rhyb_es+1,area,b%npos_es,MAXIMGBATCHSZ,resident,scratch,largest,ok)
+            end associate
+        end do
+        call batch%fits(1)%pass%admit_estep(ok,resident+scratch,largest,insertion)
+        if( .not.device%active )then
+            nullify(device)
+            do f = 1,batch%nfits
+                associate( fit => batch%fits(f), mean => batch%means(f)%p )
+                    if( .not.mean%is_prepared() ) call mean%prepare
+                    do q = 1,fit%model%ncomp
+                        if( .not.fit%model%basis_vols(q)%is_prepared() ) call fit%model%basis_vols(q)%prepare
+                    end do
+                end associate
+            end do
+            return
+        endif
+        do f = 1,batch%nfits
+            if( .not.associated(batch%fits(f)%mstep%insertion) )then
+                if( .not.batch%means(f)%p%is_prepared() ) call batch%means(f)%p%prepare
+            endif
+            call load_model(device,f,batch%fits(f),batch%means(f)%p,plane)
+        end do
+    end subroutine prepare_models
+
+    subroutine load_model( device, slot, fit, mean, plane )
+        class(flex_estep_device),  intent(inout) :: device
+        integer,                   intent(in)    :: slot
+        type(flex_probe_fit),      intent(inout) :: fit
+        type(flex_lattice_volume), intent(in)    :: mean
+        type(fplane_type),         intent(in)    :: plane
+        type(flex_estep_model) :: model
+        integer                :: n, j, q, r, i, h, k, lo(2), hi(2), radius, a
+        associate(b=>fit%estep,g=>fit%estep%pg_es)
+            n = 2*b%nyqr_es
+            allocate(model%volumes(n,n,n,fit%model%ncomp+1),model%rotations(6,b%ndir_es))
+            call mean%get_rmat(model%volumes(:,:,:,1))
+            do q=1,fit%model%ncomp
+                call fit%model%basis_vols(q)%get_rmat(model%volumes(:,:,:,q+1))
+            end do
+            model%window = fit%mstep%pcg%native_deposition_envelope()
+            do j=1,b%ndir_es
+                model%rotations(:,j) = reshape(b%rmatb_es(:2,:,j),[6])
+            end do
+            call plane_extent(fit,model%hlo,model%klo,model%width,a)
+            model%inner = b%npos_es
+            model%low = merge(b%rhyb_es+1,0,b%l_pol_hyb)
+            allocate(model%polar(4,g%nsamp),model%spans(2,g%nk+model%low))
+            model%polar(1,:) = g%rad
+            model%polar(2,:) = g%cs
+            model%polar(3,:) = g%sn
+            model%polar(4,:) = g%sqwq
+            model%spans(1,model%low+1:) = g%rbeg-1
+            model%spans(2,model%low+1:) = g%rend
+            allocate(model%disc(3,a),source=0.)
+            allocate(model%lookup(a),source=0)
+            lo = [ceil_div(plane%frlims(1,1),2),ceil_div(plane%frlims(2,1),2)]
+            hi = [floor_div(plane%frlims(1,2),2),min(0,floor_div(plane%frlims(2,2),2))]
+            radius = min(b%nyqb_es*(b%nyqb_es+1),b%nyqr_es**2)
+            j = 0
+            do r = 0,model%low-1
+                model%spans(1,r+1) = j
+                do i=1,b%npos_es
+                    h = b%hex_es(i)
+                    k = b%kex_es(i)
+                    if( nint(sqrt(real(h*h+k*k))) /= r ) cycle
+                    call append_point
+                end do
+                model%spans(2,r+1) = j
+            end do
+            do k=lo(2),hi(2)
+                do h=lo(1),hi(1)
+                    if( h*h+k*k>radius ) cycle
+                    i = 1+h-model%hlo+model%width*(k-model%klo)
+                    if( model%lookup(i) == 0 ) call append_point
+                end do
+            end do
+            call device%load(slot,model)
+            b%l_pol_bank_it = .true.
+        end associate
+    contains
+        subroutine append_point
+            integer :: index
+            index = 1+h-model%hlo+model%width*(k-model%klo)
+            j = j+1
+            model%disc(:,j) = real([h,k,index])
+            model%lookup(index) = j
+        end subroutine append_point
+    end subroutine load_model
+
+    subroutine pack_rows( batch, f )
+        type(fit_batch), intent(inout) :: batch
+        integer,         intent(in)    :: f
+        integer :: i, j, n, row, a, x, y, t, width, hlo, klo
+        real    :: rot(3,3)
+        associate( rows=>batch%rows(f), fit=>batch%fits(f), b=>batch%fits(f)%estep )
+            rows = flex_estep_rows()
+            rows%index = pack([(i,i=1,size(batch%owner))], &
+                &[(batch%owner(i)==f .and. .not.batch%poses(i)%isstatezero(),i=1,size(batch%owner))])
+            n = size(rows%index)
+            if( n==0 ) return
+            rows%keep = associated(fit%mstep%insertion)
+            call plane_extent(fit,hlo,klo,width,a)
+            if( rows%keep ) fit%mstep%insertion%pitch = width
+            allocate(rows%planes(5,a,n),rows%pose(10,n),rows%contrast(n))
+            if( rows%keep ) allocate(fit%mstep%insertion%position(size(batch%owner)),source=0)
+            !$omp parallel do default(shared) schedule(static) private(j,i,row,rot,x,y,t)
+            do j=1,n
+                i = rows%index(j)
+                row = batch%row(i)
+                rot = batch%poses(i)%get_mat()
+                rows%pose(:,j) = [reshape(rot(:2,:),[6]),b%cae(row),b%sae(row),real(max(0,b%dir_es(row)-1)),real(i-1)]
+                if( rows%keep ) fit%mstep%insertion%position(i) = (j-1)*a-hlo-width*klo
+                associate( p=>batch%planes(i) )
+                    t = 0
+                    do y=klo,0
+                        do x=hlo,hlo+width-1
+                            t = t+1
+                            rows%planes(:,t,j) = [real(p%cmplx_plane(x,y)),aimag(p%cmplx_plane(x,y)), &
+                                &real(p%transfer_plane(x,y)),aimag(p%transfer_plane(x,y)),p%ctfsq_plane(x,y)]
+                        end do
+                    end do
+                end associate
+            end do
+            !$omp end parallel do
+        end associate
+    end subroutine pack_rows
+
+    ! The device returns the packed upper triangle (mean first) followed by
+    ! the data products. Reduce shell and ring partials in double on the host.
+    module subroutine posterior( self, f )
+        class(fit_batch), intent(inout) :: self
+        integer,          intent(in)    :: f
+        integer  :: j, i, q, r, p, t, nc
+        real(dp) :: a, power, myv
+        associate( rows=>self%rows(f), fit=>self%fits(f) )
+            nc = fit%model%ncomp
+            !$omp parallel do default(shared) schedule(static) private(j,i,q,r,p,t,a,power,myv)
+            do j=1,size(rows%index)
+                i = rows%index(j)
+                t = omp_get_thread_num()+1
+                associate( stats=>rows%partial(:,:,j) )
+                    power = sum(real(stats(1,:),dp))
+                    p = 1
+                    do r=1,nc
+                        p = p+1
+                        fit%iter%cth(r,t) = sum(real(stats(p,:),dp))
+                        do q=1,r
+                            p = p+1
+                            fit%iter%Gth(q,r,t) = sum(real(stats(p,:),dp))
+                            fit%iter%Gth(r,q,t) = fit%iter%Gth(q,r,t)
+                        end do
+                    end do
+                    myv = sum(real(stats(p+1,:),dp))
+                    do q=1,nc
+                        fit%iter%bth(q,t) = sum(real(stats(p+1+q,:),dp))
+                    end do
+                end associate
+                a = max(0.1d0,min(5.d0,myv/max(power,DTINY)))
+                rows%contrast(j) = real(a)
+                if( .not.rows%keep ) call self%means(f)%p%project_plane(fit%iter%mean_es(t),self%poses(i), &
+                    &self%planes(i),fit%iter%mean_fpl(t),.true.)
+                call fit_estep_solve_stats(fit,self%planes(i),i,self%row(i),t,a,rows%keep)
+            end do
+            !$omp end parallel do
+        end associate
+    end subroutine posterior
+
     ! Polar E-step bank for one fit: grid geometry + pose-fixed direction assignment (once per
     ! stage), then the per-iteration shared-direction bank + ring Gram tables at the fit's
     ! current rank, restricted to the directions the fit's current window touches.
-    module subroutine fit_polar_bank_build( build, fit, mean_vol, fpl1, nthr )
+    subroutine prepare_grid( build, fit, mean_vol, fpl1 )
         type(builder),             intent(inout) :: build
         type(flex_probe_fit),      intent(inout) :: fit
         type(flex_lattice_volume), intent(inout) :: mean_vol
         type(fplane_type),         intent(in)    :: fpl1
-        integer,                   intent(in)    :: nthr
         real, allocatable :: rmatp_es(:,:,:), nrmp_es(:,:)
         type(oris) :: dirs_es
         type(ori)  :: o_es
         real       :: ca1, sa1
-        real(dp)   :: t_bank0, t_bank1
-        integer    :: i, q, r, ir, id_es, ithr, jx_es, kx_es
+        integer    :: i, id_es, jx_es, kx_es
         if( .not. fit%estep%l_pol_grid )then
             ! grid geometry from the first prepped plane: the identical derivation
             ! embed_accumulate_polar uses, so polar embed and polar E-step share
@@ -115,6 +330,22 @@ contains
                 &8.d0*real(fit%model%ncomp*fit%model%ncomp+fit%model%ncomp+1,dp)*real(fit%estep%nk_es,dp)*real(fit%estep%ndir_es,dp)/1.d6,' MB)'
             call flush(logfhandle)
         endif
+        ! only the directions this iteration's window touches
+        fit%estep%dused_es = .false.
+        do i = 1, fit%spec%npp
+            if( fit%estep%dir_es(i) > 0 ) fit%estep%dused_es(fit%estep%dir_es(i)) = .true.
+        end do
+    end subroutine prepare_grid
+
+    module subroutine fit_polar_bank_build( build, fit, mean_vol, fpl1, nthr )
+        type(builder),             intent(inout) :: build
+        type(flex_probe_fit),      intent(inout) :: fit
+        type(flex_lattice_volume), intent(inout) :: mean_vol
+        type(fplane_type),         intent(in)    :: fpl1
+        integer,                   intent(in)    :: nthr
+        real(dp) :: t_bank0, t_bank1
+        integer  :: id_es, ithr, q, r, ir
+        call prepare_grid(build,fit,mean_vol,fpl1)
         ! (re)allocate at this iteration's rank (ncomp can change between iterations)
         if( allocated(fit%estep%UsallE) )then
             if( size(fit%estep%UsallE,2) /= fit%model%ncomp+1 ) deallocate(fit%estep%UsallE, fit%estep%CfE, fit%estep%Cm0E, fit%estep%c00E, &
@@ -127,11 +358,6 @@ contains
             allocate(fit%estep%xws_es(fit%estep%nsamp2_es,nthr), fit%estep%wr_es(fit%estep%nk_es,nthr), fit%estep%wrd_es(fit%estep%nk_es,nthr), &
                 &fit%estep%Reb_es(0:fit%model%ncomp,nthr))
         endif
-        ! only the directions this iteration's window touches
-        fit%estep%dused_es = .false.
-        do i = 1, fit%spec%npp
-            if( fit%estep%dir_es(i) > 0 ) fit%estep%dused_es(fit%estep%dir_es(i)) = .true.
-        end do
         !$omp parallel do default(shared) schedule(dynamic) proc_bind(close) &
         !$omp& private(id_es,ithr,q,r,ir,t_bank0,t_bank1)
         do id_es = 1, fit%estep%ndir_es
@@ -215,7 +441,8 @@ contains
     ! Shared per-particle tail of every CPU former: posterior solve (plain or mixture), latent
     ! and density batch rows, Gamma/likelihood accumulation, and the in-place mean-subtracted
     ! residual the M-step backprojects.
-    module subroutine fit_estep_solve_stats( fit, fpl, i, row, ithr, a )
+    module subroutine fit_estep_solve_stats( fit, fpl, i, row, ithr, a, held )
+        logical,              intent(in)    :: held
         type(flex_probe_fit), intent(inout) :: fit
         type(fplane_type),    intent(inout) :: fpl
         integer,              intent(in)    :: i, row, ithr
@@ -259,7 +486,7 @@ contains
         fit%diag%gam_dbg(3,ithr) = fit%diag%gam_dbg(3,ithr) + dot_product(fit%iter%cth(:,ithr), fit%iter%cth(:,ithr))
         fit%diag%gam_dbg(4,ithr) = fit%diag%gam_dbg(4,ithr) + a
         ! residual observation r_i = y - a*(T mu) in place (transfer/ctfsq intact for backprojection)
-        call subtract_mean_banded(fpl, fit%iter%mean_fpl(ithr), real(a), fit%estep%nyqr_es)
+        if( .not.held ) call subtract_mean_banded(fpl, fit%iter%mean_fpl(ithr), real(a), fit%estep%nyqr_es)
         twp2 = omp_get_wtime()
         ! This bucket is the complete per-particle tail: posterior solve,
         ! posterior moments, accumulation bookkeeping and residual subtraction.
@@ -310,7 +537,7 @@ contains
         integer,                   intent(in)    :: row, i, ithr
         real(dp) :: a, e_mm, myv
         call fit_estep_former_polar(fit, mean_vol, o, fpl, row, ithr, a, e_mm, myv)
-        call fit_estep_solve_stats(fit, fpl, i, row, ithr, a)
+        call fit_estep_solve_stats(fit, fpl, i, row, ithr, a,.false.)
     end subroutine fit_estep_particle
 
     ! Halfset masks + the CPU coupled M-step insertion for one batch of one fit.
@@ -419,24 +646,33 @@ contains
     ! per-voxel solves and the per-iteration bank build). Owns its read/prep buffers; the caller
     ! owns the fits' accumulators (iter_begin / iter_reduce).
     module subroutine fit_estep_pass( params, build, plane_store, fits, means, nfits, it_eff, nthr, bench )
-        type(fit_bench),         intent(inout) :: bench
-        class(parameters),       intent(inout) :: params
-        type(builder),           intent(inout) :: build
-        class(flex_plane_store), intent(inout) :: plane_store
-        integer,                 intent(in)    :: nfits
-        type(flex_probe_fit),    intent(inout) :: fits(nfits)
-        type(flex_mean_ref),     intent(in)    :: means(nfits)
-        integer,                 intent(in)    :: it_eff, nthr
-        type(fplane_type), allocatable :: fpls(:)
-        type(ori),         allocatable :: orientations(:)
-        integer,           allocatable :: eo(:)
-        integer,           allocatable :: mrg_pinds(:), mrg_owner(:), mrg_row(:)
-        character(len=:),  allocatable :: pfx, btag, ftag
-        integer                 :: f, i, ithr, nmrg, ibatch, batchlims(2), batchsz, row, head(nfits), fmin
+        type(fit_bench),              intent(inout) :: bench
+        class(parameters),            intent(inout) :: params
+        type(builder),                intent(inout) :: build
+        class(flex_plane_store),      intent(inout) :: plane_store
+        integer,                      intent(in)    :: nfits
+        type(flex_probe_fit), target, intent(inout) :: fits(nfits)
+        type(flex_mean_ref),  target, intent(in)    :: means(nfits)
+        integer,                      intent(in)    :: it_eff, nthr
+        type(fplane_type), allocatable, target :: fpls(:)
+        type(ori),         allocatable, target :: orientations(:)
+        integer,           allocatable         :: eo(:)
+        integer,           allocatable, target :: mrg_pinds(:), mrg_owner(:), mrg_row(:)
+        character(len=:),  allocatable         :: pfx, btag, ftag
+        integer                 :: f, i, nmrg, ibatch, batchlims(2), batchsz, head(nfits), fmin
         real(dp)                :: sec_read, sec_prep, sec_estep, sec_ins
         logical                 :: l_pcache
         integer(timer_int_kind) :: t_sec
         type(ptcl_read_session) :: reads
+        type(fit_batch)         :: batch
+        class(flex_estep_device), pointer :: device
+        nullify(device)
+        if( associated(fits(1)%pass) )then
+            if( allocated(fits(1)%pass%estep) ) device => fits(1)%pass%estep
+        endif
+        batch%nfits = nfits
+        batch%fits => fits
+        batch%means => means
         pfx = 'PROBE'
         if( nfits == 2 ) pfx = 'PAIRED'
         sec_read = 0.; sec_prep = 0.; sec_estep = 0.; sec_ins = 0.
@@ -482,6 +718,9 @@ contains
                 call build%spproj_field%get_ori(mrg_pinds(batchlims(1)+i-1), orientations(i))
                 eo(i) = build%spproj_field%get_eo(mrg_pinds(batchlims(1)+i-1))
             end do
+            if( ibatch==1 .and. associated(device) )then
+                if( device%resident ) call prepare_models(batch,build,fpls(1),device)
+            endif
             ! per-fit polar bank, built once per iteration at the first prepped batch, then the
             ! batch rows reset
             do f = 1, nfits
@@ -493,22 +732,30 @@ contains
             call bench%lap('orientations and polar banks')
             t_sec = tic()
             ! interleaved owners: each particle is formed against the basis of the fit that owns it
-            !$omp parallel do default(shared) schedule(dynamic) proc_bind(close) private(i,f,row,ithr)
-            do i = 1, batchsz
-                if( orientations(i)%isstatezero() ) cycle
-                ithr = omp_get_thread_num() + 1
-                f    = mrg_owner(batchlims(1)+i-1)
-                row  = mrg_row(batchlims(1)+i-1)
-                call fits(f)%estep_particle(means(f)%p, orientations(i), fpls(i), row, i, ithr)
-            end do
-            !$omp end parallel do
+            batch%poses => orientations(:batchsz)
+            batch%planes => fpls(:batchsz)
+            batch%owner => mrg_owner(batchlims(1):batchlims(2))
+            batch%row => mrg_row(batchlims(1):batchlims(2))
+            if( associated(device) )then
+                if( device%resident )then
+                    batch%last = batchlims(2)==nmrg
+                    do f=1,nfits
+                        call pack_rows(batch,f)
+                    end do
+                endif
+                call device%project(batch)
+            else
+                call batch%project_host
+            endif
             sec_estep = sec_estep + toc(t_sec)
             call bench%lap('projection and latent solve')
             t_sec = tic()
             ! M-step by halfset: Y_q += sum_i z_iq * backproject(r_i), and the coupled normal matrix
             ! rho(q,r) += sum_i |CTF|^2 E[z_iq z_ir]   (batched KB)
             do f = 1, nfits
+                if( allocated(batch%rows(f)%residual) ) call move_alloc(batch%rows(f)%residual,fits(f)%mstep%insertion%residual)
                 call fits(f)%mstep_insert_batch(build, orientations, fpls, eo, batchsz)
+                if( associated(fits(f)%mstep%insertion) ) call fits(f)%mstep%insertion%end_batch
             end do
             sec_ins = sec_ins + toc(t_sec)
             call bench%lap('insertion')

@@ -4,21 +4,27 @@
 !  hard support P, the per-voxel coupled divide on the kernel density kpk as preconditioner (padded layout).
 !  CG starts from zero; solve returns u.
 module simple_flex_pca_coupled_op
+use, intrinsic :: iso_fortran_env,        only: int64
 use, intrinsic :: ieee_arithmetic,        only: ieee_is_finite
 !$ use omp_lib,                           only: omp_get_thread_num, omp_get_max_threads
 use simple_core_module_api,               only: dp, dtiny, fplane_type, logfhandle, ori, osmpl_pad_fac, pi, &
     &simple_exception, sp, string, sym, tic, timer_int_kind, tiny, toc
+use simple_flex_insert_device,            only: flex_insert_device, flex_insert_source, flex_insert_tile, FLEX_INSERT_SAMPLES
+use simple_flex_solve_device,             only: flex_solve_device, flex_solve_system
 use simple_flex_bench,                    only: flex_bench
 use simple_image,                         only: image
-use simple_pcg_solver,                    only: pcg_operator, pcg_solver_options, pcg_solve, &
+use simple_pcg_workspace,                 only: pcg_workspace
+use simple_pcg_solver,                    only: pcg_operator, pcg_solver_options, pcg_solve, pcg_iterate, pcg_make_host_workspace, &
     &flex_mstep_outcome_t => pcg_solver_outcome, FLEX_MSTEP_STOP_INDEFINITE => PCG_STOP_INDEFINITE, &
     &PCG_XTOL, PCG_RESID_REPLACE, PCG_RHO_FLOOR_FRAC, PCG_RHO_SAMPLED_FRAC
 use simple_linalg,                        only: spd_inverse
 use simple_math,                          only: ceil_div, floor_div
 use simple_flex_reconstructor_latent_ops, only: pair_index
+use simple_defs_volume,                   only: REC_DEPOSITION_FLOOR
 use simple_rec_lattice,                   only: rec_lattice
 implicit none
 
+public :: test_flex_packed_map, test_flex_solve_tables
 public :: flex_coupled_op, flex_mstep_outcome_t, flex_support_environment, test_flex_coupled_operator, test_flex_gather_adjoint
 private
 #include "simple_local_flags.inc"
@@ -61,6 +67,7 @@ type, extends(rec_lattice) :: flex_coupled_op
     ! Slot maps are 0 outside the lists. eorder/efold replay fold_accum's (m,k,h>=0) loop order, so
     ! the fold is bitwise the fold of the dense arrays.
     integer                       :: nband    = 0, nexp = 0, npk = 0, nfold = 0
+    integer,          allocatable :: fold_slot(:)        ! expanded slot to packed slot, zero for discarded taps
     integer,          allocatable :: emap(:,:,:)         ! (expanded index triple) -> expanded slot
     integer,          allocatable :: pmap(:,:,:)         ! (physical i,j,k) -> physical slot
     integer,          allocatable :: eijk(:,:)           ! (3,nexp) expanded slot -> index triple
@@ -103,6 +110,7 @@ type, extends(rec_lattice) :: flex_coupled_op
     procedure          :: alloc_packed
     procedure          :: alloc_rhs_accum
     procedure          :: alloc_rhs_packed
+    procedure          :: insert_tiles
     procedure          :: accumulate
     procedure          :: accumulate_rhs
     procedure          :: fold_accum
@@ -114,6 +122,7 @@ type, extends(rec_lattice) :: flex_coupled_op
     procedure          :: set_lambda_relative
     procedure          :: set_verbose
     procedure          :: solve
+    procedure, private :: describe_solve
     procedure          :: cg_core
     procedure          :: apply_operator
     procedure          :: apply_precond
@@ -149,19 +158,44 @@ type, extends(pcg_operator) :: flex_coupled_adapter
     procedure :: dot     => flex_vector_dot
 end type flex_coupled_adapter
 
+abstract interface
+    subroutine test_deposit( box, poses, planes, packed )
+        import :: ori, fplane_type
+        integer,              intent(in)    :: box
+        type(ori),            intent(inout) :: poses(:)
+        type(fplane_type),    intent(inout) :: planes(:)
+        complex, allocatable, intent(out)   :: packed(:,:)
+    end subroutine test_deposit
+end interface
+
 interface
     ! White-box self-test of the operator, checks (A)-(F) (submodule simple_flex_pca_coupled_op_tester, built
     ! only with BUILD_TESTS=ON)
-    module subroutine test_flex_coupled_operator( box, nsamples, l_pass, passes, sweep )
-        integer,           intent(in)  :: box, nsamples
-        logical,           intent(out) :: l_pass
-        logical, optional, intent(out) :: passes(6)
-        logical, optional, intent(in)  :: sweep
+    module subroutine test_flex_coupled_operator( box, nsamples, l_pass, passes, sweep, device, gram_error )
+        integer,                            intent(in)    :: box, nsamples
+        logical,                            intent(out)   :: l_pass
+        logical,                  optional, intent(out)   :: passes(6)
+        class(flex_solve_device), optional, intent(inout) :: device
+        real(dp),                 optional, intent(out)   :: gram_error
+        logical,                  optional, intent(in)    :: sweep
     end subroutine test_flex_coupled_operator
+
+    module subroutine test_flex_solve_tables( op, sys, rhs, gram )
+        type(flex_coupled_op), target,             intent(inout) :: op
+        type(flex_solve_system),                   intent(inout) :: sys
+        complex,               contiguous, target, intent(in)    :: rhs(:,:)
+        real,                  allocatable,        intent(out)   :: gram(:,:,:,:)
+    end subroutine test_flex_solve_tables
+
+    module subroutine test_flex_packed_map( op, map )
+        type(flex_coupled_op), intent(in)  :: op
+        integer, allocatable,  intent(out) :: map(:,:,:)
+    end subroutine test_flex_packed_map
 
     ! The model gather S against the operator's right-hand side: (G) adjoint identity, (H) its negative control
     ! (conjugate dropped) fails, (I) S equals gather_plane bit for bit, (J) a forced team equals the serial gather
-    module subroutine test_flex_gather_adjoint( box, passes )
+    module subroutine test_flex_gather_adjoint( box, passes, deposit )
+        procedure(test_deposit), optional :: deposit
         integer, intent(in)  :: box
         logical, intent(out) :: passes(4)
     end subroutine test_flex_gather_adjoint
@@ -234,6 +268,7 @@ contains
         if( allocated(self%tp_acc)  ) deallocate(self%tp_acc)
         if( allocated(self%op_hq)   ) deallocate(self%op_hq)
         if( allocated(self%pidx)    ) deallocate(self%pidx)
+        if( allocated(self%fold_slot) ) deallocate(self%fold_slot)
         if( allocated(self%emap)    ) deallocate(self%emap)
         if( allocated(self%pmap)    ) deallocate(self%pmap)
         if( allocated(self%eijk)    ) deallocate(self%eijk)
@@ -384,6 +419,7 @@ contains
         class(flex_coupled_op), intent(inout) :: self
         real    :: R, R2
         integer :: n1, n2, n3, ih, ik, im, h, k, m, hh, hm, km, mm, ne, np, nf, phys(3), es, ps, pass
+        if( allocated(self%fold_slot) ) deallocate(self%fold_slot)
         if( allocated(self%emap)   ) deallocate(self%emap)
         if( allocated(self%pmap)   ) deallocate(self%pmap)
         if( allocated(self%eijk)   ) deallocate(self%eijk)
@@ -465,6 +501,236 @@ contains
             &' points), physical ', 100.0*real(self%npk)/real(product(self%cdim)), ' % (', self%npk, ' points)'
         call flush(logfhandle)
     end subroutine build_lists
+
+    ! Invert the fold once per lattice. Each retained expanded slot has one physical
+    ! destination, including the wrapped Nyquist mate. The device can accumulate there directly.
+    subroutine insert_tiles( self, device, source, se, poses, planes )
+        class(flex_coupled_op),    intent(inout) :: self
+        class(flex_insert_device), intent(inout) :: device
+        class(flex_insert_source), intent(inout) :: source
+        class(sym),                intent(inout) :: se
+        type(ori),                 intent(inout) :: poses(:)
+        type(fplane_type),         intent(in)    :: planes(:)
+        real,           allocatable :: rot(:,:,:)
+        integer,        allocatable :: particle(:), limits(:,:), disk(:)
+        integer(int64), allocatable :: first(:)
+        type(ori) :: mate
+        integer   :: i, j, t, lo, hi, n, pf, ns, radius, cap, count_i, h, km, l(4)
+        call self%require_lists('insert_tiles')
+        if( self%wdim /= 3 .or. self%npk /= self%nfold ) THROW_HARD('unsupported FLEX insertion lattice')
+        if( .not. allocated(self%fold_slot) )then
+            allocate(self%fold_slot(0:self%nexp), source=0)
+            do t = 1, self%nfold
+                self%fold_slot(self%eorder(t)) = self%efold(t)
+            end do
+        endif
+        pf = self%padf
+        ns = se%get_nsym()
+        cap = size(source%even)*ns
+        allocate(rot(3,3,cap), particle(cap), limits(4,cap), disk(cap), first(cap+1))
+        n = 0
+        first(1) = 1
+        do i = 1, size(source%even)
+            if( .not. (source%even(i) .or. source%odd(i)) ) cycle
+            if( source%even(i) .and. source%odd(i) ) THROW_HARD('FLEX particle belongs to both halves')
+            associate( plane => planes(i) )
+                if( .not. allocated(plane%transfer_plane) .or. .not. allocated(plane%ctfsq_plane) ) &
+                    &THROW_HARD('missing FLEX transfer or squared transfer')
+                radius = self%Rnat
+                if( plane%nyq > 0 ) radius = min(radius, max(1,plane%nyq/pf))
+                l = [ceil_div(plane%frlims(1,1),pf),floor_div(plane%frlims(1,2),pf), &
+                    &ceil_div(plane%frlims(2,1),pf),floor_div(plane%frlims(2,2),pf)]
+            end associate
+            radius = min(radius*(radius+1),self%sqlp)
+            count_i = 0
+            do h = l(1), l(2)
+                if( h*h > radius ) cycle
+                km = int(sqrt(real(radius-h*h)))
+                count_i = count_i + max(0,min(km,l(4))-max(-km,l(3))+1)
+            end do
+            if( count_i == 0 ) cycle
+            if( count_i > FLEX_INSERT_SAMPLES ) THROW_HARD('FLEX plane exceeds insertion tile')
+            do j = 1, ns
+                n = n+1
+                if( j == 1 )then
+                    rot(:,:,n) = poses(i)%get_mat()
+                else
+                    call se%apply(poses(i),j,mate)
+                    rot(:,:,n) = mate%get_mat()
+                endif
+                particle(n) = i
+                limits(:,n) = l
+                disk(n) = radius
+                first(n+1) = first(n)+count_i
+            end do
+        end do
+        call mate%kill
+        lo = 1
+        do while( lo <= n )
+            hi = lo
+            do while( hi < n )
+                if( first(hi+2)-first(lo) > FLEX_INSERT_SAMPLES ) exit
+                hi = hi+1
+            end do
+            call pack_tile(self,source,planes,rot,particle,limits,disk,first,lo,hi,device%pitch,device%position)
+            call device%add(source%tile)
+            source%tile = flex_insert_tile()
+            lo = hi+1
+        end do
+    end subroutine insert_tiles
+
+    ! Count taps in disjoint pose ranges, then prefix in range order. No worker
+    ! appends into another range. The list order is particle, operator, h, k,
+    ! independent of the team, input batches and tile boundaries.
+    subroutine pack_tile( self, source, planes, rot, particle, limits, disk, first, lo, hi, pitch, position )
+        integer,                   intent(in)    :: pitch
+        integer, optional,         intent(in)    :: position(:)
+        class(flex_coupled_op),    intent(in)    :: self
+        class(flex_insert_source), intent(inout) :: source
+        type(fplane_type),         intent(in)    :: planes(:)
+        real,                      intent(in)    :: rot(:,:,:)
+        integer,                   intent(in)    :: particle(:), limits(:,:), disk(:), lo, hi
+        integer(int64),            intent(in)    :: first(:)
+        integer, allocatable :: starts(:)
+        integer, allocatable :: slot(:,:), cursor(:,:)
+        real,    allocatable :: weight(:,:)
+        real    :: loc(3), w(3,3,3), ctf
+        complex :: datum
+        integer :: i, j, r, q, a, b, c, h, k, hh, kk, km, p, x, y, z, base(3), pos, es, ps, t
+        integer :: ns, nr, g, beg, last, n, nc, np, pf, half, count_g, block, stride
+        associate( tile => source%tile )
+            ns = int(first(hi+1)-first(lo))
+            ! Cap the per-range cursors at one slot array's worth of scratch
+            ! (or one column on a sparse tile). Range order fixes the reduction.
+            nr = 1
+            !$ nr = omp_get_max_threads()
+            nr = min(nr,hi-lo+1,max(1,27*ns/(2*self%npk)))
+            nc = self%ncomp
+            np = self%npairs
+            pf = self%padf
+            tile%npairs = np
+            allocate(tile%scales(np+2*nc,size(source%even)), source=0.)
+            do i = 1, size(source%even)
+                if( .not. (source%even(i) .or. source%odd(i)) ) cycle
+                do r = 1, nc
+                    do q = 1, r
+                        tile%scales(self%pidx(q,r),i) = real(source%density(q,r,i))
+                    end do
+                    tile%scales(np+2*r-1:np+2*r,i) = real(source%z(r,i))
+                end do
+            end do
+            allocate(tile%samples(merge(1,4,present(position)),ns), slot(27,ns), weight(27,ns), tile%offsets(2*self%npk+1))
+            allocate(cursor(2*self%npk,nr),starts(nr))
+            !$omp parallel do default(shared) schedule(static) private(g,beg,last,j,i,half,p,h,km,k,hh,kk,ctf,datum, &
+            !$omp& loc,base,w,t,c,z,b,y,a,x,es,ps)
+            do g = 1, nr
+                cursor(:,g) = 0
+                beg = lo+(hi-lo+1)*(g-1)/nr
+                last = lo+(hi-lo+1)*g/nr-1
+                do j = beg, last
+                    i = particle(j)
+                    half = merge(0,self%npk,source%even(i))
+                    p = int(first(j)-first(lo))
+                    do h = limits(1,j), limits(2,j)
+                        if( h*h > disk(j) ) cycle
+                        km = int(sqrt(real(disk(j)-h*h)))
+                        do k = max(-km,limits(3,j)), min(km,limits(4,j))
+                            p = p+1
+                            hh = merge(h,-h,k <= 0)
+                            kk = -abs(k)
+                            if( present(position) )then
+                                ! The held planes are dense. A negative address encodes
+                                ! the Friedel conjugate without an extra flag per tap.
+                                ps = position(i)+hh+pitch*kk
+                                tile%samples(1,p) = real(merge(-ps-1,ps,k>0))
+                            else
+                                ctf = planes(i)%ctfsq_plane(hh,kk)
+                                datum = conjg(planes(i)%transfer_plane(hh,kk))*planes(i)%cmplx_plane(hh,kk)
+                                if( k > 0 ) datum = conjg(datum)
+                                if( ctf <= TINY ) ctf = 0.
+                                if( abs(real(datum))+abs(aimag(datum)) <= TINY ) datum = (0.,0.)
+                                datum = real(pf*pf)*datum
+                                tile%samples(:,p) = [real(i-1),ctf,real(datum),aimag(datum)]
+                            endif
+                            loc = real(pf)*matmul(real([h,k,0]),rot(:,:,j))
+                            base = nint(loc)-2
+                            call self%kbwin%apod_mat_3d_fast(loc,1,3,w)
+                            t = 0
+                            do c = 1, 3
+                                z = self%wrap(base(3)+c)-self%lims3(3,1)+1
+                                do b = 1, 3
+                                    y = self%wrap(base(2)+b)-self%lims3(2,1)+1
+                                    do a = 1, 3
+                                        x = self%wrap(base(1)+a)-self%lims3(1,1)+1
+                                        es = self%emap(x,y,z)
+                                        ps = self%fold_slot(es)
+                                        t = t+1
+                                        if( ps > 0 )then
+                                            ps = ps+half
+                                            cursor(ps,g) = cursor(ps,g)+1
+                                            weight(t,p) = w(a,b,c)
+                                        endif
+                                        slot(t,p) = ps
+                                    end do
+                                end do
+                            end do
+                        end do
+                    end do
+                end do
+            end do
+            !$omp end parallel do
+            ! Prefix contiguous slot blocks independently. Only the block
+            ! totals need a serial scan, even when the lattice is large.
+            stride = (2*self%npk+nr-1)/nr
+            !$omp parallel do default(shared) schedule(static) private(block,beg,last,g)
+            do block = 1, nr
+                beg = (block-1)*stride+1
+                last = min(block*stride,2*self%npk)
+                starts(block) = 0
+                do g = 1, nr
+                    starts(block) = starts(block)+sum(cursor(beg:last,g))
+                end do
+            end do
+            !$omp end parallel do
+            n = 0
+            do block = 1, nr
+                count_g = starts(block)
+                starts(block) = n
+                n = n+count_g
+            end do
+            !$omp parallel do default(shared) schedule(static) private(block,pos,ps,g,count_g)
+            do block = 1, nr
+                pos = starts(block)
+                do ps = (block-1)*stride+1, min(block*stride,2*self%npk)
+                    tile%offsets(ps) = pos
+                    do g = 1, nr
+                        count_g = cursor(ps,g)
+                        cursor(ps,g) = pos
+                        pos = pos+count_g
+                    end do
+                end do
+            end do
+            !$omp end parallel do
+            tile%offsets(2*self%npk+1) = n
+            allocate(tile%taps(2,max(n,1)))
+            if( n == 0 ) tile%taps = 0.
+            !$omp parallel do default(shared) schedule(static) private(g,beg,last,p,t,ps,pos)
+            do g = 1, nr
+                beg = lo+(hi-lo+1)*(g-1)/nr
+                last = lo+(hi-lo+1)*g/nr-1
+                do p = int(first(beg)-first(lo))+1, int(first(last+1)-first(lo))
+                    do t = 1, 27
+                        ps = slot(t,p)
+                        if( ps == 0 ) cycle
+                        pos = cursor(ps,g)+1
+                        cursor(ps,g) = pos
+                        tile%taps(:,pos) = [merge(tile%samples(1,p),real(p-1),present(position)),weight(t,p)]
+                    end do
+                end do
+            end do
+            !$omp end parallel do
+        end associate
+    end subroutine pack_tile
 
     ! pair-weighted Gram kernels of one batch: |T_i|^2 M_i(q,r) scattered at padf*R_i*[h,k,0] through the
     ! KB window, the same native-subset plane samples and Friedel storage as the coupled insert
@@ -818,9 +1084,10 @@ contains
 
     ! packed sums -> operator kernels: inverse transform on the 2x lattice, deposition envelope divided
     ! out, forward transform, real part, scaled to the native density (FLEX_MSTEP_KSCALE)
-    subroutine finalize( self, kpk )
-        class(flex_coupled_op), intent(inout) :: self
-        real,                   intent(in)    :: kpk(:,:)
+    subroutine finalize( self, kpk, device )
+        class(flex_solve_device), optional, intent(in)    :: device
+        class(flex_coupled_op),             intent(inout) :: self
+        real,                               intent(in)    :: kpk(:,:)
         real,    pointer     :: rp(:,:,:)
         integer, parameter   :: IBLK = 16
         real,    allocatable :: kt(:,:,:,:) ! (cdim, npairs): each pair's kernel, written contiguously by its thread
@@ -834,6 +1101,14 @@ contains
         allocate(self%pdens, source=kpk)
         self%pdens   = self%pdens * FLEX_MSTEP_KSCALE
         self%l_floor = .false.
+        ! A resident solve transforms the scaled density on load. Only a requested
+        ! host audit needs a second bank for the regularization diagnostics.
+        if( present(device) )then
+            if( device%resident .and. self%verbose == 0 )then
+                self%l_kernel = .false.
+                return
+            endif
+        endif
         ! One thread per pair writes a contiguous slab; a blocked transpose builds the pair-leading khat
         ! (per-voxel k x k multiply in solve). Not counted in solve()'s seconds.
         if( allocated(self%khat) )then
@@ -1379,26 +1654,49 @@ contains
         d = sum(real(a,dp) * real(b,dp))
     end function dot_all
 
-    ! preconditioned CG on B x = b from the initial guess x, true-residual bookkeeping, periodic residual
-    ! replacement, dx/x diminishing-returns stop, one cold restart on indefiniteness
-    subroutine cg_core( self, b, x, maxits, rtol, outcome, tag )
-        class(flex_coupled_op), target,             intent(inout) :: self
-        real,                   contiguous, target, intent(in)    :: b(:,:,:,:)
-        real,                   contiguous, target, intent(inout) :: x(:,:,:,:)
-        integer,                                    intent(in)    :: maxits
-        real,                                       intent(in)    :: rtol
-        type(flex_mstep_outcome_t),                 intent(inout) :: outcome
-        character(len=*),                           intent(in)    :: tag
-        real, pointer :: b_flat(:), x_flat(:)
-        type(flex_coupled_adapter) :: op
-        type(pcg_solver_options)   :: options
-        if( maxits > 0 .and. .not. self%l_kernel ) THROW_HARD('kernels are not finalized; cg_core')
+    ! Borrow the scaled packed kernels, prepared inverse and spatial windows for one system.
+    subroutine describe_solve( self, system, rpk )
+        class(flex_coupled_op), target,             intent(in)    :: self
+        type(flex_solve_system),                    intent(inout) :: system
+        complex,                contiguous, target, intent(in)    :: rpk(:,:)
+        system%slots => self%pmap
+        system%pairs => self%pidx
+        system%density => self%pdens
+        system%inverse => self%pinv
+        system%lambda => self%lam
+        system%dep => self%dep1d
+        system%dep_floor = REC_DEPOSITION_FLOOR
+        system%crop => self%dep_c
+        system%rhs => rpk
+        if( self%l_mask ) system%mask => self%mask
+        if( self%l_ridge ) system%ridge => self%ridge
+    end subroutine describe_solve
+
+    ! PCG from the initial guess with periodic residual replacement.
+    subroutine cg_core( self, b, x, maxits, rtol, outcome, tag, device, rpk )
+        class(flex_coupled_op),   target,                       intent(inout) :: self
+        real,                     contiguous, target,           intent(in)    :: b(:,:,:,:)
+        real,                     contiguous, target,           intent(inout) :: x(:,:,:,:)
+        integer,                                                intent(in)    :: maxits
+        real,                                                   intent(in)    :: rtol
+        type(flex_mstep_outcome_t),                             intent(inout) :: outcome
+        character(len=*),                                       intent(in)    :: tag
+        class(flex_solve_device), optional,                     intent(inout) :: device
+        complex,                  optional, contiguous, target, intent(in)    :: rpk(:,:)
+        real,                       contiguous, pointer :: b_flat(:), x_flat(:)
+        type(flex_coupled_adapter), target              :: op
+        type(pcg_solver_options) :: options
+        type(flex_solve_system)  :: system
+        logical                  :: resident
+        resident = .false.
+        if( present(device) ) resident = device%resident
+        if( maxits > 0 .and. .not. self%l_kernel .and. .not.resident ) THROW_HARD('kernels are not finalized; cg_core')
         call self%prep_floor
         call self%prep_precond
         call self%bench%lap('floor and preconditioner setup')
         if( self%verbose > 0 ) call audit_terms
         op%client => self
-        b_flat(1:size(b)) => b
+        if( .not.resident ) b_flat(1:size(b)) => b
         x_flat(1:size(x)) => x
         options%maxits = maxits
         options%rtol = rtol
@@ -1410,7 +1708,22 @@ contains
         options%record_history = .false.
         options%verbose = self%verbose
         options%tag = tag
-        call pcg_solve(op, b_flat, x_flat, options, outcome)
+        if( present(device) )then
+            if( device%resident )then
+                if( .not.present(rpk) ) THROW_HARD('resident FLEX solve needs packed right-hand sides')
+                call self%describe_solve(system,rpk)
+                if( self%bench%active() ) system%lap => lap
+            else
+                system%make_host => make_host
+                system%b => b_flat
+            endif
+            system%x => x_flat
+            call device%load(system)
+            call pcg_iterate(device%work, options, outcome)
+            call device%finish
+        else
+            call pcg_solve(op, b_flat, x_flat, options, outcome)
+        endif
         call self%bench%lap('PCG recurrence')
         ! a vanishing curvature means the search direction has reached the operator's null space (the
         ! unregularised masked problem is only positive semi-definite): the iterate so far is the answer
@@ -1420,6 +1733,15 @@ contains
         if( .not. all(ieee_is_finite(x)) ) THROW_HARD(tag//': non-finite solution')
 
     contains
+
+        subroutine lap( name )
+            character(len=*), intent(in) :: name
+            call self%bench%lap(name)
+        end subroutine lap
+        subroutine make_host( work )
+            class(pcg_workspace), allocatable, intent(out) :: work
+            call pcg_make_host_workspace(work,op,b_flat,x_flat)
+        end subroutine make_host
 
         ! How large are the two regularisers inside the operator, relative to the data term, on the
         ! right-hand side as a probe? lam and the cross-FSC ridge are on the density's scale (kpk times
@@ -1496,14 +1818,15 @@ contains
 
     ! M-step solve on one half: CG on the 2x right-hand sides rpk from zero, maxits iterations at most (the
     ! kernels are finalized from the half's kpk first). Returns u, the native-lattice basis volumes.
-    subroutine solve( self, rpk, maxits, rtol, u, outcome, tag )
-        class(flex_coupled_op),     intent(inout) :: self
-        complex,                    intent(in)    :: rpk(:,:)
-        integer,                    intent(in)    :: maxits
-        real,                       intent(in)    :: rtol
-        real,                       intent(out)   :: u(:,:,:,:)
-        type(flex_mstep_outcome_t), intent(out)   :: outcome
-        character(len=*), optional, intent(in)    :: tag
+    subroutine solve( self, rpk, maxits, rtol, u, outcome, tag, device )
+        class(flex_coupled_op),             intent(inout) :: self
+        complex,                            intent(in)    :: rpk(:,:)
+        integer,                            intent(in)    :: maxits
+        real,                               intent(in)    :: rtol
+        real,                               intent(out)   :: u(:,:,:,:)
+        type(flex_mstep_outcome_t),         intent(out)   :: outcome
+        character(len=*),         optional, intent(in)    :: tag
+        class(flex_solve_device), optional, intent(inout) :: device
         real,             allocatable :: b(:,:,:,:)
         real,             allocatable :: x(:,:,:,:)
         character(len=:), allocatable :: ttag
@@ -1511,14 +1834,20 @@ contains
         ttag = 'FLEX_PCA PCG MSTEP'
         if( present(tag) ) ttag = trim(tag)
         if( maxits < 1 ) THROW_HARD('the M-step solve needs at least one iteration; solve')
-        if( .not. self%l_kernel ) THROW_HARD('kernels are not finalized; solve')
+        if( .not. allocated(self%pdens) ) THROW_HARD('missing Gram density; solve')
+        if( any(shape(rpk) /= [self%ncomp,self%npk]) ) THROW_HARD('packed RHS shape mismatch; solve')
         t0 = tic()
         outcome%requested_maxits = maxits
-        allocate(b(self%box,self%box,self%box,self%ncomp))
         allocate(x(self%box,self%box,self%box,self%ncomp), source=0.0)
-        call self%finalize_rhs(rpk, b)
-        call self%bench%lap('allocate and finalize RHS')
-        call self%cg_core(b, x, maxits, rtol, outcome, ttag)
+        if( self%l_kernel )then
+            allocate(b, mold=x)
+            call self%finalize_rhs(rpk, b)
+            call self%bench%lap('allocate and finalize RHS')
+        else
+            allocate(b(0,0,0,0))
+            call self%bench%lap('allocate solution')
+        endif
+        call self%cg_core(b, x, maxits, rtol, outcome, ttag, device, rpk)
         u = x
         outcome%seconds = real(toc(t0))
         deallocate(b, x)

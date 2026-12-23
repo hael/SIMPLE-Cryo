@@ -12,7 +12,7 @@ public :: GPU_SENT_REFS, GPU_SENT_PTCLS, GPU_SENT_PAIRS, GPU_SENT_VARIATES, GPU_
 public :: GPU_SENT_PTCL_NUMBERS, GPU_SENT_POSES, GPU_SENT_PLANES
 public :: GPU_FETCHED_DENSE, GPU_FETCHED_JOINT_INPL_SCREEN, GPU_FETCHED_BANKS, GPU_FETCHED_VIEW_SUMS, GPU_FETCHED_POWERS
 public :: GPU_FETCHED_PTCLS, GPU_FETCHED_OBS, GPU_FETCHED_RESIDUALS, GPU_FETCHED_ACCUMS, GPU_FETCHED_VOLUMES
-public :: GPU_FETCHED_SOLVE_SUMS
+public :: GPU_FETCHED_SOLVE_SUMS, GPU_FETCHED_ESTEP
 public :: GPU_START_LOOK, GPU_START_DEVICE, GPU_START_REFS
 private
 
@@ -27,14 +27,14 @@ integer,          parameter :: GPU_SENT_PLANES = 9, NSENT = 9
 integer,          parameter :: GPU_FETCHED_DENSE = 1, GPU_FETCHED_JOINT_INPL_SCREEN = 2, GPU_FETCHED_BANKS = 3
 integer,          parameter :: GPU_FETCHED_VIEW_SUMS = 4, GPU_FETCHED_POWERS = 5, GPU_FETCHED_PTCLS = 6, GPU_FETCHED_OBS = 7
 integer,          parameter :: GPU_FETCHED_RESIDUALS = 8, GPU_FETCHED_ACCUMS = 9, GPU_FETCHED_VOLUMES = 10
-integer,          parameter :: GPU_FETCHED_SOLVE_SUMS = 11, NFETCHED = 11
+integer,          parameter :: GPU_FETCHED_SOLVE_SUMS = 11, GPU_FETCHED_ESTEP = 12, NFETCHED = 12
 ! a part's start-up on the GPU: the look at the node, the device's construction, the references' load
 integer,          parameter :: GPU_START_LOOK = 1, GPU_START_DEVICE = 2, GPU_START_REFS = 3, NSTART = 3
 character(len=*), parameter :: SENT_NAMES(NSENT)       = [character(len=18) :: 'reference terms', 'particle terms', 'candidate pairs', 'variates',&
     &'volumes', 'raw images', 'particle numbers', 'poses', 'observation planes']
 character(len=*), parameter :: FETCHED_NAMES(NFETCHED) = [character(len=20) :: 'dense results', 'joint screen results', 'projected banks',&
     &'view cost sums', 'particle powers', 'particle transforms', 'observations', 'residuals', 'accumulators', 'volumes',&
-    &'solve line sums']
+    &'solve line sums', 'E-step statistics']
 character(len=*), parameter :: START_NAMES(NSTART) = [character(len=15) :: 'look at the GPU', 'device', 'references']
 
 type :: gpu_traffic

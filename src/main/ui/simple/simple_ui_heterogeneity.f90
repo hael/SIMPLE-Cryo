@@ -148,6 +148,7 @@ contains
             &'e.g. automask3D_state01.mrc', .false., '', group="mask", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, nparts, required_override=.false., &
             group="compute", visibility=UI_VIS_ADVANCED)
+        call flex_pca%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, nthr, group="compute", visibility=UI_VIS_STANDARD)
         call flex_pca%add_input(UI_FILT, 'min_state_frac', 'num', &
                     'Minimum state population fraction (default 0 = off)', &

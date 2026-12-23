@@ -1164,6 +1164,9 @@ def write_flex_report(records: Sequence[Record], add) -> None:
         c = rec.context
         add(f"FLEX PCA   {total:.3f} s   particles {c.get('particles')}   components {c.get('components')}   "
             f"states {c.get('states')}   reconstruct {c.get('state reconstruction')}")
+        for key, value in c.items():
+            if key.startswith("fit GPU "):
+                add(f"  {key}: {value}")
         for key, value in rec.seconds.items():
             if key != "total wall":
                 add(f"  {key:36s} {value:9.3f} s   {pct(value, total)}")
@@ -1177,6 +1180,10 @@ def write_flex_report(records: Sequence[Record], add) -> None:
         add(f"{family} phases within the application. Worker sums include concurrent work.")
         for (role, stage), group in groups.items():
             add(f"  {role} {stage}   {len(group)} records")
+            for name in ("fit route", "fit backend", "insertion backend", "solve backend", "E-step backend"):
+                values = sorted({str(r.context[name]) for r in group if name in r.context})
+                if values:
+                    add(f"    {name}: {', '.join(values)}")
             sums = defaultdict(float)
             for rec in group:
                 for key, value in rec.seconds.items():

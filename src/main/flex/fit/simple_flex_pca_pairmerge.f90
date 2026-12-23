@@ -323,10 +323,11 @@ contains
         call flush(logfhandle)
         allocate(u_m(params%box_crop,params%box_crop,params%box_crop,ncm))
         call fits(1)%mstep%pcg%bench%lap('rotate and merge statistics')
-        call fits(1)%mstep%pcg%finalize(kpk_m)
+        call fits(1)%mstep%pcg%finalize(kpk_m, fits(1)%mstep%solver)
         call fits(1)%mstep%pcg%set_ridge(invtau2)
         call fits(1)%mstep%pcg%bench%lap('finalize Gram kernels')
-        call fits(1)%mstep%pcg%solve(rpk_m, params%maxits_rec, params%rtol, u_m, rec_out, 'FLEX_PCA PCG MERGE')
+        call fits(1)%mstep%pcg%solve(rpk_m, params%maxits_rec, params%rtol, u_m, rec_out, 'FLEX_PCA PCG MERGE', &
+            &device=fits(1)%mstep%solver)
         call fits(1)%mstep%pcg%clear_ridge
         call fits(1)%mstep%pcg%bench%stop('clear ridge')
         write(logfhandle,'(A,I0,A,ES10.3,A,ES10.3,A,ES10.3,A,A,A,F8.1)') '>>> FLEX_PCA PCG MERGE joint solve: iters=', &

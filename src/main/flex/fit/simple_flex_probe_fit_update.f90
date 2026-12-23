@@ -317,7 +317,7 @@ contains
             ! the refined basis vector as a model volume, prepared for the next E-step's gather
             call fit%model%basis_vols(q)%new(params%box_crop, params%smpd_crop)
             call fit%model%basis_vols(q)%set_image(utilde_real(q))
-            call fit%model%basis_vols(q)%prepare
+            if( .not.device_model(fit) ) call fit%model%basis_vols(q)%prepare
             ! EM Gamma update: the posterior second moment (1/n) sum_i (z_iq^2 + [A_i^-1]_qq); the
             ! MAP point-estimate variance underestimates Gamma and collapses the prior
             fit%model%eigvals(q) = max(fit%iter%gam_acc(min(q,fit%model%ncomp)), DTINY)
@@ -457,6 +457,8 @@ contains
         endif
         ! the M-step system at this rank: the solver's lattice, support and packed sums
         call fit%mstep%begin_iteration(params, fit%model%ncomp)
+        if( associated(fit%pass) ) call fit%pass%lend(fit%gpu_slot,params%box_crop,fit%model%ncomp, &
+            &fit%mstep%pcg%get_npk(),fit%mstep%insertion,fit%mstep%solver)
         allocate(fit%iter%Gth(fit%model%ncomp,fit%model%ncomp,nthr), fit%iter%Ath(fit%model%ncomp,fit%model%ncomp,nthr), fit%iter%bth(fit%model%ncomp,nthr), fit%iter%cth(fit%model%ncomp,nthr), fit%iter%zth(fit%model%ncomp,nthr))
         allocate(fit%iter%Ainvth(fit%model%ncomp,fit%model%ncomp,nthr), fit%iter%Acpth(fit%model%ncomp,fit%model%ncomp,nthr))
         allocate(fit%iter%basis_fpls(fit%model%ncomp,nthr), fit%iter%mean_fpl(nthr), fit%iter%mean_es(nthr))
@@ -474,11 +476,19 @@ contains
         ! master's part reduce; freed by fit_iter_finish at the gam_acc step)
         allocate(fit%iter%gam_sum(fit%model%ncomp), source=0.d0)
         fit%iter%nval = 0
+        if( device_model(fit) ) return
         if( .not. mean_vol%is_prepared() ) call mean_vol%prepare
         do q = 1, fit%model%ncomp
             if( .not. fit%model%basis_vols(q)%is_prepared() ) call fit%model%basis_vols(q)%prepare
         end do
     end subroutine fit_iter_begin
+
+    logical function device_model( fit )
+        class(flex_probe_fit), intent(in) :: fit
+        device_model = .false.
+        if( .not.associated(fit%pass) ) return
+        if( allocated(fit%pass%estep) ) device_model = fit%pass%estep%resident
+    end function device_model
 
     ! Snapshot one fit's LAST-iteration raw M-step sufficient statistics + entry frame.
     ! Called by the paired driver after the batch loop and reductions, BEFORE fit_iter_finish

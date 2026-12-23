@@ -1,10 +1,9 @@
 # flex_pca's fit on the GPU: the M-step and the E-step on the card
 
-The GPU port is planned for one run on the M2 Ultra (interactive or `arun` with `HOST=local`), pending review.
-As of 2026-12-21 the FLEX CPU reports have been validated on macOS. The Release measurements set the order
-of work. Phase 0 remains open and no GPU fit has been qualified. At launch record SIMPLE's master and the
-mlx-fortran main revision fetched by the build. Follow the [MLX backend policy](../../policies/mlx_backend_policy.md)
-and the [reconstruction policy](../../policies/mlx_reconstruction_policy.md) for the existing device conventions.
+**Phase 6 passed on the M2 Ultra.** The [Release verdict](flex_fit_gpu_report.md#phase-6-release-verdict)
+covers identity, accuracy, timing, traffic, memory and qualification on both builds.
+The [FLEX MLX policy](../../policies/mlx_flex_policy.md) describes the shared-memory route.
+The [Blackwell handoff](flex_fit_gpu_report.md#blackwell-handoff) remains open.
 
 Terms. The *fit* is `flex_pca`'s paired EM (`run_flex_pca_paired`: four iterations of two fits on the mod-4 halves,
 the merge, one joint iteration) and the all-N embedding after it. *K* is the rank (10 here); the M-step solves K
@@ -13,30 +12,10 @@ coupled volumes with K(K+1)/2 = 55 pair kernels. *Planes* are the native-box par
 
 ## 1. Why
 
-The [VCRNAPOL Release baseline](../completed/flex_pca_vcrnapol_cpu_baseline.md#release-performance-reference)
-measures `flex_pca mode=single mlx=no` on 10,000 particles with known poses, SNR 0.1, box 180 cropped to 64,
-K = 10, mask diameter 280 Å and seed 20261221. Each column gives median seconds from three complete runs
-with no plane cache and with state maps. The scopes overlap. The Debug run (348.71 s) is the numerical reference.
-
-| Release wall time on M2 Ultra | All 24 CPUs | Eight threads |
-| --- | ---: | ---: |
-| Full command | 157.45 | 116.89 |
-| Fit from paired setup through contrast embedding | 135.65 | 84.90 |
-| Four paired iterations and one joint iteration | 129.03 | 75.09 |
-| Insertion and local folds | **110.74** | **48.52** |
-| ↳ Gram accumulation | 56.46 | 27.03 |
-| ↳ Right-hand-side accumulation | 54.14 | 21.33 |
-| Coupled solves including finalization and the merge solve | 6.35 | 10.03 |
-| Orientations, polar banks, projection and latent solve | 2.74 | 4.87 |
-| Load and prepare planes | 4.68 | 7.76 |
-| Contrast embedding | 1.65 | 3.02 |
-| State map delivery | 10.11 | 16.30 |
-
-Insertion and folds dominate at both settings (70.3% and 41.5% of the command). Both accumulations
-took longer on all cores while solves, plane preparation and delivery got faster. The blocks ran under
-different loads. The host synchronizes by plane and colour and serializes the wrapping rim. Measure
-those costs before attributing the difference to synchronization. The two blocks establish priorities
-without establishing an optimal team size or a speedup. The fit recurs at each node of `mode=tree`.
+The [original benchmark](../completed/flex_pca_vcrnapol_cpu_baseline.md#release-performance-reference)
+and [matched Release controls](flex_fit_gpu_report.md#matched-release-controls) put insertion first.
+Use the latter for comparisons. The case has 10,000 particles at SNR 0.1, box 180 cropped to 64,
+K = 10, mask diameter 280 Å, seed 20261221, no plane cache and state delivery on.
 
 ## 2. Contract
 
@@ -45,8 +24,10 @@ without establishing an optimal team size or a speedup. The fit recurs at each n
 - The CPU route stays the definition. The GPU route computes the same quantities from the same planes, poses, window,
   band lists, support and update order: no approximation the host does not make (no bank-direction quantization of the
   M-step, no change of the polar former's directions, rings or hybrid shells, `maxits_rec` and `rtol` as given).
-- Route semantics as the MLX backend policy's key table: `auto` takes the host on a refusal at startup and logs it;
-  `yes` stops with the reason; after a device is loaded a failure stops the run under either key.
+- Check each factory at startup and each resident allocation against the iteration's lattice before its
+  first batch. A session refusal covers the pass. A stage refusal under `auto` logs the reason and
+  selects the host for that stage only. Under `yes` it stops before accumulation. Once work starts,
+  a device failure stops the run under either key.
 - One pass owns the route, session, budget and traffic of the fit; devices borrow its session through their factories
   and never set the default device or the cache limit. The pass is closed (devices killed, cache released, session
   closed) before `publish` delivers the state maps. The gateway calls `run_rec3D` with a separate command.
@@ -72,15 +53,15 @@ without establishing an optimal team size or a speedup. The fit recurs at each n
    devices and lends them to the fits and the merge.
 4. Three ports beside a new device folder `src/main/flex/mlx/`, each with a factory and an MLX implementation:
    `flex_insert_device` (one per fit: its two halves of pair kernels and right-hand sides from a batch's planes and
-   weights, fetched as packed band-list sums), `flex_solve_device` (one per pass, reused sequentially: extends
-   `pcg_workspace`; kernel and right-hand-side finalize, operator, preconditioner, solved through `pcg_iterate`),
+   weights, fetched as packed band-list sums), `flex_solve_device` (one per pass, reuses a
+   `pcg_workspace` for kernel and right-hand-side finalize, operator, preconditioner, solved through `pcg_iterate`),
    `flex_estep_device` (one per pass: the volumes and banks of the one or two fits resident, a batch's planes uploaded
    once, each particle's statistics against the fit that owns it, the residual planes held for the fits' insertion
    devices through `gpu_array`). Constants in `simple_defs_flex`.
 5. Precision boundary: bulk work in float32 on the card. Per-particle statistics (G, b, c, e_mm, myv) return as
    float32 partials, one per ring of the polar part and one per shell of the exact low-k part; the host combines them in
-   double, solves the posteriors (plain or mixture), the contrast and the Gamma update in double, as today. The ring
-   Grams return as float32 partials per ring and direction. PCG dots return as float32 partials per x-line.
+   double, solves the posteriors (plain or mixture), the contrast and the Gamma update in double, as today. The float32 ring
+   Grams stay on the device and contribute to the per-particle ring partials. PCG dots return as float32 partials per x-line.
 6. Port both M-step accumulations first, then the full coupled solve, then the E-step with its handoff to
    insertion. Recheck the ranking in Phase 0. Record any reversal for review before changing the order.
    After Phase 4, run Phase 5 only if the median share of `FLEX_PCA`'s `contrast embedding` in full Release
@@ -94,16 +75,18 @@ without establishing an optimal team size or a speedup. The fit recurs at each n
    in particle, operator and sample order and stores it, so the batch size does not change the bytes. The model gather
    stays the transpose of these sums.
 8. The bank: a gather of the K+1 volumes at the polar points under each bank direction, by the projector's kernel
-   design (a point list times directions; `kernel_for`, `project_cube`), from the fit's padded transforms. Whether the
-   projector device itself can be reused (its cube against `flex_lattice_volume`'s `u / dep` transform) is measured in
-   Phase 4 and decided by the measurement.
+   design (a point list times directions; `kernel_for`, `project_cube`), from the fit's padded transforms. The
+   [transform comparison](flex_fit_gpu_report.md#model-and-precision) selects a centred separable transform
+   of `u / dep` for FLEX. The general projector's full FFT missed the frozen error bounds.
 9. Tests: gpu_route sub-suites `flex_insert_device`, `flex_solve_device`, `flex_estep_device`; host orchestration in
-   `unit_heterogeneity` through stand-ins (each port implemented in test code by the host's own arithmetic), so a build
-   without MLX runs the route's plumbing and gives the host's bytes. No new CTest entry.
-10. Workflow verdict over eight seeds, `SIMPLE_SEED` 20261221 to 20261228, CPU and GPU paired by seed (section 6).
+   `unit_heterogeneity` compares host product bytes through shared E-step and PCG methods with the same
+   scatter inputs. A host tile consumer exercises both insertion slots without MLX. Check its gather
+   against the independent double scatter and across team sizes. No new CTest entry.
+10. Use one matched workflow seed, `SIMPLE_SEED=20261221`. The deterministic basis gave the same
+    partition for all eight CPU seeds. Keep timing repeats separate from the scientific verdict.
 11. (2026-12-21, maintainer) Use all available CPUs for shared-memory runs. On this Mac
     `nthr=$(sysctl -n hw.logicalcpu)` gives 24. Record the actual team and launch load. Give the CPU and GPU
-    arms the same host resources. Reserve one thread for identity. The eight-thread measurements in section 1
+    arms the same host resources. Reserve one thread for identity. The earlier eight-thread measurements
     are a sensitivity check. For each port require a reduction of more than 30% in its own Release stage wall
     (AGENTS.md), comparing the medians of three interleaved repeats per arm under section 7's conditions.
 12. CUDA: every kernel through `scripts/mlx_cuda_text.py check --plant` and `run --plant` on the M2. A Blackwell run is
@@ -111,8 +94,23 @@ without establishing an optimal team size or a speedup. The fit recurs at each n
 13. Afan's CUDA (`6642aaefa^:src/main/flex/cuda/simple_flex_gpu_kernels.cu`, removed 2026-09-30) is a design reference
     only. Its findings carried here: per-particle atomic insertion was atomic-bound (decision 7); device buffers
     pooled (MLX's cache); its polar former kernels (`poles_*`) match today's former. Nothing is copied.
+14. (2026-12-21, maintainer) Allow a narrow projector accuracy correction for the two failures on the
+    unchanged Metal build. This is the sole exception to section 4's image exclusion. Keep the same GPU
+    tests, independent reference and rounding bound.
 
-Defaults taken without a question: the module, suite and record names, eight seeds, the run root
+15. (2026-12-21, maintainer) Proceed with Phase 1 while leaving the concurrent record-triage edits,
+    including the unrelated index row in `AI_notes/notes/README.md`, untouched.
+
+16. (2026-12-22, review) Use remaining resident room and the largest buffer for the M-step.
+    Both insertions finish before the first solve. Keep the other stage available when one fails
+    admission. Keep the stock MLX projector correction pending a portable upstream fix.
+
+17. (Phase 4 review) Keep CPU state delivery in the primary Phase 6 comparison so that
+    the reconstruction route and the delivered outputs are controlled. Measure forwarding
+    `mlx` in shared-memory state delivery as a separate arm. Check the weighted maps and FSC
+    before proposing a production change. Do not forward the key to distributed workers here.
+
+Defaults taken without a question: the module, suite and record names, the run root
 `/Users/elmlundho/Processing/flex/simulated_vcrnapol/gpu_port/`; the 10 % embedding threshold.
 
 ## 4. Not in this plan
@@ -147,14 +145,14 @@ design, not edited); any change of the fit's numerics or defaults.
 - *Decisions in consumer units (guessed, corrected by the run if the host float32 itself fails them, both numbers
   reported):* posterior means from device statistics within 0.1 posterior standard deviations of those from the double
   reference for at least 99.9 % of fixture particles; contrasts within 1e-3 relative.
-- *Workflow verdict (Phase 6, pre-registered; Phases 2 to 5 run seed 20261221 only, as a lead):* per seed the GPU run
-  against the CPU run of the same seed, the CPU's eight-seed profile from Phase 0 as the spread:
-  (a) the share of particles whose first coordinate's sign separates the two sources is at least the CPU profile's
-  minimum in every GPU run; (b) the GPU median of the ARI on assigned particles and of the coverage lies inside the
-  CPU's range, and no GPU seed is more than one CPU range below the CPU minimum; (c) the leading principal cosine
-  between the GPU's and the CPU's merged bases of a seed is at least that seed's CPU fit A to fit B cosine (the
-  log's `MERGE principal-angle cos(A,B)`). Reported, not gated: cosines 2 to 10, delivered state counts, per-state FSC
-  0.143 against the matched CPU state, the maps.
+- *Workflow verdict.* At seed 20261221 compare each GPU result with the [Phase 0 CPU run](flex_fit_gpu_report.md#cpu-profile).
+  (a) First-coordinate sign separation may fall by at most 0.001. (b) Coverage may fall by at most
+  0.001 and adjusted Rand index on assigned particles by at most 0.005. These absolute margins allow
+  ten particles per fraction and about 1% of the CPU ARI. Higher scores pass. (c) The leading principal
+  cosine between the merged CPU and GPU bases must reach the CPU A-to-B cosine of 0.9979.
+  A different state count passes if these checks hold. Report cosines 2 to 10, state counts, maps,
+  overlap-matched state FSC at 0.143 and unmatched states. Keep the one-thread identity and numerical
+  bounds unchanged.
 - *Speed.* Apply decision 11 to matching inputs and outputs, including packing, transfers and waits exactly
   once. Report CPU repeat spread, per-stage wall, the full fit from paired setup through contrast embedding,
   and process wall with the same delivered maps. Use `FLEX_PCA`, `FLEX_FIT` and `FLEX_MSTEP` from each run.
@@ -186,142 +184,63 @@ design, not edited); any change of the fit's numerics or defaults.
 
 ## 8. Phases
 
-- **Phase 0, the base.** Verify the dataset, record both revisions, compiler, flags and runtime libraries.
-  Build Release and Debug with MLX (tests on) and Release without MLX, each in its own prefix. Run the fast
-  gate on all three, `unit_heterogeneity`, `lib_heterogeneity`, `test=gpu_route mlx=yes` on the MLX build and
-  `simple_exec prg=info_machine`. Use the pristine one-population project, mean and the section 1 settings.
-
-  ```bash
-  export SIMPLE_QSYS=local SIMPLE_SEED=20261221
-  team=$(sysctl -n hw.logicalcpu)
-  /usr/bin/time -l simple_exec prg=flex_pca mode=single projfile="$data/vcrnapol.simple" \
-    vol1="$data/truth_mean.mrc" pgrp=c1 mskdiam=280 nthr="$team" mlx=no mkdir=yes
-  ```
-
-  Set `data` to decision 1's absolute dataset directory. Capture stdout and stderr per run. Run twice with
-  `nthr=1` for identity, three times on all CPUs at seed 20261221 for the speed control, and once on all CPUs
-  at each of the eight seeds for the profile. Separately probe `mlx=yes` at seed 20261221 on the MLX build.
-  Record the actual fit and reconstruction routes. Add `scripts/tools/flex_truth_score.py` using the standard
-  library to match coordinate rows by particle index to `labels.txt`, allow sign and label permutations and
-  score separation, assigned ARI and coverage. Cross-check against the archived `summarize.py`.
-  Run `python3 scripts/tools/plot_refine3d_bench.py <run-dir>`. Use `BENCH/bench_summary/bench_records.csv`
-  and the [report scopes](../completed/flex_pca_vcrnapol_cpu_baseline.md#reading-the-reports) to repeat the
-  section 1 table. Keep the other application stages and solver breakdown in the report.
-
-  Exit requires the three builds and gates with base failures named, the repeatable identity outputs listed,
-  the measured order confirmed or reviewed, and the CPU ranges and per-seed A-to-B cosines frozen in Progress.
-  Apply section 6's verdict rules to the seed 20261221 repeats against that profile.
-- **Phase 1, the seam.** The pass (decision 3), the three ports with their size functions and factories (the MLX branch
-  returns "not implemented" until its phase), the device folder with `mlx.inf`, `flex_dag` rows, the `mlx` input on
-  `flex_pca`'s UI, the route line. Replace the fixed CPU label in `FLEX_FIT` with the actual backend by
-  stage, recording fallback reasons. Keep the existing report scopes across routes. Where a device is lent,
-  route `mstep_accumulate_batch`, `mstep_reduce_local` and `fit_estep_pass` through the ports. Give
-  `flex_coupled_op%solve` an optional `flex_solve_device`, including for the merge's joint solve.
-  Stand-ins in `commanders/test/` implement the ports with the host's arithmetic. A
-  `unit_heterogeneity` test runs the application tester's phantom with them and asserts the host's bytes.
-  Exit: identity; the stand-in test passes and fails on a planted stand-in error; the build without MLX and its fast
-  gate; `check_tree.sh`; `mlx=yes` refuses with "not implemented" and `auto` logs it and takes the host.
-- **Phase 2, the M-step accumulation.** `flex_insert_device_mlx` (decision 7): both halves of one fit from a batch's
-  host planes, poses, symmetry operators, `E[z z']` and `E[z]`, fetched once per iteration into the host's packed sums.
-  The double reference scatters in the tester with its own window evaluation. Fixtures: boxes 32 and 64, groups c1 and
-  d2, two batch sizes (identical device bytes), planes reaching the wrap rim. Plants: one symmetry operator dropped, the
-  Friedel conjugate dropped, halves swapped.
-
-  Compare the same input planes through host-visible packed sums. Count `FLEX_FIT`'s `insertion` once per
-  iteration plus each fit's `Gram fold` and `RHS fold` in `FLEX_MSTEP`. Include all 55 Gram channels and
-  10 complex right-hand sides. At 294,320 packed slots the two halves of one fit use 348,141,000 bytes of
-  expanded accumulators and 176,592,000 packed bytes. Fetching once per system gives 1,589,328,000 logical
-  output bytes across nine systems (four pairs and one joint). Reconcile this with traffic counters separately
-  from the merge, inputs, scratch, peak allocation and physical bus traffic.
-
-  Exit: the stage test and plants; the `flex_coupled_operator` adjoint identity with the device's sums; identity; the
-  route on VCRNAPOL seed 20261221 completes with rules (a) and (c) met and its ARI and coverage inside the CPU range
-  (a lead); the accumulation's speed rule.
-- **Phase 3, the M-step solve.** `flex_solve_device_mlx`: the pair kernels' finalize (inverse transform on the padded
-  lattice, deposition envelope, forward transform, packed per voxel), the right-hand sides' finalize, the operator
-  (support, band limit, padding, per-voxel K x K product, Tikhonov and shell ridge), the preconditioner (its floors and
-  per-slot inverses computed on the host and uploaded, unless Phase 0 shows them costly; unmeasured components and
-  slots off the band list stay out of the Krylov space, as on the host), the vectors resident, the
-  recurrence `pcg_iterate` shared with the host. The merge's joint solve uses it. Plants: a transposed pair index, the
-  support omitted, the ridge dropped.
-
-  Time packed inputs through returned solutions including the merge solve. Match the archived `stages.py`
-  scope `solver incl merge`, keeping merge statistics rotation separate. Compare iterations and residuals.
-  On all cores Gram finalization took 2.30 s and applying the preconditioner 1.25 s. Setup took 0.43 s and
-  the coupled multiply 0.31 s. Measure transforms, finalization and preconditioning alongside the multiply.
-
-  Exit: as Phase 2, with the operator against the exact Gram and the solution after two and after ten iterations.
-- **Phase 4, the E-step.** `flex_estep_device_mlx`: per iteration the fit's mean and basis transforms and the bank
-  (decision 8) with its ring Grams; per batch the planes uploaded once and held, the polar sampling of the data plane,
-  the bank products, the mean projection on the banded disc, the exact low-k statistics, partials per decision 5; the
-  host's posterior; then the residual on the card from the host's contrasts and the held planes handed to the fits'
-  insertion devices without a fetch. The double reference recomputes the statistics with its own gathers, on the
-  application tester's phantom (both fits of the paired engine). Plants: the in-plane angle's sign, a ring's weight
-  dropped, the hybrid boundary shell counted twice.
-  Compare `orientations and polar banks` plus `projection and latent solve`, including the host posterior.
-  Keep the read and plane preparation separate. Measure device wall at synchronization points. The existing
-  polar, exact and posterior thread-seconds cannot measure it. Charge each plane upload once and time the
-  combined E-step through insertion to detect work shifted between stages.
-  Exit requires Phase 2's gates, the consumer-unit rules and zero residual-plane reuploads for insertion.
-- **Phase 5, the embedding (decision 6's condition).** The embedding's Cartesian former (`project_fplanes_mean_basis`
-  and `cov_herm_inner`) on the E-step device, the contrast grid and split-half solves on the host.
-  Exit: as Phase 2, or the skip recorded with the measurement.
-- **Phase 6, the verdict and the hand-over.** The eight-seed GPU block against Phase 0's CPU profile; the speed block
-  (three interleaved repeats per arm on all available CPUs); `mlx_cuda_text.py list`, `check --plant`, `run --plant`;
-  `scripts/run_mlx_qualification.sh metal` and `cpu` on their builds. Write `AI_notes/policies/mlx_flex_policy.md` (at
-  most 150 lines: route, pass, ports, precision boundary, tests), its index row, the flex skill's rules, one sentence in
-  the people's guide, the report.
-  Exit: section 6 in full; the report with the Blackwell commands listed as open.
+- **Phase 0, complete.** See the [build and numerical controls](flex_fit_gpu_report.md#phase-0-build-and-numerical-controls)
+  for the commands, frozen identity, CPU measurements and projector correction.
+- **Phase 1, complete.** See [routing](flex_fit_gpu_report.md#phase-1-routing) and the
+  [workspace review](flex_fit_gpu_report.md#pcg-and-the-application-fixture) for the ports and tests.
+- **Phase 2, complete.** See [insertion and its numerical controls](flex_fit_gpu_report.md#phase-2-insertion)
+  and the [Release verdict](flex_fit_gpu_report.md#phase-2-release-verdict). Keep the same packed output,
+  traffic and timing scopes when the solve moves.
+- **Phase 3, complete on Metal.** See [the coupled solve](flex_fit_gpu_report.md#phase-3-coupled-solve)
+  and [Release comparison](flex_fit_gpu_report.md#phase-3-release-verdict). Preserve the independent
+  stage fallback, additive packed fetch and solver timing through the merge.
+- **Phase 4, complete.** The [paired phantom](flex_fit_gpu_report.md#paired-phantom) and
+  [Release verdict](flex_fit_gpu_report.md#phase-4-release-verdict) cover the hybrid E-step, host posterior,
+  resident residual handoff, fallback controls and combined timing through insertion.
+- **Phase 5, skipped.** Contrast embedding stayed below decision 6's threshold in the matched runs.
+- **Phase 6, complete on Metal.** The [matched comparison](flex_fit_gpu_report.md#interleaved-timings)
+  keeps CPU state delivery in both arms. The [qualification checks](flex_fit_gpu_report.md#build-and-test-evidence)
+  cover the MLX and CPU-only builds. NVIDIA execution is a separate hardware check.
 
 ### File table
 
+The maintainer requested a review correction before the Phase 2 timings. It includes the PCG
+workspace constructor, a projector memory and accuracy investigation and a one-sided workflow rule.
+The Phase 4 review also covers device constant checks, synchronization and solver test ownership.
+Evaluate the projector transform and state delivery in scratch links before changing either route.
+
 | File | What | Phases |
 | --- | --- | --- |
-| `src/main/flex/simple_flex_insert_device.f90`, `src/main/flex/simple_flex_insert_device_factory.f90`, `src/main/flex/simple_flex_insert_device_tester.f90`, `src/main/flex/mlx/simple_flex_insert_device_mlx.f90` | new: the accumulation's port, factory, tests and device | 1, 2 |
-| `src/main/flex/simple_flex_solve_device.f90`, `src/main/flex/simple_flex_solve_device_factory.f90`, `src/main/flex/simple_flex_solve_device_tester.f90`, `src/main/flex/mlx/simple_flex_solve_device_mlx.f90` | new: the solve's port, factory, tests and device | 1, 3 |
+| `src/main/flex/mlx/simple_flex_solve_device_mlx_tester.f90` (new), `src/main/flex/simple_flex_bench.f90` | isolate the solve probes and synchronize intermediate products only for an active clock | review |
+| `src/main/opt/simple_pcg_solver.f90` | expose construction of the production host workspace | review |
+| `src/main/resources/simple_resource_plan_tester.f90`, `src/main/image/simple_projector_device_tester.f90` | verify model reservation boundaries and cube measurements | review |
+| `src/main/image/mlx/simple_projector_device_mlx.f90`, `src/main/image/simple_projector_device.f90`, `AI_notes/policies/mlx_reprojection_policy.md` | restore volume transform accuracy and bound the live allocations | 0, review |
+| `src/main/flex/simple_flex_insert_device.f90`, `src/main/flex/simple_flex_insert_device_factory.f90`, `src/main/flex/simple_flex_insert_device_tester.f90`, `src/main/flex/mlx/simple_flex_insert_device_mlx.f90` | new: the accumulation's port, factory, tests and device, resident admission, host tile checks and held residuals | 1, 2, 3, 4 |
+| `src/main/flex/simple_flex_solve_device.f90`, `src/main/flex/simple_flex_solve_device_factory.f90`, `src/main/flex/simple_flex_solve_device_tester.f90`, `src/main/flex/mlx/simple_flex_solve_device_mlx.f90` | new: the solve's port, factory, tests and device, shared double DFT fixture | 1, 3, 4 |
 | `src/main/flex/simple_flex_estep_device.f90`, `src/main/flex/simple_flex_estep_device_factory.f90`, `src/main/flex/simple_flex_estep_device_tester.f90`, `src/main/flex/mlx/simple_flex_estep_device_mlx.f90` | new: the E-step's port, factory, tests and device | 1, 4, 5 |
 | `src/main/flex/mlx/mlx.inf`, `src/main/flex/fit/simple_flex_gpu_pass.f90` | new: the device folder's description; the pass | 1, 2, 3, 4, 5 |
-| `src/main/flex/fit/simple_flex_pca_mstep.f90`, `src/main/flex/fit/simple_flex_pca_coupled_op.f90`, `src/main/flex/fit/simple_flex_pca_pairmerge.f90` | the accumulation and solve through the lent devices | 1, 2, 3 |
+| `src/main/flex/fit/simple_flex_pca_mstep.f90`, `src/main/flex/fit/simple_flex_pca_coupled_op.f90`, `src/main/flex/fit/simple_flex_pca_pairmerge.f90` | the accumulation and solve through the lent devices and residual handoff | 1, 2, 3, 4 |
 | `src/main/flex/fit/simple_flex_probe_fit.f90`, `src/main/flex/fit/simple_flex_probe_fit_estep.f90`, `src/main/flex/fit/simple_flex_probe_fit_engine.f90`, `src/main/flex/fit/simple_flex_probe_fit_update.f90`, `src/main/flex/fit/simple_flex_pca_fit_types.f90`, `src/main/flex/fit/simple_flex_pca_fit_driver.f90` | the fits borrow the pass's devices | 1, 2, 3, 4 |
 | `src/main/flex/fit/simple_flex_pca_embed.f90` | the embedding through the E-step device | 5 |
 | `src/main/flex/fit/simple_flex_pca_coupled_op_tester.f90`, `src/main/flex/run/simple_flex_pca_application_tester.f90`, `src/main/commanders/test/simple_test_flex_device_fixture.f90` (new) | stand-ins and the host-bytes test | 1, 2, 3, 4, 5 |
-| `src/main/flex/run/simple_flex_pca_application.f90`, `src/main/flex/run/simple_flex_pca_run_types.f90` | the pass's owner and lifetime | 1 |
+| `src/main/flex/run/simple_flex_pca_application.f90`, `src/main/flex/run/simple_flex_pca_run_types.f90` | the pass's owner and lifetime, including devices borrowing the pass's counters and paired E-step fixture | 1, 2, 4 |
 | `src/defs/simple_defs_flex.f90` | the devices' constants | 1, 2, 3, 4, 5 |
 | `src/main/ui/simple/simple_ui_heterogeneity.f90` | `mlx` on `flex_pca` | 1 |
-| `src/main/commanders/test/simple_commanders_test_class.f90`, `src/main/ui/simple_test/simple_test_ui_class.f90` | the gpu_route sub-suites and their help | 2, 3, 4, 5 |
+| `src/main/commanders/test/simple_commanders_test_class.f90`, `src/main/ui/simple_test/simple_test_ui_class.f90` | register the unit phantom and its help, then the gpu_route sub-suites | 1, 2, 3, 4, 5 |
 | `src/main/mlx/mlx/simple_gpu_kernel_text.f90`, `src/main/mlx/simple_gpu_traffic.f90` | shared kernel spellings, traffic categories (if needed) | 2, 3, 4, 5 |
 | `scripts/checks/flex_dag.py`, `scripts/mlx_cuda_text.py`, `scripts/mlx_cuda_shim.cpp` (if needed) | layers; the device folder, dtype tables and cases | 1, 2, 3, 4, 5 |
 | `src/main/flex/simple_flex_bench.f90`, `scripts/tools/plot_refine3d_bench.py` | preserve comparable scopes and report device routes and traffic | 1, 2, 3, 4, 5 |
 | `scripts/tools/flex_truth_score.py` | new: the truth score | 0 |
 | `AI_notes/policies/mlx_flex_policy.md` (new), `AI_notes/policies/README.md`, `.github/skills/simple-main-flex/SKILL.md`, `docs/guides/process_heterogeneous_datasets.md`, `AI_notes/notes/README.md` | the living description, its index, the agents' rules, one sentence for people, the index row | 6 |
 | `AI_notes/specification/` (by its generators) | the code map | 6 |
-| `AI_notes/notes/planned/flex_fit_gpu_report.md` | new: the report | 6 |
+| `AI_notes/notes/planned/flex_fit_gpu_report.md` | base measurements, routing checks and qualification report | each |
 | `AI_notes/notes/planned/flex_fit_gpu.md` | Progress | each |
-
-## What the code check changed (at `3fbaad2c6` and the working tree of 2026-12-21)
-
-- The UI lacks an `mlx` input. The command accepted `mlx=no`. In `simple_flex_pca_project_gateway`,
-  `deliver_state_maps` constructs a new command without forwarding `mlx`. The observed `PCG COMPUTE ROUTE CPU
-  (mlx=no)` describes that child alone. Read its route, `REC3D` and `REC_ASSEMBLE` records independently.
-- A port is recognised by the seam only directly under `src/main/flex/` beside the device folder, and `flex_dag` maps
-  every module under `src/main/flex/` (devices included) to a layer; hence decision 4's paths and decision 3's layer.
-- The host M-step already uses the PCG lattice's geometry (padding 2, three-tap KB), the insertion device's; it
-  scatters with OpenMP colouring into a band-list accumulator and folds to packed slots (`npk` = 294,320 here).
-- The flex solve calls `pcg_solve` with a host operator; `pcg_iterate` with a `pcg_workspace` is the same recurrence
-  (`simple_pcg_solver`), which `rec_device` implements on the card.
-- The planned whole-run flow (`gpu_whole_run_flow.md`, M5) may edit `src/main/mlx/`. Check those paths
-  at each phase start under section 7.
 
 ## Progress
 
-**2026-12-21, CPU prerequisites.** The Release baseline used `3fbaad2c6` plus the archived instrumentation,
-GNU Fortran 16.2.0, `-O3 -mtune=native`, MLX built in, mlx-fortran `90897860`, mlx-c 0.8.0 and `mlx=no`.
-The fast suites, library checks, one-thread phantom comparison and distributed fixture passed on macOS.
-All ten Release runs reproduced the Debug labels. First-coordinate sign separated 100% of particles,
-coverage was 87.18% (1,282 unassigned) and assigned ARI was 0.673492. Full runs retained the three
-half-map FSC resolutions (4.16, 4.16 and 4.11 Å). The first A-to-B cosine was 0.9982 in all three all-core
-runs and absolute soft-weight changes from Debug were below 0.000096.
-
-**Phase 0 remains open.** The all-core one-minute loads were 10.33, 7.59 and 12.06, all above section 7's
-limit of 3. Only one seed was measured. Repeat under the specified load, finish the build matrix, run the
-VCRNAPOL identity pair and route probe, and freeze the eight-seed profile before judging a device.
+The [qualification report](flex_fit_gpu_report.md#phase-6-release-verdict) records the verdict
+and [replay instructions](flex_fit_gpu_report.md#replay-and-evidence). The maintainer approved
+the FLEX skill update. Keep this note open for [Blackwell](flex_fit_gpu_report.md#blackwell-handoff).
+The [GPU delivery trial](flex_fit_gpu_report.md#vcrnapol-and-state-delivery) and
+[projector transform comparison](flex_fit_gpu_report.md#projector-transform-comparison)
+used scratch links. Neither changes the production route.

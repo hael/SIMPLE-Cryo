@@ -126,6 +126,8 @@ use simple_simulator_tester,                  only: run_all_simulator_tests
 use simple_pftc_inplane_tester,               only: run_all_pftc_inplane_tests
 use simple_polarft_match_tester,              only: run_all_polarft_match_tests
 use simple_ptcl_prep_device_tester,           only: run_all_ptcl_prep_tests, run_all_ptcl_prep_matrix_tests
+use simple_flex_solve_device_tester,          only: run_flex_solve_tests
+use simple_flex_insert_device_tester,         only: run_flex_insert_tests
 use simple_rec_insert_device_tester,          only: run_all_rec_insert_device_tests, run_all_rec_insert_device_matrix_tests
 use simple_polarft_mlx_tester,                only: run_all_polarft_mlx_tests,&
     &run_all_polarft_match_device_tests, run_all_polarft_match_device_matrix_tests
@@ -147,7 +149,8 @@ use simple_flex_pca_tester,                   only: run_all_flex_pca_tests, run_
 use simple_flex_cls_expansion_tester,         only: run_all_flex_cls_expansion_tests
 use simple_flex_cls_kernel,                   only: run_all_flex_cls_kernel_tests
 use simple_flex_probe_fit,                    only: run_all_flex_probe_fit_tests
-use simple_flex_pca_application,              only: run_all_flex_pca_application_tests
+use simple_flex_pca_application,              only: run_all_flex_pca_application_tests, run_all_flex_device_tests
+use simple_flex_estep_device_tester,          only: run_flex_estep_tests
 use simple_flex_coupled_op_tester,            only: run_all_flex_coupled_op_tests, run_all_flex_coupled_op_lib_tests, &
     &run_all_flex_coupled_op_sweep_tests
 use simple_ipc_tcp_socket_tester,             only: run_all_ipc_tcp_socket_tests
@@ -737,6 +740,7 @@ contains
         call add_suite(s, n, 'flex PCA',          run_all_flex_pca_tests)
         call add_suite(s, n, 'flex probe fit',    run_all_flex_probe_fit_tests)
         call add_suite(s, n, 'flex coupled operator', run_all_flex_coupled_op_tests)
+        call add_suite(s, n, 'flex devices', run_all_flex_device_tests)
         call add_suite(s, n, 'flex cls_expansion', run_all_flex_cls_expansion_tests)
         call add_suite(s, n, 'flex cls_expansion kernel', run_all_flex_cls_kernel_tests)
     end subroutine suites_heterogeneity
@@ -1092,6 +1096,9 @@ contains
         call add_suite(s, n, 'polar matching device', run_all_polarft_match_device_tests)
         call add_suite(s, n, 'projector device', run_all_projector_device_tests)
         call add_suite(s, n, 'particle preparation', run_all_ptcl_prep_tests)
+        call add_suite(s, n, 'FLEX insert device', with_arg=run_flex_insert_tests)
+        call add_suite(s, n, 'FLEX solve device', with_arg=run_flex_solve_tests)
+        call add_suite(s, n, 'FLEX estep device', with_arg=run_flex_estep_tests)
         call add_suite(s, n, 'insertion device', run_all_rec_insert_device_tests)
         call add_suite(s, n, 'NU filter device', run_all_nu_filter_device_tests)
         call add_suite(s, n, 'continuous view', with_arg=run_gpu_view_tests)

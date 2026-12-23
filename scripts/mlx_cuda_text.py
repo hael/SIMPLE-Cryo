@@ -27,7 +27,8 @@ import subprocess
 import sys
 import tempfile
 
-DEVICE_GLOBS = ('src/main/mlx', 'src/main/pftc/mlx', 'src/main/image/mlx', 'src/main/volume/mlx', 'src/main/nu_filt/mlx')
+DEVICE_GLOBS = ('src/main/mlx', 'src/main/pftc/mlx', 'src/main/image/mlx', 'src/main/volume/mlx', 'src/main/nu_filt/mlx',
+                'src/main/flex/mlx')
 SHARED_DIR = 'src/main/mlx/mlx'
 CUDA_TYPES = {'float32': 'float', 'int32': 'int32_t', 'uint32': 'uint32_t', 'complex64': 'complex64_t',
               'int64': 'int64_t', 'bool': 'bool'}
@@ -36,6 +37,14 @@ SPEC_FIELDS = ('name', 'source', 'cuda_source', 'header', 'input_names', 'output
                'template_int_names')
 # the inputs that are not float32, by kernel
 INPUT_DTYPES = {
+    'simple_flex_transform': {'dims': 'int32'},
+    'simple_flex_gather': {'dims': 'int32'},
+    'simple_flex_gram': {'dims': 'int32', 'spans': 'int32'},
+    'simple_flex_polar': {'dims': 'int32'},
+    'simple_flex_stats': {'dims': 'int32', 'spans': 'int32'},
+    'simple_flex_residual': {'dims': 'int32', 'lookup': 'int32'},
+    'simple_flex_couple': {'slots': 'int32', 'pairs': 'int32', 'dims': 'int32'},
+    'simple_flex_insert': {'offsets': 'int32', 'dims': 'int32'},
     'simple_view_solve': {'idx': 'int32'},
 }
 # and by name in the kernels of a family
@@ -693,6 +702,61 @@ def rec_poses(n):
     return ([n, 12], ps)
 
 
+def case_estep(stage):
+    # Two channels, one exact shell, one polar ring, two particles with different bank directions.
+    obs = rnd([2, 15, 5], -1., 1., 100)
+    rot = ([2, 10], [1, 0, 0, 1, 0, 0, .8, .6, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0])
+    points = ([3, 4], [1, 1, 0, .5, 1, 0, 1, 1, 1, -1, 0, .7])
+    disc = ([15, 3], [0, 0, 13, -1, 0, 12, 0, -1, 8] + [0]*36)
+    spans = ints([0, 2, 0, 3])
+    dims = ints([8, 2, 3, 1, 1, 2, 5, -2, -2, 15, 2])
+    bank = rnd([2, 2, 3, 2], -.5, .5, 101)
+    exact = rnd([2, 17, 2], -.5, .5, 102)
+    if stage in ('real', 'complex'):
+        first = stage == 'real'
+        args = dict(field=rnd([4, 4] if first else [4, 5, 2], -.5, .5, 108),
+                    phase=rnd([8, 4, 2], -.25, .25, 109),
+                    dims=ints([4, 1, 5, 20] if first else [4, 5, 8, 40]))
+        shape = [20 if first else 40, 2]
+    elif stage in ('bank', 'exact'):
+        high = stage == 'bank'
+        args = dict(spectrum=rnd([2, 8, 8, 5, 2], -.5, .5, 103),
+                    points=points if high else disc, rot=([2, 6], rot[1][:6]+rot[1][10:16]) if high else rot,
+                    dims=ints([8, 2, 3, 3, 1, 2] if high else [8, 2, 15, 2, 0, 2]))
+        shape = bank[0] if high else exact[0]
+    elif stage == 'gram':
+        args, shape = dict(bank=bank, spans=spans, dims=dims), [2, 1, 3]
+    elif stage == 'polar':
+        args, shape = dict(obs=obs, rot=rot, points=points, dims=dims), [2, 3, 3]
+    elif stage == 'stats':
+        args = dict(obs=obs, rot=rot, sampled=rnd([2, 3, 3], 0., 1., 105), bank=bank,
+                    gram=rnd([2, 1, 3], 0., 1., 106), exact=exact, disc=disc, spans=spans, dims=dims)
+        shape = [2, 2, 5]
+    else:
+        args = dict(obs=obs, rot=rot, exact=exact, contrast=rnd([2], .1, 5., 107),
+                    lookup=ints([0]*7+[3, 0, 0, 0, 2, 1, 0, 0]), dims=dims)
+        shape = [2, 15, 4]
+    return {'inputs': args, 'outputs': {'out': shape}, 'grid': 256, 'group': 256}
+
+
+def case_flex_couple(inverse):
+    # Three components with a dense Gram or four measured slots and one missing voxel.
+    return {'inputs': {'xr': rnd([3, 5], -1., 1., 89), 'xi': rnd([3, 5], -1., 1., 90),
+                       'weights': rnd([4, 6] if inverse else [6, 5], -2., 2., 91),
+                       'slots': ints([5, 2, 1, 4, 3]), 'pairs': ints([1, 2, 4, 2, 3, 5, 4, 5, 6]),
+                       'dims': ints([5, 3, inverse, 6])},
+            'outputs': {'yr': [3, 5], 'yi': [3, 5]}, 'grid': 256, 'group': 256}
+
+
+def case_flex_insert():
+    # Two halves, empty and multi-sample slots, three Gram and four RHS channels.
+    return {'inputs': {'acc': rnd([6, 7], -1., 1., 81), 'offsets': ints([0, 2, 2, 3, 4, 6, 7]),
+                       'taps': ([7, 2], [0, .3, -2, .7, 2, .2, 3, .8, 4, .6, 3, .2, 4, .4]),
+                       'samples': ([5, 4], [0, 1, 2, 3, 0, .1, 4, -2, 1, .2, 0, 1, 2, 0, -5, 1, 2, .5, 2, 3]),
+                       'scales': rnd([3, 7], -2., 2., 82), 'dims': ints([42, 7, 3])},
+            'outputs': {'out': [6, 7]}, 'grid': 256, 'group': 256}
+
+
 def case_rec_planes():
     R, n, P = REC_R, 3, 2
     return {'inputs': {'y': rnd([P, 2 * R + 1, R + 1, 2], -1., 1., 61), 'lut': rnd([R + 1, 2 * R + 1, 4], 0.01, 1., 62),
@@ -830,6 +894,14 @@ CASES = {
     'simple_prep_polar': [case_prep_polar],
     'simple_prep_power': [case_prep_power],
     'simple_prep_taper': [case_prep_taper],
+    'simple_flex_transform': [lambda: case_estep('real'), lambda: case_estep('complex')],
+    'simple_flex_gather': [lambda: case_estep('bank'), lambda: case_estep('exact')],
+    'simple_flex_gram': [lambda: case_estep('gram')],
+    'simple_flex_polar': [lambda: case_estep('polar')],
+    'simple_flex_stats': [lambda: case_estep('stats')],
+    'simple_flex_residual': [lambda: case_estep('residual')],
+    'simple_flex_couple': [lambda: case_flex_couple(0), lambda: case_flex_couple(1)],
+    'simple_flex_insert': [case_flex_insert],
     'simple_rec_planes': [case_rec_planes],
     'simple_rec_insert': [case_rec_insert],
     'simple_rec_fold': [case_rec_fold],

@@ -4,6 +4,7 @@ use simple_core_module_api,     only: del_file, dp, dtiny, file_exists, int2str_
     &simple_exception, string
 use simple_defs,                only: L_BENCH_GLOB
 use simple_fileio,              only: fclose
+use simple_flex_gpu_pass,       only: flex_gpu_pass
 use simple_flex_bench,          only: flex_bench
 use simple_defs_flex,           only: FLEX_FSC_SIGNAL_THRESHOLD
 use simple_flex_pca_records,    only: flex_fit_model, flex_selection, flex_latent
@@ -31,16 +32,17 @@ contains
     ! Paired engine: two resident probe fits over the mod-4 halves of the selection, advanced by one
     ! shared loop (fit_engine_iterate with nfits=2) from identical data-free bases, then merged by
     ! probe_paired_merge. Fit A writes flex_pca_pc*/flex_pca_probe.txt, fit B flex_pca_fitB_pc*/flex_pca_probe_fitB.txt.
-    subroutine run_flex_pca_paired( params, build, plane_store, rec_env, sel, col_sep, neigs_req, model, rounds, bench )
-        type(flex_bench),                intent(inout) :: bench
-        type(flex_selection),            intent(in)    :: sel
-        type(flex_fit_model),            intent(inout) :: model ! the merged product: basis, prior variances, rank, noise level
-        class(flex_pca_rounds),          intent(inout) :: rounds
-        class(parameters),               intent(inout) :: params
-        type(builder),                   intent(inout) :: build
-        class(flex_plane_store),         intent(inout) :: plane_store
-        class(flex_support_environment), intent(in)    :: rec_env
-        integer,                         intent(in)    :: col_sep, neigs_req
+    subroutine run_flex_pca_paired( params, build, plane_store, rec_env, sel, col_sep, neigs_req, model, rounds, bench, pass )
+        class(flex_gpu_pass), optional, target, intent(inout) :: pass
+        type(flex_bench),                       intent(inout) :: bench
+        type(flex_selection),                   intent(in)    :: sel
+        type(flex_fit_model),                   intent(inout) :: model ! the merged product: basis, prior variances, rank, noise level
+        class(flex_pca_rounds),                 intent(inout) :: rounds
+        class(parameters),                      intent(inout) :: params
+        type(builder),                          intent(inout) :: build
+        class(flex_plane_store),                intent(inout) :: plane_store
+        class(flex_support_environment),        intent(in)    :: rec_env
+        integer,                                intent(in)    :: col_sep, neigs_req
         ! per merged component: the cross-half match |cos| (the axis weight below)
         real(dp),             allocatable :: mergecos(:)
         type(flex_probe_fit), target      :: fits(2)
@@ -77,6 +79,7 @@ contains
             else
                 call fits(f)%new(f, 'flex_pca_fitB_pc', 'flex_pca_probe_fitB.txt', half)
             endif
+            if( present(pass) ) call fits(f)%borrow(pass, f)
             call half%kill
         end do
         call prepare_fit_environments(rec_env, fits)
@@ -210,7 +213,7 @@ contains
             end block
             call probe_subspace_iteration(params, build, plane_store, rec_env, model, sel, NFULLSET, &
                 &fprefix='flex_pca_fullset_pc', &
-                &meta_fname='flex_pca_probe_fullset.txt', rounds=rounds)
+                &meta_fname='flex_pca_probe_fullset.txt', rounds=rounds, pass=pass)
             call save_probe_state(model%ncomp, model%eigvals, model%sig2_eff, &
                 &fname='flex_pca_probe_fullset.txt')
         end block

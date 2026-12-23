@@ -69,6 +69,18 @@ Silent ones first: nothing reports these.
   `cls_*`, `traj_denoise` and testers are exempt. `flex_pca` keeps no run state at module scope: the
   application owns the session, plane store and PCG environment.
 
+## Shared-memory GPU fit
+
+Read [the FLEX MLX policy](../../../AI_notes/policies/mlx_flex_policy.md) before changing a fit stage.
+The application owns one `flex_gpu_pass`. Only a fresh shared-memory fit opens it. Check each
+`FLEX_FIT` backend under `mlx=auto`. A GPU route line alone cannot tell you whether a stage fell
+back. Admit insertion ahead of the E-step, keep solve admission independent, and release the
+pass before delivering maps. The state reconstruction has its own command and route.
+
+Keep residual addresses tied to the owning fit's compact row and plane origin. With both
+stages on the GPU, check for zero insertion plane uploads and zero bank and residual downloads.
+Check the solve peak with benchmark laps detached too. The lazy graph can retain more memory.
+
 ## Where to start
 
 - `run/simple_flex_pca_application.f90` (phase order, the worker's one stage),
@@ -82,6 +94,10 @@ Silent ones first: nothing reports these.
   `volume/simple_matcher_3Drec.f90` (`prep_imgs4rec`).
 
 ## Tests
+
+- `test=gpu_route mlx=yes` includes `flex_insert_device`, `flex_solve_device` and
+  `flex_estep_device`. Preserve the CPU tile consumer and independent double references.
+  Compare one-thread `mlx=no` outputs with the reproducible baseline.
 
 - `build/bin/simple_test_exec test=unit_heterogeneity` (2 s; `suite=` `flex_pca`, `flex_probe_fit`, `flex_coupled_operator`,
   `flex_cls_expansion`, `flex_cls_expansion_kernel`); `python3 scripts/simple_check.py --verbose flex_dag`.

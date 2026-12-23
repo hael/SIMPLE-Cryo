@@ -28,6 +28,7 @@ type :: flex_bench
     type(ptcl_read_counts)  :: reads
   contains
     procedure :: new
+    procedure :: active
     procedure :: resume
     procedure :: lap
     procedure :: stop
@@ -60,6 +61,11 @@ contains
         self%last = self%first
         self%running = .true.
     end subroutine resume
+
+    pure logical function active( self )
+        class(flex_bench), intent(in) :: self
+        active = self%running
+    end function active
 
     subroutine lap( self, name )
         class(flex_bench), intent(inout) :: self
