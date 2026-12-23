@@ -259,7 +259,7 @@ and after each block. The archive contains the replay commands, original logs,
 
 ### Projector diagnosis and reservation
 
-The [earlier measurements](master_gpu_flow_report.md) came from an M5 Ultra.
+The [earlier measurements](../completed/master_gpu_flow_report.md) came from an M5 Ultra.
 The M2 Ultra reproduces the error in the original real-to-half transform at both 176 and 324.
 The isolating experiment used the archived Phase 0 executable, the same MLX 0.32.4 dynamic library
 and the same inputs. Only the colocated Metal library changed. For the two local rebuilds,
