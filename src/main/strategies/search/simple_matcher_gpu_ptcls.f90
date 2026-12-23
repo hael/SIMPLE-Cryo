@@ -453,7 +453,7 @@ contains
             do i0 = 1, nmiss, MAXIMGBATCHSZ
                 i1 = min(nmiss, i0 + MAXIMGBATCHSZ - 1)
                 nb = i1 - i0 + 1
-                if( take_records(pinds(miss(i0:i1))) )then
+                if( take_records(pinds(miss(i0:i1)), .true.) )then
                     call self%prepare_from(params, build, nb, pinds(miss(i0:i1)), .false., .true., pft_unused, ctf_unused, &
                         &obs, powers, status, message)
                 else

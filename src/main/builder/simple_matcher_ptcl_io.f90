@@ -441,16 +441,14 @@ contains
         l_pass_spectra = .false.
     end subroutine drop_kept_spectra
 
-    ! Does the pass keep the spectrum of every one of these particles; when it does, the particles count as images
-    ! from the buffer (get_rec_observation then gives their observations)
-    logical function take_records( pinds )
+    ! Does the pass keep the spectrum of every one of these particles, made on the route that asks (l_device: a
+    ! device); when it does, the particles count as images from the buffer and the caller takes their spectra
+    logical function take_records( pinds, l_device )
         integer, intent(in) :: pinds(:)
-        integer :: i
+        logical, intent(in) :: l_device
         take_records = .false.
         if( .not. l_pass_spectra ) return
-        do i = 1, size(pinds)
-            if( .not. pass_spectra%has(pinds(i)) ) return
-        end do
+        if( .not. pass_spectra%serves(pinds, l_device) ) return
         take_records = .true.
         read_totals%nbuffered = read_totals%nbuffered + int(size(pinds),int64)
     end function take_records
@@ -662,7 +660,7 @@ contains
         batchsz = batchlims(2) - batchlims(1) + 1
         if( size(y_batch,3) < batchsz ) THROW_HARD('the plane batch is smaller than the particle batch; read_rec_obs_batch')
         if( size(obs) < 1 ) THROW_HARD('no observation work images; read_rec_obs_batch')
-        l_records = take_records(pinds(batchlims(1):batchlims(2)))
+        l_records = take_records(pinds(batchlims(1):batchlims(2)), .false.)
         if( .not. l_records ) call rsess%read(params, build, size(pinds), pinds, batchlims)
         if( L_BENCH_GLOB ) t_prep = tic()
         nthr = 1

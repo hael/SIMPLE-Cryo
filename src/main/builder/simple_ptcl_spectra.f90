@@ -48,6 +48,7 @@ type :: ptcl_spectra
     procedure          :: begin
     procedure          :: slot
     procedure          :: has
+    procedure          :: serves
     procedure          :: region
     procedure          :: put
     procedure          :: get
@@ -233,6 +234,21 @@ contains
         if( k > 0 ) has = self%l_put(k)
     end function has
 
+    ! Whether every particle of pinds has a spectrum that the route asking, a device (l_device) or the host, can take:
+    ! the two put a transform's phase origin at different places, so neither reads what the other made
+    pure logical function serves( self, pinds, l_device )
+        class(ptcl_spectra), intent(in) :: self
+        integer,             intent(in) :: pinds(:)
+        logical,             intent(in) :: l_device
+        integer :: i
+        serves = .false.
+        if( self%key%l_device .neqv. l_device ) return
+        do i = 1, size(pinds)
+            if( .not. self%has(pinds(i)) ) return
+        enddo
+        serves = .true.
+    end function serves
+
     ! the noise region slot k's particle was announced with
     pure logical function region( self, k )
         class(ptcl_spectra), intent(in) :: self
@@ -287,15 +303,13 @@ contains
         !$omp end parallel do
     end subroutine put_planes
 
-    ! planes(:,:,i) receives the spectrum of particle pinds(i), which has one
+    ! planes(:,:,i) receives the spectrum of particle pinds(i), which has one, as a device made it
     subroutine get_planes( self, pinds, planes )
         class(ptcl_spectra), intent(in)    :: self
         integer,             intent(in)    :: pinds(:)
         complex,             intent(inout) :: planes(:,:,:)
         integer :: i
-        do i = 1, size(pinds)
-            if( .not. self%has(pinds(i)) ) THROW_HARD('a particle has no spectrum; get_planes')
-        enddo
+        if( .not. self%serves(pinds, .true.) ) THROW_HARD('a particle has no spectrum a device made; get_planes')
         !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
         do i = 1, size(pinds)
             planes(:,:,i) = self%spec(:,:,self%slot_of(pinds(i)))

@@ -84,6 +84,12 @@ one thread, so there the two may differ by rounding. A pass that also holds
 Cartesian references in its process (shared memory with `pose_cont=yes`) keeps
 the raw images, from which its Cartesian slots are prepared.
 
+The kept spectra serve only the route that made them (`ptcl_spectra%serves`,
+which `take_records` asks): the host and the card put a transform's phase origin
+at different places. A pass can prepare on one and insert on the other: a classic
+`shc` pass over several states with `mlx=yes` prepares on the host and inserts on
+the card. There the reconstruction reads its images again, once.
+
 A resident lane keeps its spectra for its next pass. A spectrum is taken again
 only if nothing it was made from has changed: the two boxes, the two noise
 masks and the route for the store; the particle's stack, place in it and noise

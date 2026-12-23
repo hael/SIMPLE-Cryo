@@ -11,6 +11,7 @@ contains
         write(*,'(A)') '**** running all particle spectra tests ****'
         call test_what_is_kept
         call test_sample_that_varies
+        call test_route_that_asks
         call test_refusal_and_bytes
         call test_preparation_from_spectra
     end subroutine run_all_ptcl_spectra_tests
@@ -194,6 +195,34 @@ contains
         call store%kill
         call del_file(names(1))
     end subroutine test_sample_that_varies
+
+    ! A spectrum serves the route that made it alone: a device's transforms have another phase origin than the host's
+    subroutine test_route_that_asks()
+        type(ptcl_spectra)     :: store
+        type(ptcl_spectra_key) :: key
+        type(string)           :: names(1)
+        complex                :: planes(CROP/2+1,CROP,2)
+        integer                :: status, iroute
+        logical                :: l_device
+        write(*,'(A)') 'test_route_that_asks'
+        names(1)     = 'no_such_stack.bin'
+        planes       = (1., 0.)
+        key%box      = BOX
+        key%box_crop = CROP
+        do iroute = 1, 2
+            l_device     = iroute == 2
+            key%l_device = l_device
+            call store%begin(key, [4, 7], [1, 1], [4, 7], [.false., .false.], names, huge(1_int64), status)
+            call store%put_planes([4], planes(:,:,:1))
+            call assert_true( store%serves([4], l_device),       'the route that made a spectrum takes it')
+            call assert_false(store%serves([4], .not. l_device), 'the other route does not')
+            call assert_false(store%serves([4, 7], l_device),    'nor does its own where one particle has none')
+            call store%put_planes([7], planes(:,:,:1))
+            call assert_true( store%serves([4, 7], l_device),       'all of the particles are there')
+            call assert_false(store%serves([4, 7], .not. l_device), 'and still not for the other route')
+        enddo
+        call store%kill
+    end subroutine test_route_that_asks
 
     ! a store beyond its budget is empty and says so; the size function is what the store allocates
     subroutine test_refusal_and_bytes()
