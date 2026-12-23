@@ -1,0 +1,3 @@
+# Searches built on ripgrep skip the record's history unless pointed at it (scripts/house/documentation_policy.md)
+/AI_notes/notes/completed/
+/AI_notes/notes/rejected/
