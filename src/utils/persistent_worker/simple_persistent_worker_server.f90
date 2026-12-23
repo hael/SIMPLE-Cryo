@@ -11,13 +11,16 @@ use simple_persistent_worker_message_task,      only: qsys_persistent_worker_mes
 use simple_persistent_worker_message_status,    only: qsys_persistent_worker_message_status
 use simple_persistent_worker_message_heartbeat, only: qsys_persistent_worker_message_heartbeat
 use simple_persistent_worker_message_terminate, only: qsys_persistent_worker_message_terminate
-use simple_ipc_tcp_socket_server,               only: ipc_tcp_socket_server, listener_args, repl_msg, c_pollfd, poll_fds
+use simple_ipc_tcp_socket_server,               only: ipc_tcp_socket_server, listener_args, c_pollfd, poll_fds
 use simple_ipc_tcp_socket_client,               only: ipc_tcp_socket_client
 use simple_posix,                               only: c_pthread_mutex_lock, c_pthread_mutex_unlock,  &
     c_pthread_mutex_init, c_pthread_mutex_destroy, &
-    c_usleep, c_accept, c_close, c_read
+    c_usleep, c_accept, c_close, c_getpid
+use simple_syslib,                              only: fd_set_nonblock, monotonic_ns
+use simple_framed_pipe,                         only: framed_pipe, FRAME_OK, FRAME_NONE, FRAME_EOF, FRAME_BAD_LENGTH, SEND_OK
 use simple_ipc_tcp_socket_helpers,              only: fd_is_healthy, POLLIN
-use iso_c_binding,                              only: c_ptr, c_int, c_char, c_short, c_size_t, c_associated, c_f_pointer, c_loc, c_funloc
+use iso_c_binding,                              only: c_ptr, c_int, c_char, c_short, c_associated, c_f_pointer, c_loc, c_funloc
+use iso_fortran_env,                            only: int64
 implicit none
 
 public :: persistent_worker
@@ -27,13 +30,16 @@ public :: TCP_BUFSZ
 private
 
 ! Named constants for status reply codes sent to workers
-integer, parameter :: WORKER_STATUS_IDLE    = 0       ! server has no pending task
-integer, parameter :: WORKER_STATUS_ERROR   = 2       ! message was malformed or invalid
-integer, parameter :: TASK_QUEUE_SIZE       = 1000    ! max tasks per priority level; arbitrary large value
+integer, parameter :: WORKER_STATUS_IDLE    = 0                   ! server has no pending task
+integer, parameter :: WORKER_STATUS_ERROR   = 2                   ! message was malformed or invalid
+integer, parameter :: TASK_QUEUE_SIZE       = 1000                ! max tasks per priority level; arbitrary large value
+integer, parameter :: N_REMEMBERED_TASKS    = 2 * TASK_QUEUE_SIZE ! accepted submissions kept to recognise a repeated one
+integer, parameter :: MSG_TYPE_BYTES        = storage_size(0) / 8 ! every message starts with its type
 integer, parameter :: TCP_BUFSZ             = 1460    ! TCP MTU (1500) - IP header (20) - TCP header (20)
 integer, parameter :: KILL_WAIT_TIME_US     = 2000000 ! longest wait in kill() for the workers to receive TERMINATE (us)
 integer, parameter :: KILL_POLL_TIME_US     = 10000   ! how often kill() checks whether every worker has been told (us)
 integer, parameter :: POLL_TIMEOUT_MS       = 100     ! timeout for poll() in milliseconds
+integer, parameter :: MAX_PARTIAL_RETRIES   = 100     ! full-socket retries (10 ms apart) before a begun reply is abandoned
 integer, parameter :: SWEEP_PERIOD          = 1       ! sweep dead fds every N poll wakeups (1 = every wakeup)
 integer, parameter :: SCALE_DOWN_COOLDOWN_S = 300     ! queue-pressure cooldown before idle worker scale-down (seconds)
 integer, parameter :: SCALE_UP_COOLDOWN_S   = 15      ! queue-pressure cooldown before requesting worker warm-up (seconds)
@@ -257,7 +263,8 @@ contains
     ! Queue selection is encoded in task%priority (.true. => high-priority queue,
     ! .false. => normal-priority queue).
     ! Returns .false. if the task's script cannot be run (path_fault), if no valid status reply is received
-    ! or if the listener rejects the task.
+    ! or if the listener rejects the task. The client may send the task more than once; its submitter and
+    ! submission time let the listener queue it once.
     function queue_task( self, task, priority ) result( queued )
         class(persistent_worker_server),           intent(inout) :: self
         type(qsys_persistent_worker_message_task), intent(inout) :: task
@@ -274,6 +281,8 @@ contains
             write(logfhandle,'(4A)') '>>> PERSISTENT_WORKER_SERVER queue_task: task refused, ', fault, ': ', trim(task%script_path)
             return
         endif
+        task%submitter_pid = int(c_getpid())
+        task%submitted_ns  = monotonic_ns()
         task%msg_type = WORKER_NEW_TASK_MSG ! set the message type for the listener to identify this as a new task submission from the master
         if( DEBUG ) write(logfhandle,'(A,A)') '>>> PERSISTENT_WORKER_SERVER queue_task: requested priority ', priority%to_char()
         call task%serialise(snd_buffer) ! serialize the task into a wire buffer for sending to the listener thread
@@ -430,15 +439,15 @@ contains
     ! Critical section strategy:
     !   - Lock args%mutex to read/update status and select a task.
     !   - Copy the selected task to local dispatch_task.
-    !   - Unlock BEFORE calling repl_msg so the mutex is never held
+    !   - Unlock BEFORE calling send_reply so the mutex is never held
     !     during a blocking network write.
     subroutine worker_listener_thread( arg_ptr ) bind(c)
         type(c_ptr), value, intent(in) :: arg_ptr
         type(listener_args),                            pointer     :: args
         type(persistent_worker_data),                   pointer     :: status
         type(qsys_persistent_worker_message_heartbeat), allocatable :: workers(:)
-        character(kind=c_char, len=TCP_BUFSZ),          target      :: buf
-        character(len=:),                               allocatable :: send_buffer
+        character(len=:),                               allocatable :: msg, send_buffer
+        type(framed_pipe),                              allocatable :: conns(:), conns_tmp(:) ! conns(i): the frames of fds(i)
         type(c_pollfd),                                 allocatable :: fds(:), fds_tmp(:)
         type(qsys_persistent_worker_message_heartbeat) :: heartbeat_msg
         type(qsys_persistent_worker_message_status)    :: status_msg
@@ -446,10 +455,11 @@ contains
         type(qsys_persistent_worker_message_task), allocatable :: tasks_priority_high(:), tasks_priority_norm(:), tasks_priority_low(:)
         type(qsys_persistent_worker_message_terminate) :: terminate_msg
         integer(kind=c_int)                            :: rc, conn_fd
-        integer(kind=c_size_t)                         :: nr
-        integer                                        :: nread, buffer_type, i, j, worker_id, nready, nfds
-        integer                                        :: n_high, n_norm, n_low, nthr_avail, sweep_counter, job_count
-        logical                                        :: ok, replied, shutdown, has_task, send_terminate
+        integer(int64), allocatable :: remembered_ns(:)
+        integer,        allocatable :: remembered_pid(:)
+        integer :: nread, buffer_type, i, j, worker_id, nready, nfds, frame_status, n_remembered
+        integer :: n_high, n_norm, n_low, nthr_avail, sweep_counter, job_count
+        logical :: ok, replied, shutdown, has_task, send_terminate
 
         ! ------------------------------------------------------------------
         ! Initialise Fortran pointers from C void* arguments
@@ -469,6 +479,10 @@ contains
             call signal_ready(args)
             return
         end if
+        allocate(conns(status%n_workers + 10))
+        allocate(remembered_pid(N_REMEMBERED_TASKS), source=0)
+        allocate(remembered_ns(N_REMEMBERED_TASKS),  source=0_int64)
+        n_remembered = 0
         allocate(fds(status%n_workers + 10)) ! +1 for server_fd, +1 for kill-sentinel connection from ipc_socket_server%kill()
         allocate(workers(status%n_workers))
         ! The three queues would exceed a macOS pthread's default stack.
@@ -504,36 +518,7 @@ contains
 
             ! ---- New incoming connection on the listening socket ----------
             if( iand(fds(1)%revents, POLLIN) /= 0_c_short ) then
-                if( nfds < size(fds) ) then
-                    conn_fd = c_accept(fds(1)%fd)
-                    if( conn_fd < 0 ) then
-                        write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: c_accept failed, rc=', conn_fd
-                    else
-                        nfds = nfds + 1
-                        fds(nfds)%fd      = conn_fd
-                        fds(nfds)%events  = POLLIN
-                        fds(nfds)%revents = 0_c_short
-                        call clear_stale_registry_entry() ! evict any stale workers entry using this fd
-                        if( DEBUG ) write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: accepted new connection, fd=', conn_fd
-                    end if
-                else
-                    ! Poll set full — grow the fds array by doubling, then accept.
-                    allocate(fds_tmp(size(fds) * 2))
-                    fds_tmp(1:size(fds)) = fds
-                    call move_alloc(fds_tmp, fds)
-                    if( DEBUG ) write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: grew fds array to ', size(fds)
-                    conn_fd = c_accept(fds(1)%fd)
-                    if( conn_fd < 0 ) then
-                        write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: c_accept failed after grow, rc=', conn_fd
-                    else
-                        nfds = nfds + 1
-                        fds(nfds)%fd      = conn_fd
-                        fds(nfds)%events  = POLLIN
-                        fds(nfds)%revents = 0_c_short
-                        call clear_stale_registry_entry()
-                        if( DEBUG ) write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: accepted new connection, fd=', conn_fd
-                    end if
-                end if
+                call add_connection()
             end if
 
             ! ---- Process readable client fds (skip server fd at index 1) --
@@ -546,28 +531,24 @@ contains
                 conn_fd = fds(i)%fd
                 replied = .false.
 
-                ! Read directly from the already-accepted fd.
-                nr = c_read(conn_fd, c_loc(buf), int(TCP_BUFSZ, c_size_t))
-                if( nr == 0 ) then ! EOF: peer closed connection gracefully
-                    if( DEBUG ) write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: EOF on fd ', conn_fd
-                    call clear_registry_entry_by_fd(conn_fd)
-                    rc = c_close(conn_fd)
-                    fds(i) = fds(nfds)
-                    nfds   = nfds - 1
-                    cycle ! recheck slot i (now holds what was fds(nfds))
+                frame_status = conns(i)%receive_frame(msg)
+                if( frame_status == FRAME_NONE ) then ! the rest of the message is still on its way
+                    i = i + 1
+                    cycle
                 end if
-                if( nr < 0_c_size_t ) then
-                    write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: c_read error on fd ', conn_fd
-                    call clear_registry_entry_by_fd(conn_fd)
-                    rc = c_close(conn_fd)
-                    fds(i) = fds(nfds)
-                    nfds   = nfds - 1
-                    cycle ! recheck slot i (now holds what was fds(nfds))
+                if( frame_status == FRAME_OK ) then
+                    if( len(msg) < MSG_TYPE_BYTES ) frame_status = FRAME_BAD_LENGTH
                 end if
-                nread     = int(nr)
+                if( frame_status /= FRAME_OK ) then
+                    if( DEBUG .or. frame_status /= FRAME_EOF ) write(logfhandle,'(A,I0,A,I0)') &
+                        '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: closing fd ', conn_fd, ', frame status ', frame_status
+                    call drop_connection(i)
+                    cycle ! recheck slot i (now holds what was the last connection)
+                end if
+                nread     = len(msg)
                 worker_id = -1
 
-                buffer_type = transfer(buf, buffer_type)
+                buffer_type = transfer(msg(1:MSG_TYPE_BYTES), buffer_type)
                 if( DEBUG ) write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: received message of type ', buffer_type
                 select case(buffer_type)
 
@@ -589,7 +570,7 @@ contains
 
                 ! If nothing was sent yet, reply with an idle status message
                 if( .not. replied ) call send_idle_reply()
-                i = i + 1
+                if( conns(i)%get_pending_bytes() == 0 ) i = i + 1 ! poll does not report bytes already read
             end do
 
             if( sweep_counter >= SWEEP_PERIOD ) then
@@ -600,10 +581,7 @@ contains
                         i = i + 1 ! has data — skip health check, handle below
                     else if( .not. fd_is_healthy(fds(i)%fd) ) then
                         if( DEBUG ) write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: closing dead fd ', fds(i)%fd
-                        call clear_registry_entry_by_fd(fds(i)%fd)
-                        rc = c_close(fds(i)%fd)
-                        fds(i) = fds(nfds) ! compact: overwrite with last entry
-                        nfds   = nfds - 1
+                        call drop_connection(i)
                     else
                         i = i + 1
                     end if
@@ -619,8 +597,8 @@ contains
             rc = c_close(fds(i)%fd)
         end do
 
-        if( allocated(fds_tmp) ) deallocate(fds_tmp)
-        deallocate(fds)
+        deallocate(fds, conns)
+        deallocate(remembered_pid, remembered_ns)
         deallocate(workers)
         deallocate(tasks_priority_high, tasks_priority_norm, tasks_priority_low)
         deallocate(send_buffer)
@@ -716,6 +694,84 @@ contains
             r = c_pthread_mutex_unlock(a%mutex)
         end subroutine signal_ready
 
+        ! Accept the waiting connection and give it a slot of its own. Its socket does not block, so
+        ! that a peer which stops in the middle of a message holds up nobody else.
+        subroutine add_connection()
+            if( nfds == size(fds) ) then
+                allocate(fds_tmp(size(fds) * 2), conns_tmp(size(fds) * 2))
+                fds_tmp(1:nfds)   = fds
+                conns_tmp(1:nfds) = conns
+                call move_alloc(fds_tmp, fds)
+                call move_alloc(conns_tmp, conns)
+            end if
+            conn_fd = c_accept(fds(1)%fd)
+            if( conn_fd < 0 ) then
+                write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: c_accept failed, rc=', conn_fd
+                return
+            end if
+            rc = fd_set_nonblock(conn_fd, 1_c_int)
+            if( rc /= 0 ) then
+                write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: fd_set_nonblock failed, rc=', rc
+                rc = c_close(conn_fd)
+                return
+            end if
+            nfds = nfds + 1
+            fds(nfds)%fd      = conn_fd
+            fds(nfds)%events  = POLLIN
+            fds(nfds)%revents = 0_c_short
+            call conns(nfds)%new(int(conn_fd), int(conn_fd), TCP_BUFSZ, no_sigpipe=.true.)
+            call conns(nfds)%limit_partial_frames(MAX_PARTIAL_RETRIES)
+            call clear_stale_registry_entry() ! evict any stale workers entry using this fd
+            if( DEBUG ) write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: accepted new connection, fd=', conn_fd
+        end subroutine add_connection
+
+        ! Close connection k and move the last one into its slot.
+        subroutine drop_connection( k )
+            integer, intent(in) :: k
+            call clear_registry_entry_by_fd(fds(k)%fd)
+            rc = c_close(fds(k)%fd)
+            if( k < nfds ) then
+                fds(k)   = fds(nfds)
+                conns(k) = conns(nfds)
+            end if
+            call conns(nfds)%kill()
+            nfds = nfds - 1
+        end subroutine drop_connection
+
+        ! Send send_buffer as the reply on the connection being served.
+        subroutine send_reply()
+            ok = conns(i)%send_frame(send_buffer) == SEND_OK
+        end subroutine send_reply
+
+        ! Reply with a status code alone.
+        subroutine send_status( code )
+            integer, intent(in) :: code
+            call status_msg%new()
+            status_msg%status = code
+            call status_msg%serialise(send_buffer)
+            call send_reply()
+            call status_msg%kill()
+            replied = .true.
+        end subroutine send_status
+
+        ! Whether this submission was already queued: its reply was late or lost, and the client sent it again.
+        logical function is_repeated( task )
+            type(qsys_persistent_worker_message_task), intent(in) :: task
+            is_repeated = .false.
+            if( task%submitted_ns == 0 ) return ! not named by queue_task
+            is_repeated = any(remembered_ns == task%submitted_ns .and. remembered_pid == task%submitter_pid)
+        end function is_repeated
+
+        ! Remember a queued submission in place of the oldest one.
+        subroutine remember( task )
+            type(qsys_persistent_worker_message_task), intent(in) :: task
+            integer :: slot
+            slot = modulo(n_remembered, N_REMEMBERED_TASKS) + 1
+            remembered_pid(slot) = task%submitter_pid
+            remembered_ns(slot)  = task%submitted_ns
+            n_remembered         = slot
+        end subroutine remember
+
         ! Send a WORKER_STATUS_IDLE reply when no handler set replied=.true.
         ! All variables accessed via host association from worker_listener_thread.
         subroutine send_idle_reply()
@@ -726,33 +782,35 @@ contains
                     write(logfhandle,'(A)') '>>> PERSISTENT_WORKER_SERVER no tasks available (non-heartbeat or unknown worker)'
                 end if
             end if
-            call status_msg%new()
-            status_msg%status = WORKER_STATUS_IDLE
-            call status_msg%serialise(send_buffer)
-            call repl_msg(conn_fd, send_buffer, nread, ok, close_after_write=.false.)
-            call status_msg%kill()
+            call send_status(WORKER_STATUS_IDLE)
         end subroutine send_idle_reply
 
         ! Handle an unrecognised message type: log it and reply with WORKER_STATUS_ERROR.
         ! All variables accessed via host association from worker_listener_thread.
         subroutine handle_unknown_msg()
             write(logfhandle,'(A,A)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: unknown message type: ', int2str(buffer_type)
-            call status_msg%new()
-            status_msg%status = WORKER_STATUS_ERROR
-            call status_msg%serialise(send_buffer)
-            call repl_msg(conn_fd, send_buffer, nread, ok, close_after_write=.false.)
-            call status_msg%kill()
-            replied = .true.
+            call send_status(WORKER_STATUS_ERROR)
         end subroutine handle_unknown_msg
 
         ! Enqueue a WORKER_NEW_TASK_MSG from queue_task: assign job_id and append to the high (priority)
         ! or normal queue; queues and job_count are listener-local, so no mutex. Replies STATUS idle when
-        ! queued, error when the queue is full; dispatch happens on a later heartbeat.
+        ! queued, now or by an earlier copy of the same submission, error when the queue is full or the record has
+        ! another size; dispatch happens on a later heartbeat.
         subroutine handle_new_task_msg()
             type(qsys_persistent_worker_message_task) :: new_task
             integer                                   :: slot, n_effective_workers, warmup_deficit
             logical                                   :: enqueued_high
-            new_task = transfer(buf, new_task)
+            if( nread /= int(sizeof(new_task)) ) then
+                write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER unexpected task size: ', nread
+                call send_status(WORKER_STATUS_ERROR)
+                return
+            end if
+            new_task = transfer(msg, new_task)
+            if( is_repeated(new_task) ) then
+                write(logfhandle,'(A,A)') '>>> PERSISTENT_WORKER_SERVER task sent again, already queued: ', trim(new_task%script_path)
+                call send_status(WORKER_STATUS_IDLE)
+                return
+            end if
             slot     = 0
             enqueued_high = .false.
             ! task queues and job_count are thread-local — no mutex needed
@@ -808,16 +866,12 @@ contains
             rc = c_pthread_mutex_unlock(args%mutex)
             if( rc /= 0 ) write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER handle_new_task_msg: mutex_unlock failed, rc=', rc
             ! Reply with idle only when enqueued; queue-full returns error so queue_task can fail.
-            call status_msg%new()
             if( slot > 0 ) then
-                status_msg%status = WORKER_STATUS_IDLE
+                call remember(new_task)
+                call send_status(WORKER_STATUS_IDLE)
             else
-                status_msg%status = WORKER_STATUS_ERROR
+                call send_status(WORKER_STATUS_ERROR)
             end if
-            call status_msg%serialise(send_buffer)
-            call repl_msg(conn_fd, send_buffer, nread, ok, close_after_write=.false.)
-            call status_msg%kill()
-            replied = .true.
         end subroutine handle_new_task_msg
 
         ! Handle a WORKER_TERMINATE_MSG: acknowledge the kill signal sent by
@@ -829,8 +883,8 @@ contains
             call terminate_msg%new()
             terminate_msg%msg_type = WORKER_TERMINATE_MSG
             call terminate_msg%serialise(send_buffer)
-            call repl_msg(conn_fd, send_buffer, nread, ok, close_after_write=.false.)
-            if( .not. ok ) write(logfhandle,'(A)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: repl_msg failed for TERMINATE'
+            call send_reply()
+            if( .not. ok ) write(logfhandle,'(A)') '>>> PERSISTENT_WORKER_SERVER worker_listener_thread: reply failed for TERMINATE'
             call terminate_msg%kill()
             shutdown = .true.
         end subroutine handle_terminate_msg
@@ -979,12 +1033,12 @@ contains
                 write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER unexpected heartbeat size: ', nread
                 call terminate_msg%new()
                 call terminate_msg%serialise(send_buffer)
-                call repl_msg(conn_fd, send_buffer, nread, ok, close_after_write=.false.)
+                call send_reply()
                 call terminate_msg%kill()
                 replied = .true.
                 return
             endif
-            heartbeat_msg  = transfer(buf, heartbeat_msg)
+            heartbeat_msg  = transfer(msg, heartbeat_msg)
             worker_id      = heartbeat_msg%worker_id
             replied        = .false.
             send_terminate = .false.
@@ -1099,8 +1153,8 @@ contains
                 if( DEBUG ) write(logfhandle,'(A,A)') '>>> PERSISTENT_WORKER_SERVER sending TERMINATE to worker ', int2str(worker_id)
                 terminate_msg%msg_type = WORKER_TERMINATE_MSG
                 call terminate_msg%serialise(send_buffer)
-                call repl_msg(conn_fd, send_buffer, nread, ok)
-                if( .not. ok ) write(logfhandle,'(A,A)') '>>> PERSISTENT_WORKER_SERVER repl_msg failed for TERMINATE to worker ', int2str(worker_id)
+                call send_reply() ! the worker closes the connection
+                if( .not. ok ) write(logfhandle,'(A,A)') '>>> PERSISTENT_WORKER_SERVER reply failed for TERMINATE to worker ', int2str(worker_id)
                 ! let kill() know one more worker has been told (counted whether or not the reply landed)
                 rc = c_pthread_mutex_lock(args%mutex)
                 if( status%l_terminate ) status%n_terminate_sent = status%n_terminate_sent + 1
@@ -1112,8 +1166,8 @@ contains
                 if( DEBUG ) write(logfhandle,'(A,A,A,A)') '>>> PERSISTENT_WORKER_SERVER dispatching job_id ', int2str(dispatch_task%job_id), &
                             ' to worker ', int2str(worker_id)
                 call dispatch_task%serialise(send_buffer)
-                call repl_msg(conn_fd, send_buffer, nread, ok, close_after_write=.false.)
-                if( .not. ok ) write(logfhandle,'(A,A,A,A)') '>>> PERSISTENT_WORKER_SERVER repl_msg failed dispatching job_id ', &
+                call send_reply()
+                if( .not. ok ) write(logfhandle,'(A,A,A,A)') '>>> PERSISTENT_WORKER_SERVER reply failed dispatching job_id ', &
                             int2str(dispatch_task%job_id), ' to worker ', int2str(worker_id)
                 call terminate_msg%kill()
                 call dispatch_task%kill()

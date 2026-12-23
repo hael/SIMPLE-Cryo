@@ -4,6 +4,7 @@
 ! queue_time, start_time, end_time and exit_code are never set.
 ! serialise() override: see simple_persistent_worker_message_base.
 module simple_persistent_worker_message_task
+use, intrinsic :: iso_fortran_env,          only: int64
 use simple_defs,                            only: STDLEN
 use simple_persistent_worker_message_base,  only: qsys_persistent_worker_message_base
 use simple_persistent_worker_message_types, only: WORKER_TASK_MSG
@@ -22,6 +23,8 @@ type, extends(qsys_persistent_worker_message_base) :: qsys_persistent_worker_mes
     integer               :: end_time       = 0       ! UNIX time of completion (0 = pending)
     integer               :: exit_code      = 0       ! script exit status after completion
     integer               :: nthr           = 0       ! thread slots required
+    integer               :: submitter_pid  = 0       ! process that queued the task; names the submission with submitted_ns
+    integer(int64)        :: submitted_ns   = 0       ! its monotonic clock then; a repeated submission keeps both
     logical               :: submitted      = .false. ! .true. once dispatched to a persistent worker
     logical               :: priority       = .false. ! .true. if this task should be prioritised over others in the queue
     character(len=STDLEN) :: script_path    = ''      ! absolute path to the bash script
@@ -54,6 +57,8 @@ contains
         self%end_time       = 0
         self%exit_code      = 0
         self%nthr           = 0
+        self%submitter_pid  = 0
+        self%submitted_ns   = 0
         self%submitted      = .false.
         self%priority       = .false.
         self%script_path    = ''

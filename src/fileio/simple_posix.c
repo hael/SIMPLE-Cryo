@@ -2631,8 +2631,18 @@ int simple_socket_peek(int fd)
     return recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 1;
 }
 
+/* No program this process starts inherits the socket: a child that outlives it would hold the port and the
+ * connections open. Linux sets the flag as the descriptor is made. */
 static int configure_socket(int fd)
 {
+#ifndef __linux__
+    if (fd >= 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        int err = errno;
+        close(fd);
+        errno = err;
+        return -1;
+    }
+#endif
 #ifdef SO_NOSIGPIPE
     int on = 1;
     if (fd >= 0 && setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) < 0) {
@@ -2645,8 +2655,13 @@ static int configure_socket(int fd)
     return fd;
 }
 
+#ifdef __linux__
+int simple_tcp_socket(void) { return configure_socket(socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)); }
+int simple_accept(int fd) { return configure_socket(accept4(fd, NULL, NULL, SOCK_CLOEXEC)); }
+#else
 int simple_tcp_socket(void) { return configure_socket(socket(AF_INET, SOCK_STREAM, 0)); }
 int simple_accept(int fd) { return configure_socket(accept(fd, NULL, NULL)); }
+#endif
 
 static struct sockaddr_in tcp_address(int port)
 {

@@ -1,7 +1,7 @@
 !@descr: TCP listener that owns the server socket and a listener thread, with request/reply helpers for accepted connections
 ! Binds the first free port in TCP_PORT_MIN..TCP_PORT_MAX on INADDR_ANY and runs the caller's
 ! listener function in a pthread with a listener_args pointer; the caller initialises and destroys
-! its mutex. kill() unblocks accept() with a localhost sentinel connection, then joins.
+! its mutex. kill() unblocks accept() with a localhost connection that sends the sentinel as one frame, then joins.
 module simple_ipc_tcp_socket_server
 use, intrinsic :: iso_c_binding,   only: c_int, c_ptr, c_funptr, c_null_ptr, c_char, c_null_char, c_size_t, &
     &c_associated, c_f_pointer, c_loc
@@ -10,7 +10,8 @@ use simple_posix,                  only: c_pthread_t, c_pthread_mutex_t, c_pthre
     &c_send, c_close, c_read, c_usleep, c_server_ips
 use simple_error,                  only: simple_exception
 use simple_core_module_api,        only: logfhandle, string
-use simple_ipc_tcp_socket_helpers, only: c_pollfd, poll_fds
+use simple_framed_pipe,            only: framed_pipe
+use simple_ipc_tcp_socket_helpers, only: c_pollfd, poll_fds, TCP_MAX_MSG
 
 implicit none
 
@@ -28,6 +29,7 @@ private
 #include "simple_local_flags.inc"
 
 integer, parameter :: LISTEN_BACKLOG = 5
+integer, parameter :: KILL_MSG       = 1 ! sentinel value expected by the listener-side dispatcher
 
 ! POD struct passed by pointer to the listener pthread.
 type, bind(c) :: listener_args
@@ -73,16 +75,17 @@ contains
     ! Stop listener thread and release socket/IP state.
     subroutine kill(self)
         class(ipc_tcp_socket_server), intent(inout) :: self
-        integer, target :: kill_msg
+        type(framed_pipe)   :: chan
         integer(kind=c_int) :: fd, rc
+        integer             :: status
         if( self%port < 0 ) return
         ! unblock the listener's accept() by connecting and sending the KILL sentinel
         fd = c_socket()
         if( fd >= 0 ) then
             rc = c_connect(fd, '127.0.0.1'//c_null_char, self%port, 0_c_int)
             if( rc == 0 ) then
-                kill_msg = 1 ! sentinel value expected by listener-side dispatcher
-                rc  = int(c_send(fd, c_loc(kill_msg), int(storage_size(kill_msg)/8, c_size_t)))
+                call chan%new(-1, int(fd), TCP_MAX_MSG, no_sigpipe=.true.)
+                status = chan%send_frame(transfer(KILL_MSG, repeat(' ', storage_size(KILL_MSG)/8)))
             end if
         end if
         ! Keep the sentinel open until the listener consumes it. An early

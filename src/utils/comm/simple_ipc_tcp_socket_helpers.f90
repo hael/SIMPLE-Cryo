@@ -1,7 +1,7 @@
 !@descr: low-level POSIX socket helpers shared by the IPC TCP client and server (poll, accept, liveness)
 module simple_ipc_tcp_socket_helpers
 use, intrinsic :: iso_c_binding, only: c_int, c_short
-use simple_posix,                only: c_accept
+use simple_posix,                only: c_accept, EINTR
 implicit none
 
 public :: TCP_MAX_MSG, POLLIN, POLLOUT, POLLERR, POLLHUP, POLLNVAL
@@ -70,8 +70,8 @@ contains
     end function fd_is_healthy
 
     ! poll(2) fds(1:n) (caller sets %fd) for POLLIN; nready = number ready, < 0 on poll error or
-    ! n outside 0..size(fds). timeout_ms: -1 blocks, 0 returns at once. Callers then test
-    ! iand(fds(i)%revents, POLLIN).
+    ! n outside 0..size(fds). A signal that interrupts the wait leaves nothing ready, as a time-out does.
+    ! timeout_ms: -1 blocks, 0 returns at once. Callers then test iand(fds(i)%revents, POLLIN).
     subroutine poll_fds( fds, n, timeout_ms, nready )
         type(c_pollfd), intent(inout) :: fds(:)
         integer,        intent(in)    :: n
@@ -93,6 +93,12 @@ contains
         end do
         rc     = c_poll(fds, int(n, c_int), int(timeout_ms, c_int))
         nready = int(rc)
+        if( rc < 0 )then
+            if( ierrno() == int(EINTR) )then
+                fds(1:n)%revents = 0_c_short
+                nready = 0
+            endif
+        endif
     end subroutine poll_fds
 
     ! Accept one incoming connection on \\p fd.
