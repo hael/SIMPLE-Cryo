@@ -77,7 +77,7 @@ The classaverager modules own the 2D class-average sums and restoration;
 the 2D strategy restores in shared memory and `cavgassemble_exec`
 (`simple_cavgassemble_strategy.f90`) assembles distributed parts.
 The PCG master (`rec3D_master_exec`,
-`simple_rec3D_exec.f90`) owns 3D volume assembly and trailing
+`simple_rec3D_master.f90`) owns 3D volume assembly and trailing
 reconstruction. These layers consume sampled-update state; they do not
 own particle selection.
 

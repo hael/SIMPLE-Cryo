@@ -125,6 +125,6 @@ barrier that PFTC and alignment image/search objects are absent before the
 first half-map reconstructor is created.
 
 Implementation anchors: `simple_strategy3D_matcher`, `simple_state_weight_set`,
-and `simple_rec3D_exec.f90` (the worker `rec3D_worker_exec` and
-the master `rec3D_master_exec`, which the distributed
+`simple_rec3D_exec.f90` (the worker `rec3D_worker_exec`) and
+`simple_rec3D_master.f90` (the master `rec3D_master_exec`, which the distributed
 `refine3D` master runs on its own builder).

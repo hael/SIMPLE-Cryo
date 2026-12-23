@@ -17,9 +17,9 @@ use simple_decay_funs,          only: inv_cos_decay, cos_decay
 use simple_cluster_seed,        only: gen_labelling
 use simple_strategy_sigma2,     only: prepare_canonical_sigma_update, prepare_canonical_sigma_anchor, &
     &report_sigma2_anchor, read_sigma2_bench_counts, commit_sigma2_exec
-use simple_rec3D_exec,          only: rec3D_master_exec, rec3D_master_nthr, &
-    &rec_assemble_bench, write_rec_assemble_bench, remove_rec_raw_files, rec_state_outcome, commit_rec_states, &
+use simple_rec3D_exec,          only: rec3D_master_nthr, remove_rec_raw_files, rec_state_outcome, commit_rec_states, &
     &write_rec_state_record, read_rec_state_record, filter_rec_nonuniform_maps
+use simple_rec3D_master,        only: rec3D_master_exec, rec_assemble_bench, write_rec_assemble_bench
 use simple_rec_trail_store,     only: rec_trail_store
 use simple_halfmap_diagnostics, only: rename_support_provenance, spherical_fsc_valid, iteration_fsc_convention, &
     &fsc_conventions_match
@@ -1743,6 +1743,39 @@ contains
         call start_trail_store(self, params)
     end subroutine inmem_initialize
 
+    ! an iteration's bench record starts: every phase reset, the timers of the whole and of its start running
+    subroutine begin_iteration_bench( bench )
+        type(refine3D_bench_state), intent(inout) :: bench
+        if( .not. L_BENCH_GLOB ) return
+        call reset_refine3D_bench(bench)
+        bench%t_init = tic()
+        bench%t_tot  = bench%t_init
+    end subroutine begin_iteration_bench
+
+    ! the parameters annealed over the iterations: the white-noise regularization and the map connectivity weight
+    subroutine anneal_iteration_params( params )
+        type(parameters), intent(inout) :: params
+        if( params%l_noise_reg )then
+            params%eps = inv_cos_decay(params%which_iter, params%maxits_glob, params%eps_bounds)
+            write(logfhandle,'(A,1X,F12.3)') '>>> SNR, WHITE NOISE REGULARIZATION           ', params%eps
+        endif
+        if( params%l_lam_anneal )then
+            params%lambda = cos_decay(params%which_iter, params%maxits_glob, params%lam_bounds)
+            write(logfhandle,'(A,1X,F12.3)') '>>> LAMBDA, MAP CONNECTIVITY ANNEALING        ', params%lambda
+        endif
+    end subroutine anneal_iteration_params
+
+    ! every state's heat map of the projection directions; a residual-only sigma pass owns no orientation artifacts
+    subroutine write_projdir_heatmaps( params, build )
+        type(parameters), intent(in)    :: params
+        type(builder),    intent(inout) :: build
+        integer :: state
+        if( trim(params%refine) == 'sigma' ) return
+        do state = 1, params%nstates
+            call build%spproj_field%write_projdir_heatmap(state, params%nspace, refine3D_oris_heatmap_fname(state))
+        enddo
+    end subroutine write_projdir_heatmaps
+
     subroutine inmem_execute_iteration(self, params, build, cline, converged)
         use simple_strategy3D_matcher, only: refine3D_exec
         use simple_rnd,                only: seed_rnd
@@ -1752,18 +1785,10 @@ contains
         type(builder),                  intent(inout) :: build
         type(cmdline),                  intent(inout) :: cline
         logical,                        intent(out)   :: converged
-        type(prob_readout)      :: readout
-        type(cmdline)           :: cline_followup
-        integer(timer_int_kind) :: t_recphase
-        integer                 :: state, iter, extr_iter
-        logical                 :: l_write_partial_recs, l_followup, l_force_full_first
-        type(string)            :: volname
-        601 format(A,1X,F12.3)
-        if( L_BENCH_GLOB )then
-            call reset_refine3D_bench(self%bench)
-            self%bench%t_init = tic()
-            self%bench%t_tot  = self%bench%t_init
-        endif
+        type(prob_readout) :: readout
+        integer            :: iter, extr_iter
+        logical            :: l_write_partial_recs, l_followup, l_force_full_first
+        call begin_iteration_bench(self%bench)
         iter      = params%which_iter
         extr_iter = params%extr_iter
         l_force_full_first = self%startup%begin_iteration(params, cline)
@@ -1783,15 +1808,7 @@ contains
         call cline%set('startit',    params%startit)
         call cline%set('which_iter', params%which_iter)
         call cline%set('extr_iter',  params%extr_iter)
-        ! noise regularization / annealing
-        if( params%l_noise_reg )then
-            params%eps = inv_cos_decay(params%which_iter, params%maxits_glob, params%eps_bounds)
-            write(logfhandle,601) '>>> SNR, WHITE NOISE REGULARIZATION           ', params%eps
-        endif
-        if( params%l_lam_anneal )then
-            params%lambda = cos_decay(params%which_iter, params%maxits_glob, params%lam_bounds)
-            write(logfhandle,601) '>>> LAMBDA, MAP CONNECTIVITY ANNEALING        ', params%lambda
-        endif
+        call anneal_iteration_params(params)
         if( L_BENCH_GLOB ) self%bench%t_model = tic()
         call materialize_reprojection_model(params, cline, build, self%bench%model, self%bench%model_traffic)
         if( L_BENCH_GLOB ) self%bench%rt_model = toc(self%bench%t_model)
@@ -1826,30 +1843,7 @@ contains
             &readout=readout)
         call store_state_readout(self%conv, readout)
         call report_sigma2_anchor(params, build, params%kfromto)
-        if( l_followup )then
-            ! The continuous pass consumes the committed poses and sample on this same project.
-            cline_followup = cline
-            call cline_followup%set('refine',    'cont')
-            call cline_followup%set('pose_cont', 'yes')
-            call cline_followup%set('shift_sigma', 0.) ! the map does not run in the Cartesian pass
-            if( .not. allocated(self%params_followup) )then
-                allocate(self%params_followup)
-                call self%params_followup%new(cline_followup)
-            else
-                call seed_rnd
-            endif
-            self%params_followup%which_iter    = iter
-            self%params_followup%extr_iter     = extr_iter
-            self%params_followup%outfile       = params%outfile
-            self%params_followup%update_frac   = params%update_frac
-            self%params_followup%l_update_frac = params%l_update_frac
-            self%params_followup%l_trail_rec   = params%l_trail_rec
-            self%params_followup%sigma2_weight = params%sigma2_weight
-            call build%build_strategy3D_tbox(self%params_followup)
-            ! no new sigma2 transaction: the continuous pass rewrites the discrete pass's ranges from them
-            call refine3D_exec(self%params_followup, build, cline_followup, iter, converged, l_write_partial_recs)
-            call cline_followup%kill
-        endif
+        if( l_followup ) call run_inmem_followup(self, params, build, cline, iter, extr_iter, l_write_partial_recs, converged)
 
         call write_iteration_states(params, build)
         call collect_shc_coverage(params, build, self%bench)
@@ -1857,25 +1851,8 @@ contains
             self%bench%rt_sched   = toc(self%bench%t_sched)
             self%bench%t_assemble = tic()
         endif
-        ! A residual-only sigma pass does not own orientation artifacts.
-        if( trim(params%refine) /= 'sigma' )then
-            do state = 1, params%nstates
-                call build%spproj_field%write_projdir_heatmap(state, params%nspace, refine3D_oris_heatmap_fname(state))
-            enddo
-        endif
-        if( l_write_partial_recs )then
-            t_recphase = tic()
-            call assemble_refine3D_rec(cline, params, build, trail_store=self%trail_store)
-            call report_rec_master_phase(params, t_recphase, params%nthr)
-            if( trim(params%volrec) .eq. 'yes' )then
-                do state = 1, params%nstates
-                    volname = refine3D_state_vol_fname(state)
-                    if( .not. file_exists(volname) ) cycle
-                    call plot_refine3D_state_fsc(params, state, iter)
-                    call adopt_refine3D_reference(params, cline, state, volname)
-                end do
-            endif
-        endif
+        call write_projdir_heatmaps(params, build)
+        if( l_write_partial_recs ) call assemble_inmem_iteration(self, params, build, cline, iter)
         if( l_write_partial_recs ) call refresh_resolution_fields_from_fsc(params, build)
         converged = .false.
         select case(trim(params%refine))
@@ -1903,6 +1880,66 @@ contains
         if( l_force_full_first ) call self%startup%finish_iteration(params, cline)
         if( L_BENCH_GLOB ) self%bench%rt_tot = toc(self%bench%t_tot)
     end subroutine inmem_execute_iteration
+
+    ! The continuous follow-up pass (pose_cont=yes) on the poses and the sample the discrete pass committed to this
+    ! project: refine=cont on its own parameters, which opens no new sigma2 transaction
+    subroutine run_inmem_followup( self, params, build, cline, iter, extr_iter, l_write_partial_recs, converged )
+        use simple_strategy3D_matcher, only: refine3D_exec
+        use simple_rnd,                only: seed_rnd
+        class(refine3D_inmem_strategy), intent(inout) :: self
+        type(parameters),               intent(in)    :: params
+        type(builder),                  intent(inout) :: build
+        type(cmdline),                  intent(in)    :: cline
+        integer,                        intent(in)    :: iter, extr_iter
+        logical,                        intent(in)    :: l_write_partial_recs
+        logical,                        intent(inout) :: converged
+        type(cmdline) :: cline_followup
+        ! The continuous pass consumes the committed poses and sample on this same project.
+        cline_followup = cline
+        call cline_followup%set('refine',    'cont')
+        call cline_followup%set('pose_cont', 'yes')
+        call cline_followup%set('shift_sigma', 0.) ! the map does not run in the Cartesian pass
+        if( .not. allocated(self%params_followup) )then
+            allocate(self%params_followup)
+            call self%params_followup%new(cline_followup)
+        else
+            call seed_rnd
+        endif
+        self%params_followup%which_iter    = iter
+        self%params_followup%extr_iter     = extr_iter
+        self%params_followup%outfile       = params%outfile
+        self%params_followup%update_frac   = params%update_frac
+        self%params_followup%l_update_frac = params%l_update_frac
+        self%params_followup%l_trail_rec   = params%l_trail_rec
+        self%params_followup%sigma2_weight = params%sigma2_weight
+        call build%build_strategy3D_tbox(self%params_followup)
+        ! no new sigma2 transaction: the continuous pass rewrites the discrete pass's ranges from them
+        call refine3D_exec(self%params_followup, build, cline_followup, iter, converged, l_write_partial_recs)
+        call cline_followup%kill
+    end subroutine run_inmem_followup
+
+    ! the shared-memory iteration's volumes, assembled by the PCG master, each state's curve plotted and its map adopted
+    subroutine assemble_inmem_iteration( self, params, build, cline, iter )
+        class(refine3D_inmem_strategy), intent(inout) :: self
+        type(parameters),               intent(inout) :: params
+        type(builder),                  intent(inout) :: build
+        type(cmdline),                  intent(inout) :: cline
+        integer,                        intent(in)    :: iter
+        integer(timer_int_kind) :: t_recphase
+        type(string)            :: volname
+        integer                 :: state
+        t_recphase = tic()
+        call assemble_refine3D_rec(cline, params, build, trail_store=self%trail_store)
+        call report_rec_master_phase(params, t_recphase, params%nthr)
+        if( trim(params%volrec) .eq. 'yes' )then
+            do state = 1, params%nstates
+                volname = refine3D_state_vol_fname(state)
+                if( .not. file_exists(volname) ) cycle
+                call plot_refine3D_state_fsc(params, state, iter)
+                call adopt_refine3D_reference(params, cline, state, volname)
+            end do
+        endif
+    end subroutine assemble_inmem_iteration
 
     subroutine inmem_finalize_iteration(self, params, build)
         class(refine3D_inmem_strategy), intent(inout) :: self
@@ -2029,7 +2066,6 @@ contains
 
     subroutine distr_initialize(self, params, build, cline)
         use simple_master_layout,           only: set_master_threads
-        use simple_rec3D_strategy,          only: run_rec3D
         use simple_matcher_smpl_and_lplims, only: adopt_run_seed
         use simple_eul_prob_tab_utils,      only: start_shift_state
         use simple_resource_records,        only: write_resources_survey
@@ -2038,13 +2074,7 @@ contains
         type(parameters),               intent(inout) :: params
         type(builder),                  intent(inout) :: build
         type(cmdline),                  intent(inout) :: cline
-        type(cmdline)    :: cline_tmp
-        type(string)     :: prev_refine_path, fname_vol, vol, fsc_file, chain_files(2), manifest
-        real             :: smpd
-        integer          :: state, box
-        logical          :: fall_over, vol_defined
-        character(len=8) :: recorded
-        logical          :: l_survey_gpu
+        logical :: fall_over, l_survey_gpu
         ! deal with #threads for the master process
         call set_master_threads(cline, 'REFINE3D', self%nthr_master)
         ! Local options / flags
@@ -2102,124 +2132,9 @@ contains
         call ensure_field_halves(build%spproj, params%oritype, params%projfile)
         ! CONTINUE / STARTUP
         if( params%continue .eq. 'yes' )then
-            ! Continuing from previous refinement round
-            do state=1,params%nstates
-                vol = 'vol' // int2str(state)
-                if( trim(params%oritype).eq.'cls3D' )then
-                    call build%spproj%get_vol('vol_cavg', state, fname_vol, smpd, box)
-                else
-                    call build%spproj%get_vol('vol', state, fname_vol, smpd, box)
-                endif
-                call cline%set(vol%to_char(), fname_vol)
-                params%vols(state) = fname_vol
-            end do
-            prev_refine_path = get_fpath(fname_vol)
-            if( simple_abspath(prev_refine_path,check_exists=.false.) .eq. CWD_GLOB )then
-                do state=1,params%nstates
-                    fsc_file  = refine3D_fsc_fname(state)
-                    if( params%oritype == 'ptcl3D' ) cycle
-                    if( .not.file_exists(fsc_file)) THROW_HARD('Missing file: '//fsc_file%to_char())
-                end do
-                if( params%l_trail_rec )then
-                    do state = 1, params%nstates
-                        chain_files(1) = refine3D_rec_trail_accum_fname(state, 'even')
-                        chain_files(2) = refine3D_rec_trail_accum_fname(state, 'odd')
-                        ! a run that ended before writing its chain left none, or no manifest: re-seeded from the first sample
-                        manifest = refine3D_rec_trail_manifest_fname(state)
-                        if( .not. file_exists(chain_files(1)) .or. .not. file_exists(chain_files(2)) .or. &
-                            &.not. file_exists(manifest) )then
-                            write(logfhandle,'(A)') log_item('PCG TRAIL', 'state '//int2str(state)//&
-                                &', no complete trailing chain to continue from; it is re-seeded')
-                        endif
-                        call chain_files(1)%kill
-                        call chain_files(2)%kill
-                    enddo
-                endif
-            else
-                ! carry over FSCs
-                do state=1,params%nstates
-                    fsc_file  = refine3D_fsc_fname(state)
-                    if( params%oritype == 'ptcl3D' )then
-                        call del_file(fsc_file//'.sphere')
-                        if( .not. spherical_fsc_valid(prev_refine_path//fsc_file,state,params%box_crop, &
-                            &params%smpd_crop,params%mskdiam,params%msk_crop,fsc_mask=recorded) ) cycle
-                        ! a measurement on another mask convention is not continued
-                        if( .not. fsc_conventions_match(recorded, iteration_fsc_convention(params%l_envfsc, &
-                            &params%automsk), .false.) ) cycle
-                        call simple_copy_file(prev_refine_path//fsc_file//'.sphere',fsc_file//'.sphere')
-                    endif
-                    call simple_copy_file(prev_refine_path//fsc_file, fsc_file)
-                end do
-                ! carry over the trailing accumulator chains when present, so a
-                ! continued run keeps its trailed statistics instead of
-                ! re-seeding from the previous halfmaps
-                if( params%l_trail_rec ) call carry_over_trail_rec_chains(params, prev_refine_path)
-            endif
-            if( sigma_update_enabled(params) )then
-                call ensure_canonical_sigma2(params, build, cline, params%startit)
-            endif
+            call continue_distr_refinement(params, build, cline)
         else
-            ! STATE LABEL INIT at a fresh multi-state start (the first iteration; none in a pass that searches no state),
-            ! as the shared-memory strategy: a later stage or pass, whose states may have emptied, continues from its labels
-            if( self%l_multistates .and. params%startit == 1 .and. labels_may_change(params) )then
-                call seed_multistate_startup_labels(build, params, cline)
-                call assert_multistate_populations(build, params)
-                call build%spproj%write_segment_inside(params%oritype)
-            endif
-            ! Base objfun=cc never reads sigmas. Wrapper-owned external-reference
-            ! transitions bootstrap before entering this strategy.
-            if( sigma_update_enabled(params) )then
-                call ensure_canonical_sigma2(params, build, cline, params%startit)
-            endif
-            ! check if we have input volume(s) and/or 3D orientations
-            vol_defined = .true.
-            do state = 1,params%nstates
-                if( .not. cline%defined('vol'//int2str(state)) ) vol_defined = .false.
-            enddo
-            ! a Cartesian pass continues from existing poses (C11)
-            if( params%l_cart_refine ) call check_cont_seeds(build%spproj_field)
-            if( build%spproj%is_virgin_field(params%oritype) )then
-                if( trim(params%refine) == 'shift' ) THROW_HARD('refine=shift requires stored orientations')
-                call build%spproj_field%rnd_oris
-                call build%spproj%write_segment_inside(params%oritype)
-            endif
-            if( .not. build%spproj_field%isthere('proj') )then
-                call build%spproj_field%set_projs(build%eulspace)
-                call build%spproj%write_segment_inside(params%oritype)
-            endif
-            if( .not. vol_defined )then
-                ! reconstructions needed
-                cline_tmp = self%cline_rec3D
-                call cline_tmp%delete('trail_rec')
-                if( params%l_trail_rec .and. params%cc_objfun == OBJFUN_CC ) call cline_tmp%set('trail_seed', 'yes')
-                call cline_tmp%delete('objfun')
-                call cline_tmp%set('objfun', 'cc')
-                call run_rec3D( cline_tmp )
-                do state = 1,params%nstates
-                    ! rename volumes and update cline/params
-                    call simple_rename(refine3D_state_vol_fname(state), refine3D_startvol_fname(state))
-                    call rename_support_provenance(refine3D_state_vol_fname(state), refine3D_startvol_fname(state))
-                    params%vols(state) = refine3D_startvol_fname(state)
-                    vol = 'vol'//int2str(state)
-                    call cline%set(vol%to_char(), params%vols(state))
-                    ! keep unfiltered copies
-                    call simple_copy_file(refine3D_state_halfvol_fname(state, 'even'), &
-                        &refine3D_startvol_half_fname(state, 'even', unfil=.true.))
-                    call simple_rename(refine3D_state_halfvol_fname(state, 'even'), &
-                        &refine3D_startvol_half_fname(state, 'even'))
-                    call simple_copy_file(refine3D_state_halfvol_fname(state, 'odd'), &
-                        &refine3D_startvol_half_fname(state, 'odd', unfil=.true.))
-                    call simple_rename(refine3D_state_halfvol_fname(state, 'odd'), &
-                        &refine3D_startvol_half_fname(state, 'odd'))
-                enddo
-                call remove_ref_section_files
-                vol_defined = .true.
-            endif
-            call invalidate_fresh_start_refs_from_volumes(params, cline, params%startit)
-            ! euclid first-sigmas
-            if( sigma_update_enabled(params) )then
-                call self%cline_commit_sigma2%set('nthr', self%nthr_master)
-            endif
+            call start_distr_refinement(self, params, build, cline)
         endif
         ! the dynamic centring's state (shift_sigma > 0): a workflow's first run marks every particle as not yet
         ! centred (the sentinel), which the workers read from the project; a search about the stored poses, or
@@ -2241,11 +2156,155 @@ contains
         ! Keep consistent iteration counters
         if( .not.cline%defined('extr_iter') ) params%extr_iter = params%startit
         call start_trail_store(self, params)
+    end subroutine distr_initialize
+
+    ! continue=yes: the previous round's volumes are the references; from another directory its curves and trailing
+    ! chains are carried over, in this one a missing chain is re-seeded; the canonical sigma2 state is ensured
+    subroutine continue_distr_refinement( params, build, cline )
+        type(parameters), intent(inout) :: params
+        type(builder),    intent(inout) :: build
+        type(cmdline),    intent(inout) :: cline
+        type(string)     :: prev_refine_path, fname_vol, vol, fsc_file, chain_files(2), manifest
+        real             :: smpd
+        integer          :: state, box
+        character(len=8) :: recorded
+        ! Continuing from previous refinement round
+        do state=1,params%nstates
+            vol = 'vol' // int2str(state)
+            if( trim(params%oritype).eq.'cls3D' )then
+                call build%spproj%get_vol('vol_cavg', state, fname_vol, smpd, box)
+            else
+                call build%spproj%get_vol('vol', state, fname_vol, smpd, box)
+            endif
+            call cline%set(vol%to_char(), fname_vol)
+            params%vols(state) = fname_vol
+        end do
+        prev_refine_path = get_fpath(fname_vol)
+        if( simple_abspath(prev_refine_path,check_exists=.false.) .eq. CWD_GLOB )then
+            do state=1,params%nstates
+                fsc_file  = refine3D_fsc_fname(state)
+                if( params%oritype == 'ptcl3D' ) cycle
+                if( .not.file_exists(fsc_file)) THROW_HARD('Missing file: '//fsc_file%to_char())
+            end do
+            if( params%l_trail_rec )then
+                do state = 1, params%nstates
+                    chain_files(1) = refine3D_rec_trail_accum_fname(state, 'even')
+                    chain_files(2) = refine3D_rec_trail_accum_fname(state, 'odd')
+                    ! a run that ended before writing its chain left none, or no manifest: re-seeded from the first sample
+                    manifest = refine3D_rec_trail_manifest_fname(state)
+                    if( .not. file_exists(chain_files(1)) .or. .not. file_exists(chain_files(2)) .or. &
+                        &.not. file_exists(manifest) )then
+                        write(logfhandle,'(A)') log_item('PCG TRAIL', 'state '//int2str(state)//&
+                            &', no complete trailing chain to continue from; it is re-seeded')
+                    endif
+                    call chain_files(1)%kill
+                    call chain_files(2)%kill
+                enddo
+            endif
+        else
+            ! carry over FSCs
+            do state=1,params%nstates
+                fsc_file  = refine3D_fsc_fname(state)
+                if( params%oritype == 'ptcl3D' )then
+                    call del_file(fsc_file//'.sphere')
+                    if( .not. spherical_fsc_valid(prev_refine_path//fsc_file,state,params%box_crop, &
+                        &params%smpd_crop,params%mskdiam,params%msk_crop,fsc_mask=recorded) ) cycle
+                    ! a measurement on another mask convention is not continued
+                    if( .not. fsc_conventions_match(recorded, iteration_fsc_convention(params%l_envfsc, &
+                        &params%automsk), .false.) ) cycle
+                    call simple_copy_file(prev_refine_path//fsc_file//'.sphere',fsc_file//'.sphere')
+                endif
+                call simple_copy_file(prev_refine_path//fsc_file, fsc_file)
+            end do
+            ! carry over the trailing accumulator chains when present, so a
+            ! continued run keeps its trailed statistics instead of
+            ! re-seeding from the previous halfmaps
+            if( params%l_trail_rec ) call carry_over_trail_rec_chains(params, prev_refine_path)
+        endif
+        if( sigma_update_enabled(params) )then
+            call ensure_canonical_sigma2(params, build, cline, params%startit)
+        endif
         call prev_refine_path%kill
         call fname_vol%kill
         call vol%kill
         call fsc_file%kill
-    end subroutine distr_initialize
+    end subroutine continue_distr_refinement
+
+    ! A fresh start: the multi-state labels, the canonical sigma2 state, random orientations on a virgin field and the
+    ! start reconstructions where the command line gives no volume
+    subroutine start_distr_refinement( self, params, build, cline )
+        use simple_rec3D_strategy, only: run_rec3D
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(inout) :: params
+        type(builder),                  intent(inout) :: build
+        type(cmdline),                  intent(inout) :: cline
+        type(cmdline) :: cline_tmp
+        type(string)  :: vol
+        integer       :: state
+        logical       :: vol_defined
+        ! STATE LABEL INIT at a fresh multi-state start (the first iteration; none in a pass that searches no state),
+        ! as the shared-memory strategy: a later stage or pass, whose states may have emptied, continues from its labels
+        if( self%l_multistates .and. params%startit == 1 .and. labels_may_change(params) )then
+            call seed_multistate_startup_labels(build, params, cline)
+            call assert_multistate_populations(build, params)
+            call build%spproj%write_segment_inside(params%oritype)
+        endif
+        ! Base objfun=cc never reads sigmas. Wrapper-owned external-reference
+        ! transitions bootstrap before entering this strategy.
+        if( sigma_update_enabled(params) )then
+            call ensure_canonical_sigma2(params, build, cline, params%startit)
+        endif
+        ! check if we have input volume(s) and/or 3D orientations
+        vol_defined = .true.
+        do state = 1,params%nstates
+            if( .not. cline%defined('vol'//int2str(state)) ) vol_defined = .false.
+        enddo
+        ! a Cartesian pass continues from existing poses (C11)
+        if( params%l_cart_refine ) call check_cont_seeds(build%spproj_field)
+        if( build%spproj%is_virgin_field(params%oritype) )then
+            if( trim(params%refine) == 'shift' ) THROW_HARD('refine=shift requires stored orientations')
+            call build%spproj_field%rnd_oris
+            call build%spproj%write_segment_inside(params%oritype)
+        endif
+        if( .not. build%spproj_field%isthere('proj') )then
+            call build%spproj_field%set_projs(build%eulspace)
+            call build%spproj%write_segment_inside(params%oritype)
+        endif
+        if( .not. vol_defined )then
+            ! reconstructions needed
+            cline_tmp = self%cline_rec3D
+            call cline_tmp%delete('trail_rec')
+            if( params%l_trail_rec .and. params%cc_objfun == OBJFUN_CC ) call cline_tmp%set('trail_seed', 'yes')
+            call cline_tmp%delete('objfun')
+            call cline_tmp%set('objfun', 'cc')
+            call run_rec3D( cline_tmp )
+            do state = 1,params%nstates
+                ! rename volumes and update cline/params
+                call simple_rename(refine3D_state_vol_fname(state), refine3D_startvol_fname(state))
+                call rename_support_provenance(refine3D_state_vol_fname(state), refine3D_startvol_fname(state))
+                params%vols(state) = refine3D_startvol_fname(state)
+                vol = 'vol'//int2str(state)
+                call cline%set(vol%to_char(), params%vols(state))
+                ! keep unfiltered copies
+                call simple_copy_file(refine3D_state_halfvol_fname(state, 'even'), &
+                    &refine3D_startvol_half_fname(state, 'even', unfil=.true.))
+                call simple_rename(refine3D_state_halfvol_fname(state, 'even'), &
+                    &refine3D_startvol_half_fname(state, 'even'))
+                call simple_copy_file(refine3D_state_halfvol_fname(state, 'odd'), &
+                    &refine3D_startvol_half_fname(state, 'odd', unfil=.true.))
+                call simple_rename(refine3D_state_halfvol_fname(state, 'odd'), &
+                    &refine3D_startvol_half_fname(state, 'odd'))
+            enddo
+            call remove_ref_section_files
+            vol_defined = .true.
+        endif
+        call invalidate_fresh_start_refs_from_volumes(params, cline, params%startit)
+        ! euclid first-sigmas
+        if( sigma_update_enabled(params) )then
+            call self%cline_commit_sigma2%set('nthr', self%nthr_master)
+        endif
+        call vol%kill
+    end subroutine start_distr_refinement
 
     ! a planned layout (nparts=0): the plan on this node under the caps sets the run's parts, units (one per lane),
     ! the lanes' threads (nthr where given) and the route of its mlx key on params and on the command line the parts
@@ -2327,52 +2386,26 @@ contains
     end subroutine ensure_canonical_sigma2
 
     subroutine distr_execute_iteration(self, params, build, cline, converged)
-        use simple_memory_monitor,          only: mem_report, mem_monitor_is_enabled, memory_sample, mem_span_begin, &
-            &mem_span_end
-        use simple_resource_records,        only: measured_kind
-        use simple_syslib,                  only: get_current_footprint_bytes
-        use simple_eul_prob_tab_utils,      only: merge_prob_readouts, prob_insert_cone, insert_cone_from_fsc, prob_readout
-        !$ use omp_lib,                     only: omp_get_max_threads, omp_set_num_threads
-        use simple_matcher_smpl_and_lplims, only: sample_ptcls4iter3D, master_draws_sample3D, sample_ptcls4prob3D
+        use simple_memory_monitor,   only: mem_report, mem_monitor_is_enabled, memory_sample, mem_span_begin, mem_span_end
+        use simple_resource_records, only: measured_kind
+        use simple_syslib,           only: get_current_footprint_bytes
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(inout) :: params
         type(builder),                  intent(inout) :: build
         type(cmdline),                  intent(inout) :: cline
         logical,                        intent(out)   :: converged
-        integer, allocatable :: state_pops(:), pinds_smpl(:)
-        logical, allocatable :: l_no_new_map(:)
-        type(string)            :: str
-        integer(timer_int_kind) :: t_recphase
-        type(string)            :: vol, vol_iter, fsc_file
-        type(string)            :: fname_vol
-        type(chash)             :: job_descr_pass
-        type(prob_insert_cone)  :: insert_cone
-        type(prob_readout)      :: readout
-        real                    :: lp_cone
-        integer                 :: state, iter, nptcls_smpl, nthr_here, nthr_glob_here, nthr_commit
-        logical                 :: l_followup, l_force_full_first
-        type(memory_sample)     :: smp, iter_span
-        integer(int64)          :: iter_peak, iter_held
-        integer(int64)          :: dev_peak, dev_cache, rec_peak, rec_cache
-        if( L_BENCH_GLOB )then
-            call reset_refine3D_bench(self%bench)
-            self%bench%t_init = tic()
-            self%bench%t_tot  = self%bench%t_init
-        endif
-        601 format(A,1X,F12.3)
+        type(string)        :: str
+        integer             :: iter
+        logical             :: l_followup, l_force_full_first
+        type(memory_sample) :: smp, iter_span
+        integer(int64)      :: iter_peak, iter_held
+        integer(int64)      :: dev_peak, dev_cache
+        call begin_iteration_bench(self%bench)
         iter     = params%which_iter
         l_force_full_first = self%startup%begin_iteration(params, cline)
         if( l_force_full_first ) call self%job_descr%set('update_frac', real2str(params%update_frac))
         call self%conv%print_iteration(iter)
-        ! annealing
-        if( params%l_noise_reg )then
-            params%eps = inv_cos_decay(iter, params%maxits_glob, params%eps_bounds)
-            write(logfhandle,601) '>>> SNR, WHITE NOISE REGULARIZATION           ', params%eps
-        endif
-        if( params%l_lam_anneal )then
-            params%lambda = cos_decay(iter, params%maxits_glob, params%lam_bounds)
-            write(logfhandle,601) '>>> LAMBDA, MAP CONNECTIVITY ANNEALING        ', params%lambda
-        endif
+        call anneal_iteration_params(params)
         if( L_BENCH_GLOB ) self%bench%t_model = tic()
         if( mem_monitor_is_enabled() ) call mem_report('iter.'//int2str(iter)//'.reprojection.begin', boundary=.true.)
         iter_peak = -1_int64
@@ -2387,6 +2420,109 @@ contains
             self%bench%rt_init = toc(self%bench%t_init)
             self%bench%t_prob  = tic()
         endif
+        call draw_iteration_sample(params, build, cline)
+        call mem_report('sample.end', boundary=.true., sample=smp)
+        iter_peak = max(iter_peak, smp%interval)
+        if( L_BENCH_GLOB )then
+            self%bench%rt_prob = toc(self%bench%t_prob)
+            self%bench%t_sched = tic()
+        endif
+        call update_iteration_job_descr(self, params, cline, iter)
+        if( trim(params%volrec).eq.'yes' )then
+            call remove_rec_raw_files(params%nstates, params%nparts, params%numlen)
+        endif
+        ! a planned layout admits the lanes this iteration's demands fit in the headroom now
+        if( allocated(self%plan) ) call admit_lanes(self, params, iter)
+        if( sigma_update_enabled(params) )then
+            if( L_BENCH_GLOB ) self%bench%t_sigma_prep = tic()
+            call mem_report('sigma.prepare.begin', boundary=.true., sample=smp)
+            iter_peak = max(iter_peak, smp%interval)
+            call prepare_canonical_sigma_update(params, build)
+            call mem_report('sigma.prepare.end', boundary=.true., sample=smp)
+            iter_peak = max(iter_peak, smp%interval)
+            if( L_BENCH_GLOB ) self%bench%rt_sigma_prep = toc(self%bench%t_sigma_prep)
+        endif
+        ! schedule distributed jobs; with the continuous pass (pose_cont=yes) one reconstruction per
+        ! iteration comes from the refined poses, so the discrete pass writes no partial
+        ! reconstructions
+        l_followup     = continuous_pass_follows(params)
+        call run_iteration_parts(self, params, build, l_followup, smp, iter_peak)
+        call write_projdir_heatmaps(params, build)
+        call mem_report('merge.end', boundary=.true., sample=smp)
+        iter_peak = max(iter_peak, smp%interval)
+        ! assemble volumes, postprocess, automask
+        if( L_BENCH_GLOB )then
+            self%bench%rt_sched   = toc(self%bench%t_sched)
+            self%bench%t_assemble = tic()
+        endif
+        call assemble_distr_iteration(self, params, build, cline, iter, smp, iter_peak, dev_peak, dev_cache)
+        ! convergence
+        ! For strict same-iteration metrics, evaluate convergence after assembly
+        ! and refresh the FSC-derived resolution fields in the active table.
+        converged = .false.
+        select case(trim(params%refine))
+            case('eval')
+                ! nothing
+            case('sigma')
+                ! no convergence report for a residual-only pass: it merges
+                ! no alignment documents, so the master's field would be
+                ! reported against itself (stale sampled flags, zero pose update)
+            case DEFAULT
+                if( trim(params%volrec).eq.'yes' ) call refresh_resolution_fields_from_fsc(params, build)
+                converged = self%conv%check_conv3D(params, cline, build%spproj_field, params%msk)
+                if( L_BENCH_GLOB ) self%bench%frac_srch = self%conv%get('frac_srch')
+                converged = converged .and. (iter >= params%startit + 2)
+        end select
+        ! after the report: under nonuniform_lpset the refresh replaces params%lp, the band this iteration matched
+        if( trim(params%volrec).eq.'yes' )then
+            call refresh_matching_lp_from_project(params, build, cline, l_memory=.true.)
+            if( params%l_nonuniform_lpset .and. params%l_lpset ) call self%job_descr%set('lp', real2str(params%lp))
+        endif
+        ! Force termination at requested number of iterations (maxits is run-length)
+        if( (iter - params%startit + 1) >= params%maxits ) converged = .true.
+        if( L_BENCH_GLOB ) self%bench%rt_assemble = toc(self%bench%t_assemble)
+        ! combine even/odd final iteration
+        if( self%l_combine_eo .and. converged ) call begin_combined_eo_iteration(self, params, cline, iter, converged)
+        call commit_iteration_sigma2(self, params, build, converged, smp, iter_peak)
+        ! iteration-dependent updates
+        if( params%l_doshift .and. .not.self%job_descr%isthere('trs') )then
+            str = real2str(params%trs)
+            call self%job_descr%set( 'trs', str )
+            call cline%set( 'trs', params%trs )
+        endif
+        call str%kill
+        ! the iteration's particle field, once (its out segment went to the file before postprocessing)
+        call build%spproj%write_segment_inside(params%oritype)
+        if( l_force_full_first )then
+            call self%startup%finish_iteration(params, cline)
+            call self%job_descr%set('update_frac', real2str(params%update_frac))
+        endif
+        call mem_report('iteration.end', boundary=.true., sample=smp)
+        iter_peak = max(iter_peak, smp%interval)
+        iter_span = mem_span_end()
+        ! the iteration's interval peak where the system keeps one (Linux), else the largest of the monitor's phases
+        if( iter_span%kind /= 0 )then
+            call write_master_resources(params, self%l_lanes_assembled, iter_held, iter_span%interval, &
+                &measured_kind(iter_span, .false.), dev_peak, dev_cache)
+        else
+            call write_master_resources(params, self%l_lanes_assembled, iter_held, iter_peak, measured_kind(smp, .false.), &
+                &dev_peak, dev_cache)
+        endif
+        if( L_BENCH_GLOB ) self%bench%rt_tot = toc(self%bench%t_tot)
+    end subroutine distr_execute_iteration
+
+    ! The iteration's sample, drawn by the master in its particle field and written before any part is scheduled: keyed
+    ! in the probabilistic modes, one fractional-update sample otherwise, else the field as the model left it
+    subroutine draw_iteration_sample( params, build, cline )
+        use simple_eul_prob_tab_utils,      only: prob_insert_cone, insert_cone_from_fsc
+        use simple_matcher_smpl_and_lplims, only: sample_ptcls4iter3D, master_draws_sample3D, sample_ptcls4prob3D
+        type(parameters), intent(inout) :: params
+        type(builder),    intent(inout) :: build
+        type(cmdline),    intent(inout) :: cline
+        integer, allocatable :: pinds_smpl(:)
+        type(prob_insert_cone) :: insert_cone
+        real                   :: lp_cone
+        integer                :: nptcls_smpl
         if( params%l_prob_align_mode )then
             ! the probabilistic modes: the master draws the iteration's sample (keyed) in its particle field and
             ! prints the disk set; the parts reproduce their share and run the pipeline (one scheduling phase)
@@ -2411,13 +2547,14 @@ contains
             ! the particle field the workers read, as the model left it
             call build%spproj%write_segment_inside(params%oritype)
         endif
-        call mem_report('sample.end', boundary=.true., sample=smp)
-        iter_peak = max(iter_peak, smp%interval)
-        if( L_BENCH_GLOB )then
-            self%bench%rt_prob = toc(self%bench%t_prob)
-            self%bench%t_sched = tic()
-        endif
-        ! update job description
+    end subroutine draw_iteration_sample
+
+    ! the parts' job description and the command line take the iteration's counters and what the draws and the band need
+    subroutine update_iteration_job_descr( self, params, cline, iter )
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(in)    :: params
+        type(cmdline),                  intent(inout) :: cline
+        integer,                        intent(in)    :: iter
         call self%job_descr%set( 'which_iter', int2str(iter))
         call cline%set(          'which_iter', iter)
         call self%job_descr%set( 'extr_iter',  int2str(params%extr_iter))
@@ -2428,24 +2565,21 @@ contains
         if( params%sigma2_anneal == 'yes' ) &
             &call self%job_descr%set('sigma2_weight', real2str(params%sigma2_weight))
         if( params%l_nonuniform_lpset .and. params%l_lpset ) call self%job_descr%set('lp', real2str(params%lp))
-        if( trim(params%volrec).eq.'yes' )then
-            call remove_rec_raw_files(params%nstates, params%nparts, params%numlen)
-        endif
-        ! a planned layout admits the lanes this iteration's demands fit in the headroom now
-        if( allocated(self%plan) ) call admit_lanes(self, params, iter)
-        if( sigma_update_enabled(params) )then
-            if( L_BENCH_GLOB ) self%bench%t_sigma_prep = tic()
-            call mem_report('sigma.prepare.begin', boundary=.true., sample=smp)
-            iter_peak = max(iter_peak, smp%interval)
-            call prepare_canonical_sigma_update(params, build)
-            call mem_report('sigma.prepare.end', boundary=.true., sample=smp)
-            iter_peak = max(iter_peak, smp%interval)
-            if( L_BENCH_GLOB ) self%bench%rt_sigma_prep = toc(self%bench%t_sigma_prep)
-        endif
-        ! schedule distributed jobs; with the continuous pass (pose_cont=yes) one reconstruction per
-        ! iteration comes from the refined poses, so the discrete pass writes no partial
-        ! reconstructions
-        l_followup     = continuous_pass_follows(params)
+    end subroutine update_iteration_job_descr
+
+    ! The parts' pass and what the master merges of it: the readout records, the alignment documents, the continuous
+    ! follow-up pass where one follows, the iteration's state and pose records; smp, iter_peak: the memory phases
+    subroutine run_iteration_parts( self, params, build, l_followup, smp, iter_peak )
+        use simple_memory_monitor,     only: mem_report, memory_sample
+        use simple_eul_prob_tab_utils, only: merge_prob_readouts, prob_readout
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(inout) :: params
+        type(builder),                  intent(inout) :: build
+        logical,                        intent(in)    :: l_followup
+        type(memory_sample),            intent(inout) :: smp
+        integer(int64),                 intent(inout) :: iter_peak
+        type(chash)        :: job_descr_pass
+        type(prob_readout) :: readout
         job_descr_pass = self%job_descr
         if( l_followup ) call job_descr_pass%set('volrec', 'no')
         call mem_report('wait.begin', boundary=.true., sample=smp)
@@ -2485,19 +2619,21 @@ contains
         call write_iteration_states(params, build)
         call collect_shc_coverage(params, build, self%bench)
         call job_descr_pass%kill
-        ! A residual-only sigma pass does not own orientation artifacts.
-        if( trim(params%refine) /= 'sigma' )then
-            do state = 1, params%nstates
-                call build%spproj_field%write_projdir_heatmap(state, params%nspace, refine3D_oris_heatmap_fname(state))
-            enddo
-        endif
-        call mem_report('merge.end', boundary=.true., sample=smp)
-        iter_peak = max(iter_peak, smp%interval)
-        ! assemble volumes, postprocess, automask
-        if( L_BENCH_GLOB )then
-            self%bench%rt_sched   = toc(self%bench%t_sched)
-            self%bench%t_assemble = tic()
-        endif
+    end subroutine run_iteration_parts
+
+    ! The iteration's volumes: assembled on the lanes or by the master's own PCG, then registered in the project;
+    ! dev_peak, dev_cache: the devices' peak and cache, raised by the master's assembly
+    subroutine assemble_distr_iteration( self, params, build, cline, iter, smp, iter_peak, dev_peak, dev_cache )
+        use simple_memory_monitor, only: mem_report, memory_sample
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(inout) :: params
+        type(builder),                  intent(inout) :: build
+        type(cmdline),                  intent(inout) :: cline
+        integer,                        intent(in)    :: iter
+        type(memory_sample),            intent(inout) :: smp
+        integer(int64),                 intent(inout) :: iter_peak, dev_peak, dev_cache
+        integer(timer_int_kind) :: t_recphase
+        integer(int64)          :: rec_peak, rec_cache
         if( trim(params%volrec).eq.'yes' )then
             select case(trim(params%refine))
                 case('eval')
@@ -2526,92 +2662,107 @@ contains
                     ! the lanes' assembly has its own line, from the scheduler
                     if( .not. self%l_lanes_assembled ) call report_rec_master_phase(params, t_recphase, rec3D_master_nthr(params))
                     if( trim(params%volrec).eq.'yes' )then
-                        ! rename & add volumes to project & update job_descr
-                        call get_state_pops(params, build, state_pops)
-                        allocate(l_no_new_map(params%nstates), source=.false.)
-                        do state = 1,params%nstates
-                            if( state_pops(state) == 0 )then
-                                vol_iter = refine3D_state_vol_fname(state)
-                                if( .not. file_exists(vol_iter) ) &
-                                    &THROW_HARD('carried-forward state volume is missing for state '//int2str(state))
-                            else
-                                vol_iter  = refine3D_state_vol_fname(state)
-                                fsc_file  = refine3D_fsc_fname(state)
-                                if( .not. file_exists(vol_iter) .or. .not. file_exists(fsc_file) )then
-                                    ! The project holds particles in this state (those not sampled this
-                                    ! iteration keep their labels) but the assembly reconstructed none of
-                                    ! them, and no earlier map exists to carry forward (iteration 1 of a
-                                    ! run started from input volumes). The input volume stays the
-                                    ! reference: vol<state> in the command line and the job description
-                                    ! is left as it is, and no FSC, plot or postprocessing is made.
-                                    l_no_new_map(state) = .true.
-                                    write(logfhandle,'(A,I0,A)') '>>> STATE ', state, &
-                                        &' HAS NO RECONSTRUCTION AND NO EARLIER MAP; KEEPING ITS INPUT VOLUME AS REFERENCE'
-                                    cycle
-                                endif
-                                call build%spproj%add_fsc2os_out(fsc_file, state, params%box_crop)
-                                call plot_refine3D_state_fsc(params, state, iter)
-                                if( trim(params%oritype).eq.'cls3D' )then
-                                    call build%spproj%add_vol2os_out(vol_iter, params%smpd_crop, state, 'vol_cavg')
-                                else
-                                    call build%spproj%add_vol2os_out(vol_iter, params%smpd_crop, state, 'vol')
-                                endif
-                            endif
-                            call adopt_refine3D_reference(params, cline, state, vol_iter)
-                            vol = 'vol'//int2str(state)
-                            call self%job_descr%delete('vol_even')
-                            call self%job_descr%delete('vol_odd')
-                            call self%job_descr%set(vol, vol_iter)
-                        enddo
-                        call build%spproj%write_segment_inside('out')
+                        call register_iteration_maps(self, params, build, cline, iter)
                     endif
             end select
         endif
-        ! convergence
-        ! For strict same-iteration metrics, evaluate convergence after assembly
-        ! and refresh the FSC-derived resolution fields in the active table.
-        converged = .false.
-        select case(trim(params%refine))
-            case('eval')
-                ! nothing
-            case('sigma')
-                ! no convergence report for a residual-only pass: it merges
-                ! no alignment documents, so the master's field would be
-                ! reported against itself (stale sampled flags, zero pose update)
-            case DEFAULT
-                if( trim(params%volrec).eq.'yes' ) call refresh_resolution_fields_from_fsc(params, build)
-                converged = self%conv%check_conv3D(params, cline, build%spproj_field, params%msk)
-                if( L_BENCH_GLOB ) self%bench%frac_srch = self%conv%get('frac_srch')
-                converged = converged .and. (iter >= params%startit + 2)
-        end select
-        ! after the report: under nonuniform_lpset the refresh replaces params%lp, the band this iteration matched
-        if( trim(params%volrec).eq.'yes' )then
-            call refresh_matching_lp_from_project(params, build, cline, l_memory=.true.)
-            if( params%l_nonuniform_lpset .and. params%l_lpset ) call self%job_descr%set('lp', real2str(params%lp))
-        endif
-        ! Force termination at requested number of iterations (maxits is run-length)
-        if( (iter - params%startit + 1) >= params%maxits ) converged = .true.
-        if( L_BENCH_GLOB ) self%bench%rt_assemble = toc(self%bench%t_assemble)
-        ! combine even/odd final iteration
-        if ( self%l_combine_eo .and. converged )then
-            converged            = .false.
-            self%l_combine_eo    = .false.
-            params%maxits = (iter - params%startit + 1) + 1
-            call cline%set("maxits", params%maxits)
-            call self%job_descr%set("maxits", int2str(params%maxits))
-            params%combine_eo    = 'yes'
-            params%l_update_frac = .false.
-            params%update_frac   = 1.0
-            params%lplim_crit    = min(0.143,params%lplim_crit)
-            call cline%set('combine_eo',  'yes')
-            call cline%set('lplim_crit',  params%lplim_crit)
-            call cline%set('update_frac', 1.0)
-            call self%job_descr%set('combine_eo',  'yes')
-            call self%job_descr%set('lplim_crit',  real2str(params%lplim_crit))
-            call self%job_descr%set('update_frac', real2str(1.0))
-            write(logfhandle,'(A)')'>>>'
-            write(logfhandle,'(A)')'>>> PERFORMING FINAL ITERATION WITH COMBINED EVEN/ODD VOLUMES'
-        endif
+    end subroutine assemble_distr_iteration
+
+    ! each state's new map and curve registered in the project's out segment and adopted as the next reference; a
+    ! state without a new map keeps its carried or input volume
+    subroutine register_iteration_maps( self, params, build, cline, iter )
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(inout) :: params
+        type(builder),                  intent(inout) :: build
+        type(cmdline),                  intent(inout) :: cline
+        integer,                        intent(in)    :: iter
+        integer, allocatable :: state_pops(:)
+        logical, allocatable :: l_no_new_map(:)
+        type(string) :: vol, vol_iter, fsc_file
+        integer      :: state
+        ! rename & add volumes to project & update job_descr
+        call get_state_pops(params, build, state_pops)
+        allocate(l_no_new_map(params%nstates), source=.false.)
+        do state = 1,params%nstates
+            if( state_pops(state) == 0 )then
+                vol_iter = refine3D_state_vol_fname(state)
+                if( .not. file_exists(vol_iter) ) &
+                    &THROW_HARD('carried-forward state volume is missing for state '//int2str(state))
+            else
+                vol_iter  = refine3D_state_vol_fname(state)
+                fsc_file  = refine3D_fsc_fname(state)
+                if( .not. file_exists(vol_iter) .or. .not. file_exists(fsc_file) )then
+                    ! The project holds particles in this state (those not sampled this
+                    ! iteration keep their labels) but the assembly reconstructed none of
+                    ! them, and no earlier map exists to carry forward (iteration 1 of a
+                    ! run started from input volumes). The input volume stays the
+                    ! reference: vol<state> in the command line and the job description
+                    ! is left as it is, and no FSC, plot or postprocessing is made.
+                    l_no_new_map(state) = .true.
+                    write(logfhandle,'(A,I0,A)') '>>> STATE ', state, &
+                        &' HAS NO RECONSTRUCTION AND NO EARLIER MAP; KEEPING ITS INPUT VOLUME AS REFERENCE'
+                    cycle
+                endif
+                call build%spproj%add_fsc2os_out(fsc_file, state, params%box_crop)
+                call plot_refine3D_state_fsc(params, state, iter)
+                if( trim(params%oritype).eq.'cls3D' )then
+                    call build%spproj%add_vol2os_out(vol_iter, params%smpd_crop, state, 'vol_cavg')
+                else
+                    call build%spproj%add_vol2os_out(vol_iter, params%smpd_crop, state, 'vol')
+                endif
+            endif
+            call adopt_refine3D_reference(params, cline, state, vol_iter)
+            vol = 'vol'//int2str(state)
+            call self%job_descr%delete('vol_even')
+            call self%job_descr%delete('vol_odd')
+            call self%job_descr%set(vol, vol_iter)
+        enddo
+        call build%spproj%write_segment_inside('out')
+        call vol%kill
+        call vol_iter%kill
+        call fsc_file%kill
+        if( allocated(state_pops) ) deallocate(state_pops)
+        if( allocated(l_no_new_map) ) deallocate(l_no_new_map)
+    end subroutine register_iteration_maps
+
+    ! a converged run that asked for it runs one more iteration on the combined even/odd volumes, at full update
+    subroutine begin_combined_eo_iteration( self, params, cline, iter, converged )
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(inout) :: params
+        type(cmdline),                  intent(inout) :: cline
+        integer,                        intent(in)    :: iter
+        logical,                        intent(inout) :: converged
+        converged            = .false.
+        self%l_combine_eo    = .false.
+        params%maxits = (iter - params%startit + 1) + 1
+        call cline%set("maxits", params%maxits)
+        call self%job_descr%set("maxits", int2str(params%maxits))
+        params%combine_eo    = 'yes'
+        params%l_update_frac = .false.
+        params%update_frac   = 1.0
+        params%lplim_crit    = min(0.143,params%lplim_crit)
+        call cline%set('combine_eo',  'yes')
+        call cline%set('lplim_crit',  params%lplim_crit)
+        call cline%set('update_frac', 1.0)
+        call self%job_descr%set('combine_eo',  'yes')
+        call self%job_descr%set('lplim_crit',  real2str(params%lplim_crit))
+        call self%job_descr%set('update_frac', real2str(1.0))
+        write(logfhandle,'(A)')'>>>'
+        write(logfhandle,'(A)')'>>> PERFORMING FINAL ITERATION WITH COMBINED EVEN/ODD VOLUMES'
+    end subroutine begin_combined_eo_iteration
+
+    ! the iteration's residuals committed to the canonical sigma2 state on the master's parameters and builder, unless
+    ! the last commit is left to the stage's owner; smp, iter_peak: the memory phases
+    subroutine commit_iteration_sigma2( self, params, build, converged, smp, iter_peak )
+        use simple_memory_monitor, only: mem_report, memory_sample
+        !$ use omp_lib,            only: omp_get_max_threads, omp_set_num_threads
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(inout) :: params
+        type(builder),                  intent(inout) :: build
+        logical,                        intent(in)    :: converged
+        type(memory_sample),            intent(inout) :: smp
+        integer(int64),                 intent(inout) :: iter_peak
+        integer :: nthr_here, nthr_glob_here, nthr_commit
         if( sigma_update_enabled(params) )then
             if( canonical_sigma_commit_deferred(params, converged) )then
                 write(logfhandle,'(A)') '>>> SIGMA2 UPDATE: deferring final canonical commit to the stage owner'
@@ -2638,38 +2789,7 @@ contains
             if( L_BENCH_GLOB ) call read_sigma2_bench_counts(build, self%bench%sigma2_nptcls, self%bench%sigma2_nshells,&
                 &self%bench%sigma2_nbytes, self%bench%sigma2_nrows_updated)
         endif
-        ! iteration-dependent updates
-        if( params%l_doshift .and. .not.self%job_descr%isthere('trs') )then
-            str = real2str(params%trs)
-            call self%job_descr%set( 'trs', str )
-            call cline%set( 'trs', params%trs )
-        endif
-        call str%kill
-        call vol%kill
-        call vol_iter%kill
-        call fsc_file%kill
-        call fname_vol%kill
-        if( allocated(state_pops) ) deallocate(state_pops)
-        if( allocated(l_no_new_map) ) deallocate(l_no_new_map)
-        ! the iteration's particle field, once (its out segment went to the file before postprocessing)
-        call build%spproj%write_segment_inside(params%oritype)
-        if( l_force_full_first )then
-            call self%startup%finish_iteration(params, cline)
-            call self%job_descr%set('update_frac', real2str(params%update_frac))
-        endif
-        call mem_report('iteration.end', boundary=.true., sample=smp)
-        iter_peak = max(iter_peak, smp%interval)
-        iter_span = mem_span_end()
-        ! the iteration's interval peak where the system keeps one (Linux), else the largest of the monitor's phases
-        if( iter_span%kind /= 0 )then
-            call write_master_resources(params, self%l_lanes_assembled, iter_held, iter_span%interval, &
-                &measured_kind(iter_span, .false.), dev_peak, dev_cache)
-        else
-            call write_master_resources(params, self%l_lanes_assembled, iter_held, iter_peak, measured_kind(smp, .false.), &
-                &dev_peak, dev_cache)
-        endif
-        if( L_BENCH_GLOB ) self%bench%rt_tot = toc(self%bench%t_tot)
-    end subroutine distr_execute_iteration
+    end subroutine commit_iteration_sigma2
 
     ! the master's RESOURCES record of an iteration: its demand (without the assembly where the lanes made it,
     ! l_lanes) beside the largest interval peak of its phases. dev_peak, dev_cache: the larger of the MLX peaks of

@@ -494,7 +494,7 @@ rules:
 | `src/main/solve/simple_solve3D_manifest.f90` | the run manifest: writing, reading, `validate_frozen`, `replay`, the recorded inputs (`manifest_records_input`) |
 | `src/main/project/simple_project_superset.f90` | identity, membership, masking and restoration |
 | `src/main/volume/simple_frozen_accum.f90` | the frozen sets and their run context; the carried sets, their bundle manifest and membership |
-| `src/main/strategies/parallelization/simple_rec3D_exec.f90` | the frozen add, the frozen and carried set writes (`close_distributed_half_job`) |
+| `src/main/strategies/parallelization/simple_rec3D_master_halves.f90` | the frozen add, the frozen and carried set writes (`close_distributed_half_job`) |
 | `src/main/solve/simple_solve3D_controller.f90`, `src/main/solve/simple_solve3D_utils.f90` | the add-on context (the registration pass, stage-3 early stopping, the `frozen_rec` handshake), `calc_frozen_rec`, the ladder from the manifest |
 | `src/main/solve/simple_solve3D_addon_report.f90`, `src/main/volume/simple_volpair_metrics.f90` | the validation report |
 | `src/main/refine3D/simple_final_rec.f90` (`calc_final_rec_addon`) | the incremental final reconstruction and the carried sums |

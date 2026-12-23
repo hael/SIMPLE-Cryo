@@ -11,8 +11,8 @@ use simple_cmdline,          only: cmdline
 use simple_qsys_env,         only: qsys_env
 use simple_gpu_open,         only: parts_mlx_key
 use simple_refine3D_fnames,  only: refine3D_fsc_fname, refine3D_state_vol_fname
-use simple_rec3D_exec,       only: rec3D_worker_exec, rec3D_master_exec, remove_rec_raw_files, &
-    &rec_assemble_bench, write_rec_assemble_bench, filter_rec_nonuniform_maps
+use simple_rec3D_exec,       only: rec3D_worker_exec, remove_rec_raw_files, filter_rec_nonuniform_maps
+use simple_rec3D_master,     only: rec3D_master_exec, rec_assemble_bench, write_rec_assemble_bench
 use simple_state_weight_set, only: state_weight_set, STATE_WEIGHTS_KIND_PARTITION
 implicit none
 

@@ -203,8 +203,8 @@ maintainer.
 | --- | --- |
 | The final command, one per particle final | `calc_final_rec`, `prep_final_rec_cline` (`src/main/refine3D/simple_final_rec.f90`) |
 | The kept NU envelope (`automsk=nu`) | `retain_final_nu_envelopes`, `read_final_nu_envelope` (`src/main/volume/simple_final_halfmaps.f90`) |
-| Snapshot, full-box pair, window, working pairs | `rec3D_master_exec`, `solve_final_pairs` (`src/main/strategies/parallelization/simple_rec3D_exec.f90`) |
-| The ML prior's window against the support | `check_final_prior_window` (same file) |
+| Snapshot, full-box pair, window, working pairs | `rec3D_master_exec` (`src/main/strategies/parallelization/simple_rec3D_master.f90`), `solve_final_pairs` (`simple_rec3D_master_products.f90` beside it) |
+| The ML prior's window against the support | `check_final_prior_window` (`src/main/strategies/parallelization/simple_rec3D_master_halves.f90`) |
 | Mask, curves, record, validation, set | `simple_final_halfmaps` (`src/main/volume/`) |
 | Corrected FSC | `phase_rand_fsc`, `correct_phase_rand_fsc` (`src/utils/filter/simple_fsc.f90`) |
 | Displays and B | `write_final_displays`, `final_bfac_fit` (`src/main/volume/simple_vol_pproc_policy.f90`) |

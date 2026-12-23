@@ -263,7 +263,8 @@ to the reachable Fourier sphere.
 | `src/main/volume/simple_reconstructor.f90` | `reconstructor` operator/solver type, raw accumulator format |
 | `src/main/volume/simple_rec_lattice.f90` | `rec_lattice`, which `reconstructor` extends: padded-lattice geometry, KB window, wrap table and solve support (`set_window_sphere`, `set_window_volume`); the plane gather and scatter (`gather_plane`, `scatter_plane`), the wrap test and rim radius (`win_wraps`, `rim_free`, `sq_rim`) and the fold of the scatter accumulator (`fold_lattice_accum`); shared with the FLEX PCG operator and the wave operators, which sample the Ewald paraboloid with the same gather at a nonzero curvature (`AI_notes/policies/3D/wave_model_policy.md`); at zero curvature, the PCG reconstruction's case, the code is the PCG code bitwise |
 | `src/main/opt/simple_pcg_solver.f90` | the preconditioned conjugate-gradient engine and `pcg_solver_outcome` |
-| `src/main/strategies/parallelization/simple_rec3D_exec.f90` | PCG worker accumulation and master reduction and solve, for both execution modes; trailing chain, frozen sets, `filter_rec_nonuniform_maps` |
+| `src/main/strategies/parallelization/simple_rec3D_exec.f90` | PCG worker accumulation, a state's support and records, `commit_rec_states`, `filter_rec_nonuniform_maps` |
+| `src/main/strategies/parallelization/simple_rec3D_master.f90` and its submodules `simple_rec3D_master_*.f90` | the PCG master's reduction and solve for both execution modes (`rec3D_master_exec` on the type `rec3D_master`): the assembly and its devices, the trailing chain, the atomicity prior, the half jobs with the frozen sets, the products |
 | `src/main/strategies/parallelization/simple_rec3D_service.f90` | reconstruction service: weight source, dispatch, naming, registration |
 | `src/main/project/simple_state_weight_set.f90` | state weight set: members above a threshold, applied mass, ESS, identity |
 | `src/main/volume/simple_trail_chain_manifest.f90` | trailing-chain manifest |
@@ -489,7 +490,7 @@ uses `_raw_lp`. The classical no-B display `_lp` is written by standalone
 
 ### Beyond-band diagnostic
 
-`report_beyond_band_excess` (module-level in the strategy, both execution
+`report_beyond_band_excess` (with the PCG master's half jobs, both execution
 paths) compares the RMS of shells beyond the matching band with the band-edge
 shell and logs `>>> PCG BAND EXCESS` at ratio >= 10. It is the
 regression signal for solver defects that park energy above the matched band,

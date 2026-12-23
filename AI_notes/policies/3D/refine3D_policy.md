@@ -143,9 +143,9 @@ the n_eff readout. No table, assignment or insertion file exists: the master
 table, the table workers, the `prob_align` step and their files were retired on
 2026-11-05.
 
-`simple_rec3D_exec.f90` owns volume assembly (the PCG master
-`rec3D_master_exec`, which `assemble_refine3D_rec` calls with
-`filter_rec_nonuniform_maps`): reducing the parts' raw accumulators, the
+`simple_rec3D_master.f90` owns volume assembly (the PCG master
+`rec3D_master_exec`, whose steps are bound to `rec3D_master` in its submodules and
+which `assemble_refine3D_rec` calls with `filter_rec_nonuniform_maps`): reducing the parts' raw accumulators, the
 trailing blend, solving the even/odd volumes, calculating FSCs, running
 nonuniform filtering, writing state volumes, and updating the particles'
 resolution fields. It sets `params%vols`, `vols_even` and `vols_odd` to the
@@ -1915,7 +1915,7 @@ When `volrec=yes`, matcher workers publish raw PCG accumulators
 Volume assembly does not refresh matcher PFTC references. It only produces
 Cartesian volumes and metadata for the next iteration.
 
-The PCG master (`simple_rec3D_exec.f90`) owns the assembly sequence
+The PCG master (`simple_rec3D_master.f90`) owns the assembly sequence
 for refine3D and `reconstruct3D` alike. Changes to ML ordering, FSC handling,
 trailing reconstruction or LP-set behavior go there rather than into
 duplicated assembly branches.

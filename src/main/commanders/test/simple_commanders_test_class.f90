@@ -83,11 +83,13 @@ use simple_eul_prob_tab2D_tester,             only: run_all_eul_prob_tab2D_tests
 use simple_eul_prob_tab_tester,               only: run_all_eul_prob_tab_tests
 use simple_eul_prob_fill_tester,              only: run_all_eul_prob_fill_tests, run_all_eul_prob_fill_matrix_tests
 use simple_matcher_memory_tester,             only: run_all_matcher_memory_tests
+use simple_strategy3D_matcher,                only: run_all_strategy3D_matcher_tests
 use simple_cavg_sums,                         only: run_all_cavg_sums_tests
 use simple_classaverager,                     only: run_all_cavger_insert_tests
 use simple_trail_chain_manifest,              only: run_all_trail_chain_manifest_tests
 use simple_rec_trail_store,                   only: run_all_rec_trail_store_tests
 use simple_rec3D_exec_tester,                 only: run_all_rec3D_exec_tests
+use simple_rec3D_master,                      only: run_all_rec3D_master_tests
 use simple_volume_writer,                     only: run_all_volume_writer_tests
 use simple_gauran_tester,                     only: run_all_gauran_tests
 use simple_rec3D_strategy,                    only: run_all_rec3D_strategy_tests
@@ -549,6 +551,7 @@ contains
         call add_suite(s, n, 'trailing chain identity',   run_all_trail_chain_manifest_tests)
         call add_suite(s, n, 'trailing chain store',      run_all_rec_trail_store_tests)
         call add_suite(s, n, 'state assembly record',     run_all_rec3D_exec_tests)
+        call add_suite(s, n, 'PCG master',                run_all_rec3D_master_tests)
         call add_suite(s, n, 'volume writer',             run_all_volume_writer_tests)
         call add_suite(s, n, 'refine3D provenance',        run_all_refine3D_provenance_tests)
         call add_suite(s, n, 'dose series manifest',        run_all_dose_series_manifest_tests)
@@ -592,6 +595,7 @@ contains
         call add_suite(s, n, '3D probability table',     run_all_eul_prob_tab_tests)
         call add_suite(s, n, 'fill flow',                run_all_eul_prob_fill_tests)
         call add_suite(s, n, 'matcher memory',           run_all_matcher_memory_tests)
+        call add_suite(s, n, 'refine3D pass',            run_all_strategy3D_matcher_tests)
         call add_suite(s, n, 'sigma2 state',             run_all_sigma2_state_tests)
         call add_suite(s, n, 'sigma2 bootstrap',         run_all_sigma2_bootstrap_tests)
         call add_suite(s, n, 'sigma2 anchor',            run_all_sigma2_anchor_tests)

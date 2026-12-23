@@ -110,7 +110,7 @@ The global matching bandwidth remains the finest admitted bank member.
 decisions. NU support is fixed by the `simple_nu_filter` API.
 
 Volume assembly (the PCG master `rec3D_master_exec` in
-`simple_rec3D_exec.f90`, run by the distributed `refine3D` master on
+`simple_rec3D_master.f90`, run by the distributed `refine3D` master on
 its own builder and by `reconstruct3D`) owns execution: solving half maps,
 planning postprocessing, running automask generation,
 running NU filtering, writing derived products, and recording NU matching

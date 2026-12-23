@@ -188,7 +188,7 @@ contains
             &.false., display_name='Unit Tests: Reconstruction')
         call unit_reconstruction%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
             &'One sub-suite of this area to run alone (rec3d_backend, observation_noise, class_average_carry_over, class_average_in_plane_entries, &
-            &trailing_chain_identity, trailing_chain_store, state_assembly_record, volume_writer, refine3d_provenance, dose_series_manifest, frozen_accumulator, volume_pair_metrics, mask_metrics, symmetry_axis_candidates, fsc_phase_repeatability, iteration_fsc_correction, &
+            &trailing_chain_identity, trailing_chain_store, state_assembly_record, pcg_master, volume_writer, refine3d_provenance, dose_series_manifest, frozen_accumulator, volume_pair_metrics, mask_metrics, symmetry_axis_candidates, fsc_phase_repeatability, iteration_fsc_correction, &
             &nonuniform_filtering, nu_envelope_fallback, density_cutoff_taper, half_map_enhancement, solve3d_cavgs_stage_rules, state_assignment_rules, atomic_prior, rec_lattice, &
             &batch_accumulation, wave_field, wave_imaging, wave_multislice, wave_projector, wave_simulation)', '', .false., '')
         call add_ui_program('unit_reconstruction', unit_reconstruction, tsttab, UI_CATEGORY)
@@ -216,7 +216,7 @@ contains
             &'simple_test_exec',&
             &.false., display_name='Unit Tests: Polar Alignment')
         call unit_pftc_align2D3D%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this area to run alone (polar_correlation, mirrored_references, polar_shift_map, polar_shift_map_kernel, polar_shift_rows, continuous_in_plane, polar_match, polar_device, polar_reference, refine3d_in_plane_state, 2d_probability_table, 3d_probability_table, fill_flow, matcher_memory, sigma2_state, sigma2_bootstrap, sigma2_anchor, cavg_registration, cavgs_state_match, solve2d_stage_rules)', '', .false., '')
+            &'One sub-suite of this area to run alone (polar_correlation, mirrored_references, polar_shift_map, polar_shift_map_kernel, polar_shift_rows, continuous_in_plane, polar_match, polar_device, polar_reference, refine3d_in_plane_state, 2d_probability_table, 3d_probability_table, fill_flow, matcher_memory, refine3d_pass, sigma2_state, sigma2_bootstrap, sigma2_anchor, cavg_registration, cavgs_state_match, solve2d_stage_rules)', '', .false., '')
         call add_ui_program('unit_pftc_align2D3D', unit_pftc_align2D3D, tsttab, UI_CATEGORY)
     end subroutine new_unit_pftc_align2D3D
 

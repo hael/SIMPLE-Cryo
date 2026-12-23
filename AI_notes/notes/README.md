@@ -214,7 +214,7 @@ Each note owns its detailed acceptance criteria; this index does not establish a
 
 | Topic | Record | Status and next action |
 | --- | --- | --- |
-| Long refine3D and solve3D routines, style ledger | [Plan](planned/refine3D_solve3D_split_and_style.md) | Planned 2026-12-22 as two unattended runs on the M5: first the three files with the GPU route (Phases 0 to 2), later solve3D, the commanders and the style ledger. |
+| Long refine3D and solve3D routines, style ledger | [Plan](planned/refine3D_solve3D_split_and_style.md), [report of the first run](planned/refine3D_solve3D_split_and_style_report.md) | Two unattended runs on the M5. The first (Phases 0 to 2: the PCG master, the 3D matcher and the refine3D iteration split, identical results) ran 2026-12-22 and waits for the maintainer's read of its diff; the later run takes solve3D, the commanders and the style ledger. |
 | Nightly suite | [Standing triage](planned/nightly_suite_triage.md) | Re-executable plan; each run records fresh findings and feeds the consolidated testing plan. |
 | Tests and CI | [Testing and benchmarking plan](planned/testing_and_benchmarking_plan.md#6-consolidated-test-and-ci-work) | One live list for remaining SINGLE, stream, workflow truth and CI/evidence work. C-alpha belongs to Ruben; runner closeout to Ruben, stream work to Joe/Ruben. |
 | FLEX PCA development | [VCRNAPOL CPU baseline](completed/flex_pca_vcrnapol_cpu_baseline.md) | Release CPU timings for `mode=single`, the numerical reference, and how to use the application, fit and M-step reports to order the GPU work. |

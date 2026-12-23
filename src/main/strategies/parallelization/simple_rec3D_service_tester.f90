@@ -203,7 +203,8 @@ contains
         use simple_gpu_traffic,            only: gpu_traffic
         use simple_matcher_gpu_ptcls,      only: gpu_ptcl_flow
         use simple_matcher_ptcl_io,        only: prepimgbatch, killimgbatch, ptcl_read_session
-        use simple_rec3D_exec,             only: rec3D_worker_exec, rec3D_master_exec, rec_assemble_bench
+        use simple_rec3D_exec,             only: rec3D_worker_exec
+        use simple_rec3D_master,           only: rec3D_master_exec, rec_assemble_bench
         character(len=*), intent(in)    :: dir
         integer,          intent(in)    :: labels(:), nb
         logical,          intent(in)    :: l_tight

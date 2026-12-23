@@ -40,7 +40,7 @@ Trace the chosen result all the way to its consumer. For `solve3D`, start at `se
 [stage controller](../../src/main/solve/simple_solve3D_controller.f90), follow the
 [iteration strategy](../../src/main/strategies/parallelization/simple_refine3D_strategy.f90) into the
 [matcher](../../src/main/strategies/search/simple_strategy3D_matcher.f90) or the
-[assembly](../../src/main/strategies/parallelization/simple_rec3D_exec.f90), then find the class doing the maths.
+[assembly](../../src/main/strategies/parallelization/simple_rec3D_master.f90), then find the class doing the maths.
 Record the modes that reach it, array bounds and units, half and state, normalization, tie order, random keys
 and the decision that depends on the result. Freeze a baseline before changing arithmetic.
 
