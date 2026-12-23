@@ -4,6 +4,9 @@ Status, 2026-12-22: planned, not launched. An unattended run on the M5 (`split_a
 `0360015ee`; the run takes master's head at launch and records it. Depends on: the state lanes (`86655d64e`) and the
 focus mask (`6654aece7`), both on master. No other run edits these files.
 
+Two runs since 2026-12-22 (decision 10): the first does Phases 0 to 2 only, in their fast form, so that the maintainer's
+GPU work can start on the split code. Phases 3 to 8 are a later run with a Phase 0 of their own.
+
 ## 1. Why
 
 Measured on `0360015ee`, contained procedures counted:
@@ -70,6 +73,12 @@ Proposed 2026-12-22, for the maintainer to confirm or change before launch.
    is deleted otherwise. Each moved contract is listed in the report. Nothing goes into a skill.
 9. The L-BFGS-B solver keeps its `goto`s: a transcription of a published code.
 
+10. (2026-12-22, after Hans: "Can we rush through this mechanical refactor fast here on the M5 so I can proceed with my
+   GPU optimization?") The first run splits the three files that hold the GPU route, `simple_rec3D_exec`,
+   `simple_refine3D_strategy` and `simple_strategy3D_matcher`, and nothing else. It edits only
+   `src/main/strategies/parallelization` and `src/main/strategies/search`, so work in `mlx`, `pftc` and `volume` goes on
+   beside it. Its checks are section 5's fast form. Style findings of old code stay; new files have none.
+
 Defaults taken without a question: the names `rec3D_master`, `solve3D_run` and `solve3D_cavgs_run` for the types.
 
 ## 4. Not in this plan
@@ -96,6 +105,12 @@ streptavidin `solve3D` in shared memory and with `nparts=2`; the three-state `re
 `solve3D_cavgs`, one `solve3D_addon`, one `classify3D_refs` and one `refine3D_states_cavgs`. Three of them took 21, 56
 and 3 minutes (6vxx, `nparts=2`, three states; measured 2026-12-22); the cases run side by side. Phase 0 runs the set
 twice on the base; what the base does not repeat is excluded there and never later.
+
+**The fast form** (Phases 0 to 2, decision 10). After each subject moved: build, fast gate, the three-state case. At a
+phase's end: `6vxx` and the three builds. Once, on the final tree: streptavidin with `nparts=2`, the card records, and
+three pairs of streptavidin on the card for the time. The base runs each case once: its repeats were byte-identical in
+`gpu_whole_run_flow`; a difference is first checked by repeating the base. The shared-memory streptavidin case and the
+four programs of the other commanders wait for the later run.
 
 **Card records**, `mlx=yes`: two runs of one seed repeat every recorded number through stage 4 (measured in
 `gpu_whole_run_flow`). The candidate has to equal the base there on beta-galactosidase and streptavidin.
@@ -125,7 +140,10 @@ Before launch: about 40 GB free on the data volume, the floor of the last run he
 
 ## 7. Phases
 
-- **Phase 0, the base.** The three builds with their gates; the identity set twice; the card records twice; the time
+- **Phase 0, the base, fast form.** The Release build with MLX and its gate; the base's `6vxx`, three-state and
+  streptavidin `nparts=2` cases started in the background; section 1's table for the three files.
+  Exit: the build passes, the cases run, the table is in Progress. Phase 1 does not wait for the cases.
+- **Phase 0 of the later run.** The three builds with their gates; the identity set twice; the card records twice; the time
   block; the length and ledger tables again on this base; the reads and writes of the project counted per iteration;
   the import tool and the object comparison tried on ten files of different kinds, one of them with a renamed import and
   one with operators.
@@ -133,11 +151,11 @@ Before launch: about 40 GB free on the data volume, the floor of the last run he
 - **Phase 1, the PCG master.** `rec3D_master_exec` becomes `rec3D_master` with submodules for the trailing chain, the
   atomic prior, the half jobs, and the final and diagnostic products. `simple_trail_chain_manifest` and
   `simple_rec_trail_store` are looked at first: what they own already is called, not copied.
-  Exit: decision 4 holds for the module; identity set, card records, `unit_reconstruction` and `lib_reconstruction`
-  pass.
+  Exit: decision 4 holds for the module; the fast form's checks, `unit_reconstruction` and `lib_reconstruction` pass.
 - **Phase 2, the matcher and the iteration.** `refine3D_exec`, `distr_initialize`, `distr_execute_iteration` and
   `inmem_execute_iteration`. The benchmark writer leaves the matcher. What the two iterations share is written once.
-  Exit: as Phase 1, with `unit_cart_align3D`, `unit_pftc_align2D3D` and `lib_polar_matching`.
+  Exit: as Phase 1, with `unit_cart_align3D`, `unit_pftc_align2D3D` and `lib_polar_matching`; the fast form's final
+  checks; the report, the diff against the base and a commit message.
 - **Phase 3, solve3D.** The bodies of `exec_solve3D` and `exec_solve3D_cavgs` move to `src/main/solve`, the add-on's
   steps to a submodule of their own. `run_refine3D` and the entries for selection and reprojection are made, and
   `simple_solve3D_utils` stops calling commanders for them.
