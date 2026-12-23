@@ -93,7 +93,7 @@ The tree runs in one of two forms:
   refuses a run folder that already holds `flex_tree`).
 
 A node's refinement stages reuse its fit's noise estimate instead of each computing its own, and
-a child's fit makes its state maps at box 64, the box of the pass that uses them.
+a child's fit makes its state maps at the box of the pass that uses them.
 
 A node's stage projects hold only its own particles, so what a node writes scales with its size
 rather than with the whole input project. Each particle keeps its row number in the input project,
@@ -121,21 +121,22 @@ from them.
 ## Fixed values
 
 - Fit (step 2): the flex_pca keys given to the tree, `lp` among them.
-- State maps (step 3): one pass at 15 Å, box 64, 2,500 directions; the maps at the full box.
+- State maps (step 3): one pass at 15 Å, 2,500 directions; the maps at the full box.
 - Seeds (step 4): each end holds 15,000 particles or a sixth of the node, whichever is smaller;
-  the seed maps at box 64.
-- Assignment (step 5): first pass 15 Å, box 64, three iterations; the states reconstructed at box
-  88; second pass 10 Å, box 88, three iterations. Both passes search 1,000 directions by the image
+  the seed maps at the first pass's box.
+- Assignment (step 5): first pass 15 Å, three iterations; the states reconstructed at the second
+  pass's box; second pass 10 Å, three iterations. Both passes search 1,000 directions by the image
   posterior and refine each view continuously (`cont_view`).
+- Boxes: every working box follows from its pass's resolution limit: the smallest FFT-friendly box
+  that holds the Fourier shells to that limit. The fit works at the second pass's box. With `lp`
+  given, the passes run at 1.5 × `lp` and `lp`.
 - Particle floor (`minpop`): 3,000 particles by default; the root always runs.
 - Depth cap (`maxdepth`): off by default. The root is depth 1, so `maxdepth=1` runs the root alone
   (its children are leaves) and `maxdepth=2` runs the root and its children.
 
 ## Open points
 
-- The resolution limits and boxes of the passes are fixed. The boxes are in pixels, so how fine a
-  pass can go depends on the size of the particle box in Å: with a 650 Å box, boxes 64 and 88
-  cannot reach 15 Å and 10 Å.
+- The resolution limits of the passes are fixed unless `lp` is given.
 - The stop test above.
 - Rare states that do not lie along a node's leading coordinate are not what the tree looks for;
   they need a separate tool.

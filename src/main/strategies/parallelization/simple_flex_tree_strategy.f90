@@ -29,7 +29,7 @@ type, abstract :: flex_tree_strategy
     integer                            :: nrows = 0, part_nthr = 0, node_np = 0, ncores = 0, maxthr = 0, memcap = 0, node_mem = 0
     integer                            :: minpop = 3000          ! the tree's own default (the global one is cls_expansion's)
     real                               :: lp_a = 15., lp_b = 10. ! refinement lp of stA0/stage A and of stage B (A)
-    integer                            :: box_a = 64, box_b = 88 ! their working boxes
+    integer                            :: box_a = 0, box_b = 0   ! their working boxes, from their lp (tree_init)
     logical                            :: initialized  = .false.
     logical                            :: completed    = .false.
     logical                            :: l_controller = .false. ! the distributed controller: its delivery runs as queue jobs
@@ -129,26 +129,24 @@ contains
         call self%tree%new(nroots=1)
         call self%initialize_root(params)
         if( cline%defined('minpop') ) self%minpop = params%minpop
-        ! stage B refines at the user's lp, stA0/stage A at 1.5x, each on a box from its lp; no lp keeps 15/10 A at 64/88
+        ! stage B refines at the user's lp (10 A without one), stA0/stage A at 1.5x; every working box follows from its lp
         if( cline%defined('lp') )then
-            self%lp_b  = cline%get_rarg('lp')
-            self%lp_a  = 1.5 * self%lp_b
-            self%box_a = stage_box(params, self%lp_a)
-            self%box_b = stage_box(params, self%lp_b)
+            self%lp_b = cline%get_rarg('lp')
+            self%lp_a = 1.5 * self%lp_b
         endif
+        self%box_a = lp_box(params, self%lp_a)
+        self%box_b = lp_box(params, self%lp_b)
         self%initialized = .true.
         self%completed   = .false.
     end subroutine tree_init
 
-    integer function stage_box( params, lp ) result( box_crop )
-        use simple_magic_boxes, only: autoscale
-        use simple_defs,        only: LP2SMPDFAC
+    ! The working box of a band: the smallest magic box that holds the Fourier shells to lp, never above the particle box
+    integer function lp_box( params, lp ) result( box_crop )
+        use simple_magic_boxes, only: find_larger_magic_box
         type(parameters), intent(in) :: params
         real,             intent(in) :: lp
-        real :: smpd_crop, scale
-        call autoscale(params%box, params%smpd, lp * LP2SMPDFAC, box_crop, smpd_crop, scale, minbox=64)
-        box_crop = min(box_crop, params%box)
-    end function stage_box
+        box_crop = min(params%box, find_larger_magic_box(2 * ceiling(real(params%box) * params%smpd / lp)))
+    end function lp_box
 
     subroutine inmem_initialize( self, params, build, cline )
         class(flex_tree_inmem_strategy), intent(inout) :: self
@@ -651,6 +649,7 @@ contains
                 call flex_cline%copy_arg(cline, trim(keys(i)))
             enddo
             call flex_cline%set('vol1', mean)
+            call flex_cline%set('box_crop', self%box_b)
             call flex_cline%set('rec_states', 'yes')
             if( ROOT_MASK_GROUPS .and. .not. l_focused ) call flex_cline%set('rec_states', 'no')
             ! a focused fit's (a child's, the root's fflex) state maps feed only stA0, at its box
