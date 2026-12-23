@@ -1,6 +1,6 @@
 ---
 name: simple-frac-update-trailing
-description: Use when studying, explaining, or modifying SIMPLE's fractional-update and trailing-reconstruction workflow, including update_frac sampling, sampled/updatecnt bookkeeping, the particle buffer and cropped records feeding partial reconstruction, the per-state trailing accumulator chain and its population blend in the PCG master, downsampling compatibility, and stage-to-stage previous-artifact contracts.
+description: Use when studying, explaining, or modifying SIMPLE's fractional-update and trailing-reconstruction workflow, including update_frac sampling, sampled/updatecnt bookkeeping, the particle buffer and kept spectra feeding partial reconstruction, the per-state trailing accumulator chain and its population blend in the PCG master, downsampling compatibility, and stage-to-stage previous-artifact contracts.
 ---
 
 # SIMPLE Fractional Update and Trailing Reconstruction
@@ -13,10 +13,10 @@ downsampling changes, and previous-artifact compatibility.
 - Treat the current fractional-update path as the reference behavior. Particle
   selection, partial reconstruction production, trailing reconstruction, FSC
   estimation, and next-stage handoff are separate responsibilities.
-- Preserve the reconstruction read contract. A 3D pass reads its share once
-  into the pass buffer, and the reconstruction after the assignment barrier
-  copies its images from it; with `box_crop < box` the search batches keep
-  cropped observations as records and the reconstruction takes them
+- Preserve the reconstruction read contract. A 3D pass reads its share at most
+  once into the pass buffer, and the reconstruction after the assignment barrier
+  copies its images from it; a polar pass with `box_crop < box` keeps the
+  particles' cropped spectra and the reconstruction takes its observations from them
   (`simple_matcher_ptcl_io.f90`, `AI_notes/policies/particle_read_path_policy.md`).
 - Do not solve producer/consumer mismatches at the reader by accepting
   incompatible previous artifacts. The producing stage must write the artifact

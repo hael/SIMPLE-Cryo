@@ -189,8 +189,8 @@ In `src/main/strategies/search/simple_strategy3D_matcher_setup.f90`
   was never sampled)
 - the pipeline fills, draws and searches on the same prepared batch, so search
   and assignment operate on the exact same particles
-- the reconstruction of the subset copies the images (or cropped records) the
-  search pass read into the pass buffer instead of re-reading stacks
+- the reconstruction of the subset takes the images of the pass buffer or the
+  pass's kept cropped spectra instead of re-reading stacks
 
 This is the most important contract in the whole workflow.
 

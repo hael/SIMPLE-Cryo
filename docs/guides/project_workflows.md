@@ -128,8 +128,8 @@ simple_exec prg=solve3D pgrp=c1 mskdiam=180 nthr=40
 On the local queue (`qsys_name=local`, the `SIMPLE_QSYS` the installation sets) a program given `nparts` runs
 its parts on resident lanes: as many long-lived worker processes as `ncunits` (default `nparts`, at most
 `nparts`), of `nthr` threads each (without `nthr`, the node's cores divided evenly over them), unpinned (the
-operating system spreads their threads), started with the first parts and ended with the program. Each lane takes the next part when it frees; no part scripts are written. `script=yes` still
-writes a submission script and starts no lane; the cluster queues (`slurm`, `pbs`, `lsf`, `sge`) submit one
+operating system spreads their threads), started with the first parts and ended with the program. Each lane takes the
+next part when it frees; no part scripts are written. `script=yes` still writes a submission script and starts no lane; the cluster queues (`slurm`, `pbs`, `lsf`, `sge`) submit one
 script per part.
 
 A `refine3D` run with several states uses the lanes a second time in every iteration. After the parts have
@@ -137,6 +137,14 @@ finished, each lane reconstructs one state, so the states are reconstructed side
 another. On the GPU route the lanes share the card's memory: when it does not hold every state's reconstruction at
 once, the lanes take the card in turn, and the log says how many work at a time. A run with one state, and a run
 on a cluster queue, reconstruct in the master as before.
+
+With `nstarts` above 1, `solve3D` runs the random starts of its first stage side by side on the lanes, as many at once
+as the cores, the memory and, on the GPU route, the card hold. Each start has a directory of its own,
+`stage1_start1`, `stage1_start2` and so on, with its log. On a cluster queue the starts run one after another.
+
+While a program runs, a lane keeps the particles it prepared in memory for its next iteration and reads only those
+that are new to it. It gives the memory back between stages. Do not change or replace the particle stacks of a
+running job.
 
 The master and its parts take turns, so the master uses every core it may run on, under `ncpus`. A part counts as
 done only when it reports that it finished: a part that ends without that report, even with exit status 0, or that

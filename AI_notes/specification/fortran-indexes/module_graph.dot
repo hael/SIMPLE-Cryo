@@ -550,6 +550,7 @@ digraph module_graph {
   "simple_ptcl_sieve";
   "simple_ptcl_sieve2";
   "simple_ptcl_sieve_utils";
+  "simple_ptcl_spectra";
   "simple_ptcl_subset";
   "simple_ptcl_subset_tester";
   "simple_qsys_async_job";
@@ -564,6 +565,7 @@ digraph module_graph {
   "simple_qsys_lsf";
   "simple_qsys_pbs";
   "simple_qsys_persistent_worker";
+  "simple_qsys_process_pool";
   "simple_qsys_resident";
   "simple_qsys_resident_frame";
   "simple_qsys_resident_lane";
@@ -605,6 +607,7 @@ digraph module_graph {
   "simple_refine3D_local_tester";
   "simple_refine3D_provenance";
   "simple_refine3D_stage_plan";
+  "simple_refine3D_starts";
   "simple_refine3D_startup";
   "simple_refine3D_states_controller";
   "simple_refine3D_strategy";
@@ -1401,6 +1404,7 @@ digraph module_graph {
   "simple_cmdline_tester" -> "simple_defs";
   "simple_cmdline_tester" -> "simple_string";
   "simple_cmdline_tester" -> "simple_string_utils";
+  "simple_cmdline_tester" -> "simple_syslib";
   "simple_cmdline_tester" -> "simple_test_utils";
   "simple_commander_base" -> "simple_cmdline";
   "simple_commander_base" -> "simple_core_module_api";
@@ -1730,6 +1734,7 @@ digraph module_graph {
   "simple_commanders_refine3D" -> "simple_refine3d_fnames";
   "simple_commanders_refine3D" -> "simple_refine3d_provenance";
   "simple_commanders_refine3D" -> "simple_refine3d_stage_plan";
+  "simple_commanders_refine3D" -> "simple_refine3d_starts";
   "simple_commanders_refine3D" -> "simple_refine3d_states_controller";
   "simple_commanders_refine3D" -> "simple_refine3d_strategy";
   "simple_commanders_refine3D" -> "simple_refine3d_workflow_controller";
@@ -1859,6 +1864,7 @@ digraph module_graph {
   "simple_commanders_solve3D" -> "simple_ui";
   "simple_commanders_solve3D" -> "simple_ui_program";
   "simple_commanders_solve3D" -> "simple_view_partition_sampling";
+  "simple_commanders_solve3D" -> "simple_vol_pproc_policy";
   "simple_commanders_starproject" -> "simple_commanders_api";
   "simple_commanders_starproject" -> "simple_jiffys";
   "simple_commanders_starproject" -> "simple_starproject";
@@ -2087,6 +2093,7 @@ digraph module_graph {
   "simple_commanders_test_class" -> "simple_ptcl_prep_device_tester";
   "simple_commanders_test_class" -> "simple_ptcl_sieve";
   "simple_commanders_test_class" -> "simple_ptcl_sieve2";
+  "simple_commanders_test_class" -> "simple_ptcl_spectra";
   "simple_commanders_test_class" -> "simple_ptcl_subset_tester";
   "simple_commanders_test_class" -> "simple_qsys_ctrl";
   "simple_commanders_test_class" -> "simple_qsys_env";
@@ -2122,6 +2129,7 @@ digraph module_graph {
   "simple_commanders_test_class" -> "simple_solve3d_addon_report_tester";
   "simple_commanders_test_class" -> "simple_solve3d_manifest_tester";
   "simple_commanders_test_class" -> "simple_solve3d_reseed_tester";
+  "simple_commanders_test_class" -> "simple_solve3d_starts";
   "simple_commanders_test_class" -> "simple_solve3d_symmetry_tester";
   "simple_commanders_test_class" -> "simple_sp_project_tester";
   "simple_commanders_test_class" -> "simple_srch_sort_loc_tester";
@@ -4017,6 +4025,7 @@ digraph module_graph {
   "simple_master_layout" -> "simple_allocation_record";
   "simple_master_layout" -> "simple_cmdline";
   "simple_master_layout" -> "simple_defs";
+  "simple_master_layout" -> "simple_map_reduce";
   "simple_master_layout" -> "simple_node";
   "simple_master_layout" -> "simple_parameters";
   "simple_master_layout" -> "simple_qsys_funs";
@@ -4129,6 +4138,8 @@ digraph module_graph {
   "simple_matcher_ptcl_io" -> "simple_image";
   "simple_matcher_ptcl_io" -> "simple_image_slab";
   "simple_matcher_ptcl_io" -> "simple_pftc_srch_api";
+  "simple_matcher_ptcl_io" -> "simple_ptcl_spectra";
+  "simple_matcher_ptcl_io" -> "simple_qsys_resident_lane";
   "simple_matcher_ptcl_io" -> "simple_stack_read_session";
   "simple_matcher_ptcl_io" -> "simple_syslib";
   "simple_matcher_ptcl_io" -> "simple_test_utils";
@@ -4376,6 +4387,7 @@ digraph module_graph {
   "simple_node" -> "simple_defs_resources";
   "simple_node" -> "simple_gpu_device";
   "simple_node" -> "simple_map_reduce";
+  "simple_node" -> "simple_qsys_process_pool";
   "simple_node" -> "simple_string";
   "simple_node" -> "simple_string_utils";
   "simple_node" -> "simple_syslib";
@@ -4436,6 +4448,7 @@ digraph module_graph {
   "simple_nu_state_filter" -> "simple_refine3d_fnames";
   "simple_nu_state_filter" -> "simple_string_utils";
   "simple_nu_state_filter" -> "simple_vol_pproc_policy";
+  "simple_nu_state_filter" -> "simple_volume_writer";
   "simple_nu_state_filter_tester" -> "simple_butterworth";
   "simple_nu_state_filter_tester" -> "simple_defs";
   "simple_nu_state_filter_tester" -> "simple_image";
@@ -5371,6 +5384,17 @@ digraph module_graph {
   "simple_ptcl_sieve_utils" -> "simple_string";
   "simple_ptcl_sieve_utils" -> "simple_string_utils";
   "simple_ptcl_sieve_utils" -> "simple_type_defs";
+  "simple_ptcl_spectra" -> "iso_c_binding";
+  "simple_ptcl_spectra" -> "iso_fortran_env";
+  "simple_ptcl_spectra" -> "simple_ctf";
+  "simple_ptcl_spectra" -> "simple_error";
+  "simple_ptcl_spectra" -> "simple_image";
+  "simple_ptcl_spectra" -> "simple_memoize_ft_maps";
+  "simple_ptcl_spectra" -> "simple_rnd";
+  "simple_ptcl_spectra" -> "simple_string";
+  "simple_ptcl_spectra" -> "simple_syslib";
+  "simple_ptcl_spectra" -> "simple_test_utils";
+  "simple_ptcl_spectra" -> "simple_type_defs";
   "simple_ptcl_subset" -> "ieee_arithmetic";
   "simple_ptcl_subset" -> "simple_eo_partition";
   "simple_ptcl_subset" -> "simple_error";
@@ -5442,6 +5466,7 @@ digraph module_graph {
   "simple_qsys_env" -> "simple_qsys_lsf";
   "simple_qsys_env" -> "simple_qsys_pbs";
   "simple_qsys_env" -> "simple_qsys_persistent_worker";
+  "simple_qsys_env" -> "simple_qsys_process_pool";
   "simple_qsys_env" -> "simple_qsys_resident";
   "simple_qsys_env" -> "simple_qsys_sge";
   "simple_qsys_env" -> "simple_qsys_slurm";
@@ -5476,6 +5501,10 @@ digraph module_graph {
   "simple_qsys_persistent_worker" -> "simple_core_module_api";
   "simple_qsys_persistent_worker" -> "simple_persistent_worker_server";
   "simple_qsys_persistent_worker" -> "simple_qsys_base";
+  "simple_qsys_process_pool" -> "iso_fortran_env";
+  "simple_qsys_process_pool" -> "simple_error";
+  "simple_qsys_process_pool" -> "simple_qsys_resident";
+  "simple_qsys_process_pool" -> "simple_string";
   "simple_qsys_resident" -> "iso_c_binding";
   "simple_qsys_resident" -> "iso_fortran_env";
   "simple_qsys_resident" -> "simple_chash";
@@ -5580,6 +5609,7 @@ digraph module_graph {
   "simple_rec3D_master" -> "simple_halfmap_diagnostics";
   "simple_rec3D_master" -> "simple_image";
   "simple_rec3D_master" -> "simple_image_msk";
+  "simple_rec3D_master" -> "simple_map_reduce";
   "simple_rec3D_master" -> "simple_master_gpu_pass";
   "simple_rec3D_master" -> "simple_math_ft";
   "simple_rec3D_master" -> "simple_memory_monitor";
@@ -5925,6 +5955,7 @@ digraph module_graph {
   "simple_refine3D_demand" -> "simple_polarft_calc";
   "simple_refine3D_demand" -> "simple_projector_device";
   "simple_refine3D_demand" -> "simple_ptcl_prep_device";
+  "simple_refine3D_demand" -> "simple_ptcl_spectra";
   "simple_refine3D_demand" -> "simple_rec3d_exec";
   "simple_refine3D_demand" -> "simple_rec_device";
   "simple_refine3D_demand" -> "simple_rec_device_factory";
@@ -5989,6 +6020,21 @@ digraph module_graph {
   "simple_refine3D_stage_plan" -> "simple_estimate_ssnr";
   "simple_refine3D_stage_plan" -> "simple_math_ft";
   "simple_refine3D_stage_plan" -> "simple_type_defs";
+  "simple_refine3D_starts" -> "simple_chash";
+  "simple_refine3D_starts" -> "simple_cmdline";
+  "simple_refine3D_starts" -> "simple_commander_base";
+  "simple_refine3D_starts" -> "simple_defs";
+  "simple_refine3D_starts" -> "simple_error";
+  "simple_refine3D_starts" -> "simple_fileio";
+  "simple_refine3D_starts" -> "simple_parameters";
+  "simple_refine3D_starts" -> "simple_qsys_ctrl";
+  "simple_refine3D_starts" -> "simple_qsys_env";
+  "simple_refine3D_starts" -> "simple_qsys_resident_lane";
+  "simple_refine3D_starts" -> "simple_refine3d_demand";
+  "simple_refine3D_starts" -> "simple_resource_plan";
+  "simple_refine3D_starts" -> "simple_string";
+  "simple_refine3D_starts" -> "simple_string_utils";
+  "simple_refine3D_starts" -> "simple_syslib";
   "simple_refine3D_startup" -> "simple_cmdline";
   "simple_refine3D_startup" -> "simple_parameters";
   "simple_refine3D_startup" -> "simple_string";
@@ -6050,6 +6096,7 @@ digraph module_graph {
   "simple_refine3D_strategy" -> "simple_image";
   "simple_refine3D_strategy" -> "simple_imghead";
   "simple_refine3D_strategy" -> "simple_magic_boxes";
+  "simple_refine3D_strategy" -> "simple_map_reduce";
   "simple_refine3D_strategy" -> "simple_master_gpu_pass";
   "simple_refine3D_strategy" -> "simple_master_layout";
   "simple_refine3D_strategy" -> "simple_matcher_ptcl_io";
@@ -6090,6 +6137,7 @@ digraph module_graph {
   "simple_refine3D_strategy" -> "simple_test_flex_phantom_fixture";
   "simple_refine3D_strategy" -> "simple_test_utils";
   "simple_refine3D_strategy" -> "simple_trail_chain_manifest";
+  "simple_refine3D_strategy" -> "simple_volume_writer";
   "simple_refine3D_workflow_controller" -> "simple_cmdline";
   "simple_refine3D_workflow_controller" -> "simple_defs";
   "simple_refine3D_workflow_controller" -> "simple_defs_fname";
@@ -6377,12 +6425,22 @@ digraph module_graph {
   "simple_solve3D_reseed_tester" -> "simple_sym";
   "simple_solve3D_reseed_tester" -> "simple_test_utils";
   "simple_solve3D_reseed_tester" -> "simple_type_defs";
+  "simple_solve3D_starts" -> "simple_bench_io";
   "simple_solve3D_starts" -> "simple_cmdline";
+  "simple_solve3D_starts" -> "simple_commander_base";
   "simple_solve3D_starts" -> "simple_core_module_api";
+  "simple_solve3D_starts" -> "simple_defs_consensus";
   "simple_solve3D_starts" -> "simple_defs_solve3d";
-  "simple_solve3D_starts" -> "simple_dock_vols";
-  "simple_solve3D_starts" -> "simple_image";
-  "simple_solve3D_starts" -> "simple_volpair_metrics";
+  "simple_solve3D_starts" -> "simple_ori";
+  "simple_solve3D_starts" -> "simple_ori_utils";
+  "simple_solve3D_starts" -> "simple_oris";
+  "simple_solve3D_starts" -> "simple_projfile_utils";
+  "simple_solve3D_starts" -> "simple_ptcl_consensus";
+  "simple_solve3D_starts" -> "simple_refine3d_starts";
+  "simple_solve3D_starts" -> "simple_rnd";
+  "simple_solve3D_starts" -> "simple_sp_project";
+  "simple_solve3D_starts" -> "simple_sym";
+  "simple_solve3D_starts" -> "simple_test_utils";
   "simple_solve3D_symmetry_tester" -> "simple_cmdline";
   "simple_solve3D_symmetry_tester" -> "simple_commanders_rec";
   "simple_solve3D_symmetry_tester" -> "simple_fileio";
@@ -7157,6 +7215,7 @@ digraph module_graph {
   "simple_stream_master_stage" -> "simple_persistent_worker_server";
   "simple_stream_master_stage" -> "simple_qsys_env";
   "simple_stream_master_stage" -> "simple_qsys_job_record";
+  "simple_stream_master_stage" -> "simple_qsys_process_pool";
   "simple_stream_master_stage" -> "simple_stream_master_stage_ids";
   "simple_stream_master_stage" -> "simple_stream_pipe";
   "simple_stream_master_stage" -> "simple_string";

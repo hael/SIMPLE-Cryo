@@ -40,6 +40,11 @@ Silent ones first.
   description), sigma2 prepare, workers, `merge_prob_readouts`, `merge_algndocs`,
   `run_distributed_cavg_assembly`, commit, convergence (it reads the `res` that `cavger_gen2Dclassdoc`
   writes), the field in `distr_finalize_iteration`.
+- A state's display may still be being written when the assembly returns: the refine3D strategy owns the writer
+  (`map_writer`) and joins it at the iteration's end. Read no display before that.
+- Nothing of a run stays in a resident lane after it. `lane_hold` is released by the run's own last job to the lane;
+  the kept spectra go at REST, which calls the `resident_rest_handler` that `simple_private_exec` supplies. State a
+  new job keeps in its lane is dropped there.
 - The blend, the sigma2 commit and convergence read the master's particle field in memory: merge first.
 - Shared-memory refine3D rebuilds `params` and the builder from the file every iteration: a field change
   not written by `inmem_finalize_iteration` is lost. The commanders it runs read the file: write the field

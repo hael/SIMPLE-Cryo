@@ -70,7 +70,7 @@ A part's share of the device is one rule on both paths (`gpu_budget`): the devic
 | `allocation_record` (`simple_allocation_record.f90`) | a part's allocation as text, carried in its resident lane's JOB and read back by the part |
 | `simple_resource_records.f90` | the `RESOURCES` bench records |
 | `qsys_lanes` (`src/utils/qsys/simple_qsys_lanes.f90`) | the lane table: plain data the resident lanes start from and the controller sends parts to; it knows no GPU, matcher or memory |
-| the process's pool (`src/utils/qsys/simple_qsys_process_pool.f90`) | the resident lanes themselves: one pool per process, borrowed by every `qsys_env` and stopped by the programs' ends. A lane keeps its process id from its start to that end; a layout with more lanes starts the missing ones, one with fewer leaves the others idle, and at a run's end (`rest`) each lane gives its freed heap back |
+| the process's pool (`src/utils/qsys/simple_qsys_process_pool.f90`) | the resident lanes themselves: one pool per process, borrowed by every `qsys_env` and stopped by the programs' ends. A lane keeps its process id from its start to that end; a layout with more lanes starts the missing ones, one with fewer leaves the others idle, and at a run's end (`rest`) each lane drops the particle spectra it kept and gives its freed heap back |
 
 Constants are in `src/defs/simple_defs_resources.f90`: the reserve of 10 % of host memory, the safety factors
 per role, the headroom of 1.05 on them, one part per lane, and the least threads of a lane's team where `nthr` is

@@ -67,8 +67,8 @@ This is not a final reference yet. It is the current fractional update,
 partitioned for assembly.
 
 The reconstruction takes its images from the pass buffer the search filled
-(`fill_pass_buffer`), or, with `box_crop < box`, from the cropped records the
-search batches made (`take_records`, `get_rec_observation`). Over budget the
+(`fill_pass_buffer`), or, with `box_crop < box`, from the cropped spectra the
+pass keeps (`fill_pass_spectra`, `take_records`, `get_rec_observation`). Over budget the
 buffer stays empty and the reconstruction reads the stacks once. Do not add a
 second full particle pass to lower peak memory unless the performance policy
 explicitly changes.

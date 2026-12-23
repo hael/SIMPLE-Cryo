@@ -101,8 +101,8 @@ Then answer the user request in this order:
   seeding, normal iteration, the sticky subset's release, the terminal
   missing-update pass, or trailing reconstruction.
 - Preserve the reconstruction read contract: the reconstruction of the sampled
-  subset copies the images (or cropped records) the search pass already read
-  into the pass buffer. Do not add a second particle-stack pass unless the
+  subset takes the images in the pass buffer or the cropped spectra the pass
+  keeps, which a resident lane carries over to its next pass. Do not add a second particle-stack pass unless the
   repository policy explicitly changes.
 
 ## File-Driven Workflow

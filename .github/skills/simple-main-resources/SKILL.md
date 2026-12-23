@@ -61,7 +61,9 @@ gave.
 - `simple_refine3D_demand.f90`: `refine3D_part_demand`, `refine3D_master_demand`, `refine3D_final_demand`, and
   the planning entries: `plan_allowed` (the route from `mlx`, the team from `nthr`, the lane count from the most
   down), `plan_refine3D` (a `refine3D` run, charged an iteration), `plan_children` (the `solve3D` children that do
-  not plan, charged a reconstruction at the particles' box) and `admit_refine3D`.
+  not plan, charged a reconstruction at the particles' box), `plan_refine3D_starts` (how many stage-1 starts of
+  `solve3D` run at once) and `admit_refine3D`. A cropped part is charged its kept spectra (`ptcl_spectra_bytes`) on
+  both routes, and so is an assembly on a lane, which holds them meanwhile.
 - `simple_resource_plan.f90`: `resource_plan` (`new` for one lane count on one route, tried from `most_lanes`
   down by the caller, `admit` per iteration, `allocation`, `fill_lanes` into the `qsys_lanes` table, `describe`)
   and `check_plan_keys`, the masters' refusal of `ncunits` under `nparts=0`.

@@ -105,13 +105,14 @@ Preserve that split when refactoring.
   header is the authority for the matching band. Volume assembly never
   refreshes matcher references.
 - Preserve the particle read contract (`AI_notes/policies/particle_read_path_policy.md`):
-  a 3D search pass reads its share once into the pass buffer
+  a 3D search pass reads its share at most once, into the pass buffer
   (`fill_pass_buffer`, `simple_matcher_ptcl_io.f90`), and the reconstruction
-  after the assignment barrier copies from it. With `box_crop < box` the search
-  batches keep cropped observations as records (`open_record_buffer`,
-  `put_record`, `seal_record_buffer`) and the reconstruction takes
-  them (`take_records`, `get_rec_observation`). Over budget the buffer stays
-  empty and each phase reads the stacks once; outputs are the same.
+  after the assignment barrier copies from it. A polar pass with `box_crop < box`
+  keeps the particles' cropped, unshifted spectra instead (`fill_pass_spectra`,
+  `ptcl_spectra`): the batches shift them, the reconstruction takes its
+  observations from them (`take_records`, `get_rec_observation`), and a resident
+  lane keeps them for its next pass. Over budget nothing is kept and each phase
+  reads the stacks once; outputs are the same.
 - Preserve artifact handoffs: the parts' readout records
   (`prob_readout_part<NN>.txt`, `refine=prob*`), partition-local partial
   reconstructions, the reprojection model files, state volumes, even/odd

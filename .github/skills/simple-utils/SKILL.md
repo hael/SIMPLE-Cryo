@@ -15,7 +15,7 @@ Choose the folder that owns the operation. The [library owners table](../simple-
 | `text/` | The string type, conversions and quoting. |
 | `structs/` | Hash tables, lists and trees. |
 | `parallel/` | Contiguous work partitions and the even division of cores over lanes (`simple_map_reduce`), and the guard of dynamic OpenMP loop starts. |
-| `qsys/` | Queue backends, job submission and execution environments, which consume the partitions from `parallel/`; the POSIX child-process lifecycle (`simple_forked_process`), a part's allocation record and the process memory monitor (`simple_memory_monitor`). |
+| `qsys/` | Queue backends, job submission and execution environments, which consume the partitions from `parallel/`; the resident lanes, one pool per process (`simple_qsys_process_pool`) that every `qsys_env` borrows and the program's end stops, a lane keeping its process id until then; the POSIX child-process lifecycle (`simple_forked_process`), a part's allocation record and the process memory monitor (`simple_memory_monitor`). |
 | `comm/` | TCP sockets, HTTP and stream communication. |
 | `persistent_worker/` | The server that assigns tasks to workers. Its `message/` folder defines the task, heartbeat, status and termination messages. |
 | `gui/` | Assembling and communicating GUI updates. `metadata/` owns the data types, with stream-stage payloads under `metadata/stream/`. |

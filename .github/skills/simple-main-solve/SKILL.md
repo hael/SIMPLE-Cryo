@@ -14,6 +14,11 @@ run manifest and add-on report, and the state assignment used by stream stage p0
 - Initialize run state at every entry. `exec_solve3D_addon` runs solve3D in process, so the
   command lines, `lpinfo`, `update_frac` and override flags in `simple_solve3D_utils` survive
   between calls. Keep new run state on the owning instance.
+- With `nstarts > 1` each start of stage 1 is one job on one resident lane, a shared-memory `refine3D` in its own
+  directory `stage1_start<k>` (`simple_solve3D_starts.f90`, `simple_refine3D_starts.f90`). The master draws every
+  start's orientations and noise before any runs and alone writes the run's project. The matching score over the
+  shared particles picks the start that continues; the others count as far as their poses agree with it. No map is
+  docked.
 - Record a key that shapes the solution in `MANIFEST_INPUT_KEYS`. Include it in `MANIFEST_REPLAY_KEYS`
   when the add-on must replay it.
 

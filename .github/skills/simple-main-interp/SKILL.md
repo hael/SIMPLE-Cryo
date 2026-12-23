@@ -7,8 +7,8 @@ description: Use when working in SIMPLE's src/main/interp subsystem, including t
 
 Owns the Kaiser-Bessel kernel (`kbinterpol`), the gridding corrections that undo it
 (`simple_gridding`), window functions (`winfuns`, `edges_sqwins`) and the neutral Cartesian lattice
-layer (`simple_cartesian_fourier`) shared by the PCG code (`volume/`), the record buffer
-(`strategies/search`) and the Cartesian calculator (`cftc/`). It evaluates kernels and single gathers;
+layer (`simple_cartesian_fourier`) shared by the PCG code (`volume/`), the reconstruction's
+observations (`builder/simple_matcher_ptcl_io.f90`) and the Cartesian calculator (`cftc/`). It evaluates kernels and single gathers;
 loops over a plane or bank live with their owners (polarizer and projector in `image/`, reconstructors
 in `volume/`, class sums in `class/`). Rule set: `AI_notes/policies/KB_Interpolation_Policy.md` (padded
 units, pf^2/pf^3 scales, gather/splat duality); read it before changing a kernel, padding or scale.

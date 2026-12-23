@@ -63,7 +63,7 @@ For public workflow policy, read `AI_notes/policies/3D/refine3D_policy.md` first
   `refine3D_exec`: reads the reprojection model (`read_reprojection_model`),
   reproduces or draws the particle sample (`sample_particles_for_update`),
   under `refine=prob*` opens the pipeline (`begin_pipeline`), fills the pass
-  buffer or opens the record buffer, per batch fills and draws
+  buffer or the missing kept spectra, per batch fills and draws
   (`pipeline_batch`: `fill_tab_range`, `assign_batch`) and runs the search
   under a dynamic OpenMP schedule, closes the assignment after the batches
   (`close_assignment`; a part writes its readout record), writes orientations and sigma2 records,
@@ -74,7 +74,8 @@ For public workflow policy, read `AI_notes/policies/3D/refine3D_policy.md` first
   (`materialize_reprojection_model_from_volumes`, `read_reprojection_model`,
   `adopt_reprojection_model_range`, `read_cart_refvols`).
 - `src/main/builder/simple_matcher_ptcl_io.f90`, `simple_matcher_ptcl_batch.f90`
-  Read sessions, the pass buffer and the cropped-record buffer;
+  Read sessions, the pass buffer and the kept cropped spectra
+  (`fill_pass_spectra`; the store is `simple_ptcl_spectra.f90`);
   `build_batch_particles3D`.
 - `simple_matcher_smpl_and_lplims.f90`
   `set_bp_range3D`, `sample_ptcls4iter3D`, `sample_ptcls4update3D`,

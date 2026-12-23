@@ -486,7 +486,7 @@ contains
         do ibatch = 1, size(pinds), MAXIMGBATCHSZ
             batchlims = [ibatch, min(size(pinds),ibatch+MAXIMGBATCHSZ-1)]
             batchsz   = batchlims(2) - batchlims(1) + 1
-            ! the search's records of a cropped pass are the batch's observations, else the batch is read
+            ! a cropped pass's kept spectra give the batch's observations, else the batch is read
             call read_rec_obs_batch(params, build, rsess, pinds, batchlims, obs, lims2, R*R, y_batch, rt_prep)
             if( l_time ) t_ph = tic()
             call recop%accumulate_batch(y_batch, batchsz, batchlims(1))

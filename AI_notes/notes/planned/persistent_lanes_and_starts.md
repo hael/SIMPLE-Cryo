@@ -1,6 +1,7 @@
 # Lanes that live as long as the run, starts side by side, a shorter assembly
 
-Status, 2026-12-22: under way in the maintainer's checkout. Written against `27dd9feba`; the base is `c0c407653`, the
+Status, 2026-12-23: all five phases done on the M5, see the [report](persistent_lanes_and_starts_report.md); CUDA and Linux
+are open. Written against `27dd9feba`; the base is `c0c407653`, the
 tree with the PCG master, the matcher and the refine3D iteration split into steps. Work on the
 M5 Ultra. Depends on: resident lanes, the particles' flow on the card, the states' assembly on lanes (all on master).
 
@@ -376,3 +377,34 @@ fill and the preparation are still cheaper; what the whole pass does there is wi
 
 Not verified: Linux, CUDA, several states on the card, and how often a noise region changes on other data. Alternating
 runs of the two builds belong to Phase 5's time block.
+
+This phase as committed (`c263dabbc`) had a defect, found in Phase 5: see there.
+
+### Phase 5, 2026-12-23: verification
+
+**A defect of Phase 4, found by the three-state run and fixed.** In a classic `shc` pass over several states with `mlx=yes`
+the host prepares the particles and the card inserts them. The insertion took the pass's kept spectra without asking who
+had made them; the host's have another phase origin than the card's. After the first iteration the three states of the
+`P2_05` set stood at 192, 0 and 192 A at FSC=0.143, against 21 to 23 A in the base and in Phase 3's build. The last stage
+runs at the full box, where nothing is kept, and brought the run back to 6 A, so its end did not show it: it was seen
+because the run took 399 s against 355. Single-state runs on the card prepare and insert on the card and were right, and so
+was the CPU route.
+
+Now the store serves only the route that made its spectra (`serves`), `get_planes` refuses the host's as `get` refuses the
+card's, and an `shc` pass on the card reads its images again for the insertion, as the base did. `test_route_that_asks`
+holds the rule. First iterations of the same command, FSC=0.143 of the three states in A:
+
+| Build | Iteration 1 | Iteration 2 |
+| --- | --- | --- |
+| base | 21.3, 22.6, 21.3 | 21.3, 22.6, 21.3 |
+| Phase 3 | 22.6, 22.6, 21.3 | 21.3, 21.3, 22.6 |
+| Phase 4 as committed | 0, 192, 384 | 0, 384, 384 |
+| fixed | 21.3, 22.6, 22.6 | 21.3, 21.3, 22.6 |
+
+What let it through: Phase 4 listed several states on the card as not verified and was committed all the same. A phase that
+changes who prepares or who inserts runs one case of each pairing of the two before its commit.
+
+**The gates.** Three builds, every suite, the identity set and the time block, on the fixed code; the tables are in the
+report. The identity set is the base's to the byte in all three cases. bgal is 14 % shorter over three pairs. With several
+states on the card the run is not shorter: outside the table its passes are shorter in stages 1 and 2 and equal after, and
+the table had more work in both runs than in the base's two. The time block has fewer pairs than section 6 asks, but for bgal.

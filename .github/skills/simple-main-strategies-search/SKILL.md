@@ -1,6 +1,6 @@
 ---
 name: simple-main-strategies-search
-description: Use when working in SIMPLE's src/main/strategies/search: the refine3D_exec and refine2D_exec matchers (a worker's or a shared-memory pass), particle batches (build_batch_particles2D/3D, read sessions, the particle and record buffers), the probabilistic batch pipeline the matchers run (per-batch fill and keyed draw, the part's readout record), reference preparation (reprojection model, 2D references, the band), a pass's sigma2 preparation, the per-particle 2D/3D strategies (greedy, shc, snhc, inpl, neigh, prob, cont, tseries) and their per-thread state, sampling and low-pass helpers, the classic polar shift map, 3D partial reconstruction, class-average registration utilities.
+description: Use when working in SIMPLE's src/main/strategies/search: the refine3D_exec and refine2D_exec matchers (a worker's or a shared-memory pass), particle batches (build_batch_particles2D/3D, read sessions, the particle buffer and the kept spectra), the probabilistic batch pipeline the matchers run (per-batch fill and keyed draw, the part's readout record), reference preparation (reprojection model, 2D references, the band), a pass's sigma2 preparation, the per-particle 2D/3D strategies (greedy, shc, snhc, inpl, neigh, prob, cont, tseries) and their per-thread state, sampling and low-pass helpers, the classic polar shift map, 3D partial reconstruction, class-average registration utilities.
 ---
 
 # `strategies/search`: the matchers and the per-particle searches
@@ -21,7 +21,7 @@ Silent ones first.
 - 3D pass: `ensure_field_halves` -> `adopt_reprojection_model_range` (Cartesian: `read_cart_refvols`) ->
   sample -> `read_reprojection_model` (`pftc%new`) -> `prep_sigmas_objfun` -> `alloc_ptcl_imgs` ->
   `memoize_refs` -> `prep_strategy3D` -> `begin_pipeline` (prob) -> `fill_pass_buffer` or
-  `open_record_buffer` -> per batch `build_batch_particles3D`, `pipeline_batch` (prob), the loop ->
+  `fill_pass_spectra` -> per batch `build_batch_particles3D`, `pipeline_batch` (prob), the loop ->
   `close_assignment` (prob) -> `write_sigma2`, orientations -> `pftc%kill` (stops if still allocated) ->
   partial reconstructions -> `release_pass_buffer` -> `qsys_declare_part_finished`. 2D: `cavger_new`,
   `cavger_read_all`, `cavger_init_online` -> `set_bp_range2D` -> `prep_pftc4align2D` (`pftc%new`,
@@ -55,9 +55,14 @@ Silent ones first.
 - A worker reproduces the sample (`sample4update_reprod`) whenever the master drew it (probabilistic
   modes, `master_draws_sample*`, the `pose_cont` follow-up) and draws only otherwise.
 - Preparation records each particle's mask (`note_obs_mask`); class sums and 3D reconstruction normalise
-  under the same one (`obs_on_box`). A cropped 3D record (`put_record` in `polarize_batch_particles3D`) is
+  under the same one (`obs_on_box`). A kept spectrum, transformed back, is
   the reconstruction's observation bit for bit (`prep_rec_observation`): change both together.
-  The 3D partial reconstruction's state halves (`rec_state_half`) and the
+- A polar pass at a cropped box keeps spectra (`ptcl_spectra`), and its batches read no image. The host's
+  (`prepspec4align`) and the card's route (`crop`, `prepare_spectra`) each start from the kept crop, and a store
+  one route made never serves the other (`serves`): several states' `shc` under `mlx=yes` prepares on the host and
+  inserts on the card, so its reconstruction reads the images again. A process that holds Cartesian references
+  (shared memory with `pose_cont=yes`) keeps its raw images. A resident lane keeps the store between its jobs until REST.
+- The 3D partial reconstruction's state halves (`rec_state_half`) and the
   batch scoring take each used particle's half from `oris%get_half`, which stops on an `eo = -1`
   particle (in no half; serially, before the parallel regions); only an invalid state is skipped with a
   count.
@@ -75,7 +80,7 @@ Silent ones first.
   submodules `simple_strategy3D_matcher_setup.f90` (sample, batches, references), `_pipeline` (the table),
   `_search` (the batch loop `search_batches`, residuals), `_output` (orientations, partial reconstructions) and
   `_bench`. `simple_matcher_ptcl_batch.f90` (batches, `prep_sigmas_objfun`), `builder/simple_matcher_ptcl_io.f90`
-  (read sessions, particle and record buffers), `simple_matcher_refvol_utils.f90` (3D references),
+  (read sessions, particle buffer, kept spectra), `simple_matcher_refvol_utils.f90` (3D references),
   `simple_matcher_pftc_prep.f90` (2D references), `simple_matcher_smpl_and_lplims.f90` (sampling, band),
   `simple_strategy3D_srch.f90`/`simple_strategy2D_srch.f90` (the per-particle base), `simple_strategy3D_cont.f90`
   (Cartesian `refine=cont`), `class/simple_strategy2D_utils.f90` (class-average registration, clustering) and

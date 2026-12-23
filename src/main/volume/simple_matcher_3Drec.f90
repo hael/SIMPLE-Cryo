@@ -95,7 +95,7 @@ contains
     ! For model comparisons (FLEX's projected model): kfromto, the band (default the sigma2 range of build%esig;
     ! the planes' Nyquist is then capped at it); observation_model, planes holding the whitened observation and
     ! the forward transfer; whiten, whitening by the sigma2 spectra (default with the Euclidean objective).
-    ! records: the cropped observations come from the pass's records (take_records accepted pinds), ptcl_imgs unread.
+    ! records: the cropped observations come from the pass's kept spectra (take_records accepted pinds), ptcl_imgs unread.
     subroutine prep_imgs4rec( params, build, nptcls, ptcl_imgs, pinds, fplanes, crop_imgs, kfromto, &
         &observation_model, whiten, records )
         use simple_image, only: image
