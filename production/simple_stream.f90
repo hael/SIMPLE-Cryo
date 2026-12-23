@@ -9,6 +9,7 @@ use simple_jiffys,                                   only: simple_print_git_vers
 use simple_ui,                                       only: make_ui, list_stream_prgs_in_ui
 use simple_persistent_worker_server,                 only: persistent_worker
 use simple_memory_monitor,                           only: mem_monitor_init, mem_monitor_finish
+use simple_qsys_process_pool,                        only: stop_process_pool
 use simple_commanders_stream_p00_master,             only: commander_stream_p00_master
 use simple_commanders_stream_p01_preprocess,         only: commander_stream_p01_preprocess
 use simple_commanders_stream_p02_assign_optics,      only: commander_stream_p02_assign_optics
@@ -83,6 +84,8 @@ call update_job_descriptions_in_project(string(trim(prg)), cline)
 if( associated(persistent_worker%server) )then
     call persistent_worker%server%kill
 endif
+! the resident lanes of this execution's runs end with it
+call stop_process_pool
 call mem_monitor_finish
 ! close log file
 if( logfhandle .ne. OUTPUT_UNIT )then

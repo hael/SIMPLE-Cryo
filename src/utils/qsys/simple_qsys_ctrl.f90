@@ -909,7 +909,7 @@ contains
                     endif
                     if( done%get_status() /= RESIDENT_JOB_OK )then
                         call fail('lane '//int2str(ilane)//' rejected part '//int2str(ipart)//&
-                            &': its command does not fit the private parser or the lane''s run directory')
+                            &': its command does not fit the private parser or its run directory is not there')
                         return
                     endif
                     self%jobs_done(ipart) = .true.
@@ -1038,7 +1038,7 @@ contains
                     endif
                     if( done%get_status() /= RESIDENT_JOB_OK )then
                         call fail('lane '//int2str(ilane)//' rejected '//label//' '//int2str(ijob)//&
-                            &': its command does not fit the private parser or the lane''s run directory')
+                            &': its command does not fit the private parser or its run directory is not there')
                         return
                     endif
                     jobs(ijob)%t_done     = monotonic_ns()

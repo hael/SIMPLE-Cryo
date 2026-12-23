@@ -680,6 +680,20 @@ int64_t simple_peak_rss_bytes(void)
 /* Current resident set size for the current process, normalized to bytes.
  * Unlike the peak query this value may decrease after phase-local teardown,
  * although an allocator is free to retain released pages. */
+#if defined(__linux__)
+/* the resident set of a process's statm file (bytes), -1 when unreadable */
+static int64_t statm_rss_bytes(const char *path)
+{
+    unsigned long ignored_pages, resident_pages;
+    long  page_size = sysconf(_SC_PAGESIZE);
+    FILE *stream    = fopen(path, "r");
+    if (stream == NULL) return -1;
+    if (fscanf(stream, "%lu %lu", &ignored_pages, &resident_pages) != 2) page_size = -1;
+    fclose(stream);
+    return page_size > 0 ? (int64_t)resident_pages * (int64_t)page_size : -1;
+}
+#endif
+
 int64_t simple_current_rss_bytes(void)
 {
 #if defined(__APPLE__)
@@ -688,19 +702,7 @@ int64_t simple_current_rss_bytes(void)
     if (task_info(mach_task_self(), TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return -1;
     return (int64_t)info.resident_size;
 #elif defined(__linux__)
-    FILE *stream;
-    unsigned long ignored_pages, resident_pages;
-    long page_size;
-    stream = fopen("/proc/self/statm", "r");
-    if (stream == NULL) return -1;
-    if (fscanf(stream, "%lu %lu", &ignored_pages, &resident_pages) != 2) {
-        fclose(stream);
-        return -1;
-    }
-    fclose(stream);
-    page_size = sysconf(_SC_PAGESIZE);
-    if (page_size <= 0) return -1;
-    return (int64_t)resident_pages * (int64_t)page_size;
+    return statm_rss_bytes("/proc/self/statm");
 #else
     return -1;
 #endif
@@ -1922,6 +1924,23 @@ int64_t simple_current_footprint_bytes(void)
 #endif
 }
 
+/* simple_current_footprint_bytes of the process pid, which this user owns; -1 when it is gone or unreadable */
+int64_t simple_process_footprint_bytes(int pid)
+{
+#if defined(__APPLE__)
+    struct rusage_info_v0 usage;
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V0, (rusage_info_t*)&usage) != 0) return -1;
+    return (int64_t)usage.ri_phys_footprint;
+#elif defined(__linux__)
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/statm", pid);
+    return statm_rss_bytes(path);
+#else
+    (void)pid;
+    return -1;
+#endif
+}
+
 /* The least headroom under the process's finite cgroup v2 limits (bytes), -1 without one. kind: 0 not
  * applicable (not Linux), 1 no cgroup v2, 2 no finite limit, 3 finite, 4 the reading failed. */
 int64_t simple_cgroup_headroom_bytes(int *kind)
@@ -2182,6 +2201,8 @@ int simple_reap_child(int pid, int nohang, int *state, int *code)
  * resident lane's part freed is free for the master again; elsewhere nothing. Returns 1 when memory was released. */
 #if defined(__GLIBC__)
 #include <malloc.h>
+#elif defined(__APPLE__)
+#include <malloc/malloc.h>
 #endif
 int simple_release_free_heap(void)
 {
@@ -2189,6 +2210,17 @@ int simple_release_free_heap(void)
     return malloc_trim(0);
 #else
     return 0;
+#endif
+}
+
+/* As simple_release_free_heap, and on macOS too, where the released pages cost the next allocations their faults:
+ * for a lane between two runs, not between two parts. Returns 1 when memory was released. */
+int simple_rest_heap(void)
+{
+#if defined(__APPLE__)
+    return malloc_zone_pressure_relief(NULL, 0) > 0;
+#else
+    return simple_release_free_heap();
 #endif
 }
 

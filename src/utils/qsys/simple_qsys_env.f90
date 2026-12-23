@@ -12,6 +12,7 @@ use simple_qsys_funs,                only: qsys_cleanup
 use simple_qsys_local,               only: qsys_local
 use simple_qsys_lsf,                 only: qsys_lsf
 use simple_qsys_persistent_worker,   only: qsys_persistent_worker
+use simple_qsys_process_pool,        only: borrow_process_pool, rest_process_pool
 use simple_qsys_resident,            only: qsys_resident
 use simple_qsys_lanes,               only: qsys_lanes
 use simple_qsys_pbs,                 only: qsys_pbs
@@ -34,12 +35,10 @@ type :: qsys_env
     type(chash),         public               :: qdescr          ! key/value queue-job description
     ! --- private implementation details ---
     type(qsys_ctrl),     private              :: base_qscripts   ! script controller for the base/worker-launch path
-    type(qsys_resident), allocatable, private :: pool            ! the resident lanes, while a run uses them
+    type(qsys_resident), pointer, private     :: pool => null()  ! this process's resident lanes, borrowed for a pass
     type(qsys_lanes),    allocatable, private :: even            ! the command line's layout of the lanes, without a planner's
-    integer,             private              :: pool_nlanes = 0 ! the pool's lanes and their threads, which a later pass keeps
-    integer,             private              :: pool_nthr   = 0
-    integer,             private              :: lane_nthr   = 1 ! threads of a lane under the command line
-    integer,             private              :: ncunits     = 1 ! computing units: the most lanes under the command line
+    integer,             private              :: lane_nthr = 1   ! threads of a lane under the command line
+    integer,             private              :: ncunits   = 1   ! computing units: the most lanes under the command line
     type(string),        private              :: simple_exec_bin ! fully resolved path to submission executable
     type(qsys_factory),  private              :: qsys_fac_base   ! factory that owns base_qsys
     type(qsys_factory),  private              :: qsys_fac_dispatch         ! factory that owns dispatch_qsys
@@ -481,7 +480,7 @@ contains
         end if
         if( self%l_resident )then
             ! the parts go down the lanes' pipes and their DONE frames complete them; the lanes start with the
-            ! environment's first parts and serve its later passes
+            ! process's first parts and serve every later pass of any environment
             call self%start_resident_pool()
             call self%qscripts%schedule_resident(self%pool, job_descr, l_ok, failure, outfile_body=algnfbody,&
                 &part_params=part_params)
@@ -498,7 +497,7 @@ contains
         runs_resident = self%l_resident
     end function runs_resident
 
-    ! the lanes that take dealt jobs at once, of njobs: the pool's, started here when no part ran yet
+    ! the lanes that take dealt jobs at once, of njobs: of its layout, started here when no part ran yet
     integer function dealt_lanes( self, njobs )
         class(qsys_env), intent(inout) :: self
         integer,         intent(in)    :: njobs
@@ -675,7 +674,7 @@ contains
     ! Starts the resident lanes of a run on the local queue, from the planner's lanes when it set them,
     ! otherwise as many lanes as the command line's parts run at once, of nthr threads where it gives them and of
     ! the node's cores divided evenly otherwise; every lane unmasked, its threads spread by the operating system.
-    ! A pool of the lanes and threads asked for is kept.
+    ! The process's lanes of earlier runs are kept: only those missing are started, and more than asked for stay idle.
     subroutine start_resident_pool( self )
         class(qsys_env), intent(inout) :: self
         type(qsys_lanes), pointer :: planned
@@ -695,27 +694,23 @@ contains
             class(qsys_lanes), intent(in) :: lanes
             character(len=:), allocatable :: binding
             type(string) :: argv(1)
-            logical      :: ok
-            integer      :: nlanes, nthr
+            integer      :: nlanes, nthr, nstarted, nlanes_before, nthr_before
             nlanes = lanes%lanes()
             nthr   = lanes%threads()
             if( nlanes < 1 ) THROW_HARD('a resident run needs at least one lane')
-            if( allocated(self%pool) )then
-                if( self%pool_nlanes == nlanes .and. self%pool_nthr == nthr ) return
-                call self%pool%kill
-                deallocate(self%pool)
+            argv(1) = self%simple_exec_bin
+            call borrow_process_pool(argv, nlanes, nthr, self%pool, nstarted, nlanes_before, nthr_before)
+            call argv(1)%kill
+            if( nstarted == 0 )then
+                if( nlanes /= nlanes_before .or. nthr /= nthr_before ) write(logfhandle,'(A)') log_item('RESIDENT LANES', &
+                    &int2str(nlanes)//' of '//int2str(self%pool%get_nstarted())//' take parts, '//int2str(nthr)//' threads each')
+                return
             endif
             binding = inherited_omp_binding()
             if( len(binding) > 0 ) write(logfhandle,'(A)') log_item('RESIDENT LANES', binding//' set: the lanes '//&
                 &'start unmasked, so each binds its threads to the same first CPUs of the node; unset it for runs on lanes')
-            argv(1) = self%simple_exec_bin
-            allocate(self%pool)
-            call self%pool%new(argv, nlanes, ok, nthr=nthr)
-            if( .not. ok ) THROW_HARD(self%pool%get_failure())
-            self%pool_nlanes = nlanes
-            self%pool_nthr   = nthr
-            write(logfhandle,'(A)') log_item('RESIDENT LANES', int2str(nlanes)//' started, '//int2str(nthr)//' threads each')
-            call argv(1)%kill
+            write(logfhandle,'(A)') log_item('RESIDENT LANES', int2str(nstarted)//' started, '//&
+                &int2str(nthr)//' threads each')
         end subroutine launch
 
     end subroutine start_resident_pool
@@ -822,16 +817,15 @@ contains
     ! Release scripts/controllers and reset internal state.
     subroutine kill( self )
         class(qsys_env), target :: self
-        if( allocated(self%pool) )then
-            call self%pool%kill
-            deallocate(self%pool)
+        ! the lanes are the process's and stay; they are told that this environment's run is over
+        if( associated(self%pool) )then
+            call rest_process_pool
+            nullify(self%pool)
         endif
         if( allocated(self%even) )then
             call self%even%kill
             deallocate(self%even)
         endif
-        self%pool_nlanes = 0
-        self%pool_nthr   = 0
         if( self%existence ) then
             if( allocated(self%parts) ) deallocate(self%parts)
             call self%qscripts%kill

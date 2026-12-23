@@ -10,11 +10,11 @@ use simple_posix,                only: c_write, SIGHUP
 use simple_defs,                 only: CWD_GLOB
 use simple_qsys_resident_frame,  only: DECODE_BAD_SIZE, DECODE_BAD_KIND
 use simple_defs_qsys,            only: RESIDENT_MAX_COMMAND_CHARS, RESIDENT_MAX_COMMAND_ARGS, RESIDENT_SHUTDOWN_DEADLINE_MS,&
-    &RESIDENT_FRAME_JOB, RESIDENT_FRAME_STOP, RESIDENT_JOB_OK, RESIDENT_JOB_REJECTED, RESIDENT_JOB_UNDECLARED,&
+    &RESIDENT_FRAME_JOB, RESIDENT_FRAME_REST, RESIDENT_FRAME_STOP, RESIDENT_JOB_OK, RESIDENT_JOB_REJECTED, RESIDENT_JOB_UNDECLARED,&
     &RESIDENT_ORPHAN_EXIT_CODE, RESIDENT_PART_LOG_FBODY
 use simple_string_utils,         only: int2str, int2str_pad, posix_quote
 use simple_syslib,               only: self_exe_path, allowed_cpus, cpu_list, file_exists, exec_cmdline, simple_getcwd,&
-    &get_process_id
+    &get_process_id, simple_mkdir
 use simple_fileio,               only: stemname
 use simple_cmdline,              only: cmdline
 use simple_chash,                only: chash
@@ -62,6 +62,8 @@ contains
         call test_lane_ended_without_eof()
         call test_schedule_without_lanes()
         call test_repeated_stop()
+        call test_layout_of_the_pool()
+        call test_forget()
         call test_allowed_cpus()
         call test_even_lanes()
     end subroutine run_all_qsys_resident_tests
@@ -281,6 +283,74 @@ contains
         call assert_int(0, pool%get_nlanes(), 'and stops twice without harm')
     end subroutine test_repeated_stop
 
+    ! fewer lanes than were started: the others keep their processes, idle, and take no part of a pass; the layout does
+    ! not change while a lane runs a part; a run's end reaches every idle lane as one REST, and the lane stays idle
+    subroutine test_layout_of_the_pool()
+        type(qsys_resident)       :: pool
+        type(framed_pipe)         :: lane_out(NLANES), lane_in(NLANES)
+        type(qsys_resident_frame) :: got
+        type(string)              :: argv(1)
+        character(len=:), allocatable :: payload
+        integer(c_int) :: lane_ends(2, NLANES)
+        integer        :: i
+        logical        :: ok
+        write(*,'(A)') 'test_layout_of_the_pool'
+        call fake_pool(pool, lane_ends, lane_out)
+        call pool%set_layout(1, ok, nthr=7)
+        call assert_true(ok, 'the pool takes a layout of one lane')
+        call assert_int(1, pool%get_nlanes(), 'one lane takes parts')
+        call assert_int(7, pool%get_nthr(), 'of the threads asked for')
+        call assert_int(NLANES, pool%get_nstarted(), 'every lane started is still there')
+        call assert_true(pool%is_idle(NLANES), 'the last one idle')
+        call assert_true(pool%dispatch(1, 1_int64, 1, '', 'prg=x', .false., 0_int64), 'lane 1 takes a part')
+        call pool%set_layout(NLANES, ok, nthr=3)
+        call assert_false(ok, 'the layout does not change while a lane runs a part')
+        call assert_int(1, pool%get_nlanes(), 'and stays what it was')
+        call pool%rest()
+        do i = 1, NLANES
+            call lane_in(i)%new(int(lane_ends(1,i)), -1, RESIDENT_MAX_FRAME_BYTES)
+        enddo
+        call assert_int(FRAME_OK, lane_in(NLANES)%receive_frame(payload), 'a run''s end reaches the idle lane')
+        call assert_int(DECODE_OK, got%decode(payload), 'as a frame')
+        call assert_int(RESIDENT_FRAME_REST, got%get_kind(), 'REST')
+        call assert_true(pool%is_idle(NLANES), 'and the lane stays idle')
+        call assert_int(FRAME_OK, lane_in(1)%receive_frame(payload), 'the busy lane has its JOB')
+        call assert_int(FRAME_NONE, lane_in(1)%receive_frame(payload), 'and nothing else')
+        argv(1) = 'played by the test'
+        call assert_true(pool%runs(argv), 'the pool knows its program')
+        argv(1) = 'another'
+        call assert_false(pool%runs(argv), 'from another')
+        call close_fake(pool, lane_ends, lane_out)
+    end subroutine test_layout_of_the_pool
+
+    ! a pool that is forgotten closes its pipes, sends nothing and signals no process: the lane's process lives on
+    subroutine test_forget()
+        type(qsys_resident) :: pool
+        type(framed_pipe)   :: lane_out(NLANES), lane_in
+        type(string)        :: argv(2)
+        character(len=:), allocatable :: payload
+        integer(c_int) :: lane_ends(2, NLANES), state, code, rc
+        integer        :: pid
+        write(*,'(A)') 'test_forget'
+        call fake_pool(pool, lane_ends, lane_out)
+        argv(1) = 'sleep'
+        argv(2) = '30'
+        pid = spawn_lane(argv, int(lane_ends(1,2)), int(lane_ends(2,2)))
+        call assert_true(pid > 0, 'a process stands for lane 2')
+        pool%slots(2)%pid = pid
+        call pool%forget()
+        call assert_int(0, pool%get_nstarted(), 'the pool is empty')
+        call lane_in%new(int(lane_ends(1,1)), -1, RESIDENT_MAX_FRAME_BYTES)
+        call assert_int(FRAME_EOF, lane_in%receive_frame(payload), 'its pipes are closed, without a STOP')
+        if( pid > 0 )then
+            rc = reap_child(int(pid, c_int), 1_c_int, state, code)
+            call assert_int(0, int(rc), 'the process of lane 2 still runs')
+            rc = c_kill(pid, SIGKILL)
+            rc = reap_child(int(pid, c_int), 0_c_int, state, code)
+        endif
+        call close_fake(pool, lane_ends, lane_out)
+    end subroutine test_forget
+
     ! on Linux the allowed CPUs are at least one, increasing; elsewhere there is no mask
     subroutine test_allowed_cpus()
         integer, allocatable :: cpus(:)
@@ -315,6 +385,7 @@ contains
         call pool%kill()
         allocate(pool%slots(NLANES), pool%events(0), pool%argv(1))
         pool%argv(1)   = 'played by the test'
+        pool%nused     = NLANES
         pool%nthr      = 0
         pool%failure   = ''
         pool%existence = .true.
@@ -478,6 +549,7 @@ contains
         call case_master_group_cancelled()
         call case_loss_before_ready()
         call case_idle_eof()
+        call case_lanes_outlive_runs()
         call case_second_spawn_fails()
         call case_reader_gone_during_job()
         call case_seed_propagation()
@@ -825,6 +897,70 @@ contains
         call leave_fixture(cwd_saved, root, nfail0)
     end subroutine case_idle_eof
 
+    ! runs on one pool, of two lanes, then one, three, one and three: a lane started once keeps its process, only the
+    ! missing lane is started, and each run's parts come after the REST of the run before. Lane 3 is killed while run 4
+    ! leaves it idle: the run does not fail, and run 5 replaces that lane alone. Every lane ends on STOP
+    subroutine case_lanes_outlive_runs()
+        integer, parameter :: LAYOUTS(5) = [2, 1, 3, 1, 3], NSPAWNED(5) = [2, 2, 3, 3, 4], VICTIM = 3
+        type(qsys_resident)       :: pool
+        type(qsys_resident_frame) :: done
+        type(string)              :: cwd_saved, root
+        integer                   :: nfail0, irun, i, kind, ilane, state, code, pids(3), part, itry, rc
+        logical                   :: ok
+        write(*,'(A)') 'case_lanes_outlive_runs'
+        nfail0 = tests_failed
+        pids   = 0
+        call enter_fixture('resident_outlive', cwd_saved, root)
+        call simple_getcwd(root)
+        part = 0
+        do irun = 1, size(LAYOUTS)
+            if( irun == 1 )then
+                call pool%new(fixture_argv(root), LAYOUTS(irun), ok, ready_timeout_ms=WAIT_MS)
+            else
+                call pool%set_layout(LAYOUTS(irun), ok, ready_timeout_ms=WAIT_MS)
+            endif
+            call assert_true(ok, 'the lanes of run '//int2str(irun)//' are there')
+            if( .not. ok ) exit
+            call assert_int(NSPAWNED(irun), pool%get_nspawned(), 'run '//int2str(irun)//' starts the missing lanes only')
+            if( irun == 4 )then
+                rc = c_kill(pids(VICTIM), SIGKILL)
+                do itry = 1, 200
+                    if( pool%has_ended(VICTIM) ) exit
+                    rc = c_usleep(10000)
+                enddo
+                pids(VICTIM) = 0
+            endif
+            do i = 1, pool%get_nstarted()
+                if( irun == 4 .and. i == VICTIM ) cycle
+                if( pids(i) == 0 ) pids(i) = pool%get_lane_pid(i)
+                call assert_int(pids(i), pool%get_lane_pid(i), 'run '//int2str(irun)//': lane '//int2str(i)//' has its process')
+            enddo
+            do i = 1, LAYOUTS(irun)
+                part = part + 1
+                call assert_true(pool%dispatch(i, pool%next_pass_id(), part, '', 'prg=x part='//int2str(part), .false.,&
+                    &0_int64), 'part '//int2str(part)//' is sent')
+                ! a lane lost while idle ends a wait without an event
+                do itry = 1, 3
+                    call pool%wait_event(WAIT_MS, kind, ilane, done)
+                    if( kind /= RESIDENT_EVENT_NONE ) exit
+                enddo
+                call assert_true(kind == RESIDENT_EVENT_DONE .and. ilane == i, 'and done')
+                call assert_int(pids(i), marker_int(root, 'enter_'//int2str(part), 5), 'in the lane''s process')
+            enddo
+            call pool%rest()
+        enddo
+        call assert_int(3, pool%get_nstarted(), 'three lanes are there at the end')
+        call assert_true(pool%get_idle_footprint() > 0_int64, 'the waiting lanes'' memory is read')
+        call pool%stop()
+        do i = 1, pool%get_nstarted()
+            call pool%get_lane_exit(i, state, code)
+            call assert_true(state == 1 .and. code == LANE_EXIT_OK, 'lane '//int2str(i)//' ends on STOP')
+        enddo
+        call pool%kill()
+        call assert_lanes_gone(root, pids)
+        call leave_fixture(cwd_saved, root, nfail0)
+    end subroutine case_lanes_outlive_runs
+
     ! the second lane cannot be started: the first, started, is stopped and reaped, and the failure names lane 2
     subroutine case_second_spawn_fails()
         type(qsys_resident) :: pool
@@ -839,6 +975,7 @@ contains
         do i = 1, size(argv)
             pool%argv(i) = argv(i)
         enddo
+        pool%nused     = NLANES
         pool%nthr      = 0
         pool%failure   = ''
         pool%existence = .true.
@@ -883,8 +1020,8 @@ contains
     end subroutine case_reader_gone_during_job
 
     ! two lanes of simple_private_exec: READY; a command of the longest length and the most arguments runs through
-    ! the private parser and is answered UNDECLARED, as it declares no part finished; one beyond is refused by the master, and by the lane when it arrives; a log outside the
-    ! lane's run directory is refused; an oversized frame ends the lane that reads it; STOP ends the other
+    ! the private parser and is answered UNDECLARED, as it declares no part finished; one beyond is refused by the master, and by the lane when it arrives; a part whose log
+    ! lies in another directory runs there, one whose directory does not exist is refused; an oversized frame ends the lane that reads it; STOP ends the other
     subroutine case_real_lanes()
         type(qsys_resident)       :: pool
         type(qsys_resident_frame) :: done, job
@@ -935,11 +1072,19 @@ contains
         call pool%wait_event(WAIT_MS, kind, ilane, done)
         call assert_true(kind == RESIDENT_EVENT_DONE .and. done%get_status() == RESIDENT_JOB_REJECTED,&
             &'one argument beyond is refused by the lane, unrun')
-        call assert_true(pool%dispatch(1, pool%next_pass_id(), 4, '/'//RESIDENT_PART_LOG_FBODY//'4.log', 'prg=print_ui_json',&
-            &.false., 0_int64), 'a part whose log is elsewhere is sent')
+        ! another run's directory: its program writes there
+        call simple_mkdir(cwd_of_case(root)//'/other_run')
+        call assert_true(pool%dispatch(1, pool%next_pass_id(), 5, cwd_of_case(root)//'/other_run/part5.log',&
+            &'prg=write_ui_json', .false., 0_int64), 'a part of a run in another directory is sent')
+        call pool%wait_event(WAIT_MS, kind, ilane, done)
+        call assert_true(kind == RESIDENT_EVENT_DONE .and. done%get_status() == RESIDENT_JOB_UNDECLARED, 'and runs')
+        call assert_true(file_exists(cwd_of_case(root)//'/other_run/part5.log') .and.&
+            &file_exists(cwd_of_case(root)//'/other_run/simple_ui.json'), 'in that directory')
+        call assert_true(pool%dispatch(1, pool%next_pass_id(), 4, '/no_such_directory/'//RESIDENT_PART_LOG_FBODY//'4.log',&
+            &'prg=print_ui_json', .false., 0_int64), 'a part whose log''s directory does not exist is sent')
         call pool%wait_event(WAIT_MS, kind, ilane, done)
         call assert_true(kind == RESIDENT_EVENT_DONE .and. done%get_status() == RESIDENT_JOB_REJECTED,&
-            &'and refused: it would run outside the lane''s run directory')
+            &'and refused: it has no directory to run in')
         ! an outer frame beyond the bound ends the lane that reads it
         header = transfer(int(RESIDENT_MAX_FRAME_BYTES + 1, c_int), header)
         call raw_write(int(pool%slots(2)%fd_to, c_int), header)

@@ -1970,8 +1970,9 @@ each (`rec_state_outcome`) instead of committing it, and the lane's entry
   trailing chains of its states (a `rec_trail_store` of its own) and the states
   of its first assembly; a state it did not have then stops it, since the
   chain is another lane's. At the stage's end the master sends every such lane
-  one more JOB, and the lane writes the chains it holds, as the master's store
-  does for the states the master assembled.
+  one more JOB, with or without trailing: the lane writes the chains it holds,
+  as the master's store does for the states the master assembled, and forgets
+  which states it had. It outlives the stage, and the next one deals anew.
 - *The JOB.* The worker's own program and existing keys: `prg=refine3D` with
   `state=<s>` and no `part` is a state's assembly, with neither it is the
   stage's end for the lane (`exec_refine3D_distr_worker` routes both, on a

@@ -1,8 +1,9 @@
 !@descr: callable driver for simple_private_exec private commander dispatch
 module simple_private_exec_driver
 use simple_private_exec_api
-use simple_syslib,         only: redirect_stdout_stderr, restore_stdout_stderr
-use simple_memory_monitor, only: mem_monitor_init, mem_monitor_finish
+use simple_syslib,            only: redirect_stdout_stderr, restore_stdout_stderr
+use simple_memory_monitor,    only: mem_monitor_init, mem_monitor_finish
+use simple_qsys_process_pool, only: stop_process_pool
 implicit none
 private
 public :: run_private_exec_from_command_line, run_private_exec_line, run_resident_lane
@@ -32,6 +33,7 @@ contains
         call dispatch_private_prg(prg, cline, l_silent)
         rt_exec = toc(t0)
         if( .not. l_silent ) call simple_print_timer(rt_exec)
+        call stop_process_pool
         call mem_monitor_finish
         call cline%kill
     end subroutine run_private_exec_from_command_line
@@ -76,28 +78,34 @@ contains
         call exit(status)
     end subroutine run_resident_lane
 
-    ! one part on a resident lane: the part's log must lie in the lane's run directory, which it inherited from the
-    ! master; the private command runs there with its output in that log, then a job that held a GPU session gives
-    ! the library's buffer cache back once before DONE (a CPU job after a GPU one gives nothing and reports -1)
+    ! one part on a resident lane: the lane goes to the directory of the part's log, the run directory its master is in,
+    ! and is refused where there is none; the private command runs there with its output in that log, then a job that
+    ! held a GPU session gives the library's buffer cache back once before DONE (a CPU job after a GPU one: -1)
     subroutine run_resident_job( frame, status, gpu_active, gpu_cached )
         use, intrinsic :: iso_fortran_env, only: int64
         use simple_qsys_resident_frame,    only: qsys_resident_frame
         use simple_defs_qsys,              only: RESIDENT_JOB_OK, RESIDENT_JOB_REJECTED
         use simple_gpu_device,             only: release_gpu_cache
+        use simple_syslib,                 only: dir_exists, simple_chdir
         class(qsys_resident_frame), intent(in)  :: frame
         integer,                    intent(out) :: status
         integer(int64),             intent(out) :: gpu_active, gpu_cached
         character(len=:), allocatable :: log, command
         type(string) :: cwd, logdir
+        integer      :: chdir_status
         gpu_active = -1_int64
         gpu_cached = -1_int64
         status  = RESIDENT_JOB_REJECTED
         log     = frame%get_log()
         command = frame%get_command()
         if( len(log) < 1 ) return
-        call simple_getcwd(cwd)
         logdir = stemname(string(log))
-        if( .not. (logdir == cwd) ) return
+        if( .not. dir_exists(logdir) ) return
+        call simple_getcwd(cwd)
+        if( .not. (logdir == cwd) )then
+            call simple_chdir(logdir, chdir_status)
+            if( chdir_status /= 0 ) return
+        endif
         call run_private_exec_line(command, log)
         call release_gpu_cache(gpu_active, gpu_cached)
         status = RESIDENT_JOB_OK

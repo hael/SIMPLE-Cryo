@@ -876,13 +876,13 @@ contains
     end subroutine assemble_refine3D_on_lanes
 
     ! The stage's end for the lanes that assembled states: each writes the trailing chains it holds, as the
-    ! master's store does for the states it assembled
+    ! master's store does for the states it assembled, and forgets the states it was dealt: it outlives the run
     subroutine close_assembly_lanes( self, params )
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
         type(chash), allocatable :: descrs(:)
         integer :: nlanes, i
-        if( .not. (self%l_lanes_assembled .and. allocated(self%trail_store)) ) return
+        if( .not. self%l_lanes_assembled ) return
         nlanes = self%qenv%dealt_lanes(params%nstates)
         if( nlanes < 1 ) return
         allocate(descrs(nlanes))
@@ -2862,7 +2862,7 @@ contains
         type(parameters),               intent(in)    :: params
         type(qsys_lanes), pointer :: lanes_none
         call qsys_cleanup(params)
-        ! stops and reaps the resident lanes
+        ! gives the resident lanes back to the process, which keeps them for its next run
         call self%qenv%kill
         call self%job_descr%kill
         if( allocated(self%gpu_pass) )then

@@ -208,6 +208,14 @@ interface
         integer(c_int64_t) :: get_current_footprint_bytes
     end function get_current_footprint_bytes
 
+    ! get_current_footprint_bytes of another process of this user, -1 when it is gone or unreadable
+    function get_process_footprint_bytes(pid) bind(c,name="simple_process_footprint_bytes")
+        use, intrinsic :: iso_c_binding, only: c_int, c_int64_t
+        implicit none
+        integer(c_int), value :: pid
+        integer(c_int64_t) :: get_process_footprint_bytes
+    end function get_process_footprint_bytes
+
     ! kind: 0 not Linux, 1 no cgroup v2, 2 no finite limit, 3 finite, 4 the reading failed
     function get_cgroup_headroom_bytes(kind) bind(c,name="simple_cgroup_headroom_bytes")
         use, intrinsic :: iso_c_binding, only: c_int64_t, c_int
@@ -366,6 +374,12 @@ interface
         import :: c_int
         integer(c_int) :: release_free_heap
     end function release_free_heap
+
+    ! release_free_heap for a process that rests: on macOS too, where the next allocations pay for it
+    function rest_heap() bind(c,name="simple_rest_heap")
+        import :: c_int
+        integer(c_int) :: rest_heap
+    end function rest_heap
 
     ! nanoseconds on the monotonic clock, -1 where there is none
     function monotonic_ns() bind(c,name="simple_monotonic_ns")

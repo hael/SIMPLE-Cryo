@@ -242,7 +242,7 @@ contains
         call check(qenv, 'slurm', 'slurm', .false., 'saved slurm')
         ! nor does a cluster environment that is asked to start them
         call qenv%start_resident_pool()
-        call assert_false(allocated(qenv%pool), 'start_resident_pool leaves a cluster run without lanes')
+        call assert_false(associated(qenv%pool), 'start_resident_pool leaves a cluster run without lanes')
         call qenv%kill
         call project%kill
         call del_file(projfile)
@@ -268,7 +268,7 @@ contains
             call assert_string_eq(qdescr_name, env%qdescr%get('qsys_name'), what//': the queue description''s name')
             call assert_string_eq(launcher, string(env%get_qsys()), what//': the base launcher')
             call assert_true(env%l_resident .eqv. l_resident, what//': resident or not')
-            call assert_false(allocated(env%pool), what//': no lane before the first parts')
+            call assert_false(associated(env%pool), what//': no lane before the first parts')
             call assert_string_eq('retained_account', env%qdescr%get('user_account'), what//': queue metadata kept')
         end subroutine check
 

@@ -81,16 +81,18 @@ contains
     !---------------- the fork ----------------
 
     ! In the forked process: only this stage's pipe ends stay open, the master's persistent-worker
-    ! server and its warm-up registrants are forgotten (the stage reaches the server as a client,
+    ! server, its warm-up registrants and its resident lanes are forgotten (the stage reaches the server as a client,
     ! through worker_server), then its commander runs.
     subroutine execute_stage( self, cline )
         use simple_persistent_worker_server, only: forget_inherited_persistent_worker
         use simple_qsys_env,                 only: forget_warmup_envs
+        use simple_qsys_process_pool,        only: forget_process_pool
         class(stream_master_stage_fork), intent(inout) :: self
         class(cmdline),                  intent(inout) :: cline
         call close_other_pipe_ends(self%id)
         call forget_inherited_persistent_worker()
         call forget_warmup_envs()
+        call forget_process_pool()
         if( .not. allocated(self%commander) ) THROW_HARD('no commander for stream stage '//stage_label(self%id))
         call self%commander%execute(cline)
     end subroutine execute_stage

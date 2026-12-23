@@ -1,4 +1,4 @@
-!@descr: the frames of the resident lanes (READY, JOB, DONE, STOP): one encoder and one decoder for master and lane
+!@descr: the frames of the resident lanes (READY, JOB, DONE, REST, STOP): one encoder and one decoder for master and lane
 ! A payload is its kind and fixed binary fields in this machine's byte order (master and lane are one build on one
 ! host); a JOB's log path, allocation record and private command follow as three counted strings, the command last
 ! and the payload's length exactly their sum. decode rejects any other size, so a frame is never read past its fields.
@@ -6,7 +6,7 @@ module simple_qsys_resident_frame
 use, intrinsic :: iso_fortran_env, only: int32, int64
 use simple_defs_qsys,              only: RESIDENT_FRAME_READY, RESIDENT_FRAME_JOB, RESIDENT_FRAME_DONE, RESIDENT_FRAME_STOP,&
     &RESIDENT_MAX_FRAME_BYTES, RESIDENT_MAX_COMMAND_CHARS, RESIDENT_MAX_COMMAND_ARGS, RESIDENT_MAX_LOG_CHARS,&
-    &RESIDENT_MAX_ALLOC_CHARS
+    &RESIDENT_MAX_ALLOC_CHARS, RESIDENT_FRAME_REST
 implicit none
 
 public :: qsys_resident_frame, DECODE_OK, DECODE_BAD_KIND, DECODE_BAD_SIZE, DECODE_BAD_FIELD
@@ -17,7 +17,7 @@ integer, parameter :: I4 = 4, I8 = 8
 integer, parameter :: READY_BYTES = 3 * I4          ! kind, lane, pid
 integer, parameter :: JOB_FIXED   = 6 * I4 + 2 * I8 ! kind, part, seed flag, log, allocation and command lengths; pass, seed
 integer, parameter :: DONE_BYTES  = 3 * I4 + 8 * I8 ! kind, part, status; pass, two RSS, two GPU sizes, three times
-integer, parameter :: STOP_BYTES  = I4
+integer, parameter :: BARE_BYTES  = I4              ! kind alone: REST, STOP
 
 type :: qsys_resident_frame
     private
@@ -43,6 +43,7 @@ type :: qsys_resident_frame
     procedure :: new_ready
     procedure :: new_job
     procedure :: new_done
+    procedure :: new_rest
     procedure :: new_stop
     procedure :: encode
     procedure :: decode
@@ -118,6 +119,12 @@ contains
         self%gpu_cached = gpu_cached
     end subroutine new_done
 
+    subroutine new_rest( self )
+        class(qsys_resident_frame), intent(inout) :: self
+        call self%kill()
+        self%kind = RESIDENT_FRAME_REST
+    end subroutine new_rest
+
     subroutine new_stop( self )
         class(qsys_resident_frame), intent(inout) :: self
         call self%kill()
@@ -148,7 +155,7 @@ contains
                 payload = i4s(self%kind)//i4s(self%part)//i4s(self%status)//i8s(self%pass_id)//i8s(self%rss_start)//&
                     &i8s(self%rss_end)//i8s(self%gpu_active)//i8s(self%gpu_cached)//i8s(self%t_entry)//i8s(self%t_return)//&
                     &i8s(self%t_release)
-            case( RESIDENT_FRAME_STOP )
+            case( RESIDENT_FRAME_REST, RESIDENT_FRAME_STOP )
                 payload = i4s(self%kind)
             case DEFAULT
                 payload = ''
@@ -214,8 +221,8 @@ contains
                 self%t_entry    = get_i8(payload, 53)
                 self%t_return   = get_i8(payload, 61)
                 self%t_release  = get_i8(payload, 69)
-            case( RESIDENT_FRAME_STOP )
-                if( n /= STOP_BYTES )then
+            case( RESIDENT_FRAME_REST, RESIDENT_FRAME_STOP )
+                if( n /= BARE_BYTES )then
                     status = DECODE_BAD_SIZE
                     return
                 endif

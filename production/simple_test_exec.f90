@@ -1,9 +1,10 @@
 !@descr: executes SIMPLE tests workflows
 program simple_test_exec
 use simple_test_exec_api
-use simple_parameters,     only: parameters
-use simple_memory_monitor, only: mem_monitor_init, mem_monitor_finish
-use simple_test_utils,     only: fix_test_seed, set_test_seed_offset
+use simple_parameters,        only: parameters
+use simple_memory_monitor,    only: mem_monitor_init, mem_monitor_finish
+use simple_qsys_process_pool, only: stop_process_pool
+use simple_test_utils,        only: fix_test_seed, set_test_seed_offset
 implicit none
 #include "simple_local_flags.inc"
 type(ui_program), pointer :: ptr2prg
@@ -62,6 +63,8 @@ call exec_test_stream_commander(   trim(prg), cline, l_silent, l_did_execute)
 if( .not. l_did_execute )then
     THROW_HARD('Program test "'//trim(prg)//'" not recognized. Use test=list to see available programs.')
 endif
+! the resident lanes of this execution's runs end with it
+call stop_process_pool
 call mem_monitor_finish
 ! close log file
 if( logfhandle .ne. OUTPUT_UNIT )then

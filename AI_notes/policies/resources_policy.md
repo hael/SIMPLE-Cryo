@@ -61,14 +61,15 @@ A part's share of the device is one rule on both paths (`gpu_budget`): the devic
 
 | Type or module | What it owns |
 | --- | --- |
-| `node` (`simple_node.f90`) | the survey: processors, core kinds, physical memory, memory in use, the process's own footprint, the cgroup v2 headroom on Linux, and the GPU when asked (`gpu_device`: usable, memory, largest buffer, whether it shares host memory) |
-| `allowance` (`simple_node.f90`) | the node under `ncpus` and `ngpus`: host memory is the headroom (free memory plus the process's own footprint, or less under a cgroup limit) less 10 % of physical memory |
+| `node` (`simple_node.f90`) | the survey: processors, core kinds, physical memory, memory in use, the process's own footprint, what its waiting resident lanes hold, the cgroup v2 headroom on Linux, and the GPU when asked (`gpu_device`: usable, memory, largest buffer, whether it shares host memory) |
+| `allowance` (`simple_node.f90`) | the node under `ncpus` and `ngpus`: host memory is the headroom (free memory, or less under a cgroup limit, plus the process's own footprint and its waiting lanes', which its next parts use again) less 10 % of physical memory |
 | `demand` (`simple_resource_demand.f90`) | what one process of one role needs: named host and device terms, each fixed, per batch particle or per thread |
 | `simple_refine3D_demand.f90` | the estimators of a part's iteration, the master's iteration and the native final; `plan_refine3D`, `admit_refine3D`, and `plan_children` (`solve3D`'s children, charged a reconstruction at the particles' box) |
 | `resource_plan` (`simple_resource_plan.f90`) | the decisions, made by pure type-bound procedures from an allowance and demands |
 | `allocation_record` (`simple_allocation_record.f90`) | a part's allocation as text, carried in its resident lane's JOB and read back by the part |
 | `simple_resource_records.f90` | the `RESOURCES` bench records |
 | `qsys_lanes` (`src/utils/qsys/simple_qsys_lanes.f90`) | the lane table: plain data the resident lanes start from and the controller sends parts to; it knows no GPU, matcher or memory |
+| the process's pool (`src/utils/qsys/simple_qsys_process_pool.f90`) | the resident lanes themselves: one pool per process, borrowed by every `qsys_env` and stopped by the programs' ends. A lane keeps its process id from its start to that end; a layout with more lanes starts the missing ones, one with fewer leaves the others idle, and at a run's end (`rest`) each lane gives its freed heap back |
 
 Constants are in `src/defs/simple_defs_resources.f90`: the reserve of 10 % of host memory, the safety factors
 per role, the headroom of 1.05 on them, one part per lane, and the least threads of a lane's team where `nthr` is

@@ -10,14 +10,14 @@ use, intrinsic :: iso_c_binding,   only: c_int, c_funptr
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_posix,                  only: c_signal, c_getpid, c_close, SIGINT, SIGHUP
 use simple_defs_qsys,              only: RESIDENT_LANE_FD_IN, RESIDENT_LANE_FD_OUT, RESIDENT_MAX_FRAME_BYTES,&
-    &RESIDENT_PARENT_CHECK_MS, RESIDENT_ORPHAN_EXIT_CODE, RESIDENT_FRAME_JOB, RESIDENT_FRAME_STOP, RESIDENT_JOB_OK,&
-    &RESIDENT_JOB_REJECTED, RESIDENT_JOB_UNDECLARED
+    &RESIDENT_PARENT_CHECK_MS, RESIDENT_ORPHAN_EXIT_CODE, RESIDENT_FRAME_JOB, RESIDENT_FRAME_REST, RESIDENT_FRAME_STOP,&
+    &RESIDENT_JOB_OK, RESIDENT_JOB_REJECTED, RESIDENT_JOB_UNDECLARED
 use simple_framed_pipe,            only: framed_pipe, FRAME_OK, FRAME_NONE, FRAME_EOF, SEND_OK
 use simple_qsys_resident_frame,    only: qsys_resident_frame, DECODE_OK
 use simple_forked_process,         only: sig_ign
 use simple_rnd,                    only: get_rnd_state, put_rnd_state, unset_run_seed, set_run_seed
 use simple_syslib,                 only: fd_set_cloexec, parent_watchdog_start, parent_watchdog_stop, monotonic_ns,&
-    &get_current_rss_bytes, release_free_heap
+    &get_current_rss_bytes, release_free_heap, rest_heap
 implicit none
 
 public :: qsys_resident_lane, resident_job_handler, in_resident_lane, resident_job_allocation, declare_resident_part_finished
@@ -114,7 +114,8 @@ contains
         status = LANE_EXIT_OK
     end subroutine new
 
-    ! receives JOB frames until STOP or EOF, runs each with handler and answers DONE; the lane's exit status
+    ! receives JOB frames until STOP or EOF, runs each with handler and answers DONE; between two runs a REST gives the
+    ! freed memory back, unanswered. The lane's exit status
     integer function serve( self, handler ) result( status )
         class(qsys_resident_lane), intent(inout) :: self
         procedure(resident_job_handler)          :: handler
@@ -137,6 +138,10 @@ contains
             if( job%get_kind() == RESIDENT_FRAME_STOP )then
                 status = LANE_EXIT_OK
                 exit
+            endif
+            if( job%get_kind() == RESIDENT_FRAME_REST )then
+                rc = rest_heap()
+                cycle
             endif
             if( job%get_kind() /= RESIDENT_FRAME_JOB ) exit
             ! the job starts as a fresh process would, with the run's seed only when the master has one

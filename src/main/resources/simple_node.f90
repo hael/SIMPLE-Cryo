@@ -19,6 +19,7 @@ type :: node
     integer(int64)                :: mem_total    = -1 ! physical memory (bytes)
     integer(int64)                :: mem_in_use   = -1 ! memory in use on the node at the survey (bytes)
     integer(int64)                :: footprint    = -1 ! this process's footprint at the survey (bytes)
+    integer(int64)                :: lanes        = 0  ! what this process's waiting lanes hold at the survey (bytes)
     integer(int64)                :: cgroup_left  = -1 ! headroom under the finite cgroup limits; -1 none
     integer(int64)                :: gpu_mem      = -1 ! the memory a process may plan with on the GPU (bytes)
     integer(int64)                :: gpu_buffer   = -1 ! the GPU's largest single buffer (bytes)
@@ -74,6 +75,7 @@ contains
 
     ! surveys this machine; look_gpu: look at its GPU (one thread, outside any parallel region)
     subroutine new( self, look_gpu )
+        use simple_qsys_process_pool,    only: process_pool_footprint
         use simple_syslib,               only: get_cpu_info, get_node_mem_total_bytes, get_node_mem_in_use_bytes, &
             &get_current_footprint_bytes, get_cgroup_headroom_bytes
         use, intrinsic :: iso_c_binding, only: c_int
@@ -90,6 +92,7 @@ contains
         self%mem_total   = get_node_mem_total_bytes()
         self%mem_in_use  = get_node_mem_in_use_bytes()
         self%footprint   = get_current_footprint_bytes()
+        self%lanes       = process_pool_footprint()
         self%cgroup_left = get_cgroup_headroom_bytes(kind)
         self%cgroup_kind = int(kind)
         if( look_gpu )then
@@ -149,7 +152,7 @@ contains
     end function own_footprint_bytes
 
     ! the memory this process may still use: the node's free memory, or less under a finite cgroup limit, plus
-    ! what the process itself already holds; -1 when the node's memory could not be read
+    ! what the process itself and its waiting lanes, which run its parts, already hold; -1 when the node's memory could not be read
     integer(int64) function headroom_bytes( self )
         class(node), intent(in) :: self
         headroom_bytes = -1
@@ -157,6 +160,7 @@ contains
         headroom_bytes = max(0_int64, self%mem_total - self%mem_in_use)
         if( self%cgroup_left >= 0 ) headroom_bytes = min(headroom_bytes, self%cgroup_left)
         if( self%footprint > 0 ) headroom_bytes = headroom_bytes + self%footprint
+        headroom_bytes = headroom_bytes + self%lanes
     end function headroom_bytes
 
     ! usable GPUs: 0 when none was looked at
@@ -209,6 +213,7 @@ contains
         write(fnr,fmt) 'memory',               bytes_or_unknown(self%mem_total)
         write(fnr,fmt) 'memory in use',        bytes_or_unknown(self%mem_in_use)
         write(fnr,fmt) 'this process',         bytes_or_unknown(self%footprint)
+        if( self%lanes > 0 ) write(fnr,fmt) 'its waiting lanes', bytes2str(self%lanes)
         write(fnr,fmt) 'cgroup limit',         trim(CGROUP_KINDS(max(0, min(4, self%cgroup_kind))))
         if( self%cgroup_left >= 0 ) write(fnr,fmt) 'cgroup headroom', bytes2str(self%cgroup_left)
         write(fnr,fmt) 'headroom',             bytes_or_unknown(self%headroom_bytes())
@@ -253,6 +258,7 @@ contains
         self%mem_total    = -1
         self%mem_in_use   = -1
         self%footprint    = -1
+        self%lanes        = 0
         self%cgroup_left  = -1
         self%gpu_mem      = -1
         self%gpu_buffer   = -1

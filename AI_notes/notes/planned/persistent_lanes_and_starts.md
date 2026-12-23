@@ -1,7 +1,7 @@
 # Lanes that live as long as the run, starts side by side, a shorter assembly
 
-Status, 2026-12-22: planned, not started. Written against `27dd9feba`; the job starts from the tree the first
-`split_and_style` run hands over (its Phases 0 to 2, running since 2026-12-22) and records that commit. Work on the
+Status, 2026-12-22: under way in the maintainer's checkout. Written against `27dd9feba`; the base is `c0c407653`, the
+tree with the PCG master, the matcher and the refine3D iteration split into steps. Work on the
 M5 Ultra. Depends on: resident lanes, the particles' flow on the card, the states' assembly on lanes (all on master).
 
 ## 1. Why
@@ -41,10 +41,8 @@ Nothing is run there in this job.
 2. (2026-12-22, Hans) As many starts at once as fit, with `mlx=yes` and with `mlx=no`.
 3. (2026-12-22, Hans) The job runs on the M5; no Blackwell runs.
 
-Proposed, for Hans to confirm:
-
-4. The starts' random orientations and noise volumes are made by the master, in order, before any start runs. Today
-   start 2 draws after start 1 has used the random stream, which cannot be kept when they run at once.
+4. (2026-12-22, Hans confirmed 4 to 6) The starts' random orientations and noise volumes are made by
+   the master, in order, before any start runs. Today start 2 draws after start 1 has used the random stream, which cannot be kept when they run at once.
 5. A start is one JOB on one lane: a `refine3D` in shared memory in a directory of its own, with its own copy of the
    project. The starts at once are the lanes that fit, and the planner decides how many; the rest follow as lanes come
    free. No second level of masters and no processes besides the lanes.
@@ -80,13 +78,14 @@ Phase 2 times the choice again on its own code. Script and logs: `~/agent_runs/s
 
 | Phase | Kind | Gate |
 | --- | --- | --- |
-| 1, 3, 4 | identical | identity set, card records, suites, fast gate |
+| 1, 3, 4 | identical | the three-state `refine3D`, card records, touched suites, fast gate |
 | 2 | `nstarts=1` identical; `nstarts>1` new draws | as above; each start against the same start run alone |
-| 5 | verification | three builds, all suites, time block |
+| 5 | verification | three builds, all suites, identity set, time block |
 
 Identity set, `mlx=no`, one thread, fixed seed: `simulated_workflow suite=6vxx`, streptavidin `solve3D` with `nparts=2`,
 the three-state `refine3D` with `nparts=2`. Time block: beta-galactosidase, streptavidin and three-state `solve3D`, base
-and candidate in turn, three pairs, and the first two with `nstarts=3` under `mlx=yes` and `mlx=no`. A step stays if it is
+and candidate in turn, three pairs, and the first two with `nstarts=3` under `mlx=yes` and `mlx=no`. Both are run whole
+once, on the final tree; a phase runs its quick case, and one timed run where it claims a gain. A step stays if it is
 faster on a run it is meant for and slower on none beyond the base's own spread. One that is not is taken out and
 recorded with its numbers.
 
@@ -95,8 +94,8 @@ in the layout `nparts=0` plans. No ruling may waive the identity set. Comments i
 
 ## 7. Phases
 
-- **Phase 0, the base.** Three builds and the gate on the split tree; the identity set and the time block once; the
-  assembly's record by step at boxes 88, 162, 256 and 288, with card and host time apart for each step.
+- **Phase 0, the base.** A Release build of the base with its install frozen; the quick case and one run of each data
+  set; the assembly's record by step at boxes 88, 162, 256 and 288, with card and host time apart for each step.
   Exit: the records exist, and the assembly's steps are ranked by time for Phase 3.
 - **Phase 1, lasting lanes.** The pool belongs to the process: a `qsys_env` borrows it and gives it back, and the end of
   the program stops it (`start_resident_pool`, `distr_cleanup`). A JOB carries its thread count and its directory. A
@@ -144,3 +143,34 @@ in the layout `nparts=0` plans. No ruling may waive the identity set. Comments i
 ## Progress
 
 (one entry per phase)
+
+### Phase 0, 2026-12-22: the base, without the assembly's record
+
+Base `c0c407653`, Release with MLX, fast gate passed, install frozen. The three-state case and one card run of each data
+set exist. The assembly's record by step at the four boxes is not made yet; it comes before Phase 3, which alone needs it.
+
+### Phase 1, 2026-12-22: lasting lanes, done on the M5
+
+- One pool per process (`simple_qsys_process_pool.f90`), borrowed by every `qsys_env`; `set_layout` starts only the
+  missing lanes and leaves those too many idle; the ends of the five programs stop it, a forked stream stage forgets it.
+  A JOB runs in its log's directory. A new frame, REST, tells the lanes that a run is over.
+- `lane_hold` is released at the end of every run whose lanes assembled states; before, a run without trailing kept it,
+  which only the end of the lane's process hid.
+- The survey counts what the waiting lanes hold as free for the next parts. It was charged twice before, within a stage too.
+- A lane of the layout that dies still fails the run. One the layout leaves idle is replaced when it is needed.
+
+| Check | Result |
+| --- | --- |
+| Three-state `refine3D`, `mlx=no`, one thread | 113 payloads, none differ |
+| strep `solve3D`, every stage, 400 particles, two parts, `mlx=no`, one thread | 155 payloads, none differ |
+| Card records, bgal and strep, three lanes | same through stage 4; after it one build does not repeat itself either |
+| Process ids a lane, bgal and strep | 1 and 1; the base had 17 and 10 |
+| `nparts=0`, strep | six lanes, then five, then six: six process ids in all; 4 iterations below the five planned lanes, base 10 |
+| Master killed in a running `solve3D` | its six lanes gone within 0.5 s |
+| `forked_process`, `unit_parallel`, `unit_stream`, fast gate | pass |
+| Planted: a pool that restarts at a change of layout | the new case fails on the process ids |
+
+Wall time of `solve3D`, one run each: bgal 97.2 s to 94.9 s, strep 63.7 s to 58.7 s, strep with `nparts=0` 63 s to 60 s.
+A lane's resident set at the start of a part reaches 4.4 GB late in bgal, against 3.0 GB in the base.
+
+Not verified: Linux (the reading of another process's memory there is new code, not yet compiled) and CUDA.

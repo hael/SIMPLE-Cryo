@@ -4,6 +4,7 @@ use simple_exec_api
 use simple_parameters,               only: parameters
 use simple_persistent_worker_server, only: persistent_worker
 use simple_memory_monitor,           only: mem_monitor_init, mem_monitor_finish
+use simple_qsys_process_pool,        only: stop_process_pool
 implicit none
 #include "simple_local_flags.inc"
 type(ui_program), pointer :: ptr2prg
@@ -73,6 +74,8 @@ call update_job_descriptions_in_project(string(trim(prg)), cline)
 if( associated(persistent_worker%server) )then
     call persistent_worker%server%kill()
 endif
+! the resident lanes of this execution's runs end with it
+call stop_process_pool
 call mem_monitor_finish
 ! close log file
 if( logfhandle .ne. OUTPUT_UNIT )then

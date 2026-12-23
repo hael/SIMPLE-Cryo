@@ -7,7 +7,7 @@ integer,          parameter :: RESIDENT_MAX_COMMAND_CHARS    = 8192  ! a private
 integer,          parameter :: RESIDENT_MAX_COMMAND_ARGS     = 100   ! a private command: the private parser's argument count
 integer,          parameter :: RESIDENT_MAX_LOG_CHARS        = 4096  ! a part's log path
 integer,          parameter :: RESIDENT_MAX_ALLOC_CHARS      = 4096  ! a part's allocation record as text
-integer,          parameter :: RESIDENT_LANE_FD_IN           = 3     ! the descriptor a lane reads its JOB and STOP frames from
+integer,          parameter :: RESIDENT_LANE_FD_IN           = 3     ! the descriptor a lane reads its JOB, REST and STOP frames from
 integer,          parameter :: RESIDENT_LANE_FD_OUT          = 4     ! the descriptor a lane writes its READY and DONE frames to
 integer,          parameter :: RESIDENT_PARENT_CHECK_MS      = 250   ! how often a lane checks that its master is still its parent
 integer,          parameter :: RESIDENT_TERM_GRACE_MS        = 2000  ! SIGTERM to SIGKILL for a lane the master stops
@@ -21,6 +21,7 @@ character(len=*), parameter :: RESIDENT_DEALT_LOG_FBODY      = 'RESIDENT_DEALT_'
 character(len=*), parameter :: RESIDENT_BENCH_FAMILY         = 'QSYS_RESIDENT'   ! the bench report family of the resident passes
 ! the frames
 integer,          parameter :: RESIDENT_FRAME_READY = 1, RESIDENT_FRAME_JOB = 2, RESIDENT_FRAME_DONE = 3, RESIDENT_FRAME_STOP = 4
+integer,          parameter :: RESIDENT_FRAME_REST = 5                           ! the end of a run: the lane gives back what it can and stays
 ! a DONE's status: the part ran and declared itself finished, its command was refused unrun, or it returned
 ! without declaring itself finished
 integer,          parameter :: RESIDENT_JOB_OK = 0, RESIDENT_JOB_REJECTED = 1, RESIDENT_JOB_UNDECLARED = 2

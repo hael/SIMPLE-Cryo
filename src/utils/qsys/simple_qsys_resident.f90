@@ -1,8 +1,9 @@
-!@descr: the master's pool of resident lanes: their start, one part at a time to each, DONE or failure, their stop
+!@descr: the master's pool of resident lanes: their start, their layout, one part at a time to each, DONE or failure, their stop
 ! A lane is a process started with its own two pipes and tracked from its spawn. dispatch sends an idle lane one JOB;
 ! wait_event returns the next accepted DONE or the failure of a lane (an end, a broken or malformed frame), after
 ! draining whatever complete frames came before it. A DONE counts once, for the pass and part the lane runs; any
-! other is rejected. terminate sends SIGTERM to every lane and SIGKILL after a grace; kill stops idle lanes in order.
+! other is rejected. A lane keeps its process until the pool stops: set_layout says how many take parts, starts only
+! those missing and leaves the others idle; rest tells them that a run is over. terminate sends SIGTERM to every lane and SIGKILL after a grace; kill stops idle lanes in order.
 module simple_qsys_resident
 use, intrinsic :: iso_c_binding,   only: c_int, c_short
 use, intrinsic :: iso_fortran_env, only: int64
@@ -15,7 +16,8 @@ use simple_framed_pipe,            only: framed_pipe, FRAME_OK, FRAME_NONE, FRAM
     &SEND_OK, SEND_CLOSED
 use simple_qsys_resident_frame,    only: qsys_resident_frame, DECODE_OK
 use simple_ipc_tcp_socket_helpers, only: c_pollfd, poll_fds, POLLIN, POLLHUP, POLLERR, POLLNVAL
-use simple_syslib,                 only: pipe_cloexec, fd_set_nonblock, spawn_lane, reap_child, monotonic_ns
+use simple_syslib,                 only: pipe_cloexec, fd_set_nonblock, spawn_lane, reap_child, monotonic_ns,&
+    &get_process_footprint_bytes
 implicit none
 
 public :: qsys_resident, RESIDENT_EVENT_NONE, RESIDENT_EVENT_DONE, RESIDENT_EVENT_FAILED
@@ -53,6 +55,8 @@ type :: qsys_resident
     type(resident_slot),  allocatable :: slots(:)
     type(resident_event), allocatable :: events(:)
     type(string),         allocatable :: argv(:)
+    integer                           :: nused     = 0 ! the lanes that take parts, the first of slots
+    integer                           :: nspawned  = 0 ! the lane processes started, replaced ones included
     integer                           :: nthr      = 0 ! threads of every lane's parts, 0: as described
     integer(int64)                    :: npasses   = 0_int64
     integer                           :: nrejected = 0
@@ -60,7 +64,12 @@ type :: qsys_resident
     logical                           :: existence = .false.
   contains
     procedure          :: new
+    procedure          :: set_layout
+    procedure          :: runs
     procedure          :: get_nlanes
+    procedure          :: get_nstarted
+    procedure          :: get_nspawned
+    procedure          :: get_idle_footprint
     procedure          :: get_lane_pid
     procedure          :: get_nthr
     procedure          :: is_idle
@@ -71,6 +80,8 @@ type :: qsys_resident
     procedure          :: get_failure
     procedure, private :: get_nrejected
     procedure, private :: get_lane_exit
+    procedure          :: rest
+    procedure          :: forget
     procedure          :: terminate
     procedure          :: stop
     procedure          :: kill => kill_pool
@@ -82,6 +93,9 @@ type :: qsys_resident
     procedure, private :: reap_all
     procedure, private :: check_alive
     procedure, private :: close_slot
+    procedure, private :: end_slot
+    procedure, private :: has_ended
+    procedure, private :: release_state
 end type qsys_resident
 
 interface
@@ -112,39 +126,124 @@ contains
         logical,              intent(out)   :: ok
         integer, optional,    intent(in)    :: nthr
         integer, optional,    intent(in)    :: ready_timeout_ms
-        integer :: i, timeout_ms
+        integer :: i
         call self%kill()
         ok = .false.
-        allocate(self%slots(nlanes), self%events(0))
+        allocate(self%slots(0), self%events(0))
         allocate(self%argv(size(argv)))
         do i = 1, size(argv)
             self%argv(i) = argv(i)
         enddo
-        self%nthr = 0
-        if( present(nthr) ) self%nthr = max(0, nthr)
         self%failure   = ''
         self%existence = .true.
         if( nlanes < 1 .or. size(argv) < 1 )then
             self%failure = 'a pool needs a program and at least one lane'
             return
         endif
-        do i = 1, nlanes
+        call self%set_layout(nlanes, ok, nthr, ready_timeout_ms)
+    end subroutine new
+
+    ! from now on lanes 1 to nlanes take parts, of nthr threads each (0 or absent: as described): the lanes missing are
+    ! started, the lanes there keep their processes, those beyond nlanes stay idle. Between passes only. ok is .false.
+    ! (every lane stopped where one could not start, the reason in get_failure) otherwise
+    subroutine set_layout( self, nlanes, ok, nthr, ready_timeout_ms )
+        class(qsys_resident), intent(inout) :: self
+        integer,              intent(in)    :: nlanes
+        logical,              intent(out)   :: ok
+        integer, optional,    intent(in)    :: nthr
+        integer, optional,    intent(in)    :: ready_timeout_ms
+        type(resident_slot), allocatable :: grown(:)
+        type(resident_slot) :: fresh
+        integer             :: i, nstarted, timeout_ms
+        logical             :: l_starts
+        ok = .false.
+        if( .not. self%existence ) return
+        if( nlanes < 1 )then
+            self%failure = 'a layout needs at least one lane'
+            return
+        endif
+        if( self%get_nbusy() > 0 )then
+            self%failure = 'the layout of the lanes changes between passes only: a lane runs a part'
+            return
+        endif
+        nstarted = size(self%slots)
+        if( nlanes > nstarted )then
+            allocate(grown(nlanes))
+            grown(1:nstarted) = self%slots
+            call move_alloc(grown, self%slots)
+        endif
+        l_starts = .false.
+        do i = self%nused + 1, nlanes
+            if( self%slots(i)%state == SLOT_IDLE )then
+                if( .not. self%has_ended(i) ) cycle
+                call self%end_slot(i)
+            endif
+            self%slots(i) = fresh
             if( .not. self%spawn_slot(i) )then
                 call self%terminate()
                 return
             endif
+            l_starts = .true.
         enddo
-        timeout_ms = RESIDENT_READY_TIMEOUT_MS
-        if( present(ready_timeout_ms) ) timeout_ms = ready_timeout_ms
-        ok = self%await_ready(timeout_ms)
-        if( .not. ok ) call self%terminate()
-    end subroutine new
+        if( l_starts )then
+            timeout_ms = RESIDENT_READY_TIMEOUT_MS
+            if( present(ready_timeout_ms) ) timeout_ms = ready_timeout_ms
+            if( .not. self%await_ready(timeout_ms) )then
+                call self%terminate()
+                return
+            endif
+        endif
+        self%nused = nlanes
+        self%nthr  = 0
+        if( present(nthr) ) self%nthr = max(0, nthr)
+        ok = .true.
+    end subroutine set_layout
 
+    ! whether the pool's lanes run the program argv
+    logical function runs( self, argv )
+        class(qsys_resident), intent(in) :: self
+        class(string),        intent(in) :: argv(:)
+        integer :: i
+        runs = .false.
+        if( .not. allocated(self%argv) ) return
+        if( size(self%argv) /= size(argv) ) return
+        do i = 1, size(argv)
+            if( self%argv(i)%to_char() /= argv(i)%to_char() ) return
+        enddo
+        runs = .true.
+    end function runs
+
+    ! the lanes that take parts
     integer function get_nlanes( self )
         class(qsys_resident), intent(in) :: self
-        get_nlanes = 0
-        if( allocated(self%slots) ) get_nlanes = size(self%slots)
+        get_nlanes = self%nused
     end function get_nlanes
+
+    ! the lanes started, those the layout leaves idle included
+    integer function get_nstarted( self )
+        class(qsys_resident), intent(in) :: self
+        get_nstarted = 0
+        if( allocated(self%slots) ) get_nstarted = size(self%slots)
+    end function get_nstarted
+
+    ! the lane processes started since the pool was made, those that replaced a lost one included
+    integer function get_nspawned( self )
+        class(qsys_resident), intent(in) :: self
+        get_nspawned = self%nspawned
+    end function get_nspawned
+
+    ! the memory the waiting lanes hold (bytes), which the next parts use again; a lane that cannot be read counts nothing
+    integer(int64) function get_idle_footprint( self )
+        class(qsys_resident), intent(in) :: self
+        integer :: i
+        get_idle_footprint = 0_int64
+        if( .not. allocated(self%slots) ) return
+        do i = 1, size(self%slots)
+            if( self%slots(i)%state /= SLOT_IDLE .or. self%slots(i)%pid <= 0 ) cycle
+            get_idle_footprint = get_idle_footprint + &
+                &max(0_int64, int(get_process_footprint_bytes(int(self%slots(i)%pid, c_int)), int64))
+        enddo
+    end function get_idle_footprint
 
     integer function get_lane_pid( self, ilane )
         class(qsys_resident), intent(in) :: self
@@ -296,6 +395,34 @@ contains
         code  = self%slots(ilane)%exit_code
     end subroutine get_lane_exit
 
+    ! a run is over: every idle lane gives its freed memory back to the system and waits for the next run. A lane that
+    ! cannot be told is failed, which the next pass reports
+    subroutine rest( self )
+        class(qsys_resident), intent(inout) :: self
+        type(qsys_resident_frame) :: rest_frame
+        integer                   :: i
+        if( .not. allocated(self%slots) ) return
+        call rest_frame%new_rest()
+        do i = 1, size(self%slots)
+            if( self%slots(i)%state /= SLOT_IDLE ) cycle
+            if( self%slots(i)%chan%send_frame(rest_frame%encode()) /= SEND_OK ) call self%fail_slot(i, 'is gone while idle')
+        enddo
+        call rest_frame%kill()
+    end subroutine rest
+
+    ! In a forked child: the lanes are the parent's. This process's copies of the pipes are closed, no lane is told or
+    ! signalled, and the pool is empty
+    subroutine forget( self )
+        class(qsys_resident), intent(inout) :: self
+        integer :: i
+        if( allocated(self%slots) )then
+            do i = 1, size(self%slots)
+                call self%close_slot(i)
+            enddo
+        endif
+        call self%release_state()
+    end subroutine forget
+
     ! stops every lane now: SIGTERM, SIGKILL to those alive after the grace, all reaped and their pipes closed
     subroutine terminate( self )
         class(qsys_resident), intent(inout) :: self
@@ -332,15 +459,22 @@ contains
     subroutine kill_pool( self )
         class(qsys_resident), intent(inout) :: self
         call self%stop()
+        call self%release_state()
+    end subroutine kill_pool
+
+    subroutine release_state( self )
+        class(qsys_resident), intent(inout) :: self
         if( allocated(self%slots)     ) deallocate(self%slots)
         if( allocated(self%events)    ) deallocate(self%events)
         if( allocated(self%argv)      ) deallocate(self%argv)
         if( allocated(self%failure)   ) deallocate(self%failure)
         self%npasses   = 0_int64
+        self%nused     = 0
+        self%nspawned  = 0
         self%nthr      = 0
         self%nrejected = 0
         self%existence = .false.
-    end subroutine kill_pool
+    end subroutine release_state
 
     ! starts lane ilane: two pipes that close on exec, the lane's ends given as its descriptors 3 and 4 and closed
     ! here, the master's ends non-blocking; the pid is kept from the spawn on
@@ -379,6 +513,7 @@ contains
                 &int2str(-pid)//')'
             return
         endif
+        self%nspawned             = self%nspawned + 1
         self%slots(ilane)%pid     = pid
         self%slots(ilane)%fd_to   = int(to_lane(2))
         self%slots(ilane)%fd_from = int(from_lane(1))
@@ -500,6 +635,11 @@ contains
         integer,              intent(in)    :: ilane
         character(len=*),     intent(in)    :: why
         type(qsys_resident_frame) :: none
+        if( ilane > self%nused .and. self%slots(ilane)%state == SLOT_IDLE )then
+            ! no part waits for a lane the layout leaves idle: the next layout that needs it starts another
+            call self%end_slot(ilane)
+            return
+        endif
         self%failure = 'lane '//int2str(ilane)//' (pid '//int2str(self%slots(ilane)%pid)//') '//why
         if( self%slots(ilane)%state == SLOT_BUSY )then
             self%failure = self%failure//' (part '//int2str(self%slots(ilane)%part)
@@ -589,6 +729,31 @@ contains
     end subroutine check_alive
 
     ! closes the master's ends of lane ilane's pipes
+    ! whether lane ilane's process is no longer there; reaps it where it is
+    logical function has_ended( self, ilane )
+        class(qsys_resident), intent(inout) :: self
+        integer,              intent(in)    :: ilane
+        integer(c_int) :: state, code
+        has_ended = self%slots(ilane)%pid <= 0 .or. self%slots(ilane)%l_reaped
+        if( has_ended ) return
+        has_ended = reap_child(int(self%slots(ilane)%pid, c_int), 1_c_int, state, code) /= 0
+        if( has_ended ) self%slots(ilane)%l_reaped = .true.
+    end function has_ended
+
+    ! an idle lane that is lost: its process is ended and reaped, its pipes closed
+    subroutine end_slot( self, ilane )
+        class(qsys_resident), intent(inout) :: self
+        integer,              intent(in)    :: ilane
+        integer(c_int) :: state, code, rc
+        if( .not. self%has_ended(ilane) )then
+            rc = c_kill(self%slots(ilane)%pid, SIGKILL)
+            rc = reap_child(int(self%slots(ilane)%pid, c_int), 0_c_int, state, code)
+            self%slots(ilane)%l_reaped = .true.
+        endif
+        self%slots(ilane)%state = SLOT_GONE
+        call self%close_slot(ilane)
+    end subroutine end_slot
+
     subroutine close_slot( self, ilane )
         class(qsys_resident), intent(inout) :: self
         integer,              intent(in)    :: ilane
