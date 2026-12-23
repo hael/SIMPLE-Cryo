@@ -455,6 +455,11 @@ simple_exec prg=flex_pca \
   nparts=<PARTITIONS> nthr=<THREADS>
 ```
 
+For a shared-memory fit (`mode=single`, omit `nparts`), use `mlx=auto` to
+accelerate eligible fit stages or `mlx=yes` to require the GPU for the E-step,
+insertion and solve (default `mlx=no` keeps the fit on the CPU, and state
+maps always use the CPU).
+
 The default `neigs=10` requests ten covariance components and
 `npreimages=16` sets an upper limit of sixteen representative state volumes;
 the recovered number can be smaller. The project consensus map is used when

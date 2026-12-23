@@ -28,12 +28,13 @@ The host reads and filters each reference volume and brings it back to real spac
 transforms and expands it (`pad_fft`, `expand_cmat`) and interpolates. Handed a device, the model sends the real
 volume instead (`vol2ref_pfts_device`, `fproject_polar_batch_device`, `device%project_volume`): the device embeds it
 centred in the twice padded box and shifts its centre to the origin (`mlx_pad`, `mlx_fftshift`), transforms it with
-the forward norm (the host's scale by the padded box's voxel count), and gathers the expanded cube from the half
-spectrum along each axis (`mlx_take`): the first axis cyclic over -padded/2:padded/2, the others over
--padded/2:padded/2-1, the planes of a negative wrapped first index the conjugate of their mate's. The same kernel
-then interpolates the cube where it lies. The card's transform is float32 with about three times FFTW's rounding: its
-cube is 5.0e-7 to 5.9e-7 from the double-precision reference on the master's fixtures where the host's is 1.6e-7 to
-1.8e-7, and its bank stays within 2.8e-6 of the 5.8e-5 bound. The tests hold the cube to the transform's rounding
+the forward norm (the host's scale by the padded box's voxel count), and gathers the expanded cube from the full
+complex spectrum (`mlx_fftn`, `mlx_take`). The first axis wraps over -padded/2:padded/2 and the others over
+-padded/2:padded/2-1. On this symmetric expanded grid reversing all three axes gives the Friedel mate, even
+at the rim. The device averages each value with its mate's conjugate before interpolation. This preserves
+the exact transform of a real volume and reduces the asymmetric part of the float32 rounding error.
+The earlier M5 Ultra measurements were 5.0e-7 to 5.9e-7 with the half transform.
+The tests hold the cube to the transform's rounding
 bound (`ref_cube_rounding_bound`: one unit roundoff for each of the log2 levels of the padded box's points, 1.3e-6 to
 1.5e-6 at padded boxes of 176 to 324), which no measurement of the device sets. `project`, from a cube the host made, stays for the
 host's tests and the device's trial. The host then fills
@@ -46,12 +47,16 @@ The real volume of a half (or, through `project`, the host's expanded volume) is
 are projected in tiles whose bank takes at most 256 MiB on the device, and each tile is fetched and copied into
 the calculator's bank. Before the upload the host checks that every sample's window lies inside the expanded
 volume, since the kernel has no bounds test; a cube above the device's largest buffer is refused, and both entries
-fit the cube's working set (`projector_volume_bytes`: the volume, the padded box, its half spectrum and ten cubes,
-the count that holds the library's measured peak of a build, 9.2 to 9.3 cubes at boxes 88 to 364; `test_model_cube_fit`
-pins the measurements)
-where the route is selected: the distributed master's pass to the share less the PCG's resident vectors, shared
-memory to the share (`projector_volume_fit` in `open_model_projector`), so a cube without room is a fallback under
-`auto` and a stop under `yes` before the model, not a failure in it. The device is killed and MLX's cache cleared
+fit the cube's working set. `projector_volume_bytes` charges the real input, padded box and
+three centring rolls. It reserves seven complex FFT boxes for the cast, two intermediate transforms,
+two stride-one copies, spectrum and normalization. It includes both partial gathers, two int32
+selectors and seven expanded complex cubes for the gather, reversal, conjugation, sum, half-scaled
+result, real and imaginary parts together and their stack. Count these without buffer reuse and
+check the reservation against the measured peak after building the cube. `test_model_cube_fit` also retains the M5 Ultra
+peaks measured with the earlier half-spectrum build as lower bounds. The distributed master
+compares the estimate to the share less the PCG's resident vectors. The shared-memory run compares
+it to the share (`projector_volume_fit` in `open_model_projector`). A cube without room causes
+fallback under `auto` and a stop under `yes` before the model. The device is killed and MLX's cache cleared
 after every model, so nothing of it is alive while the parts match or the PCG master solves. The model's GPU session (`open_model_projector` to `close_model_projector`) holds the GPU as the default
 device while the device lives and puts the default in effect before it back after the device's kill.
 

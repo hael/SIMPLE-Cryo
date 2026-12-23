@@ -1,6 +1,8 @@
 !@descr: flex_pca probe-fit parent; E-step, update, cross-FSC and engine bodies live in four submodule files
 module simple_flex_probe_fit
 use simple_core_module_api,     only: dp, fplane_type, ori, simple_exception, string
+use simple_flex_estep_device,   only: flex_estep_batch
+use simple_flex_gpu_pass,       only: flex_gpu_pass, write_flex_backends
 use simple_flex_bench,          only: flex_bench
 use simple_flex_pca_records,    only: flex_fit_model, flex_selection
 use simple_builder,             only: builder
@@ -16,6 +18,7 @@ implicit none
 private
 #include "simple_local_flags.inc"
 
+public :: fit_batch, fit_polar_bank_build
 public :: flex_probe_fit, flex_mean_ref, probe_subspace_iteration, fit_engine_iterate
 public :: fit_estep_former_polar, polar_ring_gram, polar_ring_selfpower
 public :: xfsc_paired_record
@@ -56,7 +59,26 @@ type :: flex_mean_ref
     type(flex_lattice_volume), pointer :: p => null()
 end type flex_mean_ref
 
+type, extends(flex_estep_batch) :: fit_batch
+    type(flex_probe_fit), pointer :: fits(:)   => null()
+    type(flex_mean_ref),  pointer :: means(:)  => null()
+    type(ori),            pointer :: poses(:)  => null()
+    type(fplane_type),    pointer :: planes(:) => null()
+  contains
+    procedure :: project_host
+    procedure :: posterior
+end type fit_batch
+
 interface
+
+    module subroutine project_host( self )
+        class(fit_batch), intent(inout) :: self
+    end subroutine project_host
+
+    module subroutine posterior( self, f )
+        class(fit_batch), intent(inout) :: self
+        integer,          intent(in)    :: f
+    end subroutine posterior
 
     module subroutine fit_polar_bank_build( build, fit, mean_vol, fpl1, nthr )
         type(builder),             intent(inout) :: build
@@ -75,7 +97,8 @@ interface
         real(dp),                  intent(out)   :: a, e_mm, myv
     end subroutine fit_estep_former_polar
 
-    module subroutine fit_estep_solve_stats( fit, fpl, i, row, ithr, a )
+    module subroutine fit_estep_solve_stats( fit, fpl, i, row, ithr, a, held )
+        logical,              intent(in)    :: held
         type(flex_probe_fit), intent(inout) :: fit
         type(fplane_type),    intent(inout) :: fpl
         integer,              intent(in)    :: i, row, ithr
@@ -120,14 +143,14 @@ interface
     end subroutine fit_iter_reduce
 
     module subroutine fit_estep_pass( params, build, plane_store, fits, means, nfits, it_eff, nthr, bench )
-        type(fit_bench),         intent(inout) :: bench
-        class(parameters),       intent(inout) :: params
-        type(builder),           intent(inout) :: build
-        class(flex_plane_store), intent(inout) :: plane_store
-        integer,                 intent(in)    :: nfits
-        type(flex_probe_fit),    intent(inout) :: fits(nfits)
-        type(flex_mean_ref),     intent(in)    :: means(nfits)
-        integer,                 intent(in)    :: it_eff, nthr
+        type(fit_bench),              intent(inout) :: bench
+        class(parameters),            intent(inout) :: params
+        type(builder),                intent(inout) :: build
+        class(flex_plane_store),      intent(inout) :: plane_store
+        integer,                      intent(in)    :: nfits
+        type(flex_probe_fit), target, intent(inout) :: fits(nfits)
+        type(flex_mean_ref),  target, intent(in)    :: means(nfits)
+        integer,                      intent(in)    :: it_eff, nthr
     end subroutine fit_estep_pass
 
     logical module function cov_polar_enabled()
@@ -243,17 +266,18 @@ interface
     end subroutine close_probe_part_read
 
     module subroutine probe_subspace_iteration( params, build, plane_store, rec_env, model, sel, niters, rounds, &
-        &it_glob, niters_glob, fprefix, meta_fname )
-        class(flex_pca_rounds),          intent(inout)         :: rounds
-        class(parameters),               intent(inout)         :: params
-        type(builder),                   intent(inout)         :: build
-        class(flex_plane_store),         intent(inout)         :: plane_store
-        class(flex_support_environment), intent(in)            :: rec_env
-        type(flex_fit_model),            intent(inout), target :: model
-        type(flex_selection),            intent(in)            :: sel
-        integer,                         intent(in)            :: niters
-        integer,          optional,      intent(in)            :: it_glob, niters_glob
-        character(len=*), optional,      intent(in)            :: fprefix, meta_fname
+        &it_glob, niters_glob, fprefix, meta_fname, pass )
+        class(flex_gpu_pass), optional, target, intent(inout)         :: pass
+        class(flex_pca_rounds),                 intent(inout)         :: rounds
+        class(parameters),                      intent(inout)         :: params
+        type(builder),                          intent(inout)         :: build
+        class(flex_plane_store),                intent(inout)         :: plane_store
+        class(flex_support_environment),        intent(in)            :: rec_env
+        type(flex_fit_model),                   intent(inout), target :: model
+        type(flex_selection),                   intent(in)            :: sel
+        integer,                                intent(in)            :: niters
+        integer,              optional,         intent(in)            :: it_glob, niters_glob
+        character(len=*),     optional,         intent(in)            :: fprefix, meta_fname
     end subroutine probe_subspace_iteration
 
     module subroutine fit_engine_iterate( params, build, plane_store, fits, means, nfits, niters, &

@@ -10,7 +10,11 @@ use, intrinsic :: iso_fortran_env,    only: real32
 use simple_defs,                      only: CWD_GLOB, STDLEN
 use simple_syslib,                    only: file_exists, simple_chdir, simple_mkdir
 !$ use omp_lib,                       only: omp_get_max_active_levels, omp_set_max_active_levels
-use simple_commanders_flex_pca,       only: commander_flex_pca
+use simple_commanders_flex_pca,       only: commander_flex_pca, apply_flex_pca_defaults
+use simple_flex_pca_project_gateway,  only: ensure_canonical_sigma_state
+use simple_flex_pca_rounds,           only: flex_pca_rounds_shmem
+use simple_test_flex_device_fixture,  only: fixture_pass, fit_calls, test_stage_admission
+use simple_fileio,                    only: files_identical
 use simple_oris,                      only: oris
 use simple_sp_project,                only: sp_project
 use simple_test_truth_metrics,        only: compare_to_truth
@@ -45,6 +49,104 @@ type :: arm_result
 end type arm_result
 
 contains
+
+    module subroutine run_flex_estep_phantom( checked )
+        class(flex_gpu_pass), allocatable, intent(inout) :: checked
+        call run_phantom(checked)
+    end subroutine run_flex_estep_phantom
+
+    module subroutine run_all_flex_device_tests()
+        call run_phantom()
+    end subroutine run_all_flex_device_tests
+
+    subroutine run_phantom( checked )
+        class(flex_gpu_pass), allocatable, optional, intent(inout) :: checked
+        integer,           parameter :: PARTICLES = 200
+        character(len=40), parameter :: PRODUCTS(*) = [character(len=40) :: &
+            &'flex_pca_probe.txt', 'flex_pca_probe_fitB.txt', 'flex_pca_probe_merged.txt', 'flex_pca_probe_fullset.txt', &
+            &'flex_pca_eigenvalues.txt', 'flex_pca_eigenvalues_fitB.txt', 'flex_pca_eigenvalues_merged.txt', &
+            &'flex_pca_merged_pc001.mrc', 'flex_pca_merged_pc002.mrc', 'flex_pca_fullset_pc001.mrc', &
+            &'flex_pca_fullset_pc002.mrc', 'flex_pca_embedding.bin', 'flex_pca_coordinates.txt']
+        type(string) :: saved, root, truth_a, truth_b, truth_mean, truth_diff, oritab, stack, arm_dir
+        type(fit_calls), target :: calls(3)
+        integer :: before, arm, i
+        write(*,'(a)') '**** running FLEX device stand-ins ****'
+        before = tests_failed
+        call enter_fixture('flex_devices', saved, root)
+        CWD_GLOB = root%to_char()
+        call make_ui
+        call create_flex_pca_phantom_fixture(root, 1, truth_a, truth_b, truth_mean, truth_diff, oritab, stack, nptcls=PARTICLES)
+        if( present(checked) )then
+            call build_flex_pca_phantom_project(root//'/phantom.simple', stack, oritab, nptcls=PARTICLES)
+            call run_device_arm(truth_mean,1,calls(1),checked)
+            call leave_fixture(saved,root,before)
+            CWD_GLOB = saved%to_char()
+            return
+        endif
+        call test_stage_admission
+        ! Compare the shared PCG and E-step with identical scatter inputs. Ordered
+        ! gather has its own double scatter oracle and batch/team byte checks.
+        do arm = 1, 3
+            arm_dir = root//trim(merge('/tiles ',merge('/host  ','/device',arm==1),arm==3))
+            call simple_mkdir(arm_dir)
+            call build_flex_pca_phantom_project(arm_dir//'/phantom.simple', stack, oritab, nptcls=PARTICLES)
+            call simple_chdir(arm_dir)
+            CWD_GLOB = arm_dir%to_char()
+            call run_device_arm(truth_mean, arm, calls(arm))
+            call simple_chdir(root)
+            CWD_GLOB = root%to_char()
+        end do
+        call assert_int(3, calls(3)%projections, 'one shared projection batch per paired and joint iteration')
+        call assert_int(3, calls(3)%batches(1), 'first insertion slot reused by the joint fit')
+        call assert_int(2, calls(3)%batches(2), 'second insertion slot used by the paired fits')
+        call assert_true(all(calls(3)%folds == [3,2]), 'one packed fetch per fit per iteration')
+        call assert_int(11, calls(3)%solves, 'eight paired solves plus merge and two joint solves')
+        call assert_int(4, calls(3)%releases, 'each borrowed device released once')
+        call assert_int(11, calls(2)%solves, 'shared solver exercised with the host scatter')
+        call assert_int(3, calls(2)%projections, 'shared projection exercised with the host scatter')
+        do i = 1, size(PRODUCTS)
+            call assert_true(files_identical(root//'/host/'//trim(PRODUCTS(i)),root//'/device/'//trim(PRODUCTS(i))), &
+                &'device stand-ins reproduce host bytes for '//trim(PRODUCTS(i)))
+        end do
+        call leave_fixture(saved, root, before)
+        CWD_GLOB = saved%to_char()
+    end subroutine run_phantom
+
+    subroutine run_device_arm( mean, arm, calls, checked )
+        class(flex_gpu_pass), allocatable, optional, intent(inout) :: checked
+        class(string),                               intent(in)    :: mean
+        integer,                                     intent(in)    :: arm
+        type(fit_calls),      target,                intent(inout) :: calls
+        class(cmdline),    allocatable :: cline
+        class(parameters), allocatable :: params
+        class(builder),    allocatable :: build
+        type(flex_pca_rounds_shmem) :: rounds
+        type(flex_pca_application)  :: app
+        allocate(cline,params,build)
+        call configure_flex_pca_phantom(cline, mean, 1, 1, box_crop=28)
+        call cline%set('lp', 12.0)
+        ! The paired merge requires the two successive basis frames.
+        call cline%set('maxits_rec', 1)
+        call cline%set('rec_states', 'no')
+        call set_fixed_seed(SEED_APP, propagate=.true.)
+        call apply_flex_pca_defaults(cline)
+        call build%init_params_and_build_general_tbox(cline, params, do3d=.true.)
+        call ensure_canonical_sigma_state(params, build, cline)
+        rounds%fit_sel = params%pcafit
+        if( present(checked) )then
+            call move_alloc(checked,app%gpu)
+        else if( arm > 1 )then
+            allocate(fixture_pass :: app%gpu)
+            select type(pass => app%gpu)
+                type is(fixture_pass)
+                    pass%calls => calls
+                    pass%tiles = arm == 3
+            end select
+        endif
+        call app%run(params, build, cline, rounds)
+        call build%kill_general_tbox
+        call cline%kill
+    end subroutine run_device_arm
 
     module subroutine run_all_flex_pca_application_tests()
         type(string) :: cwd_saved, root

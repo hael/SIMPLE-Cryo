@@ -4994,9 +4994,12 @@ Uses:
 - `simple_flex_cls_expansion_tester`
 - `simple_flex_cls_kernel`
 - `simple_flex_coupled_op_tester`
+- `simple_flex_estep_device_tester`
+- `simple_flex_insert_device_tester`
 - `simple_flex_pca_application`
 - `simple_flex_pca_tester`
 - `simple_flex_probe_fit`
+- `simple_flex_solve_device_tester`
 - `simple_forked_process_tester`
 - `simple_fractionate_model_strategy`
 - `simple_framed_pipe_tester`
@@ -8909,6 +8912,7 @@ Public symbols:
 - `flex_bench` — type
 
 Private symbols:
+- `active` — function
 - `kill` — subroutine
 - `lap` — subroutine
 - `new` — subroutine
@@ -9064,6 +9068,253 @@ Private symbols:
 - `check_operator` — subroutine
 
 ---
+## Module: simple_flex_estep_device
+
+Files:
+- `main/flex/simple_flex_estep_device.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_gpu_array_device`
+
+Public symbols:
+- `flex_estep_batch` — type
+- `flex_estep_device` — type
+- `flex_estep_fit` — subroutine
+- `flex_estep_model` — type
+- `flex_estep_rows` — type
+
+Private symbols:
+- `host_port` — subroutine
+- `kill_port` — subroutine
+- `load_port` — subroutine
+- `posterior_port` — subroutine
+- `project_port` — subroutine
+
+---
+## Module: simple_flex_estep_device_factory
+
+Files:
+- `main/flex/simple_flex_estep_device_factory.f90`
+
+Uses:
+- `simple_flex_estep_device`
+- `simple_flex_estep_device_mlx`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
+
+Public symbols:
+- `make_flex_estep_device` — subroutine
+
+---
+## Module: simple_flex_estep_device_mlx
+
+Files:
+- `main/flex/mlx/simple_flex_estep_device_mlx.f90`
+
+Uses:
+- `iso_fortran_env`
+- `mlxf`
+- `omp_lib`
+- `simple_defs`
+- `simple_error`
+- `simple_flex_estep_device`
+- `simple_gpu_array_mlx`
+- `simple_gpu_budget`
+- `simple_gpu_kernel_text`
+- `simple_gpu_traffic`
+
+Public symbols:
+- `flex_estep_device_mlx` — type
+
+Private symbols:
+- `bank_storage` — type
+- `evaluate` — subroutine
+- `form` — subroutine
+- `kill` — subroutine
+- `launch` — subroutine
+- `load` — subroutine
+- `new` — subroutine
+- `project` — subroutine
+- `release` — subroutine
+- `transform_model` — subroutine
+
+---
+## Module: simple_flex_estep_device_tester
+
+Files:
+- `main/flex/simple_flex_estep_device_tester.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_builder`
+- `simple_flex_estep_device`
+- `simple_flex_gpu_pass`
+- `simple_flex_insert_device_tester`
+- `simple_flex_pca_application`
+- `simple_flex_pca_posterior`
+- `simple_flex_probe_fit`
+- `simple_flex_solve_device_tester`
+- `simple_test_utils`
+
+Public symbols:
+- `run_flex_estep_tests` — subroutine
+
+Private symbols:
+- `check_pass` — type
+- `checked_estep` — type
+- `compare` — subroutine
+- `gather` — function
+- `kill` — subroutine
+- `load` — subroutine
+- `new` — subroutine
+- `project` — subroutine
+- `sample_plane` — subroutine
+- `spectra` — subroutine
+- `test_estep_admission` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `compare::norms` — function
+
+---
+## Module: simple_flex_gpu_pass
+
+Files:
+- `main/flex/fit/simple_flex_gpu_pass.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_compute_route`
+- `simple_defs`
+- `simple_error`
+- `simple_flex_estep_device`
+- `simple_flex_estep_device_factory`
+- `simple_flex_insert_device`
+- `simple_flex_insert_device_factory`
+- `simple_flex_solve_device`
+- `simple_flex_solve_device_factory`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_open`
+- `simple_gpu_traffic`
+
+Public symbols:
+- `flex_gpu_pass` — type
+- `write_flex_backends` — subroutine
+
+Private symbols:
+- `admit_estep` — subroutine
+- `insert_slot` — type
+- `kill` — subroutine
+- `lend` — subroutine
+- `new` — subroutine
+- `refuse_stage` — subroutine
+- `release` — subroutine
+- `release_insertion` — subroutine
+
+---
+## Module: simple_flex_insert_device
+
+Files:
+- `main/flex/simple_flex_insert_device.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_gpu_array_device`
+
+Public symbols:
+- `flex_insert_device` — type
+- `flex_insert_fit` — subroutine
+- `flex_insert_source` — type
+- `flex_insert_tile` — type
+
+Private symbols:
+- `add_packed` — subroutine
+- `batch_port` — subroutine
+- `end_batch` — subroutine
+- `kill_port` — subroutine
+- `tile_port` — subroutine
+
+---
+## Module: simple_flex_insert_device_factory
+
+Files:
+- `main/flex/simple_flex_insert_device_factory.f90`
+
+Uses:
+- `simple_flex_insert_device`
+- `simple_flex_insert_device_mlx`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
+
+Public symbols:
+- `make_flex_insert_device` — subroutine
+
+---
+## Module: simple_flex_insert_device_mlx
+
+Files:
+- `main/flex/mlx/simple_flex_insert_device_mlx.f90`
+
+Uses:
+- `iso_fortran_env`
+- `mlxf`
+- `omp_lib`
+- `simple_error`
+- `simple_flex_insert_device`
+- `simple_gpu_array_mlx`
+- `simple_gpu_budget`
+- `simple_gpu_kernel_text`
+- `simple_gpu_traffic`
+
+Public symbols:
+- `flex_insert_device_mlx` — type
+
+Private symbols:
+- `add` — subroutine
+- `drop` — subroutine
+- `fetch` — subroutine
+- `kill` — subroutine
+- `new` — subroutine
+
+---
+## Module: simple_flex_insert_device_tester
+
+Files:
+- `main/flex/simple_flex_insert_device_tester.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_builder`
+- `simple_core_module_api`
+- `simple_flex_gpu_pass`
+- `simple_flex_insert_device`
+- `simple_flex_pca_coupled_op`
+- `simple_flex_pca_mstep`
+- `simple_test_utils`
+
+Public symbols:
+- `host_tile_insert` — type
+- `reference_window` — function
+- `run_flex_insert_tests` — subroutine
+
+Private symbols:
+- `add` — subroutine
+- `fetch` — subroutine
+- `kill` — subroutine
+- `new_system` — subroutine
+- `test_flex_insert_sums` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `run_flex_insert_tests::deposit` — subroutine
+- `test_flex_insert_sums::compare_reference` — subroutine
+- `test_flex_insert_sums::packed_bits` — function
+- `test_flex_insert_sums::run_batch` — subroutine
+- `test_flex_insert_sums::seed_sums` — subroutine
+
+---
 ## Module: simple_flex_lattice_volume
 
 Files:
@@ -9114,6 +9365,7 @@ Uses:
 - `simple_defs`
 - `simple_fileio`
 - `simple_flex_bench`
+- `simple_flex_gpu_pass`
 - `simple_flex_pca_basis`
 - `simple_flex_pca_coupled_op`
 - `simple_flex_pca_delivery_3d`
@@ -9129,12 +9381,14 @@ Uses:
 - `simple_flex_pca_state_service`
 - `simple_flex_pca_targets`
 - `simple_flex_pca_weights`
+- `simple_gpu_traffic`
 - `simple_image`
 - `simple_imghead`
 - `simple_oris`
 - `simple_parameters`
 - `simple_sp_project`
 - `simple_syslib`
+- `simple_test_flex_device_fixture`
 - `simple_test_flex_phantom_fixture`
 - `simple_test_truth_metrics`
 - `simple_test_utils`
@@ -9142,8 +9396,12 @@ Uses:
 
 Public symbols:
 - `flex_pca_application` — type
+- `run_all_flex_device_tests` — subroutine
+- `run_all_flex_device_tests` — subroutine
 - `run_all_flex_pca_application_tests` — subroutine
 - `run_all_flex_pca_application_tests` — subroutine
+- `run_flex_estep_phantom` — subroutine
+- `run_flex_estep_phantom` — subroutine
 
 Private symbols:
 - `ab_dump` — subroutine
@@ -9160,6 +9418,8 @@ Private symbols:
 - `publish` — subroutine
 - `resume_from_cache` — subroutine
 - `run_application_arm` — subroutine
+- `run_device_arm` — subroutine
+- `run_phantom` — subroutine
 - `state_truth_correlations` — subroutine
 - `test_two_state_arms` — subroutine
 - `validate_arm` — subroutine
@@ -9254,11 +9514,16 @@ Files:
 
 Uses:
 - `ieee_arithmetic`
+- `iso_fortran_env`
 - `simple_cartesian_fourier`
 - `simple_core_module_api`
+- `simple_defs_volume`
 - `simple_flex_bench`
+- `simple_flex_insert_device`
 - `simple_flex_lattice_volume`
 - `simple_flex_reconstructor_latent_ops`
+- `simple_flex_solve_device`
+- `simple_flex_solve_device_factory`
 - `simple_gridding`
 - `simple_image`
 - `simple_image_msk`
@@ -9266,6 +9531,7 @@ Uses:
 - `simple_math`
 - `simple_ori_utils`
 - `simple_pcg_solver`
+- `simple_pcg_workspace`
 - `simple_rec_lattice`
 - `simple_rec_samples`
 - `simple_rnd`
@@ -9278,6 +9544,10 @@ Public symbols:
 - `test_flex_coupled_operator` — subroutine
 - `test_flex_gather_adjoint` — subroutine
 - `test_flex_gather_adjoint` — subroutine
+- `test_flex_packed_map` — subroutine
+- `test_flex_packed_map` — subroutine
+- `test_flex_solve_tables` — subroutine
+- `test_flex_solve_tables` — subroutine
 
 Private symbols:
 - `accumulate` — subroutine
@@ -9296,6 +9566,7 @@ Private symbols:
 - `bytes_rhs_packed` — function
 - `cg_core` — subroutine
 - `clear_ridge` — subroutine
+- `describe_solve` — subroutine
 - `dot_all` — function
 - `ensure_pool` — subroutine
 - `finalize` — subroutine
@@ -9320,10 +9591,12 @@ Private symbols:
 - `get_npairs` — function
 - `get_npk` — function
 - `harvest_h` — subroutine
+- `insert_tiles` — subroutine
 - `is_ready` — function
 - `kill` — subroutine
 - `native_shell` — function
 - `new` — subroutine
+- `pack_tile` — subroutine
 - `phys_dist2` — function
 - `prep_floor` — subroutine
 - `prep_precond` — subroutine
@@ -9341,14 +9614,18 @@ Private symbols:
 - `set_ridge` — subroutine
 - `set_verbose` — subroutine
 - `solve` — subroutine
+- `test_deposit` — subroutine
 - `win_wraps` — function
 - `window_product` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `cg_core::audit_terms` — subroutine
+- `cg_core::lap` — subroutine
+- `cg_core::make_host` — subroutine
 - `prep_precond::ridge_at` — function
 - `test_flex_coupled_operator::adjoint_add` — subroutine
 - `test_flex_coupled_operator::compare3` — subroutine
+- `test_flex_coupled_operator::device_gram` — subroutine
 - `test_flex_coupled_operator::exps` — subroutine
 - `test_flex_coupled_operator::lowpass` — subroutine
 - `test_flex_coupled_operator::sample_exact` — subroutine
@@ -9491,6 +9768,7 @@ Uses:
 - `simple_defs_flex`
 - `simple_fileio`
 - `simple_flex_bench`
+- `simple_flex_gpu_pass`
 - `simple_flex_pca_basis`
 - `simple_flex_pca_coupled_op`
 - `simple_flex_pca_embed`
@@ -9522,6 +9800,7 @@ Files:
 
 Uses:
 - `simple_core_module_api`
+- `simple_flex_gpu_pass`
 - `simple_flex_pca_crossfsc`
 - `simple_flex_pca_mstep`
 - `simple_flex_pca_polar`
@@ -9542,6 +9821,7 @@ Public symbols:
 - `xfsc_ctx_t` — type
 
 Private symbols:
+- `flex_fit_borrow` — subroutine
 - `flex_fit_diag_kill` — subroutine
 - `flex_fit_history_kill` — subroutine
 - `flex_fit_iter_kill` — subroutine
@@ -9583,8 +9863,10 @@ Files:
 Uses:
 - `simple_builder`
 - `simple_core_module_api`
+- `simple_flex_insert_device`
 - `simple_flex_pca_coupled_op`
 - `simple_flex_reconstructor_latent_ops`
+- `simple_flex_solve_device`
 - `simple_image`
 - `simple_ori`
 - `simple_parameters`
@@ -9593,6 +9875,9 @@ Public symbols:
 - `flex_fit_mstep` — type
 
 Private symbols:
+- `add_host` — subroutine
+- `fold_host` — subroutine
+- `insert_view` — type
 - `mstep_accumulate_batch` — subroutine
 - `mstep_apply_ridge` — subroutine
 - `mstep_begin_iteration` — subroutine
@@ -10126,6 +10411,8 @@ Uses:
 - `simple_defs`
 - `simple_defs_flex`
 - `simple_flex_bench`
+- `simple_flex_estep_device`
+- `simple_flex_gpu_pass`
 - `simple_flex_lattice_volume`
 - `simple_flex_pca_artifacts`
 - `simple_flex_pca_basis`
@@ -10154,10 +10441,13 @@ Uses:
 - `simple_test_utils`
 
 Public symbols:
+- `fit_batch` — type
 - `fit_engine_iterate` — subroutine
 - `fit_engine_iterate` — subroutine
 - `fit_estep_former_polar` — subroutine
 - `fit_estep_former_polar` — subroutine
+- `fit_polar_bank_build` — subroutine
+- `fit_polar_bank_build` — subroutine
 - `flex_mean_ref` — type
 - `flex_probe_fit` — type
 - `polar_ring_gram` — subroutine
@@ -10180,6 +10470,7 @@ Private symbols:
 - `cov_polar_enabled` — function
 - `cov_polar_ndir` — function
 - `cov_polar_ndir` — function
+- `device_model` — function
 - `dispatch_round` — subroutine
 - `fit_batch_insert` — subroutine
 - `fit_batch_insert` — subroutine
@@ -10202,22 +10493,29 @@ Private symbols:
 - `fit_iter_finish` — subroutine
 - `fit_iter_reduce` — subroutine
 - `fit_iter_reduce` — subroutine
-- `fit_polar_bank_build` — subroutine
-- `fit_polar_bank_build` — subroutine
 - `fold_probe_part_fit` — subroutine
 - `fold_probe_part_fit` — subroutine
 - `fold_probe_part_kernels` — subroutine
+- `load_model` — subroutine
 - `open_probe_part_read` — subroutine
 - `open_probe_part_read` — subroutine
 - `open_probe_part_write` — subroutine
 - `open_probe_part_write` — subroutine
+- `pack_rows` — subroutine
 - `paired_reduce_parts` — subroutine
 - `paired_reduce_parts` — subroutine
+- `plane_extent` — subroutine
 - `polar_hybrid_exact_accum` — subroutine
 - `polar_hybrid_exact_accum` — subroutine
+- `posterior` — subroutine
+- `posterior` — subroutine
+- `prepare_grid` — subroutine
+- `prepare_models` — subroutine
 - `probe_fit_merge_stash` — subroutine
 - `probe_fit_merge_stash` — subroutine
 - `probe_part_mixture_from_threads` — subroutine
+- `project_host` — subroutine
+- `project_host` — subroutine
 - `reduce_probe_parts` — subroutine
 - `reduce_probe_parts` — subroutine
 - `reduce_single_fit_parts` — subroutine
@@ -10239,6 +10537,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `fit_engine_iterate::report_iteration` — subroutine
+- `load_model::append_point` — subroutine
 
 ---
 ## Module: simple_flex_reconstructor_latent_ops
@@ -10265,6 +10564,120 @@ Public symbols:
 - `prep_imgs4projected_model` — subroutine
 - `project_fplanes_mean_basis` — subroutine
 - `projected_model_kfromto` — function
+
+---
+## Module: simple_flex_solve_device
+
+Files:
+- `main/flex/simple_flex_solve_device.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_pcg_workspace`
+
+Public symbols:
+- `flex_solve_device` — type
+- `flex_solve_fit` — subroutine
+- `flex_solve_system` — type
+- `solve_lap` — subroutine
+
+Private symbols:
+- `close_port` — subroutine
+- `load_port` — subroutine
+- `make_workspace` — subroutine
+
+---
+## Module: simple_flex_solve_device_factory
+
+Files:
+- `main/flex/simple_flex_solve_device_factory.f90`
+
+Uses:
+- `simple_flex_solve_device`
+- `simple_flex_solve_device_mlx`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
+
+Public symbols:
+- `make_flex_solve_device` — subroutine
+- `test_solve_action` — subroutine
+
+---
+## Module: simple_flex_solve_device_mlx
+
+Files:
+- `main/flex/mlx/simple_flex_solve_device_mlx.f90`
+- `main/flex/mlx/simple_flex_solve_device_mlx_tester.f90`
+
+Uses:
+- `iso_fortran_env`
+- `mlxf`
+- `omp_lib`
+- `simple_error`
+- `simple_flex_solve_device`
+- `simple_gpu_budget`
+- `simple_gpu_kernel_text`
+- `simple_gpu_traffic`
+
+Public symbols:
+- `flex_solve_device_mlx` — type
+- `test_solve_action` — subroutine
+- `test_solve_action` — subroutine
+
+Private symbols:
+- `advance` — subroutine
+- `apply` — function
+- `bank` — subroutine
+- `coupled_workspace` — type
+- `curvature` — function
+- `direction` — subroutine
+- `dots` — subroutine
+- `evaluate` — subroutine
+- `expand` — function
+- `fetch` — subroutine
+- `finish` — subroutine
+- `first_direction` — subroutine
+- `kill` — subroutine
+- `load` — subroutine
+- `lowpass` — function
+- `new` — subroutine
+- `norms` — subroutine
+- `precondition` — function
+- `release` — subroutine
+- `rescale` — subroutine
+- `residual` — subroutine
+- `sent` — subroutine
+- `setup` — subroutine
+- `zero_start` — subroutine
+
+---
+## Module: simple_flex_solve_device_tester
+
+Files:
+- `main/flex/simple_flex_solve_device_tester.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_flex_gpu_pass`
+- `simple_flex_pca_coupled_op`
+- `simple_flex_solve_device`
+- `simple_flex_solve_device_factory`
+- `simple_gpu_device`
+- `simple_test_utils`
+
+Public symbols:
+- `run_flex_solve_tests` — subroutine
+- `transform` — function
+
+Private symbols:
+- `check_system` — subroutine
+- `reference` — subroutine
+- `relative` — function
+
+Local symbols (enclosing procedure scope):
+- `reference::filter` — function
+- `reference::product` — subroutine
 
 ---
 ## Module: simple_flex_traj_denoise
@@ -11293,6 +11706,7 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `simple_compute_route`
+- `simple_defs`
 - `simple_gpu_budget`
 - `simple_gpu_device`
 - `simple_gpu_traffic`
@@ -18850,6 +19264,7 @@ Uses:
 Public symbols:
 - `pcg_host_bytes` — function
 - `pcg_iterate` — subroutine
+- `pcg_make_host_workspace` — subroutine
 - `pcg_operator` — type
 - `pcg_solve` — subroutine
 - `pcg_solver_options` — type
@@ -31768,6 +32183,42 @@ Uses:
 
 Public symbols:
 - `exec_test_stream_commander` — subroutine
+
+---
+## Module: simple_test_flex_device_fixture
+
+Files:
+- `main/commanders/test/simple_test_flex_device_fixture.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_flex_estep_device`
+- `simple_flex_gpu_pass`
+- `simple_flex_insert_device`
+- `simple_flex_insert_device_tester`
+- `simple_flex_solve_device`
+- `simple_gpu_budget`
+- `simple_test_utils`
+
+Public symbols:
+- `fit_calls` — type
+- `fixture_pass` — type
+- `test_stage_admission` — subroutine
+
+Private symbols:
+- `add` — subroutine
+- `fetch` — subroutine
+- `finish` — subroutine
+- `fixture_estep` — type
+- `fixture_insert` — type
+- `fixture_new` — subroutine
+- `fixture_solve` — type
+- `kill_estep` — subroutine
+- `kill_insert` — subroutine
+- `kill_solve` — subroutine
+- `load` — subroutine
+- `load_estep` — subroutine
+- `project` — subroutine
 
 ---
 ## Module: simple_test_flex_phantom_fixture

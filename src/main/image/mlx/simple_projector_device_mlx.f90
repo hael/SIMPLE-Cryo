@@ -9,8 +9,8 @@ use, intrinsic :: iso_fortran_env, only: int32, int64, real32, real64
 use omp_lib,                       only: omp_get_wtime
 use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custom_kernel_spec, mlx_from, mlx_to, mlx_eval, &
     &mlx_default_device, mlx_active_memory, mlx_peak_memory, mlx_reset_peak_memory, &
-    &mlx_synchronize, mlx_last_error, MLX_DEVICES, MLX_DTYPES, mlx_rfftn, mlx_fftshift, mlx_pad, mlx_take, &
-    &mlx_concatenate, mlx_stack, conjg, real, aimag, MLX_FFT_NORMS
+    &mlx_synchronize, mlx_last_error, MLX_DEVICES, MLX_DTYPES, mlx_fftn, mlx_fftshift, mlx_pad, mlx_take, &
+    &mlx_flip, mlx_stack, conjg, real, aimag, MLX_FFT_NORMS
 use simple_defs,                   only: KBWINSZ, KBALPHA, OSMPL_PAD_FAC
 use simple_projector_device,       only: projector_device, projector_cube_reach, projector_volume_fit, PROJ_FIT_OK
 use simple_gpu_device,             only: release_gpu_buffers
@@ -162,7 +162,15 @@ contains
             call self%kill
             return
         endif
-        status = 0
+        ! A completed host copy can precede retirement of its Metal command.
+        ! Drain earlier work before starting a new process-local peak interval.
+        call mlx_synchronize(status=status)
+        call traffic%called(1)
+        if( status /= 0 )then
+            message = 'projector synchronization failed: '//mlx_last_error()
+            call self%kill
+            return
+        endif
         call mlx_reset_peak_memory()
         w                 = 2._real32 * KBWINSZ
         coef(0:NCOEF-1)   = WINDOW_COEFFS
@@ -242,6 +250,17 @@ contains
         ! the upload: the volume as its real and imaginary parts
         t0 = omp_get_wtime()
         call c_f_pointer(c_loc(cmat_exp), parts, [2, dims(1), dims(2), dims(3)])
+        ! The previous bank must release its input before another cube is uploaded.
+        if( self%nbanks > 0 )then
+            call mlx_synchronize(status=status)
+            call self%traffic%called(1)
+            call self%traffic%add_wait(omp_get_wtime()-t0)
+            if( status /= 0 )then
+                message = 'projector bank synchronization failed: '//mlx_last_error()
+                return
+            endif
+            t0 = omp_get_wtime()
+        endif
         cube = mlx_from(parts)
         call self%traffic%called(1)
         call self%traffic%add_copies(omp_get_wtime() - t0)
@@ -336,11 +355,8 @@ contains
         status = 0
     end subroutine check_bank
 
-    ! The expanded cube of a real volume of even box n on the device, as its real and imaginary parts (2,c,c,c),
-    ! c = 2r+1: the volume embedded centred in the padded box and shifted so its centre is the origin, the half
-    ! spectrum scaled by the padded box's voxel count, then gathered: along the first axis the half spectrum at
-    ! |h| + 1 for a wrapped h at or above zero, the mate's conjugate otherwise, along the others the physical index of
-    ! k (or of -k for the mate)
+    ! The first index wraps over both Nyquist endpoints, the others over just one.
+    ! Project the expanded transform onto the Hermitian subspace of a real volume.
     subroutine build_cube( self, vol, padded, cube, r, status, message )
         class(projector_device_mlx),   intent(inout) :: self
         real,                          intent(in)    :: vol(:,:,:)
@@ -348,11 +364,11 @@ contains
         type(mlx_array),               intent(out)   :: cube
         integer,                       intent(out)   :: r, status
         character(len=:), allocatable, intent(out)   :: message
-        integer(int32), allocatable :: hsel(:), kpos(:), kneg(:)
-        type(mlx_array) :: v, box, spec, hsel_a, kpos_a, kneg_a, pos, neg, both, merged, re, im
+        integer(int32), allocatable :: hsel(:), kpos(:)
+        type(mlx_array) :: v, box, spec, hsel_a, kpos_a, expanded, merged, re, im
         real(real64)    :: t_up, t_eval
         integer(int64)  :: need
-        integer         :: n, lo, hi, h, hl, kl, nh, fit
+        integer         :: n, lo, hi, h, hl, kl, fit
         status  = 1
         message = ''
         n = size(vol,1)
@@ -366,40 +382,32 @@ contains
             return
         endif
         r  = projector_cube_reach(padded, KBWINSZ)
-        nh = padded/2 + 1
-        allocate(hsel(-r:r), kpos(-r:r), kneg(-r:r))
+        allocate(hsel(-r:r), kpos(-r:r))
         do h = -r, r
             hl = wrap(h, -padded/2, padded/2)
-            ! the first nh of the gathered axis hold the spectrum's own planes, the next nh their mates
-            if( hl >= 0 )then
-                hsel(h) = int(hl + 1, int32)
-            else
-                hsel(h) = int(nh - hl + 1, int32)
-            endif
             kl = wrap(h, -padded/2, padded/2 - 1)
-            kpos(h) = int(kl + 1 + merge(padded, 0, kl < 0), int32)
-            kneg(h) = int(-kl + 1 + merge(padded, 0, -kl < 0), int32)
+            hsel(h) = int(1 + modulo(hl,padded),int32)
+            kpos(h) = int(1 + modulo(kl,padded),int32)
         end do
-        lo  = (padded - n)/2
-        hi  = padded - n - lo
+        lo = (padded - n)/2
+        hi = padded - n - lo
         t_up   = omp_get_wtime()
         v      = mlx_from(vol)
         t_eval = omp_get_wtime()
         call self%traffic%add_copies(t_eval - t_up)
         box    = mlx_fftshift(mlx_pad(v, [lo,lo,lo], [hi,hi,hi]))
-        spec   = mlx_rfftn(box, norm=MLX_FFT_NORMS%forward)
+        spec   = mlx_fftn(box, norm=MLX_FFT_NORMS%forward)
         hsel_a = mlx_from(hsel)
         kpos_a = mlx_from(kpos)
-        kneg_a = mlx_from(kneg)
-        pos    = mlx_take(mlx_take(spec, kpos_a, dim=2), kpos_a, dim=3)
-        neg    = conjg(mlx_take(mlx_take(spec, kneg_a, dim=2), kneg_a, dim=3))
-        both   = mlx_concatenate([pos, neg], dim=1)
-        merged = mlx_take(both, hsel_a, dim=1)
+        expanded = mlx_take(mlx_take(mlx_take(spec,hsel_a,dim=1),kpos_a,dim=2),kpos_a,dim=3)
+        ! On the symmetric expanded grid a reversal gives exactly the Friedel mate, including the rim.
+        merged = (expanded + conjg(mlx_flip(expanded))) * 0.5_real32
         re     = real(merged)
         im     = aimag(merged)
         cube   = mlx_stack([re, im], dim=1)
         call mlx_eval(cube, status=status)
         call self%traffic%add_wait(omp_get_wtime() - t_eval)
+        call self%traffic%note_memory(mlx_peak_memory(),mlx_active_memory())
         call self%traffic%called(16)
         if( status /= 0 ) message = 'the expanded volume''s build failed: '//mlx_last_error()
         call v%kill()
@@ -407,10 +415,7 @@ contains
         call spec%kill()
         call hsel_a%kill()
         call kpos_a%kill()
-        call kneg_a%kill()
-        call pos%kill()
-        call neg%kill()
-        call both%kill()
+        call expanded%kill()
         call merged%kill()
         call re%kill()
         call im%kill()

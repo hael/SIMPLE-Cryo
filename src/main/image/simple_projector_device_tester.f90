@@ -14,7 +14,7 @@ use simple_oris,                     only: oris
 use simple_parameters,               only: parameters
 use simple_polarft_calc,             only: polarft_calc, vol_pad2ref_pfts_opt, vol2ref_pfts_device
 use simple_projector,                only: projector
-use simple_projector_device,         only: projector_device, PROJECTOR_DEVICE_TILE_BYTES, projector_cube_reach
+use simple_projector_device,         only: projector_device, PROJECTOR_DEVICE_TILE_BYTES, projector_cube_reach, projector_volume_bytes
 use simple_projector_device_factory, only: make_projector_device
 use simple_sym,                      only: sym
 use simple_test_utils,               only: assert_true, assert_false, assert_int, assert_char, set_fixed_seed
@@ -634,6 +634,10 @@ contains
         endif
         call device%expanded_cube(f%vol, nn, KBWINSZ, cube, status, message)
         call assert_true(status == 0, 'the device builds the expanded cube from the volume: '//message)
+        write(*,'(A,I0,A,I0)') '  '//tag//': cube build peak ',traffic%peak_bytes(), &
+            &' reserved ',projector_volume_bytes(n,nn,KBWINSZ)
+        call assert_true(traffic%peak_bytes() > 0_int64 .and. traffic%peak_bytes() <= projector_volume_bytes(n,nn,KBWINSZ), &
+            &'the model reservation covers the observed cube build peak')
         if( status == 0 )then
             call assert_true(all(lbound(cube) == -r) .and. all(ubound(cube) == r), 'the cube spans the reach on every axis')
             call assert_true(all(lbound(cube) == lbound(f%base_exp)) .and. all(ubound(cube) == ubound(f%base_exp)), &

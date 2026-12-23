@@ -4,15 +4,16 @@
 ! and folds it compares the band-list path against (check D) live here with it. simple_flex_coupled_op_tester
 ! asserts the six checks by name.
 submodule (simple_flex_pca_coupled_op) simple_flex_pca_coupled_op_tester
-use simple_core_module_api,     only: KBWINSZ
-use simple_rnd,                 only: gasdev, ran3
-use simple_test_utils,          only: set_fixed_seed
-use simple_ori_utils,           only: euler2m
-use simple_flex_lattice_volume, only: flex_lattice_volume
-use simple_rec_samples,         only: rec_samples
-use simple_rec_lattice,         only: plane_loc
-use simple_cartesian_fourier,   only: gather_packed_window
-use simple_gridding,            only: kb_stencil_envelope_1d
+use simple_core_module_api,           only: KBWINSZ
+use simple_rnd,                       only: gasdev, ran3
+use simple_test_utils,                only: set_fixed_seed
+use simple_ori_utils,                 only: euler2m
+use simple_flex_lattice_volume,       only: flex_lattice_volume
+use simple_rec_samples,               only: rec_samples
+use simple_rec_lattice,               only: plane_loc
+use simple_cartesian_fourier,         only: gather_packed_window
+use simple_gridding,                  only: kb_stencil_envelope_1d
+use simple_flex_solve_device_factory, only: test_solve_action
 implicit none
 #include "simple_local_flags.inc"
 
@@ -21,21 +22,23 @@ contains
     ! Self-test on a random volume: (A) kernel operator vs the exact nonuniform-DFT Gram; (B) 2x rhs deposit vs the
     ! exact adjoint; (C) box <= 32: CG recovery from central-slice samples on a sphere; (D) band-list kernels and
     ! rhs vs the dense fold, bitwise; (E) operator symmetry; (F) unregularised PSD and ridge-regularised PD.
-    module subroutine test_flex_coupled_operator( box, nsamples, l_pass, passes, sweep )
-        integer,           intent(in)  :: box, nsamples
-        logical,           intent(out) :: l_pass
-        logical, optional, intent(out) :: passes(6)
-        logical, optional, intent(in)  :: sweep ! (C) over all twelve settings (default: the baseline)
-        real,        allocatable :: kacc(:,:), kpk(:,:), u(:,:,:,:), hu(:,:,:,:), eu4(:,:,:,:)
-        real,        allocatable :: v4(:,:,:,:), hv4(:,:,:,:), hy4(:,:,:,:), h0x4(:,:,:,:), h0y4(:,:,:,:)
-        real,        allocatable :: lam_save(:), env(:,:,:), env1d(:)
-        real,        allocatable :: kacc4(:,:,:,:), kpk4(:,:,:,:)
-        complex,     allocatable :: racc4(:,:,:,:), rpk4(:,:,:,:)
-        real,        allocatable :: locs(:,:), wts(:), b4(:,:,:,:), x4(:,:,:,:), ut(:,:,:)
-        complex,     allocatable :: racc(:,:), rpk(:,:)
-        real(dp),    allocatable :: be(:,:,:), eu(:,:,:), bx(:,:,:)
-        complex(dp), allocatable :: ex(:), ey(:), ez(:), ysmp(:)
-        type(flex_coupled_op)      :: op
+    module subroutine test_flex_coupled_operator( box, nsamples, l_pass, passes, sweep, device, gram_error )
+        integer,                            intent(in)    :: box, nsamples
+        logical,                            intent(out)   :: l_pass
+        logical,                  optional, intent(out)   :: passes(6)
+        class(flex_solve_device), optional, intent(inout) :: device
+        real(dp),                 optional, intent(out)   :: gram_error
+        logical,                  optional, intent(in)    :: sweep ! (C) over all twelve settings (default: the baseline)
+        real,                  allocatable :: kacc(:,:), kpk(:,:), u(:,:,:,:), hu(:,:,:,:), eu4(:,:,:,:)
+        real,                  allocatable :: v4(:,:,:,:), hv4(:,:,:,:), hy4(:,:,:,:), h0x4(:,:,:,:), h0y4(:,:,:,:)
+        real,                  allocatable :: lam_save(:), env(:,:,:), env1d(:)
+        real,                  allocatable :: kacc4(:,:,:,:), kpk4(:,:,:,:)
+        complex,               allocatable :: racc4(:,:,:,:), rpk4(:,:,:,:)
+        real,                  allocatable :: locs(:,:), wts(:), b4(:,:,:,:), x4(:,:,:,:), ut(:,:,:)
+        complex,               allocatable :: racc(:,:), rpk(:,:)
+        real(dp),              allocatable :: be(:,:,:), eu(:,:,:), bx(:,:,:)
+        complex(dp),           allocatable :: ex(:), ey(:), ez(:), ysmp(:)
+        type(flex_coupled_op), target      :: op
         type(flex_mstep_outcome_t) :: out
         complex(dp)                :: fval
         complex                    :: cv(1)
@@ -141,7 +144,11 @@ contains
         deallocate(kpk4)
         call op%finalize(kpk)
         eu4(:,:,:,1) = env * u(:,:,:,1)
-        call op%apply_operator(eu4, hu)
+        if( present(device) )then
+            call device_gram()
+        else
+            call op%apply_operator(eu4, hu)
+        endif
         hu(:,:,:,1) = env * hu(:,:,:,1)
         call op%prep_floor
         ! Test the B iterated by cg_core directly. The envelope factors above belong only to
@@ -193,6 +200,7 @@ contains
             &' samples=', nsamples, '  kernel vs exact Gram: corr=', real(cc), '  LS scale=', real(scale), &
             &'  rel_resid=', real(err), '  |exact|=', real(na)
         ! scale within 0.05 and residual below 0.1, here and for (B): not derived
+        if( present(gram_error) ) gram_error = sqrt(sum((real(hu(:,:,:,1),dp)-be)**2)/sum(be**2))
         pass_a = abs(scale - 1.0_dp) < 0.05_dp .and. err < 0.1_dp
         ! ================= (B) right-hand side: 2x deposit of exact samples vs exact adjoint =================
         allocate(ysmp(nsamples), source=(0.0_dp,0.0_dp))
@@ -369,6 +377,24 @@ contains
         deallocate(locs, wts, u, hu, eu4, eu, ex, ey, ez)
 
     contains
+
+        subroutine device_gram()
+            type(flex_solve_system) :: sys
+            complex, allocatable, target :: empty(:,:)
+            real,    allocatable, target :: probe(:,:,:,:), response(:,:,:,:)
+            allocate(empty(1,op%npk),source=cmplx(0.,0.))
+            allocate(probe,source=eu4)
+            allocate(response,mold=hu)
+            call op%prep_floor
+            call op%prep_precond
+            ! The exact nonuniform Gram has no diagonal regularizer.
+            op%lam = 0.
+            call op%describe_solve(sys,empty)
+            call device%load(sys)
+            call test_solve_action(device%work,probe,response)
+            hu = response
+            call device%finish
+        end subroutine device_gram
 
         ! separable exponentials of one sample position
         subroutine exps( p )
@@ -586,7 +612,25 @@ contains
         deallocate(racc)
     end subroutine fold_rhs_dense
 
-    module subroutine test_flex_gather_adjoint( box, passes )
+    module subroutine test_flex_solve_tables( op, sys, rhs, gram )
+        type(flex_coupled_op), target,             intent(inout) :: op
+        type(flex_solve_system),                   intent(inout) :: sys
+        complex,               contiguous, target, intent(in)    :: rhs(:,:)
+        real,                  allocatable,        intent(out)   :: gram(:,:,:,:)
+        call op%prep_floor
+        call op%prep_precond
+        call op%describe_solve(sys,rhs)
+        gram = op%khat
+    end subroutine test_flex_solve_tables
+
+    module subroutine test_flex_packed_map( op, map )
+        type(flex_coupled_op), intent(in)  :: op
+        integer, allocatable,  intent(out) :: map(:,:,:)
+        map = op%pmap
+    end subroutine test_flex_packed_map
+
+    module subroutine test_flex_gather_adjoint( box, passes, deposit )
+        procedure(test_deposit), optional :: deposit
         integer, intent(in)  :: box
         logical, intent(out) :: passes(4)
         integer,           parameter   :: NPL = 6, NTEAM = 4
@@ -662,10 +706,14 @@ contains
         call c1%new('c1')
         dsc   = 1._dp
         valid = .true.
-        call op%alloc_rhs_accum(racc)
-        call op%accumulate_rhs(racc, c1, os, fpls, dsc, valid, NPL)
-        call op%alloc_rhs_packed(rpk)
-        call op%fold_rhs(racc, rpk)
+        if( present(deposit) )then
+            call deposit(box,os,fpls,rpk)
+        else
+            call op%alloc_rhs_accum(racc)
+            call op%accumulate_rhs(racc, c1, os, fpls, dsc, valid, NPL)
+            call op%alloc_rhs_packed(rpk)
+            call op%fold_rhs(racc, rpk)
+        endif
         allocate(b(box,box,box,1))
         call op%finalize_rhs(rpk, b)
         rhs = sum(real(u,dp)*real(b(:,:,:,1),dp)) / (real(pf,dp)**2 * real(box,dp)**3)

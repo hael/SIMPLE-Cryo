@@ -7,6 +7,7 @@
 ! this type with its iteration procedures; nothing here computes.
 module simple_flex_pca_fit_types
 use simple_core_module_api,   only: dp, fplane_type, simple_exception, string
+use simple_flex_gpu_pass,     only: flex_gpu_pass
 use simple_image,             only: image
 use simple_rec_samples,       only: rec_samples
 use simple_flex_pca_polar,    only: flex_polar_bank
@@ -119,6 +120,8 @@ end type flex_probe_part
 ! survive from one iteration's M-step to the next iteration's E-step -- they are freed ONLY by
 ! kill or by the rank-change resize at iteration start, never by per-iteration cleanup.
 type :: flex_fit
+    class(flex_gpu_pass),  pointer     :: pass     => null()
+    integer                            :: gpu_slot = 0
     type(flex_fit_spec)                :: spec
     type(flex_fit_model)               :: model
     type(flex_fit_history)             :: history
@@ -127,6 +130,7 @@ type :: flex_fit
     type(flex_fit_diag)                :: diag
     type(flex_fit_iter)                :: iter
   contains
+    procedure, pass(fit) :: borrow => flex_fit_borrow
     procedure, pass(fit) :: new  => flex_fit_new
     procedure, pass(fit) :: kill => flex_fit_kill
 end type flex_fit
@@ -184,6 +188,15 @@ contains
         allocate(fit%estep)
     end subroutine flex_fit_new
 
+    ! The paired fits own distinct accumulations. The joint fit reuses the first slot.
+    subroutine flex_fit_borrow( fit, pass, slot )
+        class(flex_fit),              intent(inout) :: fit
+        class(flex_gpu_pass), target, intent(inout) :: pass
+        integer,                      intent(in)    :: slot
+        fit%pass => pass
+        fit%gpu_slot = slot
+    end subroutine flex_fit_borrow
+
     ! Free everything a fit may hold, in dependency order: the per-iteration workspace first (in
     ! case a crash or early exit left it allocated), the diagnostics, the M-step system with its
     ! paired-merge stash, the polar bank, the cross-iteration history (the MCFA state is freed
@@ -193,6 +206,8 @@ contains
         class(flex_fit), intent(inout) :: fit
         call fit%iter%kill
         call fit%diag%kill
+        nullify(fit%pass)
+        fit%gpu_slot = 0
         call fit%mstep%kill
         if( allocated(fit%estep) )then
             call fit%estep%kill

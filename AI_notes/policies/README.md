@@ -71,6 +71,7 @@ validation, says so in its first lines.
 | [KB_Interpolation_Policy.md](KB_Interpolation_Policy.md) | Kaiser-Bessel interpolation on oversampled Fourier grids |
 | [fsc_area_score_policy.md](fsc_area_score_policy.md) | the `fsc_area_score` diagnostic |
 | [mlx_backend_policy.md](mlx_backend_policy.md) | the GPU route (`mlx=`, `USE_MLX`), device code under `src/main/<class>/mlx/`, the polar calculator's port, its budget and tests |
+| [mlx_flex_policy.md](mlx_flex_policy.md) | shared-memory `flex_pca` fitting, stage fallback, resident residuals, precision and verification |
 | [mlx_reconstruction_policy.md](mlx_reconstruction_policy.md) | the GPU route of the PCG reconstruction in the master |
 | [mlx_reprojection_policy.md](mlx_reprojection_policy.md) | the GPU route of the polar projection in the reprojection model |
 | [resources_policy.md](resources_policy.md) | the layout keys `mlx`, `nparts` and `nthr`, given or estimated, the node survey, the caps `ncpus` and `ngpus`, memory estimates beside their allocations, the `RESOURCES` records and the planned layout of `refine3D` and `solve3D` (`nparts=0`) |

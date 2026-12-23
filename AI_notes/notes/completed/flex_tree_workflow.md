@@ -44,7 +44,7 @@ The root node holds all selected particles.
 5. **Assignment.**
    A two-pass, two-state refinement starting from the two seed maps:
    - a first pass at low resolution, a few iterations, in which every particle goes to the map it
-     matches better and its pose is adjusted locally;
+     matches better and its pose is searched over all directions and refined continuously;
    - the two states are reconstructed from all their particles;
    - a second pass at higher resolution, a few iterations, the same way.
 
@@ -124,8 +124,9 @@ from them.
 - State maps (step 3): one pass at 15 Å, box 64, 2,500 directions; the maps at the full box.
 - Seeds (step 4): each end holds 15,000 particles or a sixth of the node, whichever is smaller;
   the seed maps at box 64.
-- Assignment (step 5): first pass 15 Å, box 64, 2,500 directions, three iterations; the states
-  reconstructed at box 88; second pass 10 Å, box 88, 5,000 directions, three iterations.
+- Assignment (step 5): first pass 15 Å, box 64, three iterations; the states reconstructed at box
+  88; second pass 10 Å, box 88, three iterations. Both passes search 1,000 directions by the image
+  posterior and refine each view continuously (`cont_view`).
 - Particle floor (`minpop`): 3,000 particles by default; the root always runs.
 - Depth cap (`maxdepth`): off by default. The root is depth 1, so `maxdepth=1` runs the root alone
   (its children are leaves) and `maxdepth=2` runs the root and its children.

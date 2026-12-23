@@ -511,7 +511,7 @@ contains
     end subroutine test_pcg_fit_limits
 
     ! The reprojection model's cube on the card at two boxes (strep's 88 and bgal's 162, padded twice): its bytes in
-    ! closed form (the volume, the padded box, its half spectrum, ten cubes of side 2(padded/2+2)+1), and the fit
+    ! closed form (volume, pad and shifts, FFT and its scratch, gathers, packing and selectors), and the fit
     ! one byte below, at and above the room and the largest buffer; unknown limits refuse nothing, a side beyond the
     ! counter is refused
     subroutine test_model_cube_fit()
@@ -519,9 +519,9 @@ contains
             &PROJ_FIT_BUFFER, PROJ_FIT_COUNTER
         use simple_defs,             only: KBWINSZ
         integer,        parameter :: BOXES(2) = [88, 162]
-        integer(int64), parameter :: BYTES(2) = [520967184_int64, 3138846832_int64]
+        integer(int64), parameter :: BYTES(2) = [818301440_int64, 5016978560_int64]
         integer(int64), parameter :: CUBE(2)  = [47437928_int64, 284890312_int64]
-        ! the library's allocator peak while the master's pass built and projected a model, measured on the M5 Ultra
+        ! M5 Ultra allocator peaks for the earlier half-spectrum model build and projection
         integer,        parameter :: MEASURED_BOXES(6) = [88, 100, 108, 120, 128, 160]
         integer(int64), parameter :: MEASURED(6) = [481368096_int64, 702618304_int64, 882564224_int64, 1206247200_int64, &
             &1460871436_int64, 2836146444_int64]

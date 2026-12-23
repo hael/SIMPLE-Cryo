@@ -306,15 +306,16 @@ contains
     ! caller's mean and basis handles are hoisted into one fit, iterated by the shared engine
     ! (fit_engine_iterate), and handed back.
     module subroutine probe_subspace_iteration( params, build, plane_store, rec_env, model, sel, niters, rounds, &
-        &it_glob, niters_glob, fprefix, meta_fname )
-        type(flex_fit_model),            intent(inout), target :: model ! mean in; basis, prior variances, rank refined in place
-        type(flex_selection),            intent(in)            :: sel
-        class(flex_pca_rounds),          intent(inout)         :: rounds
-        class(parameters),               intent(inout)         :: params
-        type(builder),                   intent(inout)         :: build
-        class(flex_plane_store),         intent(inout)         :: plane_store
-        class(flex_support_environment), intent(in)            :: rec_env
-        integer,                         intent(in)            :: niters
+        &it_glob, niters_glob, fprefix, meta_fname, pass )
+        class(flex_gpu_pass), optional, target, intent(inout)         :: pass
+        type(flex_fit_model),                   intent(inout), target :: model ! mean in; basis, prior variances, rank refined in place
+        type(flex_selection),                   intent(in)            :: sel
+        class(flex_pca_rounds),                 intent(inout)         :: rounds
+        class(parameters),                      intent(inout)         :: params
+        type(builder),                          intent(inout)         :: build
+        class(flex_plane_store),                intent(inout)         :: plane_store
+        class(flex_support_environment),        intent(in)            :: rec_env
+        integer,                                intent(in)            :: niters
         ! master's global-iteration stamp, passed by a distributed probe worker whose own loop
         ! runs once per relaunch; absent (or 0) in shared-memory runs and on the master itself
         integer, optional, intent(in) :: it_glob, niters_glob
@@ -329,6 +330,7 @@ contains
         if( present(fprefix) )    pfx_l  = trim(fprefix)
         if( present(meta_fname) ) meta_l = trim(meta_fname)
         call fits(1)%new(0, pfx_l, meta_l, sel)
+        if( present(pass) ) call fits(1)%borrow(pass, 1)
         allocate(fits(1)%mstep%env)
         call fits(1)%mstep%env%copy_from(rec_env)
         call move_alloc(model%basis_vols, fits(1)%model%basis_vols)
@@ -531,7 +533,8 @@ contains
             endif
             call bench%report(u, 'FLEX_FIT', params, rounds, it_eff)
             write(u,'(a)') 'stage : '//trim(stage)
-            write(u,'(a)') 'fit backend : CPU'
+            call write_flex_backends(u, nfits, count([(associated(fits(j)%mstep%insertion),j=1,nfits)]), &
+                &count([(associated(fits(j)%mstep%solver),j=1,nfits)]), fits(1)%pass)
             write(u,'(a,i0)') 'fits : ', nfits
             write(u,'(a,i0)') 'particles : ', sum(fits%spec%npp)
             write(u,'(a,i0)') 'valid particles : ', sum(fits%iter%nval)
@@ -568,7 +571,19 @@ contains
                         write(u,'(a,es14.6)') 'odd relative residual : ', fit%mstep%pcg_residual(2)
                     endif
                     if( .not. l_distr )then
-                        write(u,'(a,i0)') 'accumulators (bytes) : ', int(2.d0*(op%bytes_accum()+op%bytes_rhs_accum()),kind=int64)
+                        if( associated(fit%mstep%solver) )then
+                            write(u,'(a,i0)') 'solve peak bound (bytes) : ', fit%mstep%solver%peak_bound
+                        endif
+                        if( allocated(fit%mstep%kacc_e) )then
+                            write(u,'(a,i0)') 'accumulators (bytes) : ', int(2.d0*(op%bytes_accum()+op%bytes_rhs_accum()),kind=int64)
+                        else if( associated(fit%mstep%insertion) )then
+                            associate( ins => fit%mstep%insertion )
+                                write(u,'(a)') 'accumulators (bytes) : 0'
+                                write(u,'(a)') 'insertion timing : Gram includes RHS, fold includes packed fetch'
+                                write(u,'(a,i0)') 'insertion paired peak bound (bytes) : ', ins%peak_bound
+                                write(u,'(a,i0)') 'insertion resident room (bytes) : ', ins%room
+                            end associate
+                        endif
                     endif
                     call fclose(u)
                 end associate

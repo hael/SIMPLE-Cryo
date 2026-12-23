@@ -15,10 +15,10 @@ integer(int64), parameter :: PROJECTOR_DEVICE_TILE_BYTES = 268435456_int64
 ! projector_volume_fit's verdicts: the cube fits; its working set would overflow the byte counter; the cube exceeds
 ! the largest buffer; the working set exceeds the room
 integer,        parameter :: PROJ_FIT_OK = 0, PROJ_FIT_COUNTER = 1, PROJ_FIT_BUFFER = 2, PROJ_FIT_ROOM = 3
-! the complex cubes alive at once while the device builds one from a volume: the gathers of both signs of h, their
-! merge and its real and imaginary parts, and what the library's graph keeps until the build is evaluated
-integer(int64), parameter :: CUBES_LIVE = 10_int64
-integer(int64), parameter :: MAX_SIDE   = 400000_int64
+! Reserve the gathered cube, its flip, conjugate, sum and half-scaled result,
+! the real and imaginary parts together and their stack.
+integer(int64), parameter :: CUBES_LIVE = 7_int64
+integer(int64), parameter :: MAX_SIDE   = 390000_int64
 
 type, abstract :: projector_device
   contains
@@ -49,8 +49,8 @@ abstract interface
 
     ! The polar sections as project gives them, from a real volume vol of box n (n even, its centre at n/2+1): the
     ! device embeds it centred in the padded box, transforms it, scaled by the padded box's voxel count, and expands
-    ! the half spectrum into the cube of project's arguments, -reach:reach on every axis, the first axis cyclic over
-    ! -padded/2:padded/2, the others over -padded/2:padded/2-1, the mates of negative first indices conjugated
+    ! the spectrum into a Hermitian cube over -reach:reach on every axis. The first axis is cyclic over
+    ! -padded/2:padded/2 and the others over -padded/2:padded/2-1.
     subroutine volume_port( self, vol, padded, winsz, alpha, pftsz, nk, hkcoords, nproj, rotmats, refs, status, message )
         import :: projector_device
         class(projector_device),       intent(inout) :: self
@@ -98,8 +98,10 @@ contains
         r = padded/2 + ceiling(winsz)
     end function projector_cube_reach
 
-    ! the device bytes a cube's build from a volume of box n takes at its peak: the volume, the padded box, its half
-    ! spectrum and the cubes alive at once; 0 for sizes the byte counter cannot hold
+    ! Count the pad and three real rolls of fftshift. The 3D FFT has the complex cast,
+    ! two intermediate axis results, two stride-one copies, spectrum and normalized
+    ! spectrum. Charge both partial gathers and the two selectors without buffer reuse.
+    ! Return zero for sizes the byte counter cannot hold.
     pure integer(int64) function projector_volume_bytes( n, padded, winsz ) result( nbytes )
         integer, intent(in) :: n, padded
         real,    intent(in) :: winsz
@@ -108,10 +110,10 @@ contains
         if( n < 1 .or. padded < n ) return
         m = int(padded, int64)
         c = 2_int64 * int(projector_cube_reach(padded, winsz), int64) + 1_int64
-        ! above this side the terms below pass the byte counter's range
+        ! At most 148 bytes per expanded voxel plus the selectors.
         if( c > MAX_SIDE ) return
-        nbytes = 4_int64 * int(n, int64)**3 + 4_int64 * m**3 + 8_int64 * (m/2_int64 + 1_int64) * m**2 + &
-            &8_int64 * CUBES_LIVE * c**3
+        nbytes = 4_int64 * int(n, int64)**3 + (4_int64 * 4 + 7_int64 * 8) * m**3 + &
+            &8_int64 * (c*m*m + c*c*m + CUBES_LIVE * c**3) + 2_int64 * 4_int64 * c
     end function projector_volume_bytes
 
     ! Whether the build of a cube from a volume of box n fits: one cube within the largest buffer, the working set

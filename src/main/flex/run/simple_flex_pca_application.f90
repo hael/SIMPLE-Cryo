@@ -8,6 +8,8 @@
 module simple_flex_pca_application
 use simple_core_module_api,          only: del_file, dp, dtiny, fdim, int2str_pad, kbwinsz, logfhandle, mrc_ext, &
     &simple_exception, string, tic, timer_int_kind, tiny, toc
+use simple_flex_gpu_pass,            only: flex_gpu_pass
+use simple_gpu_traffic,              only: gpu_traffic
 use simple_flex_bench,               only: flex_bench
 use simple_defs,                     only: L_BENCH_GLOB
 use simple_fileio,                   only: fclose
@@ -39,11 +41,12 @@ private
 #include "simple_local_flags.inc"
 
 public :: flex_pca_application
-public :: run_all_flex_pca_application_tests
+public :: run_all_flex_pca_application_tests, run_all_flex_device_tests, run_flex_estep_phantom
 
 integer, parameter :: MIN_NSTATES = 3
 
 type :: flex_pca_application
+    class(flex_gpu_pass),           allocatable :: gpu
     type(flex_bench)                            :: bench
     type(flex_run_session),         allocatable :: sess
     type(flex_plane_store),         allocatable :: plane_store
@@ -58,6 +61,11 @@ end type flex_pca_application
 
 interface
     ! white-box tests (submodule simple_flex_pca_application_tester, built only with BUILD_TESTS=ON)
+    module subroutine run_flex_estep_phantom( checked )
+        class(flex_gpu_pass), allocatable, intent(inout) :: checked
+    end subroutine run_flex_estep_phantom
+    module subroutine run_all_flex_device_tests()
+    end subroutine run_all_flex_device_tests
     module subroutine run_all_flex_pca_application_tests()
     end subroutine run_all_flex_pca_application_tests
 end interface
@@ -71,8 +79,9 @@ contains
         type(parameters),            intent(inout) :: params
         type(builder),               intent(inout) :: build
         class(cmdline),              intent(inout) :: cline
-        integer :: u, particles, ncomp, nstates
-        logical :: cached, resumed, maps
+        type(gpu_traffic) :: traffic
+        integer           :: u, particles, ncomp, nstates
+        logical           :: cached, resumed, maps
         call self%bench%new
         if( .not. allocated(self%sess) ) allocate(self%sess)
         if( .not. allocated(self%plane_store) ) allocate(self%plane_store)
@@ -94,6 +103,7 @@ contains
         nstates = self%sess%states%nstates
         resumed = self%sess%l_resume
         maps = self%sess%l_state_rec
+        if( allocated(self%gpu) ) traffic = self%gpu%traffic
         call self%kill
         call self%bench%stop('release')
         if( L_BENCH_GLOB )then
@@ -105,6 +115,7 @@ contains
             write(u,'(a,l1)') 'plane cache : ', cached
             write(u,'(a,l1)') 'UMAP : ', params%l_umap
             write(u,'(a,l1)') 'state reconstruction : ', maps
+            if( .not. resumed .and. .not. rounds%distributed() ) call traffic%write_bench(u, 'fit')
             call fclose(u)
         endif
         call self%bench%kill
@@ -112,6 +123,10 @@ contains
 
     subroutine app_kill( self )
         class(flex_pca_application), intent(inout) :: self
+        if( allocated(self%gpu) )then
+            call self%gpu%kill
+            deallocate(self%gpu)
+        endif
         if( allocated(self%rec_env) )then
             call self%rec_env%kill
             deallocate(self%rec_env)
@@ -187,10 +202,11 @@ contains
     ! merge and the full-set fit; then one all-N embedding, cached and read
     ! out; then the component reliability and the latent deconvolution.
     subroutine obtain_embedding( self, params, build, rounds )
-        class(flex_pca_application), intent(inout) :: self
-        class(flex_pca_rounds),      intent(inout) :: rounds
-        type(parameters),            intent(inout) :: params
-        type(builder),               intent(inout) :: build
+        ! The devices borrow the pass's budget and traffic through release below.
+        class(flex_pca_application), target, intent(inout) :: self
+        class(flex_pca_rounds),              intent(inout) :: rounds
+        type(parameters),                    intent(inout) :: params
+        type(builder),                       intent(inout) :: build
         associate( sess => self%sess )
             if( sess%l_resume )then
                 ! the basis and embedding dominate runtime and do not depend on the state stage, so
@@ -209,11 +225,16 @@ contains
                         &rounds%nparts(), ' parts, one part per worker per iteration'
                     call flush(logfhandle)
                 endif
+                if( .not. rounds%distributed() )then
+                    if( .not. allocated(self%gpu) ) allocate(flex_gpu_pass :: self%gpu)
+                    call self%gpu%new(params%mlx)
+                endif
                 call run_flex_pca_paired(params, build, self%plane_store, self%rec_env, sess%sel, sess%col_sep, &
-                    &sess%neigs_req, sess%model, rounds, self%bench)
+                    &sess%neigs_req, sess%model, rounds, self%bench, pass=self%gpu)
                 sess%l_paired_states = .true.
                 call sess%clamp_state_axis
                 call self%embed_all(params, build, rounds)
+                if( allocated(self%gpu) ) call self%gpu%release
                 ! nothing after the embedding reads planes: free the resident ones, delete the disk cache
                 call self%plane_store%release
                 call self%bench%lap('raw cache and readouts')

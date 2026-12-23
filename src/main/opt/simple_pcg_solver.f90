@@ -10,7 +10,7 @@ private
 #include "simple_local_flags.inc"
 
 public :: pcg_operator, pcg_solver_options, pcg_solver_outcome, pcg_solve
-public :: pcg_iterate, pcg_host_bytes
+public :: pcg_iterate, pcg_host_bytes, pcg_make_host_workspace
 public :: PCG_STOP_INDEFINITE, PCG_XTOL, PCG_RESID_REPLACE, PCG_RHO_FLOOR_FRAC, PCG_RHO_SAMPLED_FRAC
 
 character(len=*), parameter :: PCG_STOP_INDEFINITE  = 'indefinite'
@@ -139,16 +139,30 @@ contains
         real,                contiguous, target, intent(inout) :: x(:)
         type(pcg_solver_options),                intent(in)    :: options
         type(pcg_solver_outcome),                intent(out)   :: outcome
-        type(host_workspace) :: work
-        integer              :: n
-        n = op%size()
-        if( n < 1 .or. size(b) /= n .or. size(x) /= n ) THROW_HARD('PCG vector size differs from the operator contract')
-        work%op => op
-        work%b  => b
-        work%x  => x
-        allocate(work%r(n), work%p(n), work%hp(n), work%z(n))
+        class(pcg_workspace), allocatable :: work
+        call pcg_make_host_workspace(work,op,b,x)
         call pcg_iterate(work, options, outcome)
     end subroutine pcg_solve
+
+    ! The operator and the two contiguous views must outlive the workspace.
+    ! Deallocating it releases only the four owned vectors.
+    subroutine pcg_make_host_workspace( work, op, b, x )
+        class(pcg_workspace), allocatable,        intent(out)   :: work
+        class(pcg_operator),  target,             intent(inout) :: op
+        real,                 contiguous, target, intent(in)    :: b(:)
+        real,                 contiguous, target, intent(inout) :: x(:)
+        integer :: n
+        n = op%size()
+        if( n < 1 .or. size(b) /= n .or. size(x) /= n ) THROW_HARD('PCG vector size differs from the operator contract')
+        allocate(host_workspace :: work)
+        select type(work)
+            type is(host_workspace)
+                work%op => op
+                work%b => b
+                work%x => x
+                allocate(work%r(n),work%p(n),work%hp(n),work%z(n))
+        end select
+    end subroutine pcg_make_host_workspace
 
     ! The scalar recurrence, stopping tests and diagnostics for host and device workspaces.
     subroutine pcg_iterate(work, options, outcome)

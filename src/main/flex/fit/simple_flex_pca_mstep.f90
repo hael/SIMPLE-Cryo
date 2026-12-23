@@ -1,6 +1,8 @@
 !@descr: flex_pca: the M-step backend -- storage and lifecycle of one fit's coupled M-step system on the PCG lattice
 module simple_flex_pca_mstep
 use simple_core_module_api,               only: dp, fplane_type, logfhandle, ori, simple_exception
+use simple_flex_insert_device,            only: flex_insert_device, flex_insert_source
+use simple_flex_solve_device,             only: flex_solve_device
 use simple_parameters,                    only: parameters
 use simple_builder,                       only: builder
 use simple_image,                         only: image
@@ -16,6 +18,8 @@ private
 ! the M-step system: the PCG operator, its packed pair kernels and right-hand sides per half, the solved
 ! halves and the paired-merge snapshot
 type :: flex_fit_mstep
+    class(flex_insert_device),      pointer     :: insertion => null()
+    class(flex_solve_device),       pointer     :: solver    => null()
     integer                                     :: pcg_iters(2)
     real(dp)                                    :: pcg_residual(2)
     integer                                     :: npairs     = 0
@@ -41,6 +45,17 @@ type :: flex_fit_mstep
     procedure :: kill_iteration          => mstep_kill_iteration ! free the solved halves
     procedure :: kill                    => mstep_kill
 end type flex_fit_mstep
+
+! These references never outlive one accumulation or fold call.
+type, extends(flex_insert_source) :: insert_view
+    class(flex_fit_mstep), pointer :: system    => null()
+    type(builder),         pointer :: build     => null()
+    type(ori),             pointer :: poses(:)  => null()
+    type(fplane_type),     pointer :: planes(:) => null()
+  contains
+    procedure :: add_host
+    procedure :: fold_host
+end type insert_view
 
 contains
 
@@ -84,43 +99,86 @@ contains
     ! One batch's pair-weighted Gram kernels and right-hand sides at doubled coordinates, per half
     ! (the accumulators live only on inserting processes; the master reduces the packed sums)
     subroutine mstep_accumulate_batch( self, build, orientations, fpls, zbatch, dens, valid_e, valid_o, batchsz )
-        class(flex_fit_mstep), intent(inout) :: self
-        type(builder),         intent(inout) :: build
-        type(ori),             intent(inout) :: orientations(:)
-        type(fplane_type),     intent(inout) :: fpls(:)
-        real(dp),              intent(in)    :: zbatch(:,:), dens(:,:,:)
-        logical,               intent(in)    :: valid_e(:), valid_o(:)
-        integer,               intent(in)    :: batchsz
-        call self%pcg%bench%resume
-        if( .not. allocated(self%kacc_e) ) call self%pcg%alloc_accum(self%kacc_e)
-        if( .not. allocated(self%kacc_o) ) call self%pcg%alloc_accum(self%kacc_o)
-        if( .not. allocated(self%racc_e) ) call self%pcg%alloc_rhs_accum(self%racc_e)
-        if( .not. allocated(self%racc_o) ) call self%pcg%alloc_rhs_accum(self%racc_o)
-        call self%pcg%bench%lap('accumulator setup')
-        call self%pcg%accumulate(self%kacc_e, build%pgrpsyms, orientations(:batchsz), fpls(:batchsz), &
-            &dens(:,:,:batchsz), valid_e(:batchsz), batchsz)
-        call self%pcg%accumulate(self%kacc_o, build%pgrpsyms, orientations(:batchsz), fpls(:batchsz), &
-            &dens(:,:,:batchsz), valid_o(:batchsz), batchsz)
-        call self%pcg%bench%lap('Gram accumulation')
-        call self%pcg%accumulate_rhs(self%racc_e, build%pgrpsyms, orientations(:batchsz), fpls(:batchsz), &
-            &zbatch(:,:batchsz), valid_e(:batchsz), batchsz)
-        call self%pcg%accumulate_rhs(self%racc_o, build%pgrpsyms, orientations(:batchsz), fpls(:batchsz), &
-            &zbatch(:,:batchsz), valid_o(:batchsz), batchsz)
-        call self%pcg%bench%stop('RHS accumulation')
+        class(flex_fit_mstep), target, intent(inout) :: self
+        type(builder),         target, intent(inout) :: build
+        type(ori),             target, intent(inout) :: orientations(:)
+        type(fplane_type),     target, intent(inout) :: fpls(:)
+        real(dp),              target, intent(in)    :: zbatch(:,:), dens(:,:,:)
+        logical,               target, intent(in)    :: valid_e(:), valid_o(:)
+        integer,                       intent(in)    :: batchsz
+        type(insert_view) :: batch
+        batch%system => self
+        batch%build => build
+        batch%poses => orientations(:batchsz)
+        batch%planes => fpls(:batchsz)
+        batch%z => zbatch(:,:batchsz)
+        batch%density => dens(:,:,:batchsz)
+        batch%even => valid_e(:batchsz)
+        batch%odd => valid_o(:batchsz)
+        if( associated(self%insertion) )then
+            call self%pcg%bench%resume
+            call self%pcg%insert_tiles(self%insertion, batch, build%pgrpsyms, orientations, fpls)
+            call self%pcg%bench%stop('Gram accumulation')
+        else
+            call batch%add_host
+        endif
     end subroutine mstep_accumulate_batch
 
     ! Fold this process's kernel and right-hand-side accumulators into the packed sums (adds; the
     ! distributed master has no accumulators and receives the parts' packed sums instead)
     subroutine mstep_reduce_local( self )
-        class(flex_fit_mstep), intent(inout) :: self
-        call self%pcg%bench%resume
-        if( allocated(self%kacc_e) ) call self%pcg%fold_accum(self%kacc_e, self%kpk_e)
-        if( allocated(self%kacc_o) ) call self%pcg%fold_accum(self%kacc_o, self%kpk_o)
-        call self%pcg%bench%lap('Gram fold')
-        if( allocated(self%racc_e) ) call self%pcg%fold_rhs(self%racc_e, self%rpk_e)
-        if( allocated(self%racc_o) ) call self%pcg%fold_rhs(self%racc_o, self%rpk_o)
-        call self%pcg%bench%stop('RHS fold')
+        class(flex_fit_mstep), target, intent(inout) :: self
+        type(insert_view) :: sums
+        sums%system => self
+        sums%gram_e => self%kpk_e
+        sums%gram_o => self%kpk_o
+        sums%rhs_e => self%rpk_e
+        sums%rhs_o => self%rpk_o
+        if( associated(self%insertion) )then
+            call self%pcg%bench%resume
+            call self%insertion%fetch(sums)
+            call self%pcg%bench%stop('Gram fold')
+        else
+            call sums%fold_host
+        endif
     end subroutine mstep_reduce_local
+
+    subroutine add_host( self )
+        class(insert_view), intent(inout) :: self
+        integer :: batchsz
+        batchsz = size(self%poses)
+        associate( sys => self%system )
+            call sys%pcg%bench%resume
+            if( .not. allocated(sys%kacc_e) ) call sys%pcg%alloc_accum(sys%kacc_e)
+            if( .not. allocated(sys%kacc_o) ) call sys%pcg%alloc_accum(sys%kacc_o)
+            if( .not. allocated(sys%racc_e) ) call sys%pcg%alloc_rhs_accum(sys%racc_e)
+            if( .not. allocated(sys%racc_o) ) call sys%pcg%alloc_rhs_accum(sys%racc_o)
+            call sys%pcg%bench%lap('accumulator setup')
+            call sys%pcg%accumulate(sys%kacc_e, self%build%pgrpsyms, self%poses, self%planes, &
+                &self%density, self%even, batchsz)
+            call sys%pcg%accumulate(sys%kacc_o, self%build%pgrpsyms, self%poses, self%planes, &
+                &self%density, self%odd, batchsz)
+            call sys%pcg%bench%lap('Gram accumulation')
+            call sys%pcg%accumulate_rhs(sys%racc_e, self%build%pgrpsyms, self%poses, self%planes, &
+                &self%z, self%even, batchsz)
+            call sys%pcg%accumulate_rhs(sys%racc_o, self%build%pgrpsyms, self%poses, self%planes, &
+                &self%z, self%odd, batchsz)
+            call sys%pcg%bench%stop('RHS accumulation')
+        end associate
+    end subroutine add_host
+
+    subroutine fold_host( self )
+        class(insert_view), intent(inout) :: self
+        associate( sys => self%system )
+            call sys%pcg%bench%resume
+            if( allocated(sys%kacc_e) ) call sys%pcg%fold_accum(sys%kacc_e, self%gram_e)
+            if( allocated(sys%kacc_o) ) call sys%pcg%fold_accum(sys%kacc_o, self%gram_o)
+            call sys%pcg%bench%lap('Gram fold')
+            if( allocated(sys%racc_e) ) call sys%pcg%fold_rhs(sys%racc_e, self%rhs_e)
+            if( allocated(sys%racc_o) ) call sys%pcg%fold_rhs(sys%racc_o, self%rhs_o)
+            call sys%pcg%bench%stop('RHS fold')
+        end associate
+    end subroutine fold_host
 
     ! The cross-fit SSNR shrinkage ridge: per component and shell in the operator and its preconditioner
     subroutine mstep_apply_ridge( self, invtau2 )
@@ -143,16 +201,18 @@ contains
         allocate(self%u_o, mold=self%u_e)
         call self%pcg%bench%lap('allocate halves')
         ! each half from zero on its own kernels, on the support
-        call self%pcg%finalize(self%kpk_e)
+        call self%pcg%finalize(self%kpk_e, self%solver)
         call self%pcg%bench%lap('finalize Gram kernels')
-        call self%pcg%solve(self%rpk_e, params%maxits_rec, params%rtol, self%u_e, rec_out, 'FLEX_PCA PCG MSTEP even')
+        call self%pcg%solve(self%rpk_e, params%maxits_rec, params%rtol, self%u_e, rec_out, &
+            &'FLEX_PCA PCG MSTEP even', device=self%solver)
         call log_rec_outcome('even', rec_out)
         self%pcg_iters(1) = rec_out%iteration_count
         self%pcg_residual(1) = rec_out%final_rel_residual
         call self%pcg%bench%lap('solver diagnostics')
-        call self%pcg%finalize(self%kpk_o)
+        call self%pcg%finalize(self%kpk_o, self%solver)
         call self%pcg%bench%lap('finalize Gram kernels')
-        call self%pcg%solve(self%rpk_o, params%maxits_rec, params%rtol, self%u_o, rec_out, 'FLEX_PCA PCG MSTEP odd')
+        call self%pcg%solve(self%rpk_o, params%maxits_rec, params%rtol, self%u_o, rec_out, &
+            &'FLEX_PCA PCG MSTEP odd', device=self%solver)
         call log_rec_outcome('odd', rec_out)
         self%pcg_iters(2) = rec_out%iteration_count
         self%pcg_residual(2) = rec_out%final_rel_residual
@@ -254,6 +314,7 @@ contains
             call self%env%kill
             deallocate(self%env)
         endif
+        nullify(self%insertion,self%solver)
         self%npairs = 0
     end subroutine mstep_kill
 

@@ -732,11 +732,11 @@ contains
         integer,                   intent(in)    :: inode
         type(flex_tree_node),      intent(inout) :: node
         logical :: l_done
-        call self%refine_stage(params, cline, inode, node, 'stageA', self%lp_a, self%box_a, 2500, 3, l_done)
+        call self%refine_stage(params, cline, inode, node, 'stageA', self%lp_a, self%box_a, 1000, 3, l_done)
         if( l_done ) return
         ! stage B starts from the stage-A states reconstructed from all their rows at its box (recB)
         call self%rec_stage(params, inode, node, 'recB', self%box_b)
-        call self%refine_stage(params, cline, inode, node, 'stageB', self%lp_b, self%box_b, 5000, 3, l_done)
+        call self%refine_stage(params, cline, inode, node, 'stageB', self%lp_b, self%box_b, 1000, 3, l_done)
     end subroutine refine_node
 
     ! One ordinary hard-label multistate refine3D stage from the node's state maps and poses; the node moves to its project.
@@ -786,6 +786,12 @@ contains
             call refine_cline%set('lp', lp)
             call refine_cline%set('box_crop', box_crop)
             call refine_cline%set('nspace', nspace)
+            if( stage /= 'stA0' )then
+                ! the split's passes: the image posterior on nspace directions seeds the continuous view refinement
+                call refine_cline%set('prob_neigh_mode', 'state')
+                call refine_cline%set('cont_view', 'lm')
+                call refine_cline%set('nspace_sub', nspace)
+            endif
             call refine_cline%set('maxits', maxits)
             call refine_cline%set('nstates', size(volumes))
             do i = 1, size(volumes)
