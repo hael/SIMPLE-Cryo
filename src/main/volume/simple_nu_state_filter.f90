@@ -10,7 +10,7 @@ use simple_string_utils, only: fmt_dec, log_item
 use simple_nu_filter,    only: setup_nu_dmats, optimize_nu_cutoff_finds, nu_filter_vols, &
     &cleanup_nu_filter, print_nu_filtmap_lowpass_stats, analyze_filtmap_neighbor_continuity, &
     &NU_DEV_OUTPUT, get_nu_filtmap_finest_selected_lp, NU_ALIGN_LP_MIN_POPULATED_PCT, &
-    &get_nu_filter_bank_finest_lp, write_nu_local_resolution_map, get_nu_filter_timings, nu_filtered_halves
+    &get_nu_filter_bank_finest_lp, write_nu_local_resolution_map, get_nu_local_resolution_map, get_nu_filter_timings, nu_filtered_halves
 implicit none
 
 public :: prepare_nu_reference_envelope, soften_envelope
@@ -177,11 +177,12 @@ contains
     ! align_lp = finest bank member.
     subroutine nonuniform_filter_state( params, state, vol_base_even, vol_base_odd, &
         &vol_aux_even, vol_aux_odd, l_use_aux, res0143, volname, eonames, align_lp, timings, density_window, device, &
-        &kept_even, kept_odd )
+        &kept_even, kept_odd, writer )
         use simple_nu_filter_device, only: nu_filter_device
         use simple_gpu_array_device, only: gpu_array
         use simple_refine3D_fnames,  only: refine3D_nu_envmask_fname
         use simple_vol_pproc_policy, only: state_envelope_fname
+        use simple_volume_writer,    only: volume_writer
         class(parameters),                       intent(in)    :: params
         integer,                                 intent(in)    :: state
         type(image),                             intent(inout) :: vol_base_even, vol_base_odd
@@ -194,6 +195,7 @@ contains
         class(image),                  optional, intent(in)    :: density_window
         class(nu_filter_device),       optional, intent(inout) :: device              ! the bank, labels and composition on the GPU
         class(gpu_array),              optional, intent(in)    :: kept_even, kept_odd ! the base pair, on the GPU already
+        class(volume_writer),          optional, intent(inout) :: writer              ! takes the maps beside the caller's work, who joins it
         type(image), allocatable :: nu_aux_even(:), nu_aux_odd(:)
         type(image)              :: vol_even_nu, vol_odd_nu
         type(nu_filtered_halves) :: filtered
@@ -275,18 +277,31 @@ contains
 
         subroutine write_nonuniform_outputs()
             type(string) :: eonames_nu(2), volname_nu, locres_name
+            type(image)  :: resmap
             eonames_nu(1) = add2fbody(eonames(1), MRC_EXT, NUFILT_SUFFIX)
             eonames_nu(2) = add2fbody(eonames(2), MRC_EXT, NUFILT_SUFFIX)
             volname_nu    = add2fbody(volname,    MRC_EXT, NUFILT_SUFFIX)
             locres_name   = add2fbody(volname,    MRC_EXT, NULOCRES_SUFFIX)
-            call vol_even_nu%write(eonames_nu(1), del_if_exists=.true.)
-            call vol_odd_nu%write(eonames_nu(2), del_if_exists=.true.)
+            if( present(writer) )then
+                call writer%write(vol_even_nu, eonames_nu(1))
+                call writer%write(vol_odd_nu, eonames_nu(2))
+            else
+                call vol_even_nu%write(eonames_nu(1), del_if_exists=.true.)
+                call vol_odd_nu%write(eonames_nu(2), del_if_exists=.true.)
+            endif
             call vol_even_nu%add(vol_odd_nu)
             call vol_even_nu%mul(0.5)
-            call vol_even_nu%write(volname_nu, del_if_exists=.true.)
-            call write_nu_local_resolution_map(locres_name)
-            call wait_for_closure(volname_nu)
-            call wait_for_closure(locres_name)
+            if( present(writer) )then
+                call writer%write(vol_even_nu, volname_nu)
+                call get_nu_local_resolution_map(resmap)
+                call writer%write(resmap, locres_name)
+                call resmap%kill
+            else
+                call vol_even_nu%write(volname_nu, del_if_exists=.true.)
+                call write_nu_local_resolution_map(locres_name)
+                call wait_for_closure(volname_nu)
+                call wait_for_closure(locres_name)
+            endif
             call eonames_nu(1)%kill
             call eonames_nu(2)%kill
             call volname_nu%kill

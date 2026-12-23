@@ -9,7 +9,7 @@ use simple_rec_device,             only: rec_device, pcg_step_norms, REC_HELD_SL
 use simple_gpu_array_device,       only: gpu_array
 use simple_gpu_array_mlx,          only: hold_array
 use simple_error,                  only: simple_exception
-use mlxf,                          only: mlx_array, mlx_from, mlx_to, mlx_eval, mlx_rfftn, mlx_irfftn, mlx_slice, mlx_zeros_like, mlx_ones_like, &
+use mlxf,                          only: mlx_array, mlx_from, mlx_to, mlx_eval, mlx_async_eval, mlx_rfftn, mlx_irfftn, mlx_slice, mlx_zeros_like, mlx_ones_like, &
     &mlx_last_error, MLX_FFT_NORMS, &
     &mlx_reset_peak_memory, mlx_peak_memory, mlx_active_memory, mlx_cache_memory, &
     &mlx_fftshift, mlx_is_live, sum, real, cmplx, reshape, abs, merge
@@ -27,7 +27,7 @@ type, extends(rec_device) :: rec_device_mlx
     integer                    :: n, m
     real                       :: lambda
     type(mlx_array)            :: b, x, khat, env, pre, mask, r, p, hp, z
-    type(mlx_array)            :: window ! a kept load's soft output window: the shipped map is window times x
+    type(mlx_array)            :: window  ! a kept load's soft output window: the shipped map is window times x
     ! the operators kept from their finalize to their last solve: a slot's right-hand side before its support, its
     ! calibrated kernel and its preconditioner, under the slot's token; the envelope and its inverse of box held_n
     type(mlx_array)            :: held_b(REC_HELD_SLOTS), held_k(REC_HELD_SLOTS), held_pre(REC_HELD_SLOTS)
@@ -35,6 +35,7 @@ type, extends(rec_device) :: rec_device_mlx
     integer(int64)             :: tokens(REC_HELD_SLOTS) = 0_int64, ntokens = 0_int64
     integer                    :: held_n = 0, held_m = 0
     logical                    :: l_hold = .false.
+    type(mlx_array)            :: started ! a step started and not yet waited for
   contains
     procedure :: new
     procedure :: fold_rhs
@@ -69,12 +70,14 @@ type, extends(rec_device) :: rec_device_mlx
     procedure, private :: sent
     procedure, private :: fetch
     procedure, private :: evaluate
+    procedure, private :: start
+    procedure, private :: settle
     procedure, private :: total
 end type
 
 contains
 
-    subroutine new(self, session, padded, cache, traffic, status, message)
+    subroutine new(self, session, padded, cache, traffic, status, message, proven)
         class(rec_device_mlx),          intent(inout) :: self
         type(gpu_session), target,      intent(inout) :: session
         integer,                        intent(in)    :: padded
@@ -82,8 +85,12 @@ contains
         integer,                        intent(out)   :: status
         character(len=:),  allocatable, intent(out)   :: message
         type(gpu_traffic), target,      intent(inout) :: traffic
+        logical,           optional,    intent(in)    :: proven ! the size's transforms ran before: started, not waited for
         type(mlx_array) :: seed, spectrum, trial
         real(real64)    :: t0
+        logical         :: l_proven
+        l_proven = .false.
+        if( present(proven) ) l_proven = proven
         self%session => session
         if( .not. session%is_open() )then
             status  = 1
@@ -98,7 +105,12 @@ contains
         seed     = mlx_from(reshape([1.0], [1,1,1]))
         spectrum = mlx_rfftn(seed, n=[padded,padded,padded])
         trial    = mlx_irfftn(spectrum, n=[padded,padded,padded])
-        call mlx_eval(trial, status=status)
+        if( l_proven )then
+            status = 0
+            call self%start(trial)
+        else
+            call mlx_eval(trial, status=status)
+        endif
         call traffic%called(4)
         call traffic%add_startup(GPU_START_DEVICE, omp_get_wtime() - t0)
         message = ''
@@ -112,6 +124,7 @@ contains
         type(mlx_array) :: spectrum, volume, centered, crop
         real(real64)    :: t0
         integer         :: m, lo(3)
+        call self%settle()
         m        = size(packed,2)
         lo       = (m - shape(rhs)) / 2 + 1
         t0       = omp_get_wtime()
@@ -130,6 +143,7 @@ contains
         type(mlx_array) :: d, line, envelope, psf, divided, spectrum, result
         real(real64)    :: t0
         integer         :: m
+        call self%settle()
         m  = size(dep)
         t0 = omp_get_wtime()
         d  = mlx_from(kernel)
@@ -154,6 +168,7 @@ contains
         integer(int64) :: nbytes
         real(real64)   :: t0
         integer        :: ncopies
+        call self%settle()
         call self%clear_vectors()
         self%n = size(b,1)
         self%m = size(khat,2)
@@ -197,8 +212,8 @@ contains
         endif
     end subroutine check_held
 
-    ! fold_rhs with the cropped volume times the inverse envelope left in the slot; the big transients are evaluated
-    ! and freed here
+    ! fold_rhs with the cropped volume times the inverse envelope left in the slot, started here and waited for by the
+    ! next step, so that no two steps' big transients are live
     subroutine fold_rhs_held(self, slot, packed, invenv, token)
         class(rec_device_mlx), intent(inout) :: self
         integer,               intent(in)    :: slot
@@ -209,6 +224,7 @@ contains
         real(real64)    :: t0
         integer         :: m, n, lo(3)
         call self%check_held(slot)
+        call self%settle()
         call self%release_held(slot)
         m  = size(packed,2)
         n  = size(invenv,1)
@@ -231,13 +247,13 @@ contains
         centered = mlx_fftshift(volume)
         crop     = mlx_slice(centered, lo, lo + shape(invenv) - 1)
         self%held_b(slot) = crop * self%held_invenv
-        call self%evaluate([self%held_b(slot)])
+        call self%start(self%held_b(slot))
         self%ntokens      = self%ntokens + 1_int64
         self%tokens(slot) = self%ntokens
         token             = self%ntokens
     end subroutine fold_rhs_held
 
-    ! finalize_kernel with the corrected kernel times scale left in the slot
+    ! finalize_kernel with the corrected kernel times scale left in the slot, started as fold_rhs_held
     subroutine finalize_kernel_held(self, slot, token, kernel, dep, floor, scale)
         class(rec_device_mlx), intent(inout) :: self
         integer,               intent(in)    :: slot
@@ -248,6 +264,7 @@ contains
         real(real64)    :: t0
         integer         :: m
         call self%check_held(slot, token)
+        call self%settle()
         m  = size(dep)
         t0 = omp_get_wtime()
         d  = mlx_from(kernel)
@@ -263,7 +280,7 @@ contains
         call self%held_k(slot)%kill()
         self%held_k(slot) = result * scale
         self%held_m       = m
-        call self%evaluate([self%held_k(slot)])
+        call self%start(self%held_k(slot))
     end subroutine finalize_kernel_held
 
     subroutine hold_weights(self, slot, token, env, precond)
@@ -301,6 +318,7 @@ contains
         real(real64)   :: t0
         integer        :: ncopies
         call self%check_held(slot, token)
+        call self%settle()
         if( .not. mlx_is_live(self%held_b(slot)) .or. .not. mlx_is_live(self%held_k(slot)) .or.&
             &.not. mlx_is_live(self%held_pre(slot)) ) THROW_HARD('the slot''s operator is not whole')
         call self%clear_vectors()
@@ -389,6 +407,7 @@ contains
         class(rec_device_mlx), intent(inout) :: self
         integer,               intent(in)    :: slot
         integer :: i
+        call self%settle()
         do i = 1, REC_HELD_SLOTS
             if( slot /= 0 .and. slot /= i ) cycle
             call self%held_b(i)%kill()
@@ -669,8 +688,29 @@ contains
         call self%traffic%add_wait(omp_get_wtime() - t0)
     end subroutine
 
+    ! the device's work up to a, started and not waited for: the host goes on until settle
+    subroutine start(self, a)
+        class(rec_device_mlx), intent(inout) :: self
+        type(mlx_array),       intent(in)    :: a
+        call mlx_async_eval([a])
+        self%started = a
+        if( associated(self%traffic) ) call self%traffic%called(1)
+    end subroutine
+
+    ! what start started is waited for; nothing when nothing is under way
+    subroutine settle(self)
+        class(rec_device_mlx), intent(inout) :: self
+        real(real64) :: t0
+        if( .not. mlx_is_live(self%started) ) return
+        t0 = omp_get_wtime()
+        call mlx_eval([self%started])
+        call self%started%kill()
+        if( associated(self%traffic) ) call self%traffic%add_wait(omp_get_wtime() - t0)
+    end subroutine
+
     subroutine kill(self)
         class(rec_device_mlx), intent(inout) :: self
+        call self%settle()
         if( associated(self%traffic) )then
             call self%traffic%note_memory(mlx_peak_memory(), mlx_active_memory(), cache=mlx_cache_memory())
             nullify(self%traffic)

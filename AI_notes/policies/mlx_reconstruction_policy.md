@@ -40,6 +40,9 @@ CPU route with the bytes needed and available (`compute_route%no_room`), under `
 master's step alone solves on the host, the plan charges it its host PCG memory, and the parts keep the route of the
 key. The fit refuses no run; a device the library refuses at its start-up trial does, under `mlx=yes`.
 Before selecting the GPU it evaluates a forward and inverse transform at the requested size.
+A distributed `refine3D`'s master makes the device anew every iteration. Once one opened at a size, the pass starts the
+next trial at that size without waiting for it (`rec_proven` of `master_gpu_pass`): it still fills the buffers, but a
+failure then stops the run as one of any later step does.
 
 The cache holds reusable allocations. Its target is twice the live estimate. The shared budget accounts for eight native float32 volumes
 and two padded real half-spectrum diagonals for one half. The cap also fits in the room the fit test leaves in the share after the peak and the resident vectors. A larger cap is no gain: on memory shared with the host it was measured to slow the master's step (box 364: 39 GB instead of 27 GB, 3.8 s an iteration).
@@ -54,7 +57,9 @@ half's finalize run on the host.
 When the kept operators fit, the device keeps both halves' operators of a state from their finalize to their last
 solve, each in a slot (`REC_HELD_SLOTS`, even and odd): the right-hand side before its support, already times the
 inverse envelope (`fold_rhs_held`), the calibrated kernel (`finalize_kernel_held`), the preconditioner and the solve's
-envelope (`hold_weights`). Nothing of them comes back, and the host keeps no copy of a kept right-hand side or kernel:
+envelope (`hold_weights`). `fold_rhs_held` and `finalize_kernel_held` start their work and return, so the host's density
+passes and packing run beside the card; each first waits for the one before (`settle`), and a load waits for the last,
+so no two steps' big transients are live. Nothing of them comes back, and the host keeps no copy of a kept right-hand side or kernel:
 the reconstructor's host routines that would read one stop (`l_dev_op`). A solve's load (`load_held`) then sends only
 the soft output window, from which the device makes the support, the prior of a coupled solve and a warm start; a cold
 start is made on the card. A preconditioner the host rebuilds (the prior attached, the ridges folded) goes up again

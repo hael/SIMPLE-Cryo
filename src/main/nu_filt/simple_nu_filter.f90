@@ -264,19 +264,6 @@ interface
         integer, intent(in) :: n_candidates
     end function estimate_nu_label_smooth_beta
 
-    module real function nu_label_smooth_neighborhood_cost( icand, candmap, neigh, nsz )
-        integer,                     intent(in) :: icand, neigh(3,NU_LABEL_SMOOTH_NNEIGH), nsz
-        integer(kind=NU_LABEL_KIND), intent(in) :: candmap(:,:,:)
-    end function nu_label_smooth_neighborhood_cost
-
-    module real function nu_label_smooth_pair_cost( icand, jcand )
-        integer, intent(in) :: icand, jcand
-    end function nu_label_smooth_pair_cost
-
-    module real function nu_label_smooth_coord_pair_cost( icoord, jcoord )
-        real, intent(in) :: icoord, jcoord
-    end function nu_label_smooth_coord_pair_cost
-
     module integer function nu_label_smooth_color( i, j, k )
         integer, intent(in) :: i, j, k
     end function nu_label_smooth_color

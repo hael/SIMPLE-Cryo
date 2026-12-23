@@ -13,7 +13,7 @@ use simple_reconstructor,      only: read_rec_raw_accum_header
 use simple_refine3D_fnames,    only: refine3D_fsc_fname, refine3D_iter_vol_fname, refine3D_rec_raw_accum_fname, &
     &refine3D_state_halfvol_fname, refine3D_state_vol_fbody, refine3D_state_vol_fname
 use simple_string_utils,       only: fmt_dec, log_item, real2str
-use simple_syslib,             only: del_file, file_exists, simple_list_files
+use simple_syslib,             only: del_file, del_files_matching, file_exists
 use simple_timer,              only: tic, toc
 use simple_vol_pproc_policy,   only: remove_display_products
 !$ use omp_lib,                only: omp_get_max_threads, omp_get_thread_limit, omp_set_num_threads
@@ -24,7 +24,7 @@ contains
 
     ! The assembly's start on the caller's params, build and cline: what was asked, the weight set and the frozen
     ! terms, the device, the populations and the states without particles
-    module subroutine new( self, params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr )
+    module subroutine new( self, params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr, writer )
         class(rec3D_master),    target,           intent(inout) :: self
         type(parameters),       target,           intent(inout) :: params
         type(builder),          target,           intent(inout) :: build
@@ -34,6 +34,7 @@ contains
         class(rec_trail_store), optional, target, intent(inout) :: trail_store ! a refine3D run's chain, held for the run
         class(master_gpu_pass), optional, target, intent(inout) :: gpu_pass    ! the refine3D master's: it lends the PCG's device
         integer,                optional,         intent(in)    :: nthr
+        class(volume_writer),   optional, target, intent(inout) :: writer      ! the caller joins the display's volumes
         type(rec_assemble_bench) :: fresh
         call self%kill
         self%bt     = fresh
@@ -97,7 +98,13 @@ contains
             ! what the devices took before the first state (their making) is no state's
             self%xfer_last = self%devices_record()
         endif
-        call self%writer%new
+        self%l_own_writer = .not. present(writer)
+        if( present(writer) )then
+            self%writer => writer
+        else
+            allocate(self%writer)
+            call self%writer%new
+        endif
         self%l_live = .true.
     end subroutine new
 
@@ -445,8 +452,12 @@ contains
         call self%even_job%recop%kill
         call self%odd_job%recop%kill
         call self%drop_kept_pair()
-        ! the displays' volumes, which nothing reads before the stage's end, are whole before this step returns
-        call self%writer%kill
+        ! the displays' volumes are whole before this step returns, or before the caller's writer is joined
+        if( self%l_own_writer )then
+            call self%writer%kill
+            deallocate(self%writer)
+        endif
+        nullify(self%writer)
         deallocate(self%res0143s, self%res05s, self%cfars, self%state_written, self%state_carried, self%state_empty, &
             &self%realized_fractions, self%update_weights, self%align_lps, self%made)
         deallocate(self%chain_weights, self%current_scales)
@@ -575,15 +586,9 @@ contains
     ! every numbered iteration display of a state (_iterNNN_pproc*), before the current iteration writes its own
     subroutine remove_iteration_displays( state )
         integer, intent(in) :: state
-        type(string), allocatable :: list(:)
         type(string) :: fbody
-        integer      :: i
         fbody = refine3D_state_vol_fbody(state)
-        call simple_list_files(fbody%to_char()//'_iter*'//PPROC_SUFFIX//'*'//MRC_EXT, list)
-        do i = 1,size(list)
-            call del_file(list(i))
-        enddo
-        if( allocated(list) ) deallocate(list)
+        call del_files_matching(fbody%to_char()//'_iter*'//PPROC_SUFFIX//'*'//MRC_EXT)
     end subroutine remove_iteration_displays
 
     ! Chain identity: native geometry and objective; neither

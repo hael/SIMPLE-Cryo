@@ -162,13 +162,23 @@ contains
         class(image),   intent(inout) :: self
         class(image),   intent(in)    :: self_to_add
         real, optional, intent(in)    :: w
-        real :: ww
+        real    :: ww
+        integer :: k, nthr
         ww = 1.
         if( present(w) ) ww = w
+        nthr = self%team()
         if( self%ft )then
-            self%cmat = self%cmat+ww*self_to_add%cmat
+            !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close) num_threads(nthr) if(nthr > 1)
+            do k = 1, size(self%cmat,3)
+                self%cmat(:,:,k) = self%cmat(:,:,k)+ww*self_to_add%cmat(:,:,k)
+            enddo
+            !$omp end parallel do
         else
-            self%rmat = self%rmat+ww*self_to_add%rmat
+            !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close) num_threads(nthr) if(nthr > 1)
+            do k = 1, size(self%rmat,3)
+                self%rmat(:,:,k) = self%rmat(:,:,k)+ww*self_to_add%rmat(:,:,k)
+            enddo
+            !$omp end parallel do
         endif
     end subroutine add_img
 
@@ -496,10 +506,20 @@ contains
     module subroutine mul_scalar( self, rc )
         class(image), intent(inout) :: self
         real,         intent(in)    :: rc
+        integer :: k, nthr
+        nthr = self%team()
         if( self%ft )then
-            self%cmat = self%cmat*rc
+            !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close) num_threads(nthr) if(nthr > 1)
+            do k = 1, size(self%cmat,3)
+                self%cmat(:,:,k) = self%cmat(:,:,k)*rc
+            enddo
+            !$omp end parallel do
         else
-            self%rmat = self%rmat*rc
+            !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close) num_threads(nthr) if(nthr > 1)
+            do k = 1, size(self%rmat,3)
+                self%rmat(:,:,k) = self%rmat(:,:,k)*rc
+            enddo
+            !$omp end parallel do
         endif
     end subroutine mul_scalar
 

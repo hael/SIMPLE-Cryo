@@ -177,7 +177,8 @@ type :: rec3D_master
     ! the base pair as shipped, left on the GPU by the PCG's device for the nonuniform filter's
     class(gpu_array),        allocatable :: kept_even, kept_odd
     ! the state's maps and display are written beside the filter's and the next state's work
-    type(volume_writer)                  :: writer
+    class(volume_writer),    pointer     :: writer       => null()    ! the caller's, or this assembly's own
+    logical                              :: l_own_writer = .false.
     type(gpu_traffic)                    :: xfer_last                 ! the devices' record at the last step boundary
     ! the iteration's mask-corrected FSC: its time in this state, the part of it inside the FSC phase, the raw crossing
     real(dp)                             :: time_fsc_correct, time_fsc_excluded, time_last_correct
@@ -243,7 +244,7 @@ interface
     ! white-box tests (submodule simple_rec3D_master_tester, built only with BUILD_TESTS=ON)
     module subroutine run_all_rec3D_master_tests()
     end subroutine run_all_rec3D_master_tests
-    module subroutine new( self, params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr )
+    module subroutine new( self, params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr, writer )
         class(rec3D_master),    target,           intent(inout) :: self
         type(parameters),       target,           intent(inout) :: params
         type(builder),          target,           intent(inout) :: build
@@ -253,6 +254,7 @@ interface
         class(rec_trail_store), optional, target, intent(inout) :: trail_store ! a refine3D run's chain, held for the run
         class(master_gpu_pass), optional, target, intent(inout) :: gpu_pass    ! the refine3D master's: it lends the PCG's device
         integer,                optional,         intent(in)    :: nthr
+        class(volume_writer),   optional, target, intent(inout) :: writer      ! the caller joins the display's volumes
     end subroutine new
     module subroutine open_device( self, nthr )
         class(rec3D_master), target,   intent(inout) :: self
@@ -489,7 +491,7 @@ contains
     ! MRES; states: the states to assemble, where a lane takes its own (absent: all); nthr: its team (absent: the
     ! master's); outcome (one a state): the caller commits the assembly (commit_rec_states), nothing is written here
     subroutine rec3D_master_exec( params, build, cline, bench, deliver_display, nu_align_lps, refinement, trail_store, &
-        &gpu_pass, states, outcome, nthr )
+        &gpu_pass, states, outcome, nthr, writer )
         type(parameters),        target,           intent(inout) :: params
         type(builder),           target,           intent(inout) :: build
         class(cmdline),          target,           intent(inout) :: cline
@@ -502,6 +504,7 @@ contains
         integer,                 optional,         intent(in)    :: states(:)
         type(rec_state_outcome), optional,         intent(out)   :: outcome(:)
         integer,                 optional,         intent(in)    :: nthr
+        class(volume_writer),    optional, target, intent(inout) :: writer      ! the caller joins the display's volumes
         type(rec3D_master), target :: master
         integer :: state
         if( present(nu_align_lps) )then
@@ -511,7 +514,7 @@ contains
         if( present(outcome) )then
             if( size(outcome) /= params%nstates ) THROW_HARD('one outcome a state; PCG master')
         endif
-        call master%new(params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr)
+        call master%new(params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr, writer)
         do state = 1, params%nstates
             ! state= reconstructs that state alone: the other states' parts are empty by construction
             if( params%l_state_defined .and. state /= params%state ) cycle

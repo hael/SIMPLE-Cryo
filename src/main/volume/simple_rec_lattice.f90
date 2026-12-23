@@ -54,7 +54,8 @@ type :: rec_lattice
     real,    allocatable :: dep1d(:)         ! 1D deposition envelope of the padded lattice
     real,    allocatable :: mask(:,:,:)      ! hard solve support P (window > 0)
     real,    allocatable :: window(:,:,:)    ! soft output window; the shipped map is window*u
-    logical              :: l_mask = .false.
+    logical              :: l_mask     = .false.
+    real                 :: sphere_rad = -1. ! the radius of a spherical window that is installed, -1 for another
   contains
     procedure :: new_lattice
     procedure :: set_window_sphere
@@ -175,24 +176,36 @@ contains
     ! (pixels) on a unit volume (backgr=0.), the soft mask the gridding restoration applies; the solve runs
     ! on the domain window > 0 and the shipped map is window*u. It removes the solvent, where
     ! deapodization amplifies hardest, and shrinks the problem. No consumer masks a second time.
-    ! mskrad <= 0 clears the support.
+    ! mskrad <= 0 clears the support. A window of this radius that is installed already stays
     subroutine set_window_sphere( self, mskrad )
         class(rec_lattice), intent(inout) :: self
         real,               intent(in)    :: mskrad
-        real, allocatable :: ones(:,:,:)
+        real(kind=c_float), pointer :: rmat(:,:,:)
         type(image) :: mimg
+        integer     :: k
+        if( self%l_mask .and. self%sphere_rad > 0. .and. self%sphere_rad == mskrad ) return
         if( allocated(self%mask)   ) deallocate(self%mask)
         if( allocated(self%window) ) deallocate(self%window)
-        self%l_mask = .false.
+        self%l_mask     = .false.
+        self%sphere_rad = -1.
         if( mskrad <= 0.0 ) return
-        allocate(ones(self%box,self%box,self%box), source=1.0)
         call mimg%new([self%box,self%box,self%box], self%smpd)
-        call mimg%set_rmat(ones, .false.)
+        call mimg%get_rmat_ptr(rmat)
+        !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close)
+        do k = 1, self%box
+            rmat(:self%box,:self%box,k) = 1.0
+        end do
+        !$omp end parallel do
         call mimg%mask3D_soft(mskrad, backgr=0.)
-        self%window = mimg%get_rmat()
+        allocate(self%window(self%box,self%box,self%box))
+        !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close)
+        do k = 1, self%box
+            self%window(:,:,k) = rmat(:self%box,:self%box,k)
+        end do
+        !$omp end parallel do
         call mimg%kill
-        deallocate(ones)
         call install_support(self)
+        self%sphere_rad = mskrad
     end subroutine set_window_sphere
 
     ! A caller-supplied real-space [0,1] window on the native box (clipped) and its hard support
@@ -205,7 +218,8 @@ contains
         if( mskvol%is_ft() ) THROW_HARD('support window must be in real space; set_window_volume')
         if( allocated(self%mask)   ) deallocate(self%mask)
         if( allocated(self%window) ) deallocate(self%window)
-        self%window = mskvol%get_rmat()
+        self%sphere_rad = -1.
+        self%window     = mskvol%get_rmat()
         self%window = min(1.0, max(0.0, self%window))
         if( .not. any(self%window > 0.0) ) THROW_HARD('support window is empty; set_window_volume')
         call install_support(self)
@@ -233,17 +247,28 @@ contains
     ! estimate times one soft window, exactly what the gridding restoration ships
     subroutine install_support( self )
         class(rec_lattice), intent(inout) :: self
+        integer :: k
         if( allocated(self%mask) ) deallocate(self%mask)
-        allocate(self%mask(self%box,self%box,self%box), source=merge(1.0, 0.0, self%window > 0.0))
+        allocate(self%mask(self%box,self%box,self%box))
+        !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close)
+        do k = 1, self%box
+            self%mask(:,:,k) = merge(1.0, 0.0, self%window(:,:,k) > 0.0)
+        end do
+        !$omp end parallel do
         self%l_mask = .true.
     end subroutine install_support
 
     ! v = P v on the native box (identity without a support)
-    pure subroutine mask_mul( self, v )
+    subroutine mask_mul( self, v )
         class(rec_lattice), intent(in)    :: self
         real,               intent(inout) :: v(self%box,self%box,self%box)
+        integer :: k
         if( .not. self%l_mask ) return
-        v = v * self%mask
+        !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close)
+        do k = 1, self%box
+            v(:,:,k) = v(:,:,k) * self%mask(:,:,k)
+        end do
+        !$omp end parallel do
     end subroutine mask_mul
 
     ! The deposition envelope of the padded lattice cropped to the native box, unnormalized
@@ -675,7 +700,8 @@ contains
         if( allocated(self%dep1d)  ) deallocate(self%dep1d)
         if( allocated(self%mask)   ) deallocate(self%mask)
         if( allocated(self%window) ) deallocate(self%window)
-        self%l_mask = .false.
+        self%l_mask     = .false.
+        self%sphere_rad = -1.
         self%box = 0; self%boxpd = 0; self%padf = 1; self%pad_off = 0; self%Rnat = 0
         self%lims2 = 0; self%sqlp = 0; self%padsc = 1.0
         self%iwinsz = 0; self%wdim = 0; self%stride = 0; self%lims3 = 0; self%cdim = 0

@@ -183,6 +183,8 @@ type, extends(rec_lattice) :: reconstructor
     procedure          :: pack_raw_records
     procedure          :: add_raw_records
     procedure, private :: pack_raw_slice
+    procedure, private :: count_raw_slice
+    procedure, private :: copy_raw_slice
     procedure, private :: add_raw_slice
     procedure, private :: read_add_raw_payload
     procedure, private :: accumulate_walk
@@ -350,11 +352,12 @@ contains
         c      = self%box/2 + 1
         ctrval = self%env(c,c,c)
         if( abs(ctrval) < EPS_DIV ) ctrval = 1.0
-        self%env = self%env / ctrval
-        allocate(self%invenv(self%box,self%box,self%box), source=1.0)
+        allocate(self%invenv(self%box,self%box,self%box))
+        !$omp parallel do default(shared) private(i,j,k) schedule(static) proc_bind(close)
         do k = 1, self%box
             do j = 1, self%box
                 do i = 1, self%box
+                    self%env(i,j,k) = self%env(i,j,k) / ctrval
                     if( abs(self%env(i,j,k)) < EPS_DIV )then
                         self%invenv(i,j,k) = 0.0
                     else
@@ -363,6 +366,7 @@ contains
                 end do
             end do
         end do
+        !$omp end parallel do
         deallocate(inv1d)
     end subroutine build_env
 
@@ -599,18 +603,18 @@ contains
     ! no envelope, so fitting them with A E returns E^-1 x; applying E^-1 on both
     ! sides of the normal operator and once to the RHS makes the solve target x
     ! itself, so the prior acts on x rather than on a rescaled surrogate
-    pure subroutine deapod_mul( self, v )
+    subroutine deapod_mul( self, v )
         class(reconstructor), intent(in)    :: self
         real,                 intent(inout) :: v(self%box,self%box,self%box)
-        v = v * self%invenv
+        call mul_lines_inplace(self%box, v, self%invenv)
     end subroutine deapod_mul
 
     ! x = window*u, the shipped map
-    pure subroutine window_mul( self, v )
+    subroutine window_mul( self, v )
         class(reconstructor), intent(in)    :: self
         real,                 intent(inout) :: v(self%box,self%box,self%box)
         if( .not. self%l_mask ) return
-        v = v * self%window
+        call mul_lines_inplace(self%box, v, self%window)
     end subroutine window_mul
 
     ! output-space initial guess (x = window*u, every shipped half map) -> CG
@@ -619,15 +623,20 @@ contains
     ! warm-started iteration and compounded over a stage. Exact for windowed input;
     ! the floor caps the amplification (1/floor) of content not proportional to
     ! the window (resampling ringing, foreign maps) to the outermost band voxels
-    pure subroutine window_div( self, v )
+    subroutine window_div( self, v )
         class(reconstructor), intent(in)    :: self
         real,                 intent(inout) :: v(self%box,self%box,self%box)
+        integer :: k
         if( .not. self%l_mask ) return
-        where( self%window >= REC_SUPPORT_DIV_MIN )
-            v = v / self%window
-        elsewhere
-            v = 0.0
-        end where
+        !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close)
+        do k = 1, self%box
+            where( self%window(:,:,k) >= REC_SUPPORT_DIV_MIN )
+                v(:,:,k) = v(:,:,k) / self%window(:,:,k)
+            elsewhere
+                v(:,:,k) = 0.0
+            end where
+        end do
+        !$omp end parallel do
     end subroutine window_div
 
     ! the boxpd^3 work image, made on first use by the routines that transform (a worker that only
@@ -1704,22 +1713,44 @@ contains
         integer,              intent(out) :: lens(self%lims3(2,1):self%lims3(2,2)), ntot
         complex,              intent(out) :: bpack(:)
         real,                 intent(out) :: dpack(:)
-        integer :: h, k, n
-        ntot = 0
+        call self%count_raw_slice(m, lens)
+        call self%copy_raw_slice(m, lens, bpack, dpack, ntot)
+    end subroutine pack_raw_slice
+
+    ! the kept row lengths of m-slice m: each row up to its last nonzero entry
+    subroutine count_raw_slice( self, m, lens )
+        class(reconstructor), intent(in)  :: self
+        integer,              intent(in)  :: m
+        integer,              intent(out) :: lens(self%lims3(2,1):self%lims3(2,2))
+        integer :: h, k
         do k = self%lims3(2,1), self%lims3(2,2)
-            n = 0
+            lens(k) = 0
             do h = self%lims3(1,2), 0, -1
                 if( self%b_work(h,k,m) /= cmplx(0.,0.) .or. self%acc_work(h,k,m) /= 0. )then
-                    n = h + 1
+                    lens(k) = h + 1
                     exit
                 endif
             end do
-            lens(k) = n
+        end do
+    end subroutine count_raw_slice
+
+    ! the entries of m-slice m under its row lengths, in order; ntot: their number
+    subroutine copy_raw_slice( self, m, lens, bpack, dpack, ntot )
+        class(reconstructor), intent(in)    :: self
+        integer,              intent(in)    :: m
+        integer,              intent(in)    :: lens(self%lims3(2,1):self%lims3(2,2))
+        complex,              intent(inout) :: bpack(:)
+        real,                 intent(inout) :: dpack(:)
+        integer,              intent(out)   :: ntot
+        integer :: k, n
+        ntot = 0
+        do k = self%lims3(2,1), self%lims3(2,2)
+            n = lens(k)
             bpack(ntot+1:ntot+n) = self%b_work(0:n-1,k,m)
             dpack(ntot+1:ntot+n) = self%acc_work(0:n-1,k,m)
             ntot = ntot + n
         end do
-    end subroutine pack_raw_slice
+    end subroutine copy_raw_slice
 
     ! adds weight times one m-slice record (pack_raw_slice's layout, on the lattice lims of the artifact, nested in
     ! the current one) into the open accumulators; the record's mate goes where hrow sends the artifact's lowest h
@@ -1789,9 +1820,8 @@ contains
         complex, allocatable, intent(out) :: bpack(:)
         real,    allocatable, intent(out) :: dpack(:)
         real,                 intent(out) :: smpd
-        complex, allocatable :: bslice(:)
-        real,    allocatable :: dslice(:)
-        integer :: m, ntot, n
+        integer(int64), allocatable :: first(:)
+        integer :: m, ntot
         if( .not. self%l_accum ) THROW_HARD('raw PCG accumulator is not open; pack_raw_records')
         if( self%l_lat_pending ) THROW_HARD('the lattice operators are not applied yet; pack_raw_records')
         lims  = self%lims3
@@ -1800,20 +1830,23 @@ contains
         padf  = self%padf
         smpd  = self%smpd
         allocate(lens(lims(2,1):lims(2,2),lims(3,1):lims(3,2)))
-        allocate(bslice(size(lens,1) * (lims(1,2) + 1)), dslice(size(lens,1) * (lims(1,2) + 1)))
-        ! the row lengths first, so the records take exactly their size
-        n = 0
+        ! the row lengths first, so the records take exactly their size and each slice knows its place in them
+        !$omp parallel do default(shared) private(m) schedule(static) proc_bind(close)
         do m = lims(3,1), lims(3,2)
-            call self%pack_raw_slice(m, lens(:,m), bslice, dslice, ntot)
-            n = n + ntot
+            call self%count_raw_slice(m, lens(:,m))
         end do
-        deallocate(bslice, dslice)
-        allocate(bpack(n), dpack(n))
-        n = 0
+        !$omp end parallel do
+        allocate(first(lims(3,1):lims(3,2)+1))
+        first(lims(3,1)) = 1_int64
         do m = lims(3,1), lims(3,2)
-            call self%pack_raw_slice(m, lens(:,m), bpack(n+1:), dpack(n+1:), ntot)
-            n = n + ntot
+            first(m+1) = first(m) + sum(int(lens(:,m),int64))
         end do
+        allocate(bpack(first(lims(3,2)+1)-1), dpack(first(lims(3,2)+1)-1))
+        !$omp parallel do default(shared) private(m,ntot) schedule(static) proc_bind(close)
+        do m = lims(3,1), lims(3,2)
+            call self%copy_raw_slice(m, lens(:,m), bpack(first(m):first(m+1)-1), dpack(first(m):first(m+1)-1), ntot)
+        end do
+        !$omp end parallel do
     end subroutine pack_raw_records
 
     ! adds weight times records of pack_raw_records' layout (lattice lims, nested in the current one) into the open
@@ -1825,7 +1858,8 @@ contains
         complex,              intent(in)    :: bpack(:)
         real,                 intent(in)    :: dpack(:)
         real,                 intent(in)    :: weight
-        integer :: m, n, ntot
+        integer(int64) :: first(lims(3,1):lims(3,2)+1)
+        integer        :: m
         if( .not. self%l_accum ) THROW_HARD('raw PCG accumulator is not open; add_raw_records')
         if( self%l_lat_pending ) THROW_HARD('the lattice operators are not applied yet; add_raw_records')
         if( .not. ieee_is_finite(weight) .or. weight < 0.0 ) THROW_HARD('invalid weighted raw PCG contribution')
@@ -1833,12 +1867,16 @@ contains
             THROW_HARD('raw PCG records lattice is not nested in the current one')
         endif
         if( .not. weight > 0.0 ) return
-        n = 0
+        first(lims(3,1)) = 1_int64
         do m = lims(3,1), lims(3,2)
-            ntot = sum(lens(:,m))
-            call self%add_raw_slice(m, weight, lims, lens(:,m), bpack(n+1:n+ntot), dpack(n+1:n+ntot))
-            n = n + ntot
+            first(m+1) = first(m) + sum(int(lens(:,m),int64))
         end do
+        ! a slice of the records adds to the lattice's slice of the same index alone
+        !$omp parallel do default(shared) private(m) schedule(static) proc_bind(close)
+        do m = lims(3,1), lims(3,2)
+            call self%add_raw_slice(m, weight, lims, lens(:,m), bpack(first(m):first(m+1)-1), dpack(first(m):first(m+1)-1))
+        end do
+        !$omp end parallel do
     end subroutine add_raw_records
 
     ! scales an open raw accumulator: the only valid place for the u/f and (1-u)
@@ -1846,11 +1884,16 @@ contains
     subroutine scale_raw_accum( self, weight )
         class(reconstructor), intent(inout) :: self
         real,                 intent(in)    :: weight
+        integer :: m
         if( .not. self%l_accum ) THROW_HARD('raw PCG accumulator is not open; scale_raw_accum')
         if( self%l_lat_pending ) THROW_HARD('the lattice operators are not applied yet; scale_raw_accum')
         if( .not. ieee_is_finite(weight) .or. weight < 0.0 ) THROW_HARD('invalid raw PCG accumulator weight')
-        self%b_work   = weight * self%b_work
-        self%acc_work = weight * self%acc_work
+        !$omp parallel do default(shared) private(m) schedule(static) proc_bind(close)
+        do m = self%lims3(3,1), self%lims3(3,2)
+            self%b_work(:,:,m)   = weight * self%b_work(:,:,m)
+            self%acc_work(:,:,m) = weight * self%acc_work(:,:,m)
+        end do
+        !$omp end parallel do
     end subroutine scale_raw_accum
 
     ! header compatibility of a persisted raw artifact with the current geometry and
@@ -2476,7 +2519,7 @@ contains
         integer,  allocatable :: shcnt(:)
         integer :: cdim(3), h, k, m, phys(3), shpd, sh, sz
         integer :: reslim_ind
-        real    :: cc, ssnr, prior_raw
+        real    :: cc, ssnr, prior_raw, pmax
         if( .not. self%l_ml_prior_requested ) return
         if( .not. allocated(self%ml_fsc) ) THROW_HARD('PCG ML FSC is not allocated')
         sz = min(size(self%ml_fsc), self%Rnat)
@@ -2485,11 +2528,12 @@ contains
         call self%density_shell_sums(rho_accum, DSUM_PRIOR, sz, shsum, shcnt)
         cdim = self%cdim
         if( allocated(self%ml_prior) ) deallocate(self%ml_prior)
-        allocate(self%ml_prior(cdim(1),cdim(2),cdim(3)), source=0.0)
+        call alloc_zeroed(self%ml_prior, cdim)
+        pmax       = 0.0
         reslim_ind = max(6, calc_fourier_index(self%ml_hp, self%box, self%smpd))
         ! physical addresses as comp_addr_phys, hoisted per (k,m) row
         !$omp parallel do collapse(2) default(shared) &
-        !$omp private(h,k,m,phys,shpd,sh,cc,ssnr,prior_raw) schedule(static)
+        !$omp private(h,k,m,phys,shpd,sh,cc,ssnr,prior_raw) schedule(static) reduction(max:pmax)
         do m = self%lims3(3,1), self%lims3(3,2)
             do k = self%lims3(2,1), self%lims3(2,2)
                 phys(3) = m + 1; if( m < 0 ) phys(3) = phys(3) + cdim(3)
@@ -2503,12 +2547,13 @@ contains
                     ssnr      = cc / (1.0 - cc)
                     prior_raw = real(shsum(sh) / real(shcnt(sh),dp)) / (self%ml_tau * ssnr)
                     self%ml_prior(h+1,phys(2),phys(3)) = prior_raw * self%padsc**2
+                    pmax = max(pmax, self%ml_prior(h+1,phys(2),phys(3)))
                 end do
             end do
         end do
         !$omp end parallel do
         deallocate(shsum, shcnt)
-        self%l_ml_prior = maxval(self%ml_prior) > 0.0
+        self%l_ml_prior = pmax > 0.0
         if( .not. self%l_ml_prior ) THROW_HARD('PCG ML prior contains no positive bins')
     end subroutine build_ml_prior_from_density
 
@@ -2538,10 +2583,10 @@ contains
         work_lim = rho_lim
         if( l_kernel ) work_lim = max(work_lim, khat_lim)
         if( allocated(self%precond) ) deallocate(self%precond)
-        allocate(self%precond(cdim(1),cdim(2),cdim(3)), source=0.0)
+        call alloc_zeroed(self%precond, cdim)
         if( l_kernel )then
             if( allocated(self%Khat) ) deallocate(self%Khat)
-            allocate(self%Khat(cdim(1),cdim(2),cdim(3)), source=0.0)
+            call alloc_zeroed(self%Khat, cdim)
         endif
         ! PASS 1: shell-mean rho over the sampled voxels only (zeros would drag the floor down)
         tp = clock_count()
@@ -3220,7 +3265,7 @@ contains
         cdim = self%cdim
         if( any(shape(self%precond) /= cdim) .or. any(shape(self%ml_prior) /= cdim) ) &
             &THROW_HARD('PCG preconditioner/prior shape mismatch; ml_shrink_factor')
-        allocate(diag(cdim(1),cdim(2),cdim(3)), source=1.0)
+        allocate(diag(cdim(1),cdim(2),cdim(3)))
         ! precond = 1/(rho+floor+P_raw) here (the prior was attached before end_accum or regularize_finalized),
         ! 1/P_raw at unmeasured voxels (factor 0), ml_prior = P_raw*padsc**2; below the prior's high-pass (ml_prior 0)
         ! the factor is 1. Beyond the data sphere it is 0: the base map holds only support-leaked noise there
@@ -3582,6 +3627,19 @@ contains
         end do
         !$omp end parallel do
     end subroutine mul_lines
+
+    ! a, not allocated, made of the extents n and zeroed by the team, so that no single thread touches every page first
+    subroutine alloc_zeroed( a, n )
+        real, allocatable, intent(inout) :: a(:,:,:)
+        integer,           intent(in)    :: n(3)
+        integer :: k
+        allocate(a(n(1),n(2),n(3)))
+        !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close)
+        do k = 1, n(3)
+            a(:,:,k) = 0.0
+        end do
+        !$omp end parallel do
+    end subroutine alloc_zeroed
 
     ! v = v * w in place, threaded as mul_lines
     subroutine mul_lines_inplace( n, v, w )

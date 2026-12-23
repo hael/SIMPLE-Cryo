@@ -33,6 +33,7 @@ type :: master_gpu_pass
     integer(int64)                       :: rec_held     = 0_int64 ! the PCG's resident bytes held in the budget
     integer(int64)                       :: ops_held     = 0_int64 ! the bytes of the operators the PCG's device keeps
     integer                              :: rec_padded   = 0
+    integer                              :: rec_proven   = 0       ! the size a PCG device last opened with, kept over the passes
     logical                              :: l_open       = .false.
     logical                              :: l_log        = .false. ! the key asks for the GPU: the pass writes its lines
     logical                              :: l_told       = .false. ! the pass has logged its fall back to the host
@@ -164,9 +165,11 @@ contains
             self%rec_held   = 0_int64
             self%l_rec_made = .true.
             self%rec_padded = padded
-            call make_rec_device(self%session, self%route, self%budget, padded, self%traffic, self%rec)
+            call make_rec_device(self%session, self%route, self%budget, padded, self%traffic, self%rec, &
+                &proven=padded == self%rec_proven)
             if( self%route%refused() ) THROW_HARD(self%route%why())
             if( allocated(self%rec) )then
+                self%rec_proven = padded
                 self%rec_held = rec_device_resident_bytes(padded)
             else if( .not. (allocated(self%proj) .or. allocated(self%nu)) )then
                 ! refused: the step runs on the host, and no device of the pass holds the GPU

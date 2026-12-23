@@ -259,3 +259,59 @@ hands and origins) in C1, C2 and D2, and two wrong starts that agree with each o
 
 Not verified: PorF, whose failed start gave the feature its reason; its logs show stage-1 scores of 0.422 to 0.434 that
 did not separate the runs, but over different samples of a run, not over the same particles. The data is not on this Mac.
+
+### Phase 3, 2026-12-23: the assembly, done on the M5
+
+- Displays are written beside the end of the iteration: the strategy owns the volume writer (`map_writer`) and joins it in
+  `distr_finalize_iteration`. The nonuniform filter's maps go through the same writer. Old displays are removed without a
+  shell (`del_files_matching`).
+- Host passes over whole volumes run on the master's team: window, envelope and support of the operator, density scaling,
+  the packing and adding of the trailing chain's records, volume copies, `mask3D_soft`, the 3D `cendist`. Sums whose order
+  matters (`rmsd`, `mean`) stay serial.
+- A half's right-hand side and kernel are started on the card and waited for by the next step (`start`, `settle` in
+  `simple_rec_device_mlx.f90`). The device's trial transform is not waited for at a size the pass has opened before.
+- The label smoothing takes its pair costs from a table and visits a voxel's neighbours once for all candidates.
+
+The assembly's seconds over a whole `solve3D`, `mlx=yes`, `nparts=3 ncunits=3 nthr=10`, one run each on a quiet machine:
+
+| Step | bgal before | bgal now | strep before | strep now |
+| --- | ---: | ---: | ---: | ---: |
+| total | 44.1 | 31.2 | 14.2 | 11.1 |
+| nonuniform filter | 8.5 | 5.3 | 1.7 | 1.3 |
+| operator finalize | 6.6 | 4.2 | 2.0 | 1.5 |
+| base solve | 4.6 | 4.1 | 1.4 | 1.3 |
+| raw read and summation | 2.6 | 3.1 | 0.6 | 0.6 |
+| operator setup | 2.5 | 0.8 | 0.8 | 0.5 |
+| map write wait | 0.9 | 2.2 | 0.5 | 0.7 |
+| regularized solve | 2.2 | 1.6 | 0.5 | 0.4 |
+| start-up of the device (init) | 2.0 | 0.6 | 0.8 | 0.3 |
+| trailing chain | 1.8 | 0.5 | 0.5 | 0.4 |
+| cleanup and display removal | 2.4 | 0.0 | 1.0 | 0.0 |
+
+"Before" is Phase 2's build. An earlier run of an unchanged assembly gave 41.8 and 13.9, so the spread is about 5 %. The
+sum of the stages' wall times went from 92.3 s to 81.4 s on bgal and from 59.5 s to 57.7 s on strep; two builds on the way
+gave 84.1 and 75.9, 57.5 and 60.2. On strep that is within the noise.
+
+What is left above 2 %, and why it was left:
+
+- The solves, and the filter's candidates and levels, are mostly the card's own work.
+- The map write wait grew because the work it ran beside got shorter. The reference set's record digests those maps, so it
+  needs them whole. Moving the record to the iteration's end gains nothing: only about 10 ms of host work follow.
+- `fsc and cfar` is mostly the cone FSC, which already visits only the rows a cone reaches, in parallel.
+- The final's measurement runs once a run. The reference set's record was not split into its parts.
+- Raw read: reading and writing a part's file by several threads at offsets was built, was identical, and was taken out. The
+  parts' writes on strep went from 2.8 s to 5.2 s, on bgal they stayed within their spread (7.5 to 13.8 s, summed over
+  three parts), and reading and adding gained 0.3 to 0.8 s on bgal alone.
+
+Handing the parts' sums over in shared memory was not tried. On bgal it could touch 2.5 to 4.6 s of a lane's writing and
+3 s of the master's reading in a run of about 80 s, and it can save only a part of them; it needs memory that is cleaned up when a process dies.
+
+| Check | Result |
+| --- | --- |
+| strep `solve3D`, every stage, 400 particles, two parts, `mlx=no`, one thread, against the base | 155 payloads, none differ |
+| `unit_core`, `unit_image`, `unit_reconstruction`, `unit_cart_align3D`, `unit_heterogeneity`, `unit_numerics`, `unit_parallel`, fast gate | pass |
+| `lib_reconstruction` | fails on this Mac's missing plot tools alone (12 assertions "default plot retained") |
+| `master_step_reference`, `mlx=yes`, strep it60, bgal it95; the filter alone, bgal and strep it95; `gpu_route suite=device_lifetime` | pass |
+| Final FSC=0.5 / 0.143, bgal and strep, `mlx=yes` | 4.66 / 4.03 A (before 4.73 / 4.03) and 3.61 / 3.12 A (the same) |
+
+Not verified: Linux, CUDA, several states on the card, and the assembly's record at box 288.

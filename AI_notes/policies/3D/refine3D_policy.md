@@ -1890,8 +1890,11 @@ When `volrec=yes`, matcher workers publish raw PCG accumulators
   low-pass `envmsklp`, default `ENVMSKLP_DEFAULT`, 20 A) as
   `automask3D_stateNN.mrc`. A density-mode NU bootstrap on the sphere also
   writes the envelope derived from the current prior-free pair for its cutoff field
-- with `postprocess=yes`, writes the state's display in memory from the
-  prior-free average it solved on the sphere, applying no mask
+- with `postprocess=yes`, makes the state's display in memory from the
+  prior-free average it solved on the sphere, applying no mask. In a distributed
+  `refine3D` the display's file may still be being written when the assembly returns:
+  the strategy owns the writer (`map_writer`) and joins it at the iteration's end. The
+  maps the reference set's record digests are whole before that record is written
 - writes derived NU reference products (`_nu_filt`, `_nu_locres`) through the
   `simple_nu_state_filter` competition
 - records diagnostics and NU matching metadata in the project: per-particle

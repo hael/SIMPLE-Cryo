@@ -28,6 +28,7 @@ contains
         call test_simple_getcwd_and_chdir()
         call test_simple_list_dirs()
         call test_simple_list_files()
+        call test_del_files_matching()
         call test_simple_list_files_regexp()
         call test_simple_abspath()
         call test_getenv_wrapper()
@@ -391,6 +392,27 @@ contains
         call simple_rmdir(d1, status=stat)
         call simple_rmdir(d2, status=stat)
     end subroutine test_simple_list_dirs
+
+    !---------------- del_files_matching ----------------
+
+    ! the matching files go, a matching directory, its files and the files the pattern misses stay
+    subroutine test_del_files_matching()
+        integer :: istat
+        write(*,'(A)') 'test_del_files_matching'
+        call simple_mkdir(string('gone_dir_x'), verbose=.false.)
+        call simple_touch(string('gone_iter001_x'))
+        call simple_touch(string('gone_iter012_x_y'))
+        call simple_touch(string('gone_iter001'))
+        call simple_touch(string('gone_dir_x/gone_iter_x'))
+        call del_files_matching('gone_*_x*')
+        call assert_true(.not. file_exists('gone_iter001_x') .and. .not. file_exists('gone_iter012_x_y'), &
+            &'del_files_matching: the matching files are gone')
+        call assert_true(file_exists('gone_iter001') .and. file_exists('gone_dir_x/gone_iter_x'), &
+            &'del_files_matching: other files and a matching directory stay')
+        call del_files_matching('gone_nothing_*')
+        call del_file('gone_iter001')
+        call simple_rmdir(string('gone_dir_x'), status=istat)
+    end subroutine test_del_files_matching
 
     !---------------- simple_list_files ----------------
 

@@ -195,10 +195,27 @@ contains
     module subroutine copy( self, self_in )
         class(image), intent(inout) :: self
         class(image), intent(in)    :: self_in
+        integer :: k, nthr
         call self%new(self_in%ldim, self_in%smpd, wthreads=self_in%wthreads)
-        self%rmat = self_in%rmat
-        self%ft   = self_in%ft
+        nthr = self%team()
+        !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close) num_threads(nthr) if(nthr > 1)
+        do k = 1, size(self%rmat,3)
+            self%rmat(:,:,k) = self_in%rmat(:,:,k)
+        enddo
+        !$omp end parallel do
+        self%ft = self_in%ft
     end subroutine copy
+
+    ! the threads a pass over the whole buffer takes: the transforms' for a volume of some size outside a parallel
+    ! region, else one
+    module integer function team( self )
+        !$ use omp_lib, only: omp_in_parallel
+        class(image), intent(in) :: self
+        team = 1
+        if( self%ldim(3) == 1 ) return
+        if( size(self%rmat) < VOLUME_TEAM_MIN ) return
+        !$ if( .not. omp_in_parallel() ) team = max(1, self%fft_nthr)
+    end function team
 
     module subroutine copy_fast( self, self_in )
         class(image), intent(inout) :: self
@@ -240,17 +257,18 @@ contains
         real,                 intent(in)    :: smpd, radius
         logical, allocatable, intent(out)   :: lmsk(:,:,:)
         integer, optional,    intent(inout) :: npix
+        integer :: k, nthr
         call self%new(ldim, smpd)
         call self%cendist
         if( allocated(lmsk) ) deallocate(lmsk)
         allocate(lmsk(ldim(1),ldim(2),ldim(3)))
-        where(self%rmat(:ldim(1),:ldim(2),:ldim(3)) <= radius)
-            self%rmat(:ldim(1),:ldim(2),:ldim(3)) = 1.
-            lmsk = .true.
-        else where
-            self%rmat(:ldim(1),:ldim(2),:ldim(3)) = 0.
-            lmsk = .false.
-        end where
+        nthr = self%team()
+        !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close) num_threads(nthr) if(nthr > 1)
+        do k = 1, ldim(3)
+            lmsk(:,:,k) = self%rmat(:ldim(1),:ldim(2),k) <= radius
+            self%rmat(:ldim(1),:ldim(2),k) = merge(1., 0., lmsk(:,:,k))
+        enddo
+        !$omp end parallel do
         if( present(npix) ) npix = count(lmsk)
     end subroutine disc_lmsk
 

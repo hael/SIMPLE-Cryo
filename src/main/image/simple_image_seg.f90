@@ -76,35 +76,41 @@ contains
         class(image),   intent(inout) :: self
         real, optional, intent(in)    :: c_point(3)
         real    :: centre(3)
-        integer :: i
+        real    :: d2(maxval(self%ldim),3)
+        integer :: i, j, k, nthr
         if( self%ft ) THROW_HARD('real space only; cendist')
-        ! Builds square distance image
-        self   = 0.
         if( present(c_point) )then
             centre = c_point
         else
             centre = real(self%ldim)/2.+1.
         endif
-        if( self%is_2d() )then
-            ! 2D
-            do i=1,self%ldim(1)
-                self%rmat(i,:,1) = self%rmat(i,:,1) + (real(i)-centre(1))**2.
+        if( .not. self%is_2d() )then
+            do i = 1, 3
+                do j = 1, self%ldim(i)
+                    d2(j,i) = (real(j)-centre(i))**2.
+                enddo
             enddo
-            do i=1,self%ldim(2)
-                self%rmat(:self%ldim(1),i,1) = self%rmat(:self%ldim(1),i,1) + (real(i)-centre(2))**2.
+            nthr = self%team()
+            !$omp parallel do default(shared) private(i,j,k) schedule(static) proc_bind(close) num_threads(nthr) if(nthr > 1)
+            do k = 1, self%ldim(3)
+                do j = 1, self%ldim(2)
+                    do i = 1, self%ldim(1)
+                        self%rmat(i,j,k) = sqrt((d2(i,1) + d2(j,2)) + d2(k,3))
+                    enddo
+                    self%rmat(self%ldim(1)+1:,j,k) = 0.
+                enddo
             enddo
-        else
-            ! 3D
-            do i=1,self%ldim(1)
-                self%rmat(i,:,:) = self%rmat(i,:,:) + (real(i)-centre(1))**2.
-            enddo
-            do i=1,self%ldim(2)
-                self%rmat(:self%ldim(1),i,:) = self%rmat(:self%ldim(1),i,:) + (real(i)-centre(2))**2.
-            enddo
-            do i=1,self%ldim(3)
-                self%rmat(:self%ldim(1),:,i) = self%rmat(:self%ldim(1),:,i) + (real(i)-centre(3))**2.
-            enddo
+            !$omp end parallel do
+            return
         endif
+        ! Builds square distance image
+        self = 0.
+        do i=1,self%ldim(1)
+            self%rmat(i,:,1) = self%rmat(i,:,1) + (real(i)-centre(1))**2.
+        enddo
+        do i=1,self%ldim(2)
+            self%rmat(:self%ldim(1),i,1) = self%rmat(:self%ldim(1),i,1) + (real(i)-centre(2))**2.
+        enddo
         self%rmat = sqrt(self%rmat)
     end subroutine cendist
 
@@ -582,13 +588,17 @@ contains
         minlen = min(nint(2.0*(mskrad + COSMSKHALFWIDTH)), minlen)
         ! mode
         if (present(backgr)) then
-            self%rmat(1:self%ldim(1),1:self%ldim(2),1:self%ldim(3)) = &
-                self%rmat(1:self%ldim(1),1:self%ldim(2),1:self%ldim(3)) - backgr
+            if( backgr /= 0. )then
+                self%rmat(1:self%ldim(1),1:self%ldim(2),1:self%ldim(3)) = &
+                    self%rmat(1:self%ldim(1),1:self%ldim(2),1:self%ldim(3)) - backgr
+            endif
         else
             call self%zero_background
-        endif            
-        ! mirror about the origin voxel n/2+1 on each axis (see mask2D_soft)
+        endif
+        ! mirror about the origin voxel n/2+1 on each axis (see mask2D_soft); a row and its mirror are one thread's
         h1 = n1/2 + 1; h2 = n2/2 + 1; h3 = n3/2 + 1
+        !$omp parallel do default(shared) private(i,j,k,ir,jr,kr,r2,e,cjs2,cks2,l_ir,l_jr,l_kr) schedule(static)&
+        !$omp proc_bind(close) if(.not. OMP_IN_PARALLEL())
         do j = 1, h2
             jr   = n2 + 2 - j
             l_jr = j > 1 .and. j < h2
@@ -621,6 +631,7 @@ contains
                 end do
             end do
         end do
+        !$omp end parallel do
     end subroutine mask3D_soft
 
     module subroutine mask3D_softavg(self, mskrad, backgr)

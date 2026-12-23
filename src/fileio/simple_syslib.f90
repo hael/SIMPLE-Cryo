@@ -265,6 +265,13 @@ interface
         integer(c_int) :: fadvise_willneed
     end function fadvise_willneed
 
+    ! the files a glob pattern matches removed without a shell; their number, or -errno
+    function unlink_matching(pattern) bind(c,name="simple_unlink_matching")
+        import :: c_int, c_char
+        character(kind=c_char), dimension(*), intent(in) :: pattern
+        integer(c_int) :: unlink_matching
+    end function unlink_matching
+
     function open_fd_count() bind(c,name="simple_open_fd_count")
         import :: c_int
         integer(c_int) :: open_fd_count
@@ -1409,6 +1416,12 @@ contains
             end select
         endif
     end subroutine del_file
+
+    ! deletes the files a glob pattern matches (directories stay), in this process
+    subroutine del_files_matching( pattern )
+        character(len=*), intent(in) :: pattern
+        if( unlink_matching(trim(pattern)//c_null_char) < 0 ) THROW_ERROR('files could not be removed: '//trim(pattern))
+    end subroutine del_files_matching
 
     integer(4) function get_process_id( )
         get_process_id = getpid()

@@ -21,6 +21,7 @@ private
 ! found within it, and its wisdom stays in the process for every later plan of the same problem
 real(dp), parameter :: FFTW_MEASURE_TIME_LIMIT = 10.0_dp
 real(dp), parameter :: FFTW_NO_TIME_LIMIT      = -1.0_dp
+integer,  parameter :: VOLUME_TEAM_MIN         = 262144 ! buffer elements from which a pass over a volume is threaded (64**3)
 
 ! mask memoization
 integer :: mem_msk_box = 0
@@ -61,6 +62,7 @@ type :: image
     procedure          :: kill_thread_safe_tmp_imgs
     procedure          :: copy
     procedure          :: copy_fast
+    procedure, private :: team
     procedure, private :: disc_img, disc_lmsk
     generic            :: disc => disc_img, disc_lmsk
     procedure          :: ring, soft_ring
@@ -451,6 +453,10 @@ interface
         class(image), intent(inout) :: self
         class(image), intent(in)    :: self_in
     end subroutine copy_fast
+
+    module integer function team( self )
+        class(image), intent(in) :: self
+    end function team
 
     module subroutine disc_img( self, ldim, smpd, radius, npix )
         class(image),      intent(inout) :: self

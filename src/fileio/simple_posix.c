@@ -958,6 +958,26 @@ int simple_fadvise_willneed(int fd, int64_t off, int64_t len)
 #endif
 }
 
+/* Unlinks the files a glob pattern matches, without a shell; directories stay. The number removed, -errno when the
+ * pattern could not be expanded or a file could not be removed */
+int simple_unlink_matching(const char *pattern)
+{
+    glob_t found;
+    size_t i;
+    int n = 0, status = 0;
+    int rc = glob(pattern, GLOB_NOSORT, NULL, &found);
+    if (rc == GLOB_NOMATCH) return 0;
+    if (rc != 0) return -EIO;
+    for (i = 0; i < found.gl_pathc; i++) {
+        struct stat sb;
+        if (lstat(found.gl_pathv[i], &sb) != 0 || S_ISDIR(sb.st_mode)) continue;
+        if (unlink(found.gl_pathv[i]) == 0) n++;
+        else if (errno != ENOENT) status = -errno;
+    }
+    globfree(&found);
+    return status < 0 ? status : n;
+}
+
 /* Descriptors open in this process (entries of /proc/self/fd on Linux, /dev/fd on macOS, its own
  * listing descriptor excluded), -1 where that is not available */
 int simple_open_fd_count(void)

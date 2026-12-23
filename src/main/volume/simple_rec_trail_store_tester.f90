@@ -5,6 +5,7 @@ submodule (simple_rec_trail_store) simple_rec_trail_store_tester
 use simple_test_utils
 use simple_oris, only: oris
 use simple_ori,  only: ori
+!$ use omp_lib,  only: omp_get_max_threads, omp_set_num_threads
 implicit none
 
 integer,          parameter :: BOX     = 16
@@ -100,7 +101,12 @@ contains
         type(reconstructor)   :: op
         type(rec_trail_store) :: store
         integer               :: eo, n
+        integer               :: previous
         write(*,'(A)') 'test_records_round_trip'
+        ! the records are packed by a team
+        previous = 1
+        !$ previous = omp_get_max_threads()
+        !$ call omp_set_num_threads(4)
         call store%new(2)
         do eo = 0, 1
             call make_reduction(op, eo, 0, n)
@@ -113,6 +119,7 @@ contains
         enddo
         call assert_false(store%holds(2), 'store: halves in place are not held until published')
         call store%kill
+        !$ call omp_set_num_threads(previous)
     end subroutine test_records_round_trip
 
     ! scaled accumulators plus weight times the held half equal the same plus weight times its file, word for word

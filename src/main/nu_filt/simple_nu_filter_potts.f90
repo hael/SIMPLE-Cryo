@@ -11,7 +11,8 @@ contains
         integer,                     intent(in)    :: n_candidates
         integer(kind=NU_LABEL_KIND), allocatable :: cap(:,:,:)
         integer,                     allocatable :: color_vox(:), color_offsets(:)
-        integer :: iter, color, i, j, k, imask, icand, cur_icand, best_icand, n_full(3,NU_LABEL_SMOOTH_NNEIGH), nsz
+        real    :: pair_costs(n_candidates,n_candidates), costs(n_candidates)
+        integer :: iter, color, i, j, k, imask, icand, cur_icand, best_icand, ncap
         integer :: nchanged, n_base, ivox
         real    :: e, best_e, site_energy
         if( n_candidates < 2 ) return
@@ -37,6 +38,7 @@ contains
         ! dmats_mask carries the per-candidate footprint bias (optimize_nu_cutoff_finds), so the smoothing never
         ! promotes a voxel beyond the like-for-like winner it entered with; it only removes fine-label speckle.
         allocate(cap, source=candmap)
+        call set_pair_costs(pair_costs)
         if( NU_DEV_OUTPUT .and. nu_l_report )then
             site_energy = calc_nu_label_smooth_site_energy(candmap, beta)
             write(logfhandle,'(A,F12.5)') '>>> NU ordered-label smoothing initial mean site energy: ', site_energy
@@ -46,23 +48,23 @@ contains
             nchanged = 0
             do color = 0, NU_LABEL_SMOOTH_NCOLORS - 1
                 !$omp parallel do schedule(static) default(shared) &
-                !$omp private(ivox,i,j,k,imask,icand,cur_icand,best_icand,n_full,nsz,e,best_e) &
+                !$omp private(ivox,i,j,k,imask,icand,cur_icand,best_icand,ncap,costs,e,best_e) &
                 !$omp reduction(+:nchanged) proc_bind(close)
                 do ivox = color_offsets(color), color_offsets(color+1) - 1
                     imask = color_vox(ivox)
                     i = nu_mask_vox(1,imask)
                     j = nu_mask_vox(2,imask)
                     k = nu_mask_vox(3,imask)
-                    call neigh_8_3D(ldim, [i,j,k], n_full, nsz)
+                    ! a voxel capped at the first label keeps it
+                    ncap = min(n_candidates, int(cap(i,j,k)))
+                    if( ncap < 2 ) cycle
+                    call neighborhood_costs(i, j, k, candmap, pair_costs, ncap, costs)
                     cur_icand  = int(candmap(i,j,k))
                     best_icand = cur_icand
-                    best_e     = dmats_mask(imask,cur_icand) + beta * &
-                        &nu_label_smooth_neighborhood_cost(cur_icand, candmap, n_full, nsz)
-                    do icand = 1, n_candidates
+                    best_e     = dmats_mask(imask,cur_icand) + beta * costs(cur_icand)
+                    do icand = 1, ncap
                         if( icand == cur_icand ) cycle
-                        if( icand > int(cap(i,j,k)) ) cycle
-                        e = dmats_mask(imask,icand) + beta * &
-                            &nu_label_smooth_neighborhood_cost(icand, candmap, n_full, nsz)
+                        e = dmats_mask(imask,icand) + beta * costs(icand)
                         if( nu_label_smooth_is_better(e, best_e) )then
                             best_e     = e
                             best_icand = icand
@@ -143,40 +145,44 @@ contains
             &NU_LABEL_SMOOTH_BETA_FRAC * beta_sum / real(nvox)
     end function estimate_nu_label_smooth_beta
 
-    module real function nu_label_smooth_neighborhood_cost( icand, candmap, neigh, nsz )
-        integer,                     intent(in) :: icand, neigh(3,NU_LABEL_SMOOTH_NNEIGH), nsz
-        integer(kind=NU_LABEL_KIND), intent(in) :: candmap(:,:,:)
-        integer :: ineigh, ni, nj, nk, degree
-        nu_label_smooth_neighborhood_cost = 0.
-        degree = 0
-        do ineigh = 1, nsz
-            ni = neigh(1,ineigh)
-            nj = neigh(2,ineigh)
-            nk = neigh(3,ineigh)
-            if( .not.nu_lmask(ni,nj,nk) ) cycle
-            degree = degree + 1
-            nu_label_smooth_neighborhood_cost = nu_label_smooth_neighborhood_cost + &
-                &nu_label_smooth_pair_cost(icand, int(candmap(ni,nj,nk)))
+    ! the cost of each candidate (row) beside a neighbour of each label (column)
+    subroutine set_pair_costs( pair_costs )
+        real, intent(out) :: pair_costs(:,:)
+        integer :: icand, jcand
+        real    :: jump, step_jump
+        do jcand = 1, size(pair_costs,2)
+            do icand = 1, size(pair_costs,1)
+                jump = abs(candidate_coords(icand) - candidate_coords(jcand))
+                pair_costs(icand,jcand) = 0.
+                if( jump <= TINY ) cycle
+                step_jump = max(0., jump - real(NU_LABEL_SMOOTH_STEP_TOL))
+                pair_costs(icand,jcand) = step_jump + NU_LABEL_SMOOTH_QUAD_FRAC * step_jump * step_jump
+            end do
         end do
-        if( degree > 0 ) nu_label_smooth_neighborhood_cost = nu_label_smooth_neighborhood_cost / real(degree)
-    end function nu_label_smooth_neighborhood_cost
+    end subroutine set_pair_costs
 
-    module real function nu_label_smooth_pair_cost( icand, jcand )
-        integer, intent(in) :: icand, jcand
-        nu_label_smooth_pair_cost = nu_label_smooth_coord_pair_cost(candidate_coords(icand), &
-            &candidate_coords(jcand))
-    end function nu_label_smooth_pair_cost
-
-    module real function nu_label_smooth_coord_pair_cost( icoord, jcoord )
-        real, intent(in) :: icoord, jcoord
-        real :: step_jump
-        if( abs(icoord - jcoord) <= TINY )then
-            nu_label_smooth_coord_pair_cost = 0.
-        else
-            step_jump = max(0., abs(icoord - jcoord) - real(NU_LABEL_SMOOTH_STEP_TOL))
-            nu_label_smooth_coord_pair_cost = step_jump + NU_LABEL_SMOOTH_QUAD_FRAC * step_jump * step_jump
-        endif
-    end function nu_label_smooth_coord_pair_cost
+    ! the mean pair cost of candidates 1 to ncand at voxel (i,j,k) over its neighbours in the support
+    subroutine neighborhood_costs( i, j, k, candmap, pair_costs, ncand, costs )
+        integer,                     intent(in)    :: i, j, k, ncand
+        integer(kind=NU_LABEL_KIND), intent(in)    :: candmap(:,:,:)
+        real,                        intent(in)    :: pair_costs(:,:)
+        real,                        intent(inout) :: costs(:)
+        integer :: ni, nj, nk, degree, label
+        costs(:ncand) = 0.
+        degree = 0
+        do nk = max(1,k-1), min(ldim(3),k+1)
+            do nj = max(1,j-1), min(ldim(2),j+1)
+                do ni = max(1,i-1), min(ldim(1),i+1)
+                    if( ni == i .and. nj == j .and. nk == k ) cycle
+                    if( .not. nu_lmask(ni,nj,nk) ) cycle
+                    degree = degree + 1
+                    label  = int(candmap(ni,nj,nk))
+                    costs(:ncand) = costs(:ncand) + pair_costs(:ncand,label)
+                end do
+            end do
+        end do
+        if( degree > 0 ) costs(:ncand) = costs(:ncand) / real(degree)
+    end subroutine neighborhood_costs
 
     module integer function nu_label_smooth_color( i, j, k )
         integer, intent(in) :: i, j, k
@@ -193,20 +199,22 @@ contains
     module real function calc_nu_label_smooth_site_energy( candmap, beta )
         integer(kind=NU_LABEL_KIND), intent(in) :: candmap(:,:,:)
         real,                        intent(in) :: beta
-        integer :: i, j, k, imask, n_full(3,NU_LABEL_SMOOTH_NNEIGH), nsz, nvox
+        real    :: pair_costs(size(candidate_coords),size(candidate_coords)), costs(size(candidate_coords))
+        integer :: i, j, k, imask, label, nvox
         real    :: energy_sum
         calc_nu_label_smooth_site_energy = 0.
         energy_sum = 0.
         nvox = 0
+        call set_pair_costs(pair_costs)
         !$omp parallel do schedule(static) default(shared) &
-        !$omp private(i,j,k,imask,n_full,nsz) reduction(+:energy_sum,nvox) proc_bind(close)
+        !$omp private(i,j,k,imask,label,costs) reduction(+:energy_sum,nvox) proc_bind(close)
         do imask = 1, n_nu_mask
             i = nu_mask_vox(1,imask)
             j = nu_mask_vox(2,imask)
             k = nu_mask_vox(3,imask)
-            call neigh_8_3D(ldim, [i,j,k], n_full, nsz)
-            energy_sum = energy_sum + dmats_mask(imask,int(candmap(i,j,k))) + beta * &
-                &nu_label_smooth_neighborhood_cost(int(candmap(i,j,k)), candmap, n_full, nsz)
+            label = int(candmap(i,j,k))
+            call neighborhood_costs(i, j, k, candmap, pair_costs, label, costs)
+            energy_sum = energy_sum + dmats_mask(imask,label) + beta * costs(label)
             nvox = nvox + 1
         end do
         !$omp end parallel do

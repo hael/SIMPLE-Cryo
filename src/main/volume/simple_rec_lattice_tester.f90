@@ -35,7 +35,36 @@ contains
         call test_fft_plan_rule()
         call test_half_accum()
         call test_solve_window_equality()
+        call test_sphere_window_kept()
     end subroutine run_all_rec_lattice_tests
+
+    ! a sphere asked for again is the window made afresh, whatever was installed in between
+    subroutine test_sphere_window_kept()
+        class(rec_lattice), allocatable :: lat, fresh
+        class(image),       allocatable :: density
+        real,               parameter   :: R1 = 7.3, R2 = 9.1
+        allocate(lat, fresh, density)
+        call lat%new_lattice(BOX, SMPD)
+        call fresh%new_lattice(BOX, SMPD)
+        call fresh%set_window_sphere(R1)
+        call lat%set_window_sphere(R1)
+        call lat%set_window_sphere(R1)
+        call assert_true(lat%same_window(fresh) .and. all(lat%mask == fresh%mask), 'a sphere set twice is the sphere')
+        call lat%set_window_sphere(R2)
+        call assert_true(.not. lat%same_window(fresh), 'another radius replaces the sphere')
+        call density%new([BOX,BOX,BOX], SMPD)
+        call density%set_rmat_at(3,4,5, 1.)
+        call lat%set_window_sphere(R1)
+        call lat%set_window_volume(density)
+        call assert_true(.not. lat%same_window(fresh), 'a volume replaces the sphere')
+        call lat%set_window_sphere(R1)
+        call assert_true(lat%same_window(fresh) .and. all(lat%mask == fresh%mask), 'the sphere replaces a volume')
+        call lat%set_window_sphere(0.)
+        call assert_true(.not. lat%l_mask, 'radius zero clears the support')
+        call density%kill
+        call lat%kill_lattice
+        call fresh%kill_lattice
+    end subroutine test_sphere_window_kept
 
     subroutine test_solve_window_equality()
         class(rec_lattice), allocatable :: base, shipped

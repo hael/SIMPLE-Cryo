@@ -20,13 +20,14 @@ contains
     ! within its budget and the step's session, counting on traffic; all three must outlive it. A padded set that the
     ! budget does not hold solves on the host under any key; a device the library refuses falls back (a refusal under
     ! mlx=yes). device is then not allocated, and the session's owner still closes it
-    subroutine make_rec_device( session, route, budget, padded, traffic, device )
+    subroutine make_rec_device( session, route, budget, padded, traffic, device, proven )
         type(gpu_session), target,      intent(inout) :: session
         type(compute_route),            intent(inout) :: route
         type(gpu_budget),               intent(inout) :: budget
         integer,                        intent(in)    :: padded
         type(gpu_traffic), target,      intent(inout) :: traffic
         class(rec_device), allocatable, intent(out)   :: device
+        logical,           optional,    intent(in)    :: proven ! a device of this size opened in this process before
 #ifdef USE_MLX
         type(rec_device_mlx), allocatable :: made
         character(len=:),     allocatable :: message
@@ -38,7 +39,7 @@ contains
         call plan_rec_fft(padded, budget, route, cache)
         if( .not. route%on_gpu() ) return
         allocate(made)
-        call made%new(session, padded, cache, traffic, status, message)
+        call made%new(session, padded, cache, traffic, status, message, proven)
         if( status == 0 )then
             call move_alloc(made, device)
         else

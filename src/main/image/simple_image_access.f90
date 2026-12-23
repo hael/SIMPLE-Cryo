@@ -204,9 +204,15 @@ contains
         class(image), intent(inout) :: self
         real,         intent(in)    :: rmat(:,:,:)
         logical,      intent(in)    :: ft
-        self%rmat = 0.
-        self%rmat(:self%ldim(1),:self%ldim(2),:self%ldim(3)) = rmat(:self%ldim(1),:self%ldim(2),:self%ldim(3))
-        self%ft   = ft
+        integer :: k, nthr
+        nthr = self%team()
+        !$omp parallel do default(shared) private(k) schedule(static) proc_bind(close) num_threads(nthr) if(nthr > 1)
+        do k = 1, self%ldim(3)
+            self%rmat(:self%ldim(1),:,k)   = rmat(:self%ldim(1),:self%ldim(2),k)
+            self%rmat(self%ldim(1)+1:,:,k) = 0.
+        enddo
+        !$omp end parallel do
+        self%ft = ft
     end subroutine set_rmat
 
     module pure subroutine set_rmat_at( self, i,j,k, val )

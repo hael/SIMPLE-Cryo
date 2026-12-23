@@ -33,6 +33,7 @@ use simple_gpu_device,          only: gpu_session
 use simple_gpu_traffic,         only: gpu_traffic
 use simple_projector_device,    only: projector_device
 use simple_master_gpu_pass,     only: master_gpu_pass
+use simple_volume_writer,       only: volume_writer
 implicit none
 
 public :: refine3D_strategy, refine3D_inmem_strategy, refine3D_distr_strategy
@@ -140,6 +141,8 @@ type, extends(refine3D_strategy) :: refine3D_distr_strategy
     logical                                 :: l_master_tbox = .false.
     ! the master's GPU devices, from the assembly to the next iteration's model; made at the first model
     type(master_gpu_pass),      allocatable :: gpu_pass
+    ! the assembly's maps, written beside the iteration's work and whole when the iteration ends
+    type(volume_writer),        allocatable :: map_writer
     ! the lanes assembled an iteration of this run: they hold the trailing chains of their states
     logical                                 :: l_lanes_assembled = .false.
     ! the lanes whose assemblies the card holds at once, from the model step's look at the node
@@ -772,7 +775,8 @@ contains
     ! write: the NU matching low-pass handoff goes to the project file as well{.true.}; trail_store: the run's
     ! trailing chain, blended in memory
     ! dev_peak, dev_cache: the PCG device's MLX peak and cache bytes, -1 without a device
-    subroutine assemble_refine3D_rec( cline, params, build, write, trail_store, dev_peak, dev_cache, gpu_pass )
+    subroutine assemble_refine3D_rec( cline, params, build, write, trail_store, dev_peak, dev_cache, gpu_pass, &
+        &writer )
         type(cmdline),                    intent(inout) :: cline
         type(parameters),                 intent(inout) :: params
         type(builder),                    intent(inout) :: build
@@ -780,13 +784,14 @@ contains
         class(rec_trail_store), optional, intent(inout) :: trail_store
         integer(int64),         optional, intent(out)   :: dev_peak, dev_cache
         class(master_gpu_pass), optional, intent(inout) :: gpu_pass
+        class(volume_writer),   optional, intent(inout) :: writer ! the caller joins the displays' volumes
         type(rec_assemble_bench) :: bench
         integer(timer_int_kind)  :: t_tot, t_handoff
         real                     :: nu_align_lps(params%nstates)
         if( L_BENCH_GLOB ) t_tot = tic()
         ! the PCG master runs the assembly-owned NU competition and hands off the matching low-pass
         call rec3D_master_exec(params, build, cline, bench, .true., nu_align_lps=nu_align_lps, &
-            &refinement=.true., trail_store=trail_store, gpu_pass=gpu_pass)
+            &refinement=.true., trail_store=trail_store, gpu_pass=gpu_pass, writer=writer)
         if( L_BENCH_GLOB ) t_handoff = tic()
         call filter_rec_nonuniform_maps(params, build, nu_align_lps, write=write)
         if( present(dev_peak) )  dev_peak  = bench%traffic%peak_bytes()
@@ -2654,8 +2659,12 @@ contains
                         if( self%l_lanes_assembled .and. params%l_trail_rec )then
                             THROW_HARD('the lanes hold this run''s trailing chains: its master cannot assemble an iteration')
                         endif
+                        if( .not. allocated(self%map_writer) )then
+                            allocate(self%map_writer)
+                            call self%map_writer%new
+                        endif
                         call assemble_refine3D_rec(cline, params, build, write=.false., trail_store=self%trail_store, &
-                            &dev_peak=rec_peak, dev_cache=rec_cache, gpu_pass=self%gpu_pass)
+                            &dev_peak=rec_peak, dev_cache=rec_cache, gpu_pass=self%gpu_pass, writer=self%map_writer)
                     endif
                     dev_peak = max(dev_peak, rec_peak)
                     if( rec_cache >= 0_int64 ) dev_cache = rec_cache
@@ -2833,6 +2842,7 @@ contains
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
         type(builder),                  intent(inout) :: build
+        if( allocated(self%map_writer) ) call self%map_writer%join
         call write_strategy_bench_report(params, self%bench, 'distributed')
     end subroutine distr_finalize_iteration
 
@@ -2870,6 +2880,10 @@ contains
         if( allocated(self%gpu_pass) )then
             call self%gpu_pass%kill
             deallocate(self%gpu_pass)
+        endif
+        if( allocated(self%map_writer) )then
+            call self%map_writer%kill
+            deallocate(self%map_writer)
         endif
         self%l_master_tbox = .false.
         call self%startup%kill

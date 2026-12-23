@@ -220,7 +220,7 @@ contains
             call nonuniform_filter_state(self%params, self%state, self%prior_free_even, self%prior_free_odd, &
                 &self%regularized_even, self%regularized_odd, nu_aux_member(self%params), self%res0143s(self%state), self%fname_vol, self%eonames, &
                 &self%align_lps(self%state), timings=self%bt%nu, density_window=nu_density_window, device=self%nu_device, &
-                &kept_even=self%kept_even, kept_odd=self%kept_odd)
+                &kept_even=self%kept_even, kept_odd=self%kept_odd, writer=self%writer)
             call self%drop_kept_pair()
             if( associated(self%gpu_pass) ) call self%gpu_pass%return_nu_filter(self%nu_device)
             call self%mark_transfers(self%state, REC_XFER_NU)
@@ -246,9 +246,9 @@ contains
         endif
         self%eonames(1) = self%fname_even
         self%eonames(2) = self%fname_odd
-        if( self%l_final_halfmaps ) call self%remove_iteration_nu_products()
         ! the record digests the state's maps: those handed to the writer are whole first
         call self%writer%join
+        if( self%l_final_halfmaps ) call self%remove_iteration_nu_products()
         if( L_BENCH_GLOB )then
             self%bt%rt_write_wait = self%bt%rt_write_wait + toc(self%t_extra)
             self%t_extra          = tic()

@@ -56,6 +56,7 @@ contains
         call test_checkups_and_stats()
         call test_fft_roundtrip_and_nyquist()
         call test_volume_transform_teams()
+        call test_volume_pass_teams()
         call test_keyed_image_phase()
         call test_bandpass()
         call test_apply_filter()
@@ -499,6 +500,75 @@ contains
         end do
         !$ call omp_set_dynamic(previous_dynamic)
     end subroutine test_volume_transform_teams
+
+    ! The passes over a volume's whole buffer (set, copy, add, scale, distances, disc, soft mask) on a team of four and on
+    ! one thread: the same bits, the padding included, and the arithmetic of the arrays; the box is above VOLUME_TEAM_MIN
+    subroutine test_volume_pass_teams()
+        !$ use omp_lib, only: omp_get_dynamic, omp_set_dynamic, omp_get_max_threads, omp_set_num_threads
+        integer,            parameter   :: N = 72, TEAMS(2) = [1, 4]
+        real,               parameter   :: W = 0.37, S = 1.3, RADIUS = 23.4
+        real(kind=c_float), pointer     :: ptr(:,:,:)
+        real,               allocatable :: a(:,:,:), b(:,:,:), sum1(:,:,:), dist1(:,:,:), mask1(:,:,:), expected(:,:,:)
+        logical,            allocatable :: lmsk(:,:,:), lmsk1(:,:,:)
+        type(image) :: va, vb, vc
+        integer     :: iteam, i, j, k, npix, npix1, previous
+        logical     :: previous_dynamic
+        write(*,'(A)') 'test_volume_pass_teams'
+        previous         = 1
+        previous_dynamic = .false.
+        !$ previous         = omp_get_max_threads()
+        !$ previous_dynamic = omp_get_dynamic()
+        !$ call omp_set_dynamic(.false.)
+        allocate(a(N,N,N), b(N,N,N), expected(N,N,N))
+        do k = 1, N
+            do j = 1, N
+                do i = 1, N
+                    a(i,j,k) = sin(0.37 * real(i) + 0.11 * real(j * j)) + 0.01 * real(k)
+                    b(i,j,k) = cos(0.23 * real(k * i)) - 0.02 * real(j)
+                end do
+            end do
+        end do
+        expected = (a + W * b) * S
+        do iteam = 1, 2
+            !$ call omp_set_num_threads(TEAMS(iteam))
+            call va%new([N,N,N], SMPD, wthreads=TEAMS(iteam) > 1)
+            call vb%new([N,N,N], SMPD, wthreads=TEAMS(iteam) > 1)
+            call va%set_rmat(a, .false.)
+            call vb%set_rmat(b, .false.)
+            call vc%copy(va)
+            call vc%add(vb, W)
+            call vc%mul(S)
+            call vc%get_rmat_ptr_padded(ptr)
+            call assert_true(all(ptr(N+1:,:,:) == 0.), 'volume passes: the padding stays zero')
+            call assert_true(maxval(abs(ptr(:N,:,:) - expected)) < 1.e-6, 'volume passes: a copy, a weighted sum, a scale')
+            if( iteam == 1 ) sum1 = ptr
+            call assert_true(all(ptr == sum1), 'volume passes: a team''s bits are one thread''s')
+            call vc%cendist
+            call vc%get_rmat_ptr_padded(ptr)
+            if( iteam == 1 ) dist1 = ptr
+            call assert_true(all(ptr == dist1) .and. abs(ptr(1,1,1) - sqrt(3.) * real(N/2)) < 1.e-4 .and. &
+                &ptr(N/2+1,N/2+1,N/2+1) == 0., 'volume passes: the distance from the centre voxel')
+            npix = 0
+            call vc%disc([N,N,N], SMPD, RADIUS, lmsk, npix)
+            if( iteam == 1 )then
+                lmsk1 = lmsk
+                npix1 = npix
+            endif
+            call assert_true(all(lmsk .eqv. lmsk1) .and. npix == npix1 .and. all(lmsk .eqv. (dist1(:N,:,:) <= RADIUS)), &
+                &'volume passes: the disc''s voxels are those within its radius')
+            call va%memoize_mask_coords
+            call va%mask3D_soft(RADIUS, backgr=0.)
+            call va%get_rmat_ptr_padded(ptr)
+            if( iteam == 1 ) mask1 = ptr
+            call assert_true(all(ptr == mask1) .and. any(ptr /= 0.) .and. ptr(1,1,1) == 0., &
+                &'volume passes: the soft mask''s bits on a team are one thread''s')
+            call va%kill
+            call vb%kill
+            call vc%kill
+        end do
+        !$ call omp_set_num_threads(previous)
+        !$ call omp_set_dynamic(previous_dynamic)
+    end subroutine test_volume_pass_teams
 
     !---------------- band-pass ----------------
 
