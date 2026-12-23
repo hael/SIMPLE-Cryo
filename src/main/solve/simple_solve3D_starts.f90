@@ -1,18 +1,16 @@
-!@descr: the stage-1 starts of solve3D: their directories and runs, docked map agreement, the weighted starting volume
+!@descr: the stage-1 starts of solve3D: their directories and runs, their pose agreement, the consensus poses
 ! Stage 1 is run from 2 to STARTS_MAX random starts, each in a directory of its own with its own project file, side
-! by side where the node holds them; the stage maps are docked pairwise in both hands; the pair agreements give each
-! start's signal fraction and weight. The best start's state continues, its volumes replaced by the weighted average
-! of all starts in its frame. The directories are removed once the average is made.
+! by side where the node holds them. The starts search the same particles: the one that matches them best is the
+! reference, whose files and frame continue, and the poses alone give the rotation and hand between two starts. A
+! start counts as far as it agrees with the reference, and each particle takes the pose on which the most worth agrees.
 module simple_solve3D_starts
 use simple_core_module_api
-use simple_cmdline,         only: cmdline
-use simple_commander_base,  only: commander_base
-use simple_image,           only: image
-use simple_bench_io,        only: BENCH_DIR
-use simple_dock_vols,       only: dock_vols
-use simple_volpair_metrics, only: compare_volpair
-use simple_defs_solve3D,    only: STARTS_MAX, STARTS_DIR_BODY, STARTS_DISPLAY, STARTS_REPORT_FNAME, STARTS_DOCK_HP, &
-    &STARTS_AGREE_HP, STARTS_AGREE_MIN, STARTS_SIGNAL_MAX
+use simple_cmdline,        only: cmdline
+use simple_commander_base, only: commander_base
+use simple_bench_io,       only: BENCH_DIR
+use simple_defs_consensus, only: pose_observation, consensus_fit
+use simple_defs_solve3D,   only: STARTS_MAX, STARTS_DIR_BODY, STARTS_REPORT_FNAME, STARTS_WORTH_MIN, STARTS_WORTH_MAX, &
+    &STARTS_NOISE
 implicit none
 
 public :: solve3D_starts
@@ -20,21 +18,25 @@ public :: run_all_solve3D_starts_tests
 private
 #include "simple_local_flags.inc"
 
-character(len=*), parameter :: TMP_MIRR = 'stage1_starts_tmp_mirr.mrc'
-character(len=*), parameter :: TMP_ROT  = 'stage1_starts_tmp_rot'
-
 type :: solve3D_starts
     private
-    integer                    :: n    = 0    ! number of starts
-    integer                    :: iref = 0    ! the start whose state continues
-    real,          allocatable :: agree(:,:)  ! pair agreement, the better hand
-    logical,       allocatable :: l_mirr(:,:) ! the better hand of the pair is the mirrored one
-    real,          allocatable :: signal(:)   ! a start's signal fraction, from the pair agreements
-    real,          allocatable :: weights(:)  ! normalized weights of the average
-    type(cmdline), allocatable :: clines(:)   ! each start's stage command line, after its run as the run left it
-    type(string),  allocatable :: dirs(:)     ! each start's directory, absolute
-    type(string)               :: rundir      ! the run's directory, absolute
-    type(string)               :: projfile    ! the project file's name in each of them
+    integer                    :: n      = 0    ! number of starts
+    integer                    :: iref   = 0    ! the start whose state continues
+    integer                    :: npair  = 0    ! searched particles whose pose is a mean of two starts or more
+    integer                    :: nall   = 0    ! ... on which every start agrees
+    integer                    :: nptcls = 0    ! searched particles
+    character(len=3)           :: pgrp   = 'c1' ! the starts' point group
+    real,          allocatable :: agree(:,:)    ! share of the particles on which a pair agrees, the better hand
+    real,          allocatable :: other(:,:)    ! the same in the other hand
+    logical,       allocatable :: l_mirr(:,:)   ! the better hand of the pair is the mirrored one
+    real,          allocatable :: match(:)      ! a start's mean matching score over the particles all searched
+    real,          allocatable :: worth(:)      ! share of a start's particles that are in the reference's solution
+    integer,       allocatable :: rows(:)       ! the searched particles
+    type(consensus_fit)        :: solution      ! their consensus poses, in the best start's frame
+    type(cmdline), allocatable :: clines(:)     ! each start's stage command line, after its run as the run left it
+    type(string),  allocatable :: dirs(:)       ! each start's directory, absolute
+    type(string)               :: rundir        ! the run's directory, absolute
+    type(string)               :: projfile      ! the project file's name in each of them
     logical                    :: l_scored = .false.
   contains
     procedure :: new
@@ -43,12 +45,13 @@ type :: solve3D_starts
     procedure :: leave
     procedure :: run
     procedure :: score
+    procedure :: set_poses
     procedure :: adopt
-    procedure :: blend
     procedure :: get_ref
     procedure :: write_report
     procedure :: remove_dirs
     procedure :: kill
+    procedure, private         :: find_consensus
 end type solve3D_starts
 
 interface
@@ -70,8 +73,9 @@ contains
         self%n = nstarts
         allocate(self%agree(self%n,self%n), source=1.)
         allocate(self%l_mirr(self%n,self%n), source=.false.)
-        allocate(self%signal(self%n),  source=0.)
-        allocate(self%weights(self%n), source=0.)
+        allocate(self%other(self%n,self%n), source=0.)
+        allocate(self%match(self%n), source=0.)
+        allocate(self%worth(self%n), source=0.)
         allocate(self%clines(self%n), self%dirs(self%n))
         call simple_getcwd(self%rundir)
         self%projfile = basename(projfile)
@@ -129,9 +133,8 @@ contains
         class(solve3D_starts), intent(inout) :: self
         class(commander_base), intent(inout) :: xrefine3D
         type(string), allocatable :: logs(:)
-        type(string) :: display
-        integer      :: k
-        logical      :: l_ran
+        integer :: k
+        logical :: l_ran
         call run_refine3D_starts(self%dirs, self%clines, logs, l_ran)
         do k = 1, self%n
             write(logfhandle,'(A)') '>>>'
@@ -144,18 +147,8 @@ contains
                 call xrefine3D%execute(self%clines(k))
                 call self%leave
             endif
-            ! the starts may end at different iterations: their displays are averaged under one name
-            display = start_dir(k)//last_display(self%clines(k))
-            if( file_exists(display) ) call simple_copy_file(display, start_dir(k)//STARTS_DISPLAY)
         enddo
     end subroutine run
-
-    ! the display the last iteration of the run that left cline wrote
-    type(string) function last_display( cline ) result( fname )
-        use simple_refine3D_fnames, only: refine3D_iter_vol_fname
-        class(cmdline), intent(in) :: cline
-        fname = refine3D_iter_vol_fname(1, cline%get_iarg('endit'), PPROC_SUFFIX)
-    end function last_display
 
     ! the text of a start's log in this run's
     subroutine show_log( fname )
@@ -173,13 +166,16 @@ contains
     end subroutine show_log
 
     ! The continuing start's state becomes the run's: the regular files of the run directory are made those of the
-    ! start's (files it lacks are removed, files that differ copied), the project and the command line name them here
+    ! start's (files it lacks are removed, files that differ copied), the project and the command line name them here,
+    ! and the project holds the consensus poses
     subroutine adopt( self, cline )
+        use simple_sp_project, only: sp_project
         class(solve3D_starts), intent(in)    :: self
         type(cmdline),         intent(inout) :: cline
         type(string), allocatable :: files(:)
-        type(string) :: dir, fname
-        integer      :: i
+        type(sp_project) :: spproj
+        type(string)     :: dir, fname
+        integer          :: i
         if( .not. self%l_scored ) THROW_HARD('the starts are not scored; adopt')
         dir = start_dir(self%iref)
         if( .not. dir_exists(dir) ) THROW_HARD('directory of a start missing; adopt')
@@ -194,6 +190,10 @@ contains
             call simple_copy_file(files(i), fname)
         enddo
         call move_project(self%rundir//'/'//self%projfile, self%dirs(self%iref), self%rundir)
+        call spproj%read_segment('ptcl3D', self%rundir//'/'//self%projfile)
+        call self%set_poses(spproj%os_ptcl3D)
+        call spproj%write_segment_inside('ptcl3D', self%rundir//'/'//self%projfile)
+        call spproj%kill
         cline = self%clines(self%iref)
         call move_cline(cline, self%dirs(self%iref), self%rundir)
         call cline%set('projfile', self%rundir//'/'//self%projfile)
@@ -238,214 +238,149 @@ contains
         enddo
     end subroutine move_cline
 
-    ! Pair agreements of the starts' stage maps (the stage-1 state map in each directory), each start's signal fraction and
-    ! weight, and the start that continues. With maps of one signal and independent errors the agreement of a
-    ! pair is the product of the two signal amplitudes c: log agree(i,j) = log c(i) + log c(j), solved by least
-    ! squares (exact for three starts: signal(i) = agree(i,j)*agree(i,k)/agree(j,k)); two starts share theirs.
-    subroutine score( self, snapshot, smpd, lp, mskdiam )
+    ! Reads the starts' poses, scores the starts and makes the consensus. lp: the stage's low-pass limit (A)
+    subroutine score( self, lp, mskdiam, smpd, pgrp )
+        use simple_ptcl_consensus, only: read_pose
+        use simple_sp_project,     only: sp_project
         class(solve3D_starts), intent(inout) :: self
-        class(string),         intent(in)    :: snapshot
-        real,                  intent(in)    :: smpd, lp, mskdiam
-        type(dock_vols) :: docker
-        real            :: a, logsum(self%n), total
-        integer         :: i, j
-        logical         :: l_m
-        do i = 1, self%n - 1
-            do j = i + 1, self%n
-                call dock_pair(docker, start_dir(i)//snapshot, start_dir(j)//snapshot, smpd, lp, mskdiam, a, l_m)
-                call docker%kill
-                a = min(1., max(STARTS_AGREE_MIN, a))
-                self%agree(i,j)  = a
-                self%agree(j,i)  = a
-                self%l_mirr(i,j) = l_m
-                self%l_mirr(j,i) = l_m
+        real,                  intent(in)    :: lp, mskdiam, smpd
+        character(len=*),      intent(in)    :: pgrp
+        type(pose_observation), allocatable :: obs(:,:)
+        logical,                allocatable :: l_row(:)
+        real,                   allocatable :: scores(:,:)
+        type(sp_project) :: spproj
+        integer          :: k, i, n
+        self%pgrp = pgrp
+        do k = 1, self%n
+            call spproj%read_segment('ptcl3D', self%dirs(k)//'/'//self%projfile)
+            n = spproj%os_ptcl3D%get_noris()
+            if( k == 1 ) allocate(obs(self%n,n), scores(self%n,n))
+            if( n /= size(obs,2) ) THROW_HARD('the starts have different numbers of particles; score')
+            scores(k,:) = spproj%os_ptcl3D%get_all('corr')
+            do i = 1, n
+                if( spproj%os_ptcl3D%get_state(i) > 0 ) call read_pose(spproj%os_ptcl3D, i, .true., .false., obs(k,i))
             enddo
         enddo
-        if( self%n == 2 )then
-            self%signal = self%agree(1,2)
-        else
-            ! the diagonal is 1, so it adds nothing to the row sums of the logarithms
-            logsum = sum(log(self%agree), dim=2)
-            total  = sum(logsum)
-            do i = 1, self%n
-                self%signal(i) = exp(2. * (logsum(i) - total / real(2 * (self%n - 1))) / real(self%n - 2))
-            enddo
-        endif
-        self%signal = min(STARTS_SIGNAL_MAX, self%signal)
-        ! weight of a unit-signal map of signal amplitude c and error variance 1 - c**2
-        self%weights  = sqrt(self%signal) / (1. - self%signal)
-        self%weights  = self%weights / sum(self%weights)
-        self%iref     = maxloc(self%signal, dim=1)
-        self%l_scored = .true.
-        call remove_tmp_files
+        call spproj%kill
+        l_row = all(obs%valid, dim=1)
+        if( .not. any(l_row) ) THROW_HARD('no particle was searched by every start; score')
+        do k = 1, self%n
+            self%match(k) = real(sum(real(scores(k,:),dp), mask=l_row) / real(count(l_row),dp))
+        enddo
+        l_row     = any(obs%valid, dim=1)
+        self%rows = pack([(i, i=1,size(l_row))], l_row)
+        obs = obs(:,self%rows)
+        call self%find_consensus(obs, lp, mskdiam, smpd)
     end subroutine score
 
-    ! Dock the map in tgt onto the one in ref, as it is and mirrored in x; agreement is the better hand's and
-    ! docker is left holding that hand's transform
-    subroutine dock_pair( docker, ref, tgt, smpd, lp, mskdiam, agreement, l_mirrored )
-        type(dock_vols), intent(inout) :: docker
-        class(string),   intent(in)    :: ref, tgt
-        real,            intent(in)    :: smpd, lp, mskdiam
-        real,            intent(out)   :: agreement
-        logical,         intent(out)   :: l_mirrored
-        type(string) :: rot, mirr
-        real         :: a_plain, a_mirr
-        if( .not. file_exists(ref) ) THROW_HARD('stage map of a start missing; dock_pair')
-        if( .not. file_exists(tgt) ) THROW_HARD('stage map of a start missing; dock_pair')
-        rot  = string(TMP_ROT)//MRC_EXT
-        mirr = TMP_MIRR
-        call mirror_vol(tgt, mirr)
-        call docker%new(ref, mirr, smpd, STARTS_DOCK_HP, lp, mskdiam)
-        call docker%srch()
-        call docker%rotate_target(mirr, rot)
-        a_mirr = band_agreement(ref, rot, lp, mskdiam)
-        call docker%kill
-        call docker%new(ref, tgt, smpd, STARTS_DOCK_HP, lp, mskdiam)
-        call docker%srch()
-        call docker%rotate_target(tgt, rot)
-        a_plain = band_agreement(ref, rot, lp, mskdiam)
-        l_mirrored = a_mirr > a_plain
-        agreement  = max(a_plain, a_mirr)
-        if( l_mirrored )then
-            call docker%kill
-            call docker%new(ref, mirr, smpd, STARTS_DOCK_HP, lp, mskdiam)
-            call docker%srch()
-        endif
-    end subroutine dock_pair
-
-    ! mean FSC of two maps in one frame over the shells from STARTS_AGREE_HP to lp (A)
-    real function band_agreement( fname1, fname2, lp, mskdiam ) result( a )
-        class(string), intent(in) :: fname1, fname2
-        real,          intent(in) :: lp, mskdiam
-        real, allocatable :: fsc(:), res(:)
-        real    :: corr
-        integer :: k, nk
-        logical :: ok
-        a = 0.
-        call compare_volpair(fname1, fname2, mskdiam, lp, corr, fsc, res, ok)
-        if( .not. ok ) return
-        nk = 0
-        do k = 1, size(fsc)
-            if( res(k) < lp .or. res(k) > STARTS_AGREE_HP ) cycle
-            a  = a + fsc(k)
-            nk = nk + 1
-        enddo
-        if( nk > 0 )then
-            a = a / real(nk)
-        else
-            a = corr
-        endif
-    end function band_agreement
-
-    subroutine remove_tmp_files
-        if( file_exists(string(TMP_MIRR)) )         call del_file(string(TMP_MIRR))
-        if( file_exists(string(TMP_ROT)//MRC_EXT) ) call del_file(string(TMP_ROT)//MRC_EXT)
-    end subroutine remove_tmp_files
-
-    subroutine mirror_vol( fname_in, fname_out )
-        class(string), intent(in) :: fname_in, fname_out
-        type(image) :: vol
-        integer     :: ldim(3), nptcls
-        call find_ldim_nptcls(fname_in, ldim, nptcls)
-        call vol%new(ldim, find_img_smpd(fname_in))
-        call vol%read(fname_in)
-        call vol%mirror('x')
-        if( file_exists(fname_out) ) call del_file(fname_out)
-        call vol%write(fname_out)
-        call vol%kill
-    end subroutine mirror_vol
-
-    ! Replace each volume of vols in the run directory, which holds the continuing start's state, by the
-    ! weighted average of the starts' volumes in that start's frame; a volume a start lacks is left as it is
-    subroutine blend( self, snapshot, vols, smpd, lp, mskdiam )
-        class(solve3D_starts), intent(inout) :: self
-        class(string),         intent(in)    :: snapshot, vols(:)
-        real,                  intent(in)    :: smpd, lp, mskdiam
-        type(dock_vols) :: docker
-        type(image)     :: vol_sum, vol_rot
-        type(string)    :: src, rot, mirr
-        real            :: a
-        integer         :: j, iv, ldim(3), ldim_snap(3), nptcls
-        logical         :: l_m, l_all
-        if( .not. self%l_scored ) THROW_HARD('the starts are not scored; blend')
-        mirr = TMP_MIRR
-        call find_ldim_nptcls(snapshot, ldim_snap, nptcls)
-        do j = 1, self%n
-            if( j == self%iref ) cycle
-            call dock_pair(docker, snapshot, start_dir(j)//snapshot, smpd, lp, mskdiam, a, l_m)
-            do iv = 1, size(vols)
-                src = start_dir(j)//vols(iv)
-                rot = rot_fname(j, iv)
-                if( .not. file_exists(src) ) cycle
-                call find_ldim_nptcls(src, ldim, nptcls)
-                if( any(ldim /= ldim_snap) ) cycle
-                if( l_m )then
-                    call mirror_vol(src, mirr)
-                    call docker%rotate_target(mirr, rot)
-                else
-                    call docker%rotate_target(src, rot)
-                endif
-            enddo
-            call docker%kill
-        enddo
-        do iv = 1, size(vols)
-            l_all = file_exists(vols(iv))
-            do j = 1, self%n
-                if( j == self%iref ) cycle
-                if( .not. file_exists(rot_fname(j, iv)) ) l_all = .false.
-            enddo
-            if( l_all )then
-                call find_ldim_nptcls(vols(iv), ldim, nptcls)
-                call vol_sum%new(ldim, find_img_smpd(vols(iv)))
-                call vol_rot%new(ldim, find_img_smpd(vols(iv)))
-                call vol_sum%read(vols(iv))
-                call vol_sum%mul(self%weights(self%iref))
-                do j = 1, self%n
-                    if( j == self%iref ) cycle
-                    call vol_rot%read(rot_fname(j, iv))
-                    call vol_sum%add(vol_rot, self%weights(j))
-                enddo
-                call del_file(vols(iv))
-                call vol_sum%write(vols(iv))
-                write(logfhandle,'(A,A)') '>>> SOLVE3D STAGE-1 STARTS: WEIGHTED AVERAGE WRITTEN TO ', vols(iv)%to_char()
-            endif
-            do j = 1, self%n
-                if( file_exists(rot_fname(j, iv)) ) call del_file(rot_fname(j, iv))
+    ! Every pair's common frame, each start's worth, and the consensus poses in the frame of the best matching start. Two
+    ! poses agree when they move the particle's rim and centre by less than two poses each off by one resolution element
+    ! do. Starts right about independent shares p of the particles agree on the product of the two; chance and
+    ! pseudo-symmetry give a pair the share found in its other hand
+    subroutine find_consensus( self, obs, lp, mskdiam, smpd )
+        use simple_defs_consensus, only: consensus_frame, MAX_FRAME_ANGLE
+        use simple_ptcl_consensus, only: common_frame, weighted_consensus, agreement_radius
+        use simple_sym,            only: sym
+        class(solve3D_starts),  intent(inout) :: self
+        type(pose_observation), intent(in)    :: obs(:,:)
+        real,                   intent(in)    :: lp, mskdiam, smpd
+        type(consensus_frame) :: frame
+        type(sym)             :: group
+        real(dp)              :: radius, shift_radius, chance, weights(self%n)
+        integer               :: i, j, k, order(self%n)
+        radius       = min(MAX_FRAME_ANGLE, sqrt(2._dp) * real(lp,dp) / (0.5_dp * real(mskdiam,dp)))
+        shift_radius = sqrt(2._dp) * real(lp,dp) / real(smpd,dp)
+        call group%new(self%pgrp)
+        call agreement_radius(group, radius, chance)
+        do i = 1, self%n - 1
+            do j = i + 1, self%n
+                call common_frame(obs(j,:), obs(i,:), group, radius, frame)
+                self%other(i,j)  = real(frame%score(1-frame%hand))
+                self%agree(i,j)  = real((frame%score(frame%hand) - frame%score(1-frame%hand)) / (1._dp - frame%score(1-frame%hand)))
+                self%agree(i,j)  = max(0., self%agree(i,j))
+                self%l_mirr(i,j) = frame%hand == 1
+                self%agree(j,i)  = self%agree(i,j)
+                self%other(j,i)  = self%other(i,j)
+                self%l_mirr(j,i) = self%l_mirr(i,j)
             enddo
         enddo
-        call remove_tmp_files
-        call vol_sum%kill
-        call vol_rot%kill
-    end subroutine blend
+        ! the starts score the same particles against references of the same limit: starts of a wrong solution may agree
+        ! with each other, but they match worse
+        self%iref  = maxloc(self%match, dim=1)
+        self%worth = self%agree(:,self%iref) - STARTS_NOISE * sqrt(2. * self%other(:,self%iref) / real(max(1,size(obs,2))))
+        self%worth(self%iref) = 0.
+        self%worth(self%iref) = min(STARTS_WORTH_MAX, max(STARTS_WORTH_MIN, sqrt(max(0., maxval(self%worth)))))
+        do k = 1, self%n
+            if( k /= self%iref ) self%worth(k) = min(STARTS_WORTH_MAX, max(0., self%worth(k)) / self%worth(self%iref))
+        enddo
+        ! the reference is the first set: its frame is the consensus's
+        order(1) = self%iref
+        order(2:) = pack([(k, k=1,self%n)], [(k /= self%iref, k=1,self%n)])
+        if( allocated(self%solution%frames) ) deallocate(self%solution%frames)
+        allocate(self%solution%frames(self%n))
+        do k = 1, self%n
+            ! the log-likelihood ratio, for a pose near the start's, of being right against agreeing by chance
+            weights(k) = log(1._dp + real(self%worth(order(k)),dp) / ((1._dp - real(self%worth(order(k)),dp)) * chance))
+            if( k > 1 ) call common_frame(obs(order(k),:), obs(self%iref,:), group, radius, self%solution%frames(k))
+        enddo
+        call weighted_consensus(obs(order,:), weights, group, radius, shift_radius, self%solution)
+        call group%kill
+        self%nptcls   = size(obs,2)
+        self%npair    = count(self%solution%poses%support >= 2)
+        self%nall     = count(self%solution%poses%support == self%n)
+        self%l_scored = .true.
+    end subroutine find_consensus
 
-    type(string) function rot_fname( j, iv ) result( fname )
-        integer, intent(in) :: j, iv
-        fname = string(TMP_ROT)//'_'//int2str(j)//'_'//int2str(iv)//MRC_EXT
-    end function rot_fname
+    ! the searched particles of field in their consensus poses, in the asymmetric unit the searches work in
+    subroutine set_poses( self, field )
+        use simple_ori,       only: ori
+        use simple_oris,      only: oris
+        use simple_ori_utils, only: dm2euler
+        use simple_sym,       only: sym
+        class(solve3D_starts), intent(in)    :: self
+        class(oris),           intent(inout) :: field
+        type(sym) :: group
+        type(ori) :: o
+        integer   :: i
+        if( .not. self%l_scored ) THROW_HARD('the starts are not scored; set_poses')
+        call group%new(self%pgrp)
+        do i = 1, size(self%rows)
+            call field%get_ori(self%rows(i), o)
+            call o%set_euler(real(dm2euler(self%solution%poses(i)%r)))
+            if( self%pgrp /= 'c1' ) call group%rot_to_asym(o)
+            call field%set_euler(self%rows(i), o%get_euler())
+            call field%set_shift(self%rows(i), real(self%solution%poses(i)%xy))
+        enddo
+        call o%kill
+        call group%kill
+    end subroutine set_poses
 
     integer function get_ref( self )
         class(solve3D_starts), intent(in) :: self
         get_ref = self%iref
     end function get_ref
 
-    ! the agreement matrix, signal fractions, weights and the continuing start, to the log and STARTS_REPORT_FNAME
+    ! the agreements, the starts' worths and what the consensus rests on, to the log and STARTS_REPORT_FNAME
     subroutine write_report( self )
         class(solve3D_starts), intent(in) :: self
+        character(len=*), parameter :: COLUMNS = 'share of particles agreeing with each start beyond chance, chance, matching score, worth'
         integer :: i, funit, io_stat
         if( .not. self%l_scored ) return
-        write(logfhandle,'(A)') '>>> SOLVE3D STAGE-1 STARTS: AGREEMENT WITH EACH START (BETTER HAND), SIGNAL FRACTION, WEIGHT'
+        write(logfhandle,'(A)') '>>> SOLVE3D STAGE-1 STARTS: '//upperCase(COLUMNS)
         do i = 1, self%n
-            write(logfhandle,'(A,I2,A,*(1X,F6.3))') '>>> START ', i, ':', self%agree(i,:), &
-                &self%signal(i), self%weights(i)
+            write(logfhandle,'(A,I2,A,*(1X,F7.4))') '>>> START ', i, ':', self%agree(i,:), maxval(self%other(i,:)), self%match(i), self%worth(i)
         enddo
-        write(logfhandle,'(A,I2)') '>>> SOLVE3D STAGE-1 STARTS: PARTICLE POSES CONTINUE FROM START ', self%iref
+        write(logfhandle,'(A,I2)') '>>> SOLVE3D STAGE-1 STARTS: FRAME AND STATE CONTINUE FROM START ', self%iref
+        write(logfhandle,'(A,I0,A,I0,A,I0,A)') '>>> SOLVE3D STAGE-1 STARTS: ', self%nptcls, ' PARTICLES, ', self%npair, &
+            &' WITH A CONSENSUS OF TWO STARTS OR MORE, ', self%nall, ' OF ALL'
         call fopen(funit, file=string(STARTS_REPORT_FNAME), status='REPLACE', action='WRITE', iostat=io_stat)
         call fileiochk('write_report; solve3D_starts', io_stat)
-        write(funit,'(A)') '# start, agreement with each start (better hand), signal fraction, weight'
+        write(funit,'(A)') '# start, '//COLUMNS
         do i = 1, self%n
-            write(funit,'(I2,*(1X,F7.4))') i, self%agree(i,:), self%signal(i), self%weights(i)
+            write(funit,'(I2,*(1X,F7.4))') i, self%agree(i,:), maxval(self%other(i,:)), self%match(i), self%worth(i)
         enddo
-        write(funit,'(A,I2)') '# poses continue from start ', self%iref
+        write(funit,'(A,I2)') '# frame and state continue from start ', self%iref
+        write(funit,'(A,3(1X,I0))') '# particles, with a consensus of two starts or more, of all:', self%nptcls, self%npair, self%nall
         call fclose(funit)
     end subroutine write_report
 
@@ -477,8 +412,11 @@ contains
         if( allocated(self%dirs)    ) deallocate(self%dirs)
         if( allocated(self%agree)   ) deallocate(self%agree)
         if( allocated(self%l_mirr)  ) deallocate(self%l_mirr)
-        if( allocated(self%signal)  ) deallocate(self%signal)
-        if( allocated(self%weights) ) deallocate(self%weights)
+        if( allocated(self%other)   ) deallocate(self%other)
+        if( allocated(self%match)   ) deallocate(self%match)
+        if( allocated(self%worth)   ) deallocate(self%worth)
+        if( allocated(self%rows)    ) deallocate(self%rows)
+        self%solution = consensus_fit()
         self%n        = 0
         self%iref     = 0
         self%l_scored = .false.

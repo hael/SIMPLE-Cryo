@@ -209,3 +209,53 @@ now up to half of the stage or more, and its spread is the spread of the table. 
 0.6 s each, no faster on 30 threads than on 10, and the average docks again the pairs that the scoring docked.
 
 Not verified: Linux, CUDA, a cluster queue. `script=yes` only writes the job script, as before.
+
+### Phase 2, second part, 2026-12-22: a consensus of the starts' poses instead of docking
+
+Hans: "We do not need to use volumetric docking. We can use the code we have in place for generating a consensus
+solution", then "Yes, build it". The rule is in `solve3D_policy.md`; the code is `find_consensus` in
+`simple_solve3D_starts.f90` on `common_frame` and `weighted_consensus` in `simple_ptcl_consensus.f90`. The fit of the
+program `ptcl_consensus` itself refuses stage-1 poses: it needs half of the rows to agree, and under `pgrp_start=c1` the
+rows of a D2 particle scatter over its mates.
+
+The first version chose the reference by the starts' agreement, as the docking did, and lost a TRPV1 run the docking had
+won. The ten TRPV1 seeds of three starts each were then judged against a finished 4.1 A solution (share of a start's
+particles within 20 degrees of it, C2; chance 0.4 %):
+
+- 7 of the 30 starts are right (22 to 26 %), one is partly right (9.5 %), one barely (5.6 %), the rest are at chance.
+- The mean matching score over the shared particles is higher in every right start (0.4318 to 0.4336) than in any other
+  (at most 0.4309). In the five seeds with a right start it is the highest of the three each time.
+- Agreement cannot do this. In seed 2 the two wrong starts agree with each other on 8 % of the particles beyond
+  chance, more than either does with the right one; in seeds 1 and 10 one start is right and agrees
+  with no other on more than 1 %.
+- The starts of bgal and strep are all right, and their scores are equal within the noise.
+
+So the score names the reference, and the others count as far as they agree with it.
+
+Whole runs, three starts, `mlx=yes`, final FSC=0.5 / 0.143 in A, docking against consensus:
+
+| Data, seed | Docking | Consensus | Stage 1, s |
+|---|---|---|---|
+| TRPV1 1 | 6.62 / 4.15 | 6.62 / 4.09 | 43 -> 31 |
+| TRPV1 2 | 7.98 / 6.77 | 6.62 / 4.15 | 42 -> 31 |
+| TRPV1 3 | 6.62 / 4.09 | 6.62 / 4.15 | 49 -> 30 |
+| TRPV1 5 | 6.62 / 4.15 | 6.62 / 4.09 | 41 -> 30 |
+| TRPV1 10 | 6.62 / 4.15 | 6.48 / 4.09 | 40 -> 30 |
+| bgal 1 | 4.73 / 3.93 | 4.73 / 3.89 | 27 -> 11 |
+| bgal 2 | 4.73 / 3.89 | 4.66 / 4.03 | 21 -> 11 |
+| strep 1 | 3.61 / 3.12 | 3.52 / 3.12 | 26 -> 14 |
+
+Each run had half of the cores and another run beside it, so the times are of a shared machine. Under the docking, bgal
+seed 1 gave 4.60 / 3.89 in one run and 4.73 / 3.93 in another of the same command: differences of a shell or two are
+noise. TRPV1 seed 4 has no right start and ends at 6.9 to 7.2 A under the docking and under the first consensus; it was
+not repeated with the final rule, and neither was strep seed 2 (3.61 / 3.12 under both).
+
+On the CPU route (`mlx=no`, bgal seed 1, ten threads a part) stage 1 with three starts takes 13 s, the reference is the
+same start and the pairs agree as on the card. That run was ended after stage 1.
+
+Checks: `solve3d_stage_1_starts` plants five starts (one wrong, four right for 40 to 70 % of the particles, own frames,
+hands and origins) in C1, C2 and D2, and two wrong starts that agree with each other. `nstarts=1` (strep, every stage,
+`mlx=no`, one thread) against the base: 155 payloads, none differ.
+
+Not verified: PorF, whose failed start gave the feature its reason; its logs show stage-1 scores of 0.422 to 0.434 that
+did not separate the runs, but over different samples of a run, not over the same particles. The data is not on this Mac.

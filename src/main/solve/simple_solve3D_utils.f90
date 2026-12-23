@@ -648,7 +648,6 @@ contains
         class(string),                   intent(in)    :: projfile
         class(commander_base), optional, intent(inout) :: xrec3D
         type(commander_symmetrize_map) :: xsymmap
-        type(cmdline)                  :: cline_symrec
         type(string)                   :: vol_iter, vol_sym
         integer                        :: state
         real                           :: lpsym, hpsym
@@ -692,26 +691,7 @@ contains
             ! the alignment changed the frame and the point group: no chain built before it is blended again
             call discard_trailing_chains(params%nstates)
             if( present(xrec3D) )then
-                ! symmetric reconstruction
-                cline_symrec = cline_reconstruct3D
-                call apply_refine3D_reconstruction_controls(cline_symrec)
-                ! the symmetric reconstruction belongs to the stage and runs at
-                ! its cropped sampling, like the stage-boundary reconstruction;
-                ! the base reconstruct3D command line carries no box keys
-                call cline_symrec%set('box_crop',   solve3D_stage_box_crop(params, istage))
-                call cline_symrec%set('prg',        'reconstruct3D')
-                call cline_symrec%set('mkdir',      'no')
-                call cline_symrec%set('projfile',   projfile)
-                call cline_symrec%set('pgrp',       params%pgrp)
-                call cline_symrec%set('which_iter', cline_refine3D%get_iarg('endit'))
-                ! full sums in the new frame; they seed a new chain only when the stage this one feeds trails
-                call cline_symrec%set('trail_rec', 'no')
-                call cline_symrec%delete('update_frac')
-                call cline_symrec%delete('trail_seed')
-                if( .not. l_cavgs_mode .and. solve3D_stage_trails(params, istage + 1) ) &
-                    &call cline_symrec%set('trail_seed', 'yes')
-                call strip_refine3D_planning_keys(cline_symrec)
-                call xrec3D%execute(cline_symrec)
+                call rec_stage_poses(params, istage, projfile, xrec3D, params%pgrp)
                 do state = 1,params%nstates
                     vol_sym = refine3D_state_vol_fname(state)
                     if( params%nstates > 1 )then
@@ -722,7 +702,6 @@ contains
                         call copy_support_provenance(vol_sym, string('symmetric_map')//MRC_EXT)
                     endif
                 enddo
-                call cline_symrec%kill
             endif
             call commit_deferred_sigma_update(params)
             do state = 1,params%nstates
@@ -731,6 +710,34 @@ contains
             enddo
         endif
     end subroutine symmetrize
+
+    ! The volumes of the poses in projfile that stage istage left, or that were changed after it, under point group
+    ! pgrp, written over the stage's. It belongs to the stage and runs at its cropped sampling, like the stage-boundary
+    ! reconstruction; the base reconstruct3D command line carries no box keys
+    subroutine rec_stage_poses( params, istage, projfile, xrec3D, pgrp )
+        class(parameters),     intent(in)    :: params
+        integer,               intent(in)    :: istage
+        class(string),         intent(in)    :: projfile
+        class(commander_base), intent(inout) :: xrec3D
+        character(len=*),      intent(in)    :: pgrp
+        type(cmdline) :: cline_rec
+        cline_rec = cline_reconstruct3D
+        call apply_refine3D_reconstruction_controls(cline_rec)
+        call cline_rec%set('box_crop',   solve3D_stage_box_crop(params, istage))
+        call cline_rec%set('prg',        'reconstruct3D')
+        call cline_rec%set('mkdir',      'no')
+        call cline_rec%set('projfile',   projfile)
+        call cline_rec%set('pgrp',       pgrp)
+        call cline_rec%set('which_iter', cline_refine3D%get_iarg('endit'))
+        ! full sums; they seed a new chain only when the stage this one feeds trails
+        call cline_rec%set('trail_rec', 'no')
+        call cline_rec%delete('update_frac')
+        call cline_rec%delete('trail_seed')
+        if( .not. l_cavgs_mode .and. solve3D_stage_trails(params, istage + 1) ) call cline_rec%set('trail_seed', 'yes')
+        call strip_refine3D_planning_keys(cline_rec)
+        call xrec3D%execute(cline_rec)
+        call cline_rec%kill
+    end subroutine rec_stage_poses
 
     ! Remove the trailing chains of every state, with their provenance and pending records.
     subroutine discard_trailing_chains( nstates )

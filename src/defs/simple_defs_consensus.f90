@@ -9,6 +9,7 @@ integer,           parameter :: POSE_ACCEPTED = 1, POSE_OBSERVED = 2, POSE_UNCER
 real(dp),          parameter :: RADIUS_ANGLE = dpi/18, RADIUS_PIXELS = 2._dp, SIGMA_PIXELS = 0.25_dp, MAX_SHIFT_SE = 1._dp
 real(dp),          parameter :: REPORT_OUTLIER_DEG = 10._dp
 real(dp),          parameter :: FRAME_MARGIN = dpi/180, MAX_FRAME_ANGLE = dpi/6, RANDOM_FRAME_PROB = 0.05_dp
+integer,           parameter :: MAX_FRAME_CANDIDATES = 1000 ! rows whose relative rotation is tried as the common one
 integer,           parameter :: LABEL_OVERLAP_FACTOR = 10, CLASS_MAJORITY_FACTOR = 2
 real(dp),          parameter :: MATCH_TOL = 1.e-7_dp, RANK_TOL = 1.e-7_dp, NULL_TOL = 1.e-6_dp, MATE_CAP = 0.45_dp
 real(dp),          parameter :: ROT_TOL = 1.e-5_dp, ORIGIN_TOL = 1.e-3_dp, MEDOID_TIE_DEG = 1.e-5_dp, SAMPLING_TOL = 1.e-5_dp

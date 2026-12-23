@@ -45,9 +45,9 @@ contains
             &'', .false., 'yes', group='search', choices=ui_choices([character(len=3) :: 'yes', 'no']), &
             &visibility=UI_VIS_ADVANCED)
         call solve3D%add_input(UI_SRCH, 'nstarts', 'num', 'Random starts of stage 1',&
-            &'Number of random starts of stage 1, 1 to 5. With more than one the stage maps of the starts are docked and averaged with &
-            &weights from their mutual agreement, and the particle poses continue from the best start; single-state runs &
-            &from a noise start only{1}', '# starts{1}', .false., 1., group="search", visibility=UI_VIS_ADVANCED)
+            &'Number of random starts of stage 1, 1 to 5. With more than one the start that matches the particles best continues; &
+            &a particle on whose pose other starts agree with it takes their mean pose, a start counting as far as it agrees with the &
+            &best; single-state runs from a noise start only{1}', '# starts{1}', .false., 1., group="search", visibility=UI_VIS_ADVANCED)
         call solve3D%add_input(UI_MASK, 'automsk', 'multi', 'Solve envelope in the last two stages', &
             &'From stage 7, density and nu use PCG density support. NU filtering tapers the cutoff with the '//&
             &'density envelope (density) or the evidence envelope (nu)(density|nu|no){no}', '', .false., 'no', &

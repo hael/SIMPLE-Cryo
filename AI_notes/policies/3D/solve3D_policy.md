@@ -1118,11 +1118,33 @@ the stage's limit ([final_delivery_policy.md](final_delivery_policy.md), section
 before symmetry processing and the next stage's change of sampling. A boundary
 reconstruction for a later stage uses the input stem `startvol_stateSS_stageNN`
 (a working input of the next stage, not an output). With multiple starts, the
-stage-1 display is the weighted average of the starts' displays in the continuing
-start's frame; the starts' directories are removed once it is
-made, and `stage1_starts.txt` keeps the agreement matrix and the weights. The
-snapshot itself is taken before the average rewrites the volumes, because the
-reference-set record it validates stores their content digests.
+stage-1 display is the map of the consensus poses, low-passed at the stage's limit; the
+starts' directories are removed once it is made, and `stage1_starts.txt` keeps the
+agreement matrix, the starts' matching scores and worths. The snapshot itself is taken before the
+reconstruction rewrites the volumes, because the reference-set record it validates
+stores their content digests.
+
+The starts search the same particles, so nothing has to be docked
+(`solve3D_starts%find_consensus`, on `common_frame` and `weighted_consensus` of
+`simple_ptcl_consensus`):
+
+- The reference is the start with the highest mean matching score over the particles all
+  starts searched. Its files and frame continue. Agreement does not choose it: starts of
+  one wrong solution agree with each other as well as right ones do.
+- For each pair the rotation and hand, of those `pgrp_start` allows, on which the most
+  particles agree are found. The pair's agreement is that share beyond the share of the
+  other hand, which is what chance and pseudo-symmetry give.
+- A start's worth is its agreement with the reference, less three standard deviations of
+  chance, over the reference's own share (the root of the best agreement). A start of
+  another solution is worth nothing, whatever its agreement with third starts. No start
+  is dropped by a threshold.
+- Each particle takes the weighted mean of the poses that agree around the heaviest one,
+  and the reference's pose where no two agree. A weight is the log-likelihood ratio of the
+  worth against chance.
+- The stage's volumes are reconstructed from these poses under `pgrp_start`
+  (`rec_stage_poses`).
+
+When no start is right the run fails as it does with one start.
 
 Each start of `nstarts > 1` runs in a directory of its own, `stage1_start<k>`: a
 copy of the run directory with its own project file, whose paths and command line

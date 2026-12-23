@@ -8,7 +8,7 @@ use simple_defs_consensus,         only: pose_observation, consensus_frame, cons
     & RANDOM_FRAME_PROB, LABEL_OVERLAP_FACTOR, CLASS_MAJORITY_FACTOR, MATCH_TOL, RANK_TOL, NULL_TOL, MATE_CAP, &
     & ROT_TOL, ORIGIN_TOL, MEDOID_TIE_DEG, MIN_RESULTANT, AXIS_TOL, QR_TOL, UNCERTAIN_COST, &
     & consensus_problem, consensus_fit, origin_solution, angular_spread, comparison_report, &
-    & orientation_comparison, angle_summary, REPORT_OUTLIER_DEG, &
+    & orientation_comparison, angle_summary, REPORT_OUTLIER_DEG, MAX_FRAME_CANDIDATES, &
     & POSE_ACCEPTED, POSE_OBSERVED, POSE_UNCERTAIN, POSE_SEED, MAX_EXACT_STATES, &
     & COMPARE_SCORED, COMPARE_UNMEASURED, COMPARE_RELABELLED, COMPARE_REJECTED
 use simple_sym,                    only: sym, closest_pose_mate
@@ -23,6 +23,7 @@ public :: register_for_comparison, compare_projects, deviation_stats
 public :: solve_origins, shift_se
 public :: read_pose, compare_orientations
 public :: label_mapping, vote_labels, fit_consensus, same_alignment
+public :: common_frame, weighted_consensus, agreement_radius
 private
 
 type :: fit_geometry
@@ -749,10 +750,11 @@ contains
         call solve_origins(data,keep,sol%origins)
     end subroutine seed_origins
 
-    subroutine prepare_geometry( group, planar, geometry )
+    subroutine prepare_geometry( group, planar, geometry, radius )
         class(sym),         intent(in)  :: group
         logical,            intent(in)  :: planar
         type(fit_geometry), intent(out) :: geometry
+        real(dp), optional, intent(in)  :: radius ! of agreement (rad), before the cap of close mates
         integer :: dim,k
         call group%pose_frames(geometry%ops,geometry%bases,dim,geometry%axial)
         geometry%planar = planar
@@ -765,6 +767,7 @@ contains
         ! Haar ball probability is (theta-sin(theta))/pi. Bound the union over all mates.
         geometry%limit = min(MAX_FRAME_ANGLE,(6*dpi*RANDOM_FRAME_PROB/size(geometry%ops,3))**(1._dp/3))
         geometry%radius = RADIUS_ANGLE
+        if( present(radius) ) geometry%radius = radius
         do k=2,size(geometry%ops,3)
             geometry%radius = min(geometry%radius,MATE_CAP*acos(min(1._dp,max(-1._dp,(sum(geometry%ops(:,:,k)*ID_ROT)-1)/2))))
         enddo
@@ -890,6 +893,193 @@ contains
         call move_alloc(frames,result%frames)
         call move_alloc(angles,result%angles)
     end subroutine compare_orientations
+
+    ! The radius (rad) two poses are compared within under group, at most radius and less where its mates are close, and
+    ! the part of all rotations within it of a given pose or a mate: what two unrelated pose sets share by chance.
+    subroutine agreement_radius( group, radius, chance )
+        class(sym), intent(in)    :: group
+        real(dp),   intent(inout) :: radius
+        real(dp),   intent(out)   :: chance
+        type(fit_geometry) :: geo
+        call prepare_geometry(group,.false.,geo,radius)
+        radius = geo%radius
+        chance = size(geo%ops,3)*(radius-sin(radius))/dpi
+    end subroutine agreement_radius
+
+    ! The rotation and hand, of those group allows, that bring the poses obs onto ref for the most shared rows, within
+    ! radius (rad). No share of the rows has to agree: misaligned ones, or ones in a mate group does not hold, do not
+    ! move the answer. frame%score is the share of the shared rows that agrees, in either hand.
+    subroutine common_frame( obs, ref, group, radius, frame )
+        type(pose_observation), intent(in)    :: obs(:),ref(:)
+        class(sym),             intent(in)    :: group
+        real(dp),               intent(in)    :: radius
+        type(consensus_frame),  intent(inout) :: frame
+        type(fit_geometry) :: geo
+        real(dp), allocatable :: rel(:,:,:),cand(:,:,:)
+        integer,  allocatable :: votes(:)
+        real(dp) :: q(3,3,0:1),h(3,3),trial(3,3),best,second,mintrace
+        integer  :: hand,i,j,k,n,it,ncand,nrows,stride,most,now,mate
+        logical  :: ok
+        n = count(obs%valid .and. ref%valid)
+        frame%q = ID_ROT
+        frame%hand = 0
+        frame%score = 0
+        frame%common = n
+        if( n < MIN_COMMON ) return
+        call prepare_geometry(group,.false.,geo,radius)
+        mintrace = 1+2*cos(geo%radius)
+        nrows = 1
+        if( geo%continuous ) nrows = min(n,MAX_FRAME_CANDIDATES)
+        stride = n/nrows
+        ncand = nrows*size(geo%bases,3)
+        allocate(rel(3,3,n),cand(3,3,ncand),votes(ncand))
+        do hand=0,1
+            j = 0
+            do i=1,size(obs)
+                if( .not.obs(i)%valid .or. .not.ref(i)%valid ) cycle
+                j = j+1
+                rel(:,:,j) = matmul(transpose(branch(obs(i)%r,hand)),ref(i)%r)
+            enddo
+            ! every allowed frame, or the allowed ones nearest to the relative rotation of a row
+            do k=1,size(geo%bases,3)
+                do i=1,nrows
+                    j = (k-1)*nrows+i
+                    cand(:,:,j) = geo%bases(:,:,k)
+                    if( .not.geo%continuous ) cycle
+                    call project_frame(rel(:,:,1+(i-1)*stride),geo%bases(:,:,k),geo%axial,trial,ok)
+                    if( ok ) cand(:,:,j) = trial
+                enddo
+            enddo
+            !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
+            do i=1,ncand
+                votes(i) = nwithin(cand(:,:,i))
+            enddo
+            !$omp end parallel do
+            i = maxloc(votes,dim=1)
+            q(:,:,hand) = cand(:,:,i)
+            most = votes(i)
+            k = 1+(i-1)/nrows
+            ! the mean of the rows that agree, as long as it does not lose any
+            do it=1,merge(MAX_SWEEPS,0,geo%continuous)
+                h = 0
+                do j=1,n
+                    call closest_pose_mate(matmul(transpose(rel(:,:,j)),q(:,:,hand)),geo%ops,mate,best,second)
+                    if( best >= mintrace ) h = h+matmul(rel(:,:,j),transpose(geo%ops(:,:,mate)))
+                enddo
+                call project_frame(h,geo%bases(:,:,k),geo%axial,trial,ok)
+                if( .not.ok ) exit
+                now = nwithin(trial)
+                if( now < most ) exit
+                ok = maxval(abs(trial-q(:,:,hand))) < ROT_TOL
+                q(:,:,hand) = trial
+                most = now
+                if( ok ) exit
+            enddo
+            frame%score(hand) = real(most,dp)/n
+        enddo
+        if( frame%score(1) > frame%score(0) ) frame%hand = 1
+        frame%q = q(:,:,frame%hand)
+    contains
+        pure integer function nwithin( r )
+            real(dp), intent(in) :: r(3,3)
+            real(dp) :: mates(3,3,size(geo%ops,3))
+            integer  :: l,m
+            do m=1,size(mates,3)
+                mates(:,:,m) = matmul(r,geo%ops(:,:,m))
+            enddo
+            nwithin = 0
+            do l=1,n
+                do m=1,size(mates,3)
+                    if( sum(rel(:,:,l)*mates(:,:,m)) < mintrace ) cycle
+                    nwithin = nwithin+1
+                    exit
+                enddo
+            enddo
+        end function nwithin
+    end subroutine common_frame
+
+    ! One pose per row from pose sets of unequal worth, up to a mate of group, in the frame of the first set: the
+    ! mean of the poses within radius (rad) and shift_radius (pixels) of the one that gathers the most weight. A row
+    ! on which no two sets agree takes the pose of the heaviest set; the first set wins a tie. sol%frames holds the
+    ! registered frame of each set, frame k that of set k.
+    subroutine weighted_consensus( obs, weights, group, radius, shift_radius, sol )
+        type(pose_observation), intent(in)    :: obs(:,:)
+        real(dp),               intent(in)    :: weights(:),radius,shift_radius
+        class(sym),             intent(in)    :: group
+        type(consensus_fit),    intent(inout) :: sol
+        type(consensus_problem) :: data
+        type(fit_geometry)      :: geo
+        logical, allocatable :: keep(:,:)
+        integer :: i,j,n,ns
+        ns = size(obs,1)
+        n = size(obs,2)
+        call prepare_geometry(group,.false.,geo,radius)
+        data%obs = obs
+        do j=1,ns
+            data%obs(j,:)%frame = j
+            sol%frames(j)%project = j
+        enddo
+        sol%origins = origin_solution()
+        if( allocated(sol%poses) ) deallocate(sol%poses)
+        allocate(sol%poses(n),keep(ns,n))
+        associate( o=>sol%origins, p=>geo%dim*(ns-1) )
+            allocate(o%offsets(geo%dim,ns),o%inv(p,p),o%nullspace(p,p))
+        end associate
+        keep = obs%valid
+        call seed_origins(data,sol,geo,keep)
+        !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
+        do i=1,n
+            call weighted_mean(i,sol%poses(i))
+        enddo
+        !$omp end parallel do
+    contains
+        subroutine weighted_mean( row, pose )
+            integer,                intent(in)  :: row
+            type(consensus_result), intent(out) :: pose
+            real(dp) :: b(3,3,ns),xy(2,ns),h(3,3),q(3,3),gathered,most,best,second
+            logical  :: near(ns),cluster(ns),ok
+            integer  :: k,l,mate
+            pose = consensus_result()
+            if( .not.any(obs(:,row)%valid) ) return
+            do k=1,ns
+                if( .not.obs(k,row)%valid ) cycle
+                b(:,:,k) = matmul(branch(obs(k,row)%r,sol%frames(k)%hand),sol%frames(k)%q)
+                xy(:,k) = obs(k,row)%xy
+                if( k > 1 ) xy(:,k) = xy(:,k)-matmul(design(obs(k,row)%r,geo%dim),sol%origins%offsets(:,k))
+            enddo
+            most = -1
+            do k=1,ns
+                if( .not.obs(k,row)%valid ) cycle
+                near = .false.
+                do l=1,ns
+                    if( .not.obs(l,row)%valid ) cycle
+                    near(l) = distance(b(:,:,k),b(:,:,l),geo%ops)<=radius
+                    if( near(l) ) near(l) = norm2(xy(:,k)-xy(:,l))<=shift_radius
+                enddo
+                gathered = sum(weights,mask=near)
+                if( gathered <= most ) cycle
+                most = gathered
+                cluster = near
+                pose%source = k
+            enddo
+            pose%r = b(:,:,pose%source)
+            pose%xy = xy(:,pose%source)
+            pose%support = count(cluster)
+            pose%status = POSE_OBSERVED
+            if( pose%support < 2 ) return
+            h = 0
+            pose%xy = 0
+            do k=1,ns
+                if( .not.cluster(k) ) cycle
+                call closest_pose_mate(matmul(transpose(pose%r),b(:,:,k)),geo%ops,mate,best,second)
+                h = h+weights(k)*matmul(b(:,:,k),geo%ops(:,:,mate))
+                pose%xy = pose%xy+weights(k)*xy(:,k)/most
+            enddo
+            call project_frame(h,ID_ROT,.false.,q,ok)
+            if( ok ) pose%r = q
+            pose%status = POSE_ACCEPTED
+        end subroutine weighted_mean
+    end subroutine weighted_consensus
 
     ! Register a single state or class in one half.
     subroutine fit_consensus( data, group, sol, msg )

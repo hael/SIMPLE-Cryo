@@ -28,7 +28,7 @@ use simple_sigma2_state_file,                      only: sigma2_state_header, si
     &SIGMA2_STATE_FNAME
 use simple_ptcl_layout,                            only: ptcl_layout_digest
 use simple_solve3D_addon_report,                   only: solve3D_addon_report, ADDON_REPORT_FNAME
-use simple_defs_solve3D,                           only: CAVGS_SIGMA2_STATE_FNAME, INI3D_STAGE_SUFFIX, STARTS_MAX, STARTS_DISPLAY, PROB_NEIGH_REFINE_STAGE
+use simple_defs_solve3D,                           only: CAVGS_SIGMA2_STATE_FNAME, INI3D_STAGE_SUFFIX, STARTS_MAX, PROB_NEIGH_REFINE_STAGE
 use simple_solve3D_starts,                         only: solve3D_starts
 use simple_timer,                                  only: clock_count, clock_seconds_since
 implicit none
@@ -2283,13 +2283,13 @@ contains
         end subroutine reset_ptcl3D_from_ptcl2D_selection
 
         ! Stage 1 from params%nstarts random starts (nstarts > 1), each in a directory of its own. Their random orientations
-        ! and noise volumes are drawn here, in the starts' order, before any runs. The stage maps are docked and weighted
-        ! by their mutual agreement; the best start's files and poses continue, its volumes and display replaced by the
-        ! weighted average of the starts in its frame. The stage map is that average's display; the directories are
-        ! removed, the weights stay in the report.
+        ! and noise volumes are drawn here, in the starts' order, before any runs. The best start's files continue, its
+        ! particles in the consensus poses of all starts; its volumes and the stage map are rebuilt from those. The
+        ! directories are removed, the agreement of the starts stays in the report.
         subroutine exec_stage1_starts
+            use simple_vol_pproc_policy, only: write_lowpass_volume
             type(solve3D_starts), allocatable :: starts
-            type(string)  :: snapshot, vols(9), display, stage_display
+            type(string)  :: volume
             type(cmdline) :: cline_noise
             real          :: smpd1, lp1
             integer       :: istart
@@ -2311,36 +2311,21 @@ contains
             enddo
             call cline_noise%kill
             call starts%run(xrefine3D)
-            snapshot = refine3D_state_vol_fname(1)
-            call starts%score(snapshot, smpd1, lp1, params%mskdiam)
+            call starts%score(lp1, params%mskdiam, params%smpd, trim(params%pgrp_start))
             call starts%adopt(cline_refine3D)
-            ! the snapshot validates the continuing start's reference set, which records its files' contents:
-            ! it is taken before the average rewrites them
-            call save_stage_volumes(params, 1, cline_refine3D%get_iarg('endit'), initializer=.false.)
-            ! the references of stage 2 and the display; the NU maps exist only when NU filtering runs in stage 1
-            vols(1) = snapshot
-            vols(2) = refine3D_state_halfvol_fname(1, 'even')
-            vols(3) = refine3D_state_halfvol_fname(1, 'odd')
-            vols(4) = refine3D_state_halfvol_fname(1, 'even', unfil=.true.)
-            vols(5) = refine3D_state_halfvol_fname(1, 'odd',  unfil=.true.)
-            vols(6) = STARTS_DISPLAY
-            vols(7) = add2fbody(snapshot, MRC_EXT, NUFILT_SUFFIX)
-            vols(8) = add2fbody(vols(2),  MRC_EXT, NUFILT_SUFFIX)
-            vols(9) = add2fbody(vols(3),  MRC_EXT, NUFILT_SUFFIX)
-            call starts%blend(snapshot, vols, smpd1, lp1, params%mskdiam)
-            ! the averaged display becomes the iteration's display and the stage map
-            display = stage1_last_display()
-            if( file_exists(string(STARTS_DISPLAY)) .and. file_exists(display) )then
-                call simple_copy_file(string(STARTS_DISPLAY), display)
-                stage_display = refine3D_state_vol_fbody(1)//'_stage01'//PPROC_SUFFIX//MRC_EXT
-                if( file_exists(stage_display) ) call simple_copy_file(string(STARTS_DISPLAY), stage_display)
-            endif
-            call del_file(string(STARTS_DISPLAY))
             call starts%write_report
+            ! the snapshot validates the continuing start's reference set, which records its files' contents:
+            ! it is taken before they are rebuilt
+            call save_stage_volumes(params, 1, cline_refine3D%get_iarg('endit'), initializer=.false.)
+            call rec_stage_poses(params, 1, params%projfile, xrec3D, params%pgrp_start)
+            volume = refine3D_state_vol_fname(1)
+            call inject_refine3D_volume(params, 1, volume)
+            call write_lowpass_volume(volume, lp1, refine3D_state_vol_fbody(1)//'_stage01'//PPROC_SUFFIX//MRC_EXT, &
+                &params%smpd, box=params%box)
             call starts%remove_dirs
             call starts%kill
             deallocate(starts)
-            call snapshot%kill
+            call volume%kill
         end subroutine exec_stage1_starts
 
         ! One sigma2 seed for every start: made before the run directory is copied for each, so no start seeds its own.
@@ -2363,13 +2348,6 @@ contains
             if( l_seeded ) call spproj%read_segment('projinfo', params%projfile)
             call tmpl%kill
         end subroutine seed_starts_sigma2
-
-        ! the display stage 1's last iteration wrote
-        function stage1_last_display() result( fname )
-            use simple_refine3D_fnames, only: refine3D_iter_vol_fname
-            type(string) :: fname
-            fname = refine3D_iter_vol_fname(1, cline_refine3D%get_iarg('endit'), PPROC_SUFFIX)
-        end function stage1_last_display
 
         ! every active particle carries a pose and a label before the final reconstruction, which leaves out the
         ! rows no stage updated. A multi-state run gives every active particle its final label in one assignment at
