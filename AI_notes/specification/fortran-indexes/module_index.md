@@ -5076,6 +5076,7 @@ Uses:
 - `simple_qsys_resident`
 - `simple_quality_logistic`
 - `simple_rec3d_exec_tester`
+- `simple_rec3d_master`
 - `simple_rec3d_service_tester`
 - `simple_rec3d_strategy`
 - `simple_rec3d_wave_strategy_tester`
@@ -5117,6 +5118,7 @@ Uses:
 - `simple_strategy3d_cont_1jyx_tester`
 - `simple_strategy3d_cont_tester`
 - `simple_strategy3d_inplane_tester`
+- `simple_strategy3d_matcher`
 - `simple_strategy_student_common`
 - `simple_stream_chain_tester`
 - `simple_stream_job_sets_tester`
@@ -23121,144 +23123,61 @@ Files:
 
 Uses:
 - `ieee_arithmetic`
-- `iso_c_binding`
-- `simple_atoms`
 - `simple_bench_io`
 - `simple_builder`
 - `simple_cmdline`
-- `simple_compute_route`
 - `simple_core_module_api`
 - `simple_eul_prob_tab_utils`
-- `simple_file_digest`
-- `simple_final_halfmaps`
-- `simple_frozen_accum`
-- `simple_gpu_array_device`
-- `simple_gpu_budget`
 - `simple_gpu_device`
-- `simple_gpu_open`
-- `simple_gpu_traffic`
 - `simple_halfmap_diagnostics`
 - `simple_image`
 - `simple_image_msk`
 - `simple_imgarr_utils`
-- `simple_master_gpu_pass`
 - `simple_master_layout`
 - `simple_matcher_3drec`
 - `simple_matcher_gpu_ptcls`
 - `simple_matcher_ptcl_io`
 - `simple_memory_monitor`
-- `simple_nano_density`
 - `simple_nu_filter_device`
 - `simple_nu_state_filter`
 - `simple_ori_utils`
-- `simple_oris`
 - `simple_parameters`
-- `simple_postprocess_strategy`
-- `simple_rec_atomic_prior`
-- `simple_rec_device`
-- `simple_rec_device_factory`
-- `simple_rec_trail_store`
 - `simple_reconstructor`
 - `simple_refine3d_fnames`
-- `simple_refine3d_provenance`
 - `simple_state_weight_set`
 - `simple_string_utils`
-- `simple_timer`
-- `simple_trail_chain_manifest`
-- `simple_vol_pproc_policy`
-- `simple_volume_writer`
 
 Public symbols:
 - `accumulate_rec_extras` — subroutine
 - `accumulate_rec_state_half` — subroutine
+- `build_rec_density_support` — subroutine
 - `build_rec_state_support` — subroutine
 - `calculate_rec_state_diagnostics` — subroutine
 - `commit_rec_states` — subroutine
 - `filter_rec_nonuniform_maps` — subroutine
+- `final_raw_file` — function
 - `read_rec_state_record` — subroutine
-- `rec3D_master_exec` — subroutine
 - `rec3D_master_nthr` — function
 - `rec3D_worker_exec` — subroutine
-- `rec_assemble_bench` — type
+- `rec_density_support_enabled` — function
 - `rec_extra_entries` — subroutine
 - `rec_obs_batch_bytes` — function
+- `rec_raw_provenance` — function
 - `rec_state_outcome` — type
 - `remove_rec_raw_files` — subroutine
 - `set_rec_solve_support` — subroutine
 - `validate_rec_common` — subroutine
-- `write_rec_assemble_bench` — subroutine
 - `write_rec_state_record` — subroutine
 
 Private symbols:
-- `build_rec_density_support` — subroutine
-- `distributed_half_job` — type
-- `final_raw_file` — function
-- `half_task` — type
-- `matched_band_kstop` — function
 - `read_support_source` — subroutine
-- `rec_chain_provenance` — function
-- `rec_density_support_enabled` — function
-- `rec_frozen_provenance` — function
-- `rec_raw_provenance` — function
-- `rec_trail_seed_requested` — function
 - `rec_worker_bench` — type
-- `remove_iteration_displays` — subroutine
-- `report_beyond_band_excess` — subroutine
-- `resolve_rec_fsc_txt_fname` — function
-- `run_half_task` — subroutine
-- `run_half_thread` — function
-- `write_output_diagnostics` — subroutine
 - `write_rec3D_bench` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `build_rec_state_support::handle_missing_reference` — subroutine
-- `rec3D_master_exec::add_raw_read_size` — subroutine
-- `rec3D_master_exec::atomic_prior_provenance` — function
-- `rec3D_master_exec::bootstrap_replay_window` — subroutine
-- `rec3D_master_exec::chain_manifest_valid` — function
-- `rec3D_master_exec::check_final_prior_window` — subroutine
-- `rec3D_master_exec::close_distributed_half_job` — subroutine
-- `rec3D_master_exec::column_of` — function
-- `rec3D_master_exec::correct_pair_fsc` — subroutine
-- `rec3D_master_exec::count_first_time` — function
-- `rec3D_master_exec::count_full_state_half` — function
-- `rec3D_master_exec::devices_record` — function
-- `rec3D_master_exec::discard_stale_trail_chain_pair` — subroutine
-- `rec3D_master_exec::drop_kept_pair` — subroutine
-- `rec3D_master_exec::field_value` — function
-- `rec3D_master_exec::finalize_cold_half` — subroutine
-- `rec3D_master_exec::find_chain_pair` — subroutine
-- `rec3D_master_exec::find_empty_states` — subroutine
-- `rec3D_master_exec::finish_distributed_half_job` — subroutine
-- `rec3D_master_exec::full_state_half` — subroutine
-- `rec3D_master_exec::iteration_nu_envelope` — subroutine
-- `rec3D_master_exec::lend_passes_device` — subroutine
-- `rec3D_master_exec::mark_transfers` — subroutine
-- `rec3D_master_exec::nfields` — function
-- `rec3D_master_exec::prepare_atomic_prior_on_pair` — subroutine
-- `rec3D_master_exec::prepare_distributed_half_job` — subroutine
-- `rec3D_master_exec::prepare_regularized_half_job` — subroutine
-- `rec3D_master_exec::previous_state_maps_exist` — function
-- `rec3D_master_exec::read_model_transfer` — subroutine
-- `rec3D_master_exec::read_species_prior_fields` — subroutine
-- `rec3D_master_exec::reduce_distributed_half_job` — subroutine
-- `rec3D_master_exec::reduce_distributed_half_pair` — subroutine
-- `rec3D_master_exec::reduce_solve_state_pair` — subroutine
-- `rec3D_master_exec::remove_iteration_nu_products` — subroutine
-- `rec3D_master_exec::restore_final_half` — subroutine
-- `rec3D_master_exec::run_half_pair` — subroutine
-- `rec3D_master_exec::set_chain_blend_weights` — subroutine
-- `rec3D_master_exec::solve_final_pairs` — subroutine
-- `rec3D_master_exec::take_spherical_half` — subroutine
-- `rec3D_master_exec::write_atomic_prior_products` — subroutine
-- `rec3D_master_exec::write_chain_half` — subroutine
-- `rec3D_master_exec::write_chain_manifest` — subroutine
-- `rec3D_master_exec::write_distributed_diagnostics` — subroutine
-- `rec3D_master_exec::write_final_state_displays` — subroutine
-- `rec3D_master_exec::run_half_pair::simple_run_thread_pair` — function
 - `rec3D_worker_exec::accumulate_worker_state_half` — subroutine
 - `rec3D_worker_exec::collect_weighted_state_half` — subroutine
-- `write_rec_assemble_bench::write_state_transfers` — subroutine
 
 ---
 ## Module: simple_rec3D_exec_tester
@@ -23285,6 +23204,210 @@ Private symbols:
 - `test_state_record_stops` — subroutine
 
 ---
+## Module: simple_rec3D_master
+
+Files:
+- `main/strategies/parallelization/simple_rec3D_master.f90`
+- `main/strategies/parallelization/simple_rec3D_master_assembly.f90`
+- `main/strategies/parallelization/simple_rec3D_master_atomic.f90`
+- `main/strategies/parallelization/simple_rec3D_master_chain.f90`
+- `main/strategies/parallelization/simple_rec3D_master_halves.f90`
+- `main/strategies/parallelization/simple_rec3D_master_products.f90`
+- `main/strategies/parallelization/simple_rec3D_master_tester.f90`
+
+Uses:
+- `ieee_arithmetic`
+- `iso_c_binding`
+- `iso_fortran_env`
+- `simple_atoms`
+- `simple_bench_io`
+- `simple_builder`
+- `simple_cmdline`
+- `simple_compute_route`
+- `simple_defs`
+- `simple_defs_fname`
+- `simple_error`
+- `simple_estimate_ssnr`
+- `simple_file_digest`
+- `simple_fileio`
+- `simple_final_halfmaps`
+- `simple_frozen_accum`
+- `simple_gpu_array_device`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_open`
+- `simple_gpu_traffic`
+- `simple_halfmap_diagnostics`
+- `simple_image`
+- `simple_image_msk`
+- `simple_master_gpu_pass`
+- `simple_math_ft`
+- `simple_memory_monitor`
+- `simple_nano_density`
+- `simple_nu_filter_device`
+- `simple_nu_state_filter`
+- `simple_oris`
+- `simple_parameters`
+- `simple_pcg_solver`
+- `simple_postprocess_strategy`
+- `simple_rec3d_exec`
+- `simple_rec_atomic_prior`
+- `simple_rec_device`
+- `simple_rec_device_factory`
+- `simple_rec_trail_store`
+- `simple_reconstructor`
+- `simple_refine3d_fnames`
+- `simple_refine3d_provenance`
+- `simple_state_weight_set`
+- `simple_string`
+- `simple_string_utils`
+- `simple_syslib`
+- `simple_test_utils`
+- `simple_timer`
+- `simple_trail_chain_manifest`
+- `simple_vol_pproc_policy`
+- `simple_volume_writer`
+
+Public symbols:
+- `rec3D_master_exec` — subroutine
+- `rec_assemble_bench` — type
+- `run_all_rec3D_master_tests` — subroutine
+- `run_all_rec3D_master_tests` — subroutine
+- `write_rec_assemble_bench` — subroutine
+
+Private symbols:
+- `add_raw_read_size` — subroutine
+- `assemble_state` — subroutine
+- `assemble_state` — subroutine
+- `atomic_prior_provenance` — function
+- `atomic_prior_provenance` — function
+- `begin_state` — subroutine
+- `begin_state` — subroutine
+- `bootstrap_replay_window` — subroutine
+- `bootstrap_replay_window` — subroutine
+- `chain_manifest_valid` — function
+- `chain_manifest_valid` — function
+- `check_final_prior_window` — subroutine
+- `check_final_prior_window` — subroutine
+- `close_device` — subroutine
+- `close_device` — subroutine
+- `close_distributed_half_job` — subroutine
+- `close_distributed_half_job` — subroutine
+- `close_state` — subroutine
+- `close_state` — subroutine
+- `column_of` — function
+- `correct_pair_fsc` — subroutine
+- `correct_pair_fsc` — subroutine
+- `count_first_time` — function
+- `count_first_time` — function
+- `count_full_state_half` — function
+- `count_full_state_half` — function
+- `devices_record` — function
+- `devices_record` — function
+- `discard_stale_trail_chain_pair` — subroutine
+- `discard_stale_trail_chain_pair` — subroutine
+- `distributed_half_job` — type
+- `drop_kept_pair` — subroutine
+- `drop_kept_pair` — subroutine
+- `field_value` — function
+- `filter_state_maps` — subroutine
+- `filter_state_maps` — subroutine
+- `finalize_cold_half` — subroutine
+- `finalize_cold_half` — subroutine
+- `find_chain_pair` — subroutine
+- `find_chain_pair` — subroutine
+- `find_empty_states` — subroutine
+- `find_empty_states` — subroutine
+- `finish` — subroutine
+- `finish` — subroutine
+- `finish_distributed_half_job` — subroutine
+- `finish_distributed_half_job` — subroutine
+- `full_state_half` — subroutine
+- `full_state_half` — subroutine
+- `half_task` — type
+- `init_populations` — subroutine
+- `init_populations` — subroutine
+- `iteration_nu_envelope` — subroutine
+- `iteration_nu_envelope` — subroutine
+- `kill` — subroutine
+- `kill` — subroutine
+- `lend_passes_device` — subroutine
+- `lend_passes_device` — subroutine
+- `mark_transfers` — subroutine
+- `mark_transfers` — subroutine
+- `matched_band_kstop` — function
+- `measure_state_fsc` — subroutine
+- `measure_state_fsc` — subroutine
+- `new` — subroutine
+- `new` — subroutine
+- `nfields` — function
+- `open_device` — subroutine
+- `open_device` — subroutine
+- `prepare_atomic_prior_on_pair` — subroutine
+- `prepare_atomic_prior_on_pair` — subroutine
+- `prepare_distributed_half_job` — subroutine
+- `prepare_distributed_half_job` — subroutine
+- `prepare_regularized_half_job` — subroutine
+- `prepare_regularized_half_job` — subroutine
+- `previous_state_maps_exist` — function
+- `publish_state` — subroutine
+- `publish_state` — subroutine
+- `read_model_transfer` — subroutine
+- `read_model_transfer` — subroutine
+- `read_species_prior_fields` — subroutine
+- `read_species_prior_fields` — subroutine
+- `rec3D_master` — type
+- `rec_chain_provenance` — function
+- `rec_frozen_provenance` — function
+- `rec_trail_seed_requested` — function
+- `reduce_distributed_half_job` — subroutine
+- `reduce_distributed_half_job` — subroutine
+- `reduce_distributed_half_pair` — subroutine
+- `reduce_distributed_half_pair` — subroutine
+- `reduce_solve_state_pair` — subroutine
+- `reduce_solve_state_pair` — subroutine
+- `release_products` — subroutine
+- `release_products` — subroutine
+- `remove_iteration_displays` — subroutine
+- `remove_iteration_nu_products` — subroutine
+- `remove_iteration_nu_products` — subroutine
+- `report_beyond_band_excess` — subroutine
+- `resolve_rec_fsc_txt_fname` — function
+- `restore_final_half` — subroutine
+- `restore_final_half` — subroutine
+- `run_half_pair` — subroutine
+- `run_half_pair` — subroutine
+- `run_half_task` — subroutine
+- `run_half_thread` — function
+- `set_chain_blend_weights` — subroutine
+- `set_chain_blend_weights` — subroutine
+- `solve_base_pair` — subroutine
+- `solve_base_pair` — subroutine
+- `solve_final_pairs` — subroutine
+- `solve_final_pairs` — subroutine
+- `take_spherical_half` — subroutine
+- `take_spherical_half` — subroutine
+- `test_full_population` — subroutine
+- `test_never_started` — subroutine
+- `write_atomic_prior_products` — subroutine
+- `write_atomic_prior_products` — subroutine
+- `write_chain_half` — subroutine
+- `write_chain_half` — subroutine
+- `write_chain_manifest` — subroutine
+- `write_chain_manifest` — subroutine
+- `write_distributed_diagnostics` — subroutine
+- `write_distributed_diagnostics` — subroutine
+- `write_final_state_displays` — subroutine
+- `write_final_state_displays` — subroutine
+- `write_output_diagnostics` — subroutine
+- `write_state_maps` — subroutine
+- `write_state_maps` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `run_half_pair::simple_run_thread_pair` — function
+- `write_rec_assemble_bench::write_state_transfers` — subroutine
+
+---
 ## Module: simple_rec3D_service
 
 Files:
@@ -23298,6 +23421,7 @@ Uses:
 - `simple_parameters`
 - `simple_qsys_env`
 - `simple_rec3d_exec`
+- `simple_rec3d_master`
 - `simple_refine3d_fnames`
 - `simple_state_weight_set`
 
@@ -23357,6 +23481,7 @@ Uses:
 - `simple_pcg_solver`
 - `simple_postprocess_strategy`
 - `simple_rec3d_exec`
+- `simple_rec3d_master`
 - `simple_rec3d_service`
 - `simple_rec_device`
 - `simple_rec_device_factory`
@@ -24995,6 +25120,7 @@ Uses:
 - `simple_qsys_funs`
 - `simple_qsys_lanes`
 - `simple_rec3d_exec`
+- `simple_rec3d_master`
 - `simple_rec3d_strategy`
 - `simple_rec_trail_store`
 - `simple_refine3d_demand`
@@ -25041,10 +25167,15 @@ Public symbols:
 Private symbols:
 - `activate_ptcl3D_states_from_selection` — subroutine
 - `admit_lanes` — subroutine
+- `anneal_iteration_params` — subroutine
 - `apply_plan` — subroutine
+- `assemble_distr_iteration` — subroutine
+- `assemble_inmem_iteration` — subroutine
 - `assemble_refine3D_on_lanes` — subroutine
 - `assemble_refine3D_rec` — subroutine
 - `assert_multistate_populations` — subroutine
+- `begin_combined_eo_iteration` — subroutine
+- `begin_iteration_bench` — subroutine
 - `canonical_sigma_commit_deferred` — function
 - `carry_over_trail_rec_chains` — subroutine
 - `check_cls3D_field` — subroutine
@@ -25053,6 +25184,8 @@ Private symbols:
 - `close_assembly_lanes` — subroutine
 - `close_model_projector` — subroutine
 - `collect_shc_coverage` — subroutine
+- `commit_iteration_sigma2` — subroutine
+- `continue_distr_refinement` — subroutine
 - `continuous_pass_follows` — function
 - `distr_cleanup` — subroutine
 - `distr_execute_iteration` — subroutine
@@ -25060,6 +25193,7 @@ Private symbols:
 - `distr_finalize_run` — subroutine
 - `distr_initialize` — subroutine
 - `distr_prep_anneal_tail` — subroutine
+- `draw_iteration_sample` — subroutine
 - `ensure_canonical_sigma2` — subroutine
 - `exec_iter_interface` — subroutine
 - `finalize_iter_interface` — subroutine
@@ -25086,11 +25220,15 @@ Private symbols:
 - `refine3D_bench_state` — type
 - `refresh_matching_lp_from_project` — subroutine
 - `refresh_resolution_fields_from_fsc` — subroutine
+- `register_iteration_maps` — subroutine
 - `report_rec_master_phase` — subroutine
 - `reset_refine3D_bench` — subroutine
+- `run_inmem_followup` — subroutine
+- `run_iteration_parts` — subroutine
 - `run_spherical_startup` — subroutine
 - `seed_multistate_startup_labels` — subroutine
 - `sigma_update_enabled` — function
+- `start_distr_refinement` — subroutine
 - `start_trail_store` — subroutine
 - `startup_run` — type
 - `states_dealt` — function
@@ -25103,8 +25241,10 @@ Private symbols:
 - `test_staging_conventions` — subroutine
 - `test_startup_child_envfsc` — subroutine
 - `test_startup_staging` — subroutine
+- `update_iteration_job_descr` — subroutine
 - `write_iteration_states` — subroutine
 - `write_master_resources` — subroutine
+- `write_projdir_heatmaps` — subroutine
 - `write_state_resources` — subroutine
 - `write_strategy_bench_report` — subroutine
 - `write_trail_store` — subroutine
@@ -28694,6 +28834,12 @@ Local symbols (enclosing procedure scope):
 
 Files:
 - `main/strategies/search/simple_strategy3D_matcher.f90`
+- `main/strategies/search/simple_strategy3D_matcher_bench.f90`
+- `main/strategies/search/simple_strategy3D_matcher_output.f90`
+- `main/strategies/search/simple_strategy3D_matcher_pipeline.f90`
+- `main/strategies/search/simple_strategy3D_matcher_search.f90`
+- `main/strategies/search/simple_strategy3D_matcher_setup.f90`
+- `main/strategies/search/simple_strategy3D_matcher_tester.f90`
 
 Uses:
 - `iso_fortran_env`
@@ -28739,33 +28885,71 @@ Uses:
 - `simple_strategy3d_shc`
 - `simple_strategy3d_srch`
 - `simple_syslib`
+- `simple_test_utils`
 - `simple_type_defs`
 
 Public symbols:
 - `refine3D_exec` — subroutine
+- `run_all_strategy3D_matcher_tests` — subroutine
+- `run_all_strategy3D_matcher_tests` — subroutine
 
 Private symbols:
+- `batch_residuals_on_card` — subroutine
+- `batch_residuals_on_card` — subroutine
+- `batch_view_residuals_on_card` — subroutine
+- `batch_view_residuals_on_card` — subroutine
+- `begin_pipeline` — subroutine
+- `begin_pipeline` — subroutine
+- `build_batch_particles_local` — subroutine
+- `build_batch_particles_local` — subroutine
+- `choose_and_run_strategy` — subroutine
+- `choose_and_run_strategy` — subroutine
+- `close_search` — subroutine
+- `close_search` — subroutine
+- `ensure_even_odd_partition` — subroutine
+- `ensure_even_odd_partition` — subroutine
+- `finish` — subroutine
+- `finish` — subroutine
+- `finish_empty` — subroutine
+- `finish_empty` — subroutine
+- `init_ctrl` — subroutine
+- `init_ctrl` — subroutine
+- `kill` — subroutine
+- `kill` — subroutine
+- `maybe_write_orientations` — subroutine
+- `maybe_write_orientations` — subroutine
+- `new` — subroutine
+- `new` — subroutine
+- `on_disk_classic` — function
+- `on_disk_classic` — function
+- `pipeline_batch` — subroutine
+- `pipeline_batch` — subroutine
+- `prepare_particles_batches` — subroutine
+- `prepare_particles_batches` — subroutine
+- `prepare_references` — subroutine
+- `prepare_references` — subroutine
+- `prepare_refs_sigmas_and_pftc` — subroutine
+- `prepare_refs_sigmas_and_pftc` — subroutine
+- `prepare_search` — subroutine
+- `prepare_search` — subroutine
 - `refine3D_ctrl` — type
+- `release_alignment` — subroutine
+- `release_alignment` — subroutine
+- `sample_particles_for_update` — subroutine
+- `sample_particles_for_update` — subroutine
+- `search_batches` — subroutine
+- `search_batches` — subroutine
+- `strategy3D_matcher` — type
+- `strategy3D_per_ptcl` — type
+- `test_control_by_mode` — subroutine
+- `test_never_started` — subroutine
+- `write_bench_file` — subroutine
+- `write_bench_file` — subroutine
+- `write_empty_readout` — subroutine
+- `write_empty_readout` — subroutine
+- `write_part_resources` — subroutine
+- `write_part_resources` — subroutine
 - `write_partial_recs` — subroutine
-
-Local symbols (enclosing procedure scope):
-- `refine3D_exec::batch_residuals_on_card` — subroutine
-- `refine3D_exec::batch_view_residuals_on_card` — subroutine
-- `refine3D_exec::begin_pipeline` — subroutine
-- `refine3D_exec::build_batch_particles_local` — subroutine
-- `refine3D_exec::choose_and_run_strategy` — subroutine
-- `refine3D_exec::ensure_even_odd_partition` — subroutine
-- `refine3D_exec::init_ctrl` — subroutine
-- `refine3D_exec::maybe_write_orientations` — subroutine
-- `refine3D_exec::on_disk_classic` — function
-- `refine3D_exec::pipeline_batch` — subroutine
-- `refine3D_exec::prepare_particles_batches` — subroutine
-- `refine3D_exec::prepare_refs_sigmas_and_pftc` — subroutine
-- `refine3D_exec::sample_particles_for_update` — subroutine
-- `refine3D_exec::strategy3D_per_ptcl` — type
-- `refine3D_exec::write_bench_file` — subroutine
-- `refine3D_exec::write_empty_readout` — subroutine
-- `refine3D_exec::write_part_resources` — subroutine
 
 ---
 ## Module: simple_strategy3D_pftc

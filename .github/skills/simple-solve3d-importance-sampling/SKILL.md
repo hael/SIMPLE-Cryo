@@ -144,7 +144,8 @@ Inspect:
 - `src/main/strategies/search/probabilistic/simple_eul_prob_tab.f90`
 - `src/main/strategies/search/probabilistic/simple_eul_prob_tab_neigh.f90`
 - `src/main/strategies/search/simple_matcher_smpl_and_lplims.f90`
-- `src/main/strategies/search/simple_strategy3D_matcher.f90`
+- `src/main/strategies/search/simple_strategy3D_matcher.f90` and its submodules
+  `simple_strategy3D_matcher_*.f90` (the sample in `_setup`, the pipeline in `_pipeline`)
 
 Preserve the sample-once-and-reproduce contract between the owner's draw
 (`sample_ptcls4prob3D`, `master_draws_sample3D`) and the parts' `refine3D_exec`.
@@ -153,8 +154,8 @@ Preserve the sample-once-and-reproduce contract between the owner's draw
 
 Inspect:
 
-- `src/main/strategies/parallelization/simple_rec3D_exec.f90`
-  (`rec3D_master_exec`; trailing blend and chain I/O,
+- `src/main/strategies/parallelization/simple_rec3D_master.f90` (`rec3D_master_exec`) and
+  `simple_rec3D_master_chain.f90` (trailing blend and chain I/O,
   `set_chain_blend_weights`)
 - `src/main/volume/simple_halfmap_diagnostics.f90`
 

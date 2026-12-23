@@ -63,7 +63,7 @@ Silent ones first.
 ## Where to start
 
 - `simple_strategy3D_matcher.f90`, `simple_strategy2D_matcher.f90` (`sample_particles_for_update`, `begin_pipeline`,
-  `pipeline_batch`): the pipeline's order.
+  `pipeline_batch`; the 3D ones are in the submodules `_setup` and `_pipeline`): the pipeline's order.
 - `simple_eul_prob_tab.f90` (dense 3D: model, fill, `assign_rows`, extras, readout), `simple_eul_prob_tab_neigh.f90`
   (extends it: `assign_rows_neigh`, the re-seed), `simple_eul_prob_tab2D.f90` (`assign_rows_dense`/`_sparse`),
   `pftc/simple_eul_prob_tab_utils.f90` (`draw_posterior_row`, temperatures, `prob_beta_at`, shift prior, insertion cone

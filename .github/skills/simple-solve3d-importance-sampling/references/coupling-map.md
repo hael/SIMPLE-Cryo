@@ -181,7 +181,7 @@ before scheduling):
   pass and the iteration (`sample_rnd_key`; `adopt_run_seed` records the seed)
 - the distributed master writes it to the project file before the parts start
 
-In `src/main/strategies/search/simple_strategy3D_matcher.f90`
+In `src/main/strategies/search/simple_strategy3D_matcher_setup.f90`
 (`sample_particles_for_update`):
 
 - distributed parts of a probabilistic or master-drawn pass and the
@@ -233,7 +233,7 @@ This sampling is not the same as the outer `update_frac` selection:
 ### 8. Volume assembly consumes the realized fraction
 
 The PCG master (`rec3D_master_exec` in
-`src/main/strategies/parallelization/simple_rec3D_exec.f90`) does not choose particles.
+`src/main/strategies/parallelization/simple_rec3D_master.f90`) does not choose particles.
 
 Its coupling to sampling appears when `trail_rec=yes`:
 
@@ -258,7 +258,7 @@ For explanations:
 5. `simple_refine3D_strategy.f90` (the master's draw)
 6. `simple_strategy3D_matcher.f90`
 7. `search/probabilistic/simple_eul_prob_tab*.f90`
-8. `simple_rec3D_exec.f90`
+8. `simple_rec3D_master.f90` and `simple_rec3D_master_chain.f90`
 
 For modifications:
 

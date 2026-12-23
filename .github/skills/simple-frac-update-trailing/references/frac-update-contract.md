@@ -58,7 +58,8 @@ The probabilistic routes have no pre-step:
 ## Current Partial Artifact
 
 `simple_strategy3D_matcher.f90` writes partition-local current updates after
-the assignment barrier (`write_partial_recs`): per state and half, the PCG
+the assignment barrier (`write_partial_recs` in its submodule
+`simple_strategy3D_matcher_output.f90`): per state and half, the PCG
 worker's raw accumulators (`rec_raw_stateNN_{even,odd}_partPP.bin`; planes from
 `simple_matcher_3Drec.f90`).
 
@@ -75,7 +76,7 @@ explicitly changes.
 ## Assembly and Trailing Reconstruction
 
 The PCG master (`rec3D_master_exec` in
-`simple_rec3D_exec.f90`; the refine3D master calls it on its own builder
+`simple_rec3D_master.f90`; the refine3D master calls it on its own builder
 through `assemble_refine3D_rec`) owns volume assembly:
 
 - It reduces the parts' raw accumulators (`add_raw_accum`).

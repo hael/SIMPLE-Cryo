@@ -25,7 +25,8 @@ programs (`solve/`, `refine3D_states`). The rule set is `AI_notes/policies/layer
   (`omp_set_num_threads(nthr)`, `nthr_glob = nthr`); its caller saves both and restores both.
 - One pass at a time per process: `s3D`, `s2D`, the 2D matcher's module pointers (`p_ptr`, `b_ptr` of
   `simple_strategy2D_matcher`), the class averager and the particle buffer are module state. The probability
-  table is a local of the pass (`refine3D_exec`, `refine2D_exec`); nothing is handed over between passes.
+  table belongs to the pass (a component of the 3D pass object, a local of `refine2D_exec`); nothing is
+  handed over between passes.
 - A part of a stage that the master or another workflow runs is a routine `<x>_exec(params, build, ...)` in
   `parallelization/` with a `run_<x>(cline)` entry; its commander is a thin `execute(cline)` calling
   `run_<x>`. A strategy never calls a commander for a part of a stage (shared-memory refine2D/refine3D

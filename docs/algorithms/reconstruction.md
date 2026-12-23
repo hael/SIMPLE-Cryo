@@ -240,4 +240,5 @@ is exact.
   format in `src/fileio/simple_state_weights_file.f90`.
 - Half-map diagnostics (FSC, cFAR): `src/main/volume/simple_halfmap_diagnostics.f90`.
 - PCG operator and solver: `src/main/volume/simple_reconstructor.f90`;
-  orchestration in `src/main/strategies/parallelization/simple_rec3D_exec.f90`.
+  orchestration in `src/main/strategies/parallelization/simple_rec3D_exec.f90` (the workers) and
+  `simple_rec3D_master.f90` with its submodules (the master).

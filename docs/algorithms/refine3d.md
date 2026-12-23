@@ -253,6 +253,7 @@ merged.
   polar gather in `src/main/pftc/simple_projector_pft_batch.f90`.
 - Search strategies: `src/main/strategies/search/simple_strategy3D_*.f90`.
 - Volume assembly, FSC, regularization:
-  `src/main/strategies/parallelization/simple_rec3D_exec.f90`,
+  `src/main/strategies/parallelization/simple_rec3D_master.f90` and its
+  submodules `simple_rec3D_master_*.f90`,
   `src/main/volume/simple_halfmap_diagnostics.f90`, `src/utils/filter/simple_fsc.f90`.
 - Convergence: `src/main/strategies/parallelization/simple_convergence.f90`.

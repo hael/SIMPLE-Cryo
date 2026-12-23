@@ -38,8 +38,10 @@ Silent ones first.
   score stops (`check_euclid_weights`).
 - A worker never makes its 3D band: `adopt_reprojection_model_range` takes `kfromto` and `lp` from the
   reprojection model's header (Cartesian: `read_cart_refvols`) and stops on an incompatible one.
-- In the particle loop a contained procedure sees the host's variables, not the loop's `firstprivate`
-  copies: declare per-particle objects in the procedure (`o_sigma` in `choose_and_run_strategy`). Per-thread
+- In the particle loop a called procedure does not see the loop's private copies: a contained one (2D) reaches the
+  host's variables, `choose_and_run_strategy` (3D) the pass object `self`, which the team shares. Declare
+  per-particle objects in the procedure (`o_sigma`); the 3D loop's private variables are locals of
+  `search_batches`, since a component cannot be private. Per-thread
   state is `s3D`/`s2D` columns `ithr`. The classic modes' draws in the loop (`ran3`, the `s3D%rts*` orders,
   `shcloc`, `irnd_uni`) use the thread's stream, so under the dynamic schedule a particle's draws depend on the
   thread. Every `prob*` draw (sample, in-plane, candidate order, assignment, 2D start class) is keyed on
@@ -69,7 +71,10 @@ Silent ones first.
 
 ## Where to start
 
-- The matchers; `simple_matcher_ptcl_batch.f90` (batches, `prep_sigmas_objfun`), `builder/simple_matcher_ptcl_io.f90`
+- The matchers. The 3D pass is one `strategy3D_matcher` object that `refine3D_exec` runs; its steps are in the
+  submodules `simple_strategy3D_matcher_setup.f90` (sample, batches, references), `_pipeline` (the table),
+  `_search` (the batch loop `search_batches`, residuals), `_output` (orientations, partial reconstructions) and
+  `_bench`. `simple_matcher_ptcl_batch.f90` (batches, `prep_sigmas_objfun`), `builder/simple_matcher_ptcl_io.f90`
   (read sessions, particle and record buffers), `simple_matcher_refvol_utils.f90` (3D references),
   `simple_matcher_pftc_prep.f90` (2D references), `simple_matcher_smpl_and_lplims.f90` (sampling, band),
   `simple_strategy3D_srch.f90`/`simple_strategy2D_srch.f90` (the per-particle base), `simple_strategy3D_cont.f90`
@@ -78,7 +83,7 @@ Silent ones first.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_pftc_align2D3D` (about 7 s): `suite=refine3d_in_plane_state`,
+- `build/bin/simple_test_exec test=unit_pftc_align2D3D` (about 7 s): `suite=refine3d_in_plane_state`, `refine3d_pass`,
   `cavg_registration`, `2d_probability_table`, `3d_probability_table`; `unit_cart_align3D suite=pose_strategy`
   (about 5 s); `lib_cart_align3D` (1JYX recovery).
 - The pipeline's draws: `test=polar_matching_bench suite=fills` (each route's batch pipeline at one thread

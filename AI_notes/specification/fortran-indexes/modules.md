@@ -574,8 +574,9 @@
 | `simple_qsys_slurm` | utils/qsys/simple_qsys_slurm.f90 | 4 |
 | `simple_quality_logistic` | main/quality/simple_quality_logistic.f90<br>main/quality/simple_quality_logistic_tester.f90 | 25 |
 | `simple_ran_tabu` | utils/math/simple_ran_tabu.f90 | 14 |
-| `simple_rec3D_exec` | main/strategies/parallelization/simple_rec3D_exec.f90 | 81 |
+| `simple_rec3D_exec` | main/strategies/parallelization/simple_rec3D_exec.f90 | 24 |
 | `simple_rec3D_exec_tester` | main/strategies/parallelization/simple_rec3D_exec_tester.f90 | 4 |
+| `simple_rec3D_master` | main/strategies/parallelization/simple_rec3D_master.f90<br>main/strategies/parallelization/simple_rec3D_master_assembly.f90<br>main/strategies/parallelization/simple_rec3D_master_atomic.f90<br>main/strategies/parallelization/simple_rec3D_master_chain.f90<br>main/strategies/parallelization/simple_rec3D_master_halves.f90<br>main/strategies/parallelization/simple_rec3D_master_products.f90<br>main/strategies/parallelization/simple_rec3D_master_tester.f90 | 129 |
 | `simple_rec3D_service` | main/strategies/parallelization/simple_rec3D_service.f90 | 12 |
 | `simple_rec3D_service_tester` | main/strategies/parallelization/simple_rec3D_service_tester.f90 | 52 |
 | `simple_rec3D_strategy` | main/strategies/parallelization/simple_rec3D_strategy.f90<br>main/strategies/parallelization/simple_rec3D_strategy_tester.f90 | 22 |
@@ -609,7 +610,7 @@
 | `simple_refine3D_stage_plan` | main/refine3D/simple_refine3D_stage_plan.f90 | 1 |
 | `simple_refine3D_startup` | main/refine3D/simple_refine3D_startup.f90<br>main/refine3D/simple_refine3D_startup_tester.f90 | 9 |
 | `simple_refine3D_states_controller` | main/refine3D/simple_refine3D_states_controller.f90 | 32 |
-| `simple_refine3D_strategy` | main/strategies/parallelization/simple_refine3D_strategy.f90<br>main/strategies/parallelization/simple_refine3D_strategy_tester.f90 | 85 |
+| `simple_refine3D_strategy` | main/strategies/parallelization/simple_refine3D_strategy.f90<br>main/strategies/parallelization/simple_refine3D_strategy_tester.f90 | 99 |
 | `simple_refine3D_workflow_controller` | main/refine3D/simple_refine3D_workflow_controller.f90 | 10 |
 | `simple_relion` | main/star/simple_relion.f90 | 12 |
 | `simple_resource_demand` | main/resources/simple_resource_demand.f90 | 13 |
@@ -691,7 +692,7 @@
 | `simple_strategy3D_greedy_inpl` | main/strategies/search/simple_strategy3D_greedy_inpl.f90 | 4 |
 | `simple_strategy3D_greedy_sub` | main/strategies/search/simple_strategy3D_greedy_sub.f90 | 4 |
 | `simple_strategy3D_inplane_tester` | main/strategies/search/simple_strategy3D_inplane_tester.f90 | 32 |
-| `simple_strategy3D_matcher` | main/strategies/search/simple_strategy3D_matcher.f90 | 18 |
+| `simple_strategy3D_matcher` | main/strategies/search/simple_strategy3D_matcher.f90<br>main/strategies/search/simple_strategy3D_matcher_bench.f90<br>main/strategies/search/simple_strategy3D_matcher_output.f90<br>main/strategies/search/simple_strategy3D_matcher_pipeline.f90<br>main/strategies/search/simple_strategy3D_matcher_search.f90<br>main/strategies/search/simple_strategy3D_matcher_setup.f90<br>main/strategies/search/simple_strategy3D_matcher_tester.f90 | 56 |
 | `simple_strategy3D_pftc` | main/strategies/search/simple_strategy3D_pftc.f90 | 0 |
 | `simple_strategy3D_prob` | main/strategies/search/probabilistic/simple_strategy3D_prob.f90 | 7 |
 | `simple_strategy3D_shc` | main/strategies/search/simple_strategy3D_shc.f90 | 4 |

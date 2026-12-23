@@ -211,6 +211,6 @@ about 2x froze 2 of 10 restarts, so the lead is bounded by the cut.
 - Unit tests, including the two-resolution phantom and the neutral fixture:
   `src/main/nu_filt/simple_nu_filter_tester.f90` (`unit_reconstruction`).
 - Integration into volume assembly (the PCG master):
-  `src/main/strategies/parallelization/simple_rec3D_exec.f90`.
+  `src/main/strategies/parallelization/simple_rec3D_master_products.f90`.
 - Matching bandwidth handoff:
   `src/main/strategies/search/simple_matcher_refvol_utils.f90`.

@@ -34,10 +34,13 @@ volumes it writes.
 
 ## Main Code Paths
 
-- `src/main/strategies/parallelization/simple_rec3D_exec.f90`
+- `src/main/strategies/parallelization/simple_rec3D_master.f90`
   The PCG master (`rec3D_master_exec`) on a caller's
   `(params, build)`, called through `assemble_refine3D_rec` in the refine3D
-  strategy, and `filter_rec_nonuniform_maps` for its NU handoff.
+  strategy; its curves, maps, NU filtering and displays are in
+  `simple_rec3D_master_products.f90`.
+- `src/main/strategies/parallelization/simple_rec3D_exec.f90`
+  `filter_rec_nonuniform_maps`, the NU handoff.
 - `src/main/volume/simple_nu_state_filter.f90`
   The NU competition of a state.
 - `src/main/strategies/parallelization/simple_postprocess_strategy.f90`

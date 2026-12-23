@@ -226,8 +226,9 @@ never enters an FSC it cannot raise the reported resolution.
 - `src/main/params/simple_mskfile_rules.f90` holds the rules of a `mskfile`:
   the mode it sets, the combinations that stop a run and the programs that
   refuse it.
-- `src/main/strategies/parallelization/simple_rec3D_exec.f90` selects the reference
-  support and the measurement pair.
+- `src/main/strategies/parallelization/simple_rec3D_exec.f90` builds the reference
+  support, and `simple_rec3D_master_products.f90` beside it selects the
+  measurement pair.
   `src/main/volume/simple_halfmap_diagnostics.f90` applies the iteration policy
   using `src/utils/filter/simple_fsc.f90`.
 - `src/main/volume/simple_final_halfmaps.f90` selects the final measurement mask

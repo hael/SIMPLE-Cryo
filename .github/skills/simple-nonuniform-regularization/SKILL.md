@@ -18,9 +18,10 @@ reference volumes.
 2. Identify which layer the task touches:
    - User option and staging policy: `filt_mode`,
      `src/main/params`, `simple_solve3D_controller`.
-   - Assembly orchestration: the PCG master in `simple_rec3D_exec.f90`
+   - Assembly orchestration: the PCG master in `simple_rec3D_master.f90`
      (run by the `refine3D` master on its own builder through
-     `assemble_refine3D_rec`; project handoff `filter_rec_nonuniform_maps`), and the shared per-state
+     `assemble_refine3D_rec`; project handoff `filter_rec_nonuniform_maps` in
+     `simple_rec3D_exec.f90`), and the shared per-state
      `nonuniform_filter_state` in `src/main/volume/simple_nu_state_filter.f90`.
    - Mask artifact compatibility: `simple_vol_pproc_policy.f90`.
    - Spherical NU support: `src/main/nu_filt/simple_nu_filter_bank.f90`.
@@ -95,7 +96,8 @@ Read:
 - `AI_notes/policies/3D/automasking_policy.md`
 - `src/main/volume/simple_vol_pproc_policy.f90` (`state_mask_is_compatible`)
 - `src/main/volume/simple_nu_state_filter.f90`
-- `src/main/strategies/parallelization/simple_rec3D_exec.f90`
+- `src/main/strategies/parallelization/simple_rec3D_exec.f90` (`build_rec_state_support`) and
+  `simple_rec3D_master_products.f90` (`filter_state_maps`)
 
 For NU support changes, preserve the spherical-only `setup_nu_dmats` API unless
 an explicit policy change includes a statistically valid null estimator and a

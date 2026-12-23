@@ -324,9 +324,9 @@ on its own would be too noisy to align against.
 - Probability tables and assignment:
   `src/main/strategies/search/probabilistic/simple_eul_prob_tab*.f90`.
 - Trailing blend: the PCG master's chain in
-  `src/main/strategies/parallelization/simple_rec3D_exec.f90`.
+  `src/main/strategies/parallelization/simple_rec3D_master_chain.f90`.
 - The batch pipeline (the rows, the draws and the commit per batch):
-  `src/main/strategies/search/simple_strategy3D_matcher.f90` and
-  `simple_strategy2D_matcher.f90`; the master's sample draw:
+  `src/main/strategies/search/simple_strategy3D_matcher.f90` (its steps are in
+  `simple_strategy3D_matcher_*.f90` beside it) and `simple_strategy2D_matcher.f90`; the master's sample draw:
   `src/main/strategies/parallelization/simple_refine3D_strategy.f90` and
   `simple_refine2D_strategy.f90`.

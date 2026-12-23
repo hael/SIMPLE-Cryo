@@ -38,10 +38,10 @@ Then inspect the current code in this order:
 5. `src/main/strategies/search/simple_strategy3D_matcher.f90` and
    `src/main/volume/simple_matcher_3Drec.f90`
 6. `src/main/strategies/parallelization/simple_refine3D_strategy.f90`
-7. `src/main/strategies/parallelization/simple_rec3D_exec.f90`
-   (`rec3D_master_exec`: the trailing blend
+7. `src/main/strategies/parallelization/simple_rec3D_master.f90` (`rec3D_master_exec`) and its
+   submodule `simple_rec3D_master_chain.f90`: the trailing blend
    `set_chain_blend_weights`, the chain validation
-   `discard_stale_trail_chain_pair` and the chain I/O)
+   `discard_stale_trail_chain_pair` and the chain I/O
 8. `src/main/volume/simple_halfmap_diagnostics.f90`
 
 ## Working Rules

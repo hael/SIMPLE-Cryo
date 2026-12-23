@@ -19,7 +19,7 @@ owns assembled-volume work.
 4. `src/main/commanders/simple/simple_commanders_refine3D.f90`
 5. `src/main/strategies/parallelization/simple_refine3D_strategy.f90`
 6. `src/main/strategies/search/simple_strategy3D_matcher.f90`
-7. `src/main/strategies/parallelization/simple_rec3D_exec.f90`
+7. `src/main/strategies/parallelization/simple_rec3D_master.f90` (the PCG master) and `simple_rec3D_exec.f90` (the worker)
 8. `src/main/strategies/search/probabilistic/simple_eul_prob_tab.f90` (the batch pipeline's table)
 
 For deeper navigation, read:
@@ -40,9 +40,9 @@ For deeper navigation, read:
 - UI/CLI contract: `ui`, `exec`, `simple_cmdline`, `src/main/params/simple_parameters.f90`
 - Top-level command: `simple_commanders_refine3D.f90` (thin; `create_refine3D_strategy`)
 - Iteration, execution mode, reprojection model: `simple_refine3D_strategy.f90`
-- Particle-domain update/search: `refine3D_exec` in `simple_strategy3D_matcher.f90` and neighboring `search/` modules
+- Particle-domain update/search: `refine3D_exec` in `simple_strategy3D_matcher.f90` (its steps in the submodules `simple_strategy3D_matcher_*.f90`) and neighboring `search/` modules
 - Probabilistic alignment: the batch pipeline in `refine3D_exec` (`begin_pipeline`, `pipeline_batch`; tables `search/probabilistic/simple_eul_prob_tab.f90`, `simple_eul_prob_tab_neigh.f90`); the sample is the project owner's (`sample_ptcls4prob3D`)
-- Volume assembly: the PCG master `rec3D_master_exec` (`simple_rec3D_exec.f90`), called through `assemble_refine3D_rec`
+- Volume assembly: the PCG master `rec3D_master_exec` (`simple_rec3D_master.f90`, its steps in the submodules `simple_rec3D_master_*.f90`), called through `assemble_refine3D_rec`
 - Sigma2 commit: `commit_sigma2_exec` (`simple_strategy_sigma2.f90`)
 - `simple_final_rec.f90` owns the native-sampling final reconstruction and its add-on variant.
   Save pending project edits before `calc_final_rec` rereads the project into the caller's

@@ -12,7 +12,8 @@ For normal 3D refinement, the high-level call chain is:
 2. `src/main/strategies/parallelization/simple_refine3D_strategy.f90`
 3. `src/main/strategies/search/simple_strategy3D_matcher.f90` (under `refine=prob*` with
    the tables of `src/main/strategies/search/probabilistic/`)
-4. `src/main/strategies/parallelization/simple_rec3D_exec.f90`
+4. `src/main/strategies/parallelization/simple_rec3D_exec.f90` (the PCG worker) and
+   `simple_rec3D_master.f90` (the PCG master)
 5. `src/main/strategies/parallelization/simple_strategy_sigma2.f90`
 
 Read them in that order unless the task is tightly scoped.
@@ -43,17 +44,22 @@ For public workflow policy, read `AI_notes/policies/3D/refine3D_policy.md` first
   (`assemble_refine3D_rec`), the matching low-pass refresh, convergence and the
   sigma2 commit.
 - `simple_rec3D_exec.f90`
-  The PCG worker (`rec3D_worker_exec`) and master
-  (`rec3D_master_exec`: raw reduction, trailing chain,
-  solve3D_addon frozen sets, base and ML solves, FSC, merged map, NU inputs;
-  at a particle final `solve_final_pairs`: full-box pair, `M`, working pairs on
-  `M`, `write_final_displays`) and `filter_rec_nonuniform_maps` (the NU low-pass handoff).
+  The PCG worker (`rec3D_worker_exec`), a state's support, records and commit
+  (`build_rec_state_support`, `commit_rec_states`), and
+  `filter_rec_nonuniform_maps` (the NU low-pass handoff).
+- `simple_rec3D_master.f90`
+  The PCG master (`rec3D_master_exec` on the type `rec3D_master`), its steps in
+  submodules: `_assembly` (start, devices, a state's order, end), `_chain`
+  (trailing chain), `_halves` (raw reduction, solve3D_addon frozen sets, base
+  and ML solves), `_products` (FSC, maps, NU; at a particle final
+  `solve_final_pairs`: full-box pair, `M`, working pairs on `M`,
+  `write_final_displays`) and `_atomic` (atomicity prior).
 - `simple_strategy_sigma2.f90`
   `prepare_canonical_sigma_update` and `commit_sigma2_exec`.
 
 ### Matcher/Search Layer
 
-- `simple_strategy3D_matcher.f90`
+- `simple_strategy3D_matcher.f90` (steps in `simple_strategy3D_matcher_{setup,pipeline,search,output,bench}.f90`)
   `refine3D_exec`: reads the reprojection model (`read_reprojection_model`),
   reproduces or draws the particle sample (`sample_particles_for_update`),
   under `refine=prob*` opens the pipeline (`begin_pipeline`), fills the pass

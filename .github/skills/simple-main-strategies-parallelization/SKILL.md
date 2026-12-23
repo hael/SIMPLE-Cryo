@@ -25,7 +25,9 @@ Silent ones first.
   part (`adopt_run_seed`, in both strategies' `initialize`); job scripts export `SIMPLE_SEED`
   (`write_seed_export`); the master sets `which_iter` and `prob_beta` in the job description (refine2D also `trs`
   when the command line has none). A part given other values draws differently without error.
-- refine3D master (`distr_execute_iteration`): model (`materialize_reprojection_model_master`) -> sample and
+- refine3D master (`distr_execute_iteration`, its longer steps in routines such as `draw_iteration_sample`,
+  `run_iteration_parts`, `assemble_distr_iteration`, `commit_iteration_sigma2`): model
+  (`materialize_reprojection_model_master`) -> sample and
   field write (`sample_ptcls4prob3D` and, under `topk > 1`, the insertion cone's report) -> remove partials,
   `prepare_canonical_sigma_update` -> workers -> `merge_prob_readouts` (probabilistic modes) ->
   `merge_algndocs(write=.false.)` (`.true.` when a follow-up pass comes next; the follow-up reproduces that sample) ->
@@ -75,10 +77,15 @@ Silent ones first.
   `params%trs` unless the command line pins it. Shared-memory refine3D rebuilds its parameters
   each iteration. Keep persistent settings on the command line and history in the convergence object.
 - `simple_refine3D_strategy.f90`, `simple_refine2D_strategy.f90`: both modes; `distr_execute_iteration` is the
-  master's order. `simple_rec3D_exec.f90` (worker, master), `simple_cavgassemble_strategy.f90`,
-  `simple_strategy_sigma2.f90`: the master steps and their `run_<x>`. The sample draws and the run seed are in
+  master's order. `simple_cavgassemble_strategy.f90`, `simple_strategy_sigma2.f90`: the master steps
+  and their `run_<x>`. The sample draws and the run seed are in
   `search/simple_matcher_smpl_and_lplims.f90`; `merge_prob_readouts` is in
   `pftc/simple_eul_prob_tab_utils.f90`.
+- `simple_rec3D_exec.f90` is the PCG worker and what it shares with the master (support, records, commit).
+  `simple_rec3D_master.f90` is the master: `rec3D_master_exec` runs one `rec3D_master` object (`new`,
+  `assemble_state` per state, `finish`, `kill`), whose steps are in the submodules `_assembly` (order, devices),
+  `_chain` (trailing), `_halves` (reduction, solves, frozen sets), `_products` (FSC, maps, NU, finals) and
+  `_atomic` (atomicity prior).
 - `simple_sigma2_bootstrap.f90` (`ensure_sigma2_for_iteration`, the one rebuild entry of the sigma2 store),
   `simple_exec_helpers.f90` (restarted, scripted and asynchronous execution, the master's thread count) and
   `simple_projfile_utils.f90` (merging, repairing and relocating project files).
@@ -91,7 +98,8 @@ Silent ones first.
 
 - `test=unit_cart_align3D suite=pose_statistics` covers the 2D and 3D convergence decisions.
 - `build/bin/simple_test_exec test=unit_cart_align3D suite=local_staging` (half-map staging in the local modes of refine3D_auto),
-  `unit_reconstruction suite=rec3d_backend`, `unit_motion suite=fraction_dose_metadata`;
+  `unit_reconstruction suite=rec3d_backend` and `suite=pcg_master` (the master's population counts),
+  `unit_motion suite=fraction_dose_metadata`;
   `lib_reconstruction suite=fractional_reconstruction`, `wave_reconstruction`, `fraction_dose_export` (nightly).
 - The master's pass: `test=gpu_route suite=device_lifetime mlx=yes` (a GPU): lend and return, the expected PCG, the
   route without room, the library's state after the close.

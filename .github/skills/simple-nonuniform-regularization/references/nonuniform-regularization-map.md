@@ -33,10 +33,10 @@ has no gold-standard stage), and does not enable NU on the class-average route.
 Owners:
 
 - the PCG master (`rec3D_master_exec` in
-  `src/main/strategies/parallelization/simple_rec3D_exec.f90`), on the
+  `src/main/strategies/parallelization/simple_rec3D_master.f90`), on the
   caller's `(params, build)` (the `refine3D` master through
   `assemble_refine3D_rec`); its project handoff is `filter_rec_nonuniform_maps`
-  in the same module
+  in `simple_rec3D_exec.f90`
 - `nonuniform_filter_state` in `src/main/volume/simple_nu_state_filter.f90`:
   the per-state NU competition
 

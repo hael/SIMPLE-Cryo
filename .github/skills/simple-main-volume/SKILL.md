@@ -10,7 +10,7 @@ wave operators) and their raw artifacts, the half-map FSC and support sidecar, t
 the solve3D_addon frozen sets, the reference-set record, one state's NU filtering
 (`nonuniform_filter_state`, the only NU path: change it, not a caller), the particles' reconstruction
 planes (`simple_matcher_3Drec.f90`) and analysis tools. Which
-particles enter, blend weights, solve order and file names are the PCG master's (`simple_rec3D_exec.f90`). Nothing here writes the project. The NU algorithm is `nu_filt/`.
+particles enter, blend weights, solve order and file names are the PCG master's (`simple_rec3D_master.f90`). Nothing here writes the project. The NU algorithm is `nu_filt/`.
 
 ## Rules
 
