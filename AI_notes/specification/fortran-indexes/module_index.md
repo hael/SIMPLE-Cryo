@@ -11696,6 +11696,7 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `simple_compute_route`
+- `simple_defs`
 - `simple_gpu_budget`
 - `simple_gpu_device`
 - `simple_gpu_traffic`

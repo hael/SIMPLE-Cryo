@@ -1116,6 +1116,21 @@ lines, logs, BENCH records, timing tables, scores and FSC tables.
 From that directory `python3 ../summary6.py` reproduced `../summary6.log`
 byte for byte. The full maps remain in the run archive.
 
+### Integration with the upstream GPU lifetime checks
+
+After the rebase onto `eef3c5a92`, the M2 Ultra build used MLX 0.32.5.
+The Phase 6 timings above remain measurements on 0.32.4. The upstream
+small-share test chose the largest padded solve that fit and assumed the
+projector would fit alongside its resident vectors. The full FFT required
+530,313,152 bytes with 487,116,743 available. The required route stopped.
+
+Keep the original solve, operator-retention boundary and filter checks.
+For the same box, find the largest number of sharers allowed by
+`projector_volume_fit` after reserving the PCG vectors. Test fallback on
+the smaller share under `auto` and successful projection device admission
+on the fitting share under both keys. The lifetime suite passed all 225
+checks on this Mac. No production memory limit changed.
+
 ### Blackwell handoff
 
 **Hardware execution is open.** Use a Release installation built on the NVIDIA

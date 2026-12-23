@@ -316,11 +316,12 @@ contains
 
     ! A planted small share under key (yes or auto): the device over so many sharers that a share is small, at the
     ! largest padded box whose solve that share holds. The pass lends the PCG's device, cannot keep a state's operators
-    ! there, and makes the filter's device and the model's projector beside the solve; its peak stays within the
-    ! share. The sharers the pass answers for that box keep the operators, and one more does not
+    ! there, and makes the filter's device beside the solve. The full FFT projector can need a larger share
+    ! at the same box. Test its admission separately from the number of sharers that keep the operators.
     subroutine test_master_pass_small_share( gpu, key )
+        use simple_defs,             only: KBWINSZ
         use simple_master_gpu_pass,  only: master_gpu_pass
-        use simple_projector_device, only: projector_device
+        use simple_projector_device, only: projector_device, projector_volume_fit, PROJ_FIT_OK
         use simple_nu_filter_device, only: nu_filter_device, nu_filter_device_bytes, NU_DEVICE_LABELS
         use simple_gpu_budget,       only: gpu_share_bytes
         use simple_rec_device,       only: rec_device_fit, rec_device_hold_fit, rec_device_resident_bytes, REC_FIT_OK
@@ -333,8 +334,8 @@ contains
         class(projector_device), allocatable :: proj
         class(nu_filter_device), allocatable :: nud
         character(len=:),        allocatable :: label
-        integer(int64) :: share, need, room, peak, cached
-        integer        :: nshare, padded, m, n, status, k
+        integer(int64) :: share, need, room, peak, cached, model_share
+        integer        :: nshare, padded, m, n, status, k, model_sharers
         label = 'a small share (mlx='//key//')'
         if( gpu%memory_bytes() < 1_int64 )then
             write(*,'(A)') label//': the device does not report its memory, nothing to plant'
@@ -370,14 +371,36 @@ contains
         call pass%lend_nu_filter(n, NU_DEVICE_LABELS, nud)
         call assert_true(allocated(nud), label//': the filter''s bank fits beside the solve''s resident vectors')
         call pass%return_nu_filter(nud)
-        call pass%lend_projector(n, padded, proj)
-        call assert_true(allocated(proj), label//': and so does the model''s cube')
-        call pass%return_projector(proj)
+        ! Find the tightest share for this model while the solve's vectors are still resident.
+        do model_sharers = nshare, 1, -1
+            model_share = gpu_share_bytes(gpu%memory_bytes(), model_sharers, gpu%shares_host_memory())
+            room = model_share - rec_device_resident_bytes(padded)
+            call projector_volume_fit(n, padded, KBWINSZ, room, gpu%largest_buffer_bytes(), status, need)
+            if( status == PROJ_FIT_OK ) exit
+        end do
+        call assert_true(model_sharers > 0, label//': the model fits on the device')
+        if( model_sharers < nshare .and. key == 'auto' )then
+            call pass%lend_projector(n, padded, proj)
+            call assert_false(allocated(proj), label//': the projector falls back on the smaller share')
+            call pass%return_projector(proj)
+        endif
         k = pass%assemble_at_once(n, NU_DEVICE_LABELS, nshare)
         call assert_true(k >= 1 .and. k < nshare, label//': fewer sharers, '//int2str(k)//', keep the operators')
         call pass%close(peak, cached)
         call assert_true(peak > 0_int64 .and. peak <= share, label//': the library''s peak is within the planted share')
         call check_state(label//', closed', .false., START_CAP(1))
+        if( model_sharers > 0 )then
+            call pass%open(key, model_sharers)
+            call pass%lend_rec_device(padded, pcg)
+            call assert_true(allocated(pcg), label//': the solve stays on the card at the model share')
+            call pass%return_rec_device(pcg)
+            call pass%lend_projector(n, padded, proj)
+            call assert_true(allocated(proj), label//': the model fits beside the solve''s resident vectors')
+            call pass%return_projector(proj)
+            call pass%close(peak, cached)
+            call assert_true(peak > 0_int64 .and. peak <= model_share, label//': the peak is within the model share')
+            call check_state(label//', after the model', .false., START_CAP(1))
+        endif
         if( k < 1 .or. k >= nshare ) return
         call pass%open(key, k)
         call pass%lend_rec_device(padded, pcg)

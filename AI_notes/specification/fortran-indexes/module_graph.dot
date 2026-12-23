@@ -3559,6 +3559,7 @@ digraph module_graph {
   "simple_gpu_device" -> "simple_syslib";
   "simple_gpu_lifetime_tester" -> "iso_fortran_env";
   "simple_gpu_lifetime_tester" -> "simple_compute_route";
+  "simple_gpu_lifetime_tester" -> "simple_defs";
   "simple_gpu_lifetime_tester" -> "simple_gpu_budget";
   "simple_gpu_lifetime_tester" -> "simple_gpu_device";
   "simple_gpu_lifetime_tester" -> "simple_gpu_traffic";
