@@ -9,7 +9,7 @@ use, intrinsic :: iso_fortran_env, only: real32, real64, int32, int64
 use omp_lib,                       only: omp_get_wtime
 use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custom_kernel_spec, mlx_from, mlx_to, mlx_eval,&
     &mlx_async_eval, mlx_last_error, mlx_default_device, mlx_peak_memory,&
-    &mlx_active_memory, mlx_cache_memory, mlx_reset_peak_memory, mlx_synchronize, MLX_DTYPES, MLX_DEVICES
+    &mlx_concatenate, mlx_active_memory, mlx_cache_memory, mlx_reset_peak_memory, mlx_synchronize, MLX_DTYPES, MLX_DEVICES
 use simple_defs_pftc,              only: PFTC_MATCH_TILE, PFTC_TILE_HALF, PFTC_TILE_MAP, PFTC_TILE_CENTRING, PFTC_TILE_COUNT,&
     &PFTC_NSCALARS, PFTC_NPAIR, PFTC_PAIR_NODE_BASE, PFTC_NMAPS, PFTC_SCREEN_ROT_STRIDE, PFTC_FIT_NODE_STEP, PFTC_FIT_QUAD_REACH,&
     &PFTC_FIT_STEP_REACH, PFTC_FIT_NPASS, NPB => PFTC_MATCH_NPB, QCAP => PFTC_MATCH_QCAP, RN => PFTC_MATCH_RN,&
@@ -23,7 +23,8 @@ use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_REFS, GPU_SENT_PT
     &GPU_FETCHED_DENSE, GPU_FETCHED_JOINT_INPL_SCREEN, GPU_START_DEVICE, GPU_START_REFS, GPU_SENT_POSES,&
     &GPU_FETCHED_RESIDUALS
 use simple_pftc_device,            only: pftc_match_device, pftc_match_setup, pftc_match_source, pftc_shift_lattice,&
-    &PFTC_POOL_STATE_CAP, pad => pftc_round_up, pftc_match_domain, pftc_fold_rows, pftc_chunk_blocks, pftc_match_rows_bytes,&
+    &PFTC_POOL_STATE_CAP, pad => pftc_round_up, pftc_match_domain, pftc_fold_rows, pftc_chunk_blocks, pftc_state_probe, pftc_probe_blocks, pftc_cuts_states,&
+    &pftc_rest_blocks, pftc_match_rows_bytes,&
     &pftc_match_chunk_bytes, pftc_match_flight_bytes, pftc_match_alive_chunk_bytes, pftc_match_resident_bytes
 implicit none
 
@@ -482,9 +483,10 @@ character(len=*), parameter :: POOLSORT_SRC = &
 ! a particle's pool: the references by rising loss over all states that hold 0.99 of the row's mass, at least MINP;
 ! with several states that count divided over them, each state's best; never more a state than the references with a
 ! row in every state, nor than a chunk of the sort. The sorted chunks are merged, the lower place first of equals.
-! pool[particle][rank] the references from 0, a state after the other; npool[particle][state] a state's count
+! pool[particle][rank] the references from 0: with NP > 0 the NP best of each state after the other, then every state's
+! others after the other's, else a state after the other; npool[particle][state] a state's count
 character(len=*), parameter :: POOLCOUNT_SRC = &
-    &'const uint R = dims[1], NPT = dims[3], R0 = dims[7], MINP = dims[8], NSP = dims[9], NST = dims[10];'//NL// &
+    &'const uint R = dims[1], NPT = dims[3], R0 = dims[7], MINP = dims[8], NSP = dims[9], NST = dims[10], NP = dims[11];'//NL// &
     &'const uint q = thread_position_in_grid.x, NH = NST * NCH;'//NL// &
     &'for (uint s = 0; s < NST; ++s) npool[q*NST + s] = 0;'//NL// &
     &'if (q >= NPT) return;'//NL// &
@@ -519,6 +521,7 @@ character(len=*), parameter :: POOLCOUNT_SRC = &
     &'}'//NL// &
     &'const uint ncand = min(R0, max(n, MINP));'//NL// &
     &'const uint nblk = min(min(NST > 1 ? min(NSP, (ncand + NST - 1) / NST) : ncand, nf), uint(NS));'//NL// &
+    &'const uint np = min(NP, nblk);'//NL// &
     &'for (uint s = 0; s < NST; ++s) {'//NL// &
     &'  npool[q*NST + s] = int(nblk);'//NL// &
     &'  for (uint c = 0; c < NCH; ++c) at[s*NCH + c] = 0;'//NL// &
@@ -533,13 +536,16 @@ character(len=*), parameter :: POOLCOUNT_SRC = &
     &'      }'//NL// &
     &'    }'//NL// &
     &'    at[s*NCH + cb] += 1;'//NL// &
-    &'    pool[size_t(q)*R + s*nblk + j] = int(s*NSP + rb);'//NL// &
+    &'    pool[size_t(q)*R + (j < np ? s*np + j : NST*np + s*(nblk - np) + j - np)] = int(s*NSP + rb);'//NL// &
     &'  }'//NL// &
     &'}'//NL
 
 ! ---------------------------------------------------------------- the screen, a chunk of particles
 ! part (4, QCAP): the particle in its tile (-1: none), its first block, its pool over all states, its pool a state;
 ! blk (4, nblk): the chunk's particle (-1: none), its particle in the tile, its first rank in the pool, the block's pairs
+! Several states under a margin (NP > 0): the probes' blocks, every state's NP best, are screened first, the chunk's
+! particle qc in the blocks from qc*ceil(NST*NP/RN); the other blocks hold one state each, and those of a state behind
+! the margin are struck out before the second screen. The two screens' records and blocks are joined, the probes' first
 
 ! the particles' copies over the truncated domain of the screen's band: out[entry][qc][m]
 character(len=*), parameter :: COPIES_SRC = &
@@ -776,21 +782,50 @@ character(len=*), parameter :: CENTRE_SRC = &
     &'}'//NL// &
     &'cen[2*qc] = c.x; cen[2*qc+1] = c.y;'//NL
 
-! the NPER least losses of each particle's screened pairs of a state: lst[qc][state][k] the pair, -1 past the pool
+! the blocks past the probes: out (4, nblk) is blk with those struck out (-1) whose state's least loss of its probe lies
+! more than par[4] nats at the physical temperature behind the least of the particle's states
+character(len=*), parameter :: CUT_SRC = &
+    &'const uint NBLK = dims[9], IQ = dims[15], NST = dims[18], NP = dims[19];'//NL// &
+    &'const uint bl = thread_position_in_grid.x;'//NL// &
+    &'if (bl >= NBLK) return;'//NL// &
+    &'const int qi = blk[4*bl];'//NL// &
+    &'for (uint u = 0; u < 4; ++u) out[4*bl+u] = blk[4*bl+u];'//NL// &
+    &'if (qi < 0) return;'//NL// &
+    &'const uint n = uint(part[4*qi+3]), p = min(NP, n);'//NL// &
+    &'const uint f = uint(qi) * ((NST*NP + RN - 1) / RN) * RN, s = (uint(blk[4*bl+2]) - NST*p) / (n - p);'//NL// &
+    &'float lo = INFINITY, own = INFINITY;'//NL// &
+    &'for (uint t = 0; t < NST; ++t) {'//NL// &
+    &'  float a = INFINITY;'//NL// &
+    &'  for (uint j = 0; j < p; ++j) a = min(a, res[(f + t*p + j)*8]);'//NL// &
+    &'  lo = min(lo, a);'//NL// &
+    &'  if (t == s) own = a;'//NL// &
+    &'}'//NL// &
+    &'if ((own - lo) * pq[uint(blk[4*bl+1])*NQ+IQ+2] > par[4]) out[4*bl] = -1;'//NL
+
+! the NPER least losses of each particle's screened pairs of a state: lst[qc][state][k] the pair, -1 past the screened
 character(len=*), parameter :: BEST_SRC = &
-    &'const uint NST = dims[18], NPER = dims[17];'//NL// &
+    &'const uint NST = dims[18], NPER = dims[17], NP = dims[19];'//NL// &
     &'const uint g = threadgroup_position_in_grid.x, qc = g / NST, s = g % NST;'//NL// &
     &'const uint lid = thread_index_in_threadgroup, nth = threads_per_threadgroup.x;'//NL// &
     &'const int qt = part[4*qc];'//NL// &
     &'const uint n = qt < 0 ? 0u : uint(part[4*qc+3]);'//NL// &
-    &'const uint f = qt < 0 ? 0u : uint(part[4*qc+1]) * RN + s * n;'//NL// &
     &'if (n == 0) { for (uint i = lid; i < NPER; i += nth) lst[g*NPER + i] = -1; return; }'//NL// &
+    &'const uint np = min(NP, n), nr = NP > 0 ? ((n - np + RN - 1) / RN) * RN : n;'//NL// &
+    &'const uint fp = qc * ((NST*NP + RN - 1) / RN) * RN + s * np, fr = uint(part[4*qc+1]) * RN + s * nr;'//NL// &
     &'threadgroup float V[NS]; threadgroup ushort I[NS];'//NL// &
     &'uint n2 = 2; while (n2 < n) n2 <<= 1;'//NL// &
-    &'for (uint i = lid; i < n2; i += nth) { V[i] = i < n ? res[(f+i)*8] : INFINITY; I[i] = ushort(i); }'//NL// &
+    &'for (uint i = lid; i < n2; i += nth) {'//NL// &
+    &'  const uint at = i < np ? fp + i : fr + i - np;'//NL// &
+    &'  V[i] = INFINITY; I[i] = ushort(i);'//NL// &
+    &'  if (i < n) { if (blk[4*(at/RN)] >= 0) V[i] = res[at*8]; }'//NL// &
+    &'}'//NL// &
     &'threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
     &SORT_BODY// &
-    &'for (uint i = lid; i < NPER; i += nth) lst[g*NPER + i] = i < n ? int(f + I[i]) : -1;'//NL
+    &'for (uint i = lid; i < NPER; i += nth) {'//NL// &
+    &'  int P = -1;'//NL// &
+    &'  if (i < n) { if (isfinite(V[i])) P = int(I[i] < np ? fp + I[i] : fr + I[i] - np); }'//NL// &
+    &'  lst[g*NPER + i] = P;'//NL// &
+    &'}'//NL
 
 ! ---------------------------------------------------------------- a tile's terms from particles held on the device
 ! x (2, PF, NK, T) = -2 w X C and wc (PF, NK, T) = w C^2 for the particles in places sel (from 0, negative: none) of
@@ -848,7 +883,7 @@ character(len=*), parameter :: FIT_SRC = &
     &'const uint sg = simdgroup_index_in_threadgroup, nsg = nth / 32;'//NL// &
     &'const int P = lst[e];'//NL// &
     &'if (P < 0) { if (lid == 0) { for (uint i = 0; i < 8; ++i) fit[8*e+i] = 0.0f; fit[8*e] = INFINITY; } return; }'//NL// &
-    &'const uint q = uint(part[4*qc]), r = uint(ord[q*R + uint(P) - uint(part[4*qc+1]) * RN]);'//NL// &
+    &'const uint q = uint(part[4*qc]), r = uint(ord[q*R + uint(blk[4*(uint(P)/RN)+2]) + uint(P) % RN]);'//NL// &
     &'const uint N = PF * NK;'//NL// &
     &'const device float2* X = (const device float2*)x + size_t(q) * N;'//NL// &
     &'const device float* W = wc + size_t(q) * N;'//NL// &
@@ -965,10 +1000,18 @@ character(len=*), parameter :: FIT_SRC = &
     &'  o[0] = 1.0f + rn * fin; o[1] = float((jc + 4 * int(NROT)) % int(NROT)) + 1.0f; o[2] = s.x; o[3] = s.y;'//NL// &
     &'  o[4] = float(r) + 1.0f; o[5] = res[P*8+3]; o[6] = res[P*8+2] * float(NODEBASE) + res[P*8+1]; o[7] = res[P*8];'//NL// &
     &'}'//NL
-! a shift lattice on the device with its band's tables and its kernels
+! the kernels of a lattice's screen over nblk blocks of pairs
+type :: match_screen_mlx
+    type(mlx_array)         :: dims
+    type(mlx_custom_kernel) :: psum, ssums, stail
+end type match_screen_mlx
+
+! a shift lattice on the device with its band's tables and its kernels: the screen of a chunk's blocks, and with several
+! states under a margin that of the states' probes and the cut between the two
 type :: match_map_mlx
-    type(mlx_array)         :: koff, kmin, gs, shm, tabc, tabs, dims, fitpar
-    type(mlx_custom_kernel) :: copies, psum, ssums, stail, centre, fit
+    type(mlx_array)         :: koff, kmin, gs, shm, tabc, tabs, fitpar
+    type(mlx_custom_kernel) :: copies, cut, centre, fit
+    type(match_screen_mlx)  :: blocks, probes
     integer                 :: nkb = 0, nsh = 0, s = 0, nb = 0, ne = 0, nmc = 0, nms = 0, nblk = 0
     logical                 :: exists = .false.
 end type match_map_mlx
@@ -999,7 +1042,9 @@ type, extends(pftc_match_device) :: pftc_match_device_mlx
     integer(int64)                   :: map_chunk_bytes(PFTC_NMAPS) = 0_int64 ! a chunk of each lattice's screen
     integer                          :: pftsz = 0, nrots = 0, nk = 0, kfrom = 0, nrefs = 0, r = 0, nb = 0, ne = 0, nm = 0, nmc = 0
     integer                          :: nkh = 0, eh1 = 0, eh = 0, ns = 0, nch = 1, nper = 0, npair = 0, minp = 0, nspace = 0, nstates = 1
-    integer                          :: nflight = NFLIGHT_MAX
+    integer                          :: np = 0, npblk = 0  ! under a margin: a state's probe and a particle's blocks of probes
+    real                             :: state_cut = 0.     ! the margin, in nats
+    integer                          :: nflight   = NFLIGHT_MAX
     integer                          :: nc = 16, npart = 1 ! the transforms' columns a group and the parts each is made in
     type(gpu_session),   pointer     :: session => null()  ! the step's: the default device and the cache limit
     real                             :: box2 = 0., rim = 0.
@@ -1016,7 +1061,10 @@ type, extends(pftc_match_device) :: pftc_match_device_mlx
     procedure, private :: new_kernels
     procedure, private :: load_refs
     procedure, private :: new_map
+    procedure, private :: new_screen
+    procedure, private :: copies
     procedure, private :: screen
+    procedure, private :: screen_states
 end type pftc_match_device_mlx
 
 contains
@@ -1096,6 +1144,13 @@ contains
         self%nper    = setup%nper
         self%npair   = setup%nper * setup%nstates
         self%minp    = min(self%nrefs, 2 * setup%projs_ns)
+        self%state_cut = setup%state_cut
+        self%np        = 0
+        self%npblk     = 0
+        if( pftc_cuts_states(setup) )then
+            self%np    = pftc_state_probe(setup%nstates)
+            self%npblk = pftc_probe_blocks(setup%nstates)
+        endif
         ! a group's on-chip memory is fixed: a larger ring takes fewer columns a group, the largest come in two parts
         do itier = size(NROTS_TIER), 1, -1
             if( self%nrots > NROTS_TIER(itier) ) exit
@@ -1404,7 +1459,7 @@ contains
         s%source             = BEST_SRC
         s%cuda_source        = BEST_SRC
         s%header             = HDR
-        s%input_names        = [character(len=4) :: 'res', 'part', 'dims']
+        s%input_names        = [character(len=4) :: 'res', 'part', 'blk', 'dims']
         s%output_names       = [character(len=3) :: 'lst']
         s%grid               = [QCAP*self%nstates*256, 1, 1]
         s%threadgroup        = [256, 1, 1]
@@ -1477,7 +1532,7 @@ contains
         real(real32), allocatable :: tab(:,:,:), shm(:,:)
         integer,      allocatable :: koff(:), kmin(:)
         real(real32) :: fitpar(8)
-        integer      :: st, njp, nmp, nth, cb, iq, sps
+        integer      :: st, njp, nmp, nth, sps
         associate( m => self%maps(imap) )
             m%nkb = lat%kstop - self%kfrom + 1
             m%nsh = lat%nsh
@@ -1507,16 +1562,14 @@ contains
             m%shm = mlx_from(shm)
             deallocate(shm)
             ! the blocks of a chunk: a whole pool of all references always fits
-            m%nblk = pftc_chunk_blocks(self%r, m%s, m%nms)
-            self%map_chunk_bytes(imap) = pftc_match_chunk_bytes(m%s, m%ne, m%nblk, m%nms, self%npair)
-            iq     = merge(8, 4, lat%centre_max >= 0.)
-            m%dims = mlx_from([m%s, self%pftsz, self%nk, m%nkb, m%nb, m%nmc, self%eh, self%eh1, self%r, m%nblk, TILE, self%nkh,&
-                &self%nrots/(4*JS) + 1, m%nms, self%nrots/JS, iq, max(1,self%npair), max(1,self%nper), self%nstates, 0])
+            m%nblk = pftc_chunk_blocks(self%nspace, self%nstates, m%s, m%nms)
+            self%map_chunk_bytes(imap) = pftc_match_chunk_bytes(m%s, m%ne, m%nblk, QCAP * self%npblk, m%nms, self%npair)
             fitpar = 0.
             if( lat%centre_max >= 0. )then
                 fitpar(1) = lat%centre_max
             else
                 fitpar(1:4) = [PFTC_FIT_NODE_STEP * lat%step, lat%fit_radius, PFTC_FIT_QUAD_REACH, PFTC_FIT_STEP_REACH]
+                fitpar(5)   = self%state_cut
             endif
             m%fitpar = mlx_from(fitpar)
             njp = pad(self%pftsz/2 + 1, 16*self%npart**2)
@@ -1538,58 +1591,28 @@ contains
             call m%copies%new(s, status=st)
             if( failed(st, 'the copies'' kernel', status, message) ) return
             s = mlx_custom_kernel_spec()
-            s%name               = 'simple_match_psum'
-            s%source             = PSUM_SRC
-            s%cuda_source        = PSUM_SRC
-            s%header             = HDR
-            s%input_names        = [character(len=4) :: 'gh', 'pp', 'ord', 'blk', 'dims']
-            s%output_names       = [character(len=2) :: 'pw']
-            s%grid               = [m%nblk*RN*NPB, 1, 1]
-            s%threadgroup        = [NPB*7, 1, 1]
-            s%output_shapes      = [2*NPB, m%nblk*RN]
-            s%output_ranks       = [2]
-            s%output_dtypes      = [MLX_DTYPES%float32]
-            s%template_int_names = [character(len=3) :: 'NPB', 'RN']
-            s%template_ints      = [NPB, RN]
-            call m%psum%new(s, status=st)
-            if( failed(st, 'the screen''s power kernel', status, message) ) return
-            s = mlx_custom_kernel_spec()
-            cb  = merge(16, 32, m%s <= 16)
-            nth = (cb/16) * (RN/8) * 32
-            s%name               = 'simple_match_ssums'
-            s%source             = SSUMS_SRC
-            s%cuda_source        = SSUMS_SRC
-            s%header             = HDR
-            s%input_names        = [character(len=4) :: 'pc', 'gh', 'ord', 'blk', 'koff', 'gs', 'dims']
-            s%output_names       = [character(len=4) :: 'spec']
-            s%grid               = [((m%s+cb-1)/cb)*m%nblk*2*m%nms*nth, 1, 1]
-            s%threadgroup        = [nth, 1, 1]
-            s%output_shapes      = [2*m%s, m%nblk*RN, 2*m%nms]
-            s%output_ranks       = [3]
-            s%output_dtypes      = [MLX_DTYPES%float32]
-            s%template_int_names = [character(len=4) :: 'RN', 'CB', 'QCAP']
-            s%template_ints      = [RN, cb, QCAP]
-            call m%ssums%new(s, status=st)
-            if( failed(st, 'the screen''s sums kernel', status, message) ) return
-            s = mlx_custom_kernel_spec()
-            njp = pad(self%nrots/(4*JS) + 1, 16*self%npart**2)
-            nth = (njp/(16*self%npart)) * 32
-            s%name               = 'simple_match_screen'
-            s%source             = STAIL_SRC
-            s%cuda_source        = STAIL_SRC
-            s%header             = HDR
-            s%input_names        = [character(len=4) :: 'spec', 'pw', 'tab', 'blk', 'pq', 'shm', 'cen', 'dims']
-            s%output_names       = [character(len=3) :: 'res']
-            s%grid               = [m%nblk*RN*nth, 1, 1]
-            s%threadgroup        = [nth, 1, 1]
-            s%output_shapes      = [8, m%nblk*RN]
-            s%output_ranks       = [2]
-            s%output_dtypes      = [MLX_DTYPES%float32]
-            s%template_int_names = [character(len=5) :: 'NC', 'NJP', 'NPB', 'RN', 'NQ', 'JSTEP', 'JH']
-            s%template_ints      = [self%nc, njp, NPB, RN, NQ, JS, self%npart]
-            call m%stail%new(s, status=st)
-            if( failed(st, 'the screen''s kernel', status, message) ) return
-            s = mlx_custom_kernel_spec()
+            call self%new_screen(m, m%blocks, m%nblk, lat%centre_max >= 0., status, message)
+            if( status /= 0 ) return
+            if( self%np > 0 .and. lat%centre_max < 0. )then
+                call self%new_screen(m, m%probes, QCAP * self%npblk, .false., status, message)
+                if( status /= 0 ) return
+                s%name               = 'simple_match_cut'
+                s%source             = CUT_SRC
+                s%cuda_source        = CUT_SRC
+                s%header             = HDR
+                s%input_names        = [character(len=4) :: 'res', 'part', 'blk', 'pq', 'par', 'dims']
+                s%output_names       = [character(len=3) :: 'out']
+                s%grid               = [m%nblk, 1, 1]
+                s%threadgroup        = [32, 1, 1]
+                s%output_shapes      = [4, m%nblk]
+                s%output_ranks       = [2]
+                s%output_dtypes      = [MLX_DTYPES%int32]
+                s%template_int_names = [character(len=2) :: 'RN', 'NQ']
+                s%template_ints      = [RN, NQ]
+                call m%cut%new(s, status=st)
+                if( failed(st, 'the states'' cut kernel', status, message) ) return
+                s = mlx_custom_kernel_spec()
+            endif
             s%name               = 'simple_match_centre'
             s%source             = CENTRE_SRC
             s%cuda_source        = CENTRE_SRC
@@ -1610,7 +1633,7 @@ contains
             s%source             = FIT_SRC
             s%cuda_source        = FIT_SRC
             s%header             = HDR
-            s%input_names        = [character(len=4) :: 'x', 'wc', 'ang', 'ref', 'res', 'lst', 'ord', 'part', 'shm', 'cen', 'pq', 'par', 'dims']
+            s%input_names        = [character(len=4) :: 'x', 'wc', 'ang', 'ref', 'res', 'lst', 'ord', 'part', 'blk', 'shm', 'cen', 'pq', 'par', 'dims']
             s%output_names       = [character(len=3) :: 'fit']
             s%grid               = [QCAP*max(1,self%npair)*64, 1, 1]
             s%threadgroup        = [64, 1, 1]
@@ -1625,6 +1648,73 @@ contains
         end associate
         call self%traffic%called(13)
     end subroutine new_map
+
+    ! the kernels of lattice m's screen over nblk blocks of pairs; l_centring: under a centring particle's scalars
+    subroutine new_screen( self, m, sk, nblk, l_centring, status, message )
+        class(pftc_match_device_mlx),  intent(inout) :: self
+        type(match_map_mlx),           intent(in)    :: m
+        type(match_screen_mlx),        intent(inout) :: sk
+        integer,                       intent(in)    :: nblk
+        logical,                       intent(in)    :: l_centring
+        integer,                       intent(inout) :: status
+        character(len=:), allocatable, intent(inout) :: message
+        type(mlx_custom_kernel_spec) :: s
+        integer                      :: st, njp, nth, cb
+        sk%dims = mlx_from([m%s, self%pftsz, self%nk, m%nkb, m%nb, m%nmc, self%eh, self%eh1, self%r, nblk, TILE, self%nkh,&
+            &self%nrots/(4*JS) + 1, m%nms, self%nrots/JS, merge(8, 4, l_centring), max(1,self%npair), max(1,self%nper),&
+            &self%nstates, self%np])
+        s%name               = 'simple_match_psum'
+        s%source             = PSUM_SRC
+        s%cuda_source        = PSUM_SRC
+        s%header             = HDR
+        s%input_names        = [character(len=4) :: 'gh', 'pp', 'ord', 'blk', 'dims']
+        s%output_names       = [character(len=2) :: 'pw']
+        s%grid               = [nblk*RN*NPB, 1, 1]
+        s%threadgroup        = [NPB*7, 1, 1]
+        s%output_shapes      = [2*NPB, nblk*RN]
+        s%output_ranks       = [2]
+        s%output_dtypes      = [MLX_DTYPES%float32]
+        s%template_int_names = [character(len=3) :: 'NPB', 'RN']
+        s%template_ints      = [NPB, RN]
+        call sk%psum%new(s, status=st)
+        if( failed(st, 'the screen''s power kernel', status, message) ) return
+        s = mlx_custom_kernel_spec()
+        cb  = merge(16, 32, m%s <= 16)
+        nth = (cb/16) * (RN/8) * 32
+        s%name               = 'simple_match_ssums'
+        s%source             = SSUMS_SRC
+        s%cuda_source        = SSUMS_SRC
+        s%header             = HDR
+        s%input_names        = [character(len=4) :: 'pc', 'gh', 'ord', 'blk', 'koff', 'gs', 'dims']
+        s%output_names       = [character(len=4) :: 'spec']
+        s%grid               = [((m%s+cb-1)/cb)*nblk*2*m%nms*nth, 1, 1]
+        s%threadgroup        = [nth, 1, 1]
+        s%output_shapes      = [2*m%s, nblk*RN, 2*m%nms]
+        s%output_ranks       = [3]
+        s%output_dtypes      = [MLX_DTYPES%float32]
+        s%template_int_names = [character(len=4) :: 'RN', 'CB', 'QCAP']
+        s%template_ints      = [RN, cb, QCAP]
+        call sk%ssums%new(s, status=st)
+        if( failed(st, 'the screen''s sums kernel', status, message) ) return
+        s = mlx_custom_kernel_spec()
+        njp = pad(self%nrots/(4*JS) + 1, 16*self%npart**2)
+        nth = (njp/(16*self%npart)) * 32
+        s%name               = 'simple_match_screen'
+        s%source             = STAIL_SRC
+        s%cuda_source        = STAIL_SRC
+        s%header             = HDR
+        s%input_names        = [character(len=4) :: 'spec', 'pw', 'tab', 'blk', 'pq', 'shm', 'cen', 'dims']
+        s%output_names       = [character(len=3) :: 'res']
+        s%grid               = [nblk*RN*nth, 1, 1]
+        s%threadgroup        = [nth, 1, 1]
+        s%output_shapes      = [8, nblk*RN]
+        s%output_ranks       = [2]
+        s%output_dtypes      = [MLX_DTYPES%float32]
+        s%template_int_names = [character(len=5) :: 'NC', 'NJP', 'NPB', 'RN', 'NQ', 'JSTEP', 'JH']
+        s%template_ints      = [self%nc, njp, NPB, RN, NQ, JS, self%npart]
+        call sk%stail%new(s, status=st)
+        if( failed(st, 'the screen''s kernel', status, message) ) return
+    end subroutine new_screen
 
     ! The source's tiles straight through. The next tile's rows are queued before this one's pools are read; a
     ! tile's particles go to the screen in chunks cut by the pools' sizes, a few of them in flight
@@ -1824,7 +1914,7 @@ contains
             mu   = mlx_from(ub)
             ds   = mlx_from([TILE, self%pftsz, self%nk, self%nb, self%nmc, 0, 0, 0])
             dr   = mlx_from([TILE, self%r, self%nk, t%n, self%nrots/4 + 1, self%nm, self%nrots, self%nrefs, self%minp, self%nspace,&
-                &self%nstates, 0])
+                &self%nstates, self%np])
             call self%traffic%add_sent(GPU_SENT_PTCLS, int(TILE, int64) * int(4 * NQ, int64))
             call self%traffic%add_sent(GPU_SENT_VARIATES, int(TILE, int64) * int(4 * self%r, int64))
             call self%kspec_t%apply([t%x, self%tabc, self%mkmin, self%mkoff, self%plus, ds], a, st2)
@@ -1867,31 +1957,50 @@ contains
             call self%traffic%called(27)
         end subroutine submit_rows
 
-        ! the tile's particles in chunks: as many as a chunk's blocks and slots hold, their pools in whole blocks
+        ! The tile's particles in chunks: as many as a chunk's blocks and slots hold, their pools in whole blocks. Under a
+        ! margin on the states the blocks past the probes hold one state each, and the centring, which screens whole pools,
+        ! has its own
         subroutine submit_chunks( t )
             type(match_tile_mlx), intent(inout) :: t
-            integer, allocatable :: part(:,:), blk(:,:)
-            integer :: i, nb, nq1, f, n, nblk, ntot, st2
-            nblk = self%maps(t%imap)%nblk
-            if( t%icen > 0 ) nblk = min(nblk, self%maps(t%icen)%nblk)
-            allocate(part(4,QCAP), blk(4,nblk))
+            integer, allocatable :: part(:,:), blk(:,:), partc(:,:), blkc(:,:), blkp(:,:)
+            integer :: i, nb, nbc, nq1, f, n, nc, ns, np, ntot, nblk, nblkc, s, st2
+            nblk  = self%maps(t%imap)%nblk
+            nblkc = nblk
+            if( t%icen > 0 ) nblkc = self%maps(t%icen)%nblk
+            allocate(part(4,QCAP), blk(4,nblk), partc(4,QCAP), blkc(4,nblkc), blkp(4,QCAP*self%npblk))
             i = 1
             do while( i <= t%n )
-                part = -1
-                blk  = -1
-                nb   = 0
-                nq1  = 0
+                part  = -1
+                blk   = -1
+                partc = -1
+                blkc  = -1
+                blkp  = -1
+                nb    = 0
+                nbc   = 0
+                nq1   = 0
                 do while( i <= t%n )
                     ntot = sum(cnt(:,i))
-                    n    = (ntot + RN - 1) / RN
+                    nc   = (ntot + RN - 1) / RN
+                    n    = nc
+                    ns   = cnt(1,i)
+                    np   = min(self%np, ns)
+                    if( self%np > 0 ) n = self%nstates * pftc_rest_blocks(ns, self%nstates)
                     if( nq1 == QCAP .or. nb + n > nblk ) exit
-                    nq1         = nq1 + 1
-                    part(:,nq1) = [i-1, nb, ntot, cnt(1,i)]
-                    do f = 0, n-1
-                        blk(:,nb+f+1) = [nq1-1, i-1, f*RN, min(RN, ntot - f*RN)]
-                    enddo
-                    nb = nb + n
-                    i  = i + 1
+                    if( t%icen > 0 .and. nbc + nc > nblkc ) exit
+                    nq1          = nq1 + 1
+                    part(:,nq1)  = [i-1, QCAP*self%npblk + nb, ntot, ns]
+                    partc(:,nq1) = [i-1, nbc, ntot, ns]
+                    if( t%icen > 0 ) call pack_blocks(blkc, nbc, nq1, i, 0, ntot)
+                    if( self%np > 0 )then
+                        f = (nq1 - 1) * self%npblk
+                        call pack_blocks(blkp, f, nq1, i, 0, self%nstates * np)
+                        do s = 0, self%nstates-1
+                            call pack_blocks(blk, nb, nq1, i, self%nstates*np + s*(ns - np), ns - np)
+                        enddo
+                    else
+                        call pack_blocks(blk, nb, nq1, i, 0, ntot)
+                    endif
+                    i = i + 1
                 enddo
                 if( head - tail >= nflight )then
                     call collect
@@ -1902,39 +2011,67 @@ contains
                     endif
                 endif
                 if( status /= 0 ) return
-                call submit_chunk(t, part, blk, nq1)
+                call submit_chunk(t, part, blk, partc, blkc, blkp, nq1)
                 if( status /= 0 ) return
             enddo
         end subroutine submit_chunks
 
-        subroutine submit_chunk( t, part, blk, nq1 )
+        ! n pairs from rank first of the pool of the tile's particle i, the chunk's iq, in blocks after the first nb of b
+        pure subroutine pack_blocks( b, nb, iq, i, first, n )
+            integer, intent(inout) :: b(:,:), nb
+            integer, intent(in)    :: iq, i, first, n
+            integer :: f
+            do f = 0, n-1, RN
+                nb      = nb + 1
+                b(:,nb) = [iq-1, i-1, first + f, min(RN, n - f)]
+            enddo
+        end subroutine pack_blocks
+
+        subroutine submit_chunk( t, part, blk, partc, blkc, blkp, nq1 )
             type(match_tile_mlx), intent(inout) :: t
-            integer,              intent(in)    :: part(:,:), blk(:,:), nq1
+            integer,              intent(in)    :: part(:,:), blk(:,:), partc(:,:), blkc(:,:), blkp(:,:), nq1
             type(mlx_array), allocatable :: a(:), f(:)
-            type(mlx_array) :: mpart, mblk, res, cen
+            type(mlx_array) :: mpart, mblk, pblk, res, cen, pc
             integer         :: st2
-            mpart = mlx_from(part)
-            call self%traffic%add_sent(GPU_SENT_PAIRS, int(16 * (QCAP + size(blk,2)), int64))
+            call self%traffic%add_sent(GPU_SENT_PAIRS, int(16 * (QCAP + size(blk,2) + size(blkp,2)), int64))
             if( t%icen > 0 )then
-                mblk = mlx_from(pad_blk(blk, self%maps(t%icen)%nblk))
-                call self%screen(self%maps(t%icen), t%ih, t%x, t%pp, t%pool, t%pq, mpart, mblk, self%zero_cen, res, status, message)
-                if( status /= 0 ) return
-                call self%maps(t%icen)%centre%apply([res, mpart, self%maps(t%icen)%shm, self%maps(t%icen)%fitpar], a, st2)
-                if( failed(st2, 'the centres', status, message) ) return
+                mpart = mlx_from(partc)
+                mblk  = mlx_from(blkc)
+                call self%traffic%add_sent(GPU_SENT_PAIRS, int(16 * (QCAP + size(blkc,2)), int64))
+                associate( m => self%maps(t%icen) )
+                    call self%copies(m, t%x, mpart, self%zero_cen, pc, status, message)
+                    if( status /= 0 ) return
+                    call self%screen(m, m%blocks, t%ih, pc, t%pp, t%pool, t%pq, mblk, self%zero_cen, res, status, message)
+                    if( status /= 0 ) return
+                    call m%centre%apply([res, mpart, m%shm, m%fitpar], a, st2)
+                    if( failed(st2, 'the centres', status, message) ) return
+                end associate
                 cen = a(1)
                 call a(1)%kill()
                 call res%kill()
+                call pc%kill()
                 call mblk%kill()
+                call mpart%kill()
             else
                 cen = self%zero_cen
             endif
-            mblk = mlx_from(pad_blk(blk, self%maps(t%imap)%nblk))
+            mpart = mlx_from(part)
+            mblk  = mlx_from(blk)
             associate( m => self%maps(t%imap) )
-                call self%screen(m, t%ih, t%x, t%pp, t%pool, t%pq, mpart, mblk, cen, res, status, message)
+                call self%copies(m, t%x, mpart, cen, pc, status, message)
                 if( status /= 0 ) return
-                call self%kbest%apply([res, mpart, m%dims], a, st2)
+                if( self%np > 0 )then
+                    pblk = mlx_from(blkp)
+                    call self%screen_states(m, t%ih, pc, t%pp, t%pool, t%pq, mpart, pblk, cen, mblk, res, status, message)
+                    call pblk%kill()
+                else
+                    call self%screen(m, m%blocks, t%ih, pc, t%pp, t%pool, t%pq, mblk, cen, res, status, message)
+                endif
+                if( status /= 0 ) return
+                call self%kbest%apply([res, mpart, mblk, m%blocks%dims], a, st2)
                 if( failed(st2, 'the best pairs', status, message) ) return
-                call m%fit%apply([t%x, t%wc, self%ang, self%ref(t%ih), res, a(1), t%pool, mpart, m%shm, cen, t%pq, m%fitpar, m%dims], f, st2)
+                call m%fit%apply([t%x, t%wc, self%ang, self%ref(t%ih), res, a(1), t%pool, mpart, mblk, m%shm, cen, t%pq, m%fitpar,&
+                    &m%blocks%dims], f, st2)
                 if( failed(st2, 'the fits', status, message) ) return
             end associate
             associate( c => ch(modulo(head, NRING)) )
@@ -1949,6 +2086,7 @@ contains
             call a(1)%kill()
             call f(1)%kill()
             call res%kill()
+            call pc%kill()
             call cen%kill()
             call mpart%kill()
             call mblk%kill()
@@ -1988,31 +2126,71 @@ contains
 
     end subroutine match
 
-    ! one screen of a chunk on a lattice about the centres c: the pairs' modes and widths, queued
-    subroutine screen( self, m, ih, x, pp, pool, pq, part, blk, c, res, status, message )
+    ! a chunk's particles at the shifts of a lattice about the centres c, queued
+    subroutine copies( self, m, x, part, c, pc, status, message )
         class(pftc_match_device_mlx),  intent(inout) :: self
         type(match_map_mlx),           intent(inout) :: m
+        type(mlx_array),               intent(in)    :: x, part, c
+        type(mlx_array),               intent(inout) :: pc
+        integer,                       intent(inout) :: status
+        character(len=:), allocatable, intent(inout) :: message
+        type(mlx_array), allocatable :: s1(:)
+        integer :: st
+        call m%copies%apply([x, self%ang, m%shm, c, m%tabc, m%kmin, m%koff, part, m%blocks%dims], s1, st)
+        if( failed(st, 'the copies', status, message) ) return
+        pc = s1(1)
+        call s1(1)%kill()
+    end subroutine copies
+
+    ! one screen of a chunk's blocks by the kernels sk on its copies pc about the centres c: the pairs' modes and widths, queued
+    subroutine screen( self, m, sk, ih, pc, pp, pool, pq, blk, c, res, status, message )
+        class(pftc_match_device_mlx),  intent(inout) :: self
+        type(match_map_mlx),           intent(in)    :: m
+        type(match_screen_mlx),        intent(inout) :: sk
         integer,                       intent(in)    :: ih
-        type(mlx_array),               intent(in)    :: x, pp, pool, pq, part, blk, c
+        type(mlx_array),               intent(in)    :: pc, pp, pool, pq, blk, c
         type(mlx_array),               intent(inout) :: res
         integer,                       intent(inout) :: status
         character(len=:), allocatable, intent(inout) :: message
-        type(mlx_array), allocatable :: s1(:), s2(:), s3(:), s4(:)
+        type(mlx_array), allocatable :: s2(:), s3(:), s4(:)
         integer :: st
-        call m%copies%apply([x, self%ang, m%shm, c, m%tabc, m%kmin, m%koff, part, m%dims], s1, st)
-        if( failed(st, 'the copies', status, message) ) return
-        call m%psum%apply([self%gh(ih), pp, pool, blk, m%dims], s2, st)
+        call sk%psum%apply([self%gh(ih), pp, pool, blk, sk%dims], s2, st)
         if( failed(st, 'the screen''s power', status, message) ) return
-        call m%ssums%apply([s1(1), self%gh(ih), pool, blk, m%koff, m%gs, m%dims], s3, st)
+        call sk%ssums%apply([pc, self%gh(ih), pool, blk, m%koff, m%gs, sk%dims], s3, st)
         if( failed(st, 'the screen''s sums', status, message) ) return
-        call m%stail%apply([s3(1), s2(1), m%tabs, blk, pq, m%shm, c, m%dims], s4, st)
+        call sk%stail%apply([s3(1), s2(1), m%tabs, blk, pq, m%shm, c, sk%dims], s4, st)
         if( failed(st, 'the screen', status, message) ) return
         res = s4(1)
-        call s1(1)%kill()
         call s2(1)%kill()
         call s3(1)%kill()
         call s4(1)%kill()
     end subroutine screen
+
+    ! The screen of several states under the margin: the probes in the blocks pblk, the other blocks blk without those of
+    ! the states behind; res and blk become the records and the blocks of both, the probes' first
+    subroutine screen_states( self, m, ih, pc, pp, pool, pq, part, pblk, c, blk, res, status, message )
+        class(pftc_match_device_mlx),  intent(inout) :: self
+        type(match_map_mlx),           intent(inout) :: m
+        integer,                       intent(in)    :: ih
+        type(mlx_array),               intent(in)    :: pc, pp, pool, pq, part, pblk, c
+        type(mlx_array),               intent(inout) :: blk, res
+        integer,                       intent(inout) :: status
+        character(len=:), allocatable, intent(inout) :: message
+        type(mlx_array), allocatable :: a(:)
+        type(mlx_array) :: rp, rb
+        integer         :: st
+        call self%screen(m, m%probes, ih, pc, pp, pool, pq, pblk, c, rp, status, message)
+        if( status /= 0 ) return
+        call m%cut%apply([rp, part, blk, pq, m%fitpar, m%blocks%dims], a, st)
+        if( failed(st, 'the states'' cut', status, message) ) return
+        call self%screen(m, m%blocks, ih, pc, pp, pool, pq, a(1), c, rb, status, message)
+        if( status /= 0 ) return
+        res = mlx_concatenate([rp, rb], 2)
+        blk = mlx_concatenate([pblk, a(1)], 2)
+        call a(1)%kill()
+        call rp%kill()
+        call rb%kill()
+    end subroutine screen_states
 
     ! the entries' starts of the bins for n of them, the added ones empty
     ! the threads a group of a kernel over nstrips strips of 16 rows, and the strips each simdgroup takes
@@ -2032,13 +2210,6 @@ contains
         o      = koff(size(koff))
         o(1:m) = koff(1:m)
     end function padded_offsets
-
-    function pad_blk( blk, n ) result( b )
-        integer, intent(in) :: blk(:,:), n
-        integer :: b(4,n)
-        b                   = -1
-        b(:,1:size(blk,2)) = blk
-    end function pad_blk
 
     ! the folded tables over the quarter turn in steps of js grid rotations: (nm, njp, 4), the bins' weights in or not
     subroutine fold_table( nrots, nb, js, mult, weighted, nm, tab )
@@ -2083,6 +2254,14 @@ contains
     end function describe
 
     ! the loaded pass released: its arrays, its kernels and its count on the budget
+    subroutine kill_screen( sk )
+        type(match_screen_mlx), intent(inout) :: sk
+        call sk%dims%kill()
+        call sk%psum%kill()
+        call sk%ssums%kill()
+        call sk%stail%kill()
+    end subroutine kill_screen
+
     subroutine drop( self )
         class(pftc_match_device_mlx), intent(inout) :: self
         integer :: ih, imap
@@ -2095,12 +2274,11 @@ contains
                     call m%shm%kill()
                     call m%tabc%kill()
                     call m%tabs%kill()
-                    call m%dims%kill()
                     call m%fitpar%kill()
                     call m%copies%kill()
-                    call m%psum%kill()
-                    call m%ssums%kill()
-                    call m%stail%kill()
+                    call kill_screen(m%blocks)
+                    call kill_screen(m%probes)
+                    call m%cut%kill()
                     call m%centre%kill()
                     call m%fit%kill()
                 end associate

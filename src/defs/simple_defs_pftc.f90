@@ -11,6 +11,7 @@ public :: PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, P
 public :: PFTC_SCREEN_SPACING, PFTC_SCREEN_MAX_SHIFTS, PFTC_SCREEN_MIN_SHIFTS, PFTC_SCREEN_ROT_STRIDE
 public :: PFTC_MATCH_TILE, PFTC_TILE_HALF, PFTC_TILE_MAP, PFTC_TILE_CENTRING, PFTC_TILE_COUNT, PFTC_NTILE
 public :: PFTC_MATCH_NPB, PFTC_MATCH_QCAP, PFTC_MATCH_RN, PFTC_MATCH_NFLIGHT, PFTC_MATCH_NROWS, PFTC_MATCH_CHUNK_CUT
+public :: PFTC_STATE_PROBE_MIN, PFTC_STATE_CUT_NATS
 public :: PFTC_NSCALARS, PFTC_SC_ROWS_NORM, PFTC_SC_TEMP, PFTC_SC_FIT_NORM, PFTC_SC_BAND, PFTC_SC_CENTRING
 public :: PFTC_NPAIR, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH, PFTC_PAIR_NODE,&
     &PFTC_PAIR_SCREEN, PFTC_PAIR_NODE_BASE
@@ -66,6 +67,10 @@ integer,  parameter :: PFTC_MATCH_RN              = 32
 integer,  parameter :: PFTC_MATCH_NFLIGHT         = 3
 integer,  parameter :: PFTC_MATCH_NROWS           = 2
 integer,  parameter :: PFTC_MATCH_CHUNK_CUT       = 64000000
+! several states: every state's best pooled references are screened first, this many of each at least; a state whose best
+! of them lies more than this many nats (at the physical temperature) behind the best state's is screened no further
+integer,  parameter :: PFTC_STATE_PROBE_MIN       = 8
+real(sp), parameter :: PFTC_STATE_CUT_NATS        = 1000.
 ! a particle's scalars: the rows' normalisation 1 / (2 nrots wsqsum), its temperature under prob_beta, the fit's
 ! normalisation 1 / wsqsum; then four of its lattice's band and four of the centring band: the normalisation of the
 ! rows, the temperature under prob_beta, the physical temperature, the prior's weight

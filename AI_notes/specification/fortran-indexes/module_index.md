@@ -7303,6 +7303,7 @@ Uses:
 - `simple_eul_prob_tab_utils`
 - `simple_ori`
 - `simple_ori_utils`
+- `simple_pftc_device`
 - `simple_pftc_shsrch_grad`
 - `simple_polarft_calc`
 - `simple_srch_sort_loc`
@@ -7354,6 +7355,7 @@ Private symbols:
 Local symbols (enclosing procedure scope):
 - `deliver::add_counters` — subroutine
 - `joint_inpl_screen::screen_rows` — subroutine
+- `joint_inpl_screen::screen_states` — subroutine
 - `new::order_by_half` — subroutine
 
 ---
@@ -7420,8 +7422,10 @@ Files:
 - `main/strategies/search/probabilistic/simple_eul_prob_fill_tester.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_compute_route`
 - `simple_gpu_device`
+- `simple_pftc_device`
 - `simple_polar_matching_bench`
 - `simple_test_utils`
 
@@ -7434,6 +7438,7 @@ Private symbols:
 - `test_flow_fill_gpu` — subroutine
 - `test_flow_fill_standin` — subroutine
 - `test_neigh_match` — subroutine
+- `test_states_behind` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `test_neigh_match::new_bench` — subroutine
@@ -19594,6 +19599,7 @@ Uses:
 
 Public symbols:
 - `pftc_chunk_blocks` — function
+- `pftc_cuts_states` — function
 - `pftc_fold_rows` — function
 - `pftc_match_alive_chunk_bytes` — function
 - `pftc_match_chunk_bytes` — function
@@ -19606,8 +19612,12 @@ Public symbols:
 - `pftc_match_setup` — type
 - `pftc_match_source` — type
 - `pftc_match_work_bytes` — function
+- `pftc_probe_blocks` — function
+- `pftc_rest_blocks` — function
 - `pftc_round_up` — function
 - `pftc_shift_lattice` — type
+- `pftc_state_probe` — function
+- `pftc_states_behind` — function
 
 Private symbols:
 - `match_describe_port` — function
@@ -19745,31 +19755,36 @@ Public symbols:
 - `pftc_match_device_mlx` — type
 
 Private symbols:
+- `copies` — subroutine
 - `describe` — function
 - `drop` — subroutine
 - `failed` — function
 - `fold_table` — subroutine
 - `hold` — subroutine
 - `kill` — subroutine
+- `kill_screen` — subroutine
 - `load` — subroutine
 - `load_refs` — subroutine
 - `match` — subroutine
 - `match_chunk_mlx` — type
 - `match_map_mlx` — type
+- `match_screen_mlx` — type
 - `match_tile_mlx` — type
 - `new` — subroutine
 - `new_kernels` — subroutine
 - `new_map` — subroutine
-- `pad_blk` — function
+- `new_screen` — subroutine
 - `padded_offsets` — function
 - `residuals` — subroutine
 - `screen` — subroutine
+- `screen_states` — subroutine
 - `strip_groups` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `match::collect` — subroutine
 - `match::held_terms` — subroutine
 - `match::kill_tile` — subroutine
+- `match::pack_blocks` — subroutine
 - `match::submit_chunk` — subroutine
 - `match::submit_chunks` — subroutine
 - `match::submit_rows` — subroutine
@@ -21225,6 +21240,7 @@ Files:
 
 Uses:
 - `iso_fortran_env`
+- `simple_defs`
 - `simple_defs_pftc`
 - `simple_pftc_device`
 - `simple_polarft_calc`
@@ -21238,6 +21254,7 @@ Private symbols:
 - `test_hex_lattice` — subroutine
 - `test_pass_lattices` — subroutine
 - `test_screen_shell` — subroutine
+- `test_states_behind` — subroutine
 - `test_work_bytes` — subroutine
 
 ---

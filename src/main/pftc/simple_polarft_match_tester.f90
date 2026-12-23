@@ -2,9 +2,10 @@
 module simple_polarft_match_tester
 use simple_defs_pftc,    only: PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, PFTC_NMAPS,&
     &PFTC_SCREEN_SPACING, PFTC_SCREEN_MAX_SHIFTS, PFTC_SCREEN_MIN_SHIFTS, PFTC_MATCH_NFLIGHT
+use simple_defs,         only: dp
 use iso_fortran_env,     only: int64
 use simple_pftc_device,  only: pftc_shift_lattice, pftc_match_setup, pftc_match_work_bytes, pftc_match_flight_bytes,&
-    &pftc_match_alive_chunk_bytes
+    &pftc_match_alive_chunk_bytes, pftc_state_probe, pftc_states_behind
 use simple_polarft_calc, only: match_screen_shell, hex_shift_count, hex_shift_lattice, match_shift_lattices
 use simple_test_utils,   only: assert_true, assert_int
 implicit none
@@ -19,6 +20,7 @@ contains
         call test_screen_shell()
         call test_pass_lattices()
         call test_work_bytes()
+        call test_states_behind()
     end subroutine run_all_polarft_match_tests
 
     ! the largest distance of a point of the disk of radius from its nearest lattice shift, over a fine grid
@@ -161,5 +163,26 @@ contains
             &pftc_match_flight_bytes(1000_int64, 100_int64, 2, 0_int64) == 3_int64 * HELD,&
             &'a held batch counts once and once more for each of the two tiles'' rows')
     end subroutine test_work_bytes
+
+    ! the states cut after their probes: behind the best by more than the margin in nats at the physical temperature
+    subroutine test_states_behind()
+        real(dp), parameter :: TEMP = 1000.d0
+        logical :: l(3)
+        write(*,'(A)') 'test_states_behind'
+        call assert_int(0,  pftc_state_probe(1), 'one state has no probe')
+        call assert_int(16, pftc_state_probe(2), 'two states'' probes fill a block')
+        call assert_int(10, pftc_state_probe(3), 'three states'' probes lie in a block')
+        call assert_int(8,  pftc_state_probe(9), 'many states keep the least probe')
+        l = pftc_states_behind([0.95, 0.90, 1.05], TEMP, 100.)
+        call assert_true(.not. l(1) .and. .not. l(2) .and. l(3), '50 nats behind goes on, 150 nats behind does not')
+        l = pftc_states_behind([0.95, 0.90, 1.05], 0.5d0 * TEMP, 100.)
+        call assert_true(.not. any(l), 'at half the temperature the same losses are half the nats')
+        l = pftc_states_behind([0.95, 0.90, 1.05], TEMP, 0.)
+        call assert_true(.not. any(l), 'no margin cuts no state')
+        l = pftc_states_behind([huge(1.), 0.90, 0.91], TEMP, 100.)
+        call assert_true(l(1) .and. .not. l(2) .and. .not. l(3), 'a state without a valid pair is behind')
+        l = pftc_states_behind([huge(1.), huge(1.), huge(1.)], TEMP, 100.)
+        call assert_true(.not. any(l), 'without any valid pair no state is')
+    end subroutine test_states_behind
 
 end module simple_polarft_match_tester

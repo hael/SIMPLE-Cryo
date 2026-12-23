@@ -415,12 +415,12 @@ def band(nb, nk, step):
 
 
 def map_dims(S=0, PF=0, NK=0, NKB=0, NB=0, NM=0, EH=0, E1=0, R=0, NBLK=0, T=0, NKH=0, NJ=0, NMS=0, NROT=0, IQ=0,
-             NPAIR=0, NPER=0, NST=0):
-    return ints([S, PF, NK, NKB, NB, NM, EH, E1, R, NBLK, T, NKH, NJ, NMS, NROT, IQ, NPAIR, NPER, NST, 0])
+             NPAIR=0, NPER=0, NST=0, NP=0):
+    return ints([S, PF, NK, NKB, NB, NM, EH, E1, R, NBLK, T, NKH, NJ, NMS, NROT, IQ, NPAIR, NPER, NST, NP])
 
 
-def rows_dims(T=0, R=0, NK=0, NPT=0, NJ=0, NM=0, NROT=0, R0=0, MINP=0, NSP=0, NST=0):
-    return ints([T, R, NK, NPT, NJ, NM, NROT, R0, MINP, NSP, NST, 0])
+def rows_dims(T=0, R=0, NK=0, NPT=0, NJ=0, NM=0, NROT=0, R0=0, MINP=0, NSP=0, NST=0, NP=0):
+    return ints([T, R, NK, NPT, NJ, NM, NROT, R0, MINP, NSP, NST, NP])
 
 
 def case_spec(NC, NH, NM=16, NB=20, NSG=1):
@@ -511,20 +511,45 @@ def case_pool_sort(NSP=20, R=64, NS=64):
             'ints': {'NS': NS, 'NQ': NQ, 'NCH': NCH}}
 
 
-def case_pool_count(NSP=20, R=64, NS=64):
+def case_pool_count(NSP=20, R=64, NS=64, NP=0):
     T, R, NSP, NST, NCH, dist, pq, order, stat = pool_rows(NSP, R, NS)
     return {'inputs': {'dist': ([T, R], dist), 'ord': ([T, R], order), 'stat': ([T * NST * NCH, 2], stat), 'pq': ([T, NQ], pq),
-                       'dims': rows_dims(T=T, R=R, NPT=T, R0=NSP * NST, MINP=6, NSP=NSP, NST=NST)},
+                       'dims': rows_dims(T=T, R=R, NPT=T, R0=NSP * NST, MINP=6, NSP=NSP, NST=NST, NP=NP)},
             'outputs': {'pool': [T, R], 'npool': [T, NST]}, 'grid': T, 'group': T,
             'ints': {'NQ': NQ, 'NSTMAX': NST, 'NS': NS, 'NCH': NCH}}
 
 
-def case_best():
+def case_best(NP=0):
+    # without probes a state's pairs follow the other's; with them each particle's two blocks of probes come first and a
+    # state past its probe has blocks of its own, one of them struck out
     RN, NST, NPER, QCAP = 4, 2, 3, 3
-    res = uniform([24, 8], 0.5, 2., 25)
-    return {'inputs': {'res': ([24, 8], res), 'part': ([QCAP, 4], [0, 0, 0, 5, 1, 3, 0, 5, -1, 0, 0, 0]),
-                       'dims': map_dims(NPER=NPER, NST=NST)},
+    if NP == 0:
+        part = [0, 0, 10, 5, 1, 3, 10, 5, -1, 0, 0, 0]
+        blk = [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 8, 2, 1, 1, 0, 4, 1, 1, 4, 4, 1, 1, 8, 2]
+    else:
+        part = [0, 6, 10, 5, 1, 8, 8, 4, -1, 0, 0, 0]
+        blk = [0, 0, 0, 4, 0, 0, 4, 2, 1, 1, 0, 4, 1, 1, 4, 2, -1, 0, 0, 0, -1, 0, 0, 0,
+               0, 0, 6, 2, -1, 0, 8, 2, 1, 1, 6, 1, 1, 1, 7, 1]
+    nblk = len(blk) // 4
+    return {'inputs': {'res': ([nblk * RN, 8], uniform([nblk * RN, 8], 0.5, 2., 25)), 'part': ([QCAP, 4], part),
+                       'blk': ([nblk, 4], blk), 'dims': map_dims(NPER=NPER, NST=NST, NP=NP)},
             'outputs': {'lst': [QCAP, NST * NPER]}, 'grid': QCAP * NST * 64, 'group': 64, 'ints': {'NS': 64, 'RN': RN}}
+
+
+def case_cut():
+    # the first particle's second state lies behind the margin, the second particle's does not
+    RN, NST, NP, IQ, T, NBLK = 4, 2, 3, 4, 2, 5
+    res = uniform([16, 8], 0.5, 0.6, 50)
+    for i in (3, 4, 5):
+        res[8 * i] += 1.5
+    pq = [0.] * (T * NQ)
+    for t in range(T):
+        pq[t * NQ + IQ + 2] = 10.
+    return {'inputs': {'res': ([16, 8], res), 'part': ([2, 4], [1, 4, 10, 5, 0, 6, 8, 4]),
+                       'blk': ([NBLK, 4], [0, 1, 6, 2, 0, 1, 8, 2, 1, 0, 6, 1, 1, 0, 7, 1, -1, 0, 0, 0]),
+                       'pq': ([T, NQ], pq), 'par': ([8], [0., 0., 0., 0., 10., 0., 0., 0.]),
+                       'dims': map_dims(NBLK=NBLK, IQ=IQ, NST=NST, NP=NP)},
+            'outputs': {'out': [NBLK, 4]}, 'grid': NBLK, 'group': 4, 'ints': {'RN': RN, 'NQ': NQ}}
 
 
 def case_copies(NC, NH, NM=16, NB=12, NSG=1):
@@ -604,7 +629,8 @@ def case_fit(NG):
                        'ang': rnd([NK, PF, 2], -0.15, 0.15, 44), 'ref': rnd([R, NK, PF, 2], -1., 1., 45),
                        'res': ([8, 8], screened(8, S, 2 * PF, 46)), 'lst': ints([1, 3, 6, -1]),
                        'ord': ([T, R], [(5 * i + 2) % R for i in range(T * R)]),
-                       'part': ([QCAP, 4], [2, 0, 4, 2, 0, 1, 4, 2]), 'shm': rnd([S, 4], -2., 2., 47),
+                       'part': ([QCAP, 4], [2, 0, 4, 2, 0, 1, 4, 2]),
+                       'blk': ([2, 4], [0, 2, 0, 4, 1, 0, 0, 4]), 'shm': rnd([S, 4], -2., 2., 47),
                        'cen': rnd([QCAP, 2], -0.5, 0.5, 48), 'pq': rnd([T, NQ], 0.02, 0.08, 49),
                        'par': ([8], [0.4, 3., 0.75, 0.5, 0., 0., 0., 0.]),
                        'dims': map_dims(PF=PF, NK=NK, R=R, NPAIR=PN)},
@@ -656,6 +682,13 @@ def case_prep_clip():
     return {'inputs': {'f': rnd([B, N, N // 2 + 1, 2], -1., 1., 52), 'ps': prep_numbers(B, n), 'dims': ints([N, n, B, 0, 0, 0, 0, 0])},
             'outputs': {'out': [2 * B, n, n // 2 + 1]}, 'grid': 64 * (((n // 2 + 1) * n * B + 63) // 64), 'group': 64,
             'ints': {'NQ': NQP}}
+
+
+def case_prep_gather():
+    # the grid holds two threads past the crop's coefficients
+    N, n, B = 12, 8, 2
+    return {'inputs': {'f': rnd([B, N, N // 2 + 1, 2], -1., 1., 57), 'dims': ints([N, n, B, 0, 0, 0, 0, 0])},
+            'outputs': {'out': [B, n, n // 2 + 1, 2]}, 'grid': B * n * (n // 2 + 1) + 2, 'group': 1, 'ints': {'NQ': NQP}}
 
 
 def case_prep_mask():
@@ -878,8 +911,10 @@ CASES = {
     'simple_match_rows': [lambda: case_rows(16, False), lambda: case_rows(8, False), lambda: case_rows(8, False, 240, 64)],
     'simple_match_rows_wide': [lambda: case_rows(8, True), lambda: case_rows(8, True, 1200, 512)],
     'simple_match_pool_sort': [case_pool_sort, lambda: case_pool_sort(44, 96, 32)],
-    'simple_match_pool_count': [case_pool_count, lambda: case_pool_count(44, 96, 32)],
-    'simple_match_best': [case_best],
+    'simple_match_pool_count': [case_pool_count, lambda: case_pool_count(44, 96, 32),
+                                lambda: case_pool_count(NP=2)],
+    'simple_match_best': [case_best, lambda: case_best(3)],
+    'simple_match_cut': [case_cut],
     'simple_match_copies': [lambda: case_copies(16, 1), lambda: case_copies(8, 2), lambda: case_copies(8, 2, 32, 40)],
     'simple_match_psum': [case_psum],
     'simple_match_ssums': [case_ssums],
@@ -890,6 +925,7 @@ CASES = {
     'simple_match_terms': [case_terms],
     'simple_prep_norm': [case_prep_norm],
     'simple_prep_clip': [case_prep_clip],
+    'simple_prep_gather': [case_prep_gather],
     'simple_prep_mask': [case_prep_mask],
     'simple_prep_polar': [case_prep_polar],
     'simple_prep_power': [case_prep_power],

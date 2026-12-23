@@ -2625,6 +2625,7 @@ digraph module_graph {
   "simple_eul_prob_fill" -> "simple_eul_prob_tab_utils";
   "simple_eul_prob_fill" -> "simple_ori";
   "simple_eul_prob_fill" -> "simple_ori_utils";
+  "simple_eul_prob_fill" -> "simple_pftc_device";
   "simple_eul_prob_fill" -> "simple_pftc_shsrch_grad";
   "simple_eul_prob_fill" -> "simple_polarft_calc";
   "simple_eul_prob_fill" -> "simple_srch_sort_loc";
@@ -2646,8 +2647,10 @@ digraph module_graph {
   "simple_eul_prob_fill_flow" -> "simple_gpu_array_device";
   "simple_eul_prob_fill_flow" -> "simple_pftc_device";
   "simple_eul_prob_fill_flow" -> "simple_polarft_calc";
+  "simple_eul_prob_fill_tester" -> "iso_fortran_env";
   "simple_eul_prob_fill_tester" -> "simple_compute_route";
   "simple_eul_prob_fill_tester" -> "simple_gpu_device";
+  "simple_eul_prob_fill_tester" -> "simple_pftc_device";
   "simple_eul_prob_fill_tester" -> "simple_polar_matching_bench";
   "simple_eul_prob_fill_tester" -> "simple_test_utils";
   "simple_eul_prob_marginal" -> "simple_defs";
@@ -5109,6 +5112,7 @@ digraph module_graph {
   "simple_polarft_corr_tester" -> "simple_sp_project";
   "simple_polarft_corr_tester" -> "simple_test_utils";
   "simple_polarft_match_tester" -> "iso_fortran_env";
+  "simple_polarft_match_tester" -> "simple_defs";
   "simple_polarft_match_tester" -> "simple_defs_pftc";
   "simple_polarft_match_tester" -> "simple_pftc_device";
   "simple_polarft_match_tester" -> "simple_polarft_calc";

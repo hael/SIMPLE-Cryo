@@ -5,7 +5,7 @@ module simple_polarft_mlx_tester
 use, intrinsic :: iso_fortran_env,  only: int64
 use simple_defs,                    only: dp, GIB
 use simple_defs_pftc,               only: PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, PFTC_PAIR_REF,&
-    &PFTC_NMAPS
+    &PFTC_NMAPS, PFTC_STATE_CUT_NATS
 use simple_cmdline,                 only: cmdline
 use simple_compute_route,           only: gpu_route_built
 use simple_forked_process,          only: forked_process, FORK_STATUS_FAILED, FORK_STATUS_STOPPED
@@ -14,14 +14,14 @@ use simple_gpu_device,              only: gpu_session, gpu_device
 use simple_gpu_traffic,             only: gpu_traffic
 use simple_gpu_array_device,        only: gpu_array
 use simple_pftc_device,             only: pftc_match_device, pftc_shift_lattice, pftc_match_setup, pftc_match_rim,&
-    &pftc_match_work_bytes, pftc_match_resident_bytes
+    &pftc_match_work_bytes, pftc_match_resident_bytes, pftc_state_probe
 use simple_polarft_calc,            only: match_work_bytes, match_resident_bytes
 use simple_pftc_device_factory,     only: make_pftc_match_device
 use simple_rnd,                     only: rnd_key, rnd_scope_key, RND_PROG_REFINE3D, RND_PASS_ALIGN
 use simple_string,                  only: string
 use simple_string_utils,            only: int2str
 use simple_test_pftc_match_fixture, only: pftc_match_device_host, match_record, match_agreement, compare_match_records,&
-    &pftc_match_device_plant, MATCH_PLANT_NONE, MATCH_PLANT_CUTOFF, MATCH_PLANT_SPACING, MATCH_PLANT_SHIFT_SCALE
+    &pftc_match_device_plant, MATCH_PLANT_NONE, MATCH_PLANT_CUTOFF, MATCH_PLANT_SPACING, MATCH_PLANT_SHIFT_SCALE, MATCH_PLANT_STATE_CUT
 use simple_test_pftc_ref_fixture,   only: pftc_planted, pftc_planted_spec, PFTC_REF_PLANT_NONE,&
     &pftc_reference, PFTC_REF_PLANT_ROTATION_OFF,&
     &PFTC_REF_PLANT_OTHER_HALF_WEIGHTS, PFTC_REF_PLANT_SCREEN_ROTATIONS
@@ -57,6 +57,10 @@ integer,          parameter :: MATCH_FORM_ALL = 0, MATCH_FORM_ROWS = 1, MATCH_FO
 integer,          parameter :: MATCH_FORM_NOROW_PLANT = 3, MATCH_FORM_ROWS_PLANT = 4
 double precision, parameter :: SCREEN_LOSS_TOL = 4.d-7, SCREEN_WIDTH_TOL = 3.d-3
 double precision, parameter :: FIT_RMS_NATS = 1.d-4, FIT_SHIFT_TOL = 2.d-5
+! three states under a margin that some of the planted particles' states fall behind and others do not, with more
+! pairs refined a state than its probe holds
+integer,          parameter :: NREFINE_CUT = 60
+real,             parameter :: MARGIN_CUT  = 25.
 
 ! one scenario of the device's contract in a process of its own: all but the first must stop, and a stop here
 ! would end the tester
@@ -251,6 +255,7 @@ contains
         call test_gpu_match(spec, 'cropped, one state, 224 rotations', MATCH_FORM_ALL)
         spec = match_spec(36., 80, 96, 2, 'yes ')
         call test_gpu_match(spec, 'cropped, two states, 224 rotations', MATCH_FORM_ALL)
+        call test_gpu_match(match_spec(36., 80, 96, 3, 'yes '), 'three states, those behind a margin cut', MATCH_FORM_ALL, NREFINE_CUT, MARGIN_CUT)
         call test_gpu_match_plants()
         call test_gpu_residuals(match_spec(36., 80, 96, 2, 'yes '), 'cropped, two states')
         call test_gpu_residuals(match_spec(36., 80, 80, 1, 'flip'), 'uncropped, one state')
@@ -299,7 +304,7 @@ contains
         end select
         call fx%calc%adopt_matcher(device)
         call fx%calc%load_matcher(nrefs, [(i, i=1,nrefs)], spec%nspace, spec%nstates, nper, PROJS_NS, sigma_px, radius_disk,&
-            &status, message)
+            &status, message, state_cut=PFTC_STATE_CUT_NATS)
         call assert_int(0, status, 'the stand-in takes the pass; '//label)
         allocate(setup%maps(PFTC_NMAPS))
         do imap = 1, PFTC_NMAPS
@@ -314,6 +319,7 @@ contains
         setup%nper     = nper
         setup%projs_ns = PROJS_NS
         setup%rim      = pftc_match_rim(fx%p%msk_crop, spec%box_crop, spec%box)
+        setup%state_cut = PFTC_STATE_CUT_NATS
         work = pftc_match_work_bytes(setup)
         write(*,'(A,I0,A)') '    work in flight ', work, ' bytes'
         call assert_true(work > GIB / 16 .and. work < 4 * GIB, 'the work lies between the work share''s floor and cap; '//label)
@@ -325,7 +331,7 @@ contains
             call assert_int(0, status, 'the GPU matching device is made; '//label)
             call fx%calc%adopt_matcher(device)
             call fx%calc%load_matcher(nrefs, [(i, i=1,nrefs)], spec%nspace, spec%nstates, nper, PROJS_NS, sigma_px,&
-                &radius_disk, status, message)
+                &radius_disk, status, message, state_cut=PFTC_STATE_CUT_NATS)
             call assert_int(0, status, 'the GPU matching device takes the pass; '//label)
             line = fx%calc%describe_matcher()
             write(*,'(A)') '    '//line
@@ -344,7 +350,7 @@ contains
         call fx%calc%adopt_matcher(device)
         call fx%calc%expect_held(fx%calc%get_nptcls(), budget%work_bytes())
         call fx%calc%load_matcher(nrefs, [(i, i=1,nrefs)], spec%nspace, spec%nstates, nper, PROJS_NS, sigma_px,&
-            &radius_disk, status, message)
+            &radius_disk, status, message, state_cut=PFTC_STATE_CUT_NATS)
         call assert_true(status /= 0, 'a held batch of the work share leaves no room and is refused; '//label)
         if( status /= 0 ) write(*,'(A)') '    '//message
         call fx%calc%drop_matcher
@@ -493,12 +499,14 @@ contains
     ! One planted calculator matched on the stand-in (with ref_plant planted in its reference) and on the GPU device
     ! (with port_plant planted at its load): a third of the particles on the window, a third on the disk under the
     ! prior, a third centred first. l_ran is false where this process cannot use a GPU or the device refused
-    subroutine run_gpu_match( spec, form, ref_plant, port_plant, agree, l_ran, over_tile )
+    subroutine run_gpu_match( spec, form, ref_plant, port_plant, agree, l_ran, over_tile, nrefine_all, state_cut )
         type(pftc_planted_spec), intent(in)  :: spec
         integer,                 intent(in)  :: form, ref_plant, port_plant
         type(match_agreement),   intent(out) :: agree
         logical,                 intent(out) :: l_ran
-        real(dp),                intent(out) :: over_tile ! MLX's peak less the resident bytes over the budget's work share
+        real(dp),                intent(out) :: over_tile   ! MLX's peak less the resident bytes over the budget's work share
+        integer, optional,       intent(in)  :: nrefine_all ! the pairs refined a particle over all states
+        real,    optional,       intent(in)  :: state_cut   ! the margin behind which a state is screened no further
         integer,                  parameter           :: PROJS_NS = 4
         class(pftc_planted),      allocatable, target :: fx
         class(match_record),      allocatable         :: rec_gpu, rec_host
@@ -524,9 +532,10 @@ contains
         scope = rnd_scope_key(20261217_int64, RND_PROG_REFINE3D, RND_PASS_ALIGN, 1)
         call fx%calc%set_rnd_scope(scope)
         nrefs       = spec%nspace * spec%nstates
-        nper        = PROJS_NS
-        if( spec%nstates > 1 ) nper = min(spec%nspace, (PROJS_NS + spec%nstates - 1) / spec%nstates)
-        nrefine    = PROJS_NS
+        nrefine     = PROJS_NS
+        if( present(nrefine_all) ) nrefine = nrefine_all
+        nper        = nrefine
+        if( spec%nstates > 1 ) nper = min(spec%nspace, (nrefine + spec%nstates - 1) / spec%nstates)
         if( form == MATCH_FORM_ROWS .or. form == MATCH_FORM_ROWS_PLANT )then
             nper     = 0
             nrefine = 0
@@ -552,7 +561,8 @@ contains
                 call d%set_ref_plant(ref_plant)
         end select
         call fx%calc%adopt_matcher(device)
-        call fx%calc%load_matcher(nrefs, irefs, spec%nspace, spec%nstates, nper, nrefine, sigma_px, radius_disk, status, message)
+        call fx%calc%load_matcher(nrefs, irefs, spec%nspace, spec%nstates, nper, nrefine, sigma_px, radius_disk, status, message,&
+            &state_cut=state_cut)
         call assert_int(0, status, 'the stand-in takes the pass')
         centring = fx%calc%match_lattice(PFTC_MAP_CENTRING)
         do i = 1, spec%nptcls
@@ -585,7 +595,8 @@ contains
                 call move_alloc(wrapped, device)
             endif
             call fx%calc%adopt_matcher(device)
-            call fx%calc%load_matcher(nrefs, irefs, spec%nspace, spec%nstates, nper, nrefine, sigma_px, radius_disk, status, message)
+            call fx%calc%load_matcher(nrefs, irefs, spec%nspace, spec%nstates, nper, nrefine, sigma_px, radius_disk, status, message,&
+                &state_cut=state_cut)
         endif
         if( status == 0 )then
             call rec_gpu%run(fx%calc, nrefs, spec%nstates, nper * spec%nstates, kinds, priors, norow)
@@ -614,16 +625,27 @@ contains
     end subroutine run_gpu_match
 
     ! the device's stages within their bounds of the reference
-    subroutine test_gpu_match( spec, label, form )
+    subroutine test_gpu_match( spec, label, form, nrefine_all, state_cut )
         type(pftc_planted_spec), intent(in) :: spec
         character(len=*),        intent(in) :: label
         integer,                 intent(in) :: form
+        integer, optional,       intent(in) :: nrefine_all
+        real,    optional,       intent(in) :: state_cut
         type(match_agreement) :: agree
         real(dp)              :: over_tile
+        integer               :: nfull, nleast
         logical               :: l_ran
         write(*,'(A)') 'test_gpu_match: '//label
-        call run_gpu_match(spec, form, PFTC_REF_PLANT_NONE, MATCH_PLANT_NONE, agree, l_ran, over_tile)
+        call run_gpu_match(spec, form, PFTC_REF_PLANT_NONE, MATCH_PLANT_NONE, agree, l_ran, over_tile, nrefine_all, state_cut)
         if( .not. l_ran ) return
+        if( present(nrefine_all) .and. present(state_cut) )then
+            ! full budgets but for the states behind, which refine no more than their probes
+            nfull = spec%nptcls * nrefine_all
+            nleast = nfull - spec%nptcls * (spec%nstates - 1) * (nrefine_all / spec%nstates - pftc_state_probe(spec%nstates))
+            write(*,'(A,I0,A,I0,A,I0)') '    refined ', agree%nrefined, ' pairs, between ', nleast, ' and ', nfull
+            call assert_true(agree%nrefined < nfull, 'some state is behind the margin and refines its probe alone; '//label)
+            call assert_true(agree%nrefined > nleast, 'and some other state than the best is not; '//label)
+        endif
         write(*,'(A,I0,A,I0,A,2(1X,ES9.2),A,I0)') '    rows ', agree%npairs, ', other draws ', agree%nchanged, '; drawn loss rms, max (nats)',&
             &agree%rows_rms, agree%rows_max, '; particles of another pool ', agree%npool
         write(*,'(A,I0,A,I0,A,I0,A,I0,A,2(1X,ES9.2))') '    refined ', agree%nrefined, ', not by the reference ', agree%nmissing,&
@@ -678,6 +700,9 @@ contains
         call assert_true(agree%norow > 0, 'pairs scored that get no row are seen')
         call run_gpu_match(match_spec(36., 80, 96, 1, 'yes '), MATCH_FORM_ROWS_PLANT, PFTC_REF_PLANT_NONE, MATCH_PLANT_NONE, agree, l_ran, over_tile)
         call assert_true(agree%lows_max > LOWS_MAX_NATS, 'the drawn loss given as the least puts the least losses outside their bound')
+        call run_gpu_match(match_spec(36., 80, 96, 3, 'yes '), MATCH_FORM_ALL, PFTC_REF_PLANT_NONE, MATCH_PLANT_STATE_CUT, agree, l_ran, over_tile,&
+            &NREFINE_CUT, MARGIN_CUT)
+        call assert_true(agree%nmissing > 0, 'a device that cuts no state refines pairs the reference does not')
     end subroutine test_gpu_match_plants
 
     ! A batch whose particles are held on the device matches as the same batch whose terms the host hands over: the

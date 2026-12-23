@@ -882,9 +882,9 @@ particle's closest reference over all states and the direction one draw within
 it. The labels stay hard: one state per particle per iteration, one half-map,
 the weighted insertion's extras from the drawn state alone. The table's
 refined-reference budget is split over the states' blocks within the
-per-particle budget `projs_ns`. So every state gets the same number of
-shift-refinement attempts, and no block is left with stored-shift losses only
-because another state leads. Stages 1-2 keep their hill climb over states and directions. The
+per-particle budget `projs_ns`. Every state gets the same first screen, and only a
+state far behind after it is left there (refine3D policy, the states' probe), so no
+block is left with stored-shift losses only because another state leads. Stages 1-2 keep their hill climb over states and directions. The
 annealing tail of the last stage starts when no populated state gained on the
 previous iteration (refine3D policy, the annealing tail), not when the best
 state alone stalls.

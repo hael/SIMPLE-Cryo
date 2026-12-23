@@ -16,6 +16,7 @@ use simple_eul_prob_tab_utils,     only: update_joint_inpl_screen_best, eulprob_
     &shift_needs_disk, disk_radius_px, insert_pose_loss, prob_rnd_scope
 use simple_ori,                    only: ori
 use simple_ori_utils,              only: euler_about_cell
+use simple_pftc_device,            only: pftc_state_probe, pftc_states_behind
 use simple_pftc_shsrch_grad,       only: pftc_shsrch_grad
 use simple_polarft_calc,           only: SHERRSQ, SHIFTMAP_JOINT_INPL_SCREEN, SHIFTMAP_WINDOW, SHIFTMAP_CENTRE, NSHIFTMAPS, shift_ptcl2ref, shift_ref2ptcl,&
     &PFTC_BLOCK_NB
@@ -532,7 +533,8 @@ contains
     end subroutine candidate_pool
 
     ! stage joint in-plane screen: every candidate pair's mode and physical width from the rows of the particle's copies;
-    ! a particle on the centring disk is screened there, then over the window about its optimum
+    ! a particle on the centring disk is screened there, then over the window about its optimum. In the last of its
+    ! screens the states that fall behind on their best references go no further
     subroutine joint_inpl_screen( self, tab, candidates, iptcl_loc, ithr_loc )
         class(eul_prob_fill),      intent(inout) :: self
         class(eul_prob_tab),       intent(inout) :: tab
@@ -543,23 +545,74 @@ contains
         t0 = omp_get_wtime()
         if( candidates%nrw > 0 )then
             call tab%b_ptr%pftc%shiftrows_copies(candidates%imap, iptcl_loc)
-            call screen_rows
             if( candidates%imap == SHIFTMAP_CENTRE )then
+                call screen_rows(1, candidates%nrw)
                 call self%window_about_centre(tab, candidates, iptcl_loc)
                 call tab%b_ptr%pftc%shiftrows_copies(candidates%imap, iptcl_loc, candidates%centre)
-                call screen_rows
+                call screen_states
                 call add_centre(tab, candidates)
+            else
+                call screen_states
             endif
         endif
         self%ts_refine(ithr_loc) = self%ts_refine(ithr_loc) + (omp_get_wtime() - t0)
 
     contains
 
-        subroutine screen_rows
-            call tab%b_ptr%pftc%shiftrows_joint_inpl_screen(candidates%imap, iptcl_loc, candidates%nrw, candidates%rw_ref(1:candidates%nrw), candidates%temp_s,&
-                &candidates%prior_w_map, candidates%temp_s / real(tab%p_ptr%prob_beta, dp), candidates%rw_irot(1:candidates%nrw),&
-                &candidates%rw_xy(:,1:candidates%nrw), candidates%rw_loss(1:candidates%nrw), candidates%rw_sdev(1:candidates%nrw))
+        ! candidates k1 to k2
+        subroutine screen_rows( k1, k2 )
+            integer, intent(in) :: k1, k2
+            if( k2 < k1 ) return
+            call tab%b_ptr%pftc%shiftrows_joint_inpl_screen(candidates%imap, iptcl_loc, k2-k1+1, candidates%rw_ref(k1:k2), candidates%temp_s,&
+                &candidates%prior_w_map, candidates%temp_s / real(tab%p_ptr%prob_beta, dp), candidates%rw_irot(k1:k2),&
+                &candidates%rw_xy(:,k1:k2), candidates%rw_loss(k1:k2), candidates%rw_sdev(k1:k2))
         end subroutine screen_rows
+
+        ! Every candidate with one state. With several, the probe of each state's best candidates first, then the others
+        ! of the states not behind; the others of a state behind leave the candidates
+        subroutine screen_states
+            real    :: lows(tab%nstates)
+            logical :: l_behind(tab%nstates)
+            integer :: is, k, n, nprobe, first(tab%nstates), last(tab%nstates)
+            if( tab%nstates == 1 )then
+                call screen_rows(1, candidates%nrw)
+                return
+            endif
+            ! a state's candidates lie together, its best at the origin first
+            first = 1
+            last  = 0
+            do k = candidates%nrw, 1, -1
+                is = (candidates%rw_ri(k) - 1) / tab%p_ptr%nspace + 1
+                if( last(is) == 0 ) last(is) = k
+                first(is) = k
+            enddo
+            nprobe = pftc_state_probe(tab%nstates)
+            lows   = huge(1.)
+            do is = 1, tab%nstates
+                k = min(last(is), first(is) + nprobe - 1)
+                call screen_rows(first(is), k)
+                if( k >= first(is) ) lows(is) = minval(candidates%rw_loss(first(is):k))
+            enddo
+            l_behind = pftc_states_behind(lows, candidates%temp_s / real(tab%p_ptr%prob_beta, dp), tab%state_cut)
+            n = 0
+            do is = 1, tab%nstates
+                if( l_behind(is) )then
+                    last(is) = min(last(is), first(is) + nprobe - 1)
+                else
+                    call screen_rows(first(is) + nprobe, last(is))
+                endif
+                do k = first(is), last(is)
+                    n = n + 1
+                    candidates%rw_ri(n)   = candidates%rw_ri(k)
+                    candidates%rw_ref(n)  = candidates%rw_ref(k)
+                    candidates%rw_irot(n) = candidates%rw_irot(k)
+                    candidates%rw_xy(:,n) = candidates%rw_xy(:,k)
+                    candidates%rw_loss(n) = candidates%rw_loss(k)
+                    candidates%rw_sdev(n) = candidates%rw_sdev(k)
+                enddo
+            enddo
+            candidates%nrw = n
+        end subroutine screen_states
 
     end subroutine joint_inpl_screen
 

@@ -962,7 +962,7 @@ contains
     end subroutine test_planned_states
 
     ! Three states of 2500 directions at a box of 128 in one part on the M5 (30 cores, 96 GiB, 83.5 GB of it the
-    ! device's). With every chunk of the screen in flight the match would take 8773309952 bytes, but the device never
+    ! device's). With every chunk of the screen in flight the match would take 9675267584 bytes, but the device never
     ! puts more than 4 GiB in flight: the part is charged that, above the largest allocator peak measured on the M5, and
     ! fits 47 GB of headroom. One state of 500 directions takes less than the cap and is charged its own work
     subroutine test_match_work_cap()
@@ -1001,7 +1001,7 @@ contains
         params%l_nthr_absent = .true.
         work = whole_work()
         call part_terms()
-        call assert_true(work == 8773309952_int64, 'three states: the match''s work with every chunk in flight')
+        call assert_true(work == 9675267584_int64, 'three states: the match''s work with every chunk in flight')
         call assert_true(term_bytes(part, 'GPU work') == 4294967296_int64, 'is charged the 4 GiB the device takes at most')
         call assert_true(term_bytes(part, 'GPU references') == 2872760320_int64, 'beside its references')
         call assert_true(part%device_bytes(BATCH) >= MEASURED_PEAK, 'the measured peak of the device is within the charge')

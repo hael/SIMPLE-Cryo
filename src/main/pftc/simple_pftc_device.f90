@@ -3,17 +3,17 @@
 ! default kinds and references as labels: no name of the calculator and none of a GPU library appears here.
 module simple_pftc_device
 use, intrinsic :: iso_fortran_env, only: int64
-use simple_defs,                   only: COSMSKHALFWIDTH
-use simple_defs_pftc,              only: PFTC_MATCH_TILE, PFTC_ORDER_TAIL, PFTC_MATCH_NPB, PFTC_MATCH_QCAP, PFTC_MATCH_RN,&
+use simple_defs,                   only: dp, COSMSKHALFWIDTH
+use simple_defs_pftc,              only: PFTC_DIST_VALID_BELOW, PFTC_MATCH_TILE, PFTC_ORDER_TAIL, PFTC_MATCH_NPB, PFTC_MATCH_QCAP, PFTC_MATCH_RN,&
     &PFTC_MATCH_NFLIGHT, PFTC_MATCH_NROWS, PFTC_MATCH_CHUNK_CUT, PFTC_MAP_CENTRING,&
-    &PFTC_MAP_CENTRED, PFTC_NMAPS
+    &PFTC_MAP_CENTRED, PFTC_NMAPS, PFTC_STATE_PROBE_MIN
 use simple_gpu_array_device,       only: gpu_array
 implicit none
 
 public :: pftc_shift_lattice, pftc_match_setup, pftc_match_source, pftc_match_device
-public :: pftc_round_up, pftc_match_rim, pftc_match_domain, pftc_fold_rows, pftc_chunk_blocks, pftc_match_rows_bytes,&
+public :: pftc_round_up, pftc_match_rim, pftc_match_domain, pftc_fold_rows, pftc_chunk_blocks, pftc_probe_blocks, pftc_rest_blocks, pftc_match_rows_bytes,&
     &pftc_match_chunk_bytes, pftc_match_flight_bytes, pftc_match_alive_chunk_bytes, pftc_match_work_bytes,&
-    &pftc_match_resident_bytes
+    &pftc_match_resident_bytes, pftc_state_probe, pftc_states_behind, pftc_cuts_states
 public :: PFTC_POOL_STATE_CAP
 private
 
@@ -38,8 +38,9 @@ end type pftc_shift_lattice
 ! What a pass loads once for the match of its batches: the rings and the band, the box the shifts are measured
 ! in, the references' outer radius in that box's pixels, the references as nspace directions by nstates states,
 ! the pairs refined a particle and state (none: a pass of rows alone, whose tiles name no lattice and whose rows
-! come with their least losses), the pairs refined a particle over all states, the lattices, and the largest
-! batch the pass holds on the device (nheld particles in held_bytes; none: the terms come by gather)
+! come with their least losses), the pairs refined a particle over all states, the lattices, the largest batch
+! the pass holds on the device (nheld particles in held_bytes; none: the terms come by gather), and the margin in
+! nats behind which a state is screened no further than its probe (0: every state's whole pool is screened)
 type :: pftc_match_setup
     type(pftc_shift_lattice), allocatable :: maps(:)
     integer(int64)                        :: held_bytes = 0_int64
@@ -52,6 +53,7 @@ type :: pftc_match_setup
     integer                               :: projs_ns   = 0
     integer                               :: nheld      = 0
     real                                  :: rim        = 0.
+    real                                  :: state_cut  = 0.
 end type pftc_match_setup
 
 ! The host's side of a match: the device asks it for a tile's particles and hands it the tile's results, each
@@ -262,12 +264,50 @@ contains
         if( .not. weighted ) pftc_fold_rows = pftc_round_up(pftc_fold_rows, 16)
     end function pftc_fold_rows
 
+    ! the references of a state's pool screened before any state is cut: as many as fill a block over the states, at least
+    ! PFTC_STATE_PROBE_MIN; 0 with one state, whose pool is screened whole
+    pure integer function pftc_state_probe( nstates )
+        integer, intent(in) :: nstates
+        pftc_state_probe = 0
+        if( nstates > 1 ) pftc_state_probe = max(PFTC_STATE_PROBE_MIN, PFTC_MATCH_RN / nstates)
+    end function pftc_state_probe
+
+    ! whether setup's pass screens a probe of every state before it goes on with those not behind
+    pure logical function pftc_cuts_states( setup )
+        type(pftc_match_setup), intent(in) :: setup
+        pftc_cuts_states = setup%state_cut > 0. .and. setup%nstates > 1
+    end function pftc_cuts_states
+
+    ! The states whose probe's least loss lies more than margin nats at the temperature temp behind the least of all: they
+    ! are screened no further. A margin of 0 cuts none, nor does a particle without a finite loss
+    pure function pftc_states_behind( lows, temp, margin ) result( l_behind )
+        real,     intent(in) :: lows(:), margin
+        real(dp), intent(in) :: temp
+        logical :: l_behind(size(lows))
+        l_behind = .false.
+        if( margin <= 0. ) return
+        if( minval(lows) >= PFTC_DIST_VALID_BELOW ) return
+        l_behind = (real(lows, dp) - real(minval(lows), dp)) * temp > real(margin, dp)
+    end function pftc_states_behind
+
+    ! the blocks of the probes of one particle's states
+    pure integer function pftc_probe_blocks( nstates )
+        integer, intent(in) :: nstates
+        pftc_probe_blocks = pftc_round_up(nstates * pftc_state_probe(nstates), PFTC_MATCH_RN) / PFTC_MATCH_RN
+    end function pftc_probe_blocks
+
+    ! the blocks a state's pool of n references takes past its probe; with one state the pool's
+    pure integer function pftc_rest_blocks( n, nstates )
+        integer, intent(in) :: n, nstates
+        pftc_rest_blocks = pftc_round_up(max(0, n - pftc_state_probe(nstates)), PFTC_MATCH_RN) / PFTC_MATCH_RN
+    end function pftc_rest_blocks
+
     ! the blocks of a chunk of the screen on s shifts and nms fold rows, cut to PFTC_MATCH_CHUNK_CUT of its rows: a
-    ! whole pool of all r references always fits
-    pure integer function pftc_chunk_blocks( r, s, nms )
-        integer, intent(in) :: r, s, nms
-        pftc_chunk_blocks = max(r / PFTC_MATCH_RN, min(512, int(PFTC_MATCH_CHUNK_CUT / (16_int64 * int(s, int64) *&
-            &int(PFTC_MATCH_RN, int64) * int(nms, int64)))))
+    ! whole pool of all nspace references of the nstates states always fits, its probes apart
+    pure integer function pftc_chunk_blocks( nspace, nstates, s, nms )
+        integer, intent(in) :: nspace, nstates, s, nms
+        pftc_chunk_blocks = max(pftc_round_up(nspace * nstates, PFTC_MATCH_RN) / PFTC_MATCH_RN, nstates * pftc_rest_blocks(nspace, nstates),&
+            &min(512, int(PFTC_MATCH_CHUNK_CUT / (16_int64 * int(s, int64) * int(PFTC_MATCH_RN, int64) * int(nms, int64)))))
     end function pftc_chunk_blocks
 
     ! the bytes of a tile's rows: its particles' transforms, their entries and power terms, the sums against the r
@@ -280,13 +320,16 @@ contains
     end function pftc_match_rows_bytes
 
     ! the bytes of a chunk of the screen on a lattice of s shifts whose band has ne entries, in nblk blocks of nms fold
-    ! rows, with npair refined pairs a particle
-    pure integer(int64) function pftc_match_chunk_bytes( s, ne, nblk, nms, npair )
-        integer, intent(in) :: s, ne, nblk, nms, npair
+    ! rows, with npair refined pairs a particle; nprobe blocks more hold the states' probes (0 with one state), whose
+    ! records are joined with the others'
+    pure integer(int64) function pftc_match_chunk_bytes( s, ne, nblk, nprobe, nms, npair )
+        integer, intent(in) :: s, ne, nblk, nprobe, nms, npair
+        integer(int64) :: nslots
+        nslots = int((nblk + nprobe) * PFTC_MATCH_RN, int64)
         pftc_match_chunk_bytes = 8_int64 * int(s, int64) * int(PFTC_MATCH_QCAP, int64) * int(ne, int64) +&
-            &16_int64 * int(s, int64) * int(nblk * PFTC_MATCH_RN, int64) * int(nms, int64) +&
-            &int(nblk * PFTC_MATCH_RN, int64) * int(8 * PFTC_MATCH_NPB + 32, int64) +&
+            &16_int64 * int(s, int64) * nslots * int(nms, int64) + nslots * int(8 * PFTC_MATCH_NPB + 32, int64) +&
             &32_int64 * int(max(1, npair), int64) * int(PFTC_MATCH_QCAP, int64)
+        if( nprobe > 0 ) pftc_match_chunk_bytes = pftc_match_chunk_bytes + 32_int64 * nslots
     end function pftc_match_chunk_bytes
 
     ! the work in flight beside a batch of held bytes the device holds for the match: the batch, the rows of the
@@ -320,13 +363,15 @@ contains
         type(pftc_match_setup), intent(in) :: setup
         integer, allocatable :: koff(:), kmin(:)
         integer(int64) :: chunks(PFTC_NMAPS)
-        integer        :: nk, nb, ne, r, imap, nbm, s, nms
+        integer        :: nk, nb, ne, r, imap, nbm, s, nms, nprobe
         real           :: box2
         box2 = real(setup%box / 2)
         nk   = setup%kfromto(2) - setup%kfromto(1) + 1
         r    = pftc_round_up(setup%nspace * setup%nstates, PFTC_MATCH_RN)
         call pftc_match_domain(setup%pftsz, setup%rim, box2, setup%kfromto(1), nk, nb, koff, kmin)
         ne     = koff(nb+1)
+        nprobe = 0
+        if( pftc_cuts_states(setup) ) nprobe = PFTC_MATCH_QCAP * pftc_probe_blocks(setup%nstates)
         chunks = 0_int64
         if( allocated(setup%maps) )then
             do imap = 1, size(setup%maps)
@@ -335,8 +380,8 @@ contains
                     &setup%maps(imap)%kstop - setup%kfromto(1) + 1, nbm, koff, kmin)
                 s            = pftc_round_up(setup%maps(imap)%nsh, 16)
                 nms          = pftc_fold_rows(nbm, .true.)
-                chunks(imap) = pftc_match_chunk_bytes(s, koff(nbm+1), pftc_chunk_blocks(r, s, nms), nms,&
-                    &setup%nper * setup%nstates)
+                chunks(imap) = pftc_match_chunk_bytes(s, koff(nbm+1), pftc_chunk_blocks(setup%nspace, setup%nstates, s, nms),&
+                    &nprobe, nms, setup%nper * setup%nstates)
             enddo
         endif
         nbytes = pftc_match_flight_bytes(pftc_match_rows_bytes(setup%pftsz, nk, ne, pftc_fold_rows(nb, .true.), r),&

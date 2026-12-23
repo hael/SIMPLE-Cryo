@@ -616,9 +616,20 @@ active state the budget is split over the states' blocks (2026-11-05):
 more in all. The window search refines each block's best. The polar shift map
 keeps its joint in-plane screen's candidate pool size (up to rounding), takes each block's share of it at
 the origin, tracks the screen's width cutoff per block and refines each block's
-share of its own screen. So every block gets the same number of screen and
-refinement attempts, and no block is left with stored-shift losses only because
-another state leads. With one state the split is the identity. The polar shift map records a
+share of its own screen. The screen has two steps when there are several active states
+(2026-12-23, both compute routes, no key). Every block's probe, its best references at the
+origin, is screened first: as many as fill 32 over the states and at least
+`PFTC_STATE_PROBE_MIN` (`pftc_state_probe`: 16 a state for two states, 10 for three, 8 from
+four on). A state whose probe's least loss lies more than `PFTC_STATE_CUT_NATS` nats at the
+physical temperature of the screen's band behind the best state's is screened no further
+(`pftc_states_behind`); it keeps its row and refines from its probe alone. The others get the
+rest of their share. So every block gets the same first screen and no block is left with
+stored-shift losses only because another state leads at the origin, whose loss does not tell
+the states apart early on. The rule looks at one particle in one iteration: nothing is carried
+over, and a particle on the centring disk is screened there with its whole pool, the rule applying
+to the window that follows. The measurements are in the
+[note](../../notes/planned/state_probe_cut.md). With one state the split is the identity and
+nothing is cut. The polar shift map records a
 refinement only where it beats the stored shift's distance (a rule kept for the
 single-state results), so a block can end without a recorded refinement for a
 particle; the fill harness checks each block's share and the budget

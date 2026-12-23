@@ -192,10 +192,10 @@
 | `simple_error` | fileio/simple_error.f90 | 3 |
 | `simple_estimate_ssnr` | utils/filter/simple_estimate_ssnr.f90 | 19 |
 | `simple_euclid_sigma2` | main/sigma2/simple_euclid_sigma2.f90 | 23 |
-| `simple_eul_prob_fill` | main/strategies/search/probabilistic/simple_eul_prob_fill.f90 | 38 |
+| `simple_eul_prob_fill` | main/strategies/search/probabilistic/simple_eul_prob_fill.f90 | 39 |
 | `simple_eul_prob_fill_blocks` | main/strategies/search/probabilistic/simple_eul_prob_fill_blocks.f90 | 4 |
 | `simple_eul_prob_fill_flow` | main/strategies/search/probabilistic/simple_eul_prob_fill_flow.f90 | 10 |
-| `simple_eul_prob_fill_tester` | main/strategies/search/probabilistic/simple_eul_prob_fill_tester.f90 | 7 |
+| `simple_eul_prob_fill_tester` | main/strategies/search/probabilistic/simple_eul_prob_fill_tester.f90 | 8 |
 | `simple_eul_prob_marginal` | main/strategies/search/probabilistic/simple_eul_prob_marginal.f90 | 11 |
 | `simple_eul_prob_tab` | main/strategies/search/probabilistic/simple_eul_prob_tab.f90<br>main/strategies/search/probabilistic/simple_eul_prob_tab_fill.f90 | 40 |
 | `simple_eul_prob_tab2D` | main/strategies/search/probabilistic/simple_eul_prob_tab2D.f90 | 45 |
@@ -501,10 +501,10 @@
 | `simple_persistent_worker_server` | utils/persistent_worker/simple_persistent_worker_server.f90 | 27 |
 | `simple_persistent_worker_server_tester` | utils/persistent_worker/simple_persistent_worker_server_tester.f90 | 21 |
 | `simple_pftc_api` | main/apis/simple_pftc_api.f90 | 0 |
-| `simple_pftc_device` | main/pftc/simple_pftc_device.f90 | 23 |
+| `simple_pftc_device` | main/pftc/simple_pftc_device.f90 | 28 |
 | `simple_pftc_device_factory` | main/pftc/simple_pftc_device_factory.f90 | 1 |
 | `simple_pftc_inplane_tester` | main/pftc/simple_pftc_inplane_tester.f90 | 42 |
-| `simple_pftc_match_device_mlx` | main/pftc/mlx/simple_pftc_match_device_mlx.f90 | 23 |
+| `simple_pftc_match_device_mlx` | main/pftc/mlx/simple_pftc_match_device_mlx.f90 | 27 |
 | `simple_pftc_shsrch_grad` | main/pftc/simple_pftc_shsrch_grad.f90<br>main/pftc/simple_pftc_shsrch_grad_tester.f90 | 58 |
 | `simple_pftc_srch_api` | main/apis/simple_pftc_srch_api.f90 | 0 |
 | `simple_pftc_view_device` | main/pftc/simple_pftc_view_device.f90 | 8 |
@@ -527,7 +527,7 @@
 | `simple_polarft_calc` | main/pftc/simple_polarft_access.f90<br>main/pftc/simple_polarft_block.f90<br>main/pftc/simple_polarft_calc.f90<br>main/pftc/simple_polarft_core.f90<br>main/pftc/simple_polarft_corr.f90<br>main/pftc/simple_polarft_ctf.f90<br>main/pftc/simple_polarft_geom.f90<br>main/pftc/simple_polarft_match.f90<br>main/pftc/simple_polarft_memo.f90<br>main/pftc/simple_polarft_mirr_tester.f90<br>main/pftc/simple_polarft_ops_io.f90<br>main/pftc/simple_polarft_shiftmap.f90<br>main/pftc/simple_polarft_shiftmap_tester.f90<br>main/pftc/simple_polarft_shiftrows.f90<br>main/pftc/simple_polarft_shiftrows_tester.f90 | 410 |
 | `simple_polarft_cont_calc` | main/pftc/simple_polarft_cont_calc.f90<br>main/pftc/simple_polarft_cont_calc_tester.f90 | 52 |
 | `simple_polarft_corr_tester` | main/pftc/simple_polarft_corr_tester.f90 | 22 |
-| `simple_polarft_match_tester` | main/pftc/simple_polarft_match_tester.f90 | 6 |
+| `simple_polarft_match_tester` | main/pftc/simple_polarft_match_tester.f90 | 7 |
 | `simple_polarft_mlx_tester` | main/pftc/simple_polarft_mlx_tester.f90 | 21 |
 | `simple_pose_student` | main/learn/simple_pose_student.f90<br>main/learn/simple_pose_student_tester.f90 | 57 |
 | `simple_pose_student_align` | main/strategies/parallelization/simple_pose_student_align.f90 | 4 |

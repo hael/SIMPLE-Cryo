@@ -33,6 +33,14 @@ half a step at three rotations, and the loss there (`PFTC_FIT_*`). The CPU route
 double-precision reference of the tests is (section 6), and against the CPU route the search is judged by rule:
 a particle's best loss worse by more than one nat for at most 1 % of particles and for fewer than better.
 
+*Several states.* The dense table's rule for a state that falls behind (refine3D policy, the states' probe) is one
+rule for both routes, its size and margin in `simple_defs_pftc.f90` and the port; the table holds the margin
+(`eul_prob_tab%state_cut`) and hands it to the device at the load (`state_cut` of the set-up; 0, as the neighbourhood
+table leaves it, cuts nothing). On the device nothing returns to the host in between: a chunk's graph screens the
+probes, a small kernel strikes out the other blocks of the states behind (`CUT_SRC`), the second screen skips them,
+and the best pairs and the fits read both screens' records joined. The pool lists the states' probes first, and a
+block past them holds one state's references only.
+
 *What stays the host's.* The seeds, the temperatures, the keyed variates (one a pair, `RND_FAM_INPL`), the table's
 keep rule and the assignment. For a tile the host gathers once what does not depend on a reference: each
 particle's transform under its transfer function with the half's weights, its weighted transfer function, its
@@ -281,7 +289,8 @@ What a match holds alive is counted at the load: the rows of the tiles alive at 
 spectra, sums and rows) and the screen's chunks in flight. A chunk is at most 32 particles of a tile with their
 pools, cut in blocks of 32 references, and counts every array alive while it is screened: a centred tile's chunk
 holds the centring lattice's beside the centred lattice's, every other tile's its lattice's alone
-(`pftc_match_alive_chunk_bytes`); a lattice of many shifts with the whole pool (the prior's
+(`pftc_match_alive_chunk_bytes`); the states' probes are blocks beside those of the pools (a tenth more over three
+states); a lattice of many shifts with the whole pool (the prior's
 disk of streptavidin: 544 to 592 shifts, 0.9 to 1.1 GB a chunk) is why the work share's cap is above the tile's.
 Up to three chunks are in flight (`eval` is asynchronous and nothing waits a tile); the load lowers that number
 until the rows and the chunks fit the work share, and refuses the pass by a status when one chunk does not. A

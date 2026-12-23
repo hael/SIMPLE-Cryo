@@ -7,7 +7,8 @@ use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_positive_inf, ieee_is_
 use simple_defs,                   only: sp, dp
 use simple_defs_pftc,              only: PFTC_NTILE, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, PFTC_MATCH_TILE, PFTC_TILE_HALF, PFTC_TILE_MAP, PFTC_TILE_CENTRING, PFTC_TILE_COUNT,&
     &PFTC_NSCALARS, PFTC_SC_TEMP, PFTC_SC_BAND, PFTC_SC_CENTRING, PFTC_NPAIR, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X,&
-    &PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH, PFTC_PAIR_NODE, PFTC_PAIR_SCREEN, PFTC_PAIR_NODE_BASE
+    &PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH, PFTC_PAIR_NODE, PFTC_PAIR_SCREEN, PFTC_PAIR_NODE_BASE,&
+    &PFTC_STATE_PROBE_MIN, PFTC_MATCH_RN
 use simple_pftc_device,            only: pftc_match_device, pftc_match_setup, pftc_match_source, pftc_shift_lattice
 use simple_polarft_calc,           only: polarft_calc
 use simple_gpu_array_device,       only: gpu_array
@@ -15,7 +16,8 @@ use simple_test_pftc_ref_fixture,  only: pftc_reference, reference_draw, referen
 implicit none
 
 public :: pftc_match_device_host, match_record, match_agreement, compare_match_records
-public :: pftc_match_device_plant, MATCH_PLANT_NONE, MATCH_PLANT_CUTOFF, MATCH_PLANT_SPACING, MATCH_PLANT_SHIFT_SCALE
+public :: pftc_match_device_plant, MATCH_PLANT_NONE, MATCH_PLANT_CUTOFF, MATCH_PLANT_SPACING, MATCH_PLANT_SHIFT_SCALE,&
+    &MATCH_PLANT_STATE_CUT
 private
 
 type, extends(pftc_match_device) :: pftc_match_device_host
@@ -43,6 +45,7 @@ integer, parameter :: MATCH_PLANT_NONE        = 0
 integer, parameter :: MATCH_PLANT_CUTOFF      = 1 ! the references' rim taken on the uncropped box
 integer, parameter :: MATCH_PLANT_SPACING     = 2 ! the window's lattice at twice its spacing
 integer, parameter :: MATCH_PLANT_SHIFT_SCALE = 3 ! the shifts' phases not scaled to the crop
+integer, parameter :: MATCH_PLANT_STATE_CUT   = 4 ! no state is cut
 
 ! a device behind the port with one error planted in what the port hands it at the load
 type, extends(pftc_match_device) :: pftc_match_device_plant
@@ -297,6 +300,9 @@ contains
                 bad%maps(1)%sh   = 2. * setup%maps(1)%sh
                 bad%maps(1)%step = 2. * setup%maps(1)%step
                 call self%inner%load(bad, ang, refs, status, message)
+            case( MATCH_PLANT_STATE_CUT )
+                bad%state_cut = 0.
+                call self%inner%load(bad, ang, refs, status, message)
             case( MATCH_PLANT_SHIFT_SCALE )
                 call self%inner%load(bad, ang / self%crop, refs, status, message)
             case default
@@ -383,8 +389,8 @@ contains
         real(dp),              allocatable :: row(:), drawn(:), scr(:,:)
         integer,               allocatable :: irots(:,:), npool(:,:), iptcls(:), pool(:), ip(:), scr_node(:), scr_rot(:), tr(:)
         type(pftc_shift_lattice) :: lat
-        real(dp)                 :: dist, dmin, centre(2), loss, crit, sdev, shift(2), len, best
-        integer                  :: it, n, q, r, nrefs, nk, irot, imap, icen, nblk, s, l, kbest, node, ncap, jbest, nfit
+        real(dp)                 :: dist, dmin, centre(2), loss, crit, sdev, shift(2), len, best, gap
+        integer                  :: nprobe, it, n, q, r, nrefs, nk, irot, imap, icen, nblk, s, l, kbest, node, ncap, jbest, nfit
         logical, allocatable :: taken(:)
         status  = 0
         message = ''
@@ -491,8 +497,19 @@ contains
                         &real(scalars(PFTC_SC_BAND+2,q), dp), real(scalars(PFTC_SC_BAND+3,q), dp), scr_node(l), scr_rot(l), scr(1,l), crit,&
                         &scr(2,l))
                 enddo
-                ! each state's best by the screen's loss, fitted
+                ! each state's best by the screen's loss, fitted; of a state behind the margin after its first pooled
+                ! references, those alone
                 taken = .false.
+                if( self%setup%state_cut > 0. .and. self%setup%nstates > 1 )then
+                    nprobe = min(nblk, max(PFTC_STATE_PROBE_MIN, PFTC_MATCH_RN / self%setup%nstates))
+                    do s = 1, self%setup%nstates
+                        gap = minval(scr(1,(s-1)*nblk+1:(s-1)*nblk+nprobe))
+                        do r = 1, self%setup%nstates
+                            if( (gap - minval(scr(1,(r-1)*nblk+1:(r-1)*nblk+nprobe))) * real(scalars(PFTC_SC_BAND+2,q), dp) >&
+                                &real(self%setup%state_cut, dp) ) taken((s-1)*nblk+nprobe+1:s*nblk) = .true.
+                        enddo
+                    enddo
+                endif
                 do s = 1, self%setup%nstates
                     do nfit = 1, min(self%setup%nper, nblk)
                         kbest = 0

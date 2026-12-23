@@ -2,12 +2,14 @@
 ! The benchmark's fill harness (synthetic references and planted particles at small polar sizes, the map path) runs
 ! the batch pipeline through the block fill and through the matching device's fill.
 module simple_eul_prob_fill_tester
-use simple_compute_route,        only: gpu_route_built
-use simple_gpu_device,           only: gpu_device
-use simple_polar_matching_bench, only: polar_matching_bench, pmb_fill_result, compare_fill_results, kill_fill_result, &
+use, intrinsic :: iso_fortran_env, only: int64
+use simple_compute_route,          only: gpu_route_built
+use simple_gpu_device,             only: gpu_device
+use simple_polar_matching_bench,   only: polar_matching_bench, pmb_fill_result, compare_fill_results, kill_fill_result, &
     &pmb_fill_closeness, fill_results_closeness, PMB_ROUTE_3D_DENSE, PMB_NDIFF, PMB_DEVICE_MATCH_HOST, PMB_DEVICE_MATCH_GPU,&
     &PMB_ROUTE_3D_NEIGH, PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM
-use simple_test_utils,           only: assert_true, assert_int
+use simple_pftc_device,            only: pftc_state_probe
+use simple_test_utils,             only: assert_true, assert_int
 implicit none
 private
 public :: run_all_eul_prob_fill_tests, run_all_eul_prob_fill_matrix_tests
@@ -29,6 +31,8 @@ contains
     subroutine run_all_eul_prob_fill_tests()
         write(*,'(A)') '**** running all fill tests ****'
         call test_flow_fill_standin(1, NSPACE_FLOW_FAST, 6, .false.)
+        call test_states_behind(3, NSPACE_FLOW, 36) ! enough particles for every state to have a population, pools larger than a probe
+        call test_states_behind(1, NSPACE_FLOW_FAST, 6)
         call test_neigh_match(PMB_ROUTE_3D_NEIGH, 'snhc', 1, NSPACE_FLOW_FAST, 6, .false.)
         call test_neigh_match(PMB_ROUTE_3D_STATE, '', 1, NSPACE_FLOW_FAST, 6, .false.)
     end subroutine run_all_eul_prob_fill_tests
@@ -255,6 +259,54 @@ contains
         call bench%kill
         deallocate(bench)
     end subroutine test_flow_fill_standin
+
+    ! The host's fill under a margin on the states, against the same fill without one. Under a vanishing margin every
+    ! state but the one ahead keeps its probe alone, which gives the pairs screened exactly, and the pairs of the state
+    ! ahead are the same bytes. A margin no state reaches, and any with one state,
+    ! changes nothing
+    subroutine test_states_behind( nstates, nspace, nptcls )
+        integer, intent(in) :: nstates, nspace, nptcls
+        class(polar_matching_bench), allocatable, target :: bench
+        type(pmb_fill_result) :: whole, cut, wide
+        integer(int64)        :: nexpected
+        integer               :: ndiff(PMB_NDIFF), i, is, r1, r2, nsame
+        write(*,'(A,I0,A)') 'test_states_behind, ', nstates, ' state(s)'
+        allocate(bench)
+        call bench%new(nspace, nstates, nptcls, 1, .true., .false., .false., 0, fills_route=PMB_ROUTE_3D_DENSE, small=.true.,&
+            &planted=.true.)
+        call bench%run_fill(1, nptcls, 1, whole, state_cut=0.)
+        call bench%run_fill(1, nptcls, 1, cut,   state_cut=1.e-6)
+        call bench%run_fill(1, nptcls, 1, wide,  state_cut=1.e30)
+        write(*,'(A,3(1X,I0))') '    pairs screened without a margin, under a vanishing one, under a margin out of reach:', whole%nscreened,&
+            &cut%nscreened, wide%nscreened
+        call compare_fill_results(whole, wide, ndiff)
+        call assert_true(all(ndiff == 0) .and. whole%nscreened == wide%nscreened, 'a margin no state reaches changes nothing')
+        if( nstates == 1 )then
+            call compare_fill_results(whole, cut, ndiff)
+            call assert_true(all(ndiff == 0) .and. whole%nscreened == cut%nscreened, 'one state is never cut')
+        else
+            nexpected = whole%nscreened / nstates + int(nptcls * (nstates - 1) * pftc_state_probe(nstates), int64)
+            call assert_true(nexpected < whole%nscreened, 'the pools are larger than the probes')
+            call assert_true(cut%nscreened == nexpected, 'the states behind are screened no further than their probes, the one ahead whole')
+            nsame = 0
+            do i = 1, nptcls
+                do is = 1, nstates
+                    r1 = (is - 1) * nspace + 1
+                    r2 = is * nspace
+                    if( all(whole%dists(r1:r2,i) == cut%dists(r1:r2,i)) .and. all(whole%shifts(:,r1:r2,i) == cut%shifts(:,r1:r2,i)) )then
+                        nsame = nsame + 1
+                        exit
+                    endif
+                enddo
+            enddo
+            call assert_int(nptcls, nsame, 'the pairs of every particle''s state ahead are the same bytes')
+        endif
+        call kill_fill_result(whole)
+        call kill_fill_result(cut)
+        call kill_fill_result(wide)
+        call bench%kill
+        deallocate(bench)
+    end subroutine test_states_behind
 
     ! The fill on the GPU's matching device, nstates states (skipped where this process cannot use one): the table
     ! at one thread, the same again, and at a team of four are the same bytes. Against the stand-in's table: the

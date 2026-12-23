@@ -179,6 +179,9 @@ decides.
 
 ### 4.2 Per-state screen and polish at constant cost (ruling of 2026-11-04)
 
+Since 2026-12-23 the dense table's screen gives every state the same first search and the rest only to the states not
+far behind after it ([note](../planned/state_probe_cut.md)).
+
 Every active state's block is built the same way, within the current
 per-particle refinement budget, so that no block is starved and the cost stays
 today's:

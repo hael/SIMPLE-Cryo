@@ -117,6 +117,7 @@ type :: pmb_fill_result
     integer               :: nptcls   = 0, nrefs = 0, nentries = 0 ! the rows' entries (dense: references x particles; sparse: candidates)
     integer               :: projs_ns  = 0       ! the dense 3D fill's refined-reference budget (the iteration's model)
     integer(int64)        :: ncentring = 0_int64 ! the pairs the fill screened on the centring disk
+    integer(int64)        :: nscreened = 0_int64 ! the pairs the dense 3D fill's host route kept of its joint in-plane screen
 end type pmb_fill_result
 
 ! How two fills' tables agree as numbers (fill_results_closeness): identities counted apart from values, a value's
@@ -1965,7 +1966,7 @@ contains
     ! is changed as a commit would change it (their distances, states, classes and shift increments), so that the
     ! later parts' rows show whether a fill reads other particles' outputs (the input-boundary regression of the
     ! iteration's model); the field is restored afterwards.
-    subroutine run_fill( self, nthr, batchsz, nparts, res, l_perturb, l_flow )
+    subroutine run_fill( self, nthr, batchsz, nparts, res, l_perturb, l_flow, state_cut )
         use simple_eul_prob_tab,       only: eul_prob_tab
         use simple_eul_prob_tab_neigh, only: eul_prob_tab_neigh
         use simple_eul_prob_tab2D,     only: eul_prob_tab2D
@@ -1979,6 +1980,7 @@ contains
         type(pmb_fill_result),                 intent(inout) :: res
         logical,                     optional, intent(in)    :: l_perturb
         logical,                     optional, intent(in)    :: l_flow
+        real,                        optional, intent(in)    :: state_cut ! the dense table's margin on the states (nats)
         type(eul_prob_tab),       allocatable :: tab3D
         type(eul_prob_tab_neigh), allocatable :: tabnb
         type(eul_prob_tab2D),     allocatable :: tab2D
@@ -2033,6 +2035,7 @@ contains
                     call tab3D%new_pipeline(self%params, self%build, pinds)
                     call give_flow_fill(tab3D)
                     call tab3D%set_iteration_model(projs_ns_model, sigma2_model)
+                    if( present(state_cut) ) tab3D%state_cut = state_cut
                     call load_flow_fill(tab3D)
                     call tab3D%set_insert_cone(cone)
                     call tab3D%open_assignment(nglob=self%nptcls, rank0=ioff)
@@ -2046,6 +2049,7 @@ contains
                     enddo
                     call tab3D%close_assignment
                     call gather_tab3D(tab3D)
+                    res%nscreened = res%nscreened + tab3D%fill_profile%joint_inpl_screens
                     call tab3D%kill
                     deallocate(tab3D)
                 case(PMB_ROUTE_3D_NEIGH, PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM)
@@ -2274,7 +2278,8 @@ contains
         res%nptcls   = 0
         res%nrefs    = 0
         res%nentries = 0
-        res%projs_ns = 0
+        res%projs_ns  = 0
+        res%nscreened = 0_int64
     end subroutine kill_fill_result
 
     ! the counts of differing entries between two fill results, by particle and reference identity: the rows'

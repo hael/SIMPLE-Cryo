@@ -76,7 +76,8 @@ contains
         nper = tab%projs_ns_model
         if( tab%nstates > 1 ) nper = min(tab%p_ptr%nspace, (tab%projs_ns_model + tab%nstates - 1) / tab%nstates)
         call tab%b_ptr%pftc%load_matcher(tab%nrefs, irefs, tab%p_ptr%nspace, tab%nstates, nper, tab%projs_ns_model,&
-            &tab%p_ptr%shift_sigma / tab%p_ptr%smpd, disk_radius_px(tab%p_ptr%shift_sigma, tab%p_ptr%smpd, tab%p_ptr%box), status, message)
+            &tab%p_ptr%shift_sigma / tab%p_ptr%smpd, disk_radius_px(tab%p_ptr%shift_sigma, tab%p_ptr%smpd, tab%p_ptr%box), status, message,&
+            &state_cut=tab%state_cut)
         deallocate(irefs)
     end subroutine load
 

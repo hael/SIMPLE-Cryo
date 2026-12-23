@@ -5,7 +5,7 @@ submodule (simple_polarft_calc) simple_polarft_match
 use omp_lib,                   only: omp_get_level, omp_get_ancestor_thread_num
 use simple_defs_pftc,          only: PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, PFTC_SCREEN_SPACING,&
     &PFTC_SCREEN_MAX_SHIFTS, PFTC_SCREEN_MIN_SHIFTS, PFTC_FIT_MAX_FIVES, PFTC_NSCALARS, PFTC_SC_ROWS_NORM, PFTC_SC_TEMP,&
-    &PFTC_SC_FIT_NORM, PFTC_SC_BAND, PFTC_SC_CENTRING
+    &PFTC_SC_FIT_NORM, PFTC_SC_BAND, PFTC_SC_CENTRING, PFTC_STATE_CUT_NATS
 use simple_eul_prob_tab_utils, only: posterior_temperature
 use simple_pftc_device,        only: pftc_match_setup, pftc_match_rim, pftc_match_work_bytes, pftc_match_resident_bytes
 use simple_rnd,                only: rnd_keyed, rnd_draw_key, RND_FAM_INPL
@@ -59,14 +59,17 @@ contains
     ! Loads the pass on the matching device, after memoize_refs: the table's nrefs references (the calculator's
     ! irefs, nspace directions by nstates states) of both halves, the lattices of the pass's shift range and of the
     ! disk of radius_disk under a prior sigma_px wide, and nper refined pairs a particle and state of projs_ns in all
-    ! (nper 0: a pass of rows alone, without lattices). status 0: loaded, and
-    ! the device answers for the references as memoised now; otherwise message says what the device refused
-    module subroutine load_matcher( self, nrefs, irefs, nspace, nstates, nper, projs_ns, sigma_px, radius_disk, status, message )
+    ! (nper 0: a pass of rows alone, without lattices); state_cut the margin in nats behind which a state is
+    ! screened no further than its probe (absent: none is). status 0: loaded, and the device answers for the references
+    ! as memoised now; otherwise message says what the device refused
+    module subroutine load_matcher( self, nrefs, irefs, nspace, nstates, nper, projs_ns, sigma_px, radius_disk, status, message,&
+        &state_cut )
         class(polarft_calc),           intent(inout) :: self
         integer,                       intent(in)    :: nrefs, irefs(nrefs), nspace, nstates, nper, projs_ns
         real,                          intent(in)    :: sigma_px, radius_disk
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
+        real,             optional,    intent(in)    :: state_cut
         type(pftc_match_setup) :: setup
         complex(sp), allocatable :: refs(:,:,:,:)
         real(sp),    allocatable :: ang(:,:,:)
@@ -106,6 +109,7 @@ contains
         setup%nstates  = nstates
         setup%nper     = nper
         setup%projs_ns = projs_ns
+        if( present(state_cut) ) setup%state_cut = state_cut
         setup%rim = pftc_match_rim(self%p_ptr%msk_crop, self%p_ptr%box_crop, self%ldim(1))
         setup%nheld      = self%match_nheld
         setup%held_bytes = self%match_held_bytes
@@ -458,7 +462,8 @@ contains
     end function match_resident_bytes
 
     ! the set-up of a planned pass: the lattices of the shift range and of the prior's disk, the centring lattice
-    ! counted as the disk's (it is coarser, on a narrower band), every direction a refined pair
+    ! counted as the disk's (it is coarser, on a narrower band), every direction a refined pair, and
+    ! several states under the dense table's margin
     pure function planned_match_setup( pftsz, kfromto, box, box_crop, msk_crop, trs, radius_disk, nspace, nstates )&
         &result( setup )
         integer, intent(in) :: pftsz, kfromto(2), box, box_crop, nspace, nstates
@@ -475,6 +480,7 @@ contains
         setup%nper     = nspace
         setup%projs_ns = nspace * nstates
         setup%rim      = pftc_match_rim(msk_crop, box_crop, box)
+        setup%state_cut = PFTC_STATE_CUT_NATS
     end function planned_match_setup
 
     ! The pass's hexagonal lattices. The window of radius trs on its own band; the disk of the prior on half the

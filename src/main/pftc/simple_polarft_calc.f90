@@ -1347,12 +1347,14 @@ interface
         character(len=:), allocatable :: line
     end function describe_matcher
 
-    module subroutine load_matcher( self, nrefs, irefs, nspace, nstates, nper, projs_ns, sigma_px, radius_disk, status, message )
+    module subroutine load_matcher( self, nrefs, irefs, nspace, nstates, nper, projs_ns, sigma_px, radius_disk, status, message,&
+        &state_cut )
         class(polarft_calc),           intent(inout) :: self
         integer,                       intent(in)    :: nrefs, irefs(nrefs), nspace, nstates, nper, projs_ns
         real,                          intent(in)    :: sigma_px, radius_disk
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
+        real,             optional,    intent(in)    :: state_cut
     end subroutine load_matcher
 
     module function match_lattice( self, imap ) result( lattice )

@@ -15,7 +15,7 @@ use simple_eul_prob_tab_utils, only: record_seed_shift, &
 use simple_rnd,                only: rnd_key, rnd_keyed, rnd_draw_key, RND_FAM_ASSIGN
 use simple_type_defs,          only: OBJFUN_EUCLID
 use simple_defs,               only: PROB_INSERT_WMIN
-use simple_defs_pftc,          only: PFTC_DIST_VALID_BELOW
+use simple_defs_pftc,          only: PFTC_DIST_VALID_BELOW, PFTC_STATE_CUT_NATS
 use simple_pftc_shsrch_grad,   only: pftc_shsrch_grad
 use simple_polarft_calc,       only: polarft_calc, shift_ptcl2ref
 implicit none
@@ -60,21 +60,22 @@ type :: eul_prob_tab
     integer                                :: projs_ns_model     = 0         ! the iteration's refined-reference budget (calc_num2sample), set by the fill's caller
     real                                   :: sigma2_prior_model = 0.        ! the iteration's shift prior variance per axis (shift_prior_sigma2), set by the fill's caller
     logical                                :: l_model_set        = .false.   ! set_iteration_model called
+    real                                   :: state_cut          = PFTC_STATE_CUT_NATS ! the dense fill's margin in nats behind which a state is screened no further than its probe (0: none)
     ! the batch's rows, kept by the fill for the batch's own selection
-    type(prob_dense_entry),    allocatable :: batch_rows(:,:)                ! (nrefs, i_first:i_last) the batch's rows
-    type(prob_refined_entry),  allocatable :: batch_refined(:,:)             ! (max(1,projs_ns), i_first:i_last) its refined entries
-    integer,                   allocatable :: batch_nrefined(:)              ! (i_first:i_last)
+    type(prob_dense_entry),    allocatable :: batch_rows(:,:)         ! (nrefs, i_first:i_last) the batch's rows
+    type(prob_refined_entry),  allocatable :: batch_refined(:,:)      ! (max(1,projs_ns), i_first:i_last) its refined entries
+    integer,                   allocatable :: batch_nrefined(:)       ! (i_first:i_last)
     ! the assignment across the batches (open_assignment .. close_assignment): the readout and the counts
     type(prob_neff_readout)                :: neff
-    type(prob_state_readout)               :: state_rd                       ! the state readout of the joint draw (more than one active state)
-    type(prob_readout)                     :: rec_last                       ! the last closed assignment's readout record (get_readout)
-    integer(int64)                         :: disk_ntable   = 0_int64        ! table cell refinements the disk rejected (the fills)
-    integer(int64)                         :: disk_njoint   = 0_int64        ! continuous solves the disk demoted (set_disk_readout)
+    type(prob_state_readout)               :: state_rd                ! the state readout of the joint draw (more than one active state)
+    type(prob_readout)                     :: rec_last                ! the last closed assignment's readout record (get_readout)
+    integer(int64)                         :: disk_ntable   = 0_int64 ! table cell refinements the disk rejected (the fills)
+    integer(int64)                         :: disk_njoint   = 0_int64 ! continuous solves the disk demoted (set_disk_readout)
     logical                                :: l_assign_open = .false.
-    logical                                :: l_extras      = .false.        ! the weighted insertion's extras are selected (topk > 1, a cone)
-    integer                                :: kmax          = 1              ! poses per particle of the weighted insertion
+    logical                                :: l_extras      = .false. ! the weighted insertion's extras are selected (topk > 1, a cone)
+    integer                                :: kmax          = 1       ! poses per particle of the weighted insertion
     integer                                :: nmode         = 0, ntemp_missing = 0, nbad = 0, nflat = 0
-    class(eul_prob_fill_base), allocatable :: fill                           ! the fill of a range (new_pipeline: the CPU route's blocks)
+    class(eul_prob_fill_base), allocatable :: fill                    ! the fill of a range (new_pipeline: the CPU route's blocks)
   contains
     ! CONSTRUCTOR
     procedure          :: new_pipeline
