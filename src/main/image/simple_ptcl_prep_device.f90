@@ -1,5 +1,5 @@
-!@descr: the particle preparation's port to a device: a batch's raw images to polar transforms and observations on a GPU
-! The host hands over raw images and each particle's numbers; the transforms and the observations stay on the device
+!@descr: the particle preparation's port to a device: a batch's images to polar transforms and observations on a GPU
+! The host hands over raw images, or the cropped spectra an earlier crop made of them, and each particle's numbers; the transforms and the observations stay on the device
 ! in holders, and each particle's power a shell comes back. Plain arrays of default kinds: no name of a host class
 ! and none of a GPU library appears here.
 module simple_ptcl_prep_device
@@ -36,6 +36,8 @@ type, abstract :: ptcl_prep_device
   contains
     procedure(prep_load_port),     deferred :: load
     procedure(prep_prepare_port),  deferred :: prepare
+    procedure(prep_crop_port),     deferred :: crop
+    procedure(prep_spectra_port),  deferred :: prepare_spectra
     procedure(prep_fetch_port),    deferred :: fetch
     procedure(prep_fetch_obs_port), deferred :: fetch_obs
     procedure(prep_held_port),     deferred :: held_bytes
@@ -69,6 +71,34 @@ abstract interface
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
     end subroutine prep_prepare_port
+
+    ! The n raw images imgs (box, box, n), normalised in their noise regions (the second where l_region), as cropped,
+    ! unshifted transforms back on the host: planes (box_crop/2+1, box_crop, n), k from 0, then the negative ones
+    subroutine prep_crop_port( self, n, imgs, l_region, planes, status, message )
+        import :: ptcl_prep_device
+        class(ptcl_prep_device),       intent(inout) :: self
+        integer,                       intent(in)    :: n
+        real,                          intent(in)    :: imgs(:,:,:)
+        logical,                       intent(in)    :: l_region(:)
+        complex,                       intent(inout) :: planes(:,:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+    end subroutine prep_crop_port
+
+    ! prepare from what crop made of the n images, bit for bit what prepare makes of the images themselves; only
+    ! where the box is cropped
+    subroutine prep_spectra_port( self, n, planes, scalars, l_obs, pft, ctf, obs, powers, status, message )
+        import :: ptcl_prep_device, gpu_array
+        class(ptcl_prep_device),       intent(inout) :: self
+        integer,                       intent(in)    :: n
+        complex,                       intent(in)    :: planes(:,:,:)
+        real,                          intent(in)    :: scalars(:,:)
+        logical,                       intent(in)    :: l_obs
+        class(gpu_array), allocatable, intent(inout) :: pft, ctf, obs
+        real,                          intent(out)   :: powers(:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+    end subroutine prep_spectra_port
 
     ! a prepared batch's polar transforms (pftsz, shells, n) and transfer magnitudes back on the host
     subroutine prep_fetch_port( self, pft, ctf, n, pfts, ctfs, status, message )

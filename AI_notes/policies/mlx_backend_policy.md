@@ -522,12 +522,12 @@ the device's call overhead, not its kernel, is what is left of the view pass.
 ## 11. The particle on the device
 
 On a pass whose table is matched on the device (`ptcl3D`, the polar calculator; `matcher_gpu_pass%l_match`) a
-particle's raw image goes up once and nothing of its transforms comes back. A pass whose table the host fills (a
-mode the matching device does not take, or a load refused under `mlx=auto`) prepares, records and inserts its
-particles on the host (after a refused load from the pass's image buffer, not from cropped records): a host
-table fed from transforms fetched back ended two FSC shells
-lower on streptavidin in nine runs of nine, with the cause not found (`gpu_particle_flow.md`, Progress of Phase 3),
-so no path fetches them. The pass's object holds the flow (`gpu_ptcl_flow`,
+particle goes up as its raw image where the pass is at the particles' box, or as the cropped spectrum the process
+keeps on the host (`particle_read_path_policy.md`), and nothing of its shifted transforms comes back. A pass whose
+table the host fills (a mode the matching device does not take, or a load refused under `mlx=auto`) prepares and
+inserts its particles on the host: a host table fed from transforms fetched back ended two FSC shells lower on
+streptavidin in nine runs of nine, with the cause not found (`gpu_particle_flow.md`, Progress of Phase 3), so no
+path fetches them. The pass's object holds the flow (`gpu_ptcl_flow`,
 `src/main/strategies/search/simple_matcher_gpu_ptcls.f90`), which owns two devices behind ports and the arrays they
 leave on the device.
 
@@ -541,6 +541,11 @@ leave on the device.
   transform; the device follows it. It also makes the particle's *observation* for the reconstruction (the
   unshifted cropped image, tapered, transformed) and returns the particle's power a shell (4 bytes a shell), from
   which the calculator has its norms without the transform.
+  Under a crop the preparation runs in two halves: `crop` normalises, transforms and hands the unshifted crop to
+  the host, once a particle and noise region, and `prepare_spectra` starts a batch from the kept crops. Shift,
+  sign and everything after it are the same kernels on the same coefficients, so both ways agree bit for bit
+  (`test=lib_polar_matching suite=particle_preparation_matrix mlx=yes`). No card memory stays between passes for
+  it.
 - *What a batch leaves there.* The transforms and transfer magnitudes of the batch in hand, for the matching device
   (a tile's terms are made from them by a kernel) and the view device (`load_held`). The calculator is then in its
   *held* state (`set_ptcls_held`): a host reader of a particle's transform stops with a message instead of reading

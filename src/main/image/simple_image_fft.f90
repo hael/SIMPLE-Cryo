@@ -454,310 +454,11 @@ contains
         self_out%ft   = .true.
     end subroutine norm_noise_taper_edge_pad_fft
 
-    ! The big players in this subroutine are the normalization (17%) and the fft (70%)  
-    module subroutine norm_noise_fft_clip_shift( self, lmsk, self_out, shvec )
+    ! the phase origin's swap and the transform of an image already normalized
+    module subroutine swap_fft( self )
         class(image), intent(inout) :: self
-        logical,      intent(in)    :: lmsk(self%ldim(1),self%ldim(2),self%ldim(3))
-        class(image), intent(inout) :: self_out
-        real,         intent(in)    :: shvec(2)
-        real, parameter :: SHTHRESH = 0.001
-        ! FFT / phase
-        complex(c_float_complex) :: w1, w2, ph0, ph_h, ph_k, phase
-        real(dp)                 :: sh(2)
-        ! dimensions / indices
-        integer :: n1, n2, h1, h2, i, j, ii, jj, h, k, hp, lims(3,2), kpi, kpo, npix
-        ! normalization
-        real(dp)      :: sum_dp, sum_sq_dp, mean_dp, var_dp, rnpix, xdp
-        real(c_float) :: mean_sp, invstd_sp, scale_cmat, ratio, rswap
-        ! logical flag
-        logical :: k_neg
-        n1 = self%ldim(1)
-        n2 = self%ldim(2)
-        h1 = n1/2
-        h2 = n2/2
-        ! ============================================================
-        ! NORM_NOISE (two-pass)
-        ! ============================================================
-        sum_dp    = 0.0_dp
-        sum_sq_dp = 0.0_dp
-        npix      = 0
-        do j = 1, n2
-            do i = 1, n1
-                if (.not. lmsk(i,j,1)) then
-                    xdp = real(self%rmat(i,j,1), dp)
-                    sum_dp    = sum_dp    + xdp
-                    sum_sq_dp = sum_sq_dp + xdp*xdp
-                    npix      = npix + 1
-                end if
-            end do
-        end do
-        mean_dp = 0.0_dp
-        var_dp  = 0.0_dp
-        if (npix > 1) then
-            rnpix  = real(npix, dp)
-            mean_dp = sum_dp / rnpix
-            var_dp  = (sum_sq_dp - sum_dp*sum_dp/rnpix) / real(npix-1,dp)
-        end if
-        mean_sp   = real(mean_dp, c_float)
-        invstd_sp = 1.0_c_float
-        if (var_dp > 0.0_dp) then
-            invstd_sp = real(1.0_dp/sqrt(var_dp), c_float)
-        end if
-        ! ============================================================
-        ! SHIFT TO PHASE ORIGIN (fftshift) + apply normalization fused
-        ! ============================================================
-        if (abs(real(mean_dp, kind=kind(1.0))) > TINY .or. invstd_sp /= 1.0_c_float) then
-            do j = 1, h2
-                jj = h2 + j
-                do i = 1, h1
-                    ii = h1 + i
-                    ! (1) swap (i,j) <-> (ii,jj), normalize on the fly
-                    rswap = (self%rmat(i, j, 1) - mean_sp) * invstd_sp
-                    self%rmat(i, j, 1) = (self%rmat(ii, jj, 1) - mean_sp) * invstd_sp
-                    self%rmat(ii, jj, 1) = rswap
-                    ! (2) swap (i,jj) <-> (ii,j), normalize on the fly
-                    rswap = (self%rmat(i, jj, 1) - mean_sp) * invstd_sp
-                    self%rmat(i, jj, 1) = (self%rmat(ii, j, 1) - mean_sp) * invstd_sp
-                    self%rmat(ii, j, 1) = rswap
-                end do
-            end do
-        else
-            ! mean ~ 0 and invstd ~ 1: just swap
-            do j = 1, h2
-                jj = h2 + j
-                do i = 1, h1
-                    ii = h1 + i
-                    rswap = self%rmat(i, j, 1)
-                    self%rmat(i, j, 1)   = self%rmat(ii, jj, 1)
-                    self%rmat(ii, jj, 1) = rswap
-                    rswap = self%rmat(i, jj, 1)
-                    self%rmat(i, jj, 1)  = self%rmat(ii, j, 1)
-                    self%rmat(ii, j, 1)  = rswap
-                end do
-            end do
-        end if
-        ! ============================================================
-        ! FFT (FFTW r2c) + scale with reciprocal
-        ! ============================================================
-        call execute_r2c(self)
-        scale_cmat = 1.0_c_float / real(n1*n2, c_float)
-        self%cmat  = self%cmat * scale_cmat
-        self%ft    = .true.
-        ! ============================================================
-        ! CLIP (+ optional SHIFT in Fourier space) using phase recurrence
-        ! ============================================================
-        lims  = self_out%fit%loop_lims(2)
-        ratio = real(n1, c_float) / real(self_out%ldim(1), c_float)
-        if (abs(shvec(1)) > SHTHRESH .or. abs(shvec(2)) > SHTHRESH) then
-            sh = real(shvec * self_out%shconst(1:2), dp)
-            ! phase increments exp(i*sh1), exp(i*sh2)
-            w1 = cmplx( real(cos(sh(1)), c_float), real(sin(sh(1)), c_float), kind=c_float_complex )
-            w2 = cmplx( real(cos(sh(2)), c_float), real(sin(sh(2)), c_float), kind=c_float_complex )
-            ! starting phase for h: exp(i*hmin*sh1)
-            ph0 = cmplx( real(cos(real(lims(1,1),dp)*sh(1)), c_float), &
-                        real(sin(real(lims(1,1),dp)*sh(1)), c_float), kind=c_float_complex )
-            ! starting phase for k: exp(i*kmin*sh2)
-            ph_k = cmplx( real(cos(real(lims(2,1),dp)*sh(2)), c_float), &
-                        real(sin(real(lims(2,1),dp)*sh(2)), c_float), kind=c_float_complex )
-            do k = lims(2,1), lims(2,2)
-                k_neg =  k < 0
-                kpi   = merge(k + 1 + n2              , k + 1, k_neg)
-                kpo   = merge(k + 1 + self_out%ldim(2), k + 1, k_neg)
-                ph_h  = ph0
-                do h = lims(1,1), lims(1,2)
-                    hp = h + 1
-                    phase = ph_k * ph_h
-                    self_out%cmat(hp, kpo, 1) = self%cmat(hp, kpi, 1) * phase
-                    ph_h = ph_h * w1
-                end do
-                ph_k = ph_k * w2
-            end do
-        else
-            ! CLIP only
-            do k = lims(2,1), lims(2,2)
-                k_neg =  k < 0
-                kpi   = merge(k + 1 + n2              , k + 1, k_neg)
-                kpo   = merge(k + 1 + self_out%ldim(2), k + 1, k_neg)
-                do h = lims(1,1), lims(1,2)
-                    hp = h + 1
-                    self_out%cmat(hp, kpo, 1) = self%cmat(hp, kpi, 1)
-                end do
-            end do
-        endif
-        call self_out%set_smpd(self%smpd * ratio)
-        self_out%ft = .true.
-    end subroutine norm_noise_fft_clip_shift
-
-    module subroutine norm_noise_fft_clip_shift_ctf_flip( self, lmsk, self_out, shvec, tfun, ctfparms )
-        use simple_ctf,      only: ctf
-        use simple_math_ctf, only: ft_map_ctf_kernel
-        class(image),    intent(inout) :: self
-        logical,         intent(in)    :: lmsk(self%ldim(1),self%ldim(2),self%ldim(3))
-        class(image),    intent(inout) :: self_out
-        real,            intent(in)    :: shvec(2)
-        class(ctf),      intent(inout) :: tfun     ! CTF object
-        type(ctfparams), intent(in)    :: ctfparms ! CTF parameters
-        real, parameter :: SHTHRESH = 0.001
-        ! FFT / phase
-        complex(c_float_complex) :: w1, w2, ph0, ph_h, ph_k, phase
-        real(dp)                 :: sh(2)
-        ! dimensions / indices
-        integer :: n1, n2, h1, h2, i, j, ii, jj, h, k, hp, lims(3,2), kpi, kpo, npix
-        ! normalization
-        real(dp)      :: sum_dp, sum_sq_dp, mean_dp, var_dp, rnpix, xdp
-        real(c_float) :: mean_sp, invstd_sp, scale_cmat, ratio, rswap
-        ! logical flag
-        logical :: k_neg
-        ! CTF
-        real, parameter :: ONE = 1.0
-        type(ctfvars) :: ctfvals
-        real          :: sum_df, diff_df, angast, amp_contr_const, wl, half_wl2_cs, tval
-        n1 = self%ldim(1)
-        n2 = self%ldim(2)
-        h1 = n1/2
-        h2 = n2/2
-        ! ============================================================
-        ! NORM_NOISE (two-pass)
-        ! ============================================================
-        sum_dp    = 0.0_dp
-        sum_sq_dp = 0.0_dp
-        npix      = 0
-        do j = 1, n2
-            do i = 1, n1
-                if (.not. lmsk(i,j,1)) then
-                    xdp = real(self%rmat(i,j,1), dp)
-                    sum_dp    = sum_dp    + xdp
-                    sum_sq_dp = sum_sq_dp + xdp*xdp
-                    npix      = npix + 1
-                end if
-            end do
-        end do
-        mean_dp = 0.0_dp
-        var_dp  = 0.0_dp
-        if (npix > 1) then
-            rnpix  = real(npix, dp)
-            mean_dp = sum_dp / rnpix
-            var_dp  = (sum_sq_dp - sum_dp*sum_dp/rnpix) / real(npix-1,dp)
-        end if
-        mean_sp   = real(mean_dp, c_float)
-        invstd_sp = 1.0_c_float
-        if (var_dp > 0.0_dp) then
-            invstd_sp = real(1.0_dp/sqrt(var_dp), c_float)
-        end if
-        ! ============================================================
-        ! SHIFT TO PHASE ORIGIN (fftshift) + apply normalization fused
-        ! ============================================================
-        if (abs(real(mean_dp, kind=kind(1.0))) > TINY .or. invstd_sp /= 1.0_c_float) then
-            do j = 1, h2
-                jj = h2 + j
-                do i = 1, h1
-                    ii = h1 + i
-                    ! (1) swap (i,j) <-> (ii,jj), normalize on the fly
-                    rswap = (self%rmat(i, j, 1) - mean_sp) * invstd_sp
-                    self%rmat(i, j, 1) = (self%rmat(ii, jj, 1) - mean_sp) * invstd_sp
-                    self%rmat(ii, jj, 1) = rswap
-                    ! (2) swap (i,jj) <-> (ii,j), normalize on the fly
-                    rswap = (self%rmat(i, jj, 1) - mean_sp) * invstd_sp
-                    self%rmat(i, jj, 1) = (self%rmat(ii, j, 1) - mean_sp) * invstd_sp
-                    self%rmat(ii, j, 1) = rswap
-                end do
-            end do
-        else
-            ! mean ~ 0 and invstd ~ 1: just swap
-            do j = 1, h2
-                jj = h2 + j
-                do i = 1, h1
-                    ii = h1 + i
-                    rswap = self%rmat(i, j, 1)
-                    self%rmat(i, j, 1)   = self%rmat(ii, jj, 1)
-                    self%rmat(ii, jj, 1) = rswap
-                    rswap = self%rmat(i, jj, 1)
-                    self%rmat(i, jj, 1)  = self%rmat(ii, j, 1)
-                    self%rmat(ii, j, 1)  = rswap
-                end do
-            end do
-        end if
-        ! ============================================================
-        ! FFT (FFTW r2c) + scale with reciprocal
-        ! ============================================================
-        call execute_r2c(self)
-        scale_cmat = 1.0_c_float / real(n1*n2, c_float)
-        self%cmat  = self%cmat * scale_cmat
-        self%ft    = .true.
-        ! ============================================================
-        ! CLIP (+ optional SHIFT in Fourier space) using phase recurrence
-        ! ============================================================
-        !---initialize CTF
-        call tfun%init(ctfparms%dfx, ctfparms%dfy, ctfparms%angast) ! conversions
-        ctfvals         = tfun%get_ctfvars(ctfparms%phshift)
-        wl              = ctfvals%wl
-        half_wl2_cs     = 0.5 * wl * wl * ctfvals%cs
-        sum_df          = ctfvals%dfx + ctfvals%dfy
-        diff_df         = ctfvals%dfx - ctfvals%dfy
-        angast          = ctfvals%angast
-        amp_contr_const = ctfvals%amp_contr_const
-        !---end initialize CTF
-        lims  = self_out%fit%loop_lims(2)
-        ratio = real(n1, c_float) / real(self_out%ldim(1), c_float)
-        if (abs(shvec(1)) > SHTHRESH .or. abs(shvec(2)) > SHTHRESH) then
-            sh = real(shvec * self_out%shconst(1:2), dp)
-            ! phase increments exp(i*sh1), exp(i*sh2)
-            w1 = cmplx( real(cos(sh(1)), c_float), real(sin(sh(1)), c_float), kind=c_float_complex )
-            w2 = cmplx( real(cos(sh(2)), c_float), real(sin(sh(2)), c_float), kind=c_float_complex )
-            ! starting phase for h: exp(i*hmin*sh1)
-            ph0 = cmplx( real(cos(real(lims(1,1),dp)*sh(1)), c_float), &
-                        real(sin(real(lims(1,1),dp)*sh(1)), c_float), kind=c_float_complex )
-            ! starting phase for k: exp(i*kmin*sh2)
-            ph_k = cmplx( real(cos(real(lims(2,1),dp)*sh(2)), c_float), &
-                        real(sin(real(lims(2,1),dp)*sh(2)), c_float), kind=c_float_complex )
-            do k = lims(2,1), lims(2,2)
-                k_neg =  k < 0
-                kpi   = merge(k + 1 + n2              , k + 1, k_neg)
-                kpo   = merge(k + 1 + self_out%ldim(2), k + 1, k_neg)
-                ph_h  = ph0
-                do h = lims(1,1), lims(1,2)
-                    hp    = h + 1
-                    phase = ph_k * ph_h
-                    tval  = sign(ONE,ft_map_ctf_kernel(h, k, sum_df, diff_df, angast, ctfvals%phshift, &
-                        &amp_contr_const, wl, half_wl2_cs))
-                    self_out%cmat(hp, kpo, 1) = self%cmat(hp, kpi, 1) * phase * tval
-                    ph_h = ph_h * w1
-                end do
-                ph_k = ph_k * w2
-            end do
-        else
-            ! CLIP only
-            do k = lims(2,1), lims(2,2)
-                k_neg =  k < 0
-                kpi   = merge(k + 1 + n2              , k + 1, k_neg)
-                kpo   = merge(k + 1 + self_out%ldim(2), k + 1, k_neg)
-                do h = lims(1,1), lims(1,2)
-                    hp = h + 1
-                    tval = sign(ONE,ft_map_ctf_kernel(h, k, sum_df, diff_df, angast, ctfvals%phshift, &
-                        &amp_contr_const, wl, half_wl2_cs))
-                    self_out%cmat(hp, kpo, 1) = self%cmat(hp, kpi, 1) * tval
-                end do
-            end do
-        endif
-        call self_out%set_smpd(self%smpd * ratio)
-        self_out%ft = .true.
-    end subroutine norm_noise_fft_clip_shift_ctf_flip
-
-    !  As norm_noise_fft_clip_shift, but for an image whose noise normalization has
-    !  already been applied. Used by the downscaled particle cache, whose entries are
-    !  stored normalized: normalization is iteration-independent, the shift is not.
-    !  The FFT/clip/shift stages are kept identical to the fused routine above so the
-    !  cached and uncached paths produce the same coefficients.
-    module subroutine fft_clip_shift( self, self_out, shvec )
-        class(image), intent(inout) :: self
-        class(image), intent(inout) :: self_out
-        real,         intent(in)    :: shvec(2)
-        real, parameter :: SHTHRESH = 0.001
-        complex(c_float_complex) :: w1, w2, ph0, ph_h, ph_k, phase
-        real(dp)                 :: sh(2)
-        integer                  :: n1, n2, h1, h2, i, j, ii, jj, h, k, hp, lims(3,2), kpi, kpo
-        real(c_float)            :: scale_cmat, ratio, rswap
-        logical                  :: k_neg
+        integer       :: n1, n2, h1, h2, i, j, ii, jj
+        real(c_float) :: scale_cmat, rswap
         n1 = self%ldim(1)
         n2 = self%ldim(2)
         h1 = n1/2
@@ -780,24 +481,40 @@ contains
         scale_cmat = 1.0_c_float / real(n1*n2, c_float)
         self%cmat  = self%cmat * scale_cmat
         self%ft    = .true.
-        ! CLIP (+ optional SHIFT in Fourier space) using phase recurrence
+    end subroutine swap_fft
+
+    ! self_out receives the Fourier crop of self, a transform at its box or already cropped to self_out's, with
+    ! the phase of shvec (pixels of self_out; not applied below SHTHRESH on both axes)
+    module subroutine clip_shift( self, self_out, shvec )
+        class(image), intent(in)    :: self
+        class(image), intent(inout) :: self_out
+        real,         intent(in)    :: shvec(2)
+        real, parameter :: SHTHRESH = 0.001
+        complex(c_float_complex) :: w1, w2, ph0, ph_h, ph_k, phase
+        real(dp)                 :: sh(2)
+        integer                  :: h, k, hp, lims(3,2), kpi, kpo
+        real(c_float)            :: ratio
+        logical                  :: k_neg
         lims  = self_out%fit%loop_lims(2)
-        ratio = real(n1, c_float) / real(self_out%ldim(1), c_float)
+        ratio = real(self%ldim(1), c_float) / real(self_out%ldim(1), c_float)
         if (abs(shvec(1)) > SHTHRESH .or. abs(shvec(2)) > SHTHRESH) then
             sh = real(shvec * self_out%shconst(1:2), dp)
+            ! phase increments exp(i*sh1), exp(i*sh2)
             w1 = cmplx( real(cos(sh(1)), c_float), real(sin(sh(1)), c_float), kind=c_float_complex )
             w2 = cmplx( real(cos(sh(2)), c_float), real(sin(sh(2)), c_float), kind=c_float_complex )
+            ! starting phase for h: exp(i*hmin*sh1)
             ph0 = cmplx( real(cos(real(lims(1,1),dp)*sh(1)), c_float), &
                         real(sin(real(lims(1,1),dp)*sh(1)), c_float), kind=c_float_complex )
+            ! starting phase for k: exp(i*kmin*sh2)
             ph_k = cmplx( real(cos(real(lims(2,1),dp)*sh(2)), c_float), &
                         real(sin(real(lims(2,1),dp)*sh(2)), c_float), kind=c_float_complex )
             do k = lims(2,1), lims(2,2)
                 k_neg =  k < 0
-                kpi   = merge(k + 1 + n2              , k + 1, k_neg)
+                kpi   = merge(k + 1 + self%ldim(2)    , k + 1, k_neg)
                 kpo   = merge(k + 1 + self_out%ldim(2), k + 1, k_neg)
                 ph_h  = ph0
                 do h = lims(1,1), lims(1,2)
-                    hp    = h + 1
+                    hp = h + 1
                     phase = ph_k * ph_h
                     self_out%cmat(hp, kpo, 1) = self%cmat(hp, kpi, 1) * phase
                     ph_h = ph_h * w1
@@ -808,7 +525,7 @@ contains
             ! CLIP only
             do k = lims(2,1), lims(2,2)
                 k_neg =  k < 0
-                kpi   = merge(k + 1 + n2              , k + 1, k_neg)
+                kpi   = merge(k + 1 + self%ldim(2)    , k + 1, k_neg)
                 kpo   = merge(k + 1 + self_out%ldim(2), k + 1, k_neg)
                 do h = lims(1,1), lims(1,2)
                     hp = h + 1
@@ -818,14 +535,13 @@ contains
         endif
         call self_out%set_smpd(self%smpd * ratio)
         self_out%ft = .true.
-    end subroutine fft_clip_shift
+    end subroutine clip_shift
 
-    !  As norm_noise_fft_clip_shift_ctf_flip, for an already noise-normalized image.
-    !  See fft_clip_shift.
-    module subroutine fft_clip_shift_ctf_flip( self, self_out, shvec, tfun, ctfparms )
+    ! as clip_shift, with the transfer function's sign taken out of every coefficient
+    module subroutine clip_shift_ctf_flip( self, self_out, shvec, tfun, ctfparms )
         use simple_ctf,      only: ctf
         use simple_math_ctf, only: ft_map_ctf_kernel
-        class(image),    intent(inout) :: self
+        class(image),    intent(in)    :: self
         class(image),    intent(inout) :: self_out
         real,            intent(in)    :: shvec(2)
         class(ctf),      intent(inout) :: tfun     ! CTF object
@@ -834,33 +550,11 @@ contains
         real, parameter :: ONE      = 1.0
         complex(c_float_complex) :: w1, w2, ph0, ph_h, ph_k, phase
         real(dp)                 :: sh(2)
-        integer                  :: n1, n2, h1, h2, i, j, ii, jj, h, k, hp, lims(3,2), kpi, kpo
-        real(c_float)            :: scale_cmat, ratio, rswap
+        integer                  :: h, k, hp, lims(3,2), kpi, kpo
+        real(c_float)            :: ratio
         logical                  :: k_neg
         type(ctfvars)            :: ctfvals
         real                     :: sum_df, diff_df, angast, amp_contr_const, wl, half_wl2_cs, tval
-        n1 = self%ldim(1)
-        n2 = self%ldim(2)
-        h1 = n1/2
-        h2 = n2/2
-        ! SHIFT TO PHASE ORIGIN (fftshift)
-        do j = 1, h2
-            jj = h2 + j
-            do i = 1, h1
-                ii = h1 + i
-                rswap = self%rmat(i, j, 1)
-                self%rmat(i, j, 1)   = self%rmat(ii, jj, 1)
-                self%rmat(ii, jj, 1) = rswap
-                rswap = self%rmat(i, jj, 1)
-                self%rmat(i, jj, 1)  = self%rmat(ii, j, 1)
-                self%rmat(ii, j, 1)  = rswap
-            end do
-        end do
-        ! FFT (FFTW r2c) + scale with reciprocal
-        call execute_r2c(self)
-        scale_cmat = 1.0_c_float / real(n1*n2, c_float)
-        self%cmat  = self%cmat * scale_cmat
-        self%ft    = .true.
         !---initialize CTF
         call tfun%init(ctfparms%dfx, ctfparms%dfy, ctfparms%angast) ! conversions
         ctfvals         = tfun%get_ctfvars(ctfparms%phshift)
@@ -872,18 +566,21 @@ contains
         amp_contr_const = ctfvals%amp_contr_const
         !---end initialize CTF
         lims  = self_out%fit%loop_lims(2)
-        ratio = real(n1, c_float) / real(self_out%ldim(1), c_float)
+        ratio = real(self%ldim(1), c_float) / real(self_out%ldim(1), c_float)
         if (abs(shvec(1)) > SHTHRESH .or. abs(shvec(2)) > SHTHRESH) then
             sh = real(shvec * self_out%shconst(1:2), dp)
+            ! phase increments exp(i*sh1), exp(i*sh2)
             w1 = cmplx( real(cos(sh(1)), c_float), real(sin(sh(1)), c_float), kind=c_float_complex )
             w2 = cmplx( real(cos(sh(2)), c_float), real(sin(sh(2)), c_float), kind=c_float_complex )
+            ! starting phase for h: exp(i*hmin*sh1)
             ph0 = cmplx( real(cos(real(lims(1,1),dp)*sh(1)), c_float), &
                         real(sin(real(lims(1,1),dp)*sh(1)), c_float), kind=c_float_complex )
+            ! starting phase for k: exp(i*kmin*sh2)
             ph_k = cmplx( real(cos(real(lims(2,1),dp)*sh(2)), c_float), &
                         real(sin(real(lims(2,1),dp)*sh(2)), c_float), kind=c_float_complex )
             do k = lims(2,1), lims(2,2)
                 k_neg =  k < 0
-                kpi   = merge(k + 1 + n2              , k + 1, k_neg)
+                kpi   = merge(k + 1 + self%ldim(2)    , k + 1, k_neg)
                 kpo   = merge(k + 1 + self_out%ldim(2), k + 1, k_neg)
                 ph_h  = ph0
                 do h = lims(1,1), lims(1,2)
@@ -900,7 +597,7 @@ contains
             ! CLIP only
             do k = lims(2,1), lims(2,2)
                 k_neg =  k < 0
-                kpi   = merge(k + 1 + n2              , k + 1, k_neg)
+                kpi   = merge(k + 1 + self%ldim(2)    , k + 1, k_neg)
                 kpo   = merge(k + 1 + self_out%ldim(2), k + 1, k_neg)
                 do h = lims(1,1), lims(1,2)
                     hp = h + 1
@@ -912,6 +609,48 @@ contains
         endif
         call self_out%set_smpd(self%smpd * ratio)
         self_out%ft = .true.
+    end subroutine clip_shift_ctf_flip
+
+    module subroutine norm_noise_fft_clip_shift( self, lmsk, self_out, shvec )
+        class(image), intent(inout) :: self
+        logical,      intent(in)    :: lmsk(self%ldim(1),self%ldim(2),self%ldim(3))
+        class(image), intent(inout) :: self_out
+        real,         intent(in)    :: shvec(2)
+        call self%norm_noise_fft(lmsk)
+        call self%clip_shift(self_out, shvec)
+    end subroutine norm_noise_fft_clip_shift
+
+    module subroutine norm_noise_fft_clip_shift_ctf_flip( self, lmsk, self_out, shvec, tfun, ctfparms )
+        use simple_ctf, only: ctf
+        class(image),    intent(inout) :: self
+        logical,         intent(in)    :: lmsk(self%ldim(1),self%ldim(2),self%ldim(3))
+        class(image),    intent(inout) :: self_out
+        real,            intent(in)    :: shvec(2)
+        class(ctf),      intent(inout) :: tfun     ! CTF object
+        type(ctfparams), intent(in)    :: ctfparms ! CTF parameters
+        call self%norm_noise_fft(lmsk)
+        call self%clip_shift_ctf_flip(self_out, shvec, tfun, ctfparms)
+    end subroutine norm_noise_fft_clip_shift_ctf_flip
+
+    ! as norm_noise_fft_clip_shift, for an image already noise-normalized
+    module subroutine fft_clip_shift( self, self_out, shvec )
+        class(image), intent(inout) :: self
+        class(image), intent(inout) :: self_out
+        real,         intent(in)    :: shvec(2)
+        call self%swap_fft
+        call self%clip_shift(self_out, shvec)
+    end subroutine fft_clip_shift
+
+    ! as norm_noise_fft_clip_shift_ctf_flip, for an image already noise-normalized
+    module subroutine fft_clip_shift_ctf_flip( self, self_out, shvec, tfun, ctfparms )
+        use simple_ctf, only: ctf
+        class(image),    intent(inout) :: self
+        class(image),    intent(inout) :: self_out
+        real,            intent(in)    :: shvec(2)
+        class(ctf),      intent(inout) :: tfun     ! CTF object
+        type(ctfparams), intent(in)    :: ctfparms ! CTF parameters
+        call self%swap_fft
+        call self%clip_shift_ctf_flip(self_out, shvec, tfun, ctfparms)
     end subroutine fft_clip_shift_ctf_flip
 
     ! Fused: noise-normalize (on unmasked bg) + fftshift + soft-avg mask + FFT + power spectrum

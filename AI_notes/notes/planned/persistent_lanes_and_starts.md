@@ -117,13 +117,22 @@ in the layout `nparts=0` plans. No ruling may waive the identity set. Comments i
   correction and the model take their half maps on the card. Then finalize and the filter. The parts' sums go through
   files, 2.3 s to write and 2 s to read and add; handing them over in shared memory is tried last.
   Exit: every step above 2 % of the assembly has been shortened or has its reason in Progress.
-- **Phase 4, particles that stay.** A part goes to the lane that had it. The lane keeps the images it read, and on the
-  card the unshifted observations, under a key of particle list, box, crop and stack files; another key reads anew. Where
-  the subset changes (stage 5 on), the master draws the next sample into a copy after the merge, and the lanes read ahead
-  while it assembles. The first Phase 4 step is to show that shift and mask are the only inputs of the preparation that
-  change between iterations of a stage; if not, only the images are kept. The buffer helps `mlx=no` as well.
-  Exit: in stages 1 to 4 the parts report no image read or sent after a stage's first iteration; a planted change of the
-  list, the crop or a stack is caught.
+- **Phase 4, particles that stay.** Settled 2026-12-23, after reading both chains. The first plan (raw images in the
+  lane, unshifted observations on the card, a sample drawn ahead) is replaced by one store both routes share.
+  - What changes between iterations of a stage: the shift, the mask's radius and, per particle, the noise region (the box's
+    while the particle is on the disk). Up to the cropped, unshifted spectrum nothing else enters. So the lane keeps that
+    spectrum per particle, in host memory: the search shifts it, the reconstruction's observation is its inverse transform.
+  - Key: per particle its stack, its place in it, the stack file's size, time and inode, and the noise region; for the store
+    the two boxes, the two masks and the route that made it. What differs is made again from the raw image, alone.
+  - It replaces the record buffer (`mlx=no`) and the raw buffer (card) of a cropped pass: the same memory or less, with as
+    many slots as the pass has particles. A pass at the particles' box keeps its raw buffer for the pass, as before.
+  - No card memory stays between passes, so the master's steps meet the card as before. The lane drops the store at REST;
+    a pass that cannot use it drops it; a process that is no lane releases it at the pass's end.
+  - Part k runs on lane k where the lanes are as many as the parts, which every planned layout has; with more parts than
+    lanes a lane's parts replace each other's spectra. No other dealing is needed.
+  - Not built: the sample drawn ahead of the assembly. From stage 5 on the particles two samples share are kept.
+  Exit: within a stage only the particles new to the sample or with another noise region are read or sent; a planted
+  change of the list, the crop, a mask or a stack is caught.
 - **Phase 5, verification.** Everything of section 6 on the final tree; `resources_policy.md`, `refine3D_policy.md`,
   `solve3D_policy.md` and `mlx_backend_policy.md` say what the code does; the report beside this note, with what is not
   validated (CUDA, Linux unless seen) and a commit message.
@@ -315,3 +324,55 @@ Handing the parts' sums over in shared memory was not tried. On bgal it could to
 | Final FSC=0.5 / 0.143, bgal and strep, `mlx=yes` | 4.66 / 4.03 A (before 4.73 / 4.03) and 3.61 / 3.12 A (the same) |
 
 Not verified: Linux, CUDA, several states on the card, and the assembly's record at box 288.
+
+### Phase 4, 2026-12-23: particles that stay on their lane, done on the M5
+
+- `ptcl_spectra` (`src/main/builder/simple_ptcl_spectra.f90`) keeps each particle's normalised, cropped, unshifted
+  spectrum in the lane's host memory. A polar pass at a cropped box fills what is missing before its batches; the batches
+  and the reconstruction read no image (`fill_pass_spectra`, `take_records`). The record buffer is gone.
+- The crop's routines in `simple_image_fft.f90` share their steps (`norm_noise_fft`, `clip_shift`), so an image and its kept
+  spectrum go through the same code. On the card the preparation has two halves, `crop` and `prepare_spectra`.
+- REST has the lane drop the store. A part is charged it on both routes, and an assembly on a lane is too.
+- Shared memory with `pose_cont=yes` holds Cartesian references beside the polar search and keeps its raw images.
+- The store has slots to spare, four square roots of the particles. With a sixteenth, a sample of 509 after one of 470 on
+  beta-galactosidase lost every spectrum.
+
+What a part took from an earlier pass, of the particles it prepared (three parts, part 1):
+
+| Stages | bgal | strep |
+| --- | ---: | ---: |
+| 1, 2 (one fixed sample) | 95 % | 95 % |
+| 3, 4 (one fixed sample, noise regions still changing) | 82 %, 93 % | 90 % |
+| 5 to the last (a new sample each iteration) | 37 to 41 % | 60 % |
+
+With small samples of a large set (the identity case, 200 of its particles a part) stage 5 on shares none: the draw takes
+the least updated particles first.
+
+Milliseconds a pass, mean of three parts, `mlx=yes`, one run each, Phase 3's build against the first build of this phase:
+
+| Pass | fill | preparation | whole pass |
+| --- | ---: | ---: | ---: |
+| bgal, stage 1 | 31 to 6 | 43 to 30 | 165 to 121 |
+| bgal, stage 2 | 30 to 2 | 46 to 35 | 179 to 143 |
+| bgal, stages 3 and 4 | 30 to 8 | 51 to 41 | 225 to 205 |
+| bgal, stage 5 | 30 to 23 | 48 to 40 | 438 to 456 |
+| bgal, stages 6 to 8 | 29 to 23 | 58 to 48 | 493 to 496 |
+| strep, stage 1 | 17 to 3 | 51 to 46 | 224 to 196 |
+| strep, stage 2 | 17 to 2 | 48 to 44 | 225 to 203 |
+| strep, stages 3 and 4 | 17 to 5 | 43 to 39 | 316 to 301 |
+| strep, stage 5 on | 17 to 12 | 49 to 45 | 499 to 473 |
+
+The whole runs went from 88.8 to 86.1 s and from 59.0 to 57.2 s, which is within the spread of a run. From stage 5 on the
+fill and the preparation are still cheaper; what the whole pass does there is within the spread of its other steps.
+
+| Check | Result |
+| --- | --- |
+| strep `solve3D`, every stage, 400 particles, two parts, `mlx=no`, one thread, against the base | 155 payloads, none differ |
+| Card records against Phase 3's build, bgal and strep | the same through stage 4, as far as that build repeats itself |
+| `lib_polar_matching suite=particle_preparation_matrix`, `mlx=yes` | pass; from the kept spectra and from the images bit for bit the same, all transfer-function flags, several chunks |
+| `unit_parallel suite=particle_spectra` | pass; a changed list, place, stack, noise region, crop, mask or route is made again, and nothing else |
+| `unit_core`, `unit_image`, `unit_reconstruction`, `unit_cart_align3D`, `unit_heterogeneity`, `unit_numerics`, `unit_parallel`, `gpu_route`, fast gate | pass |
+| `lib_reconstruction` | fails on this Mac's missing plot tools alone (the 12 assertions as before) |
+
+Not verified: Linux, CUDA, several states on the card, and how often a noise region changes on other data. Alternating
+runs of the two builds belong to Phase 5's time block.

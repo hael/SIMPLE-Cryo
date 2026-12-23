@@ -52,7 +52,8 @@ may run on, under `ncpus`), the number a plan gives its master; its reconstructi
 threads (`rec3D_master_nthr`), and the view sampling before `solve3D`'s first stage takes it too. A process's
 particle buffer is its lane's host share under a plan, otherwise half the memory a cluster queue grants each task
 (`job_memory_per_task`), otherwise the node's physical memory over twice the processes it runs
-(`ptcl_buffer_share`). No strategy, builder or commander decides the master's threads or a buffer by the queue's
+(`ptcl_buffer_share`). Under a crop it holds the particles' spectra, on both routes, and a lane is charged them while
+it assembles a state too, since it keeps them between its parts. No strategy, builder or commander decides the master's threads or a buffer by the queue's
 name; the caps `flex_tree` puts on a whole run (`tree_cores`, `tree_memcap`) still read it.
 
 A part's share of the device is one rule on both paths (`gpu_budget`): the device over the parts that run at once, less the runtime's reserve.

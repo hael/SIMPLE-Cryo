@@ -14,25 +14,25 @@ private
 contains
 
     ! a part's iteration: its matcher at a batch of batchsz over nptcls particles in nbatches batches at nthr
-    ! threads, its pass buffer (records at the cropped box when l_records), its half of the reconstruction, and on
+    ! threads, its pass buffer (kept spectra at the cropped box when l_spectra), its half of the reconstruction, and on
     ! the GPU route (l_gpu) the matching device's terms (gpu_part_device) and the MLX cache limit (gpu_cache bytes);
     ! l_card: the particles are prepared and inserted there
-    subroutine refine3D_part_demand( params, nptcls, batchsz, nbatches, nthr, l_block, l_rows, l_records, &
+    subroutine refine3D_part_demand( params, nptcls, batchsz, nbatches, nthr, l_block, l_rows, l_spectra, &
         &l_gpu, gpu_cache, held, l_card, d )
         use simple_defs,               only: MAXIMGBATCHSZ
         use simple_matcher_memory,     only: matcher_memory_terms, matcher_block_kernel_bytes, matcher_shiftmap_bytes
         use simple_matcher_ptcl_io,    only: imgbatch_bytes, pass_buffer_need_bytes
+        use simple_ptcl_spectra,       only: ptcl_spectra_bytes
         use simple_stack_read_session, only: prefetch_held_bytes
         class(parameters), intent(in)    :: params
         integer,           intent(in)    :: nptcls, batchsz, nbatches, nthr
-        logical,           intent(in)    :: l_block, l_rows, l_records
+        logical,           intent(in)    :: l_block, l_rows, l_spectra
         logical,           intent(in)    :: l_gpu  ! the part matches on the GPU
         integer(int64),    intent(in)    :: gpu_cache
         integer(int64),    intent(in)    :: held   ! what the process holds when its pass starts (project, builder)
         logical,           intent(in)    :: l_card ! the part's particles are prepared and inserted on the GPU
         class(demand),     intent(inout) :: d
         integer(int64) :: fixed, per_ptcl
-        integer        :: buffer_box
         call d%new('part')
         if( held > 0_int64 ) call d%add_host('held at start', held, DEMAND_FIXED)
         call matcher_memory_terms(params, params%nspace * params%nstates, nptcls, nthr, 0, fixed, per_ptcl)
@@ -40,9 +40,11 @@ contains
         if( l_block ) call d%add_host('block kernel work', matcher_block_kernel_bytes(params, nthr), DEMAND_FIXED)
         call d%add_host('shift maps', matcher_shiftmap_bytes(params, nthr, l_rows), DEMAND_FIXED)
         call d%add_host('matcher batch', per_ptcl, DEMAND_PER_PTCL)
-        buffer_box = params%box
-        if( l_records ) buffer_box = params%box_crop
-        call d%add_host('particle buffer', pass_buffer_need_bytes(buffer_box, nptcls, nptcls, l_records), DEMAND_FIXED)
+        if( l_spectra )then
+            call d%add_host('particle buffer', ptcl_spectra_bytes(params%box_crop, nptcls, nptcls), DEMAND_FIXED)
+        else
+            call d%add_host('particle buffer', pass_buffer_need_bytes(params%box, nptcls, nptcls), DEMAND_FIXED)
+        endif
         if( nbatches > 1 )then
             call d%add_host('prefetch window', &
                 &prefetch_held_bytes(2_int64 * int(batchsz, int64) * 4_int64 * int(params%box, int64)**2), DEMAND_FIXED)
@@ -534,12 +536,13 @@ contains
 
     ! a part's demand on a CPU lane and on a GPU lane (the CPU lane's again where the run has no GPU, l_gpu false) at
     ! nptcls_part particles and team threads, and the master's (its steps on the GPU with l_master_gpu), for the plan.
-    ! With l_lanes each of nlanes lanes assembles its states one at a time (assembly, empty otherwise) and keeps
-    ! their trailing chains while it runs a part; the master stays charged its own assembly, which an iteration
+    ! With l_lanes each of nlanes lanes assembles its states one at a time (assembly, empty otherwise), its part's
+    ! spectra kept meanwhile, and keeps their trailing chains while it runs a part; the master stays charged its own assembly, which an iteration
     ! with a handshake of the assembly still makes
     subroutine planned_demands( params, nptcls_part, team, l_gpu, l_master_gpu, l_lanes, nlanes, held, part_cpu, part_gpu, &
         &master, assembly )
         use simple_defs,            only: BATCHTHRSZ
+        use simple_ptcl_spectra,    only: ptcl_spectra_bytes
         use simple_rec_trail_store, only: rec_trail_half_bytes
         class(parameters), intent(in)    :: params
         integer,           intent(in)    :: nptcls_part, team, nlanes
@@ -554,15 +557,17 @@ contains
         l_neigh  = trim(params%refine) == 'prob_neigh'
         call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, .not. l_neigh, .not. l_neigh, &
             &params%box_crop < params%box, .false., 0_int64, 0_int64, .false., part_cpu)
-        ! a GPU part matches, prepares and inserts on the card: no records on the host
+        ! a GPU part matches, prepares and inserts on the card, from the spectra its host memory keeps
         call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, .not. l_neigh, .not. l_neigh, &
-            &params%box_crop < params%box .and. .not. l_gpu, l_gpu, 0_int64, 0_int64, l_gpu, part_gpu)
+            &params%box_crop < params%box, l_gpu, 0_int64, 0_int64, l_gpu, part_gpu)
         call refine3D_master_demand(params, params%nptcls, l_master_gpu, params%l_trail_rec, .false., held, master)
         call assembly%new('state assembly')
         if( .not. l_lanes ) return
         ! the states a lane is dealt: the most any lane takes
         nchains = (max(1, params%nstates) + max(1, nlanes) - 1) / max(1, nlanes)
         call refine3D_state_demand(params, nchains, l_master_gpu, params%l_trail_rec, 0_int64, assembly)
+        if( params%box_crop < params%box ) call assembly%add_host('spectra of its part', &
+            &ptcl_spectra_bytes(params%box_crop, nptcls_part, nptcls_part), DEMAND_FIXED)
         if( params%l_trail_rec )then
             chains = 2_int64 * int(nchains, int64) * rec_trail_half_bytes(params%box_crop, params%smpd_crop)
             call part_cpu%add_host('trailing chains of its states', chains, DEMAND_FIXED)

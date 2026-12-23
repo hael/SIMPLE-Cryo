@@ -69,20 +69,32 @@ copies its images from that buffer instead of reading them again. The buffer
 lives for one pass in one process
 (`3D/separate_alignment_and_reconstruction_for_multistate_peak_mem_reduction.md`).
 
-When the pass reconstructs at a cropped box (`box_crop < box`, a polar
-search), the buffer holds records instead of decoded images. The search
-reads its batches from the stacks. Each particle's alignment preparation
-normalizes and transforms the full box. The unshifted Fourier crop of that
-transform, back in real space, is the observation the reconstruction would
-make from the same image (`prep_rec_observation`, before its taper). The
-batch keeps it at `box_crop` in the particle's slot. The reconstruction takes
-its observations from these records. It does not read the
-stacks or transform the full box again. The outputs are bit for bit those of
-the raw buffer, and the buffer is `(box/box_crop)^2` smaller. One exception:
-the PCG reconstruction's own observation image transforms with several threads when
-`box_crop` is 200 or more, and a record is transformed on one thread, so there
-the two may differ by rounding. A particle without a record is read from the
-stacks.
+A polar pass at a cropped box (`box_crop < box`) keeps spectra instead of
+decoded images (`ptcl_spectra`, `src/main/builder/simple_ptcl_spectra.f90`).
+Before its batch loop the pass reads the particles it has no spectrum of,
+normalises each in its noise region, transforms the full box and keeps the
+unshifted Fourier crop (`fill_pass_spectra`; on the GPU route the card makes
+the crops). The batches read nothing: each particle's alignment image is its
+kept crop, shifted, and the reconstruction's observation is the crop back in
+real space (`get_rec_observation`). The outputs are bit for bit those made from
+the images, and the store is about `(box/box_crop)^2` smaller than the images.
+One exception: the PCG reconstruction's own observation image transforms with
+several threads when `box_crop` is 200 or more, and a kept one is transformed on
+one thread, so there the two may differ by rounding. A pass that also holds
+Cartesian references in its process (shared memory with `pose_cont=yes`) keeps
+the raw images, from which its Cartesian slots are prepared.
+
+A resident lane keeps its spectra for its next pass. A spectrum is taken again
+only if nothing it was made from has changed: the two boxes, the two noise
+masks and the route for the store; the particle's stack, place in it and noise
+region, and the stack file's name, inode, size and time of change for the
+particle. Anything else is made again, alone. The lane gives the store back when
+its run rests (REST) and when a pass cannot use it; a process that is no lane
+gives it back at the pass's end. The store has slots to spare, four times the
+square root of the pass's particles, since a part's count varies between
+samples. What is reused depends on the draw: every particle of a sticky sample
+(stages 1 and 2 of `solve3D`), nearly every one while the noise regions settle
+(stages 3 and 4), and after that only what two draws share.
 
 The buffer's hand-over between a 2D probability-table pass and the search pass
 of the same iteration (the table filling the buffer, the matcher copying its
@@ -95,7 +107,7 @@ it is the node's physical memory (`MemTotal` on Linux, `hw.memsize` on macOS)
 divided by twice the number of processes the node runs (`ptcl_buffer_budget`).
 The probabilistic pipeline first reserves its estimated alignment context
 (references, thread scratch, assignment state and the chosen batch's arrays)
-from this budget; the retained observation buffer gets the remainder. The
+from this budget; the buffer or the kept spectra get the remainder. The
 capacity planner reduces the preferred batch before allocation when necessary.
 The estimates cover dominant arrays; the other half of task memory remains
 available to project state, plans and the separate reconstruction/restoration phase.
@@ -109,6 +121,7 @@ With `L_BENCH_GLOB`, every file of a reading pass reports the following for
 that pass: particle reading time, apart from preparation; stacks opened; read
 requests; bytes requested, read, prefetched and advised to the kernel;
 prefetched bytes used; and images copied from the buffer. The refine3D search
-file also reports the buffer's budget, its size and its outcome.
+file also reports the buffer's budget, its size and its outcome, and how many
+spectra were kept from an earlier pass and how many were made.
 
 A gain is claimed only from the same case measured before and after.

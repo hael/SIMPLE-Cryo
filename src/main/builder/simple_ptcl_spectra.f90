@@ -1,0 +1,343 @@
+!@descr: ptcl_spectra: the cropped, noise-normalized, unshifted transforms of a pass's particles, kept between passes
+! A particle's preparation depends on the pass's shifts, transfer signs and masks only after its Fourier crop. The
+! spectra up to there are kept in host memory, a slot a particle, under what they were made from: the particle's
+! stack, its place in it, the stack's file and the noise region, the two boxes, the noise masks and the route. begin
+! says for a new pass which particles are held; the others get empty slots, which the pass's batches put.
+module simple_ptcl_spectra
+use, intrinsic :: iso_c_binding,   only: c_float_complex
+use, intrinsic :: iso_fortran_env, only: int64
+use simple_error,                  only: simple_exception
+use simple_image,                  only: image
+use simple_string,                 only: string
+use simple_syslib,                 only: simple_file_stat
+implicit none
+
+public :: ptcl_spectra, ptcl_spectra_key, ptcl_spectra_bytes, SPECTRA_OK, SPECTRA_OVER_BUDGET, SPECTRA_NO_MEMORY
+public :: run_all_ptcl_spectra_tests
+private
+#include "simple_local_flags.inc"
+
+integer, parameter :: SPECTRA_OK = 0, SPECTRA_OVER_BUDGET = 1, SPECTRA_NO_MEMORY = 2
+integer, parameter :: STAT_INODE = 2, STAT_BYTES = 8, STAT_MTIME = 10 ! places in a file's status
+integer, parameter :: NSTAMP = 3
+real,    parameter :: SPREAD = 4.                                     ! slots to spare, in square roots of the particles a pass has
+
+! what every spectrum of a store shares: the particles' and the cropped box, the radii of the two noise masks in
+! pixels of the box, and whether a device made them (its rounding is not the host's)
+type :: ptcl_spectra_key
+    integer :: box = 0, box_crop = 0
+    real    :: msk(2)   = 0.
+    logical :: l_device = .false.
+end type ptcl_spectra_key
+
+type :: ptcl_spectra
+    private
+    type(ptcl_spectra_key)                :: key
+    complex(c_float_complex), allocatable :: spec(:,:,:) ! (box_crop/2+1, box_crop, slots)
+    integer,                  allocatable :: ptcl(:)     ! by slot: its particle, 0 where none
+    integer,                  allocatable :: stk(:)      ! by slot: the particle's stack
+    integer,                  allocatable :: place(:)    ! by slot: its place in that stack
+    logical,                  allocatable :: l_region(:) ! by slot: the second noise mask's region
+    logical,                  allocatable :: l_put(:)    ! by slot: the spectrum is there
+    integer,                  allocatable :: slot_of(:)  ! by particle, to the largest index of the pass
+    type(string),             allocatable :: names(:)    ! by stack: its file when last looked at
+    integer(int64),           allocatable :: stamp(:,:)  ! by stack: that file's inode, bytes and time; -1 never looked at
+    real                                  :: smpd  = 0.  ! the spectra's sampling, as their crop computed it
+    integer                               :: nheld = 0   ! the pass's particles that were there at its start
+  contains
+    procedure          :: begin
+    procedure          :: slot
+    procedure          :: has
+    procedure          :: region
+    procedure          :: put
+    procedure          :: get
+    procedure          :: put_planes
+    procedure          :: get_planes
+    procedure          :: held
+    procedure          :: bytes
+    procedure          :: exists
+    procedure          :: kill
+    procedure, private :: look_at_stacks
+end type ptcl_spectra
+
+interface
+    module subroutine run_all_ptcl_spectra_tests()
+    end subroutine run_all_ptcl_spectra_tests
+end interface
+
+contains
+
+    ! the slots made for a pass of n particles: a part's count varies from sample to sample by about its square root,
+    ! and a store too small for the next one loses everything
+    pure integer function slots_for( n )
+        integer, intent(in) :: n
+        slots_for = n + ceiling(SPREAD * sqrt(real(n)))
+    end function slots_for
+
+    ! the bytes of nslots slots at the cropped box and of the table of particles to index top
+    pure integer(int64) function slot_bytes( box_crop, nslots, top )
+        integer, intent(in) :: box_crop, nslots, top
+        slot_bytes = 8_int64 * int(box_crop / 2 + 1, int64) * int(box_crop, int64) * int(nslots, int64) + &
+            &20_int64 * int(nslots, int64) + 4_int64 * int(top, int64)
+    end function slot_bytes
+
+    ! the bytes a store made for n particles at the cropped box holds, their indices reaching top
+    pure integer(int64) function ptcl_spectra_bytes( box_crop, n, top )
+        integer, intent(in) :: box_crop, n, top
+        ptcl_spectra_bytes = slot_bytes(box_crop, slots_for(n), top)
+    end function ptcl_spectra_bytes
+
+    ! A pass begins on particles pinds, whose stacks, places in them and noise regions are stk, place and l_region;
+    ! names are the files of all stacks. A spectrum stays where all it was made from is what it was; every other
+    ! slot is emptied and dealt to the particles that have none. SPECTRA_OK, or the store is empty: more than budget
+    ! bytes, or no memory
+    subroutine begin( self, key, pinds, stk, place, l_region, names, budget, status )
+        class(ptcl_spectra),    intent(inout) :: self
+        type(ptcl_spectra_key), intent(in)    :: key
+        integer,                intent(in)    :: pinds(:), stk(:), place(:)
+        logical,                intent(in)    :: l_region(:)
+        type(string),           intent(in)    :: names(:)
+        integer(int64),         intent(in)    :: budget
+        integer,                intent(out)   :: status
+        logical, allocatable :: l_changed(:)
+        integer, allocatable :: at(:)
+        integer :: i, k, n, nslots, ierr
+        logical :: l_same
+        n = size(pinds)
+        if( n < 1 .or. modulo(key%box_crop, 2) /= 0 ) THROW_HARD('the store takes particles of an even cropped box; begin')
+        if( ptcl_spectra_bytes(key%box_crop, n, maxval(pinds)) > budget )then
+            call self%kill
+            status = SPECTRA_OVER_BUDGET
+            return
+        endif
+        l_same = allocated(self%spec) .and. key%box == self%key%box .and. key%box_crop == self%key%box_crop .and. &
+            &all(key%msk == self%key%msk) .and. (key%l_device .eqv. self%key%l_device)
+        nslots = slots_for(n)
+        ! too few slots, or many more than the pass needs: made anew
+        if( l_same ) l_same = size(self%ptcl) >= n .and. size(self%ptcl) <= slots_for(nslots)
+        if( .not. l_same )then
+            call self%kill
+            allocate(self%spec(key%box_crop/2+1,key%box_crop,nslots), stat=ierr)
+            if( ierr /= 0 )then
+                status = SPECTRA_NO_MEMORY
+                return
+            endif
+            allocate(self%ptcl(nslots), self%stk(nslots), self%place(nslots), source=0)
+            allocate(self%l_region(nslots), self%l_put(nslots), source=.false.)
+            self%key = key
+        endif
+        call self%look_at_stacks(stk, names, l_changed)
+        ! at(p): particle p's place in the pass
+        allocate(at(maxval(pinds)), source=0)
+        do i = 1, n
+            at(pinds(i)) = i
+        enddo
+        if( allocated(self%slot_of) ) deallocate(self%slot_of)
+        allocate(self%slot_of(maxval(pinds)), source=0)
+        self%nheld = 0
+        do k = 1, size(self%ptcl)
+            if( stays(k) )then
+                self%slot_of(self%ptcl(k)) = k
+                self%nheld = self%nheld + 1
+            else
+                self%ptcl(k)  = 0
+                self%l_put(k) = .false.
+            endif
+        enddo
+        k = 0
+        do i = 1, n
+            if( self%slot_of(pinds(i)) > 0 ) cycle
+            do
+                k = k + 1
+                if( self%ptcl(k) == 0 ) exit
+            enddo
+            self%ptcl(k)           = pinds(i)
+            self%stk(k)            = stk(i)
+            self%place(k)          = place(i)
+            self%l_region(k)       = l_region(i)
+            self%slot_of(pinds(i)) = k
+        enddo
+        status = SPECTRA_OK
+
+    contains
+
+        ! whether slot k's spectrum is one of the pass's and made from what it would be made from now
+        logical function stays( k )
+            integer, intent(in) :: k
+            integer :: i
+            stays = .false.
+            if( .not. self%l_put(k) ) return
+            if( self%ptcl(k) > size(at) ) return
+            i = at(self%ptcl(k))
+            if( i == 0 ) return
+            if( self%stk(k) /= stk(i) .or. self%place(k) /= place(i) ) return
+            if( self%l_region(k) .neqv. l_region(i) ) return
+            stays = .not. l_changed(stk(i))
+        end function stays
+
+    end subroutine begin
+
+    ! the files of the pass's stacks looked at: l_changed where one has another name, inode, size or time than when it
+    ! was last looked at, or never was, or cannot be looked at
+    subroutine look_at_stacks( self, stk, names, l_changed )
+        class(ptcl_spectra),  intent(inout) :: self
+        integer,              intent(in)    :: stk(:)
+        type(string),         intent(in)    :: names(:)
+        logical, allocatable, intent(out)   :: l_changed(:)
+        integer(int64), allocatable :: status_of_file(:)
+        logical,        allocatable :: l_used(:)
+        integer(int64) :: now(NSTAMP)
+        integer        :: i, ierr
+        if( allocated(self%names) )then
+            if( size(self%names) /= size(names) ) deallocate(self%names, self%stamp)
+        endif
+        if( .not. allocated(self%names) )then
+            allocate(self%names(size(names)))
+            allocate(self%stamp(NSTAMP,size(names)), source=-1_int64)
+        endif
+        allocate(l_changed(size(names)), source=.true.)
+        allocate(l_used(size(names)),    source=.false.)
+        do i = 1, size(stk)
+            l_used(stk(i)) = .true.
+        enddo
+        do i = 1, size(names)
+            if( .not. l_used(i) ) cycle
+            call simple_file_stat(names(i)%to_char(), ierr, status_of_file)
+            now = -1_int64
+            if( ierr == 0 ) now = [status_of_file(STAT_INODE), status_of_file(STAT_BYTES), status_of_file(STAT_MTIME)]
+            if( ierr == 0 .and. self%stamp(1,i) >= 0_int64 )then
+                l_changed(i) = any(now /= self%stamp(:,i)) .or. names(i)%to_char() /= self%names(i)%to_char()
+            endif
+            self%stamp(:,i) = now
+            self%names(i)   = names(i)
+        enddo
+    end subroutine look_at_stacks
+
+    ! particle iptcl's slot in the pass, 0 where the pass has no such particle
+    pure integer function slot( self, iptcl )
+        class(ptcl_spectra), intent(in) :: self
+        integer,             intent(in) :: iptcl
+        slot = 0
+        if( .not. allocated(self%slot_of) ) return
+        if( iptcl < 1 .or. iptcl > size(self%slot_of) ) return
+        slot = self%slot_of(iptcl)
+    end function slot
+
+    ! whether particle iptcl's spectrum is there
+    pure logical function has( self, iptcl )
+        class(ptcl_spectra), intent(in) :: self
+        integer,             intent(in) :: iptcl
+        integer :: k
+        k   = self%slot(iptcl)
+        has = .false.
+        if( k > 0 ) has = self%l_put(k)
+    end function has
+
+    ! the noise region slot k's particle was announced with
+    pure logical function region( self, k )
+        class(ptcl_spectra), intent(in) :: self
+        integer,             intent(in) :: k
+        region = self%l_region(k)
+    end function region
+
+    ! Slot k receives img, a transform at the cropped box. Writes slot k only, so a batch's threads put their
+    ! particles concurrently; every image has the same sampling
+    subroutine put( self, k, img )
+        class(ptcl_spectra), intent(inout) :: self
+        integer,             intent(in)    :: k
+        class(image),        intent(in)    :: img
+        complex(c_float_complex), pointer :: cmat(:,:,:)
+        if( .not. img%is_ft() ) THROW_HARD('not a transform; put')
+        call img%get_cmat_ptr(cmat)
+        self%spec(:,:,k) = cmat(:size(self%spec,1),:size(self%spec,2),1)
+        self%l_put(k)    = .true.
+        !$omp atomic write
+        self%smpd = img%get_smpd()
+    end subroutine put
+
+    ! img, at the cropped box, receives slot k's transform; thread-safe
+    subroutine get( self, k, img )
+        class(ptcl_spectra), intent(in)    :: self
+        integer,             intent(in)    :: k
+        class(image),        intent(inout) :: img
+        complex(c_float_complex), pointer :: cmat(:,:,:)
+        ! a device's transforms have another phase origin
+        if( self%key%l_device )   THROW_HARD('a device made the spectra; get')
+        if( .not. self%l_put(k) ) THROW_HARD('the slot holds no spectrum; get')
+        call img%get_cmat_ptr(cmat)
+        cmat(:size(self%spec,1),:size(self%spec,2),1) = self%spec(:,:,k)
+        call img%set_smpd(self%smpd)
+        call img%set_ft(.true.)
+    end subroutine get
+
+    ! the pass's particles pinds receive the spectra planes(:,:,i), as a device made them
+    subroutine put_planes( self, pinds, planes )
+        class(ptcl_spectra), intent(inout) :: self
+        integer,             intent(in)    :: pinds(:)
+        complex,             intent(in)    :: planes(:,:,:)
+        integer :: i, k
+        if( size(planes,1) /= size(self%spec,1) .or. size(planes,2) /= size(self%spec,2) ) &
+            &THROW_HARD('planes of another box; put_planes')
+        !$omp parallel do default(shared) private(i,k) schedule(static) proc_bind(close)
+        do i = 1, size(pinds)
+            k = self%slot_of(pinds(i))
+            self%spec(:,:,k) = planes(:,:,i)
+            self%l_put(k)    = .true.
+        enddo
+        !$omp end parallel do
+    end subroutine put_planes
+
+    ! planes(:,:,i) receives the spectrum of particle pinds(i), which has one
+    subroutine get_planes( self, pinds, planes )
+        class(ptcl_spectra), intent(in)    :: self
+        integer,             intent(in)    :: pinds(:)
+        complex,             intent(inout) :: planes(:,:,:)
+        integer :: i
+        do i = 1, size(pinds)
+            if( .not. self%has(pinds(i)) ) THROW_HARD('a particle has no spectrum; get_planes')
+        enddo
+        !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
+        do i = 1, size(pinds)
+            planes(:,:,i) = self%spec(:,:,self%slot_of(pinds(i)))
+        enddo
+        !$omp end parallel do
+    end subroutine get_planes
+
+    ! the pass's particles whose spectra were there when it began
+    integer function held( self )
+        class(ptcl_spectra), intent(in) :: self
+        held = self%nheld
+    end function held
+
+    integer(int64) function bytes( self )
+        class(ptcl_spectra), intent(in) :: self
+        bytes = 0_int64
+        if( allocated(self%spec) ) bytes = slot_bytes(self%key%box_crop, size(self%ptcl), size(self%slot_of))
+    end function bytes
+
+    logical function exists( self )
+        class(ptcl_spectra), intent(in) :: self
+        exists = allocated(self%spec)
+    end function exists
+
+    subroutine kill( self )
+        class(ptcl_spectra), intent(inout) :: self
+        type(ptcl_spectra_key) :: none
+        if( allocated(self%spec)     ) deallocate(self%spec)
+        if( allocated(self%ptcl)     ) deallocate(self%ptcl)
+        if( allocated(self%stk)      ) deallocate(self%stk)
+        if( allocated(self%place)    ) deallocate(self%place)
+        if( allocated(self%l_region) ) deallocate(self%l_region)
+        if( allocated(self%l_put)    ) deallocate(self%l_put)
+        if( allocated(self%slot_of)  ) deallocate(self%slot_of)
+        if( allocated(self%names) )then
+            call self%names(:)%kill
+            deallocate(self%names)
+        endif
+        if( allocated(self%stamp) ) deallocate(self%stamp)
+        self%key   = none
+        self%smpd  = 0.
+        self%nheld = 0
+    end subroutine kill
+
+end module simple_ptcl_spectra

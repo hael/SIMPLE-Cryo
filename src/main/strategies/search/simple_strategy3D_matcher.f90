@@ -25,7 +25,7 @@ use simple_syslib,                  only: get_peak_rss_bytes, get_current_rss_by
     &memory_sample, cpu_list, get_current_footprint_bytes
 use simple_matcher_ptcl_io,         only: ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since, &
     &write_ptcl_read_bench_context, ptcl_read_session, fill_pass_buffer, release_pass_buffer, &
-    &pass_buffer_status_name, pass_buffer_bytes, open_record_buffer, seal_record_buffer
+    &pass_buffer_status_name, pass_buffer_bytes, pass_spectra
 use simple_strategy3D_eval,         only: strategy3D_eval
 use simple_master_layout,           only: ptcl_buffer_budget
 use simple_allocation_record,       only: allocation_record
@@ -60,8 +60,8 @@ type :: refine3D_ctrl
     logical                       :: do_emit_sigma
     logical                       :: do_write_oris
     logical                       :: do_bench
-    logical                       :: do_buffer_records
-    logical                       :: do_pipeline ! the probabilistic pipeline: the fill and the selection per batch, in this process
+    logical                       :: do_keep_spectra ! the particles' cropped spectra are prepared once and kept
+    logical                       :: do_pipeline     ! the probabilistic pipeline: the fill and the selection per batch, in this process
   contains
 end type refine3D_ctrl
 
@@ -121,6 +121,7 @@ type :: strategy3D_matcher
     integer(int64)                         :: buffer_budget, buffer_bytes
     integer(int64)                         :: gpu_resident     ! the device's resident bytes once the references are loaded
     integer                                :: buffer_status
+    integer                                :: nspectra_made    ! the pass's spectra made from raw images
     integer(timer_int_kind)                :: t_fill, t_cart_refs
     real(dp)                               :: rt_fill, rt_cart_refs
     ! busy time of the search per thread, and the Cartesian solves' work per thread

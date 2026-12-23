@@ -56,29 +56,29 @@ contains
         call assert_true(pass%ctrl%do_write_oris .and. pass%ctrl%do_write_partial_recs, &
             &'a searching pass writes its orientations and, when asked, its partial reconstructions')
         call assert_true(pass%ctrl%do_emit_sigma, 'the Euclidean objective emits residuals')
-        call assert_true(pass%ctrl%do_buffer_records, 'a cropped polar pass that reconstructs keeps its records')
+        call assert_true(pass%ctrl%do_keep_spectra, 'a cropped polar pass keeps its particles'' spectra')
         call assert_false(pass%ctrl%do_sigma_mode .or. pass%ctrl%do_prob_align .or. pass%ctrl%do_pipeline, &
             &'the classic climb is no sigma pass and runs no pipeline')
         ! at the native box nothing is kept; neither when no reconstruction is asked for
         params%box_crop = BOX
         call pass%init_ctrl
-        call assert_false(pass%ctrl%do_buffer_records, 'a pass at the native box keeps no records')
+        call assert_false(pass%ctrl%do_keep_spectra, 'a pass at the native box keeps no spectra')
         params%box_crop = BOX_CROP
         pass%l_write_partial_recs = .false.
         call pass%init_ctrl
-        call assert_false(pass%ctrl%do_write_partial_recs .or. pass%ctrl%do_buffer_records, &
-            &'a pass not asked to reconstruct writes no partial reconstructions and keeps no records')
+        call assert_false(pass%ctrl%do_write_partial_recs, 'a pass not asked to reconstruct writes no partial reconstructions')
+        call assert_true(pass%ctrl%do_keep_spectra, 'and keeps its spectra')
         pass%l_write_partial_recs = .true.
-        ! a Cartesian pass prepares no polar records
+        ! a Cartesian pass prepares its particles from the raw images
         params%l_cart_refine = .true.
         call pass%init_ctrl
-        call assert_false(pass%ctrl%do_buffer_records, 'a Cartesian pass keeps no polar records')
+        call assert_false(pass%ctrl%do_keep_spectra, 'a Cartesian pass keeps no spectra')
         params%l_cart_refine = .false.
         ! a residual-only pass
         params%refine = 'sigma'
         call pass%init_ctrl
         call assert_true(pass%ctrl%do_sigma_mode, 'refine=sigma is the residual-only pass')
-        call assert_false(pass%ctrl%do_write_oris .or. pass%ctrl%do_write_partial_recs .or. pass%ctrl%do_buffer_records, &
+        call assert_false(pass%ctrl%do_write_oris .or. pass%ctrl%do_write_partial_recs, &
             &'a residual-only pass writes no orientations and no partial reconstructions')
         ! an evaluation
         params%refine = 'eval'

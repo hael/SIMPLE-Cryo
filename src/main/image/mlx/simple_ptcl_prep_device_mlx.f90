@@ -1,7 +1,8 @@
 !@descr: the particle preparation on the GPU through mlx-fortran: noise normalisation, crop, shift, CTF sign, mask, rings, |CTF|, observations
 ! A batch's raw images go up once, in chunks. A chunk's transform gives the alignment image (shifted, its transfer
 ! function's sign taken out, masked, padded, sampled on the rings) and the observation (unshifted, tapered,
-! transformed). Both stay on the device in holders; each particle's power a shell comes back.
+! transformed). Both stay on the device in holders; each particle's power a shell comes back. The two halves run apart
+! as well: a raw chunk's cropped transforms go to the host, and a chunk prepared from them skips the raw image.
 module simple_ptcl_prep_device_mlx
 use, intrinsic :: iso_fortran_env, only: real32, real64, int64
 use omp_lib,                       only: omp_get_wtime
@@ -14,8 +15,8 @@ use simple_gpu_array_mlx,          only: hold_array, held_array
 use simple_gpu_kernel_text,        only: GPU_KERNEL_PLAIN
 use simple_gpu_budget,             only: gpu_budget
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_IMAGES, GPU_SENT_PTCL_NUMBERS, GPU_FETCHED_POWERS, GPU_FETCHED_PTCLS,&
-    &GPU_FETCHED_OBS
-use simple_ptcl_prep_device,       only: ptcl_prep_device, ptcl_prep_setup, PREP_NSCALARS, ptcl_prep_pft_bytes,&
+    &GPU_FETCHED_OBS, GPU_SENT_SPECTRA, GPU_FETCHED_SPECTRA
+use simple_ptcl_prep_device,       only: ptcl_prep_device, ptcl_prep_setup, PREP_NSCALARS, PREP_SC_NOISE, ptcl_prep_pft_bytes,&
     &ptcl_prep_ctf_bytes, ptcl_prep_held_bytes
 implicit none
 
@@ -108,6 +109,16 @@ character(len=*), parameter :: CLIP_SRC = &
     &'device float* R = (device float*)out;'//NL// &
     &'const size_t ob = 2*(size_t(i) + size_t(nh)*size_t(n)*size_t(B));'//NL// &
     &'R[2*size_t(i)] = ar; R[2*size_t(i) + 1] = ai; R[ob] = orr; R[ob + 1] = oi;'//NL
+
+! f (N/2+1, N, B) to out (n/2+1, n, B), complex: the crop's coefficients as they are, which CLIP_SRC takes with N = n
+character(len=*), parameter :: GATHER_SRC = &
+    &'const int N = dims[0], n = dims[1], nh = n/2 + 1;'//NL// &
+    &'const int i = int(thread_position_in_grid.x), h = i % nh, kp = (i/nh) % n, b = i/(nh*n);'//NL// &
+    &'if (b >= dims[2]) return;'//NL// &
+    &'const device float* F = (const device float*)f + 2*size_t(b)*size_t(N/2 + 1)*size_t(N);'//NL// &
+    &'const size_t at = 2*(size_t(h) + size_t(N/2 + 1)*size_t(kp < n/2 ? kp : kp - n + N));'//NL// &
+    &'device float* R = (device float*)out;'//NL// &
+    &'R[2*size_t(i)] = F[at]; R[2*size_t(i) + 1] = F[at + 1];'//NL
 
 ! a group a particle: the soft mask against the mean outside it, less the masked border's mean, in the corner of
 ! the padded box
@@ -227,8 +238,8 @@ type, extends(ptcl_prep_device) :: ptcl_prep_device_mlx
     private
     type(gpu_budget),  pointer :: budget  => null()
     type(gpu_traffic), pointer :: traffic => null()
-    type(mlx_array)            :: mnoise, mtab, mctab, d1, d2, d3, d4, d5
-    type(mlx_custom_kernel)    :: knorm, kclip, kmask, kpolar, kpower, ktaper
+    type(mlx_array)            :: mnoise, mtab, mctab, d1, d2, d3, d4, d5, d6
+    type(mlx_custom_kernel)    :: knorm, kclip, kgather, kmask, kpolar, kpower, ktaper
     logical                    :: l_raw_taper = .false. ! an uncropped observation: tapered raw, normalised after
     integer                    :: box = 0, boxc = 0, boxpd = 0, pftsz = 0, nk = 0, kfrom = 0, edge = 0, nb = 0
     logical                    :: exists = .false., loaded = .false.
@@ -236,11 +247,14 @@ type, extends(ptcl_prep_device) :: ptcl_prep_device_mlx
     procedure          :: new
     procedure          :: load
     procedure          :: prepare
+    procedure          :: crop
+    procedure          :: prepare_spectra
     procedure          :: fetch
     procedure          :: fetch_obs
     procedure          :: held_bytes
     procedure          :: describe
     procedure          :: kill
+    procedure, private :: prepare_chunks
     procedure, private :: drop
 end type ptcl_prep_device_mlx
 
@@ -378,7 +392,8 @@ contains
         self%d4     = mlx_from([self%pftsz, self%nk, np, nb, 0, 0, 0, 0])
         self%l_raw_taper = nc == self%box
         self%d5     = mlx_from([nc, self%edge, merge(0, nb, self%l_raw_taper), nb, 0, 0, 0, 0])
-        call self%traffic%called(8)
+        self%d6     = mlx_from([nc, nc, nb, 0, 0, 0, 0, 0])
+        call self%traffic%called(9)
         self%loaded = .true.
         s = mlx_custom_kernel_spec()
         s%name               = 'simple_prep_norm'
@@ -406,6 +421,13 @@ contains
         s%output_dtypes = [MLX_DTYPES%complex64]
         call self%kclip%new(s, status=st)
         if( failed(st, 'the crop''s kernel', status, message) ) return
+        s%name          = 'simple_prep_gather'
+        s%source        = GATHER_SRC
+        s%cuda_source   = GATHER_SRC
+        s%input_names   = [character(len=4) :: 'f', 'dims']
+        s%output_shapes = [nc/2+1, nc, nb]
+        call self%kgather%new(s, status=st)
+        if( failed(st, 'the cropped transforms'' kernel', status, message) ) return
         s%name          = 'simple_prep_mask'
         s%source        = MASK_SRC
         s%cuda_source   = MASK_SRC
@@ -455,7 +477,7 @@ contains
         s%output_dtypes = [MLX_DTYPES%float32]
         call self%kpower%new(s, status=st)
         if( failed(st, 'the powers'' kernel', status, message) ) return
-        call self%traffic%called(6)
+        call self%traffic%called(7)
     end subroutine load
 
     pure integer function pad256( n )
@@ -472,10 +494,45 @@ contains
         real,                          intent(out)   :: powers(:,:)
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
-        type(mlx_array), allocatable :: a(:), b(:), c(:), d(:), e(:), g(:), t(:), cpft(:), cctf(:), cobs(:), cpw(:)
-        type(mlx_array) :: my, mps, f1, f2, f3, apft, actf, aobs, apw
-        real(real32), allocatable :: yb(:,:,:), qb(:,:), pw(:,:)
-        integer        :: nch, ic, i0, m, st, nb, nc, npend, j
+        if( size(imgs,1) /= self%box .or. size(imgs,2) /= self%box .or. size(imgs,3) < n )then
+            status  = 1
+            message = 'the images do not have the loaded pass''s shape'
+            return
+        endif
+        call self%prepare_chunks(n, scalars, l_obs, pft, ctf, obs, powers, status, message, imgs=imgs)
+    end subroutine prepare
+
+    subroutine prepare_spectra( self, n, planes, scalars, l_obs, pft, ctf, obs, powers, status, message )
+        class(ptcl_prep_device_mlx),   intent(inout) :: self
+        integer,                       intent(in)    :: n
+        complex,                       intent(in)    :: planes(:,:,:)
+        real,                          intent(in)    :: scalars(:,:)
+        logical,                       intent(in)    :: l_obs
+        class(gpu_array), allocatable, intent(inout) :: pft, ctf, obs
+        real,                          intent(out)   :: powers(:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        if( self%l_raw_taper .or. size(planes,1) /= self%boxc/2 + 1 .or. size(planes,2) /= self%boxc .or. size(planes,3) < n )then
+            status  = 1
+            message = 'the spectra do not have the shape of the loaded pass''s crop, or it has none'
+            return
+        endif
+        call self%prepare_chunks(n, scalars, l_obs, pft, ctf, obs, powers, status, message, planes=planes)
+    end subroutine prepare_spectra
+
+    subroutine crop( self, n, imgs, l_region, planes, status, message )
+        class(ptcl_prep_device_mlx),   intent(inout) :: self
+        integer,                       intent(in)    :: n
+        real,                          intent(in)    :: imgs(:,:,:)
+        logical,                       intent(in)    :: l_region(:)
+        complex,                       intent(inout) :: planes(:,:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        type(mlx_array), allocatable :: a(:), b(:)
+        type(mlx_array) :: my, mps, f1, queued(NFLIGHT)
+        real(real32),    allocatable :: yb(:,:,:), qb(:,:)
+        complex(real32), allocatable :: sb(:,:,:)
+        integer        :: nch, ic, i0, m, st, nb, nc, oldest
         integer(int64) :: nhc
         status  = 0
         message = ''
@@ -484,8 +541,87 @@ contains
             message = 'no pass is loaded on the preparation''s device'
             return
         endif
-        if( n < 1 .or. size(imgs,1) /= self%box .or. size(imgs,2) /= self%box .or. size(imgs,3) < n .or.&
-            &size(scalars,1) /= NQ .or. size(scalars,2) < n .or. size(powers,1) /= self%nk .or. size(powers,2) < n )then
+        nb  = self%nb
+        nc  = self%boxc
+        nhc = int(nc/2 + 1, int64) * int(nc, int64)
+        if( n < 1 .or. size(imgs,1) /= self%box .or. size(imgs,2) /= self%box .or. size(imgs,3) < n .or. size(l_region) < n .or.&
+            &size(planes,1) /= nc/2 + 1 .or. size(planes,2) /= nc .or. size(planes,3) < n )then
+            status  = 1
+            message = 'the batch does not have the loaded pass''s shape'
+            return
+        endif
+        nch = (n + nb - 1) / nb
+        allocate(yb(self%box,self%box,nb), qb(NQ,nb), sb(nc/2+1,nc,nb))
+        ! the oldest of the chunks in flight is fetched before another is queued
+        do ic = 1, nch + NFLIGHT - 1
+            oldest = ic - NFLIGHT + 1
+            if( ic <= nch )then
+                i0 = (ic - 1) * nb
+                m  = min(nb, n - i0)
+                yb(:,:,1:m)       = imgs(:,:,i0+1:i0+m)
+                yb(:,:,m+1:)      = 0.
+                qb                = 0.
+                qb(PREP_SC_NOISE,1:m) = merge(1., 0., l_region(i0+1:i0+m))
+                my  = mlx_from(yb)
+                mps = mlx_from(qb)
+                call self%traffic%add_sent(GPU_SENT_IMAGES, int(m, int64) * 4_int64 * int(self%box, int64)**2)
+                call self%traffic%add_sent(GPU_SENT_PTCL_NUMBERS, int(m, int64) * 4_int64 * NQ)
+                call self%knorm%apply([my, self%mnoise, mps, self%d1], a, st)
+                if( failed(st, 'the normalisation', status, message) ) return
+                f1 = mlx_rfft2(a(1), [1,2], norm=MLX_FFT_NORMS%forward)
+                call self%kgather%apply([f1, self%d2], b, st)
+                if( failed(st, 'the cropped transforms', status, message) ) return
+                call mlx_async_eval([b(1)], status=st)
+                if( failed(st, 'a chunk''s evaluation', status, message) ) return
+                queued(modulo(ic, NFLIGHT) + 1) = b(1)
+                call self%traffic%called(6)
+                call a(1)%kill()
+                call b(1)%kill()
+                call f1%kill()
+                call my%kill()
+                call mps%kill()
+            endif
+            if( oldest < 1 .or. oldest > nch ) cycle
+            i0 = (oldest - 1) * nb
+            m  = min(nb, n - i0)
+            call mlx_to(sb, queued(modulo(oldest, NFLIGHT) + 1), status=st)
+            if( failed(st, 'the cropped transforms'' fetch', status, message) ) return
+            call self%traffic%called(1)
+            call self%traffic%add_fetched(GPU_FETCHED_SPECTRA, int(m, int64) * 8_int64 * nhc)
+            planes(:,:,i0+1:i0+m) = sb(:,:,1:m)
+            call queued(modulo(oldest, NFLIGHT) + 1)%kill()
+        enddo
+        call self%traffic%note_memory(mlx_peak_memory(), mlx_active_memory(), cache=mlx_cache_memory())
+    end subroutine crop
+
+    ! the preparation of both forms, a chunk at a time: from the raw images imgs, or from the cropped transforms planes
+    subroutine prepare_chunks( self, n, scalars, l_obs, pft, ctf, obs, powers, status, message, imgs, planes )
+        class(ptcl_prep_device_mlx),   intent(inout) :: self
+        integer,                       intent(in)    :: n
+        real,                          intent(in)    :: scalars(:,:)
+        logical,                       intent(in)    :: l_obs
+        class(gpu_array), allocatable, intent(inout) :: pft, ctf, obs
+        real,                          intent(out)   :: powers(:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        real,             optional,    intent(in)    :: imgs(:,:,:)
+        complex,          optional,    intent(in)    :: planes(:,:,:)
+        type(mlx_array), allocatable :: a(:), b(:), c(:), d(:), e(:), g(:), t(:), cpft(:), cctf(:), cobs(:), cpw(:)
+        type(mlx_array) :: my, mps, f1, f2, f3, apft, actf, aobs, apw
+        real(real32),    allocatable :: yb(:,:,:), qb(:,:), pw(:,:)
+        complex(real32), allocatable :: sb(:,:,:)
+        integer        :: nch, ic, i0, m, st, nb, nc, npend, j
+        integer(int64) :: nhc
+        logical        :: l_raw
+        status  = 0
+        message = ''
+        if( .not. self%loaded )then
+            status  = 1
+            message = 'no pass is loaded on the preparation''s device'
+            return
+        endif
+        l_raw = present(imgs)
+        if( n < 1 .or. size(scalars,1) /= NQ .or. size(scalars,2) < n .or. size(powers,1) /= self%nk .or. size(powers,2) < n )then
             status  = 1
             message = 'the batch does not have the loaded pass''s shape'
             return
@@ -495,25 +631,39 @@ contains
         nch   = (n + nb - 1) / nb
         nhc   = int(nc/2 + 1, int64) * int(nc, int64)
         npend = 0
-        allocate(cpft(nch), cctf(nch), cpw(nch), yb(self%box,self%box,nb), qb(NQ,nb))
+        allocate(cpft(nch), cctf(nch), cpw(nch), qb(NQ,nb))
+        if( l_raw )then
+            allocate(yb(self%box,self%box,nb))
+        else
+            allocate(sb(nc/2+1,nc,nb))
+        endif
         if( l_obs ) allocate(cobs(nch))
         do ic = 1, nch
             i0 = (ic - 1) * nb
             m  = min(nb, n - i0)
-            yb(:,:,1:m) = imgs(:,:,i0+1:i0+m)
             qb(:,1:m)   = scalars(:,i0+1:i0+m)
-            if( m < nb )then
-                yb(:,:,m+1:) = 0.
-                qb(:,m+1:)   = 0.
-            endif
-            my  = mlx_from(yb)
+            if( m < nb ) qb(:,m+1:) = 0.
             mps = mlx_from(qb)
-            call self%traffic%add_sent(GPU_SENT_IMAGES, int(m, int64) * 4_int64 * int(self%box, int64)**2)
             call self%traffic%add_sent(GPU_SENT_PTCL_NUMBERS, int(m, int64) * 4_int64 * NQ)
-            call self%knorm%apply([my, self%mnoise, mps, self%d1], a, st)
-            if( failed(st, 'the normalisation', status, message) ) return
-            f1 = mlx_rfft2(a(1), [1,2], norm=MLX_FFT_NORMS%forward)
-            call self%kclip%apply([f1, mps, self%d2], b, st)
+            if( l_raw )then
+                yb(:,:,1:m) = imgs(:,:,i0+1:i0+m)
+                if( m < nb ) yb(:,:,m+1:) = 0.
+                my = mlx_from(yb)
+                call self%traffic%add_sent(GPU_SENT_IMAGES, int(m, int64) * 4_int64 * int(self%box, int64)**2)
+                call self%knorm%apply([my, self%mnoise, mps, self%d1], a, st)
+                if( failed(st, 'the normalisation', status, message) ) return
+                f1 = mlx_rfft2(a(1), [1,2], norm=MLX_FFT_NORMS%forward)
+                call a(1)%kill()
+                call self%traffic%called(3)
+                call self%kclip%apply([f1, mps, self%d2], b, st)
+            else
+                sb(:,:,1:m) = planes(:,:,i0+1:i0+m)
+                if( m < nb ) sb(:,:,m+1:) = (0.,0.)
+                f1 = mlx_from(sb)
+                call self%traffic%called(1)
+                call self%traffic%add_sent(GPU_SENT_SPECTRA, int(m, int64) * 8_int64 * nhc)
+                call self%kclip%apply([f1, mps, self%d6], b, st)
+            endif
             if( failed(st, 'the crop', status, message) ) return
             f2 = mlx_irfft2(b(1), [1,2], norm=MLX_FFT_NORMS%forward)
             call self%kmask%apply([f2, mps, self%d3], c, st)
@@ -543,8 +693,7 @@ contains
                 call mlx_async_eval([cpft(ic), cctf(ic), cpw(ic)], status=st)
             endif
             if( failed(st, 'a chunk''s evaluation', status, message) ) return
-            call self%traffic%called(merge(16, 13, l_obs))
-            call a(1)%kill()
+            call self%traffic%called(merge(13, 10, l_obs))
             call b(1)%kill()
             call c(1)%kill()
             call d(1)%kill()
@@ -553,7 +702,7 @@ contains
             call f1%kill()
             call f2%kill()
             call f3%kill()
-            call my%kill()
+            if( l_raw ) call my%kill()
             call mps%kill()
             ! a chunk's work stays on the device until it is done: no more than a few wait
             npend = npend + 1
@@ -596,7 +745,7 @@ contains
         call actf%kill()
         call apw%kill()
         if( l_obs ) call aobs%kill()
-    end subroutine prepare
+    end subroutine prepare_chunks
 
     subroutine fetch( self, pft, ctf, n, pfts, ctfs, status, message )
         class(ptcl_prep_device_mlx),   intent(inout) :: self
@@ -707,8 +856,10 @@ contains
         call self%d3%kill()
         call self%d4%kill()
         call self%d5%kill()
+        call self%d6%kill()
         call self%knorm%kill()
         call self%kclip%kill()
+        call self%kgather%kill()
         call self%kmask%kill()
         call self%kpolar%kill()
         call self%kpower%kill()

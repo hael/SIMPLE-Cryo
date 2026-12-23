@@ -6,7 +6,7 @@ implicit none
 contains
 
     ! what the batches' loop needs: the strategy slots, the pipeline's context, the counters, the read session and the
-    ! particle buffer or the record buffer
+    ! particle buffer or the kept spectra
     module subroutine prepare_search( self )
         class(strategy3D_matcher), target, intent(inout) :: self
         allocate(self%strategy3Dspecs(self%batchsz_max), self%strategy3Dsrch(self%batchsz_max))
@@ -35,8 +35,8 @@ contains
         self%view_counts     = 0_int64
         call self%reads%new(self%params)
         call self%reads%expect(self%pinds(1:self%nptcls2update))
-        ! the share read once into the particle buffer, for the batches and the reconstruction below; a cropped
-        ! reconstruction keeps the records the batches make instead, and the batches read the stacks
+        ! the share read once into the particle buffer, for the batches and the reconstruction below; a cropped polar
+        ! pass keeps the particles' spectra instead and reads only those it has none of
         if( self%ctrl%do_bench )then
             self%t_fill     = tic()
             self%reads_fill = ptcl_read_counts_now()
@@ -44,8 +44,12 @@ contains
         ! the alignment context takes its estimated share of the budget first; the buffer gets the remainder
         self%buffer_budget = self%pipeline_budget
         if( self%ctrl%do_pipeline ) self%buffer_budget = max(0_int64,self%buffer_budget-self%pipeline_bytes)
-        if( self%ctrl%do_buffer_records )then
-            self%buffer_status = open_record_buffer(self%params, self%nptcls2update, self%pinds, self%buffer_budget)
+        self%nspectra_made = 0
+        ! Cartesian references in the process have their slots prepared from the raw images beside the polar particles
+        if( self%build%cftc%has_refs() ) self%ctrl%do_keep_spectra = .false.
+        if( self%ctrl%do_keep_spectra )then
+            self%buffer_status = fill_pass_spectra(self%params, self%build, self%reads, self%nptcls2update, self%pinds, &
+                &self%buffer_budget, self%nspectra_made, self%gpu_pass%ptcls)
         else
             self%buffer_status = fill_pass_buffer(self%params, self%build, self%reads, self%nptcls2update, self%pinds, self%buffer_budget)
         endif
@@ -135,7 +139,6 @@ contains
             if( self%ctrl%do_bench ) self%fill_prof = self%eulprob_obj_part%get_fill_profile()
         endif
         call self%reads%kill
-        call seal_record_buffer
         if( self%ctrl%do_bench ) self%reads_srch = ptcl_read_counts_since(self%reads0)
         self%frac_greedy = 0.0
         if( any(self%cnt_greedy > 0) .and. any(self%cnt_all > 0) )then

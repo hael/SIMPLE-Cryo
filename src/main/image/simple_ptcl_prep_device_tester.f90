@@ -8,7 +8,7 @@ use simple_ctf,                      only: ctf
 use simple_gpu_array_device,         only: gpu_array
 use simple_gpu_budget,               only: gpu_budget
 use simple_gpu_device,               only: gpu_session, gpu_device
-use simple_gpu_traffic,              only: gpu_traffic, GPU_FETCHED_PTCLS, GPU_SENT_IMAGES
+use simple_gpu_traffic,              only: gpu_traffic, GPU_FETCHED_PTCLS, GPU_SENT_IMAGES, GPU_SENT_SPECTRA
 use simple_image,                    only: image
 use simple_memoize_ft_maps,          only: memoize_ft_maps, forget_ft_maps
 use simple_ptcl_prep_device,         only: ptcl_prep_device, ptcl_prep_setup, PREP_NSCALARS, PREP_SC_SHX, PREP_SC_SHY, PREP_SC_WL,&
@@ -341,6 +341,7 @@ contains
         call assert_int(0, status, 'the observations come back; '//label)
         call assert_true(traffic%bytes_sent(GPU_SENT_IMAGES) == int(pc%n, int64) * 4_int64 * int(pc%box, int64)**2,&
             &'the raw images went up once; '//label)
+        call test_spectra_route
         allocate(pft8(pc%pftsz,pc%kfromto(1):pc%kfromto(2)), ctf8(pc%pftsz,pc%kfromto(1):pc%kfromto(2)), plane8(0:r,-r:r-1))
         worst_pft  = 0._dp
         worst_last = 0._dp
@@ -390,6 +391,39 @@ contains
         call budget%kill
         call traffic%kill
         call session%kill
+
+    contains
+
+        ! the batch prepared from its cropped transforms, fetched and sent again, equals the batch from its raw images
+        ! bit for bit; an uncropped pass refuses, since its observation tapers the raw image
+        subroutine test_spectra_route
+            class(gpu_array), allocatable :: spft, sctf, sobs
+            complex,          allocatable :: kept(:,:,:), pfts2(:,:,:), planes2(:,:,:)
+            real,             allocatable :: ctfs2(:,:,:), powers2(:,:)
+            integer(int64) :: raw_bytes
+            allocate(kept(r+1,pc%nc,pc%n), pfts2(pc%pftsz,nk,pc%n), planes2(r+1,pc%nc,pc%n), ctfs2(pc%pftsz,nk,pc%n), powers2(nk,pc%n))
+            call device%crop(pc%n, pc%imgs, pc%region == 1, kept, status, message)
+            call assert_int(0, status, 'the device crops the batch; '//label)
+            raw_bytes = traffic%bytes_sent(GPU_SENT_IMAGES)
+            call device%prepare_spectra(pc%n, kept, pc%scalars, .true., spft, sctf, sobs, powers2, status, message)
+            if( pc%nc == pc%box )then
+                call assert_true(status /= 0, 'an uncropped pass prepares from raw images only; '//label)
+                return
+            endif
+            call assert_int(0, status, 'the device prepares the batch from its spectra; '//label)
+            if( status /= 0 ) return
+            call device%fetch(spft, sctf, pc%n, pfts2, ctfs2, status, message)
+            call device%fetch_obs(sobs, pc%n, planes2, status, message)
+            call assert_true(all(pfts2 == pfts) .and. all(ctfs2 == ctfs) .and. all(powers2 == powers), &
+                &'the transforms from the kept spectra are those from the images, bit for bit; '//label)
+            call assert_true(all(planes2 == planes), 'and so are the observations; '//label)
+            call assert_true(traffic%bytes_sent(GPU_SENT_IMAGES) == raw_bytes .and. traffic%bytes_sent(GPU_SENT_SPECTRA) == &
+                &int(pc%n, int64) * 8_int64 * int(r + 1, int64) * int(pc%nc, int64), 'no raw image went up for them; '//label)
+            call spft%kill
+            call sctf%kill
+            call sobs%kill
+        end subroutine test_spectra_route
+
     end subroutine test_device
 
 end module simple_ptcl_prep_device_tester

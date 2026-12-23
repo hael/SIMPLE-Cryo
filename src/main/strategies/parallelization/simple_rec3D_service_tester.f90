@@ -269,7 +269,8 @@ contains
             call rsess%new(params)
             do i0 = 1, size(pinds), nb
                 call rsess%read(params, build, nb, pinds(i0:i0+nb-1), [1,nb])
-                call flow%prepare_batch(params, build, nb, pinds(i0:i0+nb-1), build%imgbatch(:nb), .true., powers)
+                call flow%prepare_batch(params, build, nb, pinds(i0:i0+nb-1), .true., powers, &
+                    &build%imgbatch(:nb))
             enddo
             call rsess%kill
             call killimgbatch(build)

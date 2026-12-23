@@ -14,7 +14,7 @@ use simple_eul_prob_tab_utils,      only: shift_needs_disk
 implicit none
 
 ! Particle image processing for alignment
-public :: prepimg4align, prepimg4align_cropped, prepimg4align_cart, ptcl_on_disk
+public :: prepimg4align, prepspec4align, prepimg4align_cropped, prepimg4align_cart, ptcl_on_disk
 ! Reference processing for alignment
 public :: prep2Dref, calc_2Dref_offset
 private
@@ -33,8 +33,7 @@ contains
         if( params%l_centring ) ptcl_on_disk = shift_needs_disk(build%spproj_field%get(iptcl, 'shsig'), params%trs)
     end function ptcl_on_disk
 
-    !  \ brief  prepares one particle image for alignment
-    !          serial routine
+    ! one particle image, raw in real space, prepared for alignment; serial
     subroutine prepimg4align( params, build, iptcl, img, img_out, img_out_pd )
         class(parameters), intent(in)    :: params
         class(builder),    intent(inout) :: build
@@ -42,46 +41,52 @@ contains
         class(image),      intent(inout) :: img
         class(image),      intent(inout) :: img_out
         class(image),      intent(inout) :: img_out_pd
+        logical :: l_box
+        ! the observation's mask, for the reconstructions and the class sums of this process
+        l_box = ptcl_on_disk(params, build, iptcl)
+        call build%note_obs_mask(iptcl, l_box)
+        if( l_box )then
+            call img%norm_noise_fft(build%lmsk_box)
+        else
+            call img%norm_noise_fft(build%lmsk)
+        endif
+        call prepspec4align(params, build, iptcl, img, img_out, img_out_pd)
+    end subroutine prepimg4align
+
+    ! one particle's noise-normalized, unshifted transform, at the box or already cropped, prepared for alignment: the
+    ! crop with the shift and the transfer function's sign, then the mask and the padded transform; serial
+    subroutine prepspec4align( params, build, iptcl, spec, img_out, img_out_pd )
+        class(parameters), intent(in)    :: params
+        class(builder),    intent(inout) :: build
+        integer,           intent(in)    :: iptcl
+        class(image),      intent(in)    :: spec
+        class(image),      intent(inout) :: img_out
+        class(image),      intent(inout) :: img_out_pd
         type(ctf)       :: tfun
         type(ctfparams) :: ctfparms
         real            :: shvec(2), crop_factor, mskrad
-        logical         :: l_box
         crop_factor = real(params%box_crop) / real(params%box)
         shvec(1)    = -build%spproj_field%get(iptcl, 'x') * crop_factor
         shvec(2)    = -build%spproj_field%get(iptcl, 'y') * crop_factor
         ! the particle's mask: the box's for one on the disk (ptcl_on_disk), the stage's otherwise
-        l_box  = ptcl_on_disk(params, build, iptcl)
         mskrad = params%msk_crop
-        if( l_box ) mskrad = params%msk_box_crop
-        ! the observation's mask, for the reconstructions and the class sums of this process
-        call build%note_obs_mask(iptcl, l_box)
-        ! Phase-flipping
+        if( ptcl_on_disk(params, build, iptcl) ) mskrad = params%msk_box_crop
         ctfparms = build%spproj%get_ctfparams(params%oritype, iptcl)
         select case(ctfparms%ctfflag)
             case(CTFFLAG_NO, CTFFLAG_FLIP)
-                ! fused noise normalization, FFT, clip & shift
-                if( l_box )then
-                    call img%norm_noise_fft_clip_shift(build%lmsk_box, img_out, shvec)
-                else
-                    call img%norm_noise_fft_clip_shift(build%lmsk, img_out, shvec)
-                endif
+                call spec%clip_shift(img_out, shvec)
             case(CTFFLAG_YES)
                 ctfparms%smpd = ctfparms%smpd / crop_factor != smpd_crop
                 tfun          = ctf(ctfparms%smpd, ctfparms%kv, ctfparms%cs, ctfparms%fraca)
-                ! fused noise normalization, FFT, clip, shift & CTF flip
-                if( l_box )then
-                    call img%norm_noise_fft_clip_shift_ctf_flip(build%lmsk_box, img_out, shvec, tfun, ctfparms)
-                else
-                    call img%norm_noise_fft_clip_shift_ctf_flip(build%lmsk, img_out, shvec, tfun, ctfparms)
-                endif
+                call spec%clip_shift_ctf_flip(img_out, shvec, tfun, ctfparms)
             case DEFAULT
-                THROW_HARD('unsupported CTF flag: '//int2str(ctfparms%ctfflag)//' prepimg4align')
+                THROW_HARD('unsupported CTF flag: '//int2str(ctfparms%ctfflag)//' prepspec4align')
         end select
         ! fused IFFT, mask, FFT
         call img_out%ifft_mask_pad_fft(mskrad, img_out_pd)
-    end subroutine prepimg4align
+    end subroutine prepspec4align
 
-    !  \ brief  prepares one cropped particle image (a pass's record) for alignment
+    !  \ brief  prepares one cropped particle image, back in real space, for alignment
     !          serial routine
     !  img is already noise-normalized against the full-box lmsk and already Fourier-cropped,
     !  so only the iteration-dependent remainder is left to do. Every stage below is the
@@ -99,7 +104,7 @@ contains
         crop_factor = real(params%box_crop) / real(params%box)
         shvec(1)    = -build%spproj_field%get(iptcl, 'x') * crop_factor
         shvec(2)    = -build%spproj_field%get(iptcl, 'y') * crop_factor
-        ! the particle's mask: the box's for one on the disk (its record keeps its noise normalisation)
+        ! the particle's mask: the box's for one on the disk (the image keeps its noise normalisation)
         mskrad = params%msk_crop
         if( ptcl_on_disk(params, build, iptcl) ) mskrad = params%msk_box_crop
         ! Phase-flipping

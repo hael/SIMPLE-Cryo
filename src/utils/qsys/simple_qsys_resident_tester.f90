@@ -46,6 +46,8 @@ type, extends(forked_process) :: fixture_master
     procedure :: execute => run_fixture_master
 end type fixture_master
 
+integer, save :: njobs_since_rest = 0 ! of this process, a fixture lane
+
 contains
 
     ! ================================================================================================
@@ -461,9 +463,14 @@ contains
         character(len=*), intent(in) :: ctl_dir
         type(qsys_resident_lane) :: lane
         call lane%new(status)
-        if( status == LANE_EXIT_OK ) status = lane%serve(fixture_job)
+        if( status == LANE_EXIT_OK ) status = lane%serve(fixture_job, fixture_rest)
         call lane%kill()
     end function serve_resident_fixture_lane
+
+    ! what a run leaves in the lane goes at REST
+    subroutine fixture_rest()
+        njobs_since_rest = 0
+    end subroutine fixture_rest
 
     ! a fixture part: an enter marker (pass, part, range, pid, time), a wait while the part is held, an exit marker,
     ! and its declaration unless the part is marked undeclared
@@ -479,6 +486,8 @@ contains
         gpu_cached = -1_int64
         ctl        = fixture_dir()
         part    = frame%get_part()
+        njobs_since_rest = njobs_since_rest + 1
+        call put_marker(ctl, 'since_rest_'//int2str(part), int2str(njobs_since_rest))
         command = ' '//frame%get_command()//' '
         fromp   = key_int(command, 'fromp')
         top     = key_int(command, 'top')
@@ -949,6 +958,7 @@ contains
                 enddo
                 call assert_true(kind == RESIDENT_EVENT_DONE .and. ilane == i, 'and done')
                 call assert_int(pids(i), marker_int(root, 'enter_'//int2str(part), 5), 'in the lane''s process')
+                call assert_int(1, marker_int(root, 'since_rest_'//int2str(part), 1), 'which rested since the run before')
             enddo
             call pool%rest()
         enddo

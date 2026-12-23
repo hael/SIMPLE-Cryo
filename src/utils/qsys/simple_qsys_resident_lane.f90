@@ -20,7 +20,8 @@ use simple_syslib,                 only: fd_set_cloexec, parent_watchdog_start, 
     &get_current_rss_bytes, release_free_heap, rest_heap
 implicit none
 
-public :: qsys_resident_lane, resident_job_handler, in_resident_lane, resident_job_allocation, declare_resident_part_finished
+public :: qsys_resident_lane, resident_job_handler, resident_rest_handler, in_resident_lane, resident_job_allocation
+public :: declare_resident_part_finished
 public :: LANE_EXIT_OK, LANE_EXIT_USAGE, LANE_EXIT_CHANNEL
 private
 
@@ -43,6 +44,10 @@ abstract interface
         integer,                    intent(out) :: status
         integer(int64),             intent(out) :: gpu_active, gpu_cached
     end subroutine resident_job_handler
+
+    ! gives back what the jobs of a run left in the process for the run's next jobs
+    subroutine resident_rest_handler()
+    end subroutine resident_rest_handler
 end interface
 
 type :: qsys_resident_lane
@@ -114,11 +119,12 @@ contains
         status = LANE_EXIT_OK
     end subroutine new
 
-    ! receives JOB frames until STOP or EOF, runs each with handler and answers DONE; between two runs a REST gives the
-    ! freed memory back, unanswered. The lane's exit status
-    integer function serve( self, handler ) result( status )
+    ! receives JOB frames until STOP or EOF, runs each with handler and answers DONE; between two runs a REST has rest
+    ! drop what the jobs kept and gives the freed memory back, unanswered. The lane's exit status
+    integer function serve( self, handler, rest ) result( status )
         class(qsys_resident_lane), intent(inout) :: self
         procedure(resident_job_handler)          :: handler
+        procedure(resident_rest_handler)         :: rest
         type(qsys_resident_frame) :: job, done
         character(len=:), allocatable :: payload
         integer(int64) :: rss_start, rss_end, t_entry, t_return, t_release, gpu_active, gpu_cached
@@ -140,6 +146,7 @@ contains
                 exit
             endif
             if( job%get_kind() == RESIDENT_FRAME_REST )then
+                call rest()
                 rc = rest_heap()
                 cycle
             endif

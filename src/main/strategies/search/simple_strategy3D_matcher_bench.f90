@@ -25,7 +25,7 @@ contains
         band_cmd       = self%params%kfromto
         self%params%kfromto  = self%band_used
         call refine3D_part_demand(self%params, self%nptcls2update, self%batchsz_max, self%nbatches, self%nthr_team, self%ctrl%do_pipeline .and. &
-            &(.not. l_neigh .or. trim(self%params%prob_neigh_mode) == 'state'), .not. l_neigh, self%ctrl%do_buffer_records, &
+            &(.not. l_neigh .or. trim(self%params%prob_neigh_mode) == 'state'), .not. l_neigh, self%ctrl%do_keep_spectra, &
             &self%gpu_pass%on_gpu(), cache, max(0_int64, self%held_start), self%gpu_pass%l_particles, d)
         self%params%kfromto = band_cmd
         ! the pass's interval peak where the system keeps one (Linux), else the monitor's lifetime peak
@@ -111,6 +111,10 @@ contains
         write(self%fnr,'(a,i0)') 'match3D particle buffer budget (bytes): ', self%buffer_budget
         write(self%fnr,'(a,i0)') 'match3D particle buffer (bytes)     : ', self%buffer_bytes
         write(self%fnr,'(a,a)')  'match3D particle buffer             : ', pass_buffer_status_name(self%buffer_status)
+        if( self%ctrl%do_keep_spectra )then
+            write(self%fnr,'(a,i0)') 'match3D spectra kept from earlier    : ', pass_spectra%held()
+            write(self%fnr,'(a,i0)') 'match3D spectra made in this pass    : ', self%nspectra_made
+        endif
         call write_ptcl_read_bench_context(self%fnr, 'match3D buffer fill', self%reads_fill)
         call write_ptcl_read_bench_context(self%fnr, 'match3D search', self%reads_srch)
         call write_ptcl_read_bench_context(self%fnr, 'match3D reconstruction', self%reads_rec)

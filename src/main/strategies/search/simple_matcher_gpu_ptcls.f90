@@ -1,8 +1,8 @@
 !@descr: a pass's particles on the GPU: their preparation, the observations kept for the insertion, and the insertion of a half set
-! One object a pass, made by the pass's GPU object or by a reconstruction of its own. A batch's raw images go up
-! once; the polar transforms stay in holders for the batch in hand, the observations for the pass's insertion
+! One object a pass, made by the pass's GPU object or by a reconstruction of its own. A batch goes up once, as raw
+! images or as the spectra the process keeps; the polar transforms stay in holders for the batch in hand, the observations for the pass's insertion
 ! while the device's share has room. The insertion takes kept observations where they are and prepares the others
-! again from their images.
+! again.
 module simple_matcher_gpu_ptcls
 use, intrinsic :: iso_fortran_env,    only: int64
 use simple_defs,                      only: PI, COSMSKHALFWIDTH, MAXIMGBATCHSZ
@@ -19,7 +19,7 @@ use simple_gpu_open,                  only: open_gpu_route
 use simple_gpu_traffic,               only: gpu_traffic
 use simple_image,                     only: image
 use simple_matcher_2Dprep,            only: ptcl_on_disk
-use simple_matcher_ptcl_io,           only: ptcl_read_session
+use simple_matcher_ptcl_io,           only: ptcl_read_session, pass_spectra, take_records
 use simple_parameters,                only: parameters
 use simple_ptcl_prep_device,          only: ptcl_prep_device, ptcl_prep_setup, PREP_NSCALARS, PREP_SC_SHX, PREP_SC_SHY, PREP_SC_WL,&
     &PREP_SC_CS, PREP_SC_DFSUM, PREP_SC_DFDIFF, PREP_SC_ANGAST, PREP_SC_PHSHIFT, PREP_SC_AMP, PREP_SC_CTF, PREP_SC_MSK,&
@@ -68,6 +68,7 @@ type :: gpu_ptcl_flow
     procedure          :: keep_obs
     procedure          :: keeps
     procedure          :: held_bytes
+    procedure          :: crop_batch
     procedure          :: prepare_batch
     procedure          :: batch_in_hand
     procedure          :: insert_half
@@ -77,6 +78,7 @@ type :: gpu_ptcl_flow
     procedure          :: kill
     procedure, private :: numbers
     procedure, private :: raw_batch
+    procedure, private :: prepare_from
 end type gpu_ptcl_flow
 
 contains
@@ -264,47 +266,94 @@ contains
         endif
     end subroutine numbers
 
-    ! the n raw images as one array and their numbers
-    subroutine raw_batch( self, params, build, n, pinds, imgs, l_align, raw, scalars )
+    ! the n raw images as one array
+    subroutine raw_batch( self, n, imgs, raw )
         class(gpu_ptcl_flow), intent(in)    :: self
-        class(parameters),    intent(in)    :: params
-        class(builder),       intent(inout) :: build
-        integer,              intent(in)    :: n, pinds(n)
+        integer,              intent(in)    :: n
         class(image),         intent(inout) :: imgs(n)
-        logical,              intent(in)    :: l_align
-        real, allocatable,    intent(out)   :: raw(:,:,:), scalars(:,:)
+        real, allocatable,    intent(out)   :: raw(:,:,:)
         real, pointer :: rmat(:,:,:)
         integer :: i
-        allocate(raw(self%box,self%box,n), scalars(PREP_NSCALARS,n))
+        allocate(raw(self%box,self%box,n))
         !$omp parallel do default(shared) private(i,rmat) schedule(static) proc_bind(close)
         do i = 1, n
             call imgs(i)%get_rmat_ptr(rmat)
             raw(:,:,i) = rmat(1:self%box,1:self%box,1)
-            call self%numbers(params, build, pinds(i), l_align, scalars(:,i))
         enddo
         !$omp end parallel do
     end subroutine raw_batch
 
-    ! A batch's raw images (unnormalised, in real space) prepared on the device: its transforms and transfer
-    ! magnitudes are the batch in hand, powers (shells, n) each particle's power a shell. With l_keep its
-    ! observations stay for the pass's insertion while the share has room. A refusal stops
-    subroutine prepare_batch( self, params, build, n, pinds, imgs, l_keep, powers )
+    ! Raw images (unnormalised, in real space) as normalised, cropped, unshifted spectra on the host, the noise region
+    ! the box's where l_region. A refusal stops
+    subroutine crop_batch( self, n, imgs, l_region, planes )
         class(gpu_ptcl_flow), intent(inout) :: self
-        class(parameters),    intent(in)    :: params
-        class(builder),       intent(inout) :: build
-        integer,              intent(in)    :: n, pinds(n)
+        integer,              intent(in)    :: n
         class(image),         intent(inout) :: imgs(n)
-        logical,              intent(in)    :: l_keep
-        real,                 intent(out)   :: powers(:,:)
+        logical,              intent(in)    :: l_region(n)
+        complex,              intent(inout) :: planes(:,:,:)
+        character(len=:), allocatable :: message
+        real,             allocatable :: raw(:,:,:)
+        integer :: status
+        if( .not. self%loaded ) THROW_HARD('no pass is loaded on the particles'' devices; gpu_ptcl_flow%crop_batch')
+        call self%raw_batch(n, imgs, raw)
+        call self%prep%crop(n, raw, l_region, planes, status, message)
+        if( status /= 0 )then
+            message = 'the preparation''s device refused a batch''s crop: '//message
+            THROW_HARD(message)
+        endif
+    end subroutine crop_batch
+
+    ! the device's preparation of the particles pinds: from their raw images imgs, or without them from the spectra
+    ! the pass keeps
+    subroutine prepare_from( self, params, build, n, pinds, l_align, l_obs, pft, ctf, obs, powers, status, message, imgs )
+        class(gpu_ptcl_flow),          intent(inout) :: self
+        class(parameters),             intent(in)    :: params
+        class(builder),                intent(inout) :: build
+        integer,                       intent(in)    :: n, pinds(n)
+        logical,                       intent(in)    :: l_align, l_obs
+        class(gpu_array), allocatable, intent(inout) :: pft, ctf, obs
+        real,                          intent(out)   :: powers(:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        class(image),     optional,    intent(inout) :: imgs(n)
+        real,    allocatable :: raw(:,:,:), scalars(:,:)
+        complex, allocatable :: planes(:,:,:)
+        integer :: i
+        allocate(scalars(PREP_NSCALARS,n))
+        !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
+        do i = 1, n
+            call self%numbers(params, build, pinds(i), l_align, scalars(:,i))
+        enddo
+        !$omp end parallel do
+        if( present(imgs) )then
+            call self%raw_batch(n, imgs, raw)
+            call self%prep%prepare(n, raw, scalars, l_obs, pft, ctf, obs, powers, status, message)
+        else
+            allocate(planes(self%box_crop/2+1,self%box_crop,n))
+            call pass_spectra%get_planes(pinds, planes)
+            call self%prep%prepare_spectra(n, planes, scalars, l_obs, pft, ctf, obs, powers, status, message)
+        endif
+    end subroutine prepare_from
+
+    ! A batch prepared on the device, from its raw images imgs (unnormalised, in real space) or without them from the
+    ! spectra the pass keeps: its transforms and transfer magnitudes are the batch in hand, powers (shells, n) each
+    ! particle's power a shell. With l_keep its observations stay for the insertion while the share has room
+    subroutine prepare_batch( self, params, build, n, pinds, l_keep, powers, imgs )
+        class(gpu_ptcl_flow),   intent(inout) :: self
+        class(parameters),      intent(in)    :: params
+        class(builder),         intent(inout) :: build
+        integer,                intent(in)    :: n, pinds(n)
+        logical,                intent(in)    :: l_keep
+        real,                   intent(out)   :: powers(:,:)
+        class(image), optional, intent(inout) :: imgs(n)
         class(gpu_array), allocatable :: obs
         type(kept_obs),   allocatable :: grown(:)
         character(len=:), allocatable :: message
-        real,             allocatable :: raw(:,:,:), scalars(:,:)
         integer(int64) :: room
         integer        :: status, i
         if( .not. self%loaded ) THROW_HARD('no pass is loaded on the particles'' devices; gpu_ptcl_flow%prepare_batch')
-        call self%raw_batch(params, build, n, pinds, imgs, .true., raw, scalars)
-        call self%prep%prepare(n, raw, scalars, l_keep, self%pft, self%ctf, obs, powers, status, message)
+        ! an absent imgs stays absent in the call
+        call self%prepare_from(params, build, n, pinds, .true., l_keep, self%pft, self%ctf, obs, powers, status, message, imgs)
         if( status /= 0 )then
             message = 'the preparation''s device refused a batch: '//message
             THROW_HARD(message)
@@ -354,7 +403,7 @@ contains
 
     ! The poses set in recop (its particles pinds first, then the extra entries; pose_ptcl gives each pose's
     ! place in pinds) inserted on the device and added to recop's open accumulators: kept observations where they
-    ! are, the others prepared again from their images, read through rsess into the builder's batch images
+    ! are, the others prepared again from the spectra the pass keeps, or from their images, read through rsess
     subroutine insert_half( self, params, build, rsess, pinds, pose_ptcl, recop )
         class(gpu_ptcl_flow),     intent(inout) :: self
         class(parameters),        intent(in)    :: params
@@ -365,7 +414,7 @@ contains
         class(gpu_array), allocatable :: obs, pft_unused, ctf_unused
         type(rec_insert_setup) :: setup
         character(len=:), allocatable :: message
-        real,             allocatable :: ps(:,:), rots(:,:,:), half(:,:,:,:), raw(:,:,:), scalars(:,:), powers(:,:)
+        real,             allocatable :: ps(:,:), rots(:,:,:), half(:,:,:,:), powers(:,:)
         integer,          allocatable :: ipose(:), iplane(:), miss(:), where_miss(:), batch_of(:)
         integer :: status, n, npose, ib, p, np, i, i0, i1, nb, nmiss, boxpd
         if( .not. self%loaded ) THROW_HARD('no pass is loaded on the particles'' devices; gpu_ptcl_flow%insert_half')
@@ -404,9 +453,14 @@ contains
             do i0 = 1, nmiss, MAXIMGBATCHSZ
                 i1 = min(nmiss, i0 + MAXIMGBATCHSZ - 1)
                 nb = i1 - i0 + 1
-                call rsess%read(params, build, nb, pinds(miss(i0:i1)), [1,nb])
-                call self%raw_batch(params, build, nb, pinds(miss(i0:i1)), build%imgbatch(:nb), .false., raw, scalars)
-                call self%prep%prepare(nb, raw, scalars, .true., pft_unused, ctf_unused, obs, powers, status, message)
+                if( take_records(pinds(miss(i0:i1))) )then
+                    call self%prepare_from(params, build, nb, pinds(miss(i0:i1)), .false., .true., pft_unused, ctf_unused, &
+                        &obs, powers, status, message)
+                else
+                    call rsess%read(params, build, nb, pinds(miss(i0:i1)), [1,nb])
+                    call self%prepare_from(params, build, nb, pinds(miss(i0:i1)), .false., .true., pft_unused, ctf_unused, &
+                        &obs, powers, status, message, build%imgbatch(:nb))
+                endif
                 if( status /= 0 ) exit
                 where_miss = 0
                 do i = i0, i1

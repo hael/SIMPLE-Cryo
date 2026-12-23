@@ -551,10 +551,10 @@ and the drawn rows within 18 tempered units of its best (a row further off weigh
 `cont_view` they are the refined pairs alone, whatever their rows drew, from which each state's view seed is
 drawn as below.
 
-*The particle on the GPU route.* A pass whose table is matched on the device prepares its particles there from their raw
-images, scores them there, takes each committed pose's sigma2 residual there (at a grid pose from the matching
-device, after a view solve from the view device at the committed pose itself) and inserts them there: no polar
-transform and no cropped record comes to the host, and the pass keeps no record buffer
+*The particle on the GPU route.* A pass whose table is matched on the device prepares its particles there from their kept cropped
+spectra (from their raw images at the particles' box), scores them there, takes each committed pose's sigma2 residual there (at a grid pose from the matching
+device, after a view solve from the view device at the committed pose itself) and inserts them there: no shifted
+or polar transform comes to the host
 ([MLX backend policy](../mlx_backend_policy.md), section 11).
 
 The probabilistic tables score with the calibrated likelihood path: the
@@ -1312,16 +1312,16 @@ disabled. The matcher and probability-table paths may still refine shifts after
 candidate/state selection, but they must not use a shift seed estimated from a
 particle's previous state to score candidates in other states.
 
-A matcher pass reads each selected particle from the stacks once
+A matcher pass reads each selected particle from the stacks at most once
 (`AI_notes/policies/particle_read_path_policy.md`, "The particle buffer"). The
 reconstruction after the search-phase teardown takes its images from the
-pass's particle buffer: the raw images, or, when it reconstructs at a cropped
-box from a polar search, the cropped observations the search kept as records.
+pass's particle buffer: the raw images, or, in a polar search at a cropped box,
+the particles' cropped spectra, which a resident lane keeps for its next pass.
 Only when the buffer does not fit its memory budget does the reconstruction
 read the stacks again, once per particle. On the GPU route the observations
 stay on the device instead (a batch's while the device's share has room); the
-insertion prepares the others again from the buffer's raw images, or from the
-stacks where the buffer did not fit. Do not add further reads unless the
+insertion prepares the others again from the kept spectra or the buffer's raw
+images, or from the stacks where they did not fit. Do not add further reads unless the
 performance contract is explicitly changed.
 
 `refine3D` always reads the original full-size stacks. The downscaled particle

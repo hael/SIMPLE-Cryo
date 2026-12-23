@@ -30,7 +30,8 @@ contains
         self%rss_after_reconstruction = -1_int64
         self%rt_cart_refs   = 0.
         self%cart_ref_bytes = 0_int64
-        self%held_start = get_current_footprint_bytes()
+        ! what the process holds beside the spectra it kept, which the pass counts as its own buffer
+        self%held_start = max(0_int64, get_current_footprint_bytes() - pass_spectra%bytes())
         ! a resident lane runs many passes: its part's peak is the pass's, not the process's
         if( self%params%l_distr_worker ) call mem_span_begin
         call self%init_ctrl()
@@ -123,9 +124,8 @@ contains
             case default
                 self%ctrl%do_write_partial_recs = self%l_write_partial_recs
         end select
-        ! the polar batches make the cropped reconstruction's observations from their own transforms
-        self%ctrl%do_buffer_records = self%ctrl%do_write_partial_recs .and. self%params%box_crop < self%params%box .and. &
-            &.not. self%params%l_cart_refine
+        ! a Cartesian pass prepares its particles from the raw images
+        self%ctrl%do_keep_spectra = self%params%box_crop < self%params%box .and. .not. self%params%l_cart_refine
         ! the probabilistic pipeline runs on the caller's project, in shared memory and in every distributed part
         ! alike (the master draws the sample, a part reproduces its share and publishes its readouts)
         self%ctrl%do_pipeline = self%ctrl%do_prob_align
@@ -248,11 +248,8 @@ contains
         else
             call self%gpu_pass%new(self%params, self%build, self%l_match_step, self%l_view_step, self%l_rows_step)
         endif
-        ! particles prepared on the card keep their observations there: the host makes no records
-        if( allocated(self%gpu_pass%ptcls) )then
-            call self%gpu_pass%ptcls%keep_obs(self%ctrl%do_write_partial_recs)
-            self%ctrl%do_buffer_records = .false.
-        endif
+        ! particles prepared on the card keep their observations there for the pass's insertion
+        if( allocated(self%gpu_pass%ptcls) ) call self%gpu_pass%ptcls%keep_obs(self%ctrl%do_write_partial_recs)
         if( self%ctrl%do_bench ) self%rt_prep_refs = toc(self%t_prep_refs)
         if( self%ctrl%do_bench ) self%t_alloc_ptcl_imgs = tic()
         call alloc_ptcl_imgs(self%params, self%build, self%ptcl_match_imgs, self%ptcl_match_imgs_pad, self%batchsz_max)

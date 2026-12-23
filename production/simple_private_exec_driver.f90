@@ -69,11 +69,12 @@ contains
     ! simple_private_exec --resident <lane> <master pid>: a resident lane of the local queue, serving its master's
     ! parts until STOP or the end of its JOB pipe; ends the process with the lane's status
     subroutine run_resident_lane
+        use simple_matcher_ptcl_io,    only: drop_kept_spectra
         use simple_qsys_resident_lane, only: qsys_resident_lane, LANE_EXIT_OK
         type(qsys_resident_lane) :: lane
         integer                  :: status
         call lane%new(status)
-        if( status == LANE_EXIT_OK ) status = lane%serve(run_resident_job)
+        if( status == LANE_EXIT_OK ) status = lane%serve(run_resident_job, drop_kept_spectra)
         call lane%kill()
         call exit(status)
     end subroutine run_resident_lane

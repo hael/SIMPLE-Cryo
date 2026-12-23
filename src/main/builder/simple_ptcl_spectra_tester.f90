@@ -1,0 +1,334 @@
+!@descr: the kept particle spectra: what a later pass takes and what it makes again, their bytes, and the preparation from them
+submodule (simple_ptcl_spectra) simple_ptcl_spectra_tester
+use simple_test_utils, only: assert_true, assert_false, assert_int, set_fixed_seed
+implicit none
+
+integer, parameter :: BOX = 32, CROP = 20, NPASS = 6, NSTK = 2
+
+contains
+
+    module subroutine run_all_ptcl_spectra_tests()
+        write(*,'(A)') '**** running all particle spectra tests ****'
+        call test_what_is_kept
+        call test_sample_that_varies
+        call test_refusal_and_bytes
+        call test_preparation_from_spectra
+    end subroutine run_all_ptcl_spectra_tests
+
+    ! Every particle is kept over an unchanged pass; a particle of another list, place, stack or noise region is made
+    ! again alone, a rewritten or renamed stack takes its particles with it, another key all of them
+    subroutine test_what_is_kept()
+        use simple_syslib, only: del_file, simple_rename
+        type(ptcl_spectra)     :: store
+        type(ptcl_spectra_key) :: key, other
+        type(string)           :: names(NSTK), renamed(NSTK)
+        integer                :: pinds(NPASS), stk(NPASS), place(NPASS), changed(NPASS), i
+        logical                :: l_region(NPASS), l_flip(NPASS)
+        write(*,'(A)') 'test_what_is_kept'
+        names(1) = 'spectra_stack_1.bin'
+        names(2) = 'spectra_stack_2.bin'
+        call write_bytes(names(1), 100)
+        call write_bytes(names(2), 100)
+        key%box      = BOX
+        key%box_crop = CROP
+        key%msk      = [10., 12.]
+        pinds    = [3, 5, 8, 9, 12, 14]
+        stk      = [1, 1, 1, 2, 2, 2]
+        place    = [3, 5, 8, 1, 4, 6]
+        l_region = [.true., .false., .false., .true., .false., .false.]
+        call pass(key, pinds, stk, place, l_region, names, 0, 'the first pass')
+        call pass(key, pinds, stk, place, l_region, names, NPASS, 'an unchanged pass')
+        do i = 1, NPASS
+            call check_content(pinds(i))
+        enddo
+        ! another order and two other particles
+        call pass(key, [14, 12, 9, 8, 6, 2], [2, 2, 2, 1, 1, 1], [6, 4, 1, 8, 6, 2], &
+            &[.false., .false., .true., .false., .false., .false.], names, 4, 'a list that shares four particles')
+        call check_content(14)
+        call check_content(2)
+        call assert_int(0, store%slot(3), 'a particle out of the pass has no slot')
+        call pass(key, pinds, stk, place, l_region, names, 4, 'and back')
+        ! one noise region
+        l_flip    = l_region
+        l_flip(2) = .not. l_flip(2)
+        call pass(key, pinds, stk, place, l_flip, names, NPASS - 1, 'one particle under the other noise mask')
+        ! one place in a stack, one stack index
+        changed    = place
+        changed(3) = 7
+        call pass(key, pinds, stk, changed, l_flip, names, NPASS - 1, 'one particle at another place of its stack')
+        call pass(key, pinds, [1, 1, 2, 2, 2, 2], changed, l_flip, names, NPASS - 1, 'one particle in another stack')
+        call pass(key, pinds, stk, place, l_flip, names, NPASS - 1, 'and back in its own')
+        ! a stack of another size, a stack replaced by a file of the same size, a stack under another name
+        call write_bytes(names(2), 101)
+        call pass(key, pinds, stk, place, l_flip, names, 3, 'a stack that grew')
+        call write_bytes(string('spectra_stack_new.bin'), 101)
+        call simple_rename(string('spectra_stack_new.bin'), names(2))
+        call pass(key, pinds, stk, place, l_flip, names, 3, 'a stack replaced by one of its size')
+        renamed(1) = 'spectra_stack_3.bin'
+        renamed(2) = names(2)
+        call simple_rename(names(1), renamed(1))
+        call pass(key, pinds, stk, place, l_flip, renamed, 3, 'a stack under another name')
+        call pass(key, pinds, stk, place, l_flip, renamed, NPASS, 'nothing changed since')
+        ! a missing stack
+        call del_file(renamed(1))
+        call pass(key, pinds, stk, place, l_flip, renamed, 3, 'a stack that is gone')
+        call pass(key, pinds, stk, place, l_flip, renamed, 3, 'and still gone')
+        ! the key
+        other          = key
+        other%box_crop = CROP - 2
+        call pass(other, pinds, stk, place, l_flip, renamed, 0, 'another crop')
+        call pass(key,   pinds, stk, place, l_flip, renamed, 0, 'and back')
+        other        = key
+        other%msk(2) = 12.5
+        call pass(other, pinds, stk, place, l_flip, renamed, 0, 'another noise mask')
+        other%l_device = .true.
+        call pass(other, pinds, stk, place, l_flip, renamed, 0, 'another route')
+        call store%kill
+        call assert_false(store%exists(), 'a killed store holds nothing')
+        call assert_int(0, store%held(), 'and counts nothing')
+        call assert_false(store%has(3), 'and has no particle')
+        call store%kill
+        call del_file(names(2))
+
+    contains
+
+        ! one pass: nkept spectra are there at its start, the others are put
+        subroutine pass( key_here, p, s, at, reg, stacks, nkept, what )
+            type(ptcl_spectra_key), intent(in) :: key_here
+            integer,                intent(in) :: p(:), s(:), at(:), nkept
+            logical,                intent(in) :: reg(:)
+            type(string),           intent(in) :: stacks(:)
+            character(len=*),       intent(in) :: what
+            type(image) :: img
+            integer     :: ip, status, nhas
+            call store%begin(key_here, p, s, at, reg, stacks, huge(1_int64), status)
+            call assert_int(SPECTRA_OK, status, 'the store takes the pass: '//what)
+            nhas = 0
+            do ip = 1, size(p)
+                if( store%has(p(ip)) ) nhas = nhas + 1
+                call assert_true(store%region(store%slot(p(ip))) .eqv. reg(ip), 'a slot has its noise region: '//what)
+            enddo
+            call assert_int(nkept, nhas,         'the spectra a pass finds: '//what)
+            call assert_int(nkept, store%held(), 'and counts: '//what)
+            do ip = 1, size(p)
+                if( store%has(p(ip)) ) cycle
+                call mark(img, key_here%box_crop, p(ip))
+                call store%put(store%slot(p(ip)), img)
+            enddo
+            call img%kill
+        end subroutine pass
+
+        subroutine check_content( iptcl )
+            integer, intent(in) :: iptcl
+            type(image) :: img, want
+            call mark(want, CROP, iptcl)
+            call img%new([CROP,CROP,1], 1.)
+            call store%get(store%slot(iptcl), img)
+            call assert_true(all(img%get_cmat() == want%get_cmat()), 'a particle finds its own spectrum')
+            call img%kill
+            call want%kill
+        end subroutine check_content
+
+    end subroutine test_what_is_kept
+
+    ! a transform that names its particle
+    subroutine mark( img, n, iptcl )
+        type(image), intent(inout) :: img
+        integer,     intent(in)    :: n, iptcl
+        complex, allocatable :: cmat(:,:,:)
+        integer :: i
+        call img%new([n,n,1], 1.)
+        allocate(cmat(n/2+1,n,1))
+        cmat = reshape([(cmplx(real(iptcl), real(i)), i=1,size(cmat))], shape(cmat))
+        call img%set_ft(.true.)
+        call img%set_cmat(cmat)
+    end subroutine mark
+
+    subroutine write_bytes( fname, n )
+        type(string), intent(in) :: fname
+        integer,      intent(in) :: n
+        integer :: funit, i
+        open(newunit=funit, file=fname%to_char(), access='stream', form='unformatted', status='replace')
+        write(funit) [(int(modulo(i, 100), 1), i=1,n)]
+        close(funit)
+    end subroutine write_bytes
+
+    ! a later sample a little larger or smaller takes the kept spectra over; one much smaller gives the memory back
+    subroutine test_sample_that_varies()
+        use simple_syslib, only: del_file
+        integer, parameter :: NMOST = 560
+        type(ptcl_spectra)     :: store
+        type(ptcl_spectra_key) :: key
+        type(string)           :: names(1)
+        type(image)            :: img
+        integer(int64)         :: bytes
+        integer                :: p(NMOST), counts(4), i, k, n, status
+        logical                :: l_region(NMOST)
+        write(*,'(A)') 'test_sample_that_varies'
+        names(1)     = 'spectra_stack_varies.bin'
+        call write_bytes(names(1), 100)
+        key%box      = BOX
+        key%box_crop = CROP
+        p            = [(i, i=1,NMOST)]
+        l_region     = .false.
+        call mark(img, CROP, 1)
+        counts = [500, 560, 450, 100]
+        do i = 1, size(counts)
+            n     = counts(i)
+            bytes = store%bytes()
+            call store%begin(key, p(:n), p(:n)*0+1, p(:n), l_region(:n), names, huge(1_int64), status)
+            select case(i)
+                case(1, 4)
+                    call assert_int(0, store%held(), 'a first store, or one much too large, is made anew')
+                case(2)
+                    call assert_int(500, store%held(), 'a sample an eighth larger keeps the spectra it shares')
+                case(3)
+                    call assert_int(450, store%held(), 'and so does a smaller one')
+            end select
+            if( i == 4 ) call assert_true(store%bytes() < bytes, 'which gives memory back')
+            do k = 1, n
+                if( .not. store%has(p(k)) ) call store%put(store%slot(p(k)), img)
+            enddo
+        enddo
+        call img%kill
+        call store%kill
+        call del_file(names(1))
+    end subroutine test_sample_that_varies
+
+    ! a store beyond its budget is empty and says so; the size function is what the store allocates
+    subroutine test_refusal_and_bytes()
+        type(ptcl_spectra)     :: store
+        type(ptcl_spectra_key) :: key
+        type(string)           :: names(1)
+        integer, parameter :: PINDS(3) = [4, 9, 40]
+        integer(int64) :: need, held
+        integer        :: status
+        write(*,'(A)') 'test_refusal_and_bytes'
+        names(1)     = 'no_such_stack.bin'
+        key%box      = BOX
+        key%box_crop = CROP
+        need = ptcl_spectra_bytes(CROP, size(PINDS), maxval(PINDS))
+        call store%begin(key, PINDS, [1,1,1], PINDS, [.false.,.false.,.false.], names, need, status)
+        call assert_int(SPECTRA_OK, status, 'the store fits its own size')
+        held = 8_int64 * size(store%spec, kind=int64) + 4_int64 * (size(store%ptcl) + size(store%stk) + size(store%place) + &
+            &size(store%l_region) + size(store%l_put) + size(store%slot_of))
+        call assert_true(held == need .and. store%bytes() == need, 'the size function is what the store allocates')
+        call store%begin(key, PINDS, [1,1,1], PINDS, [.false.,.false.,.false.], names, need - 1_int64, status)
+        call assert_int(SPECTRA_OVER_BUDGET, status, 'a store beyond its budget is refused')
+        call assert_false(store%exists(), 'and holds nothing')
+        call store%kill
+    end subroutine test_refusal_and_bytes
+
+    ! Kept spectra give what the images give, bit for bit: the shifted alignment transform with and without the
+    ! transfer function's sign, for shifts on both sides of the threshold, and the observation; put and taken by a team
+    subroutine test_preparation_from_spectra()
+        use simple_ctf,             only: ctf
+        use simple_memoize_ft_maps, only: memoize_ft_maps, forget_ft_maps
+        use simple_rnd,             only: gasdev
+        use simple_type_defs,       only: ctfparams, CTFFLAG_YES
+        !$ use omp_lib,             only: omp_get_max_threads, omp_set_num_threads
+        integer, parameter :: N    = 12
+        real,    parameter :: SMPD = 1.3
+        type(ptcl_spectra)     :: store
+        type(ptcl_spectra_key) :: key
+        type(string)           :: names(1)
+        type(image), allocatable :: raw(:), direct(:,:), kept(:,:), spec(:)
+        logical,     allocatable :: lmsk(:,:,:)
+        real    :: rmat(BOX,BOX,1), shvec(2,N)
+        logical :: l_same(3,N)
+        integer :: i, ix, iy, m, status, nthr_saved, p(N)
+        write(*,'(A)') 'test_preparation_from_spectra'
+        call set_fixed_seed(20261223)
+        nthr_saved = 1
+        !$ nthr_saved = omp_get_max_threads()
+        !$ call omp_set_num_threads(4)
+        allocate(lmsk(BOX,BOX,1), raw(N), direct(3,N), kept(3,N), spec(N))
+        do iy = 1, BOX
+            do ix = 1, BOX
+                lmsk(ix,iy,1) = (ix - BOX/2 - 1)**2 + (iy - BOX/2 - 1)**2 <= 100
+            enddo
+        enddo
+        p = [(2*i, i=1,N)]
+        do i = 1, N
+            do iy = 1, BOX
+                do ix = 1, BOX
+                    rmat(ix,iy,1) = 2. + 3. * gasdev()
+                enddo
+            enddo
+            shvec(:,i) = 2. * [gasdev(), gasdev()]
+            if( i == 1 ) shvec(:,i) = [4.e-4, -7.e-4]
+            call raw(i)%new([BOX,BOX,1], SMPD, wthreads=.false.)
+            call raw(i)%set_rmat(rmat, .false.)
+            call spec(i)%new([CROP,CROP,1], SMPD, wthreads=.false.)
+            do m = 1, 3
+                call direct(m,i)%new([CROP,CROP,1], SMPD, wthreads=.false.)
+                call kept(m,i)%new([CROP,CROP,1], SMPD, wthreads=.false.)
+            enddo
+        enddo
+        call memoize_ft_maps([CROP,CROP,1], SMPD * real(BOX) / real(CROP))
+        names(1)     = 'no_such_stack.bin'
+        key%box      = BOX
+        key%box_crop = CROP
+        call store%begin(key, p, [(1, i=1,N)], p, [(.false., i=1,N)], names, huge(1_int64), status)
+        !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
+        do i = 1, N
+            call prepare_one(i)
+        enddo
+        !$omp end parallel do
+        call assert_true(all(l_same(1,:)), 'the shifted transform from a kept spectrum is the image''s, bit for bit')
+        call assert_true(all(l_same(2,:)), 'and with the transfer function''s sign taken out')
+        call assert_true(all(l_same(3,:)), 'and so is the observation')
+        call forget_ft_maps
+        do i = 1, N
+            call raw(i)%kill
+            call spec(i)%kill
+            do m = 1, 3
+                call direct(m,i)%kill
+                call kept(m,i)%kill
+            enddo
+        enddo
+        call store%kill
+        !$ call omp_set_num_threads(nthr_saved)
+
+    contains
+
+        subroutine prepare_one( i )
+            integer, intent(in) :: i
+            type(ctf)       :: tfun
+            type(ctfparams) :: parms
+            type(image)     :: work
+            integer         :: j
+            parms%ctfflag = CTFFLAG_YES
+            parms%smpd    = SMPD * real(BOX) / real(CROP)
+            parms%kv      = 300.
+            parms%cs      = 2.7
+            parms%fraca   = 0.1
+            parms%dfx     = 1.2 + 0.1 * real(i)
+            parms%dfy     = 1.1 + 0.1 * real(i)
+            parms%angast  = 10. * real(i)
+            tfun = ctf(parms%smpd, parms%kv, parms%cs, parms%fraca)
+            call work%new([BOX,BOX,1], SMPD, wthreads=.false.)
+            call work%copy(raw(i))
+            call work%norm_noise_fft_clip_shift(lmsk, direct(1,i), shvec(:,i))
+            call work%copy(raw(i))
+            call work%norm_noise_fft_clip_shift_ctf_flip(lmsk, direct(2,i), shvec(:,i), tfun, parms)
+            call work%copy(raw(i))
+            call work%norm_noise_fft_clip_shift(lmsk, direct(3,i), [0.,0.])
+            call store%put(store%slot(p(i)), direct(3,i))
+            call direct(3,i)%ifft
+            call store%get(store%slot(p(i)), spec(i))
+            call spec(i)%clip_shift(kept(1,i), shvec(:,i))
+            call spec(i)%clip_shift_ctf_flip(kept(2,i), shvec(:,i), tfun, parms)
+            call store%get(store%slot(p(i)), kept(3,i))
+            call kept(3,i)%ifft
+            do j = 1, 2
+                l_same(j,i) = all(kept(j,i)%get_cmat() == direct(j,i)%get_cmat()) .and. &
+                    &kept(j,i)%get_smpd() == direct(j,i)%get_smpd()
+            enddo
+            l_same(3,i) = all(kept(3,i)%get_rmat() == direct(3,i)%get_rmat())
+            call work%kill
+        end subroutine prepare_one
+
+    end subroutine test_preparation_from_spectra
+
+end submodule simple_ptcl_spectra_tester

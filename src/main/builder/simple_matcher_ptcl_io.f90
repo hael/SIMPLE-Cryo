@@ -3,6 +3,8 @@ module simple_matcher_ptcl_io
 use simple_pftc_srch_api
 use simple_builder,                only: builder
 use simple_stack_read_session,     only: stack_read_session, stack_read_counts
+use simple_ptcl_spectra,           only: ptcl_spectra, ptcl_spectra_key, SPECTRA_OVER_BUDGET, SPECTRA_NO_MEMORY
+use simple_qsys_resident_lane,     only: in_resident_lane
 use simple_syslib,                 only: get_peak_rss_bytes, get_node_mem_in_use_bytes
 use simple_image_slab,             only: image_slab, SLAB_OK, SLAB_OVER_BUDGET, SLAB_NO_MEMORY
 use simple_image,                  only: image
@@ -18,16 +20,15 @@ public :: rec_state_half, rec_obs_oris, rec_obs_arrays, read_rec_obs_batch
 public :: ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since
 public :: write_ptcl_read_bench_context, write_mem_bench_context
 public :: fill_pass_buffer, release_pass_buffer, pass_buffer_status_name, pass_buffer_bytes
-public :: open_record_buffer, records_open, record_slot, put_record, seal_record_buffer, take_records
-public :: get_rec_observation
-public :: BUFFER_FILLED, BUFFER_OFF, BUFFER_OVER_BUDGET, BUFFER_NO_MEMORY, BUFFER_RECORDS
+public :: open_spectra, spectra_open, drop_kept_spectra, take_records, get_rec_observation, pass_spectra
+public :: BUFFER_FILLED, BUFFER_OFF, BUFFER_OVER_BUDGET, BUFFER_NO_MEMORY, BUFFER_SPECTRA
 public :: pass_team
 public :: imgbatch_bytes, pass_buffer_need_bytes, run_all_matcher_ptcl_io_tests
 private
 
-! outcomes of filling the particle buffer, or of opening it for records
+! outcomes of filling the particle buffer, or of opening the kept spectra
 integer, parameter :: BUFFER_FILLED  = 0, BUFFER_OFF = 1, BUFFER_OVER_BUDGET = 2, BUFFER_NO_MEMORY = 3
-integer, parameter :: BUFFER_RECORDS = 4
+integer, parameter :: BUFFER_SPECTRA = 4
 
 interface read_imgbatch
     module procedure read_imgbatch_1
@@ -54,18 +55,17 @@ end type ptcl_read_counts
 type(ptcl_read_counts) :: read_totals
 
 ! The particle buffer of one search pass: its share's images, read once into an immutable slab and copied from
-! it by the batches of the same process. 3D: the search and
-! the reconstruction.
-! A cropped 3D pass holds records instead: each particle's reconstruction observation (prep_rec_observation,
-! untapered), put by the search's batches from the transform the alignment computes, sealed before the
-! reconstruction, which takes its observations from them.
+! it by the batches of the same process, the search's and the reconstruction's.
+! A cropped polar 3D pass keeps each particle's normalized, cropped, unshifted spectrum instead: the search shifts
+! it, the reconstruction's observation (prep_rec_observation) is its inverse transform. A resident lane keeps the
+! spectra for its next pass, until its master has no more parts for it.
 type(image_slab) :: pass_slab
 integer, allocatable :: pass_slot(:) ! slab slot of particle p at pass_slot(p - pass_lo + 1), 0 when absent
-logical, allocatable :: pass_put(:)  ! records: slot k has been put
-integer :: pass_lo        = 0
-integer :: pass_box       = 0
-logical :: l_pass_ready   = .false.
-logical :: l_pass_records = .false.
+integer            :: pass_lo      = 0
+integer            :: pass_box     = 0
+logical            :: l_pass_ready = .false.
+type(ptcl_spectra) :: pass_spectra
+logical            :: l_pass_spectra = .false. ! the pass in hand prepares from them
 
 ! The particle images of one pass (a search, a reconstruction, a probability table), read through a
 ! stack read session. One per pass: new before its first batch, kill after its last. After each batch
@@ -339,7 +339,8 @@ contains
         integer,                  intent(in)    :: n, pinds(n)
         integer(int64),           intent(in)    :: budget
         integer :: slab_status, i, k, nb, ldim(3)
-        call release_pass_buffer
+        call release_slab
+        call drop_kept_spectra
         status = BUFFER_OFF
         if( n < 1 .or. budget <= 0_int64 ) return
         status = BUFFER_FILLED
@@ -370,104 +371,91 @@ contains
         l_pass_ready = .true.
     end function fill_pass_buffer
 
+    ! the pass's end: its images go, and its spectra where no resident lane may run a next pass on them
     subroutine release_pass_buffer
-        call pass_slab%kill
-        if( allocated(pass_slot) ) deallocate(pass_slot)
-        if( allocated(pass_put)  ) deallocate(pass_put)
-        pass_lo        = 0
-        pass_box       = 0
-        l_pass_ready   = .false.
-        l_pass_records = .false.
+        call release_slab
+        l_pass_spectra = .false.
+        if( .not. in_resident_lane() ) call drop_kept_spectra
     end subroutine release_pass_buffer
 
-    ! Opens the buffer for the records of the pass's share pinds(1:n) at box_crop: empty slots, one per particle,
-    ! that the search's batches put (record_slot, put_record) before seal_record_buffer. Returns BUFFER_RECORDS,
-    ! or BUFFER_OFF (no budget or no particle), BUFFER_OVER_BUDGET or BUFFER_NO_MEMORY with nothing open and the
-    ! reconstruction reading its batches from the stacks.
-    integer function open_record_buffer( params, n, pinds, budget ) result( status )
-        class(parameters), intent(in) :: params
-        integer,           intent(in) :: n, pinds(n)
-        integer(int64),    intent(in) :: budget
-        integer :: slab_status, k
-        call release_pass_buffer
-        status = BUFFER_OFF
-        if( n < 1 .or. budget <= 0_int64 ) return
-        if( params%box_crop >= params%box ) THROW_HARD('records are cropped observations; open_record_buffer')
-        call pass_slab%new(params%box_crop, n, budget, slab_status)
-        select case(slab_status)
-            case(SLAB_OVER_BUDGET)
+    subroutine release_slab
+        call pass_slab%kill
+        if( allocated(pass_slot) ) deallocate(pass_slot)
+        pass_lo      = 0
+        pass_box     = 0
+        l_pass_ready = .false.
+    end subroutine release_slab
+
+    ! A cropped pass begins on its particles pinds(1:n): the spectra the process kept that still hold are taken, the
+    ! others' slots are empty for the caller to put (pass_spectra). l_region: the box's noise region, by particle;
+    ! l_device: a device makes and takes them. BUFFER_SPECTRA, or BUFFER_OFF (no budget or no particle),
+    ! BUFFER_OVER_BUDGET or BUFFER_NO_MEMORY with nothing kept and every batch read from the stacks.
+    integer function open_spectra( params, build, n, pinds, l_region, l_device, budget ) result( status )
+        class(parameters), intent(in)    :: params
+        class(builder),    intent(inout) :: build
+        integer,           intent(in)    :: n, pinds(n)
+        logical,           intent(in)    :: l_region(n), l_device
+        integer(int64),    intent(in)    :: budget
+        type(ptcl_spectra_key) :: key
+        type(string), allocatable :: names(:)
+        integer,      allocatable :: stk(:), place(:)
+        integer :: i, spectra_status
+        call release_slab
+        l_pass_spectra = .false.
+        status         = BUFFER_OFF
+        if( n < 1 .or. budget <= 0_int64 )then
+            call pass_spectra%kill
+            return
+        endif
+        if( params%box_crop >= params%box ) THROW_HARD('kept spectra are cropped; open_spectra')
+        key%box      = params%box
+        key%box_crop = params%box_crop
+        key%msk      = [params%msk, params%msk_box]
+        key%l_device = l_device
+        allocate(stk(n), place(n), names(build%spproj%get_nstks()))
+        do i = 1, n
+            call build%spproj%map_ptcl_ind2stk_ind(params%oritype, pinds(i), stk(i), place(i))
+            if( names(stk(i))%strlen() == 0 ) names(stk(i)) = build%spproj%os_stk%get_str(stk(i), 'stk')
+        end do
+        call pass_spectra%begin(key, pinds, stk, place, l_region, names, budget, spectra_status)
+        call names(:)%kill
+        select case(spectra_status)
+            case(SPECTRA_OVER_BUDGET)
                 status = BUFFER_OVER_BUDGET
-                return
-            case(SLAB_NO_MEMORY)
+            case(SPECTRA_NO_MEMORY)
                 status = BUFFER_NO_MEMORY
-                return
+            case default
+                status         = BUFFER_SPECTRA
+                l_pass_spectra = .true.
         end select
-        status  = BUFFER_RECORDS
-        pass_lo = minval(pinds)
-        allocate(pass_slot(maxval(pinds) - pass_lo + 1), source=0)
-        allocate(pass_put(n), source=.false.)
-        do k = 1, n
-            pass_slot(pinds(k) - pass_lo + 1) = k
-        end do
-        pass_box       = params%box_crop
-        l_pass_records = .true.
-    end function open_record_buffer
+    end function open_spectra
 
-    ! Is the buffer open for records, before its seal
-    logical function records_open()
-        records_open = l_pass_records .and. .not. l_pass_ready
-    end function records_open
+    ! does the pass in hand prepare its particles from kept spectra
+    logical function spectra_open()
+        spectra_open = l_pass_spectra
+    end function spectra_open
 
-    ! The record slot of particle iptcl while the buffer is open for records, otherwise 0
-    integer function record_slot( iptcl ) result( k )
-        integer, intent(in) :: iptcl
-        integer :: j
-        k = 0
-        if( .not. records_open() ) return
-        j = iptcl - pass_lo + 1
-        if( j < 1 .or. j > size(pass_slot) ) return
-        k = pass_slot(j)
-    end function record_slot
+    ! the spectra a process keeps between its passes are given back
+    subroutine drop_kept_spectra
+        call pass_spectra%kill
+        l_pass_spectra = .false.
+    end subroutine drop_kept_spectra
 
-    ! Slot k receives its particle's record, a real-space image at box_crop. Writes slot k only, so the batch's
-    ! threads put their particles concurrently.
-    subroutine put_record( k, img )
-        integer,      intent(in)    :: k
-        class(image), intent(inout) :: img
-        call pass_slab%put(k, img)
-        pass_put(k) = .true.
-    end subroutine put_record
-
-    ! After the search: no record changes after this; a particle whose record was not put is read from the stacks
-    subroutine seal_record_buffer
-        integer :: j
-        if( .not. records_open() ) return
-        call pass_slab%seal
-        do j = 1, size(pass_slot)
-            if( pass_slot(j) > 0 )then
-                if( .not. pass_put(pass_slot(j)) ) pass_slot(j) = 0
-            endif
-        end do
-        l_pass_ready = .true.
-    end subroutine seal_record_buffer
-
-    ! Do the sealed records hold every one of these particles; when they do, the particles count as images
+    ! Does the pass keep the spectrum of every one of these particles; when it does, the particles count as images
     ! from the buffer (get_rec_observation then gives their observations)
     logical function take_records( pinds )
         integer, intent(in) :: pinds(:)
-        integer :: i, j
+        integer :: i
         take_records = .false.
-        if( .not. (l_pass_records .and. l_pass_ready) ) return
+        if( .not. l_pass_spectra ) return
         do i = 1, size(pinds)
-            j = pinds(i) - pass_lo + 1
-            if( j < 1 .or. j > size(pass_slot) ) return
-            if( pass_slot(j) < 1 ) return
+            if( .not. pass_spectra%has(pinds(i)) ) return
         end do
         take_records = .true.
         read_totals%nbuffered = read_totals%nbuffered + int(size(pinds),int64)
     end function take_records
 
-    ! obs (box_crop) receives the reconstruction observation of particle iptcl from its record: what
+    ! obs (box_crop) receives the reconstruction observation of particle iptcl from its kept spectrum: what
     ! prep_rec_observation makes of the particle, bit for bit, tapered at the cropped box if l_taper. Only for
     ! particles take_records accepted; thread-safe, so a reconstruction's threads take their particles concurrently.
     subroutine get_rec_observation( iptcl, obs, l_taper )
@@ -475,12 +463,13 @@ contains
         class(image), intent(inout) :: obs
         logical,      intent(in)    :: l_taper
         real :: edge_mean
-        call pass_slab%get(pass_slot(iptcl - pass_lo + 1), obs)
+        call pass_spectra%get(pass_spectra%slot(iptcl), obs)
+        call obs%ifft
         if( l_taper ) call obs%taper_edges_particle(nint(COSMSKHALFWIDTH), edge_mean)
     end subroutine get_rec_observation
 
     integer(int64) function pass_buffer_bytes()
-        pass_buffer_bytes = pass_slab%bytes()
+        pass_buffer_bytes = pass_slab%bytes() + pass_spectra%bytes()
     end function pass_buffer_bytes
 
     ! the bytes prepimgbatch allocates for n images at the box: one in-place transform buffer each
@@ -489,13 +478,11 @@ contains
         imgbatch_bytes = 8_int64 * int(box / 2 + 1, int64) * int(box, int64) * int(max(0, n), int64)
     end function imgbatch_bytes
 
-    ! the bytes a pass buffer of n particles at the box holds whose indices span span particles: the slab, the slot
-    ! table and, for records, their put flags
-    integer(int64) function pass_buffer_need_bytes( box, n, span, l_records )
+    ! the bytes a pass buffer of n particles at the box holds whose indices span span particles: the slab and the slot
+    ! table
+    integer(int64) function pass_buffer_need_bytes( box, n, span )
         integer, intent(in) :: box, n, span
-        logical, intent(in) :: l_records
         pass_buffer_need_bytes = 4_int64 * int(box, int64)**2 * int(n, int64) + 4_int64 * int(span, int64)
-        if( l_records ) pass_buffer_need_bytes = pass_buffer_need_bytes + 4_int64 * int(n, int64)
     end function pass_buffer_need_bytes
 
     function pass_buffer_status_name( status ) result( name )
@@ -503,7 +490,7 @@ contains
         character(len=:), allocatable :: name
         select case(status)
             case(BUFFER_FILLED);      name = 'filled'
-            case(BUFFER_RECORDS);     name = 'cropped records'
+            case(BUFFER_SPECTRA);     name = 'cropped spectra'
             case(BUFFER_OFF);         name = 'off, batch reads'
             case(BUFFER_OVER_BUDGET); name = 'over budget, batch reads'
             case default;             name = 'allocation failed, batch reads'
@@ -517,7 +504,6 @@ contains
         integer :: i, j
         buffer_covers = .false.
         if( .not. l_pass_ready ) return
-        if( l_pass_records ) return
         if( params%box /= pass_box ) return
         do i = 1, size(pinds)
             j = pinds(i) - pass_lo + 1
@@ -537,9 +523,9 @@ contains
     ! The reconstruction observation of both backends. Cropped: noise-normalized at the native box against lmsk,
     ! Fourier-cropped to obs, back in real space, then tapered at the cropped box if l_taper; uncropped: tapered,
     ! then normalized, as in the fused gridding routine. Cropping and tapering do not commute, so all backends use it.
-    ! A cropped 3D pass keeps the untapered cropped observation as the particle's record (get_rec_observation).
+    ! A cropped 3D pass takes it from the particle's kept spectrum (get_rec_observation).
     ! prep_rec_observation under the mask particle iptcl's preparation in this process normalised it under (the box's
-    ! for a particle on the disk, build%obs_on_box), so an observation read again agrees with its record
+    ! for a particle on the disk, build%obs_on_box), so an observation read again agrees with its kept spectrum
     subroutine prep_rec_observation_ptcl( build, iptcl, ptcl_img, obs, l_taper )
         class(builder), intent(in)    :: build
         integer,        intent(in)    :: iptcl
@@ -657,8 +643,8 @@ contains
     end subroutine rec_obs_arrays
 
     ! y_batch(:,:,ii) receives the native Fourier plane (the disk lims2, h^2+k^2 <= sqlp) of the
-    ! reconstruction observation of particle pinds(batchlims(1)+ii-1): from the search's records when
-    ! a cropped pass sealed them, else read through rsess (which then reads the next batch ahead) and
+    ! reconstruction observation of particle pinds(batchlims(1)+ii-1): from the pass's kept spectra when
+    ! it has them, else read through rsess (which then reads the next batch ahead) and
     ! prepared by prep_rec_observation, tapered, the batch in parallel over the work images obs (one
     ! per thread at box_crop, sized by omp_get_max_threads at their allocation); rt_prep accumulates
     ! the preparation's wall time (L_BENCH_GLOB)

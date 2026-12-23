@@ -2,12 +2,12 @@
 module simple_matcher_ptcl_batch
 use simple_pftc_srch_api
 use simple_builder,                only: builder
-use simple_matcher_ptcl_io,        only: prepimgbatch, ptcl_read_session, killimgbatch, &
-    &records_open, record_slot, put_record
+use simple_matcher_ptcl_io,        only: prepimgbatch, ptcl_read_session, killimgbatch, pass_team, &
+    &open_spectra, spectra_open, pass_spectra, BUFFER_SPECTRA
 use simple_matcher_gpu_ptcls,      only: gpu_ptcl_flow
 use simple_gpu_array_device,       only: gpu_array
 !$ use omp_lib,                    only: omp_get_max_threads
-use simple_matcher_2Dprep,         only: prepimg4align, prepimg4align_cropped, prepimg4align_cart, ptcl_on_disk
+use simple_matcher_2Dprep,         only: prepimg4align, prepspec4align, prepimg4align_cropped, prepimg4align_cart, ptcl_on_disk
 use simple_cartft_calc,            only: cartft_calc
 use simple_sigma2_state_file,      only: sigma2_state_header, sigma2_state_read_header
 use, intrinsic :: iso_fortran_env, only: int64
@@ -16,7 +16,7 @@ implicit none
 public :: prep_sigmas_objfun, alloc_ptcl_imgs, check_pass_team
 public :: write_sigma2_bench_context, write_sigma2_bench_timings
 public :: build_batch_particles3D, build_batch_particles2D, prep_cart_batch, crop_particles2D
-public :: clean_batch_particles2D, clean_batch_particles3D
+public :: clean_batch_particles2D, clean_batch_particles3D, fill_pass_spectra
 private
 #include "simple_local_flags.inc"
 
@@ -169,7 +169,7 @@ contains
     ! holds the references a Cartesian pass or the in-matcher continuous pass read; refine3D_exec is
     ! the only caller) and the polar particles unless the
     ! pass is Cartesian (l_cart_refine). The Cartesian slots are prepared first, from copies,
-    ! because the polar preparation normalizes the images in place.
+    ! because the polar preparation normalizes the images in place. A pass on kept spectra reads nothing here.
     subroutine build_batch_particles3D( params, build, nptcls_here, pinds_here, tmp_imgs, tmp_imgs_pad, reads, ptcls )
         class(parameters),              intent(in)    :: params
         class(builder),                 intent(inout) :: build
@@ -178,30 +178,33 @@ contains
         class(image),                   intent(inout) :: tmp_imgs(:), tmp_imgs_pad(:)
         class(ptcl_read_session),       intent(inout) :: reads ! the read session of the pass
         class(gpu_ptcl_flow), optional, intent(inout) :: ptcls ! present: the polar particles are prepared on the card
-        logical :: l_polar, l_cart
+        logical :: l_polar, l_cart, l_spectra
         l_polar   = .not. params%l_cart_refine
         l_cart    = build%cftc%has_refs()
+        l_spectra = spectra_open()
+        if( l_cart .and. l_spectra ) THROW_HARD('the Cartesian slots are prepared from the raw images; build_batch_particles3D')
         if( l_polar ) call build%pftc%reallocate_ptcls(nptcls_here, pinds_here)
-        call reads%read(params, build, nptcls_here, pinds_here, [1,nptcls_here])
+        if( .not. l_spectra ) call reads%read(params, build, nptcls_here, pinds_here, [1,nptcls_here])
         if( l_cart ) call prep_cart_batch_of_build(params, build, nptcls_here, pinds_here)
         if( params%l_cart_refine .and. .not. l_cart ) THROW_HARD('a Cartesian pass requires its references in build%cftc')
         if( .not. l_polar ) return
         if( present(ptcls) )then
-            call polarize_batch_on_card(params, build, nptcls_here, pinds_here, build%imgbatch(:nptcls_here), ptcls)
+            call polarize_batch_on_card(params, build, nptcls_here, pinds_here, l_spectra, build%imgbatch(:nptcls_here), ptcls)
         else
-            call polarize_batch_particles3D(params, build, nptcls_here, pinds_here, build%imgbatch(:nptcls_here), &
+            call polarize_batch_particles3D(params, build, nptcls_here, pinds_here, l_spectra, build%imgbatch(:nptcls_here), &
                 tmp_imgs, tmp_imgs_pad)
         endif
     end subroutine build_batch_particles3D
 
-    ! polarize_batch_particles3D with the preparation on the card: the raw images go up once, the polar transforms
+    ! polarize_batch_particles3D with the preparation on the card: the images or the kept spectra go up once, the polar transforms
     ! stay there for the devices that read them (the calculator has its norms from the powers), and the
     ! observations stay where the pass inserts
-    subroutine polarize_batch_on_card( params, build, nptcls_here, pinds_here, src_imgs, ptcls )
+    subroutine polarize_batch_on_card( params, build, nptcls_here, pinds_here, l_spectra, src_imgs, ptcls )
         class(parameters),    intent(in)    :: params
         class(builder),       intent(inout) :: build
         integer,              intent(in)    :: nptcls_here
         integer,              intent(in)    :: pinds_here(nptcls_here)
+        logical,              intent(in)    :: l_spectra
         class(image),         intent(inout) :: src_imgs(nptcls_here)
         class(gpu_ptcl_flow), intent(inout) :: ptcls
         real,             allocatable :: powers(:,:)
@@ -214,7 +217,11 @@ contains
             ihalf = build%spproj_field%get_half(pinds_here(i))
         end do
         allocate(powers(nk,nptcls_here))
-        call ptcls%prepare_batch(params, build, nptcls_here, pinds_here, src_imgs, ptcls%keeps(), powers)
+        if( l_spectra )then
+            call ptcls%prepare_batch(params, build, nptcls_here, pinds_here, ptcls%keeps(), powers)
+        else
+            call ptcls%prepare_batch(params, build, nptcls_here, pinds_here, ptcls%keeps(), powers, src_imgs)
+        endif
         do i = 1, nptcls_here
             call build%pftc%set_eo(pinds_here(i), build%spproj_field%get_eo(pinds_here(i)) == 0)
         end do
@@ -316,29 +323,22 @@ contains
         deallocate(raw_work, out_work)
     end subroutine prep_cart_batch
 
-    ! The polar particles of a 3-D batch. While the pass's buffer is open for records, each particle's record is
-    ! put as well: prepimg4align leaves the noise-normalized full-box transform in src_imgs, and its unshifted
-    ! Fourier crop, back in real space, is the reconstruction's cropped observation (prep_rec_observation), bit
-    ! for bit, without a second normalization and full-box transform.
-    subroutine polarize_batch_particles3D( params, build, nptcls_here, pinds_here, src_imgs, tmp_imgs, &
+    ! The polar particles of a 3-D batch, from their raw images src_imgs or, with l_spectra, from the spectra the pass
+    ! keeps: the same crop, shift and sign on the same coefficients, so the same particles bit for bit
+    subroutine polarize_batch_particles3D( params, build, nptcls_here, pinds_here, l_spectra, src_imgs, tmp_imgs, &
         &tmp_imgs_pad )
         use simple_imgarr_utils, only: alloc_imgarr, dealloc_imgarr
         class(parameters), intent(in)    :: params
         class(builder),    intent(inout) :: build
         integer,           intent(in)    :: nptcls_here
         integer,           intent(in)    :: pinds_here(nptcls_here)
+        logical,           intent(in)    :: l_spectra
         class(image),      intent(inout) :: src_imgs(nptcls_here)
         class(image),      intent(inout) :: tmp_imgs(:), tmp_imgs_pad(:)
-        type(image), allocatable :: rec_work(:)
-        integer :: iptcl_batch, iptcl, ithr, pdim_interp(3), nthr_team, slot, ihalf
-        logical :: l_record
-        l_record = records_open()
-        if( l_record )then
-            ! one record image per thread of the team the loop runs on
-            nthr_team = 1
-            !$ nthr_team = omp_get_max_threads()
-            call alloc_imgarr(nthr_team, [params%box_crop, params%box_crop, 1], params%smpd_crop, rec_work)
-        endif
+        type(image), allocatable :: specs(:)
+        integer :: iptcl_batch, iptcl, ithr, pdim_interp(3), ihalf
+        ! one spectrum image per thread of the team the loop runs on
+        if( l_spectra ) call alloc_imgarr(pass_team(), [params%box_crop, params%box_crop, 1], params%smpd_crop, specs)
         call tmp_imgs(1)%memoize_mask_coords
         call memoize_ft_maps(tmp_imgs(1)%get_ldim(), tmp_imgs(1)%get_smpd())
         pdim_interp = build%pftc%get_pdim_interp()
@@ -347,29 +347,89 @@ contains
         do iptcl_batch = 1,nptcls_here
             ihalf = build%spproj_field%get_half(pinds_here(iptcl_batch))
         end do
-        !$omp parallel do default(shared) private(iptcl,iptcl_batch,ithr,slot) schedule(static) proc_bind(close)
+        !$omp parallel do default(shared) private(iptcl,iptcl_batch,ithr) schedule(static) proc_bind(close)
         do iptcl_batch = 1,nptcls_here
             ithr  = omp_get_thread_num() + 1
             iptcl = pinds_here(iptcl_batch)
-            call prepimg4align(params, build, iptcl, src_imgs(iptcl_batch), tmp_imgs(ithr), tmp_imgs_pad(ithr))
-            if( l_record )then
-                slot = record_slot(iptcl)
-                if( slot > 0 )then
-                    call src_imgs(iptcl_batch)%clip(rec_work(ithr))
-                    call rec_work(ithr)%ifft
-                    call put_record(slot, rec_work(ithr))
-                endif
+            if( l_spectra )then
+                call pass_spectra%get(pass_spectra%slot(iptcl), specs(ithr))
+                call prepspec4align(params, build, iptcl, specs(ithr), tmp_imgs(ithr), tmp_imgs_pad(ithr))
+            else
+                call prepimg4align(params, build, iptcl, src_imgs(iptcl_batch), tmp_imgs(ithr), tmp_imgs_pad(ithr))
             endif
             ! the half first: memoizing the particle's self-term reads its half's spectrum
             call build%pftc%set_eo(iptcl, build%spproj_field%get_eo(iptcl) == 0)
             call build%pftc%polarize_ptcl_pft(tmp_imgs_pad(ithr), iptcl, pdim=pdim_interp, oversamp=.true.)
         end do
         !$omp end parallel do
-        if( l_record ) call dealloc_imgarr(rec_work)
+        if( l_spectra ) call dealloc_imgarr(specs)
         call forget_ft_maps
         call build%pftc%create_polar_absctfmats(build%spproj, 'ptcl3D')
         call build%pftc%memoize_ptcls
     end subroutine polarize_batch_particles3D
+
+    ! The spectra of a cropped pass's particles pinds: those the process kept that still hold stay, the others are made
+    ! from their raw images, read once through reads, on the card with ptcls. nmade: the particles read.
+    ! BUFFER_SPECTRA, or open_spectra's refusal with every batch read from the stacks
+    integer function fill_pass_spectra( params, build, reads, n, pinds, budget, nmade, ptcls ) result( status )
+        use simple_imgarr_utils, only: alloc_imgarr, dealloc_imgarr
+        class(parameters),              intent(in)    :: params
+        class(builder),                 intent(inout) :: build
+        class(ptcl_read_session),       intent(inout) :: reads
+        integer,                        intent(in)    :: n, pinds(n)
+        integer(int64),                 intent(in)    :: budget
+        integer,                        intent(out)   :: nmade
+        class(gpu_ptcl_flow), optional, intent(inout) :: ptcls
+        type(image), allocatable :: specs(:)
+        complex,     allocatable :: planes(:,:,:)
+        logical,     allocatable :: l_region(:), l_make(:), l_region_make(:)
+        integer,     allocatable :: make(:)
+        integer :: i, i0, i1, nb, ithr
+        nmade = 0
+        allocate(l_region(n), l_make(n))
+        do i = 1, n
+            l_region(i) = ptcl_on_disk(params, build, pinds(i))
+        enddo
+        status = open_spectra(params, build, n, pinds, l_region, present(ptcls), budget)
+        if( status /= BUFFER_SPECTRA ) return
+        do i = 1, n
+            ! the observation's mask, for the reconstructions of this process
+            call build%note_obs_mask(pinds(i), l_region(i))
+            l_make(i) = .not. pass_spectra%has(pinds(i))
+        enddo
+        make          = pack(pinds,    l_make)
+        l_region_make = pack(l_region, l_make)
+        nmade         = size(make)
+        if( nmade == 0 ) return
+        call reads%expect(make)
+        nb = min(nmade, size(build%imgbatch))
+        if( present(ptcls) )then
+            allocate(planes(params%box_crop/2+1,params%box_crop,nb))
+        else
+            call alloc_imgarr(pass_team(), [params%box_crop, params%box_crop, 1], params%smpd_crop, specs)
+        endif
+        do i0 = 1, nmade, nb
+            i1 = min(nmade, i0 + nb - 1)
+            call reads%read(params, build, nmade, make, [i0,i1])
+            if( present(ptcls) )then
+                call ptcls%crop_batch(i1-i0+1, build%imgbatch(:i1-i0+1), l_region_make(i0:i1), planes)
+                call pass_spectra%put_planes(make(i0:i1), planes)
+                cycle
+            endif
+            !$omp parallel do default(shared) private(i,ithr) schedule(static) proc_bind(close)
+            do i = i0, i1
+                ithr = omp_get_thread_num() + 1
+                if( l_region_make(i) )then
+                    call build%imgbatch(i-i0+1)%norm_noise_fft_clip_shift(build%lmsk_box, specs(ithr), [0.,0.])
+                else
+                    call build%imgbatch(i-i0+1)%norm_noise_fft_clip_shift(build%lmsk, specs(ithr), [0.,0.])
+                endif
+                call pass_spectra%put(pass_spectra%slot(make(i)), specs(ithr))
+            enddo
+            !$omp end parallel do
+        enddo
+        if( allocated(specs) ) call dealloc_imgarr(specs)
+    end function fill_pass_spectra
 
     ! Do the 2D table and the 2D matcher make the cache's Fourier-cropped particle in memory from the full-size read
     ! and prepare alignment from it as a cached particle: uncached, outside the stream's 2D pool, cropped, ptcl2D

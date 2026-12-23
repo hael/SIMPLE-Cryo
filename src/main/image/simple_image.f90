@@ -120,6 +120,9 @@ type :: image
     procedure          :: pad_fft
     procedure          :: norm_noise_fft
     procedure          :: norm_noise_taper_edge_pad_fft
+    procedure, private :: swap_fft
+    procedure          :: clip_shift
+    procedure          :: clip_shift_ctf_flip
     procedure          :: norm_noise_fft_clip_shift
     procedure          :: norm_noise_fft_clip_shift_ctf_flip
     procedure          :: fft_clip_shift
@@ -822,6 +825,24 @@ interface
         class(image),      intent(inout) :: self_out
         logical, optional, intent(in)    :: renorm
     end subroutine norm_noise_taper_edge_pad_fft
+
+    module subroutine swap_fft( self )
+        class(image), intent(inout) :: self
+    end subroutine swap_fft
+
+    module subroutine clip_shift( self, self_out, shvec )
+        class(image), intent(in)    :: self
+        class(image), intent(inout) :: self_out
+        real,         intent(in)    :: shvec(2)
+    end subroutine clip_shift
+
+    module subroutine clip_shift_ctf_flip( self, self_out, shvec, tfun, ctfparms )
+        class(image),    intent(in)    :: self
+        class(image),    intent(inout) :: self_out
+        real,            intent(in)    :: shvec(2)
+        class(ctf),      intent(inout) :: tfun
+        type(ctfparams), intent(in)    :: ctfparms
+    end subroutine clip_shift_ctf_flip
 
     module subroutine norm_noise_fft_clip_shift_ctf_flip( self, lmsk, self_out, shvec, tfun, ctfparms )
         class(image),    intent(inout) :: self
