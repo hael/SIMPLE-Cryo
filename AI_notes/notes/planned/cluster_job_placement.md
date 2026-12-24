@@ -182,5 +182,13 @@ Verify its requests, `JOB_ID`, liveness and `qdel` on site. Mark unavailable bac
 2026-12-23 — Split from the combined design. Source review only. No baseline runs or scheduler evidence
 for this plan. Review the same day: planned after the one-executable plan, whose part-script entries this plan
 removes; the lane rule applies if this plan runs first; SGE's fallback waits for its `JOB_ID` query.
+2026-12-24 — Read against the code at `39d7a6cae` with the one-executable plan. The stage table matches
+`simple_stream_master_resources.f90`. Not found in the code: where "16 workers × 16 threads" and the default of
+256 threads come from (`workers` and `worker_nthr` default to 0 in `parameters`); Phase 0 names the source before
+Decision 10 is judged. The dell and dell2 have no scheduler commands, so no phase after 0 can run there. Decision 4
+ends the spreading of one refinement's parts over several nodes: the change users of a cluster see first. The
+one-executable plan's part-script capture changed (a stand-in submit command, not `script=yes`); this plan's
+baselines can reuse it.
+
 Record each phase’s results and deviations here and finish with
 `cluster_job_placement_report.md` using the [plan guide](../../guides/how2write_agent_plans.md).
