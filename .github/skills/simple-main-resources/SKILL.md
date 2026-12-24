@@ -31,8 +31,10 @@ gave.
   `apply_plan` and `resolve_planned_children` clear `l_nthr_absent`.
 - A parent that writes a child's command line passes the threads that were given, or `nthr=0` with its `ncpus`
   (`final_rec_layout`), never its own resolved `params%nthr`: that turns the division off in the child.
-- A part's share of the device has one rule on both paths: the device over the parts that run at once, less
-  `gpu_runtime_reserve` (`src/main/mlx/simple_gpu_budget.f90`), which the plan and a part's `gpu_budget` both use.
+- A part's share of the device has one rule on both paths (`gpu_share_bytes`): the device over the parts that run at
+  once, less `gpu_runtime_reserve` (`src/main/mlx/simple_gpu_budget.f90`). The device differs: a plan divides what is
+  free on a card with its own memory (`gpu_plan_bytes`), and its parts take that share from their allocation record;
+  the parts of a given `nparts` divide the whole card.
 
 ## The types
 
@@ -41,7 +43,9 @@ gave.
   (usable, memory, largest buffer, whether it shares host memory). The GPU is looked at only when asked: the
   look opens the device, uploads and evaluates, so a CPU-only run never makes one.
 - `allowance` (`simple_node.f90`): the node under the caps `ncpus` and `ngpus`, its host memory the current
-  headroom less the host reserve, its device memory the card's (a lane's share takes the runtime's reserve off);
+  headroom less the host reserve, its device memory what `gpu_device%plan_bytes` found at the survey: on a card with
+  its own memory what is free, so that a desktop, the master's context and idle lanes are left theirs, and the whole
+  working set where the host shares it (a lane's share takes the runtime's reserve off). Admission does not look again;
   `team(nlanes)` is the even division of its cores.
 - `demand` (`simple_resource_demand.f90`): one process of one role in one step: host bytes fixed, per batch
   particle and per thread; device bytes fixed and per batch particle.
