@@ -206,6 +206,20 @@ one step at a time and carries no guarantee of the globally best list.
   as fixed for backpropagation, accumulate gradients through the shared encoder and refresh prefixes
   with the current weights each batch. Never feed $G$, $F(S)$ or a refined score to the network.
   Check derivatives with prefixes fixed and test discrete selection separately.
+- **Check the hand-written backward pass against automatic differentiation.** A generator outside SIMPLE's build writes
+  the forward pass and the loss once more with mlx-fortran and takes every parameter's gradient from
+  `mlx_value_and_grad` in float64 on the CPU device. Its inputs, weights, loss and gradients become a small committed
+  fixture, and the tester in `learn` compares the Fortran path with it. The tester itself never imports mlx-fortran: the
+  [backend policy](../../policies/mlx_backend_policy.md) keeps `use mlxf` in the device folders, and the check must
+  also run in a build without MLX.
+  - *Cases.* Every fitted network arm, with four heads of width above one, an empty and a nonempty prefix, and random
+    weights in **every** layer: the zero-initialised last projection would make all gradients before it zero.
+  - *Tolerance.* Ten times the largest difference between the generator's own float32 and float64 gradients, per
+    parameter group, stored in the fixture (the rule of the `cavg_cnn` fixture).
+  - *Planted faults, each shown to fail.* Heads split along one axis order and joined along another in the backward
+    pass only; one sample's gradient overwriting the batch's sum instead of adding to it; one parameter group left
+    out of the Adam update. For the last two compare a batch of two samples and the weights after two steps.
+  - Finite differences stay as the check of the generator, not of the Fortran path alone.
 - Run the **encoder × policy grid**. Encoders: L, L+, D, A (table below). Policies: (i) one-pass top K by the
   exact tie-broken V32 winner (softmax cross-entropy), (ii) one-pass top K against the soft target
   $q_i\propto\exp(-r_i)$ (softmax cross-entropy), (iii) greedy gain above. Use the empty-prefix head for (i)
@@ -404,7 +418,7 @@ here.
 | 0 | Measurement only | Build Debug and Release, static and fast gates. Run `simple_test_exec test=pose_student student_arch=volume student_width=4 student_k=16 nthr=3` as a smoke test. Replay `validate_pose_student` twice per bgal baseline on the same frozen inputs. Exit with deterministic identity, the Phase 0 tables and a decision on section 5a. |
 | 1 | Identical, instrumentation | M = K = 32 and selection by proposal order at 8, 13 and 16 reproduce base poses, shifts, shift state and maps byte for byte at one thread, including ties. Log V32 members once per seed, and once more with a perturbed starting shift for the test–retest of G. Exit with identity, score-unit and fallback checks, group counts, timing split and proposal verdict. |
 | 2 | Result-changing, development | Tune rules on bgal, replay all live, test suppression and backfill. Exit with the paired gate and frozen cheap rules. If closed, skip fitted arms and complete the cheap-rule panel. |
-| 3 | Conditional network, panel evaluation | First the planted tasks of decision 4 (null and content-dependent cases need a recorded verdict). Check gradients against independent double-precision loops and finite differences, permutation, mirror, symmetry, extreme logits, checkpoint reload, planted leakage and reference scrambling. Fit the encoder × policy grid with L, L+, D, A and T on bgal, then A-X if its condition holds. Run locked panel comparisons. Exit with all target rows and separate ranking, alignment and cost verdicts or a named incomplete verdict. |
+| 3 | Conditional network, panel evaluation | First the planted tasks of decision 4 (null and content-dependent cases need a recorded verdict). Check gradients against the automatic-differentiation fixture of decision 4 (its planted faults must fail) and finite differences, then permutation, mirror, symmetry, extreme logits, checkpoint reload, planted leakage and reference scrambling. Fit the encoder × policy grid with L, L+, D, A and T on bgal, then A-X if its condition holds. Run locked panel comparisons. Exit with all target rows and separate ranking, alignment and cost verdicts or a named incomplete verdict. |
 | 4 | Conditional integration | Check off-state identity, deployment cost, regressions and documentation through the existing learn, predict and validation owners. Close without enabling if the gates fail. |
 
 Each source phase: `scripts/check_tree.sh`, Debug and Release fast gates, `test=unit_numerics`, `test=pose_student`
@@ -423,6 +437,7 @@ existing tests; add no CTest process.
 | `src/main/learn/simple_pose_candidate.f90` (new if the gate opens) | Tokens, encoder, prefix gains, controls, derivatives, fit, checkpoint | 3–4 |
 | `src/main/learn/simple_hhcnn.f90` and shared optimiser module if needed | Share Adam with an identity check | 3–4 |
 | `src/defs/simple_defs_hhcnn.f90`, existing testers | Constants, schema version, tests | 1–4 |
+| Gradient fixture under `testdata/` (new if the gate opens) | Inputs, weights, loss, gradients and tolerances from the mlx-fortran generator, whose source is kept beside them and not built by SIMPLE | 3 |
 | Run directory outside production sources | Manifest, masks, analysis, bootstrap, logs | 0–4 |
 | `docs/algorithms/pose_student.md` | Adopted behaviour | 4 |
 | This note and [index](../README.md) | Decisions and evidence | 0–4 |
@@ -465,3 +480,11 @@ backfill examples also passed.
 No SIMPLE implementation, network training, alignment or new timings yet. The third review's edits
 (2026-12-21) are text only; the unit check against `eulprob_dist_switch` and `posterior_temperature` was a read of the code. Append date, machine, revision,
 changed files, commands, evidence paths, exit checks, decisions and interpretation at each phase.
+
+2026-12-22. Gradient check added to decision 4 and Phase 3 at Hans's request. Its feasibility was tried on the Mac with
+mlx-fortran `ef1a105`: one pre-norm block (32 tokens of width 32, four heads, the learned bias per distance bin, a GELU
+feed-forward layer) with the masked softplus loss, float64 on the CPU device. `mlx_value_and_grad` agreed with central
+differences (step 1e-5) within 1.7e-11 on all 299 entries sampled over the nine parameter groups, whose largest
+gradients were 2.6e-3 to 0.34. The prefix features, the greedy trajectory and the float32 tolerance were not tried.
+Program: `~/agent_runs/pose_candidate_gradcheck/attn.f90` on the Mac. The planted faults are ones found the same day in
+the public library neural-fortran (`17d01b5`), whose own tests pass with them. Still no SIMPLE code.
