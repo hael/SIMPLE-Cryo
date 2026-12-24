@@ -61,7 +61,11 @@ Estimate by adding the allocator's size functions. Test each against actual byte
 For local or foreign buffers allocate from that function or test against the allocation statement.
 Change the allocation and its size together. For GPU preparation and insertion (`l_card`), remove the
 host walk, planes and records. Charge the host the downloaded half lattice and the device the held
-observations and insertion work. `rec_insert_work_bytes` uses the same `rec_insert_blocks` as the device.
+observations and insertion work. `rec_insert_work_bytes` counts two blocked grids using the device's
+`rec_insert_blocks` and the dense padded output of the fold. Use `rec_insert_fold_bytes` for that output
+on both host and device. Before each half, a standalone reconstruction applies the worker's cache
+reservation through its own session, allowing for the fold buffer on release. A matcher keeps control
+of its own session during insertion.
 
 ## Kinds of measurement and the records
 

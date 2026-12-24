@@ -7,7 +7,7 @@ use, intrinsic :: iso_fortran_env, only: int64, real64
 use simple_gpu_array_device,       only: gpu_array
 implicit none
 
-public :: rec_insert_setup, rec_insert_device, rec_insert_blocks, rec_insert_lattice_bytes, rec_insert_work_bytes
+public :: rec_insert_setup, rec_insert_device, rec_insert_blocks, rec_insert_lattice_bytes, rec_insert_work_bytes, rec_insert_fold_bytes
 public :: rec_insert_fit
 public :: INSERT_NPOSE, INSERT_PS_SHX, INSERT_PS_SHY, INSERT_PS_WL, INSERT_PS_CS, INSERT_PS_DFSUM, INSERT_PS_DFDIFF
 public :: INSERT_PS_ANGAST, INSERT_PS_PHSHIFT, INSERT_PS_AMP, INSERT_PS_CTF, INSERT_PS_WEIGHT, INSERT_PS_PLANE
@@ -23,8 +23,8 @@ integer,        parameter :: INSERT_PS_DFDIFF = 6, INSERT_PS_ANGAST = 7, INSERT_
 integer,        parameter :: INSERT_PS_CTF    = 10, INSERT_PS_WEIGHT = 11, INSERT_PS_PLANE = 12
 ! the transfer function's forms: none; its value; its magnitude
 real,           parameter :: INSERT_CTF_NONE  = 0., INSERT_CTF_SIGNED = 1., INSERT_CTF_ABS = 2.
-! a block's device bytes while a batch goes in: three grids of three 4-byte values over its 256 voxels
-integer(int64), parameter :: INSERT_BLOCK_BYTES = 3_int64 * 3_int64 * 4_int64 * 256_int64
+! one block of the insertion grid, three 4-byte values per voxel
+integer(int64), parameter :: INSERT_BLOCK_BYTES = 3_int64 * 4_int64 * 256_int64
 
 ! An accumulation's numbers: the planes' radius r and the squared radius sqlp of the samples that count, the
 ! period box boxpd of the lattice (the padding times the observations' box), a sample's table lut (4, -r:r, 0:r)
@@ -144,14 +144,20 @@ contains
 
     end subroutine rec_insert_blocks
 
-    ! the device bytes an accumulation of planes of radius r takes while a batch goes in: three grids of the blocks
-    ! (rec_insert_blocks) with three 4-byte values a voxel, the sums before a chunk, after it and the fold's
+    ! The fold's dense output, a complex sum and a real weight per voxel of the padded half lattice.
+    pure integer(int64) function rec_insert_fold_bytes( boxpd ) result( nbytes )
+        integer, intent(in) :: boxpd
+        nbytes = 12_int64 * (boxpd / 2 + 1) * int(boxpd, int64)**2
+    end function rec_insert_fold_bytes
+
+    ! A queued insertion reads and writes blocked grids. The fold writes the entire padded half lattice,
+    ! including voxels outside the sphere of the blocks.
     pure integer(int64) function rec_insert_lattice_bytes( r ) result( nbytes )
         integer, intent(in) :: r
         integer, allocatable :: bl(:,:)
         integer :: nb
         call rec_insert_blocks(r, nb, bl)
-        nbytes = INSERT_BLOCK_BYTES * int(nb, int64)
+        nbytes = 2_int64 * INSERT_BLOCK_BYTES * int(nb, int64) + rec_insert_fold_bytes(4 * r)
     end function rec_insert_lattice_bytes
 
     ! The insertion's fit, one predicate for the plan and the device's setup: the lattice of planes of radius r (need)

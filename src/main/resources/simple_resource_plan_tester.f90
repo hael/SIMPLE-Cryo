@@ -612,8 +612,8 @@ contains
         write(*,'(A)') 'test_planned_children'
         do ir = 1, 2
             r = merge(4, 13, ir == 1)
-            call assert_true(rec_insert_work_bytes(2 * r) == 9216_int64 * reached_blocks(r), &
-                &'the insertion''s work at radius '//int2str(r)//' is three grids of the blocks the sphere reaches')
+            call assert_true(rec_insert_work_bytes(2 * r) == 6144_int64 * reached_blocks(r) + &
+                &12_int64 * (2*r + 1) * (4*r)**2, 'two blocked grids and a dense fold at radius '//int2str(r))
         end do
         allocate(params)
         params%nptcls        = 150000
@@ -633,9 +633,17 @@ contains
         call budget%new(CARD, -1_int64, plan%gpu_lanes(), .false.)
         call assert_true(budget%work_bytes() >= rec_insert_work_bytes(params%box), &
             &'a planned child part''s work share holds the insertion at the particles'' box')
+        ! At box 300, 237158 blocks per grid and a 301 by 600 by 600 fold. Seven lanes fit on this card.
+        params%box       = 300
+        params%smpd      = 1.035
+        params%box_crop  = 160
+        params%smpd_crop = params%smpd * params%box / params%box_crop
+        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
+        call assert_true(rec_insert_work_bytes(300) == 2757418752_int64, 'native box 300 includes the full fold output')
+        call assert_int(7, plan%gpu_lanes(), 'native box 300 on a 47.8 GiB card fits seven simultaneous insertions')
         ! at a box of 384 the full band's lattice is beyond the work share's cap, whatever the card
         call budget%new(103079215104_int64, -1_int64, 1, .false.)
-        call assert_true(rec_insert_work_bytes(384) == 4513324032_int64, 'the insertion''s full band at 384: 4,513,324,032 bytes')
+        call assert_true(rec_insert_work_bytes(384) == 5733869568_int64, 'the insertion''s full band at 384 includes the dense fold')
         call assert_true(budget%work_bytes() == 4294967296_int64, 'the work share''s cap: 4 GiB')
         call assert_true(rec_insert_work_bytes(384) > budget%work_bytes(), 'so the full band at 384 exceeds any work share')
         call budget%kill
@@ -913,7 +921,7 @@ contains
     end subroutine test_children_pcg_card
 
     ! the same children at a box and crop of 384 and the full band on a card of 96 GiB: the insertion's lattice at the
-    ! full band is 4,513,324,032 bytes against a work share capped at 4 GiB, so the plan is refused
+    ! full band exceeds the work share capped at 4 GiB, so the plan is refused
     subroutine test_children_insert_band()
         use simple_parameters,        only: parameters
         use simple_refine3D_demand,   only: plan_allowed

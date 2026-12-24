@@ -65,7 +65,7 @@ contains
     subroutine add_rec_part( params, box, smpd, nptcls, nthr, l_card, d )
         use simple_defs,              only: MAXIMGBATCHSZ, OSMPL_PAD_FAC
         use simple_matcher_ptcl_io,   only: imgbatch_bytes
-        use simple_rec_insert_device, only: rec_insert_work_bytes
+        use simple_rec_insert_device, only: rec_insert_work_bytes, rec_insert_fold_bytes
         use simple_reconstructor,     only: reconstructor_accum_bytes, reconstructor_walk_bytes
         use simple_rec3D_exec,        only: rec_obs_batch_bytes
         class(parameters), intent(in)    :: params
@@ -73,15 +73,13 @@ contains
         real,              intent(in)    :: smpd
         logical,           intent(in)    :: l_card
         class(demand),     intent(inout) :: d
-        integer(int64) :: npd
-        integer        :: nhalf, nsym
+        integer :: nhalf, nsym
         nhalf = (nptcls + 1) / 2
         nsym  = pgrp_nsym(trim(params%pgrp))
         call d%add_host('reconstruction image batch', imgbatch_bytes(params%box, MAXIMGBATCHSZ), DEMAND_FIXED)
         call d%add_host('reconstruction half', reconstructor_accum_bytes(box, smpd, nsym, nhalf), DEMAND_FIXED)
         if( l_card )then
-            npd = int(OSMPL_PAD_FAC * box, int64)
-            call d%add_host('device half lattice', 12_int64 * (npd / 2_int64 + 1_int64) * npd * npd, DEMAND_FIXED)
+            call d%add_host('device half lattice', rec_insert_fold_bytes(OSMPL_PAD_FAC * box), DEMAND_FIXED)
             call d%add_device('GPU insertion', rec_insert_work_bytes(box), DEMAND_FIXED)
         else
             call d%add_host('reconstruction walk', reconstructor_walk_bytes(box, min(nhalf, MAXIMGBATCHSZ)), DEMAND_FIXED)

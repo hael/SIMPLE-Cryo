@@ -108,6 +108,8 @@ contains
     ! for observations alone. status 0: ready; otherwise nothing is held and message says why (empty: the key did
     ! not ask). A key that requires the GPU stops where it cannot be had
     subroutine new_alone( self, params, build, status, message )
+        use simple_gpu_budget,        only: gpu_cache_cap
+        use simple_rec_insert_device, only: rec_insert_work_bytes
         class(gpu_ptcl_flow), target,      intent(inout) :: self
         class(parameters),                 intent(in)    :: params
         class(builder),                    intent(in)    :: build
@@ -144,6 +146,8 @@ contains
             call self%kill
             return
         endif
+        ! A child given only its lane layout has no allocation record. Use the planner's insertion cache allowance.
+        if( cache_cap < 0_int64 ) call self%own_budget%cap_cache(gpu_cache_cap(rec_insert_work_bytes(params%box_crop)))
         allocate(self%own_session)
         call self%own_session%new(status, message)
         if( status == 0 ) call make_ptcl_prep_device(self%own_budget, self%own_traffic, self%prep, status, message)
@@ -405,6 +409,7 @@ contains
     ! place in pinds) inserted on the device and added to recop's open accumulators: kept observations where they
     ! are, the others prepared again from the spectra the pass keeps, or from their images, read through rsess
     subroutine insert_half( self, params, build, rsess, pinds, pose_ptcl, recop )
+        use simple_rec_insert_device, only: rec_insert_fold_bytes
         class(gpu_ptcl_flow),     intent(inout) :: self
         class(parameters),        intent(in)    :: params
         class(builder),           intent(inout) :: build
@@ -422,6 +427,9 @@ contains
         npose = size(pose_ptcl)
         if( npose < 1 ) return
         call recop%insert_setup(setup)
+        ! A standalone reconstruction owns the cache limit. Leave room for the dense fold when MLX frees it.
+        if( allocated(self%own_session) ) call self%own_session%set_cache_limit(self%budget%cache_bytes(), &
+            &rec_insert_fold_bytes(setup%boxpd), self%traffic)
         call self%insert%open(setup, status, message)
         if( status /= 0 )then
             message = 'the insertion''s device refused an accumulation: '//message
