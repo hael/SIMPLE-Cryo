@@ -107,6 +107,8 @@ Its gain is clear in the steps it touches. In the time of a whole run it is with
 
 ## For the merge with `origin/master`
 
+Done in `8bad7e45c`, 2026-12-23: the E-step kept 12 and the spectra became 13.
+
 `origin/master` has five commits this branch lacks (FLEX on the GPU). Four files changed on both sides:
 `simple_gpu_traffic.f90`, `simple_resource_plan_tester.f90`, `simple_commanders_test_class.f90` and
 `simple_test_ui_class.f90`. In `simple_gpu_traffic.f90` both sides gave the number 12 to a new kind of fetch,

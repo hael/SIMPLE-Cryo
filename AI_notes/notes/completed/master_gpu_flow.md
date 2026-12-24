@@ -2,7 +2,7 @@
 
 Delivered, 2026-12-20: the run carried the plan out ([report](master_gpu_flow_report.md)) and its work, reviewed and
 merged, is on master (`5c590164d`). Phase 8 (the operator's finalize, the half-map device, the holder flow) was
-measured and not built; [`gpu_whole_run_flow.md`](../planned/gpu_whole_run_flow.md) follows. The Blackwell check is
+measured and not built; [`gpu_whole_run_flow.md`](gpu_whole_run_flow.md) follows. The Blackwell check is
 open (`AI_notes/guides/blackwell_test_handoff.md`). The status below is the plan's own, as written.
 
 Status, 2026-12-19: planned, for one unattended run on the M5 Ultra (`master_gpu_flow`), awaiting the maintainer's

@@ -161,7 +161,7 @@ the SHC timing scope, repeat counts and diagnostic threshold in section 6. These
 | S6 | the master GPU flow's three-state set (80,000 particles, box 128, `pgrp=c1 mskdiam=300 nstates=3`), `solve3D` | states, small box |
 | S7 | TRPV1 `refine3D_states`, three states, native box 256 (`~/data2/trpv1_c2`), `maxits=5` | states and box |
 
-Use the [master flow's section 5](../completed/master_gpu_flow.md) for input preparation, seed checks and layouts.
+Use the [master flow's section 5](master_gpu_flow.md) for input preparation, seed checks and layouts.
 S1 and S2 use `pgrp=d2 pgrp_start=c1 automsk=nu envfsc=yes memreport=yes`. Use fresh project copies.
 Phase 0 froze one solved S1 input for S3 and created S5 from the same source; it ran S5 at box 364 because the base
 refuses 384 under `mlx=yes`, and S7 at boxes 88 and 160 because its schedule never reaches 256 (Progress). Verify
@@ -209,7 +209,7 @@ Compare the same scheduled stages and label each by its actual working box. Do n
 
 ### Identity and quality
 
-- Follow the [master flow's section 6](../completed/master_gpu_flow.md) for identity payloads, device references, plants
+- Follow the [master flow's section 6](master_gpu_flow.md) for identity payloads, device references, plants
   and R9. Run `simulated_workflow suite=6vxx` and streptavidin `solve3D` with `mlx=no`, one thread per
   process and one BLAS thread, both without `nparts` and at `nparts=2`. Phase 0 ran each twice on the unchanged
   base and froze the payloads and exclusions. Compare byte for byte after each production change. From Phase 3 add a

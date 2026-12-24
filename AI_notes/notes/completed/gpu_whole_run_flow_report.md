@@ -1,5 +1,7 @@
 # GPU whole-run flow: report of the run
 
+On master since 2026-12-22 (`86655d64e`). The text below is the run's own, written before that commit.
+
 The run of [`gpu_whole_run_flow.md`](gpu_whole_run_flow.md): eight phases, 2026-12-20 to 2026-12-22, unattended on the
 M5 Ultra (30 cores, 96 GiB, the Apple GPU), from SIMPLE `364446c39` with mlx-fortran `9089786`. Nothing is committed:
 the change is the working tree, 70 files, four of them new (this report among them). The plan's Progress holds every

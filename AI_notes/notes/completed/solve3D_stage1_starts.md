@@ -6,7 +6,7 @@ same day (selection by a frozen threshold, a 120-start study before any code), w
 Superseded in part, 2026-12-22 (Hans: "We do not need to use volumetric docking", then "Yes, build it"): items 1 to 6 of
 section 2 no longer describe the code. The starts run in directories of their own, are registered by their particles'
 poses and give a consensus pose per particle; the docking and the averaged volume are gone. The contract is in
-`AI_notes/policies/3D/solve3D_policy.md`, the measurements in `AI_notes/notes/planned/persistent_lanes_and_starts.md`.
+`AI_notes/policies/3D/solve3D_policy.md`, the measurements in `AI_notes/notes/completed/persistent_lanes_and_starts.md`.
 R3 still holds: no threshold and no selection rule. Section 1, the reason for the feature, stands.
 Depends on: `dock_vols` and `compare_volpair` (validated: yes); the stage-1 agreement measure of section 1
 (validated: no, one failure).

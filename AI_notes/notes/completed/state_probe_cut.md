@@ -14,7 +14,7 @@ route. On by default, without a key (the maintainer's decision of 2026-12-23).
 - Nothing is carried from one iteration to the next. One state is byte for byte what it was. The neighbourhood table
   (`prob_neigh`) is not changed.
 - This relaxes the ruling of 2026-11-04 (every state the same number of attempts,
-  [the state draw](../completed/multistate_posterior_state_draw.md), section 4.2) to the same first search.
+  [the state draw](multistate_posterior_state_draw.md), section 4.2) to the same first search.
 
 ## Why
 

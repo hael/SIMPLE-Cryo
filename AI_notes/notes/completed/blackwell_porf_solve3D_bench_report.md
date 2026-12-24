@@ -1,6 +1,6 @@
 # PorF solve3D on the Blackwell host: where the time goes
 
-Measured 2026-12-20 for the agent that runs the [GPU whole-run flow](../planned/gpu_whole_run_flow.md) on the M5
+Measured 2026-12-20 for the agent that runs the [GPU whole-run flow](gpu_whole_run_flow.md) on the M5
 Ultra, as a discrete-card comparison point. One run of each kind; no repeats, so run-to-run noise is not known.
 Sections 2, 4–8 and 10 were corrected, and sections 11–12 added, on 2026-12-20 from the code at `cc8a4341b` and
 MLX v0.32.4's CUDA allocator, without a new run. Section 13 adds three reruns at `02f7d968` on 2026-12-22.

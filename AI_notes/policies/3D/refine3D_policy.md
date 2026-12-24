@@ -646,7 +646,7 @@ stored-shift losses only because another state leads at the origin, whose loss d
 the states apart early on. The rule looks at one particle in one iteration: nothing is carried
 over, and a particle on the centring disk is screened there with its whole pool, the rule applying
 to the window that follows. The measurements are in the
-[note](../../notes/planned/state_probe_cut.md). With one state the split is the identity and
+[note](../../notes/completed/state_probe_cut.md). With one state the split is the identity and
 nothing is cut. The polar shift map records a
 refinement only where it beats the stored shift's distance (a rule kept for the
 single-state results), so a block can end without a recorded refinement for a
