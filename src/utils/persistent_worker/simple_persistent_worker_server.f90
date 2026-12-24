@@ -28,6 +28,7 @@ public :: forget_inherited_persistent_worker
 public :: persistent_worker_server
 public :: TCP_BUFSZ
 private
+#include "simple_local_flags.inc"
 
 ! Named constants for status reply codes sent to workers
 integer, parameter :: WORKER_STATUS_IDLE    = 0                   ! server has no pending task
@@ -78,15 +79,16 @@ end type persistent_worker_data
 ! tasks to workers.  Owns the mutex in listener_args; start with new(),
 ! stop with kill().
 type persistent_worker_server
-    integer                               :: port         = 0        ! TCP listen port; 0 when not running
-    integer                               :: n_workers    = 0
-    integer                               :: nthr_workers = 0        ! total worker thread slots to support
-    integer                               :: job_count    = 0        ! unused; job_ids come from the listener-local job_count
-    type(string)                          :: host_ips                ! comma-separated local IP addresses
-    type(ipc_tcp_socket_server)           :: ipc_socket_server       ! underlying TCP socket and listener thread
-    type(ipc_tcp_socket_client)           :: ipc_socket_client
-    type(listener_args),          pointer :: listener_args => null() ! C-struct forwarded to the listener pthread
-    type(persistent_worker_data), pointer :: worker_data   => null() ! shared state (workers + queues); mutex-protected
+    integer                                   :: port         = 0        ! TCP listen port; 0 when not running
+    integer                                   :: n_workers    = 0
+    integer                                   :: nthr_workers = 0        ! total worker thread slots to support
+    integer                                   :: job_count    = 0        ! unused; job_ids come from the listener-local job_count
+    type(string)                              :: host_ips                ! comma-separated local IP addresses
+    type(string),                 allocatable :: startup_status(:)       ! initial worker exit files, checked by the owning process
+    type(ipc_tcp_socket_server)               :: ipc_socket_server       ! underlying TCP socket and listener thread
+    type(ipc_tcp_socket_client)               :: ipc_socket_client
+    type(listener_args),          pointer     :: listener_args => null() ! C-struct forwarded to the listener pthread
+    type(persistent_worker_data), pointer     :: worker_data   => null() ! shared state (workers + queues); mutex-protected
   contains
     procedure :: new ! initialise server, bind socket, start listener thread
     procedure :: kill ! signal workers, join thread, destroy mutex, free memory
@@ -221,6 +223,7 @@ contains
         ! host_ips%kill is a no-op when the string was never allocated, so this is safe
         ! to call unconditionally before the null-pointer guard below.
         call self%host_ips%kill()
+        if( allocated(self%startup_status) ) deallocate(self%startup_status)
         if( .not. associated(self%listener_args) .or. .not. associated(self%worker_data) ) then
             ! Listener was never started; clean up what we can.
             call self%ipc_socket_server%kill()
@@ -396,6 +399,18 @@ contains
         self%worker_data%n_warmup_worker_ids = 0
         rc = c_pthread_mutex_unlock(self%listener_args%mutex)
         if( rc /= 0 ) write(logfhandle,'(A,I0)') '>>> PERSISTENT_WORKER_SERVER claim_warmup_worker_ids: mutex_unlock failed, rc=', rc
+        ! Check shared files outside the mutex. A queued script has no exit file, however long
+        ! it waits for an allocation. Once a worker registers, normal pool management takes over.
+        if( allocated(self%startup_status) )then
+            if( self%get_n_active_workers() > 0 )then
+                deallocate(self%startup_status)
+                return
+            endif
+            do i_claim = 1, size(self%startup_status)
+                if( .not. file_exists(self%startup_status(i_claim)) ) return
+            enddo
+            THROW_HARD('All persistent workers exited before registration. Check workers/stderrout and the server addresses.')
+        endif
     end subroutine claim_warmup_worker_ids
 
     ! Mark worker slots as launch-pending (submitted but not yet connected).

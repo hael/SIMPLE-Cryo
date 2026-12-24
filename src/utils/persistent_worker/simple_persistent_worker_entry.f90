@@ -274,6 +274,7 @@ contains
     call simple_print_git_version(SIMPLE_GIT_VERSION)
     rt_exec = toc(t0)
     call simple_print_timer(rt_exec)
+    if( .not. l_terminate ) stop 1
     end subroutine run_persistent_worker
 
     ! Find the first idle thread slot, populate it with `task`, and

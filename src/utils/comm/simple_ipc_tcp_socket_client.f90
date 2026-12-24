@@ -91,9 +91,9 @@ contains
     subroutine connect( self )
         class(ipc_tcp_socket_client), intent(inout) :: self
         integer(kind=c_int) :: fd, rc
-        character(len=513)  :: iplist
-        character(len=64)   :: token
-        integer             :: i, tok_start, iplen, tok_len, tlen
+        character(len=:), allocatable :: iplist
+        character(len=64) :: token
+        integer           :: i, tok_start, iplen, tok_len, tlen
         if( self%port < 0 )                        return
         if( .not. self%server_ips%is_allocated() ) return
         ! reuse the existing connection if it is still open and healthy
@@ -125,6 +125,9 @@ contains
                                 call self%chan%new(int(fd), int(fd), TCP_MAX_MSG, no_sigpipe=.true.)
                                 call self%chan%limit_partial_frames(TCP_MAX_RETRIES)
                                 self%server_ip = string(token(1:tlen))
+                                ! A TCP handshake alone does not prove the address can carry frames. Keep
+                                ! this socket while healthy, but start the next connection at the next IP.
+                                if( i < iplen ) self%server_ips = string(iplist(i+1:iplen)//iplist(:i-1))
                                 if( DEBUG ) write(logfhandle,'(A,A,A,I0)')'>>> IPC_TCP_SOCKET connected to server: ', &
                                     self%server_ip%to_char(), ' on port ', self%port
                                 return
@@ -170,6 +173,8 @@ contains
                         return
                     end if
                 end if
+                write(logfhandle,'(A,A,A,I0)') '>>> IPC_TCP_SOCKET_CLIENT: request failed at ', self%server_ip%to_char(), &
+                    &':', self%port
                 call self%disconnect() ! a late reply must not answer the next request
             end if
             if( itry < TCP_MAX_RETRIES .and. self%retry_backoff_ms > 0 )then

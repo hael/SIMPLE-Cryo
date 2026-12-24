@@ -176,7 +176,7 @@ contains
                     &' then echo "pbs ${PBS_JOBID}"; else echo "none 0"; fi; } > '//REC//'.tmp && mv '//REC//'.tmp '//REC
             endif
             lines(n+4) = ''
-            lines(n+5) = EXEC//' prg=refine3D_part projfile=p.simple nthr=1 fromp=26 top=50 part=2 nparts=4'//&
+            lines(n+5) = "'"//EXEC//"' prg=refine3D_part projfile=p.simple nthr=1 fromp=26 top=50 part=2 nparts=4"//&
                 &' outfile=algndoc_2'//METADATA_EXT//' >> SIMPLE_SUBPROC_OUTPUT 2>&1'
             lines(n+6) = 'echo $? > EXIT_CODE_JOB_2'
             lines(n+7) = ''
@@ -292,7 +292,7 @@ contains
         type(string)   :: stand_in
         integer        :: funit, it, ios
         integer(c_int) :: rc
-        stand_in = root//'/stand_in_part.sh'
+        stand_in = root//"/stand in's part.sh"
         open(newunit=funit, file=stand_in%to_char(), status='replace', action='write', iostat=ios)
         write(funit,'(a)') '#!/bin/bash'
         write(funit,'(a)') 'part=""; for a in "$@"; do case "$a" in part=*) part="${a#part=}";; esac; done'
@@ -462,9 +462,10 @@ contains
         type(qsys_ctrl) :: ctrl
         type(chash)     :: job_descr, q_descr
         type(string)    :: cwd_saved, root, exe, worker
-        integer         :: nfail0, funit, ios, it, code
-        integer(c_int)  :: rc
-        logical         :: err
+        integer, allocatable :: claims(:)
+        integer        :: nfail0, funit, ios, it, code, nclaims
+        integer(c_int) :: rc
+        logical        :: err
         write(*,'(A)') 'test_worker_tasks'
         nfail0 = tests_failed
         ! Preserve the allocation state as well as the path.
@@ -482,6 +483,10 @@ contains
         allocate(persistent_worker%server)
         call persistent_worker%server%new(1, 1)
         call assert_true(persistent_worker%server%is_running(), 'the server runs')
+        allocate(persistent_worker%server%startup_status(1))
+        persistent_worker%server%startup_status(1) = root//'/worker.exit'
+        call persistent_worker%server%claim_warmup_worker_ids(claims, nclaims)
+        call assert_true(allocated(persistent_worker%server%startup_status), 'a queued worker can still register')
         parts = split_nobjs_even(NPTCLS, NPARTS)
         call worker_obj%new()
         call ctrl%new(string('./'//STAND_IN), worker_obj, parts, [1, NPARTS], NCUNITS, .false.)
@@ -510,6 +515,8 @@ contains
         call read_exit_code(string('EXIT_GOOD'), code, err)
         call assert_true((.not. err) .and. code == 0, 'a job in a directory with a space in its name succeeds')
         call assert_true(file_exists(RAN), 'and runs in that directory')
+        call persistent_worker%server%claim_warmup_worker_ids(claims, nclaims)
+        call assert_false(allocated(persistent_worker%server%startup_status), 'registration ends the wait for the pool')
         call persistent_worker%server%kill()
         deallocate(persistent_worker%server)
         nullify(persistent_worker%server)
@@ -568,7 +575,7 @@ contains
         type(qsys_ctrl) :: ctrl
         type(chash)     :: job_descr, q_descr
         type(string)    :: cwd_saved, root, exit_file
-        integer         :: nfail0, it, ipart, code
+        integer         :: nfail0, it, ipart, code, ios
         logical         :: err
         write(*,'(A)') '**** running local submission tests ****'
         nfail0 = tests_failed
@@ -578,7 +585,9 @@ contains
         CWD_GLOB = root%to_char()
         call qsys_obj%new()
         parts = split_nobjs_even(NPTCLS, NPARTS)
-        call ctrl%new(string("sh -c 'exit 23'"), qsys_obj, parts, [1, NPARTS], NCUNITS, .false.)
+        call write_lines('failing worker', '#!/bin/sh', 'exit 23')
+        ios = simple_chmod('failing worker', '+x')
+        call ctrl%new(string('./failing worker'), qsys_obj, parts, [1, NPARTS], NCUNITS, .false.)
         call job_descr%new(10)
         call job_descr%set('prg', 'none')
         call q_descr%new(10)
@@ -721,7 +730,7 @@ contains
             end function c_unsetenv
         end interface
         character(len=*), parameter           :: EXIT_CODE = 'EXIT_CODE_alloc'
-        character(len=*), parameter           :: JOB_LINE  = 'sleep 600 & echo $! > child.pid; wait; true'
+        character(len=*), parameter           :: JOB_PATH  = './standin/sleeper'
         integer,          parameter           :: NPOLLS    = 500 ! ten seconds at PART_POLL_US
         integer,          allocatable, target :: parts(:,:)
         character(len=:), allocatable         :: cwd_glob_saved, path_saved, jobid_saved, line
@@ -752,14 +761,16 @@ contains
         rc = c_setenv('PATH'//c_null_char, root%to_char()//'/standin:'//path_saved//c_null_char, 1_c_int)
         rc = c_setenv('SLURM_JOB_ID'//c_null_char, '4242'//c_null_char, 1_c_int)
         ! one asynchronous job on the local backend: a script whose child sleeps
+        call write_lines(JOB_PATH, '#!/bin/bash', 'echo $$ > child.pid; exec sleep 600')
+        ios = simple_chmod(string(JOB_PATH), '+x')
         call qsys_obj%new()
         parts = split_nobjs_even(NPTCLS, NPARTS)
-        call ctrl%new(string(JOB_LINE), qsys_obj, parts, [1, NPARTS], NCUNITS, .false.)
+        call ctrl%new(string(JOB_PATH), qsys_obj, parts, [1, NPARTS], NCUNITS, .false.)
         call job_descr%new(4)
         call job_descr%set('prg', 'none')
         call q_descr%new(4)
         call q_descr%set('qsys_name', 'local')
-        call ctrl%generate_script(job_descr, q_descr, string(JOB_LINE), string('alloc_job.sh'),&
+        call ctrl%generate_script(job_descr, q_descr, string(JOB_PATH), string('alloc_job.sh'),&
             &outfile=string('alloc_job.log'), exit_code_fname=string(EXIT_CODE))
         call ctrl%submit_script(string('alloc_job.sh'), exit_code_fname=string(EXIT_CODE))
         do it = 1, NPOLLS
@@ -963,10 +974,11 @@ contains
         call job_descr%set('nthr', '2')
         call q_descr%new(10)
         call q_descr%set('qsys_name', 'local')
-        call ctrl%generate_script(job_descr, q_descr, string('simple_exec'), string(SNAME2), &
+        call ctrl%generate_script(job_descr, q_descr, string('install path/simple_exec'), string(SNAME2), &
             &outfile=string('test_single_output_2.log'), exit_code_fname=string('test_exit_code_2'))
         call assert_true(file_exists(SNAME2), 'a single-job script is written from a job description')
-        call assert_true(index(file_text(SNAME2), 'prg=refine2D') > 0, 'the single-job script carries the job description')
+        call assert_true(index(file_text(SNAME2), "'install path/simple_exec' prg=refine2D") > 0, &
+            &'the single-job script quotes the executable path')
         call assert_true(index(file_text(SNAME2), 'test_exit_code_2'//JOB_INFO_EXT) > 0,&
             &'an asynchronous job''s script records the job next to its exit status')
         call cline%set('prg',  'refine2D')
@@ -974,7 +986,7 @@ contains
         call cline%set('ncls', 50.)
         call ctrl%generate_script(cline, q_descr, string(SNAME3), string('test_prg_output_3.log'))
         call assert_true(file_exists(SNAME3), 'a single-job script is written from a command line')
-        call assert_true(index(file_text(SNAME3), 'prg=refine2D') > 0, 'the command-line script carries the program')
+        call assert_true(index(file_text(SNAME3), "'simple_exec' prg=refine2D") > 0, 'the command-line script quotes the executable')
         call del_file(SNAME2)
         call del_file(SNAME3)
         call job_descr%kill
@@ -1004,9 +1016,11 @@ contains
         end do
         call q_descr%new(10)
         call q_descr%set('qsys_name', 'local')
-        call ctrl%generate_script(jobs, q_descr, string('simple_exec'), string(SNAME), string('test_multi_output_4.log'))
+        call ctrl%generate_script(jobs, q_descr, string('install path/simple_exec'), string(SNAME), string('test_multi_output_4.log'))
         call assert_true(file_exists(SNAME), 'a multi-job script is written')
         txt = file_text(SNAME)
+        call assert_true(index(txt, "'install path/simple_exec' prg=refine2D ncls=50") > 0 .and. &
+            &index(txt, "'install path/simple_exec' prg=refine2D ncls=150") > 0, 'packed jobs quote the first and last executable')
         call assert_true(index(txt, 'ncls=50') > 0 .and. index(txt, 'ncls=100') > 0 .and. index(txt, 'ncls=150') > 0, &
             &'the multi-job script runs all three jobs')
         call assert_true(index(txt, 'EXIT_CODE') == 0, 'without an exit-status file, no status is written')

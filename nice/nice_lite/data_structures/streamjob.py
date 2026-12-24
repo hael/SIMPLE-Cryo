@@ -6,6 +6,7 @@ import json
 import os
 import time
 
+from django.db import transaction
 from django.utils import timezone
 
 # local imports
@@ -396,19 +397,20 @@ class StreamJob(Job):
         if self.jobmodel is None:
             print_error("jobmodel is none")
             return False
-        master_update = self.jobmodel.master_update
-        master_update.pop("terminate", None)
-        self.jobmodel.master_update    = master_update
-        self.jobmodel.master_status    = "queued"
-        self.jobmodel.status           = "queued"
-        self.jobmodel.master_heartbeat = 0
-        self.jobmodel.save()
-
-        simplestream = SIMPLEStream()
-        if not simplestream.restart_master(self.absdir):
-            print_error("failed to restart master script for job " + str(self.id))
-            return False
-        return True
+        # Publish the reset only if the saved command can be migrated and submitted.
+        with transaction.atomic():
+            self.jobmodel.master_update = self.jobmodel.master_update or {}
+            self.jobmodel.master_update.pop("terminate", None)
+            self.jobmodel.master_status = "queued"
+            self.jobmodel.status = "queued"
+            self.jobmodel.master_heartbeat = 0
+            self.jobmodel.save(update_fields=["master_update", "master_status", "status", "master_heartbeat"])
+            if SIMPLEStream().restart_master(self.absdir):
+                return True
+            transaction.set_rollback(True)
+        self.jobmodel.refresh_from_db()
+        print_error("failed to restart master script for job " + str(self.id))
+        return False
 
     def terminate_process(self, term_preprocess, term_optics_assignment, term_generate_pickrefs, term_reference_picking, term_particle_sieving, term_pool2D, term_solve3D_multistate):
         """

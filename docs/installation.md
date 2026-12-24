@@ -451,6 +451,10 @@ If you use persistent workers, stop the running workers before upgrading SIMPLE.
 Install the same build on the server and worker nodes before restarting them.
 The heartbeat carries a 64-bit timestamp and older workers use a different message layout.
 
+If all worker scripts exit before a worker registers, the master stops. Check the logs in
+`workers/stderrout/` and the `server=` addresses in the worker scripts. Workers try the next address
+if a connection opens but the master does not reply. A job waiting for a scheduler allocation can still start.
+
 GTK is needed by the desktop `simple_viewer`, including its `select2D` and `pick_positions` windows.
 For a cluster without a desktop, the examples below omit GTK. They also disable native CPU tuning
 so that a Linux login node cannot select instructions unavailable on older compute nodes.
@@ -562,6 +566,11 @@ NICE (New Interface for CryoEM) is SIMPLE's optional web interface. The build cr
 with packages from PyPI under `build/nice/`. The `nice_local` launcher
 opens `http://localhost:8000` and prints the local login details in the terminal. Stop it with Ctrl+C.
 Keep the build folder because NICE runs from it.
+
+When you restart an older stream, NICE updates the executable in the saved `stream_master.script`
+to run `simple_exec prg=master`. It keeps the scheduler directives, arguments and log paths.
+If NICE cannot identify a single older launch command in a custom script, check the path in the
+restart message. Edit the master command there and restart the job again.
 
 === "With Pixi"
 

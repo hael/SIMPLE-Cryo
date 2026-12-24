@@ -667,7 +667,7 @@ contains
         integer, optional, intent(in)    :: worker_ids(:)
         integer, allocatable :: launch_ids(:)
         type(cmdline) :: cline
-        type(string)  :: script_name, outfile, executable, host_ips
+        type(string)  :: script_name, outfile, executable, host_ips, exit_file
         integer       :: iworker, ireq, nlaunch, nthr, port
         if( .not. associated(persistent_worker%server) ) THROW_HARD('cannot start persistent workers without an allocated server;')
         ! Cache server properties so each worker script can connect back.
@@ -680,6 +680,7 @@ contains
             launch_ids = worker_ids
         else
             nlaunch = persistent_worker%n_workers
+            allocate(persistent_worker%server%startup_status(nlaunch))
             allocate(launch_ids(nlaunch))
             do ireq = 1, nlaunch
                 launch_ids(ireq) = ireq
@@ -702,7 +703,14 @@ contains
             call cline%set('worker_id', int2str(iworker))
             script_name = WORKER_DIR//WORKER_SCRIPT_PREFIX//int2str_pad(iworker, 4)//SCRIPT_EXT
             outfile     = WORKER_DIR//STDERROUT_DIR//int2str_pad(iworker, 4)//LOG_EXT
-            call self%exec_simple_prg_in_queue_async(cline, script_name, outfile, executable, base=.true.)
+            if( present(worker_ids) )then
+                call self%exec_simple_prg_in_queue_async(cline, script_name, outfile, executable, base=.true.)
+            else
+                exit_file = script_name//'.exit'
+                if( file_exists(exit_file) ) call del_file(exit_file)
+                persistent_worker%server%startup_status(ireq) = filepath(string(CWD_GLOB), exit_file)
+                call self%exec_simple_prg_in_queue_async(cline, script_name, outfile, executable, base=.true., exit_code_fname=exit_file)
+            endif
         end do
         deallocate(launch_ids)
         call cline%kill

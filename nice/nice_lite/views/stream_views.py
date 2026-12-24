@@ -23,6 +23,7 @@ from django.http                    import HttpResponseRedirect, JsonResponse
 from django.shortcuts               import redirect, render
 from django.views.decorators.http   import require_GET, require_POST
 from django.contrib.auth.decorators import login_required
+from django.contrib                 import messages
 
 # local imports
 from ..models                    import WorkspaceModel
@@ -530,6 +531,8 @@ def view_stream_restart_stream(request):
         return redirect("nice_lite:workspace")
 
     if not streamjob.restart():
+        script = os.path.join(streamjob.absdir, "stream_master.script")
+        messages.error(request, f"Restart failed. Check the launch command in {script} and the dispatch settings.")
         print_error(f"restart_stream: failed to restart job {jobmodel.id}")
     response = redirect("nice_lite:view_stream", jobid=jobmodel.id)
     return response

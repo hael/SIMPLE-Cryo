@@ -8,6 +8,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import tempfile
 
 # local imports
 from ..helpers import *
@@ -198,14 +199,40 @@ class SIMPLEStream:
                     return False
         return True
 
-    def restart_master(self, absdir):
-        """
-        Re-submit the existing stream_master.script without rebuilding it.
+    @staticmethod
+    def _migrate_master_script(script_path):
+        """Replace just the executable in a saved, generated master command."""
+        legacy = b"simple_" + b"stream"
+        with open(script_path, "rb") as script:
+            lines = script.readlines()
+            mode = stat.S_IMODE(os.fstat(script.fileno()).st_mode)
+        # Keep the scheduler header, shell quoting, arguments and line endings byte for byte.
+        # A wrapper or multiple launches need a human to identify the command to change.
+        command = re.compile(rb"\b(" + legacy + rb"""|simple_exec)(["']?)[ \t]+prg=master(?=\s|$)""")
+        launches = [
+            (index, match)
+            for index, line in enumerate(lines) if not line.lstrip().startswith(b"#")
+            for match in command.finditer(line)
+        ]
+        if not any(match.group(1) == legacy for _, match in launches):
+            return
+        index, match = launches[0]
+        line = lines[index]
+        if len(launches) != 1 or line[:match.start()].strip() or match.group(2) or os.path.islink(script_path):
+            raise ValueError(f"Check the custom master command in {script_path} before restarting")
+        lines[index] = line[:match.start()] + b"simple_exec" + line[match.end(1):]
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(script_path), delete=False) as tmp:
+            try:
+                tmp.writelines(lines)
+                tmp.flush()
+                os.fchmod(tmp.fileno(), mode)
+                os.replace(tmp.name, script_path)
+            except OSError:
+                os.unlink(tmp.name)
+                raise
 
-        Unlike start()/dispatch(), this does not regenerate the script from
-        the template — it reuses the file already written for this job.
-        Returns True on success, False on any failure.
-        """
+    def restart_master(self, absdir):
+        """Upgrade an older generated command in place and submit the saved script."""
         if not absdir or not os.path.isdir(absdir):
             return False
         dispatchmodel = DispatchModel.objects.filter(active=True).last()
@@ -218,6 +245,7 @@ class SIMPLEStream:
         if shutil.which(dispatchmodel.scmd) is None:
             return False
         try:
+            self._migrate_master_script(script_path)
             _submit(dispatchmodel, script_path, absdir)
         except Exception as e:
             print_error(str(e))

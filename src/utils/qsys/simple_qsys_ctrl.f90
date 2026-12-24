@@ -390,7 +390,7 @@ contains
         endif
         job_str = part_descr%chash2str()
         call part_descr%kill
-        write(funit,'(a)',advance='no') self%exec_binary%to_char()//' '//job_str%to_char()
+        write(funit,'(a)',advance='no') posix_quote(self%exec_binary%to_char())//' '//job_str%to_char()
         ! direct output: parts append to the shared subprocess log only; the
         ! master prints one summary line per completed phase instead of
         ! echoing every part (see report_phase_completion)
@@ -444,7 +444,7 @@ contains
         if( present(exit_code_fname) ) call write_job_record(funit, exit_code_fname, self%on_local_backend())
         ! compose the command line
         job_str = job_descr%chash2str()
-        write(funit,'(a)',advance='no') exec_bin%to_char()//' '//job_str%to_char()
+        write(funit,'(a)',advance='no') posix_quote(exec_bin%to_char())//' '//job_str%to_char()
         ! direct output
         if( present(outfile) )then
             ! unique output
@@ -456,11 +456,10 @@ contains
         ! exit code
         if( present(exit_code_fname) )then
             write(funit,'(a)') ''
-            write(funit,'(a)') 'echo $? > '//exit_code_fname%to_char()
+            write(funit,'(a)') 'rc=$?; echo "$rc" > '//posix_quote(exit_code_fname%to_char())//'; exit "$rc"'
+        else
+            write(funit,'(a)') 'exit'
         endif
-        ! exit shell when done
-        write(funit,'(a)') ''
-        write(funit,'(a)') 'exit'
         call fclose(funit)
         call wait_for_closure(script_name)
         if( q_descr%get('qsys_name').eq.'local' )then
@@ -551,7 +550,7 @@ contains
                     execution_binary = exec_bin
                 endif
                 job_str = jobs_descr(i)%chash2str()
-                write(funit,'(a)',advance='no') execution_binary%to_char()//' '//job_str%to_char()
+                write(funit,'(a)',advance='no') posix_quote(execution_binary%to_char())//' '//job_str%to_char()
                 write(funit,'(a)') ' '//STDERR2STDOUT//' | tee -a '//outfile%to_char()
                 ! the program's status, not tee's
                 if( present(exit_code_fname) ) write(funit,'(a)') 'rc=${PIPESTATUS[0]}; if [ $rc -ne 0 ]; then echo $rc > '//&
@@ -565,7 +564,7 @@ contains
             execution_binary = exec_bin
         endif
         job_str = jobs_descr(njobs)%chash2str()
-        write(funit,'(a)',advance='no') execution_binary%to_char()//' '//job_str%to_char()
+        write(funit,'(a)',advance='no') posix_quote(execution_binary%to_char())//' '//job_str%to_char()
         write(funit,'(a)') ' '//STDERR2STDOUT//' | tee -a '//outfile%to_char()
         if( present(exit_code_fname) ) write(funit,'(a)') 'echo ${PIPESTATUS[0]} > '//exit_code_fname%to_char()
         ! exit shell when done
@@ -610,7 +609,7 @@ contains
         write(funit,'(a)') ''
         ! compose the command line
         job_str = job_descr%chash2str()
-        write(funit,'(a)', advance='no') self%exec_binary%to_char()//' '//job_str%to_char()
+        write(funit,'(a)', advance='no') posix_quote(self%exec_binary%to_char())//' '//job_str%to_char()
         ! direct output
         write(funit,'(a)') ' '//STDERR2STDOUT//' | tee -a '//prgoutput%to_char()
         ! exit shell when done
@@ -658,7 +657,7 @@ contains
             if( .not. self%stream ) call clear_job_status(self, ipart)
             select type( pmyqsys => self%myqsys )
                 class is(qsys_local)
-                    qsys_cmd = self%myqsys%submit_cmd()//' '//script_name%to_char()//' '//SUPPRESS_MSG//'&'
+                    qsys_cmd = self%myqsys%submit_cmd()//' '//posix_quote(script_name%to_char())//' '//SUPPRESS_MSG//'&'
                 class is(qsys_persistent_worker)
                     ! Worker backend: enqueue and move to next partition without blocking.
                     if( .not. self%dispatch_task_to_persistent_worker(simple_abspath(script_name), self%nthr_worker,&
@@ -667,7 +666,7 @@ contains
                     endif
                     cycle
                 class DEFAULT
-                    qsys_cmd = self%myqsys%submit_cmd()//' '//script_name%to_char()
+                    qsys_cmd = self%myqsys%submit_cmd()//' '//posix_quote(script_name%to_char())
             end select
             ! Attempt submission with exponential-backoff retry.
             submission_exitstat = -1
@@ -694,21 +693,22 @@ contains
         class(qsys_ctrl),        intent(inout) :: self
         class(string),           intent(in)    :: script_name     ! path of the script to submit
         class(string), optional, intent(in)    :: exit_code_fname ! the exit status the caller polls
-        type(string) :: cmd
+        type(string) :: cmd, script_path
         integer      :: submission_exitstat, submission_retry
         if( .not. file_exists(filepath(string(PATH_HERE), script_name)) ) &
             write(logfhandle,'(A,A)') 'FILE DOES NOT EXIST: ', script_name%to_char()
+        script_path = filepath(string(CWD_GLOB), script_name)
         select type( pmyqsys => self%myqsys )
             class is (qsys_local)
-                cmd = self%myqsys%submit_cmd()//' '//filepath(string(CWD_GLOB),script_name)//' '//SUPPRESS_MSG//'&'
+                cmd = self%myqsys%submit_cmd()//' '//posix_quote(script_path%to_char())//' '//SUPPRESS_MSG//'&'
             class is (qsys_persistent_worker)
-                if( self%dispatch_task_to_persistent_worker(filepath(string(CWD_GLOB),script_name), self%nthr_worker,&
+                if( self%dispatch_task_to_persistent_worker(script_path, self%nthr_worker,&
                     &exit_code_fname) ) return
                 if( .not. present(exit_code_fname) ) THROW_HARD('the persistent worker queue refused '//script_name%to_char())
                 call write_refused_status(exit_code_fname)
                 return
             class DEFAULT
-                cmd = self%myqsys%submit_cmd()//' '//filepath(string(CWD_GLOB),script_name)
+                cmd = self%myqsys%submit_cmd()//' '//posix_quote(script_path%to_char())
         end select
         ! Attempt submission with exponential-backoff retry.
         submission_exitstat = -1

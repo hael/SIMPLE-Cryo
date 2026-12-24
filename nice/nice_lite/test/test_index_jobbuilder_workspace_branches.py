@@ -804,12 +804,18 @@ class JobBuilderBranchTests(SimpleTestCase):
     def test_create_batch_rejects_program_for_wrong_executable(self):
         request = self.factory.post("/createbatch", {"package": "single", "program": "pick"})
         request.user = _AuthUser()
-        launcher = Mock()
-        launcher.get_ui.return_value = {
-            "pick": {"program": {"executable": "simple_exec"}},
-        }
+        ui = {"pick": {"program": {"executable": "simple_exec"}}}
 
-        with patch.object(job_builder_views, "get_workspace_id", return_value=4), patch.object(job_builder_views, "get_project_id", return_value=3), patch.object(job_builder_views, "Workspace"), patch.object(job_builder_views, "_is_workspace_accessible", return_value=True), patch.object(job_builder_views, "SIMPLEBatch", return_value=launcher), patch.object(job_builder_views, "BatchJob") as batchjob_cls, patch.object(job_builder_views.messages, "add_message"):
+        with (
+            patch.object(job_builder_views, "get_workspace_id", return_value=4),
+            patch.object(job_builder_views, "get_project_id", return_value=3),
+            patch.object(job_builder_views, "Workspace"),
+            patch.object(job_builder_views, "_is_workspace_accessible", return_value=True),
+            patch.object(job_builder_views.SIMPLEBatch, "loadUIJSON", return_value=True),
+            patch.object(job_builder_views.SIMPLEBatch, "get_ui", return_value=ui),
+            patch.object(job_builder_views, "BatchJob") as batchjob_cls,
+            patch.object(job_builder_views.messages, "add_message"),
+        ):
             response = job_builder_views.view_create_batch(request)
 
         self.assertEqual(response.status_code, 302)

@@ -195,6 +195,12 @@ for them through the base scheduler. A slot stays launch-pending until its
 worker's first heartbeat. Among the live `qsys_env` objects that started or
 reused the server, the oldest services the warm-up callback.
 
+The initial worker scripts record the process exit status in `workers/worker_NNNN.script.exit`
+and return that status. The owner clears stale files before submission and checks the absolute
+paths when servicing warm-up. It stops if all initial scripts exit before it sees an active worker.
+A missing exit file allows a job to wait in the scheduler. The first active worker ends this check.
+Client-only environments and later warm-up launches do not start a new check.
+
 ## 6. Message Protocol
 
 The wire protocol enumerates five fixed message types:
@@ -220,7 +226,10 @@ connection that sends anything but frames is closed.
 A connection carries one request at a time. The client waits up to
 `TCP_REPLY_TIMEOUT_MS` (10 s) for the reply on the same connection, and only then,
 or when the connection breaks, sends the request again on a new one, at most
-`TCP_MAX_RETRIES` times. The listener can therefore see a request twice.
+`TCP_MAX_RETRIES` times. A healthy connection stays open. On reconnect the client starts
+with the address after the last one that connected, wrapping at the end of the list. This covers
+an interface that accepts a TCP connection but never delivers a frame. The listener can therefore
+see a request twice.
 `queue_task` names each submission by its process and monotonic clock
 (`submitter_pid`, `submitted_ns`); the listener remembers the last
 `N_REMEMBERED_TASKS` it queued and acknowledges a repeated one without queueing
@@ -256,7 +265,8 @@ it writes one), sets `priority` from `worker_priority`, and queues the task.
 The task's `path_fault` says whether its script can be run: an absolute path
 without control characters, of an existing file, that does not fill its field (it
 may have been cut). Every other character is allowed, since bash gets the path as
-one argument. The generated scripts quote the directory they enter. `queue_task`
+one argument. The generated scripts quote the directory they enter and the executable as separate shell
+words. The resident lane receives a literal executable path in its argument vector. `queue_task`
 refuses a task with a fault before it is sent, and the worker checks again on its
 own node.
 
@@ -372,7 +382,8 @@ Scripts and resident lanes start with an empty signal mask and the default
 actions for SIGINT, SIGTERM, SIGHUP and SIGPIPE. The worker's socket client
 bounds each connection attempt with a monotonic deadline, then uses blocking
 I/O with send and receive timeouts. A broken socket reports an error to the
-caller without delivering SIGPIPE.
+caller without delivering SIGPIPE. Exhausting heartbeat retries ends the worker with status 1
+after cleanup. A TERMINATE reply still ends it normally.
 Only the wait for that script enables deferred cancellation. Its cleanup handler
 stops the script group and reaps the child. A second handler publishes thread
 exit on both paths. The ten-second join deadline observes this flag because

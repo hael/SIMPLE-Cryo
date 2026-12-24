@@ -1,9 +1,11 @@
-"""Stream snapshots: 2D and 3D particle sets, their requests to the stream, the stages' reports,
+"""Stream restart and snapshots: 2D and 3D particle sets, their requests to the stream, the stages' reports,
 and the stage folders they are linked from."""
 
 import os
 import tempfile
 from importlib import import_module
+from pathlib import Path
+from unittest.mock import patch
 
 from django.apps import apps
 from django.template.loader import render_to_string
@@ -11,8 +13,9 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from ..data_structures import simple
 from ..data_structures.streamjob import StreamJob, snapshot_stage_dir
-from ..models import JobModel, ProjectModel, WorkspaceModel
+from ..models import DispatchModel, JobModel, ProjectModel, WorkspaceModel
 from ..views import stream_views
 
 snapshot_migration = import_module("..migrations.0008_snapshot_types", __package__)
@@ -45,6 +48,60 @@ class StreamSnapshotTests(TestCase):
 
     def _streamjob(self):
         return StreamJob(id=self.jobmodel.id)
+
+    def _saved_master(self, command):
+        DispatchModel.objects.create(active=True, scmd="bash")
+        job = self._streamjob()
+        os.mkdir(job.absdir)
+        script = Path(job.absdir) / "stream_master.script"
+        script.write_bytes(b"#!/bin/bash\r\n#BSUB -n 4\r\n  " + command + b" >> stream_master.log 2>&1\r\n")
+        script.chmod(0o750)
+        return job, script
+
+    def test_restart_migrates_only_the_saved_master_command_once(self):
+        legacy = b"simple_" + b"stream"
+        job, script = self._saved_master(legacy + b" prg=master dir_movies='/data/" + legacy + b"' niceprocid=9")
+        expected = script.read_bytes().replace(legacy, b"simple_exec", 1)
+        submitted = []
+        with patch.object(simple, "_submit", side_effect=lambda _, path, cwd: submitted.append(Path(path).read_bytes())):
+            self.assertTrue(job.restart())
+            inode = script.stat().st_ino
+            self.assertTrue(job.restart())
+        self.assertEqual(submitted, [expected, expected])
+        self.assertEqual(script.stat().st_mode & 0o777, 0o750)
+        self.assertEqual(script.stat().st_ino, inode)
+        self.jobmodel.refresh_from_db()
+        self.assertEqual(self.jobmodel.master_status, "queued")
+
+    def test_restart_leaves_ambiguous_legacy_script_and_job_untouched(self):
+        legacy = b"simple_" + b"stream prg=master"
+        job, script = self._saved_master(b"wrapper " + legacy)
+        original = script.read_bytes()
+        job.jobmodel.master_status = job.jobmodel.status = "failed"
+        job.jobmodel.master_update = {"terminate": True}
+        job.jobmodel.master_heartbeat = 42
+        job.jobmodel.save()
+        with patch.object(simple, "_submit") as submit:
+            self.assertFalse(job.restart())
+            submit.assert_not_called()
+        self.assertEqual(script.read_bytes(), original)
+        self.jobmodel.refresh_from_db()
+        for model in (job.jobmodel, self.jobmodel):
+            self.assertEqual((model.status, model.master_status), ("failed", "failed"))
+            self.assertEqual(model.master_update, {"terminate": True})
+            self.assertEqual(model.master_heartbeat, 42)
+
+    def test_restart_keeps_previous_state_if_submission_fails(self):
+        job, script = self._saved_master(b"simple_exec prg=master")
+        original = script.stat().st_ino
+        job.jobmodel.status = job.jobmodel.master_status = "finished"
+        job.jobmodel.save()
+        with patch.object(simple, "_submit", side_effect=OSError("scheduler unavailable")):
+            self.assertFalse(job.restart())
+        self.jobmodel.refresh_from_db()
+        self.assertEqual(self.jobmodel.status, "finished")
+        self.assertEqual(job.jobmodel.master_status, "finished")
+        self.assertEqual(script.stat().st_ino, original)
 
     def test_snapshot_stage_dirs(self):
         self.assertEqual(snapshot_stage_dir("snapshot2D"), "classification_2D")
