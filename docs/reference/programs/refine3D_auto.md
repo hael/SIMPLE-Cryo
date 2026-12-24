@@ -10,8 +10,7 @@ It works on a SIMPLE project. Run it in the folder that holds the project file, 
 simple_exec prg=refine3D_auto \
   pgrp=<value> \
   mskdiam=<number> \
-  nparts=<number> \
-  nthr=<number>
+  nparts=<number>
 ```
 
 ## Required inputs
@@ -21,7 +20,6 @@ simple_exec prg=refine3D_auto \
 | `pgrp` | Point-group symmetry of particle(cn\|dn\|t\|o\|i). |
 | `mskdiam` | Mask diameter (in A) for application of a soft-edged circular mask to remove background noise. |
 | `nparts` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
-| `nthr` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
 
 ## Common options
 
@@ -29,6 +27,7 @@ simple_exec prg=refine3D_auto \
 | --- | --- | --- |
 | `refine` | `prob_neigh` | Pose refinement. Prob_neigh refines a polar seed with continuous LM. cont continues stored poses in Cartesian coordinates. `prob_neigh` or `cont`. |
 | `prob_neigh_mode` | — | Polar view seed. State seeds LM from the image posterior on a bank of 1000 directions by default. geom continues from stored poses and seeds LM from nearby directions. `state` or `geom`. Used with `refine=prob_neigh`. |
+| `nthr` | `1` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
 
 ## Advanced options
 

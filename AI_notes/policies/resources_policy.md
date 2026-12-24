@@ -14,7 +14,8 @@ The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers distributed 
   or its own probe. Every part gets the same `yes` or `no`. A part handed `yes` stops on refusal
   with the reason, including under a parent `auto`. A barrier waits for the slowest part.
 - Omit `nparts` for shared memory. A positive count fixes the partition. Explicit zero requests a plan
-  on the local resident backend where supported. Reject `ncunits` with zero before pickup (`check_plan_keys`).
+  on the local resident backend where supported (`refine3D`, `refine3D_auto`, `solve3D`, and where a
+  program's own policy says so). Reject `ncunits` with zero before pickup (`check_plan_keys`).
   For a fixed layout `ncunits` limits concurrency, otherwise all parts can run together.
 - Positive `nthr` fixes each part's team. Omitted or zero on local divides cores evenly among concurrent
   parts, leaving the remainder unused. A cluster scheduler needs the requested team per task.
@@ -126,6 +127,9 @@ Each `solve3D` refinement stage gets `nparts=0` with the original team, route an
 At startup `plan_children` gives symmetry search, reconstructions, reprojection and the native final
 one layout. Charge a reconstruction at native sampling with image batch, half accumulator, downloaded
 half lattice and insertion work on GPU, plus the native final's assembly for the master.
+`refine3D_auto` with `nparts=0` does the same. Its pose initialization, registration pass and
+refinement plan themselves. Its startup sigma2, reconstructions and final take the children's
+layout (`adopt_children_layout`, `hand_children_layout`).
 
 For stage one of `solve3D` with `nstarts>1`, `plan_refine3D_starts` puts a whole run on each lane.
 Share the stage's concurrent cores under `ncpus`, using all allowed cores for `nparts=0`. Choose

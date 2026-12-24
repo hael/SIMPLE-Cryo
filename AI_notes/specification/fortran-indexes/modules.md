@@ -618,7 +618,7 @@
 | `simple_reextract_strategy` | main/strategies/parallelization/simple_reextract_strategy.f90 | 19 |
 | `simple_refine2D_fnames` | defs/simple_refine2D_fnames.f90 | 5 |
 | `simple_refine2D_strategy` | main/strategies/parallelization/simple_refine2D_strategy.f90 | 31 |
-| `simple_refine3D_demand` | main/resources/simple_refine3D_demand.f90 | 27 |
+| `simple_refine3D_demand` | main/resources/simple_refine3D_demand.f90 | 29 |
 | `simple_refine3D_flex_init` | main/refine3D/simple_refine3D_flex_init.f90 | 2 |
 | `simple_refine3D_fnames` | defs/simple_refine3D_fnames.f90 | 33 |
 | `simple_refine3D_local_tester` | main/commanders/simple/simple_refine3D_local_tester.f90 | 7 |
@@ -631,7 +631,7 @@
 | `simple_refine3D_workflow_controller` | main/refine3D/simple_refine3D_workflow_controller.f90 | 10 |
 | `simple_relion` | main/star/simple_relion.f90 | 12 |
 | `simple_resource_demand` | main/resources/simple_resource_demand.f90 | 17 |
-| `simple_resource_plan` | main/resources/simple_resource_plan.f90<br>main/resources/simple_resource_plan_tester.f90 | 63 |
+| `simple_resource_plan` | main/resources/simple_resource_plan.f90<br>main/resources/simple_resource_plan_tester.f90 | 64 |
 | `simple_resource_records` | main/resources/simple_resource_records.f90 | 7 |
 | `simple_rnd` | utils/math/simple_rnd.f90<br>utils/math/simple_rnd_tester.f90 | 70 |
 | `simple_sauron` | main/ori/simple_sauron.f90 | 3 |
@@ -661,7 +661,7 @@
 | `simple_solve3D_reseed_tester` | main/solve/simple_solve3D_reseed_tester.f90 | 18 |
 | `simple_solve3D_starts` | main/solve/simple_solve3D_starts.f90<br>main/solve/simple_solve3D_starts_tester.f90 | 25 |
 | `simple_solve3D_symmetry_tester` | main/solve/simple_solve3D_symmetry_tester.f90 | 6 |
-| `simple_solve3D_utils` | main/solve/simple_solve3D_controller.f90<br>main/solve/simple_solve3D_utils.f90 | 116 |
+| `simple_solve3D_utils` | main/solve/simple_solve3D_controller.f90<br>main/solve/simple_solve3D_utils.f90 | 115 |
 | `simple_sp_project` | main/project/simple_sp_project.f90<br>main/project/simple_sp_project_cls.f90<br>main/project/simple_sp_project_core.f90<br>main/project/simple_sp_project_io.f90<br>main/project/simple_sp_project_mic.f90<br>main/project/simple_sp_project_optics.f90<br>main/project/simple_sp_project_out.f90<br>main/project/simple_sp_project_ptcl.f90<br>main/project/simple_sp_project_stk.f90 | 252 |
 | `simple_sp_project_tester` | main/project/simple_sp_project_tester.f90 | 37 |
 | `simple_srch_sort_loc` | utils/math/simple_srch_sort_loc.f90 | 28 |

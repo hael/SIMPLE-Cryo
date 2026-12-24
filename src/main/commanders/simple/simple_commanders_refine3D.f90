@@ -50,11 +50,13 @@ end type commander_refine3D_start
 contains
 
     subroutine exec_refine3D_auto( self, cline )
+        use simple_resource_plan, only: check_plan_keys
         class(commander_refine3D_auto), intent(inout) :: self
         class(cmdline),                 intent(inout) :: cline
         integer, allocatable :: states(:)
         type(string) :: projfile, refine, neighborhood
         logical      :: l_flex_init, l_local
+        call check_plan_keys(cline)
         if( .not. cline%defined('refine') ) call cline%set('refine', 'prob_neigh')
         refine = cline%get_carg('refine')
         call require_refine3D_value(cline, 'pose_cont', 'no')
@@ -411,12 +413,13 @@ contains
         use simple_parameters,                   only: parameters
         use simple_sp_project,                   only: sp_project
         use simple_error,                        only: simple_exception
+        use simple_refine3D_demand,              only: adopt_children_layout, hand_children_layout
         class(cmdline), intent(inout) :: cline
         logical,        intent(in)    :: l_local
         character(len=*),  parameter   :: workflow_label = 'REFINE3D_AUTO'
         class(parameters), allocatable :: params
         class(sp_project), allocatable :: spproj
-        class(cmdline),    allocatable :: cline_boot
+        class(cmdline),    allocatable :: cline_boot, cline_child
         type(refine3D_workflow_controller) :: controller
         type(commander_refine3D)           :: xrefine3D
         type(commander_rec3D)              :: xrec3D
@@ -425,7 +428,7 @@ contains
         type(string)                       :: init_vol, pose_init_refs(1), pose_init_checkpoint(1)
         integer                            :: maxits_user, nactive
         logical                            :: l_have_init_vol, l_external_input, l_maxits_defined
-        logical                            :: l_automsk_default, l_nu_filt
+        logical                            :: l_automsk_default, l_nu_filt, l_planned
         integer                            :: box_crop
         real                               :: smpd_crop
 
@@ -501,7 +504,7 @@ contains
         call controller%new(l_local, l_external_input)
         ! Validate first: params%new can create missing halves from the merged map.
         call controller%preflight(cline)
-        allocate(params, spproj, cline_boot)
+        allocate(params, spproj, cline_boot, cline_child)
         call params%new(cline)
         ! Run state selection before this workflow's GUI communicator starts.
         ! The selection child must own the process communicator while it runs.
@@ -519,6 +522,9 @@ contains
         call configure_refine3D_sampling(params, cline, spproj, workflow_label, l_maxits_defined)
         call configure_refine3D_grid(params, cline, box_crop, smpd_crop)
         call controller%prepare_startup(params, cline, spproj, init_vol, l_have_init_vol, box_crop, smpd_crop)
+        ! a planned layout (nparts=0): the refine3D runs plan themselves, the other steps take one layout planned here
+        l_planned = params%nparts == 0
+        if( l_planned ) call adopt_children_layout(params, workflow_label)
         call gui_comm%new(params)
 
         if( trim(params%ref_pose_init) == 'cc' )then
@@ -537,11 +543,13 @@ contains
         ! Auto builds startup references from particles; local uses its staged saved pair.
         if( .not. l_local )then
             cline_boot = cline
+            if( l_planned ) call hand_children_layout(params, cline_boot)
             call strip_refine3D_search_only_args(cline_boot)
             call cline_boot%set('prg', 'calc_pspec')
             call cline_boot%set('which_iter', 1)
             call xcalc_pspec%execute(cline_boot)
             cline_boot = cline
+            if( l_planned ) call hand_children_layout(params, cline_boot)
             call strip_refine3D_search_only_args(cline_boot)
             call cline_boot%set('sphere_fsc','yes')
             call cline_boot%set('prg', 'reconstruct3D')
@@ -562,7 +570,9 @@ contains
             call cline_boot%kill
         endif
 
-        call ensure_spherical_startup(params,cline,spproj,box_crop,smpd_crop,require_curve=.true.)
+        cline_child = cline
+        if( l_planned ) call hand_children_layout(params, cline_child)
+        call ensure_spherical_startup(params,cline_child,spproj,box_crop,smpd_crop,require_curve=.true.)
         call seed_refine3D_auto_nonuniform_lpset(params, cline, workflow_label, box_crop, smpd_crop)
         ! Global registration against the masked startup references.
         call run_refine3D_registration_pass(params, cline, xrefine3D, workflow_label, box_crop, smpd_crop)
@@ -577,8 +587,11 @@ contains
 
         ! Reconstruct all eligible particles at native sampling. The shared helper
         ! owns the support map, project registration and final products.
-        call calc_final_rec(params, spproj, params%projfile, cline, xrec3D, &
+        cline_child = cline
+        if( l_planned ) call hand_children_layout(params, cline_child)
+        call calc_final_rec(params, spproj, params%projfile, cline_child, xrec3D, &
             &particle_final=.true., l_postprocess=.true., lp_snapshot=params%res_target)
+        call cline_child%kill
         call spproj%read_segment('cls3D',  params%projfile)
         call spproj%read_segment('ptcl3D', params%projfile)
         call spproj%read_segment('out', params%projfile)

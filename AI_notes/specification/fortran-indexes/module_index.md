@@ -4240,6 +4240,7 @@ Uses:
 - `simple_parameters`
 - `simple_pftc_srch_api`
 - `simple_qsys_resident_lane`
+- `simple_refine3d_demand`
 - `simple_refine3d_flex_init`
 - `simple_refine3d_fnames`
 - `simple_refine3d_provenance`
@@ -8408,6 +8409,7 @@ Uses:
 - `simple_commanders_api`
 - `simple_default_clines`
 - `simple_estimate_ssnr`
+- `simple_refine3d_demand`
 - `simple_refine3d_fnames`
 
 Public symbols:
@@ -25437,9 +25439,11 @@ Files:
 
 Uses:
 - `iso_fortran_env`
+- `simple_cmdline`
 - `simple_compute_route`
 - `simple_defs`
 - `simple_defs_resources`
+- `simple_error`
 - `simple_eul_prob_tab_utils`
 - `simple_gpu_budget`
 - `simple_matcher_memory`
@@ -25471,6 +25475,8 @@ Public symbols:
 - `add_assembly` — subroutine
 - `add_rec_part` — subroutine
 - `admit_refine3D` — function
+- `adopt_children_layout` — subroutine
+- `hand_children_layout` — subroutine
 - `looks_at_gpu` — function
 - `plan_allowed` — subroutine
 - `plan_children` — subroutine
@@ -26230,6 +26236,7 @@ Private symbols:
 - `test_allocation_records` — subroutine
 - `test_capacity_overflow` — subroutine
 - `test_children_insert_band` — subroutine
+- `test_children_layout` — subroutine
 - `test_children_pcg_card` — subroutine
 - `test_demand` — subroutine
 - `test_flex_cpu_plan` — subroutine
@@ -27361,7 +27368,6 @@ Uses:
 - `simple_refine3d_demand`
 - `simple_refine3d_fnames`
 - `simple_refine3d_provenance`
-- `simple_resource_plan`
 - `simple_sigma2_bootstrap`
 - `simple_solve3d_manifest`
 - `simple_strategy_sigma2`
@@ -27489,7 +27495,6 @@ Private symbols:
 - `stage_matching_lp` — function
 
 Local symbols (enclosing procedure scope):
-- `resolve_planned_children::set_layout` — subroutine
 - `save_stage_volumes::publish` — subroutine
 
 ---

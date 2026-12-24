@@ -1745,6 +1745,7 @@ digraph module_graph {
   "simple_commanders_refine3D" -> "simple_parameters";
   "simple_commanders_refine3D" -> "simple_pftc_srch_api";
   "simple_commanders_refine3D" -> "simple_qsys_resident_lane";
+  "simple_commanders_refine3D" -> "simple_refine3d_demand";
   "simple_commanders_refine3D" -> "simple_refine3d_flex_init";
   "simple_commanders_refine3D" -> "simple_refine3d_fnames";
   "simple_commanders_refine3D" -> "simple_refine3d_provenance";
@@ -2876,6 +2877,7 @@ digraph module_graph {
   "simple_external_reference_pose_initialization" -> "simple_commanders_api";
   "simple_external_reference_pose_initialization" -> "simple_default_clines";
   "simple_external_reference_pose_initialization" -> "simple_estimate_ssnr";
+  "simple_external_reference_pose_initialization" -> "simple_refine3d_demand";
   "simple_external_reference_pose_initialization" -> "simple_refine3d_fnames";
   "simple_extract_strategy" -> "simple_cmdline";
   "simple_extract_strategy" -> "simple_commanders_api";
@@ -6141,9 +6143,11 @@ digraph module_graph {
   "simple_refine2D_strategy" -> "simple_stream_utils";
   "simple_refine2D_strategy" -> "simple_string_utils";
   "simple_refine3D_demand" -> "iso_fortran_env";
+  "simple_refine3D_demand" -> "simple_cmdline";
   "simple_refine3D_demand" -> "simple_compute_route";
   "simple_refine3D_demand" -> "simple_defs";
   "simple_refine3D_demand" -> "simple_defs_resources";
+  "simple_refine3D_demand" -> "simple_error";
   "simple_refine3D_demand" -> "simple_eul_prob_tab_utils";
   "simple_refine3D_demand" -> "simple_gpu_budget";
   "simple_refine3D_demand" -> "simple_matcher_memory";
@@ -6677,7 +6681,6 @@ digraph module_graph {
   "simple_solve3D_utils" -> "simple_refine3d_demand";
   "simple_solve3D_utils" -> "simple_refine3d_fnames";
   "simple_solve3D_utils" -> "simple_refine3d_provenance";
-  "simple_solve3D_utils" -> "simple_resource_plan";
   "simple_solve3D_utils" -> "simple_sigma2_bootstrap";
   "simple_solve3D_utils" -> "simple_solve3d_manifest";
   "simple_solve3D_utils" -> "simple_strategy_sigma2";

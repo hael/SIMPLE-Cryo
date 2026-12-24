@@ -540,7 +540,7 @@ example to a node's local disk. Deleting the folder is safe: the next run fills 
 cache.
 
 The number of parts and the threads of each part are used as you give them (`nparts`, `nthr`), or estimated. With
-`nparts=0`, `refine3D` and `solve3D` estimate the number of parts from the node's memory, on the route `mlx` names: as
+`nparts=0`, `refine3D`, `refine3D_auto` and `solve3D` estimate the number of parts from the node's memory, on the route `mlx` names: as
 many parts as the host's memory holds, and under `mlx=yes` or `mlx=auto` as the GPU's memory holds too. All parts of
 a run take one route: under `mlx=auto` it is decided once for the run, and a part that then cannot use the GPU stops
 the run with the reason. The reconstruction of the map is the exception, also under `mlx=yes`: when the card's memory

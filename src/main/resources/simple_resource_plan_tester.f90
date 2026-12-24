@@ -260,6 +260,7 @@ contains
         call test_planned_iteration
         call test_planned_starts
         call test_planned_children
+        call test_children_layout
         call test_admission
         call test_pcg_fit_limits
         call test_model_cube_fit
@@ -664,6 +665,45 @@ contains
         end function reached_blocks
 
     end subroutine test_planned_children
+
+    ! a planned workflow's layout on this node: its parts replace nparts=0 on the params and on a child's command line,
+    ! all at once, with the team the plan decides or the one that was given
+    subroutine test_children_layout()
+        use simple_cmdline,         only: cmdline
+        use simple_parameters,      only: parameters
+        use simple_refine3D_demand, only: adopt_children_layout, hand_children_layout
+        class(parameters), allocatable :: params
+        class(cmdline),    allocatable :: child
+        integer :: given
+        write(*,'(A)') 'test_children_layout'
+        do given = 0, 1
+            allocate(params, child)
+            params%nptcls        = 100
+            params%box           = 64
+            params%smpd          = 2.0
+            params%box_crop      = 64
+            params%smpd_crop     = 2.0
+            params%pgrp          = 'c1'
+            params%mlx           = 'no'
+            params%nparts        = 0
+            params%nthr          = 1
+            params%l_nthr_absent = given == 0
+            call child%set('nparts', 0)
+            call adopt_children_layout(params, 'TEST')
+            call assert_true(params%nparts > 0, 'the run''s children have parts')
+            call assert_int(params%nparts, params%ncunits, 'which all run at once')
+            call assert_true(params%nthr > 0, 'with threads')
+            if( given == 1 ) call assert_int(1, params%nthr, 'the team that was given is kept')
+            call assert_false(params%l_nthr_absent, 'and the thread count is decided')
+            call hand_children_layout(params, child)
+            call assert_int(params%nparts,  child%get_iarg('nparts'),  'the child''s parts are the plan''s')
+            call assert_int(params%ncunits, child%get_iarg('ncunits'), 'the child''s lanes are the plan''s')
+            call assert_int(params%nthr,    child%get_iarg('nthr'),    'the child''s threads are the plan''s')
+            call assert_true(child%get_carg('mlx') == 'no', 'the child''s route is the plan''s')
+            call child%kill
+            deallocate(params, child)
+        end do
+    end subroutine test_children_layout
 
     ! an iteration admits as many lanes as its headroom holds, never more than at the start, none below one part
     subroutine test_admission()

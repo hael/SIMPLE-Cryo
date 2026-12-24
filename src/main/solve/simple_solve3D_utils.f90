@@ -261,39 +261,12 @@ contains
     ! particle at the particles' box and the final's assembly (plan_children), set on the master's params and their
     ! command lines; the refine3D stages keep nparts=0 and plan each stage
     subroutine resolve_planned_children( params )
-        use simple_resource_plan,   only: resource_plan
-        use simple_refine3D_demand, only: plan_children
+        use simple_refine3D_demand, only: adopt_children_layout, hand_children_layout
         class(parameters), intent(inout) :: params
-        type(resource_plan) :: plan
-        character(len=:), allocatable :: why
-        call plan_children(params, plan)
-        if( .not. plan%fits() )then
-            why = plan%why_not()
-            THROW_HARD(why)
-        endif
-        params%nparts  = plan%parts()
-        params%ncunits = plan%lanes()
-        params%numlen  = len(int2str(params%nparts))
-        params%nthr    = plan%lane_threads()
-        ! the team decided here is the thread count from now on
-        params%l_nthr_absent = .false.
-        if( .not. plan%on_gpu() ) params%mlx = 'no'
-        call set_layout(cline_symmap)
-        call set_layout(cline_reconstruct3D)
-        call set_layout(cline_reproject)
-        write(logfhandle,'(A)') '>>> SOLVE3D CHILDREN '//plan%describe()
-        call plan%kill
-
-    contains
-
-        subroutine set_layout( child )
-            class(cmdline), intent(inout) :: child
-            call child%set('nparts',  params%nparts)
-            call child%set('ncunits', params%ncunits)
-            call child%set('nthr',    params%nthr)
-            call child%set('mlx',     trim(params%mlx))
-        end subroutine set_layout
-
+        call adopt_children_layout(params, 'SOLVE3D')
+        call hand_children_layout(params, cline_symmap)
+        call hand_children_layout(params, cline_reconstruct3D)
+        call hand_children_layout(params, cline_reproject)
     end subroutine resolve_planned_children
 
     subroutine strip_refine3D_planning_keys( child_cline, delete_which_iter )

@@ -2,14 +2,19 @@
 ! Every term is a size owned by the module that allocates it; these estimators only name and add them.
 module simple_refine3D_demand
 use, intrinsic :: iso_fortran_env, only: int64
+use simple_defs,                   only: logfhandle
+use simple_error,                  only: simple_exception
+use simple_string_utils,           only: int2str
+use simple_cmdline,                only: cmdline
 use simple_parameters,             only: parameters
 use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_PTCL
 implicit none
+#include "simple_local_flags.inc"
 
 public :: refine3D_part_demand, refine3D_master_demand, refine3D_state_demand, refine3D_final_demand
 public :: add_assembly, add_rec_part
 public :: plan_refine3D, admit_refine3D, plan_children, plan_allowed, looks_at_gpu
-public :: plan_refine3D_starts, plan_starts_allowed
+public :: plan_refine3D_starts, plan_starts_allowed, adopt_children_layout, hand_children_layout
 private
 
 contains
@@ -216,9 +221,10 @@ contains
         call survey%kill
     end subroutine plan_refine3D
 
-    ! the plan of solve3D's children (the symmetry search, the reconstructions, the reprojection and the final) on this
-    ! node under the caps ncpus and ngpus of params: its parts charged a reconstruction at the particles' box, its
-    ! master the native final's assembly
+    ! the plan of the children of a planned workflow that do not plan themselves (solve3D's symmetry search,
+    ! reconstructions, reprojection and final; refine3D_auto's startup sigma2, reconstructions and final) on this node
+    ! under the caps ncpus and ngpus of params: its parts charged a reconstruction at the particles' box, its master
+    ! the native final's assembly
     subroutine plan_children( params, plan )
         use simple_node,          only: node, allowance
         use simple_resource_plan, only: resource_plan
@@ -233,6 +239,40 @@ contains
         call allowed%kill
         call survey%kill
     end subroutine plan_children
+
+    ! A planned workflow (nparts=0): the one layout of its children that do not plan themselves (plan_children) becomes
+    ! the layout of params, reported under label; its refine3D runs keep nparts=0 and plan themselves
+    subroutine adopt_children_layout( params, label )
+        use simple_resource_plan, only: resource_plan
+        class(parameters), intent(inout) :: params
+        character(len=*),  intent(in)    :: label
+        character(len=:), allocatable :: why
+        type(resource_plan) :: plan
+        call plan_children(params, plan)
+        if( .not. plan%fits() )then
+            why = plan%why_not()
+            THROW_HARD(why)
+        endif
+        params%nparts  = plan%parts()
+        params%ncunits = plan%lanes()
+        params%numlen  = len(int2str(params%nparts))
+        params%nthr    = plan%lane_threads()
+        ! the team decided here is the thread count from now on
+        params%l_nthr_absent = .false.
+        if( .not. plan%on_gpu() ) params%mlx = 'no'
+        write(logfhandle,'(A)') '>>> '//label//' CHILDREN '//plan%describe()
+        call plan%kill
+    end subroutine adopt_children_layout
+
+    ! the layout params adopted (adopt_children_layout), on the command line of a child that does not plan itself
+    subroutine hand_children_layout( params, child )
+        class(parameters), intent(in)    :: params
+        class(cmdline),    intent(inout) :: child
+        call child%set('nparts',  params%nparts)
+        call child%set('ncunits', params%ncunits)
+        call child%set('nthr',    params%nthr)
+        call child%set('mlx',     trim(params%mlx))
+    end subroutine hand_children_layout
 
     ! The plan of nstarts whole runs of the refine3D that params describes, side by side on this node: the cores its
     ! layout would take (nthr for each part at once, every core where no team is given or the layout is planned), under

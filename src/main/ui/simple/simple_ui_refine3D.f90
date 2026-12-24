@@ -340,7 +340,7 @@ contains
         call prg%add_input(UI_MASK, envfsc, group='mask', visibility=UI_VIS_ADVANCED)
         ! computer controls
         call prg%add_input(UI_COMP, nparts, group="compute", visibility=UI_VIS_STANDARD)
-        call prg%add_input(UI_COMP, nthr, group="compute", visibility=UI_VIS_STANDARD)
+        call prg%add_input(UI_COMP, nthr, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
     end subroutine add_refine3D_workflow_inputs
 
 end module simple_ui_refine3D

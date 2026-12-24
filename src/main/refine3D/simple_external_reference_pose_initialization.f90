@@ -4,6 +4,7 @@ use simple_commanders_api
 use simple_calc_pspec_strategy, only: run_calc_pspec
 use simple_estimate_ssnr,       only: lpstages_setlims
 use simple_refine3D_fnames,     only: refine3D_startvol_fname, refine3D_state_vol_fname
+use simple_refine3D_demand,     only: hand_children_layout
 implicit none
 #include "simple_local_flags.inc"
 
@@ -40,7 +41,7 @@ contains
         type(string)      :: startvol
         integer           :: state, nsample_pose_init
         real              :: ufrac_pose_init, lp
-        logical           :: l_all
+        logical           :: l_all, l_planned
         if( nactive < 1 ) THROW_HARD('external-reference pose initialization requires active particles')
         if( size(reference_vols) < 1 ) THROW_HARD('external-reference pose initialization requires references')
         if( size(checkpoint_vols) /= size(reference_vols) )then
@@ -108,7 +109,12 @@ contains
             call cline_pose_init%delete('shift_sigma')
         endif
         call prepare_pose_initialization_coverage(params%projfile)
+        ! in a planned workflow the pass plans itself; the sigma2 estimate and the reconstruction take the layout that
+        ! params holds for such children
+        l_planned = .false.
+        if( parent_cline%defined('nparts') ) l_planned = parent_cline%get_iarg('nparts') == 0
         cline_sigma_bootstrap = parent_cline
+        if( l_planned ) call hand_children_layout(params, cline_sigma_bootstrap)
         call cline_sigma_bootstrap%set('prg',                   'calc_pspec')
         call cline_sigma_bootstrap%set('mkdir',                         'no')
         call cline_sigma_bootstrap%set('objfun',                    'euclid')
@@ -130,6 +136,7 @@ contains
         call xrefine3D%execute(cline_pose_init)
         call validate_pose_initialized_states(params%projfile, size(reference_vols), nsample_pose_init, l_all)
         cline_checkpoint = cline_pose_init
+        if( l_planned ) call hand_children_layout(params, cline_checkpoint)
         call cline_checkpoint%set('sphere_fsc','yes')
         call cline_checkpoint%set('prg',         'reconstruct3D')
         call cline_checkpoint%set('objfun',      'cc')
