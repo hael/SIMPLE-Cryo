@@ -56,7 +56,7 @@ Silent ones first.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_reconstruction suite=class_average_carry_over` (cavg_sums round trip,
+- `build/bin/simple_exec test=unit_reconstruction suite=class_average_carry_over` (cavg_sums round trip,
   refusals, owner blend, padding; the suite about 9 s), `unit_pftc_align2D3D suite=cavgs_state_match` (2.5 s),
   `unit_project suite=class_compatibility`.
 - Workflow: `simulated_workflow` (shared-memory solve2D), `mini_stream_*` and `stream_chains` (the pool's

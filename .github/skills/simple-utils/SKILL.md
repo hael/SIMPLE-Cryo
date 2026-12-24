@@ -23,5 +23,5 @@ Choose the folder that owns the operation. The [library owners table](../simple-
 | `testing/` | The `simple_test_utils` assertions, suite reports, fixed seeds and fixture directories. Each module's `*_tester.f90` lives beside the module it exercises. |
 
 The fast gate exercises utilities through `unit_core`, `unit_numerics`, `unit_parallel` and
-other area suites. The platform test `simple_test_exec test=forked_process` exercises child
+other area suites. The platform test `simple_exec test=forked_process` exercises child
 lifecycles and memory monitoring across a fork.

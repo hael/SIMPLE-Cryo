@@ -19,4 +19,4 @@ therefore needs, all in `src/defs/simple_defs_ori.f90` unless stated:
 6. If the field is exported or imported through STAR, the flag table in `src/main/star/`
    (skill `simple-main-star`).
 
-Run `simple_test_exec test=unit_ori` and `test=unit_project suite=binoris`.
+Run `simple_exec test=unit_ori` and `test=unit_project suite=binoris`.

@@ -82,7 +82,7 @@ Silent ones first.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_pftc_align2D3D suite=sigma2_state` (transaction, record files, recovery,
+- `build/bin/simple_exec test=unit_pftc_align2D3D suite=sigma2_state` (transaction, record files, recovery,
   concatenation, add-on copy-on-write, invalid records; under a second) and `suite=sigma2_bootstrap` (part
   sums, command lines, the rebuild entry) and `suite=sigma2_anchor` (smoothing, companion persistence and
   refusals, the log blend, scoring versus reconstruction separation).

@@ -9,7 +9,7 @@ This program is for developers: it is diagnostic, experimental or tied to how SI
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 
 ```text
-simple_stream prg=solve3D_stream \
+simple_exec prg=solve3D_stream \
   dir_target=<file> \
   nthr=<number>
 ```

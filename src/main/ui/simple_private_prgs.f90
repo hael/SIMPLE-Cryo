@@ -1,9 +1,9 @@
-!@descr: private program interface defintions (those executed by simple_private_exec)
+!@descr: the keys of simple_exec's internal programs, those without a public descriptor
 module simple_private_prgs
 use simple_core_module_api
 implicit none
 
-public :: make_private_ui, print_private_cmdline, get_private_keys_required, get_n_private_keys_required
+public :: make_private_ui, print_private_cmdline, get_private_keys_required, get_n_private_keys_required, private_prg_exists
 private
 #include "simple_local_flags.inc"
 
@@ -20,7 +20,7 @@ type simple_private_prg
     procedure :: push_opt_key
 end type simple_private_prg
 
-! array of simple_private_exec program specifications
+! the internal program specifications
 integer, parameter :: NMAX_PRIVATE_PRGS = 100
 integer                  :: n_private_prgs = 0
 type(simple_private_prg) :: private_prgs(NMAX_PRIVATE_PRGS)
@@ -59,6 +59,18 @@ contains
         call init_cmd_dict
         call new_private_prgs
     end subroutine make_private_ui
+
+    logical function private_prg_exists( prg )
+        character(len=*), intent(in) :: prg
+        integer :: i
+        private_prg_exists = .false.
+        do i=1,n_private_prgs
+            if( trim(prg) .eq. private_prgs(i)%name%to_char() )then
+                private_prg_exists = .true.
+                return
+            endif
+        end do
+    end function private_prg_exists
 
     function get_n_private_keys_required( prg ) result( nreq )
         character(len=*), intent(in) :: prg
@@ -111,7 +123,7 @@ contains
             return
         endif
         write(logfhandle,'(a)') 'USAGE:'
-        write(logfhandle,'(a)') 'bash-3.2$ simple_private_exec prg=simple_program key1=val1 key2=val2 ...'
+        write(logfhandle,'(a)') 'bash-3.2$ simple_exec prg=simple_program key1=val1 key2=val2 ...'
         ! print required
         nreq = private_prgs(iprg)%nreq
         if( nreq > 0 )then
@@ -199,7 +211,7 @@ contains
         call private_prgs(n_private_prgs)%push_opt_key(key)
     end subroutine push_opt
 
-    ! every program of simple_private_exec without a public descriptor has an entry here
+    ! every internal program without a public descriptor has an entry here
     ! (scripts/simple_check.py cli_chain); a program with one is checked by its descriptor
     subroutine new_private_prgs
         private_prgs(:)%nreq = 0
@@ -433,6 +445,16 @@ contains
         call push_opt('fromp')
         call push_opt('top')
         call push_opt('outfile')
+
+        ! PICK_EXTRACT_SET, a reference-picking job set of the stream: the keys of its stage
+        call add_private_prg('pick_extract_set')
+        ! required keys
+        call push_req('dir_target')
+
+        ! the utilities that take no keys
+        call add_private_prg('write_ui_json')
+        call add_private_prg('print_sym_subgroups')
+        call add_private_prg('print_ui_stream')
     end subroutine new_private_prgs
 
 end module simple_private_prgs

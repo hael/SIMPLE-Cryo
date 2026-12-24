@@ -183,7 +183,6 @@ type :: parameters
     type(string)                   :: dir_target       ! put output here
     type(string)                   :: dose_curve       ! dose curve written by dose_filter3D(.txt)
     type(string)                   :: exec_dir         ! auto-named execution directory; not a command-line key
-    type(string)                   :: executable       ! file name of the running executable, no directory; not a command-line key
     type(string)                   :: ext              ! file extension{.mrc}
     type(string)                   :: fbody            ! file body
     type(string)                   :: filetab          ! list of files(.txt)
@@ -321,7 +320,7 @@ type :: parameters
     character(len=STDLEN)          :: states           = ''            ! comma-separated list of states
     character(len=STDLEN)          :: state_pops       = ''            ! simulate_particles: comma-separated population fractions of the states{equal}
     character(len=STDLEN)          :: stats            = 'no'          ! provide statistics(yes|no|print){no}
-    character(len=STDLEN)          :: suite            = ''            ! one sub-suite of a unit-test area to run alone (simple_test_exec test=unit_<area> suite=<name>)
+    character(len=STDLEN)          :: suite            = ''            ! one sub-suite of a unit-test area to run alone (simple_exec test=unit_<area> suite=<name>)
     character(len=STDLEN)          :: tag              = ''            ! just a tag
     character(len=STDLEN)          :: wave_model       = 'rytov'       ! wave model of the image formation(projection|first_born|rytov|multislice){rytov}
     character(len=STDLEN)          :: wcrit            = 'no'          ! correlation weighting scheme (softmax|zscore|sum|cen|exp|uniformno){sum}

@@ -3,8 +3,7 @@
   "backend": "local",
   "fixture": "benchmark-fixture",
   "executables": {
-    "simple": "/path/to/installed/SIMPLE/bin/simple_exec",
-    "private": "/path/to/installed/SIMPLE/bin/simple_private_exec"
+    "simple": "/path/to/installed/SIMPLE/bin/simple_exec"
   },
   "seed": 20261015,
   "repetitions": 3,

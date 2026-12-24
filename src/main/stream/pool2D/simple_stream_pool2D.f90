@@ -303,10 +303,10 @@ contains
         integer               :: envlen
         call get_environment_variable(SIMPLE_STREAM_POOL_PARTITION, pool_part_env, envlen)
         if(envlen > 0) then
-            call self%qenv%new(params, params%nparts, stream=.true., exec_bin=string('simple_private_exec'),qsys_name=string('local'),&
+            call self%qenv%new(params, params%nparts, stream=.true., exec_bin=string('simple_exec'),qsys_name=string('local'),&
                 &qsys_partition=string(trim(pool_part_env)))
         else
-            call self%qenv%new(params, params%nparts, stream=.true., exec_bin=string('simple_private_exec'),qsys_name=string('local'))
+            call self%qenv%new(params, params%nparts, stream=.true., exec_bin=string('simple_exec'),qsys_name=string('local'))
         end if
     end subroutine init_queue
 

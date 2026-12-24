@@ -29,7 +29,7 @@ Compare `info/output.log` for the SIMPLE and mlx-fortran revisions, MLX and mlx-
 To isolate the new view kernel on either GPU, run the following from a fresh scratch directory, with `SIMPLE_PATH` pointing to the installed prefix and the build's executables on `PATH`.
 
 ```bash
-simple_test_exec test=gpu_route suite=continuous_view mlx=yes
+simple_exec test=gpu_route suite=continuous_view mlx=yes
 ```
 
 ## Linux CPU regression
@@ -64,7 +64,7 @@ an NVIDIA card. On the Blackwell host, in this order:
    (2.5e-5 and 1.7e-5), the residuals (6e-7 and 6.5e-7), the solves against the host's (0.05 degrees, 0.01
    pixels, 1e-3 of the cost; the ill-conditioned set's gain at least 0.99 of the host's). The bounds were frozen
    on Metal: a miss on CUDA is reported with its number, not widened.
-2. `simple_test_exec test=lib_polar_matching mlx=yes` (the stages over one to three states, cropped and not, rings
+2. `simple_exec test=lib_polar_matching mlx=yes` (the stages over one to three states, cropped and not, rings
    of 224 to 2,040 rotations, and the fill on the device against the stand-in at one thread and a team).
 3. The runner's `cuda-texts*` steps where the host has a clang.
 4. One `mlx=no` / `mlx=yes` pair of `solve3D` on beta-galactosidase and on streptavidin (`nparts=3 ncunits=3
@@ -87,7 +87,7 @@ card. On the Blackwell host, in this order:
    order, and the session's kill, and a second kill, put back the CPU default and the cache limit the job started
    with (108 assertions on the M5). Its runs on the empty and the populated kernel cache (steps `kernel-cache-*`)
    must give the same counts.
-2. `simple_test_exec test=unit_parallel suite=resource_plan` (284 assertions on the M5; host only, so the MLX-off
+2. `simple_exec test=unit_parallel suite=resource_plan` (284 assertions on the M5; host only, so the MLX-off
    build runs it too): the 8 GiB card refused before any part starts (the final's PCG 15.0 GB against 7.5 GB), box
    384 refused at 4,513,324,032 bytes of insertion against a 4 GiB work share, the 240-pixel case on the 47.8 GiB card
    kept, admission beside the master's device work, and an exact PCG fit with zero cache.

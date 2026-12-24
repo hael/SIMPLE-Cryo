@@ -65,7 +65,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- No unit sub-suite runs a picker. `build/bin/simple_test_exec test=lib_stream suite=pick_and_extract`
+- No unit sub-suite runs a picker. `build/bin/simple_exec test=lib_stream suite=pick_and_extract`
   (`pick_extract` on three planted particles: every centre within tolerance, box file, stack) and
   `suite=picking_references` (`make_pickrefs`).
 - `test=unit_stream suite=reference_picking` and `suite=initial_analysis` cover the stages'

@@ -89,7 +89,7 @@ simple_exec prg=cavg_cnn_predict projfile=proj.simple infile=$SIMPLE_PATH/script
 - **The three groups only:** the same-object head is not part of the exported weights (`export_fortran.py` leaves it out, and says so).
 - **The same numbers as Python:** it prepares the images exactly as `cnn_ss.py predict` does and runs the same network. On three real stacks (205 classes) its probabilities differ from PyTorch's by at most 2 × 10⁻⁷, every group and every empty class agrees, and the table is byte-identical at any thread count.
 - **Speed:** 100 class averages of 320 px take about 3 s at 16 threads and 31 s on one.
-- **The code:** the network is `src/main/learn/simple_cavg_cnn.f90`, the input preparation `src/main/cavg_quality/simple_cavg_cnn_input.f90`, the program's body `src/main/cavg_quality/simple_cavg_cnn_predict.f90`. Tests: `simple_test_exec test=unit_numerics suite=cavg_cnn` and `suite=cavg_cnn_input`, against a small committed model (`testdata/cavg_cnn/`) whose PyTorch outputs they reproduce.
+- **The code:** the network is `src/main/learn/simple_cavg_cnn.f90`, the input preparation `src/main/cavg_quality/simple_cavg_cnn_input.f90`, the program's body `src/main/cavg_quality/simple_cavg_cnn_predict.f90`. Tests: `simple_exec test=unit_numerics suite=cavg_cnn` and `suite=cavg_cnn_input`, against a small committed model (`testdata/cavg_cnn/`) whose PyTorch outputs they reproduce.
 
 ## Label real class averages
 

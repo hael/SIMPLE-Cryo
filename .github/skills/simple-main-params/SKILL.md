@@ -77,7 +77,7 @@ commanders and `builder%init_params_and_build_*` (`src/main/builder/simple_build
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_core suite=parameters` (a parsed key survives `new`, the accepted
+- `build/bin/simple_exec test=unit_core suite=parameters` (a parsed key survives `new`, the accepted
   keys, a yes/no key refusing another value in a forked child) and `suite=command_line`; all of
   `unit_core` takes under a second. `python3 scripts/simple_check.py cli_chain` checks the chain statically.
 - A changed derivation: `test=units` (all fifteen area suites), then the high-level entry of each

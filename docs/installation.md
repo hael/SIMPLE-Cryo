@@ -323,7 +323,7 @@ Check that the installed commands are found, and read their help:
 
 ```shell
 command -v simple_exec
-command -v simple_test_exec
+simple_exec test=list
 simple_exec prg=list
 simple_exec prg=solve3D usage=yes
 ```
@@ -334,9 +334,9 @@ To run the build's fast gate again, from the checkout:
 scripts/run_fast_gate.sh build
 ```
 
-Its log and the timing of each suite are written under `build/test_runs/`. `simple_test_exec test=units` runs the
+Its log and the timing of each suite are written under `build/test_runs/`. `simple_exec test=units` runs the
 fast unit suites in one process; the gate runs the area suites one by one and adds the static checks.
-`simple_test_exec test=list` lists the library and high-level workflow tests.
+`simple_exec test=list` lists the library and high-level workflow tests.
 
 ### Update a build without Pixi
 
@@ -427,7 +427,7 @@ OpenMP-threaded FFTW the upstream option is `--enable-openmp`; see the
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `CMAKE_BUILD_TYPE` | `Release` | `Debug` adds run-time checks and debugging symbols |
-| `BUILD_TESTS` | `ON` | Build `simple_test_exec` and the test suites |
+| `BUILD_TESTS` | `ON` | Build the test suites, which `simple_exec test=` runs |
 | `USE_GTK` | `ON` | Build the desktop viewer and the bundled gtk-fortran |
 | `USE_MLX` | `ON` on Apple silicon and on Linux with an NVIDIA driver, otherwise `OFF` | Fetch and build mlx-fortran for the GPU route; `simple_exec prg=info_machine` reports the GPU |
 | `NICE` | `OFF` | Prepare the NICE web interface and its Python environment |

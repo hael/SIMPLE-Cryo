@@ -1,14 +1,14 @@
 ---
 name: simple-main-apis
-description: Use when working in SIMPLE's src/main/apis subsystem, including the per-executable API modules that wire exec routers into simple_exec, single_exec, simple_test_exec and simple_private_exec, and the existing umbrella modules (simple_core_module_api, simple_commanders_api, simple_stream_api, simple_ori_api, simple_pftc_api, simple_pftc_srch_api, simple_gui_metadata_api) that new code must not widen.
+description: Use when working in SIMPLE's src/main/apis subsystem, including the per-executable API modules that wire exec routers into simple_exec (its programs, tests and internal programs) and single_exec, and the existing umbrella modules (simple_core_module_api, simple_commanders_api, simple_stream_api, simple_ori_api, simple_pftc_api, simple_pftc_srch_api, simple_gui_metadata_api) that new code must not widen.
 ---
 
 # `src/main/apis`: import bundles
 
 Two kinds of module, both re-exports. The per-executable API modules are the one import of their
 front door: `simple_exec_api` (`production/simple_exec.f90`), `single_exec_api`,
-`simple_test_exec_api` and `simple_private_exec_api` (`production/simple_private_exec_driver.f90`);
-`production/simple_stream.f90` imports its commanders directly. The umbrellas re-export many modules
+`simple_test_exec_api` (`production/simple_exec.f90` with the tests) and `simple_private_exec_api`
+(`src/main/exec/simple_private_exec_driver.f90`). The umbrellas re-export many modules
 to many importers and are not to grow. What a router or commander does is in `exec/` and
 `commanders/`.
 
@@ -35,7 +35,7 @@ to many importers and are not to grow. What a router or commander does is in `ex
 - A new router module's `use` goes into the API module of its executable, not into the
   `production/` file, which holds only the call (skill `simple-main-exec`). A new worker's
   commander goes into `simple_private_exec_api`; the dispatch is `dispatch_private_prg` in
-  `production/simple_private_exec_driver.f90` (`simple_private_exec_api`'s header lists the steps).
+  `src/main/exec/simple_private_exec_driver.f90` (`simple_private_exec_api`'s header lists the steps).
 - Removing a name from an umbrella is a compile error in each module that used it through the
   umbrella: give that module its own `use ..., only:`.
 

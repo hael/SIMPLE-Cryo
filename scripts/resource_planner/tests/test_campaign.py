@@ -33,7 +33,7 @@ class CampaignChecks(unittest.TestCase):
                      "validate": [sys.executable, "-c",
                          "import json; from pathlib import Path; print(json.dumps({'passed':Path('product').read_text()=='correct','validator_version':'fixture-1','metrics':{'pixel_error':0}}))"]}
         self.manifest = {"schema_version": 1, "backend": "local", "fixture": "fixture",
-                         "executables": {"simple": sys.executable, "private": sys.executable},
+                         "executables": {"simple": sys.executable},
                          "seed": 17, "repetitions": 3,
                          "budget": {"cpus": 1, "wall_seconds": 100, "cpu_seconds": 100,
                                     "attempt_seconds": 10, "disk_bytes": 1000000},
@@ -94,7 +94,7 @@ class CampaignChecks(unittest.TestCase):
             case = {**copy.deepcopy(self.case), 'commander':name, 'mode':'worker', 'science':science}
             validate_case(case, 1)
             worker = build_command(case, {'nthr':1}, '/simple', self.root, self.root)
-            self.assertEqual(worker[1], 'prg=' + name)
+            self.assertEqual(worker[1], 'prg=' + name + '_part')
             self.assertIn('fromp=1', worker)
             self.assertIn('top=8', worker)
             case['mode'] = 'master'

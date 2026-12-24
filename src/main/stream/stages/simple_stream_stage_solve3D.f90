@@ -24,7 +24,7 @@
 !   the pool model, which is logged but not applied. Once the references exist, each is
 !   assigned in assign/it_<n>/: cls_expansion splits its classes into about 500 sub-classes
 !   (expand/; when it fails, the pool's class averages are matched instead), assign_cavgs_states
-!   (simple_private_exec) matches every sub-class average against the references at 15 A, a
+!   (an internal program) matches every sub-class average against the references at 15 A, a
 !   (sub-)class whose best correlation is an outlier of the publication is rejected
 !   (reject_by_fit) and one with a small margin flagged ambiguous (flag_ambiguous), each kept
 !   one's pose and state are mapped onto its particles (map2ptcls), and refine3D refine=cont
@@ -1490,7 +1490,7 @@ contains
         call res%kill
     end subroutine finish_expand
 
-    ! The matching, in the assignment's folder: assign_cavgs_states (simple_private_exec) on a copy
+    ! The matching, in the assignment's folder: assign_cavgs_states (an internal program) on a copy
     ! of proj (the expansion's project, or the stage's), every class average of it against the
     ! references at LP_ASSIGN over NSPACE_ASSIGN directions per state, with the mask diameter
     ! fitted to the class averages' box, on the 3D jobs' threads.
@@ -1508,7 +1508,7 @@ contains
         call set_assign_cline(cline_job, ASSIGN_LABEL//METADATA_EXT, self%ref_vols, fit_mskdiam(self%mskdiam, nint(box_stk), smpd))
         call cline_job%set('nthr', self%params%nthr3D)
         call cline_job%printline()
-        call self%job%start(self%qenv, cline_job, self%assign_dir, ASSIGN_LABEL, exec_bin=string('simple_private_exec'))
+        call self%job%start(self%qenv, cline_job, self%assign_dir, ASSIGN_LABEL, exec_bin=string('simple_exec'))
         self%phase = PHASE_ASSIGN
         call cline_job%kill
     end subroutine start_assign

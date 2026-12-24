@@ -1,10 +1,12 @@
-!@descr: SIMPLE persistent worker: heartbeats a worker server and runs dispatched bash scripts in pthread slots
+!@descr: the persistent worker process: heartbeats a worker server and runs dispatched bash scripts in pthread slots
 ! Args: server=<ips> port=<n> (required), worker_id=<slot from qsys_env>, nthr=<slots, default 1>.
 ! TASK -> free slot runs `bash script`; STATUS ignored; TERMINATE or lost server -> cleanup,
 ! which cancels the threads of unfinished scripts. A task that cannot start (its script path refused by the
 ! task's path_fault, no free slot, no thread, no bash) gets the refused exit status its master polls.
-program simple_persistent_worker
-use simple_core_module_api
+module simple_persistent_worker_entry
+use simple_core_module_api,                     only: STDLEN, string, int2str, timer_int_kind, dp, tic, toc, c_ptr, &
+    &c_funloc, c_loc, c_f_pointer, c_null_char, c_char, simple_gettime, logfhandle, is_open, fclose, file_exists, &
+    &SIMPLE_GIT_VERSION
 use simple_posix,                               only: c_pthread_t, c_pthread_mutex_t, c_pthread_create, c_pthread_join, &
     &c_pthread_cancel, c_thread_finished, c_run_worker_script, c_pthread_mutex_init, c_pthread_mutex_destroy, &
     &c_pthread_mutex_lock, c_pthread_mutex_unlock, c_usleep, c_getpid, c_pid_t
@@ -20,6 +22,9 @@ use simple_persistent_worker_message_status,    only: qsys_persistent_worker_mes
 use simple_persistent_worker_message_terminate, only: qsys_persistent_worker_message_terminate
 use simple_persistent_worker_message_types,     only: WORKER_TERMINATE_MSG, WORKER_STATUS_MSG, WORKER_NEW_TASK_MSG
 implicit none
+
+public :: run_persistent_worker
+private
 #include "simple_local_flags.inc"
 
 ! ------------------------------------------------------------------
@@ -79,194 +84,197 @@ integer(timer_int_kind) :: t0
 real(dp)                :: rt_exec
 type(c_ptr)             :: thread_retval
 ! Unique worker identifier: <hostname>_<PID>
-character(len=256)    :: worker_uid ! identifies this worker instance across log files
-character(len=256)    :: hostname
-integer(kind=c_pid_t) :: pid
-
-! ------------------------------------------------------------------
-! Initialise
-! ------------------------------------------------------------------
-l_terminate = .false.
-cleanup_hard_fail = .false.
-t0          = tic()
-
-! ------------------------------------------------------------------
-! Build unique worker identifier: <nodename>_<PID>
-! This string uniquely identifies this process on this host and is
-! stable for the lifetime of the process.  Use it in log messages and
-! when registering with the server so crashed workers are detectable.
-! ------------------------------------------------------------------
-pid = c_getpid()
-call get_environment_variable('HOSTNAME', hostname, status=rc)
-if( rc /= 0 .or. len_trim(hostname) == 0 ) hostname = 'unknown'
-worker_uid = trim(hostname) // '_' // trim(int2str(int(pid)))
-write(*,'(2a)') 'Worker UID: ', trim(worker_uid)
-
-! ------------------------------------------------------------------
-! Parse command-line arguments (key=value pairs)
-! ------------------------------------------------------------------
-argcnt = command_argument_count()
-do iarg = 1, argcnt
-    call get_command_argument(iarg, xarg)
-    arg_kv = string(trim(xarg))
-    if( arg_kv%has_substr(string('nthr=')) )then
-        arg_val   = arg_kv%substr_remove(string('nthr='))
-        nthr      = arg_val%to_int()
-    else if( arg_kv%has_substr(string('port=')) )then
-        arg_val   = arg_kv%substr_remove(string('port='))
-        port      = arg_val%to_int()
-    else if( arg_kv%has_substr(string('server=')) )then
-        server_list = arg_kv%substr_remove(string('server='))
-    else if( arg_kv%has_substr(string('worker_id=')) )then
-        arg_val   = arg_kv%substr_remove(string('worker_id='))
-        worker_id = arg_val%to_int()
-    endif
-end do
-if( nthr < 1 ) then
-    write(*,*) 'Worker: invalid nthr, forcing to 1:', nthr
-    nthr = 1
-end if
-if( port <= 0 ) then
-    write(*,*) 'Worker: invalid or missing port argument:', port
-    stop 1
-end if
-server_len = 0
-if( server_list%is_allocated() ) server_len = server_list%strlen_trim()
-if( server_len <= 0 ) then
-    write(*,*) 'Worker: missing server list argument (server=...)'
-    stop 1
-end if
-
-! ------------------------------------------------------------------
-! Allocate thread slots and initialise their mutexes
-! ------------------------------------------------------------------
-allocate(threads(nthr))
-do i = 1, nthr
-    rc = c_pthread_mutex_init(threads(i)%mutex)
-    if( rc /= 0 ) then
-        write(*,*) 'Worker: c_pthread_mutex_init failed for slot', i, 'rc=', rc
-        stop 1
-    end if
-end do
-
-! ------------------------------------------------------------------
-! Connect to the server
-! ------------------------------------------------------------------
-call ipc_socket_client%new(server_list, port)
-
-! ------------------------------------------------------------------
-! Heartbeat loop: send status, receive and dispatch server replies
-! ------------------------------------------------------------------
-do while (.not. l_terminate)
-    ! Build and send heartbeat; block until reply or timeout
-    call heartbeat_msg%new() ! resets every field, worker_id included; all are refilled below
-    heartbeat_msg%worker_id      = worker_id
-    heartbeat_msg%worker_uid     = trim(worker_uid)
-    heartbeat_msg%heartbeat_time = simple_gettime()
-    heartbeat_msg%nthr_total     = nthr
-    heartbeat_msg%nthr_used      = get_nthr_used()
-        
-    call heartbeat_msg%serialise(buffer)
-    call ipc_socket_client%send_recv_msg(buffer, reply_buffer, found, reply_len)
-    if( .not. found ) then
-        write(*,'(A)') 'Worker: failed to reach server — exiting heartbeat loop'
-        exit
-    end if
-
-    if( reply_len > 0 ) then
-        buffer_type = transfer(reply_buffer, buffer_type)
-        select case(buffer_type)
-
-            case(WORKER_TERMINATE_MSG)
-                ! Server requested shutdown; joins are handled centrally in cleanup.
-                write(*,*) 'Worker: received TERMINATE - exiting heartbeat loop'
-                call ipc_socket_client%kill()
-                l_terminate = .true.
-
-            case(WORKER_STATUS_MSG)
-                ! Informational status reply: nothing to act on
-                write(*,*) 'Worker: received STATUS message'
-
-            case(WORKER_NEW_TASK_MSG)
-                ! Server dispatched a task — validate then execute
-                task_msg = transfer(reply_buffer, task_msg)
-                fault    = task_msg%path_fault()
-                if( len(fault) > 0 ) then
-                    call refuse_task(task_msg, fault)
-                else
-                    write(*,*) 'Worker: dispatching job_id', task_msg%job_id, &
-                               'script:', trim(task_msg%script_path)
-                    call start_worker_thread(task_msg)
-                end if
-
-            case default
-                write(*,*) 'Worker: unknown message type:', buffer_type
-
-        end select
-    end if
-
-    if( .not. l_terminate ) call sleep(1)
-end do
-
-write(*,*) 'Worker: exiting heartbeat loop, beginning cleanup'
-
-! ------------------------------------------------------------------
-! Cleanup
-! ------------------------------------------------------------------
-do i = 1, size(threads)
-    joined_ok = .false.
-    rc = c_pthread_mutex_lock(threads(i)%mutex)
-    if( rc /= 0 ) then
-        write(*,*) 'Worker: c_pthread_mutex_lock failed in cleanup for slot', i, 'rc=', rc
-        cycle
-    end if
-    slot_started  = threads(i)%started
-    slot_complete = threads(i)%complete
-    rc = c_pthread_mutex_unlock(threads(i)%mutex)
-    if( rc /= 0 ) then
-        write(*,*) 'Worker: c_pthread_mutex_unlock failed in cleanup for slot', i, 'rc=', rc
-        cycle
-    end if
-    if( slot_started ) then
-        ! Ensure the pthread is not left running at process teardown.
-        if( .not. slot_complete ) then
-            rc = c_pthread_cancel(threads(i)%thread)
-            if( rc /= 0 ) then
-                write(*,*) 'Worker: c_pthread_cancel failed in cleanup for slot', i, 'rc=', rc
-            end if
-        end if
-        call join_slot_with_timeout(i, JOIN_TIMEOUT_MS, joined_ok)
-        if( joined_ok ) then
-            rc = c_pthread_mutex_lock(threads(i)%mutex)
-            if( rc == 0 ) then
-                threads(i)%started  = .false.
-                threads(i)%complete = .true.
-                threads(i)%nthr     = 0
-                rc = c_pthread_mutex_unlock(threads(i)%mutex)
-            end if
-        else
-            write(*,*) 'Worker: timed out waiting for join in cleanup for slot', i
-            cleanup_hard_fail = .true.
-        end if
-    end if
-    if( slot_started .and. (.not. joined_ok) ) cycle
-    rc = c_pthread_mutex_destroy(threads(i)%mutex)
-    if( rc /= 0 ) then
-        write(*,*) 'Worker: c_pthread_mutex_destroy failed for slot', i, 'rc=', rc
-    end if
-end do
-if( cleanup_hard_fail ) then
-    error stop 'Worker: could not join thread during cleanup'
-end if
-deallocate(threads)
-if( logfhandle /= output_unit )then
-    if( is_open(logfhandle) ) call fclose(logfhandle)
-endif
-call simple_print_git_version(SIMPLE_GIT_VERSION)
-rt_exec = toc(t0)
-call simple_print_timer(rt_exec)
+character(len=256)      :: worker_uid ! identifies this worker instance across log files
+character(len=256)      :: hostname
+integer(kind=c_pid_t)   :: pid
 
 contains
+
+    ! the worker process of simple_exec prg=persistent_worker, which reads its own arguments, no command-line keys
+    subroutine run_persistent_worker
+    ! ------------------------------------------------------------------
+    ! Initialise
+    ! ------------------------------------------------------------------
+    l_terminate = .false.
+    cleanup_hard_fail = .false.
+    t0          = tic()
+
+    ! ------------------------------------------------------------------
+    ! Build unique worker identifier: <nodename>_<PID>
+    ! This string uniquely identifies this process on this host and is
+    ! stable for the lifetime of the process.  Use it in log messages and
+    ! when registering with the server so crashed workers are detectable.
+    ! ------------------------------------------------------------------
+    pid = c_getpid()
+    call get_environment_variable('HOSTNAME', hostname, status=rc)
+    if( rc /= 0 .or. len_trim(hostname) == 0 ) hostname = 'unknown'
+    worker_uid = trim(hostname) // '_' // trim(int2str(int(pid)))
+    write(*,'(2a)') 'Worker UID: ', trim(worker_uid)
+
+    ! ------------------------------------------------------------------
+    ! Parse command-line arguments (key=value pairs)
+    ! ------------------------------------------------------------------
+    argcnt = command_argument_count()
+    do iarg = 1, argcnt
+        call get_command_argument(iarg, xarg)
+        arg_kv = string(trim(xarg))
+        if( arg_kv%has_substr(string('nthr=')) )then
+            arg_val   = arg_kv%substr_remove(string('nthr='))
+            nthr      = arg_val%to_int()
+        else if( arg_kv%has_substr(string('port=')) )then
+            arg_val   = arg_kv%substr_remove(string('port='))
+            port      = arg_val%to_int()
+        else if( arg_kv%has_substr(string('server=')) )then
+            server_list = arg_kv%substr_remove(string('server='))
+        else if( arg_kv%has_substr(string('worker_id=')) )then
+            arg_val   = arg_kv%substr_remove(string('worker_id='))
+            worker_id = arg_val%to_int()
+        endif
+    end do
+    if( nthr < 1 ) then
+        write(*,*) 'Worker: invalid nthr, forcing to 1:', nthr
+        nthr = 1
+    end if
+    if( port <= 0 ) then
+        write(*,*) 'Worker: invalid or missing port argument:', port
+        stop 1
+    end if
+    server_len = 0
+    if( server_list%is_allocated() ) server_len = server_list%strlen_trim()
+    if( server_len <= 0 ) then
+        write(*,*) 'Worker: missing server list argument (server=...)'
+        stop 1
+    end if
+
+    ! ------------------------------------------------------------------
+    ! Allocate thread slots and initialise their mutexes
+    ! ------------------------------------------------------------------
+    allocate(threads(nthr))
+    do i = 1, nthr
+        rc = c_pthread_mutex_init(threads(i)%mutex)
+        if( rc /= 0 ) then
+            write(*,*) 'Worker: c_pthread_mutex_init failed for slot', i, 'rc=', rc
+            stop 1
+        end if
+    end do
+
+    ! ------------------------------------------------------------------
+    ! Connect to the server
+    ! ------------------------------------------------------------------
+    call ipc_socket_client%new(server_list, port)
+
+    ! ------------------------------------------------------------------
+    ! Heartbeat loop: send status, receive and dispatch server replies
+    ! ------------------------------------------------------------------
+    do while (.not. l_terminate)
+        ! Build and send heartbeat; block until reply or timeout
+        call heartbeat_msg%new() ! resets every field, worker_id included; all are refilled below
+        heartbeat_msg%worker_id      = worker_id
+        heartbeat_msg%worker_uid     = trim(worker_uid)
+        heartbeat_msg%heartbeat_time = simple_gettime()
+        heartbeat_msg%nthr_total     = nthr
+        heartbeat_msg%nthr_used      = get_nthr_used()
+        
+        call heartbeat_msg%serialise(buffer)
+        call ipc_socket_client%send_recv_msg(buffer, reply_buffer, found, reply_len)
+        if( .not. found ) then
+            write(*,'(A)') 'Worker: failed to reach server — exiting heartbeat loop'
+            exit
+        end if
+
+        if( reply_len > 0 ) then
+            buffer_type = transfer(reply_buffer, buffer_type)
+            select case(buffer_type)
+
+                case(WORKER_TERMINATE_MSG)
+                    ! Server requested shutdown; joins are handled centrally in cleanup.
+                    write(*,*) 'Worker: received TERMINATE - exiting heartbeat loop'
+                    call ipc_socket_client%kill()
+                    l_terminate = .true.
+
+                case(WORKER_STATUS_MSG)
+                    ! Informational status reply: nothing to act on
+                    write(*,*) 'Worker: received STATUS message'
+
+                case(WORKER_NEW_TASK_MSG)
+                    ! Server dispatched a task — validate then execute
+                    task_msg = transfer(reply_buffer, task_msg)
+                    fault    = task_msg%path_fault()
+                    if( len(fault) > 0 ) then
+                        call refuse_task(task_msg, fault)
+                    else
+                        write(*,*) 'Worker: dispatching job_id', task_msg%job_id, &
+                                   'script:', trim(task_msg%script_path)
+                        call start_worker_thread(task_msg)
+                    end if
+
+                case default
+                    write(*,*) 'Worker: unknown message type:', buffer_type
+
+            end select
+        end if
+
+        if( .not. l_terminate ) call sleep(1)
+    end do
+
+    write(*,*) 'Worker: exiting heartbeat loop, beginning cleanup'
+
+    ! ------------------------------------------------------------------
+    ! Cleanup
+    ! ------------------------------------------------------------------
+    do i = 1, size(threads)
+        joined_ok = .false.
+        rc = c_pthread_mutex_lock(threads(i)%mutex)
+        if( rc /= 0 ) then
+            write(*,*) 'Worker: c_pthread_mutex_lock failed in cleanup for slot', i, 'rc=', rc
+            cycle
+        end if
+        slot_started  = threads(i)%started
+        slot_complete = threads(i)%complete
+        rc = c_pthread_mutex_unlock(threads(i)%mutex)
+        if( rc /= 0 ) then
+            write(*,*) 'Worker: c_pthread_mutex_unlock failed in cleanup for slot', i, 'rc=', rc
+            cycle
+        end if
+        if( slot_started ) then
+            ! Ensure the pthread is not left running at process teardown.
+            if( .not. slot_complete ) then
+                rc = c_pthread_cancel(threads(i)%thread)
+                if( rc /= 0 ) then
+                    write(*,*) 'Worker: c_pthread_cancel failed in cleanup for slot', i, 'rc=', rc
+                end if
+            end if
+            call join_slot_with_timeout(i, JOIN_TIMEOUT_MS, joined_ok)
+            if( joined_ok ) then
+                rc = c_pthread_mutex_lock(threads(i)%mutex)
+                if( rc == 0 ) then
+                    threads(i)%started  = .false.
+                    threads(i)%complete = .true.
+                    threads(i)%nthr     = 0
+                    rc = c_pthread_mutex_unlock(threads(i)%mutex)
+                end if
+            else
+                write(*,*) 'Worker: timed out waiting for join in cleanup for slot', i
+                cleanup_hard_fail = .true.
+            end if
+        end if
+        if( slot_started .and. (.not. joined_ok) ) cycle
+        rc = c_pthread_mutex_destroy(threads(i)%mutex)
+        if( rc /= 0 ) then
+            write(*,*) 'Worker: c_pthread_mutex_destroy failed for slot', i, 'rc=', rc
+        end if
+    end do
+    if( cleanup_hard_fail ) then
+        error stop 'Worker: could not join thread during cleanup'
+    end if
+    deallocate(threads)
+    if( logfhandle /= output_unit )then
+        if( is_open(logfhandle) ) call fclose(logfhandle)
+    endif
+    call simple_print_git_version(SIMPLE_GIT_VERSION)
+    rt_exec = toc(t0)
+    call simple_print_timer(rt_exec)
+    end subroutine run_persistent_worker
 
     ! Find the first idle thread slot, populate it with `task`, and
     ! spawn a new pthread.  If no slot is free or no thread can be made the task is
@@ -445,4 +453,4 @@ contains
         if( .not. file_exists(exit_code_fname) ) call write_refused_status(exit_code_fname)
     end subroutine refuse_task
 
-end program simple_persistent_worker
+end module simple_persistent_worker_entry

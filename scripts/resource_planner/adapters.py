@@ -64,14 +64,14 @@ def validate_case(case, cpus):
 
 
 def build_command(case, candidate, executable, workdir, fixture):
-    """Master argv intentionally omits worker selectors; worker argv supplies all."""
+    """Master argv intentionally omits worker selectors; worker argv supplies all and names the part entry."""
     def expand(value):
         return str(value).replace("{workdir}", str(workdir)).replace("{fixture}", str(fixture))
     params = {**case["science"], **candidate, "prg": case["commander"],
               "projfile": str(workdir / case["project"]), "mkdir": "no",
               "qsys_name": "local", "memreport": "yes", "memreport_interval": 1}
     if case["mode"] == "worker":
-        params.update(part=1, nparts=1, fromp=1, top=case["work_objects"],
+        params.update(prg=case["commander"] + "_part", part=1, nparts=1, fromp=1, top=case["work_objects"],
                       outfile="benchmark_oris.simple")
     elif case["commander"] == "pick":
         params.update(fromp=1, top=case["work_objects"], nparts=1, part=1, outfile="benchmark_oris.simple")

@@ -99,7 +99,7 @@ Check the solve peak with benchmark laps detached too. The lazy graph can retain
   `flex_estep_device`. Preserve the CPU tile consumer and independent double references.
   Compare one-thread `mlx=no` outputs with the reproducible baseline.
 
-- `build/bin/simple_test_exec test=unit_heterogeneity` (2 s; `suite=` `flex_pca`, `flex_probe_fit`, `flex_coupled_operator`,
+- `build/bin/simple_exec test=unit_heterogeneity` (2 s; `suite=` `flex_pca`, `flex_probe_fit`, `flex_coupled_operator`,
   `flex_cls_expansion`, `flex_cls_expansion_kernel`); `python3 scripts/simple_check.py --verbose flex_dag`.
 - `test=lib_heterogeneity` (nightly, 35 s; `suite=` `flex_pca_two_state_phantom`,
   `flex_pca_deconvolution_20k`, `flex_coupled_operator_64`, `flex_coupled_solve_sweep`); with a

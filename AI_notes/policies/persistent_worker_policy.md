@@ -14,8 +14,8 @@ Standard qsys backends still generate and run SIMPLE bash scripts. The
 persistent-worker overlay changes how those scripts are dispatched:
 
 1. `qsys_env` detects a worker qsys name such as `slurm_worker`
-2. the underlying base backend launches long-lived `simple_persistent_worker`
-   processes
+2. the underlying base backend launches long-lived persistent worker
+   processes (`simple_exec prg=persistent_worker`)
 3. generated SIMPLE job scripts are queued to a TCP worker server instead of
    being submitted directly to the base backend
 4. workers poll the server by heartbeat and execute script paths in local
@@ -50,11 +50,12 @@ termination replies.
 `simple_persistent_worker_message_*.f90` owns the fixed wire-message types and
 their serialisation contracts.
 
-`production/simple_persistent_worker.f90` owns the compute-node worker process:
+`src/utils/persistent_worker/simple_persistent_worker_entry.f90` (`run_persistent_worker`, which
+`simple_exec prg=persistent_worker` runs before parsing any key) owns the compute-node worker process:
 argument parsing, heartbeat loop, local thread-slot management, script
 execution, and worker-process cleanup.
 
-Top-level executables such as `simple_exec`, `simple_stream`, and `single_exec`
+Top-level executables such as `simple_exec` and `single_exec`
 own final worker-server shutdown when they launched a persistent pool.
 
 ## 3. Backend Selection
@@ -189,7 +190,7 @@ the queued tasks plus the threads in use, over `nthr_per_worker`, rounded up.
 
 The process that owns the listener claims the requests
 (`claim_warmup_worker_ids`, in the `qsys_ctrl` scheduler loops and after each
-dispatch), marks the slots launch-pending and starts `simple_persistent_worker`
+dispatch), marks the slots launch-pending and starts `simple_exec prg=persistent_worker`
 for them through the base scheduler. A slot stays launch-pending until its
 worker's first heartbeat. Among the live `qsys_env` objects that started or
 reused the server, the oldest services the warm-up callback.
@@ -294,7 +295,7 @@ decide whether the job finished.
 
 ## 8. Worker Process
 
-`simple_persistent_worker` accepts only key-value command-line arguments:
+`simple_exec prg=persistent_worker` accepts only key-value command-line arguments:
 
 - `nthr`
 - `port`

@@ -132,7 +132,7 @@ def highlevel_registrations(cmake_text):
     text = '\n'.join(lines)
     regs = {}
     for m in re.finditer(r'simple_add_test\(\s*(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(?:RUN_SERIAL\s+|PROCESSORS\s+(\d+)\s+)?'
-                         r'COMMAND\s+\$<TARGET_FILE:\$\{SIMPLE_TEST_EXE\}>([^)]*)\)', text):
+                         r'COMMAND\s+\$<TARGET_FILE:\$\{SIMPLE_EXE\}>\s+(test=[^)]*)\)', text):
         name, label, timeout, nthr, procs, args = m.groups()
         if label != 'highlevel':
             continue
@@ -192,7 +192,7 @@ def run(ctx):
     regs, unreadable = highlevel_registrations(read(cmake))
     for name in unreadable:
         problems.append("the highlevel CTest entry '%s' is not in the form simple_add_test(<name> highlevel "
-                        "<timeout> <threads> PROCESSORS <n> COMMAND $<TARGET_FILE:${SIMPLE_TEST_EXE}> <args>)" % name)
+                        "<timeout> <threads> PROCESSORS <n> COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=<args>)" % name)
     for name in sorted(set(rows) | set(regs)):
         if name not in regs:
             problems.append("registry entry '%s' is not a highlevel CTest entry" % name)

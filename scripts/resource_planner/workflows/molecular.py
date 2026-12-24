@@ -164,7 +164,7 @@ class Simulation:
 class WorkflowAdapter:
     shared = True
     supervise = True
-    requires_private = True
+    requires_installation = True
     aggregate_memory = True
     requires_numpy = True
     rate = None

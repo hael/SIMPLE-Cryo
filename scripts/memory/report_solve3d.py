@@ -188,7 +188,7 @@ def make_pdf(df: pd.DataFrame, metadata: dict, charts: list[Path], path: Path) -
     for item in findings:
         story.append(Paragraph("• " + item, styles["BodyX"]))
     story += [Spacer(1, .08*inch), Paragraph("How to read the memory number", styles["H1X"]),
-              Paragraph("solve3D launches short-lived simple_private_exec workers. The reported planning peak is deliberately conservative: the parent's native peak RSS plus the largest <i>nparts</i> child-process peaks. It is a safe capacity-planning bound, but the component peaks may not have occurred at exactly the same instant. Parent and child peaks are retained separately in the TXT/CSV files.", styles["BodyX"]),
+              Paragraph("solve3D launches short-lived worker processes (simple_exec parts). The reported planning peak is deliberately conservative: the parent's native peak RSS plus the largest <i>nparts</i> child-process peaks. It is a safe capacity-planning bound, but the component peaks may not have occurred at exactly the same instant. Parent and child peaks are retained separately in the TXT/CSV files.", styles["BodyX"]),
               PageBreak(), Paragraph("Primary drivers", styles["H1X"]), Image(str(charts[0]), width=7.25*inch, height=2.37*inch),
               Paragraph("Particles increase worker-side tables and reconstruction inputs. Independent states add both parent and worker allocations. Job partitions are the clearest concurrency multiplier because several workers may be resident together.", styles["BodyX"]),
               Spacer(1,.12*inch), Paragraph("Geometry and physical scale", styles["H1X"]), Image(str(charts[1]), width=7.25*inch, height=2.37*inch),

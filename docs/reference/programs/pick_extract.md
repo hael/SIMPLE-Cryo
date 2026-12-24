@@ -7,7 +7,7 @@
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 
 ```text
-simple_stream prg=pick_extract \
+simple_exec prg=pick_extract \
   dir_target=<file> \
   nthr=<number> \
   nparts=<number>

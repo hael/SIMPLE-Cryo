@@ -92,7 +92,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_numerics suite=optimisers` (spec bookkeeping, L-BFGS-B, DE,
+- `build/bin/simple_exec test=unit_numerics suite=optimisers` (spec bookkeeping, L-BFGS-B, DE,
   simplex, `lm` L1-L6, PCG with cold restart) and `suite=nonlinear_conjugate_gradient`; all of `unit_numerics`
   takes about 2 s. Clients: `suite=shift_search` (`ftexp_shsrch`), `test=unit_pftc_align2D3D`.
 - PCG engine: `test=rec3D_solve`, `test=lib_reconstruction` (its wave reconstruction takes about five

@@ -75,7 +75,7 @@ contains
         real                                  :: dfx, dfy, ctfres, truth_dfx, truth_dfy, defocus_error, wrong_error
         real                                  :: motion_error, image_corr, wrong_corr
 
-        ! simple_test_exec initializes only test-program metadata.  The movie
+        ! A test run initializes only test-program metadata.  The movie
         ! simulator uses the production UI while constructing its parameters.
         allocate(cline_preproc, cline_sim_mov, spproj)
         call make_ui

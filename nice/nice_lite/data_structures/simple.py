@@ -60,7 +60,7 @@ class SIMPLEStream:
 
     A stream job runs the multi-stage cryo-EM pipeline (preprocessing,
     optics assignment, picking, classification) under a single master process
-    (simple_stream prg=master). Communication with the master uses HTTP via
+    (simple_exec prg=master). Communication with the master uses HTTP via
     the niceprocid / niceserver arguments written into the dispatch script.
 
     Typical usage:
@@ -70,8 +70,8 @@ class SIMPLEStream:
     """
 
     # class-level constants — shared across all instances
-    ui_cmd                 = ["simple_private_exec", "prg=print_ui_json"]
-    executable             = "simple_stream prg=master"
+    ui_cmd                 = ["simple_exec", "prg=print_ui_json"]
+    executable             = "simple_exec prg=master"
     tplt_simple_motif      = "XXXSIMPLEXXX"       # placeholder in dispatch template for the command
     tplt_simple_path_motif = "XXXSIMPLEPATHXXX"   # placeholder in dispatch template for the simple_path
     tplt_nthr_motif        = "XXXNCPUXXX"         # placeholder in dispatch template for thread count
@@ -93,7 +93,7 @@ class SIMPLEStream:
 
     def loadUIJSON(self):
         """
-        Populate self.ui by running simple_private_exec and parsing its JSON output.
+        Populate self.ui by running simple_exec prg=print_ui_json and parsing its JSON output.
 
         The JSON is expected to contain a "master" key whose sections (excluding
         "program") are flattened into a single user_inputs list.
@@ -230,7 +230,7 @@ class SIMPLEStream:
 
         Steps:
           1. Load the active DispatchModel from the DB.
-          2. Build the simple_stream command string from user_inputs and static args.
+          2. Build the stream master's command string from user_inputs and static args.
           3. Substitute the command and thread-count placeholders into the template.
           4. Write the filled script to stream_master.script in the job directory.
           5. Submit via _submit().
@@ -344,10 +344,18 @@ class SIMPLEBatch:
     """
 
     # class-level constants
-    ui_cmd                 = ["simple_private_exec", "prg=print_ui_json"]
+    ui_cmd                 = ["simple_exec", "prg=print_ui_json"]
     tplt_simple_motif      = "XXXSIMPLEXXX"
     tplt_simple_path_motif = "XXXSIMPLEPATHXXX"  
     tplt_nthr_motif        = "XXXNCPUXXX"
+    stream_category        = "stream"  # simple_exec runs the stream programs too; they are no batch programs
+
+    @staticmethod
+    def is_batch_program(program_meta, executable):
+        """Whether a program of the UI JSON belongs to the executable's batch programs: its executable (or
+        "all"), and not of the stream category."""
+        return (program_meta.get("executable") in (executable, "all")
+                and program_meta.get("category") != SIMPLEBatch.stream_category)
 
     def __init__(self, pckg=None):
         self.ui          = {}   # parsed UI definition dict
@@ -369,7 +377,7 @@ class SIMPLEBatch:
 
     def loadUIJSON(self):
         """
-        Populate self.ui by running simple_private_exec and parsing its JSON output.
+        Populate self.ui by running simple_exec prg=print_ui_json and parsing its JSON output.
 
         The JSON is expected to contain a "master" key whose sections (excluding
         "program") are flattened into a single user_inputs list.

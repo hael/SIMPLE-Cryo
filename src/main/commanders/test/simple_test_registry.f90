@@ -18,7 +18,7 @@ integer, parameter :: ENTRY_PROFILE = 2 ! a robustness profile only, run by test
 
 type :: test_entry
     character(len=32)   :: name     = ''     ! the CTest name
-    character(len=32)   :: prg      = ''     ! simple_test_exec test=<prg>
+    character(len=32)   :: prg      = ''     ! simple_exec test=<prg>
     character(len=64)   :: args     = ''     ! the other keys of its command line
     integer             :: nthr     = 1      ! OMP_NUM_THREADS of the entry
     integer             :: nworkers = 0      ! worker processes it starts at its busiest
@@ -49,7 +49,7 @@ character(len=48), parameter :: MINI_OUT(13) = [character(len=48) :: '*.mrc', '*
     &'2_mini_stream/*.box', '2_mini_stream/*.bin', '2_mini_stream/*.star', '2_mini_stream/*.txt', '2_mini_stream/*.simple']
 character(len=48), parameter :: SIMPTCLS_OUT(6) = [character(len=48) :: '*.mrc', '*.mrcs', '*.pdb', '*.txt', &
     &'*/*.mrc', '*/*.txt']
-! particle_sieving_2's result, its labels and the class averages of its rounds (simple_test_exec makes no execution
+! particle_sieving_2's result, its labels and the class averages of its rounds (a test run makes no execution
 ! directory: the program runs in the test's)
 character(len=48), parameter :: SIEVE2_OUT(5) = [character(len=48) :: '*.simple', 'labels_*.txt', &
     &'round_*/cavgs_iter*.mrc', 'student_by_class.txt', 'round_*_cavgs/cavgs_round_particles*.mrc']

@@ -888,7 +888,7 @@ accumulation (every plane row walked whole, `accumulate_fullrow`), with Euler an
 grids and random ones (c1, c4 and d2); windows at the half accumulators' edges and the raw
 artifact's reductions on them; the shell statistics at two teams; planted controls (the batch in
 reverse, another association order, a wrong row table, per-thread partial sums) must differ.
-`simple_test_exec test=rec3D_accum_bench` times the walk
+`simple_exec test=rec3D_accum_bench` times the walk
 and compares its words with the walk at one thread (measure-only, test policy section 1.3).
 
 Matrix-free is the oracle for kernel development. Any change to kernel

@@ -123,7 +123,7 @@ contains
                 if( ios /= 0 ) THROW_HARD('Failed to open logfile')
             end if
             ! init memory monitor
-            call mem_monitor_init(self%cline, 'simple_stream: ' // self%name%to_char())
+            call mem_monitor_init(self%cline, 'simple_exec: ' // self%name%to_char())
             call self%execute(self%cline)
             if( .not. self%logfile%is_blank() ) call fclose(logfhandle)
             call mem_monitor_finish()

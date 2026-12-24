@@ -31,7 +31,7 @@ contains
 
     ! The teacher's rows of the project's selected particles against the class averages refs at the band lp, with
     ! their features, and the student trained on them, written as the model fname with its weights beside it
-    ! (simple_private_exec). The dense table's mode and objective are set here: the student has no key of its own
+    ! (an internal program). The dense table's mode and objective are set here: the student has no key of its own
     subroutine exec_learn_class_student( self, cline )
         class(commander_learn_class_student), intent(inout) :: self
         class(cmdline),                       intent(inout) :: cline
@@ -51,7 +51,7 @@ contains
 
     ! The student's prediction for the project's selected particles under the model infile: per particle the class,
     ! its in-plane angle, the candidates holding 99% of the posterior and the confidence, and, given the class averages
-    ! refs, the alignment over the reference pass's disk (simple_private_exec). With nparts it is the master of that
+    ! refs, the alignment over the reference pass's disk (an internal program). With nparts it is the master of that
     ! many parts; a part is given its range as the master hands it (part, nparts, fromp, top, outfile)
     subroutine exec_predict_classes( self, cline )
         use simple_error, only: simple_exception

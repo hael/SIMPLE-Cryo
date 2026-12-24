@@ -27,7 +27,7 @@ SUFFIX = "_probe"
 DEFAULT_BACKUP = os.path.join(os.environ.get("TMPDIR", "/tmp"), "simple_probe_backup")
 # test-only code, as src/CMakeLists.txt excludes it without BUILD_TESTS
 TEST_ONLY = [re.compile(p) for p in (r"_tester\.[Ff]90$", r"/main/commanders/test/",
-                                      r"/main/exec/simple_test_exec[^/]*\.[Ff]90$",
+                                      r"/main/exec/simple_test_exec_[^/]*\.[Ff]90$",
                                       r"/main/apis/simple_test_exec_api\.[Ff]90$")]
 
 

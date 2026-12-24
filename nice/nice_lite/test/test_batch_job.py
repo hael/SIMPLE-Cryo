@@ -1008,7 +1008,7 @@ class BatchJobLifecycleTests(TestCase):
             disp=1,
             dirc="1_simple_stream",
             status="running",
-            pckg="simple_stream",
+            pckg="stream",
             prog="stream",
         )
         self.workspace_model.jcnt = 1

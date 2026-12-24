@@ -90,7 +90,7 @@ INTENTIONAL_NON_UI_DEFAULTS = {
         "image geometry is inferred from supplied data; the no-stack fallback is internal setup",
     ("simple_exec", "volcluster", "box"):
         "box is derived from the first input volume",
-    ("simple_stream", "pool2D", "projfile_optics"):
+    ("simple_exec", "pool2D", "projfile_optics"):
         "the optics project filename is a stream-generated artifact",
 }
 
@@ -349,7 +349,7 @@ def parse_ui_payload(raw: str) -> dict:
     first = raw.find("{")
     last = raw.rfind("}")
     if first < 0 or last < first:
-        raise ValueError("simple_private_exec did not print JSON")
+        raise ValueError("the UI executable did not print JSON")
     return json.loads(raw[first:last + 1])
 
 
@@ -457,47 +457,6 @@ def extract_router_routes(root: Path, procedures: dict[str, list[Procedure]], ex
     return routes
 
 
-def extract_stream_routes(root: Path) -> dict[str, list[dict]]:
-    """Extract direct simple_stream program-to-stage execute routes."""
-    path = root / "production" / "simple_stream.f90"
-    statements = logical_lines(path)
-    variable_types: dict[str, str] = {}
-    for statement in statements:
-        match = re.match(r"^\s*type\s*\(\s*((?:commander_)?stream_[a-z0-9_]+)\s*\)\s*::\s*([a-z_][a-z0-9_]*)", statement.text, re.IGNORECASE)
-        if match:
-            variable_types[match.group(2).lower()] = match.group(1).lower()
-    routes: dict[str, list[dict]] = {}
-    current_cases: list[str] = []
-    current_statements: list[Statement] = []
-
-    def add_case() -> None:
-        execute = next((EXECUTE_CALL.search(statement.text) for statement in current_statements
-                        if EXECUTE_CALL.search(statement.text)), None)
-        if execute is None:
-            return
-        commander_type = variable_types.get(execute.group(1).lower())
-        for name in current_cases:
-            routes.setdefault(name, []).append({
-                "router": "simple_stream",
-                "commander_type": commander_type,
-                "source": source_location(root, path, current_statements[0].line),
-                "rules": [],
-            })
-
-    for statement in statements:
-        case = CASE_STMT.match(statement.text)
-        if case:
-            if current_cases:
-                add_case()
-            current_cases = re.findall(r"'([^']+)'", case.group(1))
-            current_statements = []
-        elif current_cases:
-            current_statements.append(statement)
-    if current_cases:
-        add_case()
-    return routes
-
-
 def add_router_case(root: Path, router: Procedure, names: list[str], statements: list[Statement], variable_types: dict[str, str], routes: dict[str, list[dict]], constants: dict[str, str]) -> None:
     execute = next((EXECUTE_CALL.search(statement.text) for statement in statements if EXECUTE_CALL.search(statement.text)), None)
     forced: list[dict] = []
@@ -585,21 +544,15 @@ def make_records(root: Path, registry: dict[tuple[str, str], set[str]], bindings
     entry_cache: dict[str, tuple[list[str], list[dict]]] = {}
     router_cache: dict[str, dict[str, list[dict]]] = {}
     for (executable, program), ui_keys in sorted(registry.items()):
-        if executable not in {"simple_exec", "single_exec", "simple_stream", "simple_viewer"}:
+        if executable not in {"simple_exec", "single_exec", "simple_viewer"}:
             diagnostics.append({"severity": "info", "program": program, "message": f"{executable} is outside the command-default audit scope"})
             continue
-        if executable == "simple_stream":
-            if executable not in router_cache:
-                router_cache[executable] = extract_stream_routes(root)
-            candidates = router_cache[executable].get(program, [])
-            entry_rules = []
-        else:
-            if executable not in entry_cache:
-                entry_cache[executable] = extract_entry_rules(root, executable, constants)
-            routers, entry_rules = entry_cache[executable]
-            if executable not in router_cache:
-                router_cache[executable] = extract_router_routes(root, procedures, executable, routers, constants)
-            candidates = router_cache[executable].get(program, [])
+        if executable not in entry_cache:
+            entry_cache[executable] = extract_entry_rules(root, executable, constants)
+        routers, entry_rules = entry_cache[executable]
+        if executable not in router_cache:
+            router_cache[executable] = extract_router_routes(root, procedures, executable, routers, constants)
+        candidates = router_cache[executable].get(program, [])
         if len(candidates) != 1:
             diagnostics.append({
                 "severity": "error", "program": f"{executable}:{program}",
@@ -764,14 +717,10 @@ def collect_program_overrides(root: Path, procedures: dict[str, list[Procedure]]
                               baselines: dict[str, dict], helper_procedures: dict[str, list[Procedure]]) -> dict[tuple[str, str], dict[str, str]]:
     """Collect only exact missing-key rules; unsupported routes stay absent."""
     result: dict[tuple[str, str], dict[str, str]] = {}
-    for executable in ("simple_exec", "single_exec", "simple_stream", "simple_viewer"):
-        if executable == "simple_stream":
-            entry_rules = []
-            routes = extract_stream_routes(root)
-        else:
-            routers, entry_rules = extract_entry_rules(root, executable, constants)
-            routes = extract_router_routes(root, procedures, executable, routers, constants)
-        followed = 0
+    for executable in ("simple_exec", "single_exec", "simple_viewer"):
+        routers, entry_rules = extract_entry_rules(root, executable, constants)
+        routes = extract_router_routes(root, procedures, executable, routers, constants)
+        followed = {route["router"]: 0 for candidates in routes.values() for route in candidates}
         for program, candidates in routes.items():
             if len(candidates) != 1:
                 continue
@@ -780,7 +729,7 @@ def collect_program_overrides(root: Path, procedures: dict[str, list[Procedure]]
             execute_method = resolve_execute_method(procedures, method_name)
             if execute_method is None:
                 continue
-            followed += 1
+            followed[route["router"]] += 1
             evidence = list(entry_rules) + list(route["rules"]) + commander_rules(
                 root, execute_method, constants, helper_procedures
             )
@@ -792,9 +741,10 @@ def collect_program_overrides(root: Path, procedures: dict[str, list[Procedure]]
                     )
             if overrides:
                 result[(executable, program)] = overrides
-        if not followed:
-            # a renamed type once hid every stream program, and the interface showed the baselines instead
-            raise ValueError(f"no program of {executable} leads to a commander: the router's form changed")
+        # a renamed type once hid every stream program, and the interface showed the baselines instead
+        lost = sorted(router for router, count in followed.items() if not count)
+        if not followed or lost:
+            raise ValueError(f"no program of {executable} ({', '.join(lost)}) leads to a commander: the router's form changed")
     return result
 
 
@@ -833,7 +783,7 @@ def write_fortran_defaults(path: Path, baselines: dict[str, dict], bindings: dic
     for key, value in sorted(baseline_by_key.items()):
         lines += [f"        case({fortran_string(key)})", "            found = .true.", f"            value = {fortran_string(value)}"]
     lines += ["    end select", "    select case(trim(executable))"]
-    for executable in ("simple_exec", "single_exec", "simple_stream", "simple_viewer"):
+    for executable in ("simple_exec", "single_exec", "simple_viewer"):
         programs = [(program, values) for (exe, program), values in overrides.items() if exe == executable]
         if not programs:
             continue
@@ -887,7 +837,7 @@ def main() -> int:
         )
         output = {
             "schema_version": 1,
-            "scope": "simple_exec, single_exec, simple_stream, and simple_viewer programs emitted by the Fortran UI registry",
+            "scope": "simple_exec, single_exec, and simple_viewer programs emitted by the Fortran UI registry",
             "records": records,
             "diagnostics": diagnostics,
         }

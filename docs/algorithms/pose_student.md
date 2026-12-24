@@ -460,7 +460,7 @@ training rows. For example, the following command reports truth-pair inclusion, 
 map FSC on 1,000 unseen simulated particles.
 
 ```shell
-simple_test_exec test=pose_student student_arch=volume student_width=4 student_k=16 nthr=3
+simple_exec test=pose_student student_arch=volume student_width=4 student_k=16 nthr=3
 ```
 
 By default the unseen particles are judged against **the physical posterior's best pose**,
@@ -501,7 +501,7 @@ steps, the samples per second, the held-out prediction and the design choice.
 **`POSE_STUDENT_PREDICT`** splits predict_poses into its phases and the
 per-particle steps in thread-seconds (features, forward pass, cone, the
 reference error, the shift check, the alignment) with the team's
-utilisation and load balance. **`test=pose_student_bench`** (simple_test_exec, no CTest entry) times
+utilisation and load balance. **`test=pose_student_bench`** (`simple_exec test=`, no CTest entry) times
 the HHCNN kernels on synthetic tensors per ring count and width: the forward
 pass split into the blocks and the readout, the backward pass, a training step
 of 256 samples at one thread and at the team, the team's prediction throughput

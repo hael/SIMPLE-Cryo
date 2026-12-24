@@ -95,7 +95,7 @@ cmake --install .
 - Use local `/doc` for implementation-level guidance; use the wiki for project-level orientation.
 - Before changing scientific behavior, read the nearest policy or refactoring note.
 - For new command-line parameters, add typed support through `src/main/simple_parameters.f90` and downstream `params%...` usage.
-- Add or run the closest tests as described in `AI_notes/policies/test_environment_policy.md`: `./compile_debug.sh` runs the fast gate; `simple_test_exec test=unit_<area> suite=<sub-suite>` runs one sub-suite.
+- Add or run the closest tests as described in `AI_notes/policies/test_environment_policy.md`: `./compile_debug.sh` runs the fast gate; `simple_exec test=unit_<area> suite=<sub-suite>` runs one sub-suite.
 
 # Suggested First-Day Path
 

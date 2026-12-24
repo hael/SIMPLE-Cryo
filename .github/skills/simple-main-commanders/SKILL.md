@@ -1,12 +1,12 @@
 ---
 name: simple-main-commanders
-description: Use when working in SIMPLE's src/main/commanders subsystem, including the abstract commander_base interface (execute(cline) only), the SIMPLE, SINGLE and test commander families that own CLI program behavior, command-line normalization before params%new and child command lines, controllers that run whole programs as stages (solve3D, solve2D, refine3D_auto and refine3D_states), thin wrappers of strategy routines, worker shells, the unit-suite tables and the high-level test registry of simple_test_exec.
+description: Use when working in SIMPLE's src/main/commanders subsystem, including the abstract commander_base interface (execute(cline) only), the SIMPLE, SINGLE and test commander families that own CLI program behavior, command-line normalization before params%new and child command lines, controllers that run whole programs as stages (solve3D, solve2D, refine3D_auto and refine3D_states), thin wrappers of strategy routines, worker shells, the unit-suite tables and the high-level test registry of simple_exec test=.
 ---
 
 # `src/main/commanders`: the command objects of the CLI programs
 
 One `commander_<x>` per program, reached from the `exec/` routers and, for workers, from
-`simple_private_exec`. A commander normalizes and validates `cline`, makes the one `params`, calls a
+`simple_exec`'s internal programs. A commander normalizes and validates `cline`, makes the one `params`, calls a
 routine and ends; controllers (`exec_solve3D`, `exec_solve2D`, `exec_refine3D_workflow`,
 `refine3D_states`) sequence whole programs. Not here: a part of a stage
 another workflow runs (`strategies/parallelization`: `<x>_exec(params, build, ...)` with

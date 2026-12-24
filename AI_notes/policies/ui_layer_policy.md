@@ -282,8 +282,8 @@ The vocabulary is generated at build time by `scripts/simple_args_generator.pl`
 written in the generator itself for keys that are not `parameters` fields:
 `job_memory_per_task`, `projname`, `simple_path`, `time_per_image`,
 `user_account`, `user_email`, `user_project`, `qsys_partition`, `qsys_qos`,
-`qsys_reservation`, `job_name`, and the keys of the `simple_test_exec` front
-door (`seed_offset`, `target`, `nseeds`, `dir1`, `dir2`, `keep_outputs`). A key
+`qsys_reservation`, `job_name`, and the keys of the test front door
+(`simple_exec test=`: `seed_offset`, `target`, `nseeds`, `dir1`, `dir2`, `keep_outputs`). A key
 in neither place is rejected when it is given on the command line, whatever a
 program declares.
 
@@ -326,7 +326,8 @@ category descriptor changes CLI listings and JSON together.
 
 ### Private programs
 
-`simple_private_exec` runs the worker programs of the distributed workflows. A
+`simple_exec` runs the worker programs of the distributed workflows as internal
+programs: on a resident lane, or as `<program>_part` in a part script. A
 program that exists only there has its required keys in
 `simple_private_prgs.f90`. A private program that has the name of a public
 program (`refine2D`, `refine3D`) has no entry there: `cmdline%parse_private`
@@ -385,7 +386,7 @@ level is what tells a user how far to trust a program or an option.
 
 Every production program (`src/main/ui/simple`, `src/main/ui/single`) names
 its level in its constructor; `cli_chain` in the static gate fails on one that
-does not. The test programs of `simple_test_exec` carry none.
+does not. The test programs (`simple_exec test=`) carry none.
 
 The terminal shows the level too: `prg=list` and the usage text mark Advanced
 and Developer programs and inputs, and leave Standard ones unmarked.
@@ -528,7 +529,7 @@ stream screen looks different. That separate review is run explicitly with:
 cmake --build <build-dir> --target validate_stream_ui_contract
 ```
 
-This command protects the acquisition-facing `simple_stream` screens from an
+This command protects the acquisition-facing stream screens from an
 unreviewed change. It is a review step, not a routine JSON-format check.
 
 When the validator reports a stream-contract mismatch, the developer must:

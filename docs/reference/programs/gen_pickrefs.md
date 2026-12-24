@@ -7,7 +7,7 @@
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 
 ```text
-simple_stream prg=gen_pickrefs \
+simple_exec prg=gen_pickrefs \
   dir_target=<file> \
   nthr=<number>
 ```

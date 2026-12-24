@@ -133,7 +133,7 @@ Every queued job of the stream:
 - **The master forks a restarted stage from a multithreaded process.**
   - The memory monitor is fork-safe, and forks are made under the listener's lock.
   - Other threads (the persistent-worker server's) are still copied in whatever state they are.
-  - Proposal: start a stage by fork and `exec` of `simple_stream prg=<stage>`, with the pipe
+  - Proposal: start a stage by fork and `exec` of `simple_exec prg=<stage>`, with the pipe
     descriptors on its command line.
 - **p06 starts the pool from scratch.** A restart repeats every iteration. Until the restarted
   pool has classified a stack again, p07 holds its rows deselected. With publications on disk,

@@ -77,7 +77,7 @@ def run_workflow(adapter, args, root, cpus):
     ctx.env['SIMPLE_SEED'] = str(seed)
     if getattr(adapter, 'supervise', False):
         ctx.env['SIMPLE_CALIBRATION_SUPERVISE'] = '1'
-    binaries = [args.simple_exec] if adapter.shared and not getattr(adapter, 'requires_private', False) else [args.simple_exec, args.private_exec]
+    binaries = [args.simple_exec]
     timeout = args.solve3d_timeout if adapter.name == 'solve3D' else args.timeout
     plan = {'commander': adapter.name, 'cpus': cpus, 'repetitions': args.repeats,
             'candidate_timeout_seconds': timeout,
@@ -208,7 +208,6 @@ def add_options(parser, legacy=None):
     parser.add_argument('--simple-prefix', type=Path,
                         help='optional installation override; default: current shell environment')
     parser.add_argument('--simple-exec', type=Path)
-    parser.add_argument('--private-exec', type=Path)
     parser.add_argument('--fixture-python', help='NumPy interpreter (default: discover in the installed environment)')
     parser.add_argument('--fixture-source', choices=['simulated-workflow', 'analytic'],
                         default='analytic' if legacy else 'simulated-workflow',
@@ -295,15 +294,14 @@ def configure(args):
                     break
     args.simple_exec = resolve_executable('simple_exec', args.simple_exec, args.simple_prefix, args.execute)
     adapters = adapters_for(args)
-    args.private_exec = resolve_executable('simple_private_exec', args.private_exec, args.simple_prefix,
-                                           args.execute and any(not adapters[n].shared or getattr(adapters[n], 'requires_private', False) for n in args.workflows))
-    if args.execute and any(getattr(adapters[n], 'requires_private', False) for n in args.workflows):
+    if args.execute and any(getattr(adapters[n], 'requires_installation', False) for n in args.workflows):
         prefix = args.simple_prefix or os.environ.get('SIMPLE_PATH')
         if not prefix:
             raise ValueError('molecular calibration requires SIMPLE_PATH from the installed SIMPLE environment')
-        worker = Path(prefix).absolute() / 'bin/simple_private_exec'
-        if not worker.is_file() or not worker.samefile(args.private_exec):
-            raise ValueError('molecular calibration worker must match SIMPLE_PATH/bin/simple_private_exec; load one consistent installation')
+        installed = Path(prefix).absolute() / 'bin/simple_exec'
+        if not installed.is_file() or not installed.samefile(args.simple_exec):
+            raise ValueError('molecular calibration parts run SIMPLE_PATH/bin/simple_exec, which must be the simple_exec '
+                             'calibrated; load one consistent installation')
     if args.candidates is None:
         defaults = ['2x1','4x1','8x1','4x4','8x4'] if args.legacy and args.workflows == ['motion_correct'] else ['4x1','8x1','2x8','4x8','8x4']
         if not args.full and not args.legacy:
@@ -362,8 +360,6 @@ def calibrate(args):
                                             'small_files': args.io_small_files}}, indent=2))
         return 0
     required = [args.simple_exec]
-    if any(not adapters[n].shared or getattr(adapters[n], 'requires_private', False) for n in args.workflows):
-        required.append(args.private_exec)
     for path in required:
         if not path.is_file() or not os.access(path, os.X_OK):
             raise ValueError(f'executable unavailable: {path}')

@@ -14,7 +14,7 @@ the rules around each term.
 | `solve3D` | De novo map determination: ab initio 3D reconstruction coupled with initial 3D refinement, run as stages of `refine3D` (`src/main/solve/`). Named `abinitio3D` before 2026-10-03 |
 | `refine2D` | 2D classification: align particles to class averages and average them again; the 2D counterpart of `refine3D`. Named `cluster2D` before 2026-10-03 |
 | `solve2D` | The 2D counterpart of `solve3D`: stages of `refine2D` from no references |
-| stream | The streaming pipeline (`simple_stream`): preprocessing, picking and 2D classification as data arrive |
+| stream | The streaming pipeline (`simple_exec prg=master`): preprocessing, picking and 2D classification as data arrive |
 | sieve | The stream's particle sieve: chunks of particles classified in 2D, bad classes rejected |
 | pass | One `refine3D_exec` or `refine2D_exec`: one iteration's search over the sampled particles, in one process or one part |
 | master, worker, part | A distributed run splits the particles into `nparts` parts; each worker (`part=` given) processes one part and writes part files; the master merges them and alone writes the project |

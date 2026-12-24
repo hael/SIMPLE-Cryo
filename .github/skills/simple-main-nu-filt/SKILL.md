@@ -61,11 +61,11 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_reconstruction suite=nonuniform_filtering` (about 3 s): closed
+- `build/bin/simple_exec test=unit_reconstruction suite=nonuniform_filtering` (about 3 s): closed
   form and noise level, the label field of a two-resolution phantom, composition, the auxiliary
   member's admission and voxels, both evidence-null regimes, soft cutoffs, the tent identity and threaded repeats.
   `suite=nu_envelope_fallback` checks the fallback and bootstrap masks; `suite=density_cutoff_taper` checks both composed halves against Fourier candidates.
-- `build/bin/simple_test_exec test=lib_reconstruction suite=postprocess` checks the display, which this
+- `build/bin/simple_exec test=lib_reconstruction suite=postprocess` checks the display, which this
   folder no longer takes part in: FSC fallback, the half-pair density envelope for Guinier fitting, and a
   particle final's RELION B fit and display recipe.
 - `simple_exec prg=nu_filt3D` on a refined half-map pair before and after: `_nu_filt`, `_nu_locres`,

@@ -75,7 +75,7 @@ against RELION: the table in `AI_notes/notes/completed/ghostbuster_operators.md`
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_ori` (about 1.5 s; `suite=` orientation,
+- `build/bin/simple_exec test=unit_ori` (about 1.5 s; `suite=` orientation,
   orientation_collection, symmetry, euler_shift).
 - Slots: `test=unit_project suite=binoris`; halves: `suite=eo_partition`; pose frame, hand and
   point-group conventions: `test=unit_numerics suite=truth_metrics`; sampling: `test=rec3D_frac_update`.

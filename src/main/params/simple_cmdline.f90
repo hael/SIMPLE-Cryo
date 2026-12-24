@@ -1,7 +1,7 @@
 !@descr: the class implementing command line parsing
 module simple_cmdline
 use simple_core_module_api
-use simple_ui,         only: get_prg_ptr, get_test_prg_ptr, list_simple_prgs_in_ui, list_simple_test_prgs_in_ui,list_stream_prgs_in_ui, list_single_prgs_in_ui
+use simple_ui,         only: get_prg_ptr, get_test_prg_ptr, list_simple_prgs_in_ui, list_simple_test_prgs_in_ui, list_single_prgs_in_ui
 use simple_ui_program, only: ui_program
 use simple_args,       only: args
 use simple_fileio,     only: executable_name
@@ -75,73 +75,70 @@ contains
         type(string)               :: prgname, exec_cmd_ui, executable
         character(len=XLONGSTRLEN) :: arg
         integer                    :: i, cmdstat, cmdlen, ikey, pos, nargs_required, sz_keys_req
-        logical                    :: skip_required_keys
+        logical                    :: skip_required_keys, l_test
         ! parse command line
         self%argcnt = command_argument_count()
         call get_command(self%entire_line)
         cmdline_glob = trim(self%entire_line)
         executable = executable_name()
-        select case(executable%to_char())
-            case('simple_exec', 'single_exec', 'simple_stream', 'simple_private_exec', 'simple_viewer')
-                if( .not. str_has_substr(self%entire_line,'prg=') ) THROW_HARD('prg=flag must be set on command line')
-            case('simple_test_exec')
-                if( .not. str_has_substr(self%entire_line,'test=') ) THROW_HARD('test=flag must be set on command line')
-            case DEFAULT
-                THROW_HARD('Executable '//executable%to_char()//' not supported 1')
-        end select
-        if( DEBUG_HERE ) print *, 'executable from get_command_argument in cmdline class: ', executable%to_char()
-        ! parse program name
+        ! parse program name; a test names itself first (test=), one of the test programs whatever the executable
         call get_command_argument(1, arg, cmdlen, cmdstat)
         pos = index(arg, '=') ! position of '='
         call cmdline_err(cmdstat, cmdlen, arg, pos)
         prgname = arg(pos+1:)
+        l_test  = arg(:pos) == 'test='
+        if( .not. l_test )then
+            select case(executable%to_char())
+                case('simple_exec', 'single_exec', 'simple_viewer')
+                    if( .not. str_has_substr(self%entire_line,'prg=') ) THROW_HARD('prg=flag must be set on command line')
+                case DEFAULT
+                    THROW_HARD('Executable '//executable%to_char()//' not supported 1')
+            end select
+        endif
+        if( DEBUG_HERE ) print *, 'executable from get_command_argument in cmdline class: ', executable%to_char()
         if( DEBUG_HERE ) print *, 'prgname from command-line in cmdline class: ', prgname%to_char()
         ! obtain pointer to the program in the simple_ui specification
-        select case(executable%to_char())
-            case('simple_exec', 'single_exec', 'simple_stream', 'simple_private_exec', 'simple_viewer')
-                call get_prg_ptr(prgname, ptr2prg)
-            case('simple_test_exec')
-                call get_test_prg_ptr(prgname, ptr2prg)
-            case DEFAULT
-                THROW_HARD('Executable '//executable%to_char()//' not supported 2')
-        end select
+        if( l_test )then
+            call get_test_prg_ptr(prgname, ptr2prg)
+        else
+            call get_prg_ptr(prgname, ptr2prg)
+        endif
         if( .not. associated(ptr2prg) ) THROW_HARD(prgname%to_char()//' is not part of any executable in the code base')
         if( DEBUG_HERE ) print *, 'prgname from UI in cmdline class: ', prgname%to_char()
         exec_cmd_ui = ptr2prg%get_executable()
         if( DEBUG_HERE ) print *, 'exec_cmd from UI in cmdline class: ', exec_cmd_ui%to_char()
-        if( exec_cmd_ui%to_char() .ne. 'all' )then
+        if( .not. l_test .and. exec_cmd_ui%to_char() .ne. 'all' )then
             if( executable .ne. exec_cmd_ui )then
                 THROW_HARD(prgname%to_char()//' is not executed by '//executable%to_char()//' but by '//exec_cmd_ui%to_char())
             endif
         endif
         ! re-parse command line arguments in case of a different executable
-        select case(executable%to_char())
-            case('simple_exec','single_exec','simple_stream', 'simple_private_exec')
-                if( str_has_substr(self%entire_line, 'prg=list') )then
-                    select case(executable%to_char())
-                        case('simple_exec')
-                            call list_simple_prgs_in_ui
-                            stop
-                        case('single_exec')
-                            call list_single_prgs_in_ui
-                            stop
-                        case('simple_stream')
-                            call list_stream_prgs_in_ui
-                            stop
-                        case DEFAULT
-                            THROW_HARD('Program '//prgname%to_char()//' not supported; parse')
-                    end select
-                endif
-            case('simple_test_exec')
-                if( str_has_substr(self%entire_line, 'test=list') )then
-                    call list_simple_test_prgs_in_ui
-                    stop
-                endif
-            case('simple_viewer')
-                ! prg=list is listed by production/simple_viewer.f90 before parse
-            case DEFAULT
-                THROW_HARD('Program '//executable%to_char()//' not supported 3')
-        end select
+        if( l_test )then
+            if( str_has_substr(self%entire_line, 'test=list') )then
+                call list_simple_test_prgs_in_ui
+                stop
+            endif
+        else
+            select case(executable%to_char())
+                case('simple_exec','single_exec')
+                    if( str_has_substr(self%entire_line, 'prg=list') )then
+                        select case(executable%to_char())
+                            case('simple_exec')
+                                call list_simple_prgs_in_ui
+                                stop
+                            case('single_exec')
+                                call list_single_prgs_in_ui
+                                stop
+                            case DEFAULT
+                                THROW_HARD('Program '//prgname%to_char()//' not supported; parse')
+                        end select
+                    endif
+                case('simple_viewer')
+                    ! prg=list is listed by production/simple_viewer.f90 before parse
+                case DEFAULT
+                    THROW_HARD('Program '//executable%to_char()//' not supported 3')
+            end select
+        endif
         if( .not. associated(ptr2prg) )then
             THROW_HARD('inputted prg not supported, use prg=list to list all available programs')
         endif
@@ -154,7 +151,7 @@ contains
             call ptr2prg%print_cmdline()
             stop
         endif
-        if( self%argcnt == 1 .and. executable%to_char() /= 'simple_test_exec' .and. .not. ptr2prg%takes_no_inputs() )then
+        if( self%argcnt == 1 .and. .not. l_test .and. .not. ptr2prg%takes_no_inputs() )then
             call ptr2prg%print_cmdline()
             stop
         endif
@@ -205,9 +202,11 @@ contains
         if( sz_keys_req > 0 ) call self%check
     end subroutine parse
 
-    ! for parsing the command line arguments passed as key=val
-    subroutine parse_private( self )
-        class(cmdline), intent(inout) :: self
+    ! the command line of an internal program (key=val), checked against the keys of prgname: the program it runs,
+    ! which a <program>_part entry names without its suffix
+    subroutine parse_private( self, prgname )
+        class(cmdline),   intent(inout) :: self
+        character(len=*), intent(in)    :: prgname
         type(string),     allocatable :: keys_required(:), defined_keys(:)
         type(ui_program), pointer     :: ptr2prg => null()
         type(args)                 :: allowed_args
@@ -224,9 +223,9 @@ contains
         pos = index(arg, '=') ! position of '='
         call cmdline_err(cmdstat, cmdlen, arg, pos)
         ! obtain pointer to the program in the simple_ui specification
-        call get_prg_ptr(string(arg(pos+1:)), ptr2prg)
+        call get_prg_ptr(string(prgname), ptr2prg)
         ! decide wether to print the command line instructions or not
-        select case(trim(arg(pos+1:)))
+        select case(trim(prgname))
             case('write_ui_json','print_ui_json','print_sym_subgroups','print_ui_stream')
                 ! no command line arguments
                 return
@@ -237,7 +236,7 @@ contains
                         stop
                     endif
                     ! get required keys
-                    skip_required_keys = skip_mode_required_keys(trim(arg(pos+1:)), self%entire_line)
+                    skip_required_keys = skip_mode_required_keys(trim(prgname), self%entire_line)
                     if( skip_required_keys )then
                         sz_keys_req    = 0
                         nargs_required = 1
@@ -263,15 +262,15 @@ contains
                     endif
                 else
                     ! get required keys
-                    sz_keys_req = get_n_private_keys_required(trim(arg(pos+1:)))
+                    sz_keys_req = get_n_private_keys_required(trim(prgname))
                     if( sz_keys_req > 0 )then
-                        keys_required  = get_private_keys_required(trim(arg(pos+1:)))
+                        keys_required  = get_private_keys_required(trim(prgname))
                         nargs_required = sz_keys_req + 1 ! +1 because prg part of command line
                     else
                         nargs_required = 1
                     endif
                     if( self%argcnt < nargs_required .or. (sz_keys_req == 0 .and. self%argcnt == 1) )then
-                        call print_private_cmdline(arg(pos+1:))
+                        call print_private_cmdline(trim(prgname))
                         stop
                     else
                         ! indicate which variables are required
@@ -305,7 +304,7 @@ contains
         if( sz_keys_req > 0 ) call self%check
     end subroutine parse_private
 
-    ! parse a serialized simple_private_exec command line: a resident lane receives the private command as one
+    ! parse a serialized internal command line: a resident lane receives the internal command as one
     ! chash2str() payload instead of the process argv
     subroutine parse_private_line( self, line )
         class(cmdline),   intent(inout) :: self

@@ -66,7 +66,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_single` (about 1 s; `suite=` `atoms`, `cif2mrc`, `c_alpha_finder`,
+- `build/bin/simple_exec test=unit_single` (about 1 s; `suite=` `atoms`, `cif2mrc`, `c_alpha_finder`,
   `species`, `density`); `test=lib_single` (nightly, 20 s; `suite=` `pdb2mrc`, `density_particles`).
 - High-level, by hand with their command line in `commanders/test/simple_test_registry.f90`:
   `single_atoms_stats` and `_cdsew`/`_cdsez`/`_cdser` (10-46 s), `species_discovery` (1-2 min),

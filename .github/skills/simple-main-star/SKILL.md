@@ -67,7 +67,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_project` (2-3 s; `suite=star_file`, `star_project`,
+- `build/bin/simple_exec test=unit_project` (2-3 s; `suite=star_file`, `star_project`,
   `star_stream_export`): writers, both parallel and serial, origins in Angstrom, round trips, the
   RELION 3.0 refusal, `export_relion` poses. No high-level test imports or exports STAR files; a
   unit change needs a round trip at a pixel size other than 1 in all three sub-suites.

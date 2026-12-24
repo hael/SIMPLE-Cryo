@@ -63,7 +63,7 @@ class CalibrationChecks(unittest.TestCase):
         add_options(parser)
         return parser.parse_args(['--output', str(self.root / 'profile.json'), '--workdir', str(self.root / 'evidence'),
                                   '--workflows', workflows, '--simple-exec', sys.executable,
-                                  '--private-exec', sys.executable, '--threads', '1', '--candidates', '1x1', '--repeats', '3', '--execute'])
+                                  '--threads', '1', '--candidates', '1x1', '--repeats', '3', '--execute'])
 
     def test_standard_full_and_explicit_workloads(self):
         parser = argparse.ArgumentParser()
@@ -105,7 +105,7 @@ class CalibrationChecks(unittest.TestCase):
         with patch.dict(os.environ, {'PATH': '', 'SIMPLE_PATH': str(self.root)}):
             self.assertEqual(resolve_executable('simple_exec', required=True), executable)
             with self.assertRaisesRegex(ValueError, 'load the SIMPLE installation environment'):
-                resolve_executable('simple_private_exec', required=True)
+                resolve_executable('single_exec', required=True)
         with patch.dict(os.environ, {'PATH': '', 'SIMPLE_PATH': ''}):
             self.assertEqual(resolve_executable('simple_exec'), Path('simple_exec'))
             with self.assertRaises(ValueError):
@@ -258,14 +258,14 @@ class CalibrationChecks(unittest.TestCase):
 
     def test_image_adapter_commands_preserve_science(self):
         class Context:
-            args = argparse.Namespace(private_exec=Path('/simple_private_exec'))
+            args = argparse.Namespace(simple_exec=Path('/simple_exec'))
         for adapter, key in ((MotionAdapter(), 'mcpatch=yes'), (CtfAdapter(), 'ctfpatch=yes')):
             directory = self.root / adapter.name
             directory.mkdir()
             jobs = adapter.jobs(Context(), {'project': Path('/input.simple')}, directory, 4, 2)
             self.assertEqual(len(jobs), 2)
             for argv, cwd in jobs:
-                self.assertEqual(argv[1], 'prg=' + adapter.name)
+                self.assertEqual(argv[1], 'prg=' + adapter.name + '_part')
                 self.assertIn(key, argv)
                 self.assertIn('nthr=4', argv)
                 self.assertIn('nparts=1', argv)

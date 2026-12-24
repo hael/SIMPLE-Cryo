@@ -54,7 +54,7 @@
       "category_display_name": "Stream Workflows",
       "category_order": 10,
       "display_name": "Assign optics groups from microscope metadata",
-      "executable": "simple_stream",
+      "executable": "simple_exec",
       "groups": [
         {
           "id": "optics groups",
@@ -319,7 +319,7 @@
       "category_display_name": "Stream Workflows",
       "category_order": 10,
       "display_name": "Do a mini stream to create the opening 2D for generation of picking references",
-      "executable": "simple_stream",
+      "executable": "simple_exec",
       "groups": [
         {
           "id": "picking",
@@ -811,7 +811,7 @@
       "category_display_name": "Stream Workflows",
       "category_order": 10,
       "display_name": "Coordinate streaming jobs, metadata, and NICE communication",
-      "executable": "simple_stream",
+      "executable": "simple_exec",
       "help": "master process that forks streaming programs, collates metadata,communicates with Nice and provides job control",
       "name": "master",
       "requirements": [],
@@ -1081,7 +1081,7 @@
       "category_display_name": "Stream Workflows",
       "category_order": 10,
       "display_name": "Pick and Extract During Acquisition",
-      "executable": "simple_stream",
+      "executable": "simple_exec",
       "groups": [
         {
           "id": "picking",
@@ -1326,7 +1326,7 @@
       "category_display_name": "Stream Workflows",
       "category_order": 10,
       "display_name": "Run streaming 2D analysis as new data arrive",
-      "executable": "simple_stream",
+      "executable": "simple_exec",
       "groups": [
         {
           "id": "data",
@@ -2089,7 +2089,7 @@
       "category_display_name": "Stream Workflows",
       "category_order": 10,
       "display_name": "Run streaming preprocessing as new data arrive",
-      "executable": "simple_stream",
+      "executable": "simple_exec",
       "groups": [
         {
           "id": "data",
@@ -2401,7 +2401,7 @@
       "category_display_name": "Stream Workflows",
       "category_order": 10,
       "display_name": "Analyze Streaming 2D Data",
-      "executable": "simple_stream",
+      "executable": "simple_exec",
       "groups": [
         {
           "id": "data",
@@ -2705,7 +2705,7 @@
       "category_display_name": "Stream Workflows",
       "category_order": 10,
       "display_name": "Run streaming 3D analysis as new data arrive",
-      "executable": "simple_stream",
+      "executable": "simple_exec",
       "groups": [
         {
           "id": "data",

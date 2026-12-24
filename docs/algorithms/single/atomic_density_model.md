@@ -241,5 +241,5 @@ model fitted at the earlier sites gives 0.899, so the gain is the model's rather
   `fit_density_model` (recovery, rounds, `_FIT.mrc`, `_RES.mrc`, `_atoms.csv`, `_model.txt`, `_transfer.tsv`).
 - [The atomicity prior](https://github.com/hael/SIMPLE-Cryo/blob/master/src/main/volume/simple_rec_atomic_prior.f90): the kernels through the transfer.
 - [The loop](https://github.com/hael/SIMPLE-Cryo/blob/master/src/main/commanders/single/single_commanders_nano3D.f90): `autorefine3D_nano`.
-- Tests: `simple_test_exec test=unit_single suite=density`, `test=lib_single suite=density_particles`,
+- Tests: `simple_exec test=unit_single suite=density`, `test=lib_single suite=density_particles`,
   `test=species_discovery`, `test=unit_reconstruction suite=atomic_prior`.

@@ -44,6 +44,7 @@ contains
         call test_dealt_lane()
         call test_local_parts_run()
         call test_local_part_fails_before_sentinel()
+        call test_local_job_cancel_in_allocation()
     end subroutine run_all_qsys_ctrl_tests
 
     ! the dealing rule: the jobs go to the lanes in turn, a job has the same lane whenever it is dealt, and with
@@ -72,7 +73,7 @@ contains
         call job_descr%set('prg',  'refine3D')
         call job_descr%set('nthr', '4.0000000000000000')
         call local_obj%new()
-        call ctrl%new(string('/opt/simple/bin/simple_private_exec'), local_obj, parts, [1, NPARTS], NCUNITS, .false.)
+        call ctrl%new(string('/opt/simple/bin/simple_exec'), local_obj, parts, [1, NPARTS], NCUNITS, .false.)
         described = ctrl%assignment_line(job_descr, 2, 0, string('algndoc_'))
         same      = ctrl%assignment_line(job_descr, 2, 4, string('algndoc_'))
         other     = ctrl%assignment_line(job_descr, 2, 6, string('algndoc_'))
@@ -89,7 +90,7 @@ contains
     end subroutine test_assignment_line_threads
 
     subroutine test_part_script_bytes()
-        character(len=*), parameter           :: EXEC = '/opt/simple/bin/simple_private_exec'
+        character(len=*), parameter           :: EXEC = '/opt/simple/bin/simple_exec'
         integer,          allocatable, target :: parts(:,:)
         character(len=:), allocatable         :: cwd_glob_saved
         character(len=64) :: seed_line
@@ -118,7 +119,7 @@ contains
         call ctrl%new(string(EXEC), local_obj, parts, [1, NPARTS], NCUNITS, .false.)
         call q_descr%set('qsys_name', 'local')
         call ctrl%prep_part_jobs(job_descr, string(METADATA_EXT), q_descr, outfile_body=string('algndoc_'))
-        expected = part_script_lines('', trim(seed_line))
+        expected = part_script_lines('', trim(seed_line), .true.)
         call assert_true(file_lines_equal('distr_simple_script_2', expected), 'the local part script, line for line')
         call exec_cmdline('test -x distr_simple_script_2', exitstat=exitstat, suppress_errors=.true.)
         call assert_int(0, exitstat, 'the local part script is executable')
@@ -132,7 +133,7 @@ contains
         call ctrl%new(string(EXEC), worker_obj, parts, [1, NPARTS], NCUNITS, .false.)
         call q_descr%set('qsys_name', 'slurm_worker')
         call ctrl%prep_part_jobs(job_descr, string(METADATA_EXT), q_descr, outfile_body=string('algndoc_'))
-        expected = part_script_lines('#WRITTEN FOR EXECUTION BY SIMPLE_WORKER', trim(seed_line))
+        expected = part_script_lines('#WRITTEN FOR EXECUTION BY SIMPLE_WORKER', trim(seed_line), .false.)
         call assert_true(file_lines_equal('distr_simple_script_2', expected), 'the worker part script, line for line')
         call exec_cmdline('test -x distr_simple_script_2', exitstat=exitstat, suppress_errors=.true.)
         call assert_true(exitstat /= 0, 'the worker part script is not made executable')
@@ -145,9 +146,11 @@ contains
 
     contains
 
-        ! the expected lines of part 2 of four (particles 26-50) after the optional dispatch header
-        function part_script_lines( header, seed ) result( lines )
+        ! the expected lines of part 2 of four (particles 26-50) after the optional dispatch header; a part of the
+        ! local backend records its own process group, a dispatched one the scheduler it runs under
+        function part_script_lines( header, seed, l_local ) result( lines )
             character(len=*), intent(in) :: header, seed
+            logical,          intent(in) :: l_local
             type(string),     allocatable :: lines(:)
             character(len=*), parameter   :: REC = 'EXIT_CODE_JOB_2.job'
             integer :: n
@@ -164,11 +167,16 @@ contains
             endif
             lines(n+1) = 'cd '''//trim(CWD_GLOB)//''''
             lines(n+2) = ''
-            lines(n+3) = '{ echo $$; hostname; if [ -n "${SLURM_JOB_ID:-}" ]; then echo "slurm ${SLURM_JOB_ID}";'//&
-                &' elif [ -n "${LSB_JOBID:-}" ]; then echo "lsf ${LSB_JOBID}"; elif [ -n "${PBS_JOBID:-}" ];'//&
-                &' then echo "pbs ${PBS_JOBID}"; else echo "none 0"; fi; } > '//REC//'.tmp && mv '//REC//'.tmp '//REC
+            if( l_local )then
+                lines(n+3) = '{ echo $$; hostname; echo "local $(ps -o pgid= -p $$ | tr -d '' '')"; } > '//REC//&
+                    &'.tmp && mv '//REC//'.tmp '//REC
+            else
+                lines(n+3) = '{ echo $$; hostname; if [ -n "${SLURM_JOB_ID:-}" ]; then echo "slurm ${SLURM_JOB_ID}";'//&
+                    &' elif [ -n "${LSB_JOBID:-}" ]; then echo "lsf ${LSB_JOBID}"; elif [ -n "${PBS_JOBID:-}" ];'//&
+                    &' then echo "pbs ${PBS_JOBID}"; else echo "none 0"; fi; } > '//REC//'.tmp && mv '//REC//'.tmp '//REC
+            endif
             lines(n+4) = ''
-            lines(n+5) = EXEC//' prg=refine3D projfile=p.simple nthr=1 fromp=26 top=50 part=2 nparts=4'//&
+            lines(n+5) = EXEC//' prg=refine3D_part projfile=p.simple nthr=1 fromp=26 top=50 part=2 nparts=4'//&
                 &' outfile=algndoc_2'//METADATA_EXT//' >> SIMPLE_SUBPROC_OUTPUT 2>&1'
             lines(n+6) = 'echo $? > EXIT_CODE_JOB_2'
             lines(n+7) = ''
@@ -463,7 +471,7 @@ contains
         call move_alloc(CWD_GLOB, cwd_glob_saved)
         call assert_false(associated(persistent_worker%server), 'no persistent worker server runs before the test')
         exe    = self_exe_path()
-        worker = get_fpath(exe)//'simple_persistent_worker'
+        worker = get_fpath(exe)//'simple_exec'
         call enter_fixture('qsys worker tasks', cwd_saved, root)
         CWD_GLOB = root%to_char()
         open(newunit=funit, file=STAND_IN, status='new', action='write')
@@ -490,7 +498,7 @@ contains
         call ctrl%submit_script(string('good.sh'), exit_code_fname=string('EXIT_GOOD'))
         call assert_false(file_exists('EXIT_GONE'), 'a queued job has no status yet')
         call del_file('gone.sh')
-        call exec_cmdline('cd / && '//posix_quote(worker%to_char())//' server=127.0.0.1 port='//&
+        call exec_cmdline('cd / && '//posix_quote(worker%to_char())//' prg=persistent_worker server=127.0.0.1 port='//&
             &int2str(persistent_worker%server%get_port())//' worker_id=1 nthr=1 > '//posix_quote(root%to_char()//'/worker.log')//' 2>&1 &')
         do it = 1, NPOLLS
             if( file_exists('EXIT_GONE') .and. file_exists('EXIT_GOOD') ) exit
@@ -529,7 +537,7 @@ contains
         call assert_false(associated(persistent_worker%server), 'no persistent worker server runs')
         parts = split_nobjs_even(NPTCLS, NPARTS)
         call worker_obj%new()
-        call ctrl%new(string('simple_private_exec'), worker_obj, parts, [1, NPARTS], NCUNITS, .false.)
+        call ctrl%new(string('simple_exec'), worker_obj, parts, [1, NPARTS], NCUNITS, .false.)
         call job_descr%new(10)
         call job_descr%set('prg',  'refine3D')
         call job_descr%set('nthr', '1')
@@ -694,6 +702,123 @@ contains
         call leave_fixture(cwd_saved, root, nfail0)
     end subroutine test_async_job_record_and_fresh_dir
 
+    ! a local job started inside a scheduler's allocation (SLURM_JOB_ID set) records no scheduler id; cancelling it
+    ! ends the script and its child through its own process group and never calls scancel, which a stand-in first
+    ! in PATH would log
+    subroutine test_local_job_cancel_in_allocation()
+        use, intrinsic :: iso_c_binding, only: c_char, c_null_char
+        interface
+            function c_setenv( name, value, overwrite ) bind(C, name='setenv') result( ierr )
+                import :: c_char, c_int
+                character(kind=c_char), intent(in) :: name(*), value(*)
+                integer(c_int), value :: overwrite
+                integer(c_int) :: ierr
+            end function c_setenv
+            function c_unsetenv( name ) bind(C, name='unsetenv') result( ierr )
+                import :: c_char, c_int
+                character(kind=c_char), intent(in) :: name(*)
+                integer(c_int) :: ierr
+            end function c_unsetenv
+        end interface
+        character(len=*), parameter           :: EXIT_CODE = 'EXIT_CODE_alloc'
+        character(len=*), parameter           :: JOB_LINE  = 'sleep 600 & echo $! > child.pid; wait; true'
+        integer,          parameter           :: NPOLLS    = 500 ! ten seconds at PART_POLL_US
+        integer,          allocatable, target :: parts(:,:)
+        character(len=:), allocatable         :: cwd_glob_saved, path_saved, jobid_saved, line
+        character(len=256) :: kind_rec
+        type(qsys_local), target :: qsys_obj
+        type(qsys_ctrl) :: ctrl
+        type(chash)     :: job_descr, q_descr
+        type(string)    :: cwd_saved, root
+        integer         :: nfail0, it, plen, pid, pgid, child, ios, istat, has_setsid, funit
+        integer(c_int)  :: rc
+        logical         :: l_sent, l_gone, l_jobid_set
+        write(*,'(A)') 'test_local_job_cancel_in_allocation'
+        nfail0 = tests_failed
+        call enter_fixture('qsys_local_job_cancel', cwd_saved, root)
+        call move_alloc(CWD_GLOB, cwd_glob_saved)
+        CWD_GLOB = root%to_char()
+        ! a stand-in scancel that only logs its call, first in PATH; the allocation's id in the environment
+        call simple_mkdir(string('standin'))
+        call write_lines('standin/scancel', '#!/bin/bash', 'echo "$@" >> '''//root%to_char()//'/scancel_calls.txt''')
+        call exec_cmdline('chmod +x standin/scancel', suppress_errors=.true.)
+        call get_environment_variable('PATH', length=plen)
+        allocate(character(len=plen) :: path_saved)
+        call get_environment_variable('PATH', path_saved)
+        call get_environment_variable('SLURM_JOB_ID', length=plen, status=istat)
+        l_jobid_set = istat == 0
+        allocate(character(len=max(plen,0)) :: jobid_saved)
+        if( l_jobid_set ) call get_environment_variable('SLURM_JOB_ID', jobid_saved)
+        rc = c_setenv('PATH'//c_null_char, root%to_char()//'/standin:'//path_saved//c_null_char, 1_c_int)
+        rc = c_setenv('SLURM_JOB_ID'//c_null_char, '4242'//c_null_char, 1_c_int)
+        ! one asynchronous job on the local backend: a script whose child sleeps
+        call qsys_obj%new()
+        parts = split_nobjs_even(NPTCLS, NPARTS)
+        call ctrl%new(string(JOB_LINE), qsys_obj, parts, [1, NPARTS], NCUNITS, .false.)
+        call job_descr%new(4)
+        call job_descr%set('prg', 'none')
+        call q_descr%new(4)
+        call q_descr%set('qsys_name', 'local')
+        call ctrl%generate_script(job_descr, q_descr, string(JOB_LINE), string('alloc_job.sh'),&
+            &outfile=string('alloc_job.log'), exit_code_fname=string(EXIT_CODE))
+        call ctrl%submit_script(string('alloc_job.sh'), exit_code_fname=string(EXIT_CODE))
+        do it = 1, NPOLLS
+            if( file_exists(EXIT_CODE//JOB_INFO_EXT) .and. file_exists('child.pid') ) exit
+            rc = c_usleep(PART_POLL_US)
+        end do
+        pid      = 0
+        child    = 0
+        pgid     = -1
+        kind_rec = ''
+        open(newunit=funit, file=EXIT_CODE//JOB_INFO_EXT, status='old', action='read', iostat=ios)
+        if( ios == 0 )then
+            read(funit,*,iostat=ios) pid
+            if( ios == 0 ) read(funit,*,iostat=ios)
+            if( ios == 0 ) read(funit,*,iostat=ios) kind_rec, pgid
+            close(funit)
+        endif
+        call assert_true(ios == 0 .and. pid > 0, 'the local job recorded itself')
+        call assert_string_eq('local', string(trim(kind_rec)), 'it records no scheduler id it inherits')
+        call exec_cmdline('command -v setsid > /dev/null', suppress_errors=.true., exitstat=has_setsid)
+        if( has_setsid == 0 ) call assert_int(pid, pgid, 'it records its own process group, which its script leads')
+        if( file_exists('child.pid') )then
+            line = file_text('child.pid')
+            read(line,*,iostat=ios) child
+        endif
+        call assert_true(child > 0, 'the job started its child')
+        ! the cancel
+        l_sent = cancel_queued_job(string(EXIT_CODE))
+        call assert_true(l_sent, 'the running local job is sent a cancel')
+        l_gone = .false.
+        do it = 1, NPOLLS
+            call exec_cmdline('kill -0 '//int2str(pid)//' 2> /dev/null || kill -0 '//int2str(child)//' 2> /dev/null',&
+                &suppress_errors=.true., exitstat=istat)
+            l_gone = istat /= 0
+            if( l_gone ) exit
+            rc = c_usleep(PART_POLL_US)
+        end do
+        call exec_cmdline('kill -0 '//int2str(child)//' 2> /dev/null', suppress_errors=.true., exitstat=istat)
+        l_gone = l_gone .and. istat /= 0
+        call assert_true(l_gone, 'its script and its child end')
+        call assert_false(file_exists('scancel_calls.txt'), 'and scancel is never called')
+        ! nothing of the job is left running, whatever the checks found
+        if( pid > 0 ) call exec_cmdline('kill -KILL -- -'//int2str(pid)//' '//int2str(pid)//' 2> /dev/null',&
+            &suppress_errors=.true.)
+        if( child > 0 ) call exec_cmdline('kill -KILL '//int2str(child)//' 2> /dev/null', suppress_errors=.true.)
+        rc = c_setenv('PATH'//c_null_char, path_saved//c_null_char, 1_c_int)
+        if( l_jobid_set )then
+            rc = c_setenv('SLURM_JOB_ID'//c_null_char, jobid_saved//c_null_char, 1_c_int)
+        else
+            rc = c_unsetenv('SLURM_JOB_ID'//c_null_char)
+        endif
+        call move_alloc(cwd_glob_saved, CWD_GLOB)
+        call ctrl%kill
+        call qsys_obj%kill
+        call job_descr%kill
+        call q_descr%kill
+        call leave_fixture(cwd_saved, root, nfail0)
+    end subroutine test_local_job_cancel_in_allocation
+
     ! writes up to three lines to fname
     subroutine write_lines( fname, line1, line2, line3 )
         character(len=*),           intent(in) :: fname, line1
@@ -718,7 +843,7 @@ contains
         if( present(stream) ) sstream = stream
         call qsys_obj%new()
         parts = split_nobjs_even(NPTCLS, NPARTS)
-        call ctrl%new(string('simple_private_exec'), qsys_obj, parts, [1, NPARTS], NCUNITS, sstream)
+        call ctrl%new(string('simple_exec'), qsys_obj, parts, [1, NPARTS], NCUNITS, sstream)
     end subroutine make_ctrl
 
     ! the whole text of a small file, lines joined by blanks ('' when it cannot be read)
@@ -808,7 +933,7 @@ contains
         end do
         call assert_int(0, nmissing, 'prep_part_jobs writes one script per partition')
         txt = file_text('distr_simple_script_2')
-        call assert_true(index(txt, 'simple_private_exec') > 0 .and. index(txt, 'prg=refine2D') > 0, &
+        call assert_true(index(txt, 'simple_exec') > 0 .and. index(txt, 'prg=refine2D') > 0, &
             &'a partition script runs the executable with the job description')
         call assert_true(index(txt, 'fromp=26') > 0 .and. index(txt, 'top=50') > 0 .and. index(txt, 'part=2') > 0 &
             &.and. index(txt, 'nparts=4') > 0, 'the second partition script carries particles 26-50 of four parts')
@@ -838,7 +963,7 @@ contains
         call job_descr%set('nthr', '2')
         call q_descr%new(10)
         call q_descr%set('qsys_name', 'local')
-        call ctrl%generate_script(job_descr, q_descr, string('simple_private_exec'), string(SNAME2), &
+        call ctrl%generate_script(job_descr, q_descr, string('simple_exec'), string(SNAME2), &
             &outfile=string('test_single_output_2.log'), exit_code_fname=string('test_exit_code_2'))
         call assert_true(file_exists(SNAME2), 'a single-job script is written from a job description')
         call assert_true(index(file_text(SNAME2), 'prg=refine2D') > 0, 'the single-job script carries the job description')
@@ -879,7 +1004,7 @@ contains
         end do
         call q_descr%new(10)
         call q_descr%set('qsys_name', 'local')
-        call ctrl%generate_script(jobs, q_descr, string('simple_private_exec'), string(SNAME), string('test_multi_output_4.log'))
+        call ctrl%generate_script(jobs, q_descr, string('simple_exec'), string(SNAME), string('test_multi_output_4.log'))
         call assert_true(file_exists(SNAME), 'a multi-job script is written')
         txt = file_text(SNAME)
         call assert_true(index(txt, 'ncls=50') > 0 .and. index(txt, 'ncls=100') > 0 .and. index(txt, 'ncls=150') > 0, &
@@ -887,7 +1012,7 @@ contains
         call assert_true(index(txt, 'EXIT_CODE') == 0, 'without an exit-status file, no status is written')
         call del_file(SNAME)
         ! with an exit-status file: the job records itself, a failed job ends the script with its status
-        call ctrl%generate_script(jobs, q_descr, string('simple_private_exec'), string(SNAME), string('test_multi_output_4.log'),&
+        call ctrl%generate_script(jobs, q_descr, string('simple_exec'), string(SNAME), string('test_multi_output_4.log'),&
             &exit_code_fname=string('test_multi_EXIT_CODE'))
         txt = file_text(SNAME)
         call assert_true(index(txt, 'test_multi_EXIT_CODE'//JOB_INFO_EXT) > 0, 'the multi-job script records the job')

@@ -75,7 +75,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_image` (about 1 s; `suite=` image, masks, binary_image,
+- `build/bin/simple_exec test=unit_image` (about 1 s; `suite=` image, masks, binary_image,
   fourier_iterator, ctf, segmentation, ...). Elsewhere: `unit_numerics suite=shift_search` (ft_expanded),
   `unit_reconstruction suite=wave_field`, `wave_imaging`, `observation_noise`, `wave_simulation`.
 - Polarizer or projector: `unit_pftc_align2D3D suite=polar_correlation`, `unit_cart_align3D

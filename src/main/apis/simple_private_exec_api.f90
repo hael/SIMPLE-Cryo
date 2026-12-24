@@ -1,17 +1,7 @@
-!@descr: Aggregated public API for simple_private_exec.
+!@descr: Aggregated public API of simple_exec's internal programs and resident lanes (simple_private_exec_driver)
 !
-! This module centralizes all commander types used by the simple_private_exec
-! front-end. It:
-!  - USEs the various simple_commanders_* modules
-!
-! simple_private_exec should depend only on this module (plus simple_exec_helpers),
-! rather than on individual simple_commanders_* modules. To add a new
-! command:
-!  1. USE its defining simple_commanders_* module here.
-!  2. Add the corresponding commander_* symbol to the PUBLIC list.
-!  3. Declare a type(commander_...) variable in dispatch_private_prg
-!     (production/simple_private_exec_driver.f90) and wire it into its
-!     SELECT CASE(prg).
+! The commanders the internal dispatch runs. An internal program's commander is imported here, named in the
+! only-list of simple_private_exec_driver and given a case in its dispatch_private_prg.
 module simple_private_exec_api
 use simple_core_module_api
 use simple_cmdline,      only: cmdline, cmdline_err

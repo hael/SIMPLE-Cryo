@@ -39,8 +39,8 @@ If fractional update or probabilistic sampling is involved, also read
 - `solve2D_chunks`: `commander_solve2D_chunks` in `simple_commanders_solve2D` runs one `solve2D` per
   stack-bound subset; its chunk type is `solve2D_chunk` (`src/main/solve/simple_solve2D_chunk.f90`).
 - `refine2D`: public `simple_exec` program (`commander_refine2D`), shared
-  memory or the distributed master with `nparts`; `simple_private_exec
-  prg=refine2D_distr` is the same commander. `simple_private_exec prg=refine2D`
+  memory or the distributed master with `nparts`; `simple_exec
+  prg=refine2D_distr` is the same commander. `simple_exec prg=refine2D_part`
   is the per-partition worker (`commander_refine2D_distr_worker`).
 - `simple_refine2D_strategy`: execution mode, iteration control, shared-memory
   restoration (`restore_cavgs_inmem`), the one convergence decision of both
@@ -136,7 +136,7 @@ If fractional update or probabilistic sampling is involved, also read
 
 ## Tests
 
-`simple_test_exec test=unit_pftc_align2D3D` (`2D probability table`, `3D probability table`),
+`simple_exec test=unit_pftc_align2D3D` (`2D probability table`, `3D probability table`),
 `test=unit_numerics` (`random draws`) and `test=unit_reconstruction` (`class-average carry-over`); for behaviour, a
 `solve2D` run in shared memory and distributed.
 

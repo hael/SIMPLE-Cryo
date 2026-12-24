@@ -1,4 +1,4 @@
-!@descr: Aggregated public API for simple_test_exec
+!@descr: Aggregated public API of the tests simple_exec runs (test=)
 module simple_test_exec_api
 use simple_core_module_api
 use simple_exec_helpers,        only: script_exec

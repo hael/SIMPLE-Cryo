@@ -1,4 +1,4 @@
-!@descr: module defining the user interfaces for highlevel test programs in the simple_test_exec suite
+!@descr: module defining the user interfaces for the highlevel test programs that simple_exec runs (test=)
 module simple_test_ui_highlevel
 use simple_ui_modules
 implicit none
@@ -120,7 +120,7 @@ contains
             &'validate mini-stream with the embedded 6VXX and 1JXY systems',&
             &'runs molecular 6VXX and 1JXY suites and validates CTF recovery, picking, extraction, '//&
             &'solve2D class averages, and shape ranking',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Mini Stream Validation') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         call mini_stream%add_input(UI_PARM, 'suite', 'str', 'Run one molecular suite', &
@@ -140,7 +140,7 @@ contains
             &'and CTF parameter bounds against deterministic inputs; a mixture of three states with given '//&
             &'populations (exact counts, each image from its own state''s volume); and the multi-state test '//&
             &'fixture in its families and modes, its cache and the point groups of its truths',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Particle Simulation Validation') ! requires sp_project
         ! add to ui_hash
         call add_ui_program('simulate_particles', simulate_particles, tsttab, UI_CATEGORY)
@@ -154,7 +154,7 @@ contains
             &'validate solve3D_addon end to end on simulated particles',&
             &'solve3D on a seeded subset of simulated particles of a symmetry-broken 6VXX map, then '//&
             &'solve3D_addon on all of them, checked against the simulation truth (poses, map) and the base run',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='solve3D Add-On Validation') ! requires sp_project
         call solve3D_addon%add_input(UI_PARM, 'suite', 'str', 'Run one integration case', &
             &'all (default) runs the complete gate; nu_final runs only the add-on''s particle final under '//&
@@ -169,7 +169,7 @@ contains
             &'solve3D_addon_snapshots',&
             &'generate cumulative projects for solve3D_addon stream tests',&
             &'splits all input particle images into append-only physical stacks and writes snapshot1.simple through snapshotN.simple',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.true., display_name='solve3D Add-On Snapshots')
         call solve3D_addon_snapshots%add_input(UI_PARM, 'nptcls_base', 'num', 'Base particle count', &
             &'Particles in snapshot1 and the parent solve3D run', 'particles', .true., 0.)
@@ -187,7 +187,7 @@ contains
             &'refine3D refine=cont (euclid, cc, distributed) and all three refine3D_auto modes on 1 000 simulated 1JYX '//&
             &'particles from poses perturbed by 15 degrees and 2 pixels, and as the continuation of a polar refine3D_auto, '//&
             &'checked against the simulation truth',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Continuous Refinement Validation') ! requires sp_project
         call cont_refine3D_1jxy%add_input(UI_PARM, 'suite', 'str', 'Run one integration case', &
             &'all (default) runs the complete gate; nu_handoff runs only verified NU-bundle continuation; '//&
@@ -207,7 +207,7 @@ contains
             &'predict_poses on the blank test half, refine3D refine=prob_neigh prob_neigh_mode=geom from the students'' '//&
             &'cones and the coarse cells, the half reconstructed: the route''s and the fold''s contracts, the fallback '//&
             &'identical to a search without student records, the reads against the truth reported',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Pose Student Validation') ! requires sp_project
         call pose_student%add_input(UI_SRCH, 'student_arch', 'multi', 'Pose student architecture', &
             &'Architecture tested on the simulated split halves(hhcnn|radial|volume){hhcnn}', '', .false., 'hhcnn', &
@@ -230,7 +230,7 @@ contains
             &'center_ptcls on 2 000 simulated beta-galactosidase particles whose project holds no shift: every particle '//&
             &'centred in both fields with a width, nothing else changed, every shift within the disk, the centring '//&
             &'better than the planted error; the residual against the planted shifts reported',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Particle Centring Validation') ! requires sp_project
         call add_ui_program('center_ptcls', center_ptcls, tsttab, UI_CATEGORY)
     end subroutine new_center_ptcls
@@ -244,7 +244,7 @@ contains
             &'student trained on it, center_ptcls on all, the unseen half predicted and searched densely; the model reads '//&
             &'back, every unseen particle carries a prediction, the student agrees with the dense pass above chance; the '//&
             &'reads reported',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Class Student Validation') ! requires sp_project
         call add_ui_program('class_student', class_student, tsttab, UI_CATEGORY)
     end subroutine new_class_student
@@ -257,7 +257,7 @@ contains
             &'particle_sieving_2 on 2 000 simulated beta-galactosidase particles cut into 20 stacks: a seed of five, '//&
             &'batches of 300, a greedy round every two batches, the CNN fixture at a frozen threshold; the batches, the '//&
             &'rounds and the accepted particles gated, the junk classes per round reported; the run directory kept',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Particle Sieving 2 Validation') ! requires sp_project
         call add_ui_program('particle_sieving_2_mini', particle_sieving_2, tsttab, UI_CATEGORY)
     end subroutine new_particle_sieving_2
@@ -274,7 +274,7 @@ contains
             &'class products and rotation scores, the passes and the steps, and the step''s chunks against the team. '//&
             &'A measurement with no thresholds and no CTest entry: rows to BENCH/POSE_STUDENT_KERNELS_BENCH.txt '//&
             &'(docs/algorithms/pose_student.md)',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Pose Student Kernel Benchmark') ! requires sp_project
         call pose_student_bench%add_input(UI_PARM, 'nspace', 'num', 'Directions', &
             &'Directions of the student grid; the classes are its mirror pairs', '# directions{1000}', .false., 1000.)
@@ -294,7 +294,7 @@ contains
             &'A measurement with no thresholds and no CTest entry: run directories, BENCH/ and the pose errors '//&
             &'(metrics.tsv) stay in ./cont_refine3D_bench '//&
             &'(AI_notes/notes/completed/cont_lm_acceleration.md, section 6.3)',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Continuous Refinement Benchmark') ! requires sp_project
         call cont_refine3D_bench%add_input(UI_PARM, 'suite', 'str', 'Regime', &
             &'Run one regime: local or capture; final or final_planted (the particle final on 1JYX at its poses); '//&
@@ -328,7 +328,7 @@ contains
             &'A measurement with no thresholds and no CTest entry: rows are appended to ./polar_matching_bench.tsv '//&
             &'(./polar_matching_check.tsv for suite=check) '//&
             &'(AI_notes/notes/completed/polar_matching_layout_bench.md)',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Polar Matching Benchmark') ! requires sp_project
         call polar_matching_bench%add_input(UI_PARM, 'suite', 'str', 'Layout', &
             &'Run one layout (per_pair, replica, blocked, states_inner, matrix, matrix_t, block_prod: production''s '//&
@@ -379,7 +379,7 @@ contains
             &'measurement with no thresholds and no '//&
             &'CTest entry: rows are appended to ./rec3D_accum_bench.tsv '//&
             &'(AI_notes/notes/completed/pcg_batch_accumulation.md)',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='PCG Accumulation Benchmark') ! requires sp_project
         call rec3D_accum_bench%add_input(UI_PARM, 'suite', 'str', 'Orientation fixture', &
             &'Run one fixture of plane normals: uniform (uniformly random), top (within 10 degrees of the third lattice '//&
@@ -412,7 +412,7 @@ contains
             &'from a single-state solution; the state labels, the maps (docked in both hands) and the poses '//&
             &'checked against the simulation truth, with shuffled-label and duplicated-maps controls; the solve3D '//&
             &'route from the particles is held to floors, the other two are robustness profiles',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Multi-State Workflow Validation') ! requires sp_project
         call multistate_workflows%add_input(UI_PARM, 'suite', 'str', 'Sub-suite', &
             &'Select ptcl_consensus for the particle consensus command or a workflow such as cavgs, shc or states. '//&
@@ -434,7 +434,7 @@ contains
             &'cache), with exact state counts and the project each mode promises; the compositional and '//&
             &'conformational beta-galactosidase states, each truth holding its declared point group and not the next '//&
             &'larger one',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Multi-State Fixture Validation') ! requires sp_project
         call state_fixture%add_input(UI_COMP, nthr, required_override=.false.)
         ! add to ui_hash
@@ -449,7 +449,7 @@ contains
             &'validate simulated workflows for embedded 6VXX and 1JXY systems',&
             &'runs one molecular suite through preprocessing and initial-model reconstruction, then validates map quality and profiles pose recovery; '//&
             &'1jxy uses a two-orbit D2-preserving fiducial reference and repeats solve3D over two worker processes from the same input and seed',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Simulated Workflow Validation') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! parameter input/output
@@ -479,7 +479,7 @@ contains
             &'kernel against matrix-free operator, kernel invariants and preconditioner, streaming and raw '//&
             &'reduction, deapodization, symmetry replication, relative lambda, cropped accumulators, ML prior, '//&
             &'cropped observations and support semantics (AI_notes/policies/3D/reconstruct3D_policy.md, section 9).',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='PCG Reconstruction Validation') ! requires sp_project
         ! add to ui_hash
         call add_ui_program('rec3D_solve', rec3D_solve, tsttab, UI_CATEGORY)
@@ -500,7 +500,7 @@ contains
             &'A measurement with no thresholds and no CTest entry: rows are appended to ./rec3D_precond_bench.tsv, the '//&
             &'half pairs'' FSC to ./rec_precond_fsc.tsv and the comparisons to ./rec_precond_compare.tsv '//&
             &'(AI_notes/notes/completed/float32_kernels_and_pcg_precond.md, decision 9)',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='PCG Preconditioner Benchmark') ! requires sp_project
         call rec3D_precond_bench%add_input(UI_PARM, 'suite', 'str', 'Suite', &
             &'control: a fully covered set at box 32 (4 x box plane normals on a golden-angle spiral over the '//&
@@ -542,7 +542,7 @@ contains
             &'unaries, labels, composition) of the host are compared with the double-precision reference; '//&
             &'suite=plants requires each planted error of the reference to be caught. No CTest entry: rows are '//&
             &'written to ./metrics.tsv',&
-            &'simple_test_exec',& ! executable
+            &'simple_exec test=',& ! executable
             &.false., display_name='Master Step Reference')
         call master_step_reference%add_input(UI_PARM, 'dir', 'dir', 'Fixture', &
             &'The directory of one saved iteration', 'directory', .true., '')
@@ -563,7 +563,7 @@ contains
             &'every populated state/half into two '//&
             &'deterministic complementary subsets. Validates raw (B,D) additivity, u/f continuation '//&
             &'weighting, full-mass ensemble preservation, and continuation artifact replay.',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.false., display_name='PCG Fractional Update Validation')
         call rec3D_frac_update%add_input(UI_PARM, 'box_crop', 'num', 'Reconstruction box', &
             &'Even Fourier-cropped reconstruction box; native project geometry remains authoritative', &
@@ -595,7 +595,7 @@ contains
             &'capture and enrichment, half-map correlation inside and outside the mask, the masked FSC with and without '//&
             &'phase randomization, cFAR and the NU handoff low-pass. Writes automask_modes_stats.txt. Measurement only, '//&
             &'no thresholds.',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.false., display_name='Density Automask Measurement')
         call automask_modes%add_input(UI_IMG, 'vol1', 'file', 'Odd volume',  'Odd half-map',  'e.g. vol_odd.mrc',  .true., '')
         call automask_modes%add_input(UI_IMG, 'vol2', 'file', 'Even volume', 'Even half-map', 'e.g. vol_even.mrc', .true., '')
@@ -615,7 +615,7 @@ contains
             &'single_atoms_stats',&
             &'SINGLE nanoparticle atom statistics',&
             &'validates species-free atom detection, the products of the atomic density model and the statistics of atoms_stats with the element against a simulated nanoparticle',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.false., display_name='SINGLE Atom Statistics Test')
         call single_atoms_stats%add_input(UI_PARM, 'smpd', 'num', 'Sampling distance', &
             &'Distance between neighbouring pixels in Angstroms', 'pixel size in Angstroms{0.358}', .false., 0.358)
@@ -630,7 +630,7 @@ contains
             &'species_discovery',&
             &'species discovery in atom detection',&
             &'validates detect_atoms and then detect_atomic_species (the residual recovery of weak atoms, the species list and the class call) on Pt, Pt/Ni and Pt/Al nanoparticles rendered with element kernels and surface B factors, and the atomic density model of detect_atoms on a Pt particle rendered by the model',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.false., display_name='Species Discovery Test')
         call species_discovery%add_input(UI_COMP, nthr)
         call add_ui_program('species_discovery', species_discovery, tsttab, UI_CATEGORY)
@@ -644,7 +644,7 @@ contains
             &'runs focused Pt, random-site Pt/Ni and CdSeW nanoparticle suites and validates each final map against its known truth; fcc runs '//&
             &'trajectory_solve3D and checks that its gates lose at most 5% of the frames, '//&
             &'alloy and wurtzite run the stages by hand with the atomicity-prior refinement',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.false., display_name='SINGLE Workflow Validation')
         call single_workflow%add_input(UI_PARM, 'suite', 'multi', 'Nanoparticle suite', &
             &'The simulated nanoparticle: fcc (platinum), alloy (FCC with a random quarter Ni), or wurtzite (CdSe); '//&
@@ -659,7 +659,7 @@ contains
         class(ui_hash), intent(inout) :: tsttab
         call stream_preproc%new('stream_preproc', 'stream-preproc', &
             &'generates five synthetic movies and validates streaming motion-correction and CTF outputs', &
-            &'simple_test_exec', .false., display_name='Stream Preprocessing Validation')
+            &'simple_exec test=', .false., display_name='Stream Preprocessing Validation')
         call add_ui_program('stream_preproc', stream_preproc, tsttab, UI_CATEGORY)
     end subroutine new_stream_preproc
 
@@ -667,7 +667,7 @@ contains
         class(ui_hash), intent(inout) :: tsttab
         call stream_chains%new('stream_chains', 'stream-chains', &
             &'runs worker-backed sieve-to-3D and full p01-p07 movie stream chains and validates their state maps against truth', &
-            &'simple_test_exec', .false., display_name='Stream Chain Validation')
+            &'simple_exec test=', .false., display_name='Stream Chain Validation')
         call stream_chains%add_input(UI_PARM, 'suite', 'str', 'Run one chain', &
             &'Choose sieve_to_3d or movies_to_3d for a focused run; list prints the accepted names', &
             &'chain name{sieve_to_3d|movies_to_3d|list}', .false., 'sieve_to_3d')
@@ -685,7 +685,7 @@ contains
             &'then runs cls_expansion and refine3D_states_cavgs on three beta-galactosidase states in exact views '//&
             &'and checks the class-average '//&
             &'states against truth',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.false., display_name='FLEX PCA Workflow Validation')
         call flex_pca_blobs%add_input(UI_COMP, nthr)
         call add_ui_program('flex_pca_blobs', flex_pca_blobs, tsttab, UI_CATEGORY)
@@ -699,7 +699,7 @@ contains
             &'state weight set equal to the hard labels',&
             &'publishes a 0/1 state weight set equal to the project''s hard state labels, for weighted '//&
             &'reconstruct3D comparisons against hard runs',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.true., display_name='Write Hard-Label State Weights')
         call write_state_weights_labels%add_input(UI_SRCH, nstates)
         call add_ui_program('write_state_weights_labels', write_state_weights_labels, tsttab, UI_CATEGORY)
@@ -708,7 +708,7 @@ contains
             &'fractional state weight set from the hard labels',&
             &'publishes a fractional state weight set: 0.7 on each particle''s labelled state and 0.3 spread over '//&
             &'the other states, for fractional reconstruct3D tests',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.true., display_name='Write Mixed State Weights')
         call write_state_weights_mixed%add_input(UI_SRCH, nstates)
         call add_ui_program('write_state_weights_mixed', write_state_weights_mixed, tsttab, UI_CATEGORY)
@@ -723,7 +723,7 @@ contains
             &'process in its own session with its deadline, packed so that the peak CPU reservations of the running '//&
             &'entries stay within ncunits= cores; writes nightly_report.tsv (one row per entry and gate metric, with '//&
             &'outcome, wall time and peak CPU use) and fails if an entry or a gate failed',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.false., display_name='Nightly Test Suite')
         call nightly%add_input(UI_PARM, 'ncunits', 'num', 'Core budget', &
             &'Cores the running entries may reserve together{the processors of the machine}', '# cores', .false., 0.)
@@ -741,7 +741,7 @@ contains
             &'of the test dispatcher packed within ncunits= cores, and writes per entry and thread count the '//&
             &'distribution of every gate metric (runs, median, robust spread, worst, failure rate against its floor); '//&
             &'with dir1= and dir2= it compares two profile directories instead',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.false., display_name='Test Robustness Profile')
         call profile%add_input(UI_PARM, 'target', 'str', 'Registry entry', &
             &'The registry entries to profile, comma-separated, or all', 'entry', .false., '')
@@ -776,7 +776,7 @@ contains
             &'solve3D_manifest.txt and the paths of its artifacts, the layout digest of sigma2_state.bin; project '//&
             &'files by the records of their particle and class segments); writes identity_report.txt and fails on '//&
             &'any difference',&
-            &'simple_test_exec',&
+            &'simple_exec test=',&
             &.false., display_name='Test Run Identity')
         call identity%add_input(UI_PARM, 'target', 'str', 'Registry entry', &
             &'The registry entry whose declared outputs are compared', 'entry', .true., '')

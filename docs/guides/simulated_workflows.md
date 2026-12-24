@@ -1,6 +1,6 @@
 # Simulated Validation Workflows
 
-`simple_test_exec` provides built-in molecular workflows that generate their
+`simple_exec test=` provides built-in molecular workflows that generate their
 own simulation data, run production processing stages, and check results
 against known truth. Use these workflows to validate a processing chain.
 
@@ -12,15 +12,14 @@ For simulation commands that operate on your own inputs, see
 
 | Goal | Command | Starting point and result |
 | --- | --- | --- |
-| Process simulated movies through initial 3D reconstruction | `simple_test_exec test=simulated_workflow suite=6vxx` | Embedded molecular model; movies, a SIMPLE project, 2D classes, and a validated 3D map |
-| Process synthetic micrographs through 2D classification | `simple_test_exec test=mini_stream suite=6vxx` | Embedded molecular model; aligned average micrographs, CTF estimates, extracted particles, and validated 2D classes |
+| Process simulated movies through initial 3D reconstruction | `simple_exec test=simulated_workflow suite=6vxx` | Embedded molecular model; movies, a SIMPLE project, 2D classes, and a validated 3D map |
+| Process synthetic micrographs through 2D classification | `simple_exec test=mini_stream suite=6vxx` | Embedded molecular model; aligned average micrographs, CTF estimates, extracted particles, and validated 2D classes |
 
 ## Before running
 
 Use a SIMPLE installation with the environment configured as described in
-[Installation](../installation.md). Keep `simple_test_exec`, `simple_exec`,
-and `simple_private_exec` on `PATH`, because workflow stages can launch
-worker processes.
+[Installation](../installation.md). Keep `simple_exec` on `PATH`; workflow stages
+launch it again as worker processes.
 
 Run the examples in a dedicated working directory with the local queue:
 
@@ -41,8 +40,8 @@ fixture settings.
 List the accepted suites, then run the molecular system:
 
 ```shell
-simple_test_exec test=simulated_workflow suite=list
-simple_test_exec test=simulated_workflow suite=6vxx
+simple_exec test=simulated_workflow suite=list
+simple_exec test=simulated_workflow suite=6vxx
 ```
 
 | Suite | Embedded molecule | Symmetry in this workflow |
@@ -61,7 +60,7 @@ The suite performs these stages:
 The default picker is `picker=segdiam`. To exercise reference picking, run:
 
 ```shell
-simple_test_exec test=simulated_workflow suite=6vxx picker=new
+simple_exec test=simulated_workflow suite=6vxx picker=new
 ```
 
 `picker=new` uses the generated reprojections as picking references and also
@@ -99,9 +98,9 @@ reconstruction with the generating model; it is distinct from a half-map FSC.
 For a workflow that starts from micrographs and ends with 2D classes:
 
 ```shell
-simple_test_exec test=mini_stream suite=list
-simple_test_exec test=mini_stream suite=6vxx
-simple_test_exec test=mini_stream suite=1jxy
+simple_exec test=mini_stream suite=list
+simple_exec test=mini_stream suite=6vxx
+simple_exec test=mini_stream suite=1jxy
 ```
 
 Omitting `suite=` runs both molecular suites. Each suite generates six
@@ -126,12 +125,12 @@ Successful validation reports `PASS: mini_stream ...` in the log.
 
 ## Related validation suites
 
-`simple_test_exec test=simulate_particles` validates reprojection and
+`simple_exec test=simulate_particles` validates reprojection and
 particle simulation against an embedded 6VXX fixture.
-`simple_test_exec test=stream_preproc` exercises simulated movies through
+`simple_exec test=stream_preproc` exercises simulated movies through
 streaming preprocessing and local worker jobs.
 
 The molecular workflows also have CTest entries named
 `simulated_workflow_6vxx`, `simulated_workflow_1jxy`, `mini_stream_6vxx`, and
 `mini_stream_1jxy`. They carry the `highlevel` label and run only when
-selected explicitly. `simple_test_exec test=list` lists every registered test.
+selected explicitly. `simple_exec test=list` lists every registered test.

@@ -145,8 +145,7 @@ def _collect_programs(
         if not isinstance(program_meta, dict):
             continue
 
-        executable = program_meta.get("executable")
-        if executable not in (executable_name, "all"):
+        if not SIMPLEBatch.is_batch_program(program_meta, executable_name):
             continue
 
         sections = []
@@ -227,7 +226,7 @@ def _get_batch_program(batchui, package, program):
     program_meta = program_cfg.get("program")
     if not isinstance(program_meta, dict):
         return None
-    if program_meta.get("executable") not in (executable, "all"):
+    if not SIMPLEBatch.is_batch_program(program_meta, executable):
         return None
     return program_cfg
 

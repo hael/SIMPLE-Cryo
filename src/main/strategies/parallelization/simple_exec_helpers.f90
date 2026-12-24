@@ -14,10 +14,14 @@ private
 
 contains
 
+    ! Each restart runs the resolved path of the running program, never a name looked up in PATH;
+    ! executable stands in only where the platform cannot name the running program.
     subroutine restarted_exec( cline, prg, executable )
+        use simple_syslib,       only: self_exe_path
+        use simple_string_utils, only: posix_quote
         class(cmdline), intent(inout) :: cline
         class(string),  intent(in)    :: prg, executable
-        type(string) :: cmd, output_fname
+        type(string) :: cmd, output_fname, exe
         type(chash)  :: job_descr
         integer      :: nrestarts, i, istart, exitstat
         if( .not. cline%defined('nrestarts') )then
@@ -35,10 +39,16 @@ contains
         endif
         call cline%set('prg', prg)
         call cline%gen_job_descr(job_descr)
+        exe = self_exe_path()
+        if( exe%strlen_trim() > 0 )then
+            exe = posix_quote(exe%to_char())
+        else
+            exe = executable
+        endif
         do i = istart, nrestarts
             ! compose the command line
             output_fname = uppercase(prg%to_char())//'_OUTPUT_RESTART'//int2str(i)
-            cmd = executable//' '//job_descr%chash2str()//' > '//output_fname%to_char()//' '//STDERR2STDOUT
+            cmd = exe//' '//job_descr%chash2str()//' > '//output_fname%to_char()//' '//STDERR2STDOUT
             write(logfhandle,'(A,I0,A,A)') '>>> RESTARTED_EXEC START restart=', i, &
                 ' output=', output_fname%to_char()
             call flush(logfhandle)
@@ -85,7 +95,7 @@ contains
         endif
     end subroutine script_exec
 
-    ! appends the job description of a public program (simple_exec, single_exec, simple_stream) to its project
+    ! appends the job description of a public or stream program (simple_exec, single_exec) to its project
     subroutine update_job_descriptions_in_project( name, cline )
         class(string),  intent(in)    :: name
         class(cmdline), intent(inout) :: cline

@@ -1,16 +1,16 @@
 ---
 name: simple-main-exec
-description: Use when working in SIMPLE's src/main/exec subsystem, including the execution-router modules (exec_<topic>_commander) that dispatch program names to commander objects for simple_exec, single_exec and simple_test_exec, the shared execution helpers (restarted, scripted and asynchronous execution, the job description written to the project, master thread counts), and how they connect to the private worker dispatch of simple_private_exec and the simple_stream dispatch.
+description: Use when working in SIMPLE's src/main/exec subsystem, including the execution-router modules (exec_<topic>_commander) that dispatch program names to commander objects for simple_exec, single_exec and the tests of simple_exec test=, the shared execution helpers (restarted, scripted and asynchronous execution, the job description written to the project, master thread counts), and how they connect to simple_exec's internal-program dispatch and the stream programs' router.
 ---
 
 # `src/main/exec`: the routers between the front doors and the commanders
 
 Owns the routers `exec_<topic>_commander(which, cline, l_silent, l_did_execute)` of `simple_exec`,
-`single_exec` and `simple_test_exec`; the helpers they share are
+`single_exec` and the tests of `simple_exec test=`; the helpers they share are
 `strategies/parallelization/simple_exec_helpers.f90`. A router dispatches a program
 name to a commander and nothing else (layering policy section 2). Not here: registration and keys
-(`ui/`, `params/`), the workers (`dispatch_private_prg` in `production/simple_private_exec_driver.f90`)
-and the stream programs (the `select case` in `production/simple_stream.f90`).
+(`ui/`, `params/`). Beside the routers, `simple_private_exec_driver.f90` dispatches the internal programs
+(`dispatch_private_prg`).
 
 ## Rules
 
@@ -22,7 +22,7 @@ Silent ones first: nothing reports these.
   (`cls_expansion` is a refine2D program routed by `simple_exec_denoise`).
 - After the commander returns, the front door appends the job description to the `jobproc` segment
   of the project `cline` names (`update_job_descriptions_in_project`: reads and writes the non-data
-  segments), except under the test and private executables and for program names containing
+  segments), except for tests (`test=`), internal programs and program names containing
   `print`, `info` or `report`. A naming rule: a new program that must leave no job description has
   one of these in its name, and only such a program.
 - Beyond dispatch (deviations from policy section 2, listed in its section 8: do not copy):

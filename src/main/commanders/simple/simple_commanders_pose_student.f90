@@ -34,7 +34,7 @@ contains
 
     ! The teacher's rows of the project's selected particles at the student grid (nspace) and band (lp) against the
     ! references vol1, with their resolvability and their features, and the student trained on them, written as the
-    ! model fname with its weights beside it (simple_private_exec). The dense table's mode and objective are set
+    ! model fname with its weights beside it (an internal program). The dense table's mode and objective are set
     ! here: the student has no key of its own
     subroutine exec_learn_pose_student( self, cline )
         class(commander_learn_pose_student), intent(inout) :: self
@@ -54,7 +54,7 @@ contains
 
     ! The student's prediction for the project's selected particles under the model infile: per particle the mode
     ! direction, the cone holding 99% of the posterior and the confidence, and, given the map vol1, the alignment over
-    ! the reference pass's disk, to the text tables beside fname (simple_private_exec). With nparts it is the master of
+    ! the reference pass's disk, to the text tables beside fname (an internal program). With nparts it is the master of
     ! that many parts; a part is given its range as the master hands it (part, nparts, fromp, top, outfile)
     subroutine exec_predict_poses( self, cline )
         class(commander_predict_poses), intent(inout) :: self

@@ -190,7 +190,7 @@ contains
         if( rc /= 0 ) call abort_startup('failed to create metadata listener thread')
         ! the handlers after the forks (a forked stage resets them anyway)
         call install_sigterm_handler(also_sigint=.true.)
-        call mem_monitor_init(cline, 'simple_stream: master')
+        call mem_monitor_init(cline, 'simple_exec: master')
         ! heartbeats until the stream has stopped
         loop_counter = 0
         l_stop       = .false.

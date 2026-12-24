@@ -109,9 +109,8 @@ def load_plan(path):
                 raise ValueError(f"hook executable unavailable: {command[0]}")
             executables["hook:" + command[0]] = {"path": str(Path(tool).resolve()),
                                                  "sha256": file_hash(Path(tool))}
-        key = "private" if case["mode"] == "worker" else "simple"
-        if key not in executables:
-            raise ValueError(f"missing {key} executable")
+        if "simple" not in executables:
+            raise ValueError("missing simple executable")
         seen = set()
         for candidate in case["candidates"]:
             identity = fingerprint(candidate)
@@ -150,9 +149,8 @@ def render(plan, destination):
     for run in plan["runs"]:
         case = plan["manifest"]["cases"][run["case_index"]]
         directory = destination / run["experiment_id"] / "attempt-1"
-        key = "private" if case["mode"] == "worker" else "simple"
         output.append({**run, "case": case["id"], "command": build_command(
-            case, run["candidate"], plan["executables"][key]["path"], directory, directory / "fixture")})
+            case, run["candidate"], plan["executables"]["simple"]["path"], directory, directory / "fixture")})
     return {"campaign_id": plan["campaign_id"], "budget": plan["manifest"]["budget"],
             "execution_enabled": False, "runs": output}
 
@@ -300,10 +298,9 @@ def execute(plan, destination):
                 env = os.environ.copy()
                 env.update(OMP_NUM_THREADS=str(run["candidate"]["nthr"]), OMP_DYNAMIC="FALSE",
                            SIMPLE_SEED=str(plan["manifest"]["seed"]))
-                key = "private" if case["mode"] == "worker" else "simple"
                 commands = [(f"prepare-{i}", expand(command)) for i, command in enumerate(case["prepare"])]
                 commands += [("measure", build_command(case, run["candidate"],
-                              plan["executables"][key]["path"], directory, directory / "fixture")),
+                              plan["executables"]["simple"]["path"], directory, directory / "fixture")),
                              ("validate", expand(case["validate"]))]
                 for stage, command in commands:
                     if time.monotonic() >= deadline:

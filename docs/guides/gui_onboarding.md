@@ -12,7 +12,7 @@ SIMPLE has three related but distinct GUI concerns:
 - NICE: the Django-based web GUI under `nice/`.
 - Batch, also called classic in the NICE code: discrete `simple_exec` or
   `single_exec` jobs launched from a workspace.
-- Stream: automated streaming jobs launched through `simple_stream`.
+- Stream: automated streaming jobs launched through `simple_exec prg=master`.
 - Desktop: a robust local application experience around NICE and the SIMPLE
   binaries.
 
@@ -28,7 +28,7 @@ project browser around the Fortran executables.
 ```text
 Fortran UI definitions
         |
-        | simple_private_exec prg=print_ui_json
+        | simple_exec prg=print_ui_json
         v
 Django/NICE form rendering
         |
@@ -56,7 +56,7 @@ Start with these files and directories:
 | URL routing | `nice/nice_lite/urls.py` | Separates global, classic, stream, and API endpoints. |
 | Classic views | `nice/nice_lite/views_classic.py` | Web entry points for batch workspaces and jobs. |
 | Classic job object | `nice/nice_lite/data_structures/jobclassic.py` | Owns batch job creation, selection jobs, status updates, deletion. |
-| SIMPLE launcher | `nice/nice_lite/data_structures/simple.py` | Bridges Django to `simple_exec`, `single_exec`, and `simple_stream`. |
+| SIMPLE launcher | `nice/nice_lite/data_structures/simple.py` | Bridges Django to `simple_exec` (batch and stream programs) and `single_exec`. |
 | Classic job form | `nice/nice_lite/app_views/newjobview.py` | Builds the new-job form from Fortran-generated UI JSON. |
 | Stream templates | `nice/nice_lite/templates/nice_stream/` | More developed stream monitoring UI. |
 | Stream JS | `nice/nice_lite/static/nice_stream/` | Useful reference for richer interactive controls. |
@@ -64,12 +64,12 @@ Start with these files and directories:
 | SIMPLE UI group | `src/main/ui/simple_ui_simple_group.f90` | Registers non-stream `simple_exec` GUI programs. |
 | Stream UI group | `src/main/ui/simple_ui_stream_group.f90` | Registers stream GUI programs. |
 | UI JSON printer | `src/main/ui/simple_ui.f90` | Implements `print_ui_json` and stream UI JSON output. |
-| Private exec | `production/simple_private_exec.f90` | Dispatches `print_ui_json` and `print_ui_stream`. |
+| Entry program | `production/simple_exec.f90` | Prints the UI JSON (`print_ui_json`) and, as an internal program, the stream launcher's (`print_ui_stream`). |
 | GUI metadata | `src/utils/gui/metadata/` | Typed Fortran metadata objects that serialize to JSON; they import nothing that reaches `src/main`. |
 | GUI assembler | `src/utils/gui/simple_gui_assembler.f90` | Newer stream-side JSON assembly with change detection. |
 | Project builder | `src/utils/gui/simple_gui_project_builder.f90` | Builds the batch project metadata from an `sp_project` and writes the previews it shows, outside the metadata lock; `apply` copies the result into the record under it. |
 | Stream heartbeat | `src/utils/comm/simple_http_post.f90` | HTTP POST client with which the stream master sends the assembler's JSON. |
-| GUI tests | `src/utils/gui/metadata/simple_gui_metadata_tester.f90` and `src/utils/gui/simple_gui_assembler_tester.f90` | Fortran-side GUI metadata tests: the `GUI metadata` and `GUI assembler` sub-suites of `simple_test_exec test=unit_ui`. |
+| GUI tests | `src/utils/gui/metadata/simple_gui_metadata_tester.f90` and `src/utils/gui/simple_gui_assembler_tester.f90` | Fortran-side GUI metadata tests: the `GUI metadata` and `GUI assembler` sub-suites of `simple_exec test=unit_ui`. |
 | Django tests | `nice/nice_lite/test/` | Existing model and data-structure tests. |
 
 Also inspect `nice/nice_lite_dev/`. It appears to contain newer stream-facing
@@ -87,7 +87,7 @@ The batch side is called classic in the Django code.
 4. `SIMPLE.loadUIJSON()` runs:
 
    ```text
-   simple_private_exec prg=print_ui_json
+   simple_exec prg=print_ui_json
    ```
 
 5. The form is built from the JSON sections for the selected program.
@@ -121,11 +121,11 @@ The stream side exists both as the installed `nice_lite` version and as newer
 work in `nice_lite_dev`.
 
 The current installed `nice_lite` stream launcher starts several independent
-stream process scripts based on `simple_private_exec prg=print_ui_stream`.
+stream process scripts based on `simple_exec prg=print_ui_stream`.
 The newer `nice_lite_dev` direction launches a stream master:
 
 ```text
-simple_stream prg=master
+simple_exec prg=master
 ```
 
 That master owns stream subprocesses, assembles GUI metadata, sends a single
@@ -222,7 +222,7 @@ Day 1:
 Day 2:
 
 1. Open `nice/nice_lite/app_views/newjobview.py`.
-2. Run or inspect `simple_private_exec prg=print_ui_json`.
+2. Run or inspect `simple_exec prg=print_ui_json`.
 3. Open `src/main/ui/simple_ui.f90`.
 4. Open `src/main/ui/simple_ui_program.f90`.
 5. Open one program definition under `src/main/ui/simple/`, for example

@@ -11,13 +11,14 @@ use simple_ui_param,   only: UI_PLACEHOLDER_MAX_LEN, ui_placeholder_is_standard
 ! program table grouping helpers
 use simple_ui_simple_group, only: add_simple_programs
 use simple_ui_stream_group, only: add_stream_programs
+use simple_ui_stream,       only: STREAM_CATEGORY => UI_CATEGORY
 use simple_ui_single_group, only: add_single_programs
 use simple_ui_test_group,   only: add_test_programs
 use simple_ui_visibility,   only: ui_visibility_mark
 implicit none
 
-public :: make_ui, make_test_ui, get_prg_ptr, get_test_prg_ptr
-public :: list_simple_prgs_in_ui, list_simple_test_prgs_in_ui, list_stream_prgs_in_ui, list_single_prgs_in_ui
+public :: make_ui, make_test_ui, get_prg_ptr, get_test_prg_ptr, is_stream_program
+public :: list_simple_prgs_in_ui, list_simple_test_prgs_in_ui, list_single_prgs_in_ui
 public :: list_viewer_prgs_in_ui
 public :: print_ui_json, write_ui_json
 public :: print_stream_ui_json, validate_ui_presentation
@@ -121,6 +122,7 @@ contains
         type(ui_program), pointer :: first_program, second_program
         type(string) :: errmsg
         integer      :: ifirst, isecond
+        logical      :: l_first_stream, l_second_stream
         do ifirst = 1, size(program_names)
             call program_table%get_ui_program(program_names(ifirst), first_program)
             if( len_trim(first_program%category%to_char()) == 0 .or. &
@@ -131,8 +133,11 @@ contains
             do isecond = ifirst + 1, size(program_names)
                 call program_table%get_ui_program(program_names(isecond), second_program)
                 if( trim(first_program%executable%to_char()) /= trim(second_program%executable%to_char()) ) cycle
+                l_first_stream  = is_stream_program(first_program)
+                l_second_stream = is_stream_program(second_program)
+                if( l_first_stream .neqv. l_second_stream ) cycle
                 if( trim(first_program%category%to_char()) /= trim(second_program%category%to_char()) )then
-                    ! Distinct categories in one executable must have distinct display order.
+                    ! Distinct categories in one menu must have distinct display order.
                     if( first_program%category_order == second_program%category_order )then
                         errmsg = 'duplicate category order in executable '//trim(first_program%executable%to_char())//': '// &
                             &trim(first_program%category%to_char())//' and '//trim(second_program%category%to_char())
@@ -156,17 +161,21 @@ contains
         call tsttab%get_ui_program(which_program, ptr2prg)
     end subroutine get_test_prg_ptr
 
+    ! a program of the stream category: simple_exec runs it in the stream role and lists it in a menu of its own
+    logical function is_stream_program( program )
+        class(ui_program), intent(in) :: program
+        is_stream_program = program%category%to_char() == trim(STREAM_CATEGORY%id)
+    end function is_stream_program
+
+    ! the batch programs, then the stream programs
     subroutine list_simple_prgs_in_ui
-        call print_registered_programs(prgtab, prgnames, 'simple_exec')
+        call print_registered_programs(prgtab, prgnames, 'simple_exec', l_stream=.false.)
+        call print_registered_programs(prgtab, prgnames, 'simple_exec', l_stream=.true.)
     end subroutine list_simple_prgs_in_ui
 
     subroutine list_simple_test_prgs_in_ui
         call print_registered_programs(tsttab, tstnames)
     end subroutine list_simple_test_prgs_in_ui
-
-    subroutine list_stream_prgs_in_ui
-        call print_registered_programs(prgtab, prgnames, 'simple_stream')
-    end subroutine list_stream_prgs_in_ui
 
     subroutine list_single_prgs_in_ui
         call print_registered_programs(prgtab, prgnames, 'single_exec')
@@ -176,21 +185,23 @@ contains
         call print_registered_programs(prgtab, prgnames, 'simple_viewer')
     end subroutine list_viewer_prgs_in_ui
 
-    subroutine print_registered_programs( program_table, program_names, executable )
+    ! the programs of one menu by category: an executable's, its stream programs apart (l_stream), or all
+    subroutine print_registered_programs( program_table, program_names, executable, l_stream )
         class(ui_hash),             intent(in) :: program_table
         type(string),               intent(in) :: program_names(:)
         character(len=*), optional, intent(in) :: executable
+        logical,          optional, intent(in) :: l_stream
         type(ui_program),          pointer     :: program
         type(category_descriptor), allocatable :: categories(:)
         type(category_descriptor) :: category
         integer                   :: icategory, iprogram, jcategory
-        logical                   :: found
+        logical                   :: found, l_stream_menu
 
+        l_stream_menu = .false.
+        if( present(l_stream) ) l_stream_menu = l_stream
         do iprogram = 1, size(program_names)
             call program_table%get_ui_program(program_names(iprogram), program)
-            if( present(executable) )then
-                if( trim(program%executable%to_char()) /= trim(executable) ) cycle
-            endif
+            if( .not. in_menu(program) ) cycle
             category%id           = program%category%to_char()
             category%display_name = program%category_display_name%to_char()
             category%order        = program%category_order
@@ -228,7 +239,7 @@ contains
             enddo
         enddo
 
-        if( present(executable) )then
+        if( present(executable) .and. .not. l_stream_menu )then
             write(logfhandle,'(A)') 'No mark: for the usual workflow. [advanced]: for experienced users or less common workflows.'
             write(logfhandle,'(A)') '[developer]: experimental or diagnostic, may change or be removed.'
             write(logfhandle,'(A)') ''
@@ -237,9 +248,7 @@ contains
             write(logfhandle,'(A)') format_str(trim(categories(icategory)%display_name)//':', C_UNDERLINED)
             do iprogram = 1, size(program_names)
                 call program_table%get_ui_program(program_names(iprogram), program)
-                if( present(executable) )then
-                    if( trim(program%executable%to_char()) /= trim(executable) ) cycle
-                endif
+                if( .not. in_menu(program) ) cycle
                 if( trim(program%category%to_char()) == trim(categories(icategory)%id) )then
                     if( present(executable) )then
                         write(logfhandle,'(A)') program%name%to_char()//ui_visibility_mark(program%visibility)
@@ -251,6 +260,18 @@ contains
             enddo
             write(logfhandle,'(A)') ''
         enddo
+
+    contains
+
+        logical function in_menu( program )
+            class(ui_program), intent(in) :: program
+            logical :: l_stream_program
+            in_menu = .true.
+            if( .not. present(executable) ) return
+            l_stream_program = is_stream_program(program)
+            in_menu = trim(program%executable%to_char()) == trim(executable) .and. (l_stream_program .eqv. l_stream_menu)
+        end function in_menu
+
     end subroutine print_registered_programs
 
     subroutine print_ui_json

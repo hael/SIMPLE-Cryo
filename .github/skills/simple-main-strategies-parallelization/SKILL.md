@@ -43,7 +43,7 @@ Silent ones first.
 - A state's display may still be being written when the assembly returns: the refine3D strategy owns the writer
   (`map_writer`) and joins it at the iteration's end. Read no display before that.
 - Nothing of a run stays in a resident lane after it. `lane_hold` is released by the run's own last job to the lane;
-  the kept spectra go at REST, which calls the `resident_rest_handler` that `simple_private_exec` supplies. State a
+  the kept spectra go at REST, which calls the `resident_rest_handler` that `simple_exec --resident` supplies. State a
   new job keeps in its lane is dropped there.
 - The blend, the sigma2 commit and convergence read the master's particle field in memory: merge first.
 - Shared-memory refine3D rebuilds `params` and the builder from the file every iteration: a field change
@@ -102,7 +102,7 @@ Silent ones first.
 ## Tests
 
 - `test=unit_cart_align3D suite=pose_statistics` covers the 2D and 3D convergence decisions.
-- `build/bin/simple_test_exec test=unit_cart_align3D suite=local_staging` (half-map staging in the local modes of refine3D_auto),
+- `build/bin/simple_exec test=unit_cart_align3D suite=local_staging` (half-map staging in the local modes of refine3D_auto),
   `unit_reconstruction suite=rec3d_backend` and `suite=pcg_master` (the master's population counts),
   `unit_motion suite=fraction_dose_metadata`;
   `lib_reconstruction suite=fractional_reconstruction`, `wave_reconstruction`, `fraction_dose_export` (nightly).

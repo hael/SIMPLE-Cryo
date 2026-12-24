@@ -21,7 +21,7 @@ real, parameter :: MIN_CC_DROP  = 0.01
 
 contains
 
-    ! simple_test_exec test=state_fixture [nthr=<n>]
+    ! simple_exec test=state_fixture [nthr=<n>]
     module subroutine exec_test_state_fixture( self, cline )
         use simple_ui, only: make_ui
         class(commander_test_state_fixture), intent(inout) :: self

@@ -77,10 +77,7 @@ def _commander_arguments(package, program):
     if not isinstance(program_cfg, dict):
         return []
     program_meta = program_cfg.get("program")
-    if (
-        not isinstance(program_meta, dict)
-        or program_meta.get("executable") not in (executable, "all")
-    ):
+    if not isinstance(program_meta, dict) or not SIMPLEBatch.is_batch_program(program_meta, executable):
         return []
 
     arguments = []

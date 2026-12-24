@@ -1282,6 +1282,7 @@ contains
     !---------------- jobs (no stage state: called with the stage's components) ----------------
 
     subroutine start_extract( qenv, job, projfile, outdir, box, part, nmics )
+        use simple_qsys_ctrl, only: PART_ENTRY_SUFFIX
         class(qsys_env),      intent(inout) :: qenv
         type(qsys_async_job), intent(inout) :: job
         class(string),        intent(in)    :: projfile, outdir
@@ -1289,7 +1290,8 @@ contains
         type(cmdline) :: cline
         type(string)  :: server_address
         server_address = qenv%get_persistent_worker_server_address()
-        call cline%set('prg',             'extract')
+        ! a part of the extraction: the worker's command, with no job history of its own
+        call cline%set('prg',             'extract'//PART_ENTRY_SUFFIX)
         call cline%set('box',             box)
         call cline%set('nthr',            EXTRACT_NTHR)
         call cline%set('nparts',          1)

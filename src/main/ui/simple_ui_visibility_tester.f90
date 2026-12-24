@@ -596,7 +596,7 @@ contains
             call assert_char(expected_display_name, registered_prg%category_display_name%to_char(), &
                 &trim(name)//' test category display name')
             call assert_int(expected_order, registered_prg%category_order, trim(name)//' test category order')
-            call assert_char('simple_test_exec', registered_prg%executable%to_char(), trim(name)//' test executable')
+            call assert_char('simple_exec test=', registered_prg%executable%to_char(), trim(name)//' test executable')
             if( present(expected_required_key) )then
                 nrequired = registered_prg%get_nrequired_keys()
                 call assert_int(1, nrequired, trim(name)//' test required input count')

@@ -106,7 +106,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_pftc_align2D3D` (about 12 s; `suite=` runs one of: polar
+- `build/bin/simple_exec test=unit_pftc_align2D3D` (about 12 s; `suite=` runs one of: polar
   correlation, polar shift map (the mechanics), polar shift map kernel (the calculator's
   kernel, a submodule tester of `simple_polarft_calc`), continuous in-plane, refine3D in-plane state, the 2D and 3D
   probability tables, sigma2 state and bootstrap, ...). The testers are here and in `strategies/search`; the polar

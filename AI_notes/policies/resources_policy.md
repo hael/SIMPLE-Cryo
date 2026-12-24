@@ -156,7 +156,7 @@ device and particle buffer shares (`runs_side_by_side`).
 
 ## Tests
 
-- `simple_test_exec test=unit_parallel suite=resource_plan` covers synthetic unified and discrete
+- `simple_exec test=unit_parallel suite=resource_plan` covers synthetic unified and discrete
   nodes, CPU-only nodes, caps, pressure, teams, routes, admission, allocation records and master layout.
   Run `qsys_environment` for team selection, `gpu_traffic` for device shares and cache thresholds,
   `qsys_resident` for JOB transport and `test=forked_process` for live lanes.

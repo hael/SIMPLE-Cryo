@@ -246,7 +246,6 @@ contains
         logical,              intent(in)    :: need_sigma
         type(cmdline) :: cline_pspec
         type(string)  :: cwd
-        type(string)  :: exec
         integer       :: nptcls_sel
         call debug_print('in calc_sigma2 '//int2str(self%id))
         if( .not.self%available ) return
@@ -272,12 +271,9 @@ contains
         self%toanalyze2D = .false. ! not to be classified
         self%it         = 1
         if( need_sigma )then
-            ! making sure the executable is *always* simple_private_exec
-            exec = self%qenv%get_exec_bin()
-            call exec%substr_replace('/simple_exec','/simple_private_exec',one=.true.,back=.true.)
             ! submission
             self%converged  = .false.
-            call self%qenv%exec_simple_prg_in_queue_async(cline_pspec, string('./distr_chunk2D'), string('simple_log_chunk2d'), exec_bin=exec)
+            call self%qenv%exec_simple_prg_in_queue_async(cline_pspec, string('./distr_chunk2D'), string('simple_log_chunk2d'))
             write(logfhandle,'(A,I6,A,I6,A)')'>>> CHUNK ',self%id,' INITIATED SIGMA2 CALCULATION WITH ',nptcls_sel,' PARTICLES'
         else
             self%converged  = .true. ! nothing to calculate

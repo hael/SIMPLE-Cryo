@@ -58,7 +58,7 @@ Planes enter the accumulators in batches (`accumulate_batch`). Under the
 probabilistic modes' weighted insertion (`topk` > 1) a particle's extra poses
 are further weighted entries from the same observation (`rec_extra_entries`). The batch walk gives the
 same accumulators byte for byte at every team size, range count and chunk size, and
-`simple_test_exec test=rec3D_accum_bench` times it.
+`simple_exec test=rec3D_accum_bench` times it.
 
 ## Solve
 

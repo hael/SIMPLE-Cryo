@@ -149,7 +149,7 @@ If you want a Fortran language server, configure it separately in your editor.
 Then check that the installed programs run:
 
 ```bash
-simple_test_exec test=units      # every fast unit suite in one process
+simple_exec test=units      # every fast unit suite in one process
 ```
 
 ## Step 6. The machine's instructions: `~/.claude/CLAUDE.md` (the session drafts, you review)
@@ -224,7 +224,7 @@ and run the day-to-day loop:
 
 ```bash
 ./recompile.sh --with-tests                     # tests built, make -C build, fast gate, make install
-build/bin/simple_test_exec test=unit_ori        # the touched area's suite
+build/bin/simple_exec test=unit_ori        # the touched area's suite
 git diff --stat                                 # the change is in the working tree, uncommitted
 ```
 
@@ -248,8 +248,8 @@ policies. This section only shows how the cycle maps onto them.
    runs `make -C build -j<n>`, the fast gate, then installs. Plain
    `./recompile.sh` is faster and leaves the tests out. A new source file under `src/` triggers a CMake rerun
    by itself.
-4. **Test.** Run the touched area's `simple_test_exec test=unit_<area>`, then
-   the high-level entries the change affects (`simple_test_exec test=list`
+4. **Test.** Run the touched area's `simple_exec test=unit_<area>`, then
+   the high-level entries the change affects (`simple_exec test=list`
    lists them). Start long runs
    in the background.
 5. **Iterate.** Repeat steps 2 to 4 until the note's exit criteria hold, and

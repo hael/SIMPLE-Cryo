@@ -66,7 +66,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_image suite=ctf` (`unit_image` under 1 s): closed-form values,
+- `build/bin/simple_exec test=unit_image suite=ctf` (`unit_image` under 1 s): closed-form values,
   conventions, phase policy, extrema, the image kernel, restoration contracts. The tester is here,
   registered under `unit_image`.
 - No unit test fits a spectrum. `test=stream_preproc` gates the fitted defocus of five simulated

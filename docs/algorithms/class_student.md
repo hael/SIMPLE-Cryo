@@ -197,7 +197,7 @@ The measurements below are of Release builds on one Linux workstation, three see
 - `src/defs/simple_defs_hhcnn.f90`: the constants the students' programs share or set (`KMAX_CLASS`, the training
   designs, the calibration, the validation's settings and file names).
 - `src/main/commanders/simple/simple_commanders_class_student.f90`: the commanders of `learn_class_student` and
-  `predict_classes` (private, `simple_private_exec`) and the controller `validate_class_student` (`simple_exec`,
+  `predict_classes` (internal programs of `simple_exec`) and the controller `validate_class_student` (`simple_exec`,
   developer visibility).
 
 ## Validation
@@ -236,5 +236,5 @@ The measurements below are of Release builds on one Linux workstation, three see
   mean FRC to 15 Å on one common class set; the costs of the prediction and of the alignment.
   Agreement on the most probable class is not a verdict: near-duplicate classes count as misses there.
 
-- The workflow test `class_student` (`simple_test_exec test=class_student`) runs it in miniature on 2,000
+- The workflow test `class_student` (`simple_exec test=class_student`) runs it in miniature on 2,000
   simulated beta-galactosidase particles with planted shifts and gates the programs' contract.

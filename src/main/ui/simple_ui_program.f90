@@ -61,7 +61,7 @@ type :: ui_program_input
     type(ui_activation)  :: activation
 end type ui_program_input
 
-! production-level program interface for simple_exec, single_exec & simple_stream executables
+! production-level program interface for simple_exec (its batch and stream programs) and single_exec
 type :: ui_program
     type(string)                            :: name
     type(string)                            :: category

@@ -24,7 +24,7 @@ end type masterref_fixture
 
 contains
 
-    ! simple_test_exec test=master_step_reference dir=<fixture> [suite=all|cube|fsc|finalize|nu|plants] [nthr=<n>]
+    ! simple_exec test=master_step_reference dir=<fixture> [suite=all|cube|fsc|finalize|nu|plants] [nthr=<n>]
     module subroutine exec_test_master_step_reference( self, cline )
         use simple_ui, only: make_ui
         class(commander_test_master_step_reference), intent(inout) :: self

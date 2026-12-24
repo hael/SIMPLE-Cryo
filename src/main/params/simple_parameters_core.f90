@@ -31,7 +31,6 @@ contains
         self%dir_target='' ! put output here
         self%dose_curve='' ! dose curve written by dose_filter3D(.txt)
         self%exec_dir='./' ! auto-named execution directory
-        self%executable='' ! name of executable
         self%ext=MRC_EXT ! file extension{.mrc}
         self%fbody='' ! file body
         self%filetab='' ! list of files(.txt)

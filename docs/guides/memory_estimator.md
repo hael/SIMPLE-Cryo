@@ -93,7 +93,7 @@ across movie dimensions and sampling distances (`smpd`). The current baseline
 fixes `algorithm=iso`, `mcpatch=no`, and `downscale=yes`; these settings are
 written to `metadata.json` with every run.
 
-Each grid point runs in a fresh `simple_private_exec` process because the
+Each grid point runs as a part, `simple_exec prg=motion_correct_part`, in a fresh process because the
 operating system's peak-RSS counter cannot be reset within a process. Synthetic
 movie creation and project import happen before the measured process starts.
 
@@ -115,7 +115,6 @@ The harness finds executables in `PATH` first, then in `build/bin` or
 ```bash
 python3 scripts/memory/benchmark_motion_correct.py \
   --simple-exec /path/to/simple_exec \
-  --private-exec /path/to/simple_private_exec \
   --output-dir motion_correct_memory_results
 ```
 
@@ -236,7 +235,7 @@ of data and workflow variables:
 The default design has 33 cases. It is a one-factor screening design with a
 small interaction set, not a full Cartesian product.
 
-`solve3D` launches `simple_private_exec` workers. Every measured process uses
+`solve3D` launches worker processes of `simple_exec`. Every measured process uses
 SIMPLE native memory telemetry. The harness reports:
 
 - peak RSS of the parent `simple_exec` process;

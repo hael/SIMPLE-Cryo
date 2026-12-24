@@ -92,7 +92,7 @@ contains
         enddo
         call proj%write(projfile)
         call proj%kill
-        ! the program at the miniature's sizes, in the test's directory (simple_test_exec makes no execution directory)
+        ! the program at the miniature's sizes, in the test's directory (a test run makes no execution directory)
         call cl%set('prg',      'particle_sieving_2')
         call cl%set('projfile', projfile%to_char())
         call cl%set('infile',   WEIGHTS)

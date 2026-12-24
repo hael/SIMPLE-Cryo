@@ -11,7 +11,7 @@ Scope:
 - `simple_motion_gain_analysis.f90`
 - `simple_motion_gain_helpers.f90`
 - test wiring through `simple_motion_gain_tester.f90` (the `motion gain`
-  sub-suite of `simple_test_exec test=unit_motion`)
+  sub-suite of `simple_exec test=unit_motion`)
 
 This is a workflow contract document, not a line-by-line implementation map.
 

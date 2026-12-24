@@ -75,7 +75,7 @@ then `kill`; `kill` alone leaves them running.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_project suite=particle_sieve` (part of a 2-3 s suite):
+- `build/bin/simple_exec test=unit_project suite=particle_sieve` (part of a 2-3 s suite):
   lifecycle, restart import, counters, `get_finished`, hand-off with optics, retries, the lists kept by
   the cleanup and the rebuild after a rejection, the prefix stop.
 - `test=unit_stream suite=particle_sieving` and `suite=initial_analysis`: the drivers, a partly

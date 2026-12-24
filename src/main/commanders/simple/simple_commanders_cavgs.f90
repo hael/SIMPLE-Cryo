@@ -1248,7 +1248,7 @@ contains
     ! The class averages of the project matched against the state volumes vol1..volN
     ! (simple_cavgs_state_match): per class its best state, 3D pose, correlation and margin, written
     ! to the project's cls3D (state 0 for a class cls2D deselects). Run by stream multistate 3D
-    ! (simple_private_exec).
+    ! (an internal program).
     subroutine exec_assign_cavgs_states( self, cline )
         use simple_cavgs_state_match, only: match_cavgs_to_states
         class(commander_assign_cavgs_states), intent(inout) :: self

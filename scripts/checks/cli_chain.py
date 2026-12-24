@@ -20,7 +20,7 @@ first try, so this check fails the gate on each of these:
   declaration names no (yes|no) choices;
 - a key of the stream launcher written by hand (print_stream_ui_json in
   src/main/ui/simple_ui.f90) that is no accepted key;
-- a program of simple_private_exec that has neither a public UI descriptor nor an
+- an internal program of simple_exec that has neither a public UI descriptor nor an
   entry in src/main/ui/simple_private_prgs.f90 (its command line is never checked),
   a table entry no dispatch case runs, or a name in the table twice;
 - a program descriptor of src/main/ui/simple or src/main/ui/single whose constructor names
@@ -29,7 +29,10 @@ first try, so this check fails the gate on each of these:
   src/main/ui/simple_test carry none);
 - a retired value of a key (RETIRED_VALUES) named as a word in src/, production/ or
   docs/: release 4 keeps no alias, so a retired value is gone from the code and the
-  pages, not only from the choices.
+  pages, not only from the choices;
+- a retired launch name, an executable that simple_exec replaced (RETIRED_LAUNCH_NAMES),
+  named as a word in src/, production/, scripts/ or nice/: a launch by that name would
+  find no program, or an older installation's.
 
 A field that parameters derives or sets itself is no key: its declaration's comment
 says "not a command-line key" and the generator leaves it out. The accepted keys are
@@ -65,13 +68,26 @@ RETIRED_VALUES = {
 RETIRED_DIRS = ('src', 'production', 'docs')
 RETIRED_EXTS = ('.f90', '.c', '.h', '.cmake', '.txt', '.md', '.py', '.sh')
 
+# Retired launch names, with what launches their programs now (each written in two pieces, so that this file does
+# not name them). The ledger of allowed findings names deleted files until the maintainer lowers it.
+RETIRED_LAUNCH_NAMES = {
+    'simple_' + 'private_exec': 'simple_exec prg=<internal program>, prg=<program>_part or --resident',
+    'simple_' + 'stream': 'simple_exec prg=<stream program>',
+    'simple_' + 'test_exec': 'simple_exec test=<test>',
+    'simple_' + 'persistent_worker': 'simple_exec prg=persistent_worker',
+}
+RETIRED_LAUNCH_DIRS = ('src', 'production', 'scripts', 'nice')
+RETIRED_LAUNCH_EXTS = RETIRED_EXTS + ('.F90', '.inc', '.inf', '.json', '.js', '.html', '.css', '.yml', '.yaml', '.pl',
+                                      '.in', '.cfg', '.toml')
+RETIRED_LAUNCH_SKIP = (os.path.join('scripts', 'house_ledger.txt'),)
+
 PARAMS = os.path.join('src', 'main', 'params', 'simple_parameters.f90')
 PARSE = os.path.join('src', 'main', 'params', 'simple_parameters_parse.f90')
 PARAMS_DIR = os.path.join('src', 'main', 'params')
 GENERATOR = os.path.join('scripts', 'simple_args_generator.pl')
 UI_DIR = os.path.join('src', 'main', 'ui')
 PRIVATE_PRGS = os.path.join('src', 'main', 'ui', 'simple_private_prgs.f90')
-PRIVATE_DRIVER = os.path.join('production', 'simple_private_exec_driver.f90')
+PRIVATE_DRIVER = os.path.join('src', 'main', 'exec', 'simple_private_exec_driver.f90')
 CMDLINE = os.path.join('src', 'main', 'params', 'simple_cmdline.f90')
 SELF = os.path.join('scripts', 'checks', 'cli_chain.py')
 LABELLED_UI_DIRS = ('simple', 'single')
@@ -253,21 +269,34 @@ def keyless_utilities(root):
     return set(re.findall(r"'([^']+)'", case.group(1))) if case else set()
 
 
-def retired_values(root):
-    """(file, line, value) for each retired value named as a word under RETIRED_DIRS."""
-    words = re.compile(r'(?<![A-Za-z0-9_])(%s)(?![A-Za-z0-9_])' % '|'.join(map(re.escape, RETIRED_VALUES)))
+def named_words(root, names, dirs, exts, skip=()):
+    """(file, line, name) for each of names written as a word in the files of exts under dirs."""
+    words = re.compile(r'(?<![A-Za-z0-9_])(%s)(?![A-Za-z0-9_])' % '|'.join(map(re.escape, names)))
     found = []
-    for top in RETIRED_DIRS:
+    for top in dirs:
         for dirpath, dirnames, filenames in os.walk(os.path.join(root, top)):
-            dirnames[:] = sorted(d for d in dirnames if d != 'extlibs' and not d.startswith('.'))
+            dirnames[:] = sorted(d for d in dirnames if d not in ('extlibs', '__pycache__') and not d.startswith('.'))
             for name in sorted(filenames):
-                if not name.endswith(RETIRED_EXTS):
+                if not name.endswith(exts):
                     continue
                 path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, root)
+                if rel in skip:
+                    continue
                 for lineno, line in enumerate(read_text(path).split('\n'), 1):
                     for value in words.findall(line):
-                        found.append((os.path.relpath(path, root), lineno, value))
+                        found.append((rel, lineno, value))
     return found
+
+
+def retired_values(root):
+    """(file, line, value) for each retired value named as a word under RETIRED_DIRS."""
+    return named_words(root, RETIRED_VALUES, RETIRED_DIRS, RETIRED_EXTS)
+
+
+def retired_launch_names(root):
+    """(file, line, name) for each retired launch name written as a word under RETIRED_LAUNCH_DIRS."""
+    return named_words(root, RETIRED_LAUNCH_NAMES, RETIRED_LAUNCH_DIRS, RETIRED_LAUNCH_EXTS, RETIRED_LAUNCH_SKIP)
 
 
 def run(ctx):
@@ -277,6 +306,9 @@ def run(ctx):
     # retired values stay out of the code and the pages
     for rel, lineno, value in retired_values(root):
         errors.append('%s:%d: %s is a retired value (%s)' % (rel, lineno, value, RETIRED_VALUES[value]))
+    # retired launch names stay out of the code, the scripts and NICE
+    for rel, lineno, name in retired_launch_names(root):
+        errors.append('%s:%d: %s is a retired launch name (%s)' % (rel, lineno, name, RETIRED_LAUNCH_NAMES[name]))
 
     accepted, declared = accepted_keys(root)
     bound = bindings(root)

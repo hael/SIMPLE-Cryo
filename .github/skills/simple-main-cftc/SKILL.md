@@ -84,7 +84,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_cart_align3D` (about 5 s; `suite=` cartesian_fourier,
+- `build/bin/simple_exec test=unit_cart_align3D` (about 5 s; `suite=` cartesian_fourier,
   cart_calculator, pose_optimizer, pose_strategy, pose_statistics and the local-start suites).
 - `test=lib_cart_align3D` (about 30 s): 1 000 simulated 1JYX particles from perturbed poses, cc and
   euclid at 8 and 4 A, gated on the truth.

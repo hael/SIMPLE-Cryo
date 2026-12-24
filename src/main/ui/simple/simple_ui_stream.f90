@@ -35,7 +35,7 @@ contains
             &'Run streaming 2D analysis as new data arrive',& ! summary
             &'is a distributed workflow that executes 2D analysis'//& ! help
             &' in streaming mode as the microscope collects the data',&
-            &'simple_stream',& ! executable
+            &'simple_exec',& ! executable
             &.true.,& ! requires sp_project
             &visibility=UI_VIS_DEVELOPER, display_name='Run streaming 2D analysis as new data arrive')
         ! image input/output
@@ -112,7 +112,7 @@ contains
             &'Run streaming 3D analysis as new data arrive',& ! summary
             &'is a distributed workflow that executes 3D analysis'//& ! help
             &' in streaming mode as the microscope collects the data',&
-            &'simple_stream',& ! executable
+            &'simple_exec',& ! executable
             &.true.,& ! requires sp_project
             &visibility=UI_VIS_DEVELOPER, display_name='Run streaming 3D analysis as new data arrive')
         ! image input/output
@@ -153,7 +153,7 @@ contains
             &'assign_optics', & ! name
             &'Assign optics groups from microscope metadata',& ! summary
             &'is a program to assign optics groups during streaming',& ! descr long
-            &'simple_stream',& ! executable
+            &'simple_exec',& ! executable
             &.true., &
             &visibility=UI_VIS_DEVELOPER, display_name='Assign optics groups from microscope metadata') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
@@ -193,7 +193,7 @@ contains
             &'gen_pickrefs', & ! name
             &'Do a mini stream to create the opening 2D for generation of picking references',& ! summary
             &'is a program to do a mini stream to create the opening 2D',& ! descr long
-            &'simple_stream',& ! executable
+            &'simple_exec',& ! executable
             &.true., &
             &visibility=UI_VIS_ADVANCED, &
             &display_name='Do a mini stream to create the opening 2D for generation of picking references') ! requires sp_project
@@ -269,7 +269,7 @@ contains
             &'Coordinate streaming jobs, metadata, and NICE communication',& ! summary
             &'master process that forks streaming programs, collates metadata,'//& ! help
             &'communicates with Nice and provides job control',&
-            &'simple_stream',& ! executable
+            &'simple_exec',& ! executable
             &.false., visibility=UI_VIS_DEVELOPER, display_name='Coordinate streaming jobs, metadata, and NICE communication') ! requires sp_project
         ! please note: globally declared inputs not used as allows custom descriptions for GUI
         ! image input/output
@@ -362,7 +362,7 @@ contains
             &'Pick particles and extract images as new microscope data arrive',& ! summary
             &'is a distributed workflow that executes picking and extraction'//& ! help
             &' in streaming mode as the microscope collects the data',&
-            &'simple_stream',& ! executable
+            &'simple_exec',& ! executable
             &.true.,& ! requires sp_project
             &visibility=UI_VIS_STANDARD, display_name='Pick and Extract During Acquisition')
         ! image input/output
@@ -415,7 +415,7 @@ contains
             &'Run streaming preprocessing as new data arrive',& ! summary
             &'is a distributed workflow that executes motion_correct, ctf_estimate and pick'//& ! help
             &' in sequence',&
-            &'simple_stream',& ! executable
+            &'simple_exec',& ! executable
             &.true., visibility=UI_VIS_DEVELOPER, display_name='Run streaming preprocessing as new data arrive') ! requires sp_project
         ! INPUT PARAMETER SPECIFICATIONS
         ! image input/output
@@ -522,7 +522,7 @@ contains
             &'Run 2D particle analysis automatically as new data arrive',& ! summary
             &'is a distributed workflow that executes 2D analysis'//& ! help
             &' in streaming mode as the microscope collects the data',&
-            &'simple_stream',& ! executable
+            &'simple_exec',& ! executable
             &.true.,& ! requires sp_project
             &visibility=UI_VIS_STANDARD, display_name='Analyze Streaming 2D Data')
         ! image input/output

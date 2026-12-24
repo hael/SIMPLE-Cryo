@@ -227,7 +227,7 @@ User-side validation must cover:
 - state recovery against the planted truth on the phantom.
 
 The automated gate is a stage of the registered high-level test `flex_pca_blobs`
-(`simple_test_exec test=flex_pca_blobs`):
+(`simple_exec test=flex_pca_blobs`):
 `cls_expansion` and this program on a three-state phantom of 3 600 particles
 in 60 exact views, checked against the planted states and directions
 (`simple_commanders_test_highlevel_flex.f90`).

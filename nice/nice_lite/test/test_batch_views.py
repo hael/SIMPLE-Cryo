@@ -234,7 +234,7 @@ class BatchViewTests(SimpleTestCase):
                 },
                 SimpleNamespace(
                     dirc="3_simple_stream",
-                    pckg="simple_stream",
+                    pckg="stream",
                     particle_sets_stats={"particle_sets": [{"id": 2, "type": "snapshot2D"}]},
                 ),
                 "3_simple_stream/classification_2D/snapshots/"
@@ -249,7 +249,7 @@ class BatchViewTests(SimpleTestCase):
                 },
                 SimpleNamespace(
                     dirc="3_simple_stream",
-                    pckg="simple_stream",
+                    pckg="stream",
                     particle_sets_stats={"particle_sets": [{"id": 4, "type": "snapshot3D"}]},
                 ),
                 "3_simple_stream/solve3D_multistate/snapshots/"
@@ -679,7 +679,7 @@ class BatchViewTests(SimpleTestCase):
         job = Mock()
         jobmodel = SimpleNamespace(
             status="finished",
-            pckg="simple_stream",
+            pckg="stream",
             prog="demo",
             master_stats={
             },

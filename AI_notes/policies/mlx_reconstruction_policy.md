@@ -91,7 +91,7 @@ Each half's diagnostics records its actual compute route, pair scheduling and th
 
 ## Validation
 
-`simple_test_exec test=gpu_route suite=pcg_reconstruction mlx=yes` requires GPU hardware.
+`simple_exec test=gpu_route suite=pcg_reconstruction mlx=yes` requires GPU hardware.
 It checks cache bounds, FFT and operator parity, a manufactured PCG solution and production half-maps from two simulated conformers.
 It also solves from kept operators against the same operators loaded (the base solve, another support, the regularized solve: equal to the bit in both slots) and feeds the nonuniform filter's device the kept pair against the uploaded one (labels and costs equal to the bit; the halves swapped, one half alone and another box refused).
 On the M2 Ultra with Metal, the largest relative map L2 difference across ten outputs was `1.8964e-6`.
@@ -101,4 +101,4 @@ The phantom forwards its requested `mlx` key to reconstruction and checks the re
 
 ## Insertion on the device
 
-`simple_test_exec test=gpu_route mlx=yes`, suites `insertion device` and `particle preparation`, compare the device with the reference in double precision (2.5e-5 on the right-hand side, 1.7e-5 on the weights, relative) and, where the group has no operator on the lattice, with the host's walk (6e-6 and 4e-6); with planted errors (an operator dropped, a slot off by one) that must fail. The phantom of the suite `PCG reconstruction` runs `reconstruct3D` with the insertion on the device under `mlx=yes` and holds the same `6e-6` against the CPU maps; `test_obs_without_room` holds a pass that kept one batch's observations of four against one that kept all (`2.2e-6`, measured `7.2e-7` on the M5 Ultra, with batches of two chunks).
+`simple_exec test=gpu_route mlx=yes`, suites `insertion device` and `particle preparation`, compare the device with the reference in double precision (2.5e-5 on the right-hand side, 1.7e-5 on the weights, relative) and, where the group has no operator on the lattice, with the host's walk (6e-6 and 4e-6); with planted errors (an operator dropped, a slot off by one) that must fail. The phantom of the suite `PCG reconstruction` runs `reconstruct3D` with the insertion on the device under `mlx=yes` and holds the same `6e-6` against the CPU maps; `test_obs_without_room` holds a pass that kept one batch's observations of four against one that kept all (`2.2e-6`, measured `7.2e-7` on the M5 Ultra, with batches of two chunks).

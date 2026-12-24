@@ -126,7 +126,7 @@ Prefer small local changes:
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_numerics` (about 1 s; `suite=` `cavg_quality_relations`,
+- `build/bin/simple_exec test=unit_numerics` (about 1 s; `suite=` `cavg_quality_relations`,
   `cavg_quality_selection`, `cavg_quality_nano` (team against one-thread identity included), `quality_logistic`).
 - No test runs the commander: check a behaviour change with an `analyze` run on a manually selected project,
   and the byte-identity rule above with saved outputs.

@@ -26,7 +26,7 @@ use, intrinsic :: iso_c_binding,           only: c_int
 use simple_posix,                          only: c_usleep
 implicit none
 
-public :: qsys_ctrl, run_all_qsys_ctrl_tests, run_local_submission_tests, dealt_lane, dealt_log_name
+public :: qsys_ctrl, run_all_qsys_ctrl_tests, run_local_submission_tests, dealt_lane, dealt_log_name, PART_ENTRY_SUFFIX
 private
 #include "simple_local_flags.inc"
 
@@ -43,6 +43,9 @@ integer, parameter :: SHORTTIME     = 1
 ! Poll interval (microseconds) of the blocking scheduler loops on the local queue: a part's done
 ! file appears on the local file system, so the master notices it within 0.1 s instead of 1-2 s.
 integer, parameter :: LOCAL_POLL_US = 100000
+
+! a part script runs its program by the entry <program>_part of the executable, which runs it as a lane does
+character(len=*), parameter :: PART_ENTRY_SUFFIX = '_part'
 
 ! one part of a resident pass: where it ran and its times, all on the monotonic clock
 type :: resident_part
@@ -115,6 +118,7 @@ type qsys_ctrl
     procedure          :: prep_part_jobs
     procedure, private :: augment_partition_job_descr, clear_partition_job_descr
     procedure, private :: generate_script_part, generate_script_job, generate_script_cline, generate_script_jobs
+    procedure, private :: on_local_backend
     generic            :: generate_script => generate_script_job, generate_script_cline, generate_script_jobs
     ! SUBMISSION TO QSYS
     procedure          :: submit_scripts
@@ -358,7 +362,8 @@ contains
         integer,          intent(in)    :: ipart     ! partition index
         class(chash),     intent(in)    :: q_descr   ! queue-system metadata
         character(len=512) :: io_msg
-        type(string)       :: job_str
+        type(chash)        :: part_descr
+        type(string)       :: job_str, prg
         integer            :: ios, funit
         call fopen(funit, file=self%script_names(ipart), iostat=ios, STATUS='REPLACE', action='WRITE', iomsg=io_msg)
         call fileiochk('simple_qsys_ctrl :: generate_script_part; Error when opening file for writing: '&
@@ -376,9 +381,15 @@ contains
         write(funit,'(a)') ''
         ! the part records itself, and its exit status, so that the master sees a part that fails
         ! or vanishes (update_queue)
-        call write_job_record(funit, self%jobs_exit_code_fnames(ipart))
-        ! compose the command line
-        job_str = job_descr%chash2str()
+        call write_job_record(funit, self%jobs_exit_code_fnames(ipart), self%on_local_backend())
+        ! compose the command line: the program by its part entry
+        part_descr = job_descr
+        if( job_descr%isthere('prg') )then
+            prg = job_descr%get('prg')
+            call part_descr%set('prg', prg%to_char()//PART_ENTRY_SUFFIX)
+        endif
+        job_str = part_descr%chash2str()
+        call part_descr%kill
         write(funit,'(a)',advance='no') self%exec_binary%to_char()//' '//job_str%to_char()
         ! direct output: parts append to the shared subprocess log only; the
         ! master prints one summary line per completed phase instead of
@@ -430,7 +441,7 @@ contains
         write(funit,'(a)') ''
         ! an asynchronous job first records its pid, host and scheduler job id next to its exit-status
         ! file, so that it can be cancelled (simple_qsys_job_record: cancel_queued_job)
-        if( present(exit_code_fname) ) call write_job_record(funit, exit_code_fname)
+        if( present(exit_code_fname) ) call write_job_record(funit, exit_code_fname, self%on_local_backend())
         ! compose the command line
         job_str = job_descr%chash2str()
         write(funit,'(a)',advance='no') exec_bin%to_char()//' '//job_str%to_char()
@@ -458,17 +469,38 @@ contains
         endif
     end subroutine generate_script_job
 
-    ! The first lines of an asynchronous job's script: the job records its pid, its host and its
-    ! scheduler and job id in <exit_code_fname>.job, by temporary and rename.
-    subroutine write_job_record( funit, exit_code_fname )
+    ! The first lines of an asynchronous job's script: the job records its pid, its host and its scheduler and
+    ! job id in <exit_code_fname>.job, by temporary and rename. A job of the local backend records its own process
+    ! group instead: a scheduler id it inherits names the allocation that also holds its master.
+    subroutine write_job_record( funit, exit_code_fname, l_local )
         integer,       intent(in) :: funit
         class(string), intent(in) :: exit_code_fname
-        write(funit,'(a)') '{ echo $$; hostname; if [ -n "${SLURM_JOB_ID:-}" ]; then echo "slurm ${SLURM_JOB_ID}";'//&
-            &' elif [ -n "${LSB_JOBID:-}" ]; then echo "lsf ${LSB_JOBID}"; elif [ -n "${PBS_JOBID:-}" ];'//&
-            &' then echo "pbs ${PBS_JOBID}"; else echo "none 0"; fi; } > '//exit_code_fname%to_char()//JOB_INFO_EXT//&
-            &'.tmp && mv '//exit_code_fname%to_char()//JOB_INFO_EXT//'.tmp '//exit_code_fname%to_char()//JOB_INFO_EXT
+        logical,       intent(in) :: l_local
+        type(string) :: rec
+        rec = exit_code_fname//JOB_INFO_EXT
+        if( l_local )then
+            write(funit,'(a)') '{ echo $$; hostname; echo "local $(ps -o pgid= -p $$ | tr -d '' '')"; } > '//&
+                &rec%to_char()//'.tmp && mv '//rec%to_char()//'.tmp '//rec%to_char()
+        else
+            write(funit,'(a)') '{ echo $$; hostname; if [ -n "${SLURM_JOB_ID:-}" ]; then echo "slurm ${SLURM_JOB_ID}";'//&
+                &' elif [ -n "${LSB_JOBID:-}" ]; then echo "lsf ${LSB_JOBID}"; elif [ -n "${PBS_JOBID:-}" ];'//&
+                &' then echo "pbs ${PBS_JOBID}"; else echo "none 0"; fi; } > '//rec%to_char()//'.tmp && mv '//&
+                &rec%to_char()//'.tmp '//rec%to_char()
+        endif
         write(funit,'(a)') ''
     end subroutine write_job_record
+
+    ! whether this controller submits through the local backend
+    logical function on_local_backend( self )
+        use simple_qsys_local, only: qsys_local
+        class(qsys_ctrl), intent(in) :: self
+        on_local_backend = .false.
+        if( .not. associated(self%myqsys) ) return
+        select type( q => self%myqsys )
+            class is( qsys_local )
+                on_local_backend = .true.
+        end select
+    end function on_local_backend
 
     ! Generic overload generate_script: N sequential jobs packed into one script.
     ! All jobs share one output file.  exec_bins(:), when provided, overrides
@@ -502,7 +534,7 @@ contains
         call write_seed_export(funit)
         write(funit,'(a)') 'cd '//posix_quote(trim(CWD_GLOB))
         write(funit,'(a)') ''
-        if( present(exit_code_fname) ) call write_job_record(funit, exit_code_fname)
+        if( present(exit_code_fname) ) call write_job_record(funit, exit_code_fname, self%on_local_backend())
         ! compose the command line
         njobs = size(jobs_descr)
         if( present(exec_bins) )then

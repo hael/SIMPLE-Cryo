@@ -238,7 +238,7 @@ User-side validation must cover:
 - shared-memory and distributed execution;
 - native-sampling final maps and expected artifacts.
 
-The registered test `multistate_workflows` (`simple_test_exec
+The registered test `multistate_workflows` (`simple_exec
 test=multistate_workflows`) runs this workflow on beta-galactosidase states
 against their known labels, from a single-state solution (routes `states` and
 `consensus`). No Linux or BOX result is recorded as passing without observed

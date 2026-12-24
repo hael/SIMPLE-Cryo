@@ -279,7 +279,7 @@ contains
         ! cmdline's defined assignment needs an allocated left-hand side
         if( .not. allocated(self%cline_exec) ) allocate(self%cline_exec)
         self%cline_exec = cline
-        call self%cline_exec%set('prg',     'pick_extract')
+        call self%cline_exec%set('prg',     'pick_extract_set')
         call self%cline_exec%set('mkdir',   'no')
         call self%cline_exec%set('dir',     PATH_PARENT)
         call self%cline_exec%set('extract', 'yes')
@@ -569,7 +569,7 @@ contains
                 call cline_make_pickrefs%set('smpd', smpd)
                 call cline_make_pickrefs%printline()
                 call self%pickrefs_job%start(self%qenv_local, cline_make_pickrefs, self%cwd//'/'//PICKREFS_JOB_DIR,&
-                    &'make_pickrefs', exec_bin=string('simple_private_exec'))
+                    &'make_pickrefs', exec_bin=string('simple_exec'))
                 call cline_make_pickrefs%kill
             case( ASYNC_JOB_RUNNING )
                 call self%send_status(string('preparing picking references'))

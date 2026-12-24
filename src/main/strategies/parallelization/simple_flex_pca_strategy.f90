@@ -131,7 +131,7 @@ contains
         class(cmdline), intent(in) :: cline
         class(flex_pca_strategy), allocatable :: strategy
         integer :: nparts
-        if( cline%defined('part') ) THROW_HARD('a flex_pca part runs through the worker commander (simple_private_exec)')
+        if( cline%defined('part') ) THROW_HARD('a flex_pca part runs through the worker commander (simple_exec prg=flex_pca_part)')
         nparts = 1
         if( cline%defined('nparts') ) nparts = cline%get_iarg('nparts')
         if( nparts == 0 )then

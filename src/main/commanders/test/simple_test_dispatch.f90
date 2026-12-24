@@ -41,7 +41,7 @@ end interface
 ! one test execution: what to run and, once run, how it ended
 type :: test_execution
     character(len=64)   :: label       = ''  ! names its directory and its row of the report
-    character(len=32)   :: prg         = ''  ! simple_test_exec test=<prg>
+    character(len=32)   :: prg         = ''  ! simple_exec test=<prg>
     character(len=256)  :: args        = ''  ! the other keys of its command line
     character(len=1024) :: dir         = ''  ! its run directory, absolute
     integer             :: seed_offset = 0
@@ -547,11 +547,11 @@ contains
         endif
         if( len(simple_path) == 0 )then
             call get_environment_variable('SIMPLE_PATH', path, status=status)
-            if( status /= 0 ) THROW_HARD('the test dispatcher needs SIMPLE_PATH or an installed simple_test_exec')
+            if( status /= 0 ) THROW_HARD('the test dispatcher needs SIMPLE_PATH or an installed simple_exec')
             simple_path = trim(path)
         endif
-        inquire(file=simple_path//'/bin/simple_private_exec', exist=l_exists)
-        if( .not. l_exists ) THROW_HARD('no simple_private_exec in '//simple_path//'/bin')
+        inquire(file=simple_path//'/bin/simple_exec', exist=l_exists)
+        if( .not. l_exists ) THROW_HARD('no simple_exec in '//simple_path//'/bin')
         call get_environment_variable('PATH', path)
         call put_env('SIMPLE_PATH', simple_path)
         call put_env('PATH', simple_path//'/bin:'//simple_path//'/scripts:'//trim(path))

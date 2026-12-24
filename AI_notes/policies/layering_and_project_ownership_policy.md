@@ -31,7 +31,7 @@ rules they share.
    not read or write the file.
 5. **Test the routine on its own `(params, build)`**, not only through the
    command line, and for a change that should not move results run the
-   identity check (`simple_test_exec test=identity`,
+   identity check (`simple_exec test=identity`,
    `test_environment_policy.md`).
 6. **Run `scripts/simple_check.py import_tiers`** (section 2.1; the fast gate runs it). An
    import it reports means the step, or the module, sits in the wrong tier.
@@ -303,8 +303,8 @@ write-and-reread around the `prob_align` step) are gone from the list.
 - **Routers choose by key.** `solve3D_cavgs` with `nrestarts_collapse` dispatches to
   `commander_solve3D_cavgs_conditional_restarts`, a choice of workflow that section 2 leaves to
   the commander.
-- **Front doors write the project.** After the commander returns, `production/simple_exec.f90`,
-  `single_exec.f90` and `simple_stream.f90` rewrite the project's job descriptions
+- **Front doors write the project.** After the commander returns, `production/simple_exec.f90`
+  (public and stream programs) and `single_exec.f90` rewrite the project's job descriptions
   (`update_job_descriptions_in_project`), a project write outside any commander.
 - **Routers rerun programs.** With `nrestarts` given, the routers of `solve2D`,
   `refine3D` (`_auto`, `_local`, `_states`, `_states_cavgs`), `classify3D_refs`,

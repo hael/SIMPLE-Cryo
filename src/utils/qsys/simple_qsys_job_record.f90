@@ -5,13 +5,12 @@
 ! PURPOSE:
 !   An asynchronous job's script (simple_qsys_ctrl, generate_script_job with an
 !   exit-status file) records the job when it starts, in
-!   <exit-status file>.job: its pid, its host, and its scheduler and job id
-!   ("slurm <id>", "lsf <id>", "pbs <id>" or "none 0"). cancel_queued_job uses
-!   that record: scancel, bkill or qdel for a scheduler job; for a job on this
-!   host, a SIGTERM to its process group when the script leads one (a local job
-!   is started under setsid, simple_qsys_local), which reaches the part jobs a
-!   distributed program starts, otherwise to the script and its children (a
-!   persistent-worker task). A job still queued (no record yet), one on another
+!   <exit-status file>.job: its pid, its host, and its scheduler and job id ("slurm <id>", "lsf <id>",
+!   "pbs <id>" or "none 0"; a job of the local backend: "local <pgid>", never a scheduler id it inherits).
+!   cancel_queued_job uses that record: scancel, bkill or qdel for a scheduler job; for a job on this
+!   host, a SIGTERM to its process group when the script leads one (a local job is started under setsid,
+!   simple_qsys_local), which reaches the part jobs a distributed program starts, otherwise to the script
+!   and its children (a persistent-worker task). A job still queued (no record yet), one on another
 !   host without a scheduler id, and the jobs a program queues itself are not
 !   cancelled.
 !

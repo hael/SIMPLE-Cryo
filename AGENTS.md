@@ -72,7 +72,7 @@ Claude Code drops a broken import without a word (`scripts/simple_check.py guide
 ## Structure
 
 - The flow of a command is `ui -> exec -> commander -> strategy/domain object`; follow it to find an owner.
-- `production/` holds thin entry points. `simple_test_exec` and the `*_tester` modules are built only with
+- `production/` holds thin entry points. The tests of `simple_exec test=` and the `*_tester` modules are built only with
   `BUILD_TESTS=ON`, the `compile_*.sh` default (`--exclude-tests` turns them off).
 - `solve3D` is de novo map determination (ab initio 3D reconstruction coupled with initial 3D refinement), `solve2D`
   its 2D equivalent, and `refine2D` the 2D counterpart of `refine3D`. Before 2026-10-03 they were named `abinitio*`
@@ -161,13 +161,13 @@ holds these:
 <!-- house:end -->
 
 - The skill `verify` has the steps: `./recompile.sh --with-tests` (what changed in the existing `build/`, with the
-  tests, the static checks, the fast gate and the install), the touched area's `simple_test_exec test=unit_<area>`
+  tests, the static checks, the fast gate and the install), the touched area's `simple_exec test=unit_<area>`
   and the high-level entries a change affects. Plain `./recompile.sh`, the developers' everyday build, leaves the
   tests, the checks and the gate out. `./compile_clean.sh` and `./compile_debug.sh` rebuild from scratch, and switch
   the build type. Do not claim that tests passed on Linux
   unless you saw their output.
 - A unit test is a `simple_<thing>_tester.f90` next to its code, a sub-suite of an area suite that ends in
-  `simple_test_utils` assertions; `simple_test_exec` is the only test executable. A program that only runs, prints or
+  `simple_test_utils` assertions; `simple_exec test=` is the only test entry. A program that only runs, prints or
   wraps commanders is not a test, and scratch programs live in a local git worktree, not in a test area.
 - `SIMPLE_CTEST_BUDGET` in `production/CMakeLists.txt` fixes the number of CTest entries. Adding or removing one
   changes it and the counts in the policy's "process budget" paragraph in the same change. High-level entries are

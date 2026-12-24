@@ -40,7 +40,7 @@ Silent ones first: nothing reports these.
   `params%new`. No literal UI default that repeats a baseline.
 - `prg=print_ui_stream` (`print_stream_ui_json`) is written by hand, keys, defaults and program names
   included: a stream key or default change is made there too. Every build checks it against the
-  descriptors (`validate_complete_ui_json.py`: its processes are simple_stream programs, each user input
+  descriptors (`validate_complete_ui_json.py`: its processes are stream programs, each user input
   it gives a process is defined, is an input of that program and has its default), the gate checks its
   keys are accepted, and `validate_stream_ui_contract` compares it with
   `production/stream_launcher_contract.json`.
@@ -73,10 +73,10 @@ fails silently when it is missed: `references/cli_change_chain.md`.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_ui` (`suite=` `gui_metadata`, `gui_assembler`, `ui_hash`,
+- `build/bin/simple_exec test=unit_ui` (`suite=` `gui_metadata`, `gui_assembler`, `ui_hash`,
   `ui_visibility`); under a second.
 - Every build regenerates and validates the whole UI JSON (`validate_complete_ui_json`).
-- simple_stream programs and the launcher: `cmake --build build --target validate_stream_ui_contract`;
+- Stream programs and the launcher: `cmake --build build --target validate_stream_ui_contract`;
   update the references (`update_stream_ui_contract`) only after review. The programs' reference
   (`production/stream_ui_contract.json`) differed from the descriptors already at `6565f5ba5`: its
   review is the maintainer's.

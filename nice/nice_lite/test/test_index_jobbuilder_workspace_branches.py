@@ -201,6 +201,20 @@ class JobBuilderBranchTests(SimpleTestCase):
 
         self.assertEqual(program_inputs[0]["requirements"], requirements)
 
+    def test_collect_programs_leaves_out_stream_programs(self):
+        # simple_exec runs the stream programs too: their category keeps them out of the Batch card
+        batchui = {
+            "new_project": {"program": {"executable": "simple_exec", "category": "project"}, "inputs": []},
+            "master": {"program": {"executable": "simple_exec", "category": "stream"}, "inputs": []},
+        }
+
+        programs, _ = job_builder_views._collect_programs(batchui, "simple_exec")
+
+        names = [program["prg"] for program in programs]
+        self.assertIn("new_project", names)
+        self.assertNotIn("master", names)
+        self.assertIsNone(job_builder_views._get_batch_program(batchui, "simple", "master"))
+
     def test_class_selection_prefill_resolves_regular_source_files(self):
         temporary_job_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_job_dir.cleanup)
@@ -278,15 +292,15 @@ class JobBuilderBranchTests(SimpleTestCase):
         stream_job = Mock()
         stream_job.get_jobmodel.return_value = object()
 
-        simple_stream = Mock()
-        simple_stream.loadUIJSON.return_value = True
-        simple_stream.get_ui.return_value = {"user_inputs": []}
+        stream_mock = Mock()
+        stream_mock.loadUIJSON.return_value = True
+        stream_mock.get_ui.return_value = {"user_inputs": []}
 
         simple_batch = Mock()
         simple_batch.loadUIJSON.return_value = True
         simple_batch.get_ui.return_value = {}
 
-        with patch.object(job_builder_views, "get_job_id", return_value=77), patch.object(job_builder_views, "StreamJob", return_value=stream_job), patch.object(job_builder_views, "_is_job_accessible", return_value=False), patch.object(job_builder_views, "SIMPLEStream", return_value=simple_stream), patch.object(job_builder_views, "SIMPLEBatch", return_value=simple_batch), patch.object(job_builder_views, "render", return_value=HttpResponse("ok")), patch.object(job_builder_views, "clear_checksum_cookies"), patch.object(job_builder_views.messages, "add_message"):
+        with patch.object(job_builder_views, "get_job_id", return_value=77), patch.object(job_builder_views, "StreamJob", return_value=stream_job), patch.object(job_builder_views, "_is_job_accessible", return_value=False), patch.object(job_builder_views, "SIMPLEStream", return_value=stream_mock), patch.object(job_builder_views, "SIMPLEBatch", return_value=simple_batch), patch.object(job_builder_views, "render", return_value=HttpResponse("ok")), patch.object(job_builder_views, "clear_checksum_cookies"), patch.object(job_builder_views.messages, "add_message"):
             response = job_builder_views.view_job_builder(request)
 
         self.assertEqual(response.status_code, 200)
@@ -299,15 +313,15 @@ class JobBuilderBranchTests(SimpleTestCase):
         stream_job = Mock()
         stream_job.get_jobmodel.return_value = SimpleNamespace(args={"gain": "2.5"})
 
-        simple_stream = Mock()
-        simple_stream.loadUIJSON.return_value = True
-        simple_stream.get_ui.return_value = {"user_inputs": [{"key": "gain", "keytype": "float"}]}
+        stream_mock = Mock()
+        stream_mock.loadUIJSON.return_value = True
+        stream_mock.get_ui.return_value = {"user_inputs": [{"key": "gain", "keytype": "float"}]}
 
         simple_batch = Mock()
         simple_batch.loadUIJSON.return_value = True
         simple_batch.get_ui.return_value = {}
 
-        with patch.object(job_builder_views, "get_job_id", return_value=88), patch.object(job_builder_views, "StreamJob", return_value=stream_job), patch.object(job_builder_views, "_is_job_accessible", return_value=True), patch.object(job_builder_views, "SIMPLEStream", return_value=simple_stream), patch.object(job_builder_views, "SIMPLEBatch", return_value=simple_batch), patch.object(job_builder_views, "clear_checksum_cookies"), patch.object(job_builder_views, "render", side_effect=_render_with_context):
+        with patch.object(job_builder_views, "get_job_id", return_value=88), patch.object(job_builder_views, "StreamJob", return_value=stream_job), patch.object(job_builder_views, "_is_job_accessible", return_value=True), patch.object(job_builder_views, "SIMPLEStream", return_value=stream_mock), patch.object(job_builder_views, "SIMPLEBatch", return_value=simple_batch), patch.object(job_builder_views, "clear_checksum_cookies"), patch.object(job_builder_views, "render", side_effect=_render_with_context):
             response = job_builder_views.view_job_builder(request)
 
         self.assertEqual(response.status_code, 200)
@@ -332,9 +346,9 @@ class JobBuilderBranchTests(SimpleTestCase):
         )
         selected_job = Mock()
         selected_job.get_jobmodel.return_value = jobmodel
-        simple_stream = Mock()
-        simple_stream.loadUIJSON.return_value = True
-        simple_stream.get_ui.return_value = {"user_inputs": []}
+        stream_mock = Mock()
+        stream_mock.loadUIJSON.return_value = True
+        stream_mock.get_ui.return_value = {"user_inputs": []}
         simple_batch = Mock()
         simple_batch.loadUIJSON.return_value = True
         simple_batch.get_ui.return_value = {
@@ -353,7 +367,7 @@ class JobBuilderBranchTests(SimpleTestCase):
             patch.object(job_builder_views, "get_workspace_id", return_value=4),
             patch.object(job_builder_views, "get_project_id", return_value=3),
             patch.object(job_builder_views, "StreamJob", return_value=selected_job),
-            patch.object(job_builder_views, "SIMPLEStream", return_value=simple_stream),
+            patch.object(job_builder_views, "SIMPLEStream", return_value=stream_mock),
             patch.object(job_builder_views, "SIMPLEBatch", return_value=simple_batch),
             patch.object(job_builder_views, "Workspace", return_value=workspace),
             patch.object(job_builder_views, "_is_workspace_accessible", return_value=True),
@@ -407,9 +421,9 @@ class JobBuilderBranchTests(SimpleTestCase):
         )
         selected_job = Mock()
         selected_job.get_jobmodel.return_value = jobmodel
-        simple_stream = Mock()
-        simple_stream.loadUIJSON.return_value = True
-        simple_stream.get_ui.return_value = {"user_inputs": []}
+        stream_mock = Mock()
+        stream_mock.loadUIJSON.return_value = True
+        stream_mock.get_ui.return_value = {"user_inputs": []}
         simple_batch = Mock()
         simple_batch.loadUIJSON.return_value = True
         simple_batch.get_ui.return_value = {
@@ -430,7 +444,7 @@ class JobBuilderBranchTests(SimpleTestCase):
             patch.object(job_builder_views, "get_workspace_id", return_value=4),
             patch.object(job_builder_views, "get_project_id", return_value=3),
             patch.object(job_builder_views, "StreamJob", return_value=selected_job),
-            patch.object(job_builder_views, "SIMPLEStream", return_value=simple_stream),
+            patch.object(job_builder_views, "SIMPLEStream", return_value=stream_mock),
             patch.object(job_builder_views, "SIMPLEBatch", return_value=simple_batch),
             patch.object(job_builder_views, "Workspace", return_value=workspace),
             patch.object(job_builder_views, "_is_workspace_accessible", return_value=True),
@@ -467,9 +481,9 @@ class JobBuilderBranchTests(SimpleTestCase):
     def test_job_builder_defaults_project_selector_to_latest_finished_batch(self):
         request = self.factory.get("/jobbuilder")
         request.user = _AuthUser()
-        simple_stream = Mock()
-        simple_stream.loadUIJSON.return_value = True
-        simple_stream.get_ui.return_value = {"user_inputs": []}
+        stream_mock = Mock()
+        stream_mock.loadUIJSON.return_value = True
+        stream_mock.get_ui.return_value = {"user_inputs": []}
         simple_batch = Mock()
         simple_batch.loadUIJSON.return_value = True
         simple_batch.get_ui.return_value = {}
@@ -480,7 +494,7 @@ class JobBuilderBranchTests(SimpleTestCase):
             patch.object(job_builder_views, "get_job_id", return_value=None),
             patch.object(job_builder_views, "get_workspace_id", return_value=4),
             patch.object(job_builder_views, "get_project_id", return_value=3),
-            patch.object(job_builder_views, "SIMPLEStream", return_value=simple_stream),
+            patch.object(job_builder_views, "SIMPLEStream", return_value=stream_mock),
             patch.object(job_builder_views, "SIMPLEBatch", return_value=simple_batch),
             patch.object(job_builder_views, "Workspace", return_value=workspace),
             patch.object(job_builder_views, "_is_workspace_accessible", return_value=True),

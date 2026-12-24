@@ -269,6 +269,15 @@ nav:
                   - volops: reference/programs/volops.md
               - "Other Utilities":
                   - cif2pdb: reference/programs/cif2pdb.md
+              - "Stream Workflows":
+                  - assign_optics: reference/programs/assign_optics.md
+                  - gen_pickrefs: reference/programs/gen_pickrefs.md
+                  - master: reference/programs/master.md
+                  - pick_extract: reference/programs/pick_extract.md
+                  - pool2D: reference/programs/pool2D.md
+                  - preproc: reference/programs/preproc.md
+                  - sieve_cavgs: reference/programs/sieve_cavgs.md
+                  - solve3D_stream: reference/programs/solve3D_stream.md
           - single_exec:
               - "Time-series Pre-processing":
                   - tseries_import: reference/programs/tseries_import.md
@@ -313,16 +322,6 @@ nav:
                   - cavgsproc_nano: reference/programs/cavgsproc_nano.md
                   - ptclsproc_nano: reference/programs/ptclsproc_nano.md
                   - validate_cavgs_vs_model: reference/programs/validate_cavgs_vs_model.md
-          - simple_stream:
-              - "Stream Workflows":
-                  - assign_optics: reference/programs/assign_optics.md
-                  - gen_pickrefs: reference/programs/gen_pickrefs.md
-                  - master: reference/programs/master.md
-                  - pick_extract: reference/programs/pick_extract.md
-                  - pool2D: reference/programs/pool2D.md
-                  - preproc: reference/programs/preproc.md
-                  - sieve_cavgs: reference/programs/sieve_cavgs.md
-                  - solve3D_stream: reference/programs/solve3D_stream.md
           - simple_viewer:
               - "Viewer":
                   - pick_positions: reference/programs/pick_positions.md

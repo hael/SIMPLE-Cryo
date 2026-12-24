@@ -18,7 +18,7 @@ These guides each take you through one task, from start to finish.
   network that sorts 2D class averages into junk and protein.
 - [Memory estimator](memory_estimator.md) — estimate the memory a run needs.
 - [Simulated validation workflows](simulated_workflows.md) — generate synthetic
-  data and check processing results against known truth with `simple_test_exec`.
+  data and check processing results against known truth with `simple_exec test=`.
 - [SLURM for beginners](slurm.md) and [SLURM job arrays](slurm_job_arrays.md) —
   run SIMPLE on a cluster.
 

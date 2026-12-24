@@ -77,7 +77,7 @@ SIMPLE_PATH=$(sed -n 's/^CMAKE_INSTALL_PREFIX:PATH=//p' "$build/CMakeCache.txt")
 export PATH="$build/production:$SIMPLE_PATH/bin:$SIMPLE_PATH/scripts:$PATH"
 export SIMPLE_QSYS=local OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=4 OMP_WAIT_POLICY=PASSIVE
 unset MLX_ENABLE_TF32
-test_exec="$build/production/simple_test_exec"
+test_exec="$build/production/simple_exec"
 # The kernels' CUDA texts where there is a clang, with or without a CUDA toolkit: its CUDA front end on every text,
 # then the unit cases on the host against the Metal texts; each must also fail on its planted error.
 if command -v clang > /dev/null 2>&1 && command -v clang++ > /dev/null 2>&1; then

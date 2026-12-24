@@ -76,7 +76,7 @@ gave.
   and read back (`read_text`, `read_part` in the part).
 - `simple_resource_records.f90`: the `RESOURCES` bench records (`BENCH/RESOURCES_BENCH.txt` for the survey, the
   master and the native final, `RESOURCES_BENCH_PART<n>.txt` for the parts) and `measured_kind`.
-- Tests: `simple_test_exec test=unit_parallel suite=resource_plan` (survey, the even division, demand, the sizes
+- Tests: `simple_exec test=unit_parallel suite=resource_plan` (survey, the even division, demand, the sizes
   a tester cannot inspect, the planner on synthetic nodes with each value of `mlx`, a given `nthr`, admission, the lane table and the records its lanes carry), `suite=qsys_environment` (the threads of
   the command line's lanes), `suite=gpu_traffic` (a part's share of the device) and `suite=particle_memory`; the
   size functions' exact tests sit beside their owners (`unit_reconstruction`, `unit_pftc_align2D3D`), the final's

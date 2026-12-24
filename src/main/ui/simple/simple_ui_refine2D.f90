@@ -56,7 +56,7 @@ contains
     end subroutine new_solve2D
 
     ! refine2D, the 2D counterpart of refine3D: shared memory, or the distributed master with nparts (its private
-    ! worker of the same name, simple_private_exec prg=refine2D, is checked against these required keys)
+    ! worker of the same name, refine2D_part or a lane's refine2D, is checked against these required keys)
     subroutine new_refine2D( prgtab )
         class(ui_hash), intent(inout) :: prgtab
         ! PROGRAM SPECIFICATION

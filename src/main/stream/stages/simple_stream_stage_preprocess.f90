@@ -228,7 +228,7 @@ contains
         class(cmdline),                 intent(inout) :: cline
         type(string) :: projfile
         ! a restart is recognised by its execution folder existing before params%new creates or
-        ! enters it: outdir, or dir_exec (which simple_stream takes as the execution folder)
+        ! enters it: outdir, or dir_exec (which a stream program takes as its execution folder)
         self%l_restart = .false.
         if( cline%defined('outdir') )then
             self%l_restart = dir_exists(cline%get_carg('outdir'))
@@ -627,12 +627,14 @@ contains
     ! The worker command line: the stage's own, run in the job directory without a new
     ! output folder, on one movie set, with the gain reference already resolved.
     subroutine build_worker_cline( self, cline )
+        use simple_qsys_ctrl, only: PART_ENTRY_SUFFIX
         class(stream_stage_preprocess), intent(inout) :: self
         class(cmdline),                 intent(in)    :: cline
         ! cmdline's defined assignment needs an allocated left-hand side
         if( .not. allocated(self%cline_exec) ) allocate(self%cline_exec)
         self%cline_exec = cline
-        call self%cline_exec%set('prg',   'preprocess')
+        ! a set is a part of the stage: its worker's command, with no job history of its own
+        call self%cline_exec%set('prg',   'preprocess'//PART_ENTRY_SUFFIX)
         call self%cline_exec%set('mkdir', 'no')
         call self%cline_exec%set('dir',   '../')
         call self%cline_exec%set('fromp', 1)

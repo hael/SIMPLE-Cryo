@@ -116,7 +116,7 @@ as slow as at one (4.07 s against 0.27 s without, nk 25, width 32).
 The fast gate runs at `OMP_NUM_THREADS=1`, `OMP_THREAD_LIMIT=4`: team-against-one-
 thread checks work, but by the start-time cap no serial product is ever threaded,
 so serial-against-team checks (`test_blocked_shell_sums`) only mean something by
-hand: `env -u OMP_NUM_THREADS build/bin/simple_test_exec test=unit_pftc_align2D3D
+hand: `env -u OMP_NUM_THREADS build/bin/simple_exec test=unit_pftc_align2D3D
 suite=polar_shift_map_kernel`. A new or changed call site has: an independent
 oracle check (loops or `matmul`) including partial blocks and strided operands;
 for in-team use a forced team against one thread, bit for bit, varying batch fill

@@ -1326,7 +1326,7 @@ contains
 
     end subroutine run_cont_refine3D_gate
 
-    ! simple_test_exec test=cont_refine3D_bench [suite=local|capture|final|final_planted|calibration|nu_planted|mskfile|list]
+    ! simple_exec test=cont_refine3D_bench [suite=local|capture|final|final_planted|calibration|nu_planted|mskfile|list]
     ! [nptcls=<n>] [snr=<x>] [nparts=<n>] [nthr=<n>]: a measurement, no assertion; outputs stay in a new
     ! ./cont_refine3D_bench. The final suites take the stage's automsk, ML, filter, crop and postprocess keys, projfile=.
     module subroutine exec_test_cont_refine3D_bench( self, cline )
@@ -2356,7 +2356,7 @@ contains
     ! truth map as mskfile; c, that envelope times a soft sphere over about half of the particle as mskfile. Per arm
     ! the rotation error against the truth up to the declared D2 of 1JYX (the global search assigns any of its four
     ! symmetry-related poses in c1), its median and the fraction within 5 degrees, and the median shift error go to
-    ! metrics.tsv as reports. seed_offset= of simple_test_exec moves the particles, the perturbation and the runs.
+    ! metrics.tsv as reports. seed_offset= of a test run moves the particles, the perturbation and the runs.
     subroutine run_mskfile_bench( nthr )
         use simple_atoms,                 only: atoms
         use simple_molecule_data,         only: molecule_data

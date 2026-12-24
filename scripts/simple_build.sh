@@ -97,7 +97,7 @@ simple_build() {
     set -euo pipefail
     local mode=$1 root build jobs="" tests=ON gtk=ON mlx=auto traps=OFF gate=yes reconfigure=no static=yes
     local sources stamp python gate_python="" archopt=auto no_gate=no
-    local options cached compiler pixi environment="" have_tests prefix
+    local options cached compiler pixi environment="" have_tests prefix retired
     local cmake_defs=() args=("${@:2}")
     shift
     root=$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -233,10 +233,13 @@ simple_build() {
         "$root/scripts/run_fast_gate.sh" "$build" --after-static
     fi
     make -C "$build" --no-print-directory -j"$jobs" install
-    # A tree without tests neither builds nor installs simple_test_exec: an earlier one left behind would run old code.
-    # CMake also keeps the earlier test list, which CTest would run against the missing executable.
+    # The executables simple_exec replaced are built no more: one left by an earlier build would run old code.
+    prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:[A-Z]*=//p' "$build/CMakeCache.txt" 2>/dev/null || true)
+    for retired in private_exec stream test_exec persistent_worker; do
+        rm -f "$build/production/simple_$retired" ${prefix:+"$prefix/bin/simple_$retired"}
+    done
+    # A tree without tests: CMake keeps the earlier test list, whose `simple_exec test=` entries this build refuses.
     if [[ $tests == OFF ]]; then
-        prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:[A-Z]*=//p' "$build/CMakeCache.txt" 2>/dev/null || true)
-        rm -f "$build/production/simple_test_exec" ${prefix:+"$prefix/bin/simple_test_exec"} "$build/CTestTestfile.cmake"
+        rm -f "$build/CTestTestfile.cmake"
     fi
 }

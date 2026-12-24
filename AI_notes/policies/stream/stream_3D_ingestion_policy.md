@@ -18,8 +18,8 @@ preserve.
   the further attempts and the fallback (section 9); each later publication's assignment to the
   references, by cls_expansion, matching, rejection by fit, mapping and a local refinement of the
   particles' poses with the states fixed (section 10); what it does with a failed job, and the folders it keeps. The matching itself is
-  `simple_cavgs_state_match` (`src/main/class/`), run by the `simple_private_exec` program
-  `assign_cavgs_states` (`exec_assign_cavgs_states` in `simple_commanders_cavgs`).
+  `simple_cavgs_state_match` (`src/main/class/`), run by the internal program
+  `assign_cavgs_states` of `simple_exec` (`exec_assign_cavgs_states` in `simple_commanders_cavgs`).
 - p07's 3D snapshots (section 8): `apply_gui_updates` and `write_snapshot` in the same file.
 - The method's rules, constants, steps on projects and job command lines, without the stage:
   `simple_state_assignment` (`src/main/solve/`, since 15 October 2026). The stage keeps its
@@ -494,7 +494,7 @@ Decided 13 October 2026
    (`usable_job_2D`) is matched; otherwise the pool's class averages are, with a warning. The
    expansion is not adopted: the rows keep the pool's 2D parameters, which the next merge
    refreshes.
-3. **The matching** (`start_assign`, `assign_cavgs_states`, a `simple_private_exec` program run in
+3. **The matching** (`start_assign`, `assign_cavgs_states`, an internal program of `simple_exec`, run in
    `assign/it_<n>/` in shared memory on the 3D jobs' threads), on a copy of the expansion's (or
    the stage's) project, with the references as `vol1..volN`, `lp=15` (`LP_ASSIGN`),
    `nspace=1000` (`NSPACE_ASSIGN`) and the mask diameter fitted to the class averages' box

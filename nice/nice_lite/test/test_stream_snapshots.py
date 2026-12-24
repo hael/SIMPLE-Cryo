@@ -39,7 +39,7 @@ class StreamSnapshotTests(TestCase):
             cdat=timezone.now(),
             disp=1,
             dirc="1_simple_stream",
-            pckg="simple_stream",
+            pckg="stream",
             prog="stream",
         )
 

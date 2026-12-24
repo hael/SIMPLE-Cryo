@@ -2,7 +2,7 @@
 """Measure SIMPLE commander memory use over an input-parameter grid.
 
 The first supported commander is ``motion_correct``.  Each grid point is run
-through ``simple_private_exec`` in a fresh process because peak RSS is a
+as a part (``simple_exec prg=motion_correct_part``) in a fresh process because peak RSS is a
 process-lifetime statistic and cannot be reset reliably between in-process
 trials.
 
@@ -297,7 +297,7 @@ def discard_case_data(case_dir: Path) -> None:
 def measure_motion_correct(
     case_dir: Path,
     project_file: Path,
-    private_exec: Path,
+    simple_exec: Path,
     dims: Dimensions,
     smpd: float,
     frames: int,
@@ -310,8 +310,8 @@ def measure_motion_correct(
     measure_dir.mkdir()
     log_path = measure_dir / "motion_correct.log"
     command = [
-        str(private_exec),
-        "prg=motion_correct",
+        str(simple_exec),
+        "prg=motion_correct_part",
         f"projfile={project_file}",
         "mkdir=no",
         "algorithm=iso",
@@ -410,7 +410,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="target sampling distance used by motion_correct movie downscaling",
     )
     parser.add_argument("--simple-exec", help="path to simple_exec")
-    parser.add_argument("--private-exec", help="path to simple_private_exec")
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -443,7 +442,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
     script_path = Path(__file__)
     simple_exec = locate_executable(args.simple_exec, "simple_exec", script_path)
-    private_exec = locate_executable(args.private_exec, "simple_private_exec", script_path)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_dir = (args.output_dir or Path(f"motion_correct_memory_{timestamp}")).expanduser().resolve()
     if output_dir.exists():
@@ -462,7 +460,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "threads": args.threads,
         "repeats": args.repeats,
         "simple_exec": str(simple_exec),
-        "simple_private_exec": str(private_exec),
         "platform": platform.platform(),
         "python": sys.version,
         "measurement": "peak_rss_bytes minus current_rss_bytes at telemetry start",
@@ -490,8 +487,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                                    f"t{nthr:02d}_r{repeat:02d}")
                         failures += run_motion_correct_case(
                             args, dims, smpd, frames, nthr, repeat, case_id,
-                            index, total, cases_dir, results_path, simple_exec,
-                            private_exec, env,
+                            index, total, cases_dir, results_path, simple_exec, env,
                         )
     print(f"Results: {results_path}")
     if failures:
@@ -513,7 +509,6 @@ def run_motion_correct_case(
     cases_dir: Path,
     results_path: Path,
     simple_exec: Path,
-    private_exec: Path,
     env: dict[str, str],
 ) -> int:
     """Prepare, measure, and record one point in the parameter grid."""
@@ -540,7 +535,7 @@ def run_motion_correct_case(
     try:
         project_file = prepare_motion_correct_case(case_dir, simple_exec, dims, smpd, frames, env)
         row = measure_motion_correct(
-            case_dir, project_file, private_exec, dims, smpd, frames, nthr,
+            case_dir, project_file, simple_exec, dims, smpd, frames, nthr,
             args.smpd_downscale, repeat, env,
         )
     except Exception as exc:  # preserve partial grids and identify the failed case

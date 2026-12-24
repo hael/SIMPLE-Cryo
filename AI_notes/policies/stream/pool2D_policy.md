@@ -142,7 +142,7 @@ Each pass of p06 runs, in this order:
 
 ## 6a. The refine2D call
 
-The iteration runs `prg=refine2D_distr` through `simple_private_exec`: the batch refine2D master
+The iteration runs `prg=refine2D_distr`, an internal program of `simple_exec`: the batch refine2D master
 (`commander_refine2D`, distributed strategy), whose workers run `prg=refine2D`
 (`commander_refine2D_distr_worker`).
 

@@ -5,12 +5,12 @@ Reference for `simple-main-stream`: what each process owns and hands on. The con
 
 ## Processes
 
-The master (p00, `simple_stream prg=master`, commander `simple_commanders_stream_p00_master`)
+The master (p00, `simple_exec prg=master`, commander `simple_commanders_stream_p00_master`)
 forks one process per stage under the run folder, in the order of `simple_stream_master_stage_ids`.
 Each stage is a thin commander in `src/main/commanders/stream` (normalise the command line in
 `set_<stage>_cline`, then `new` -> `iterate` until `finished` -> `finalize` -> `kill`) driving a
 stage type in `src/main/stream/stages`. A stage runs in its own folder (`params%new` with
-`mkdir=yes` moves there) and can run on its own (`simple_stream prg=` `preproc`, `assign_optics`,
+`mkdir=yes` moves there) and can run on its own (`simple_exec prg=` `preproc`, `assign_optics`,
 `gen_pickrefs`, `pick_extract`, `sieve_cavgs`, `pool2D`, `solve3D_stream`; `dir_exec` for p01, p04,
 p06, p07).
 
@@ -73,8 +73,8 @@ map does not list gets group 1).
 
 `stream_pool2D` keeps its state private; p06 hands it sets (`append_sets`), reads `stats()`, and
 calls `iterate`, `update_status`/`update`, `publish`, `write_snapshot`, `finalise`. Each iteration
-is one queued script: `calc_pspec`, then `refine2D_distr` through `simple_private_exec` (the batch
-`commander_refine2D`, workers `prg=refine2D`) with `stream2d=yes`, `maxits=1` from `startit`, the
+is one queued script: `calc_pspec`, then `refine2D_distr` through `simple_exec` (the batch
+`commander_refine2D`, workers `prg=refine2D_part`) with `stream2d=yes`, `maxits=1` from `startit`, the
 working `box_crop`/`smpd_crop`/`msk_crop`. `simple_stream_refine2D_utils` holds the stateless
 helpers (clean-up, iteration files, publications, class draws). Schedule, sampling, dimensions,
 snapshots: `AI_notes/policies/stream/pool2D_policy.md`.

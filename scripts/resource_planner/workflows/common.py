@@ -40,7 +40,7 @@ class ImageAdapter:
         for index in range(workers):
             work = directory / f'worker{index}'
             work.mkdir()
-            command = [str(ctx.args.private_exec), f'prg={self.name}',
+            command = [str(ctx.args.simple_exec), f'prg={self.name}_part',
                        f"projfile={fixture['project']}", 'mkdir=no',
                        *[f'{k}={v}' for k, v in self.science.items()],
                        'fromp=1', 'top=1', 'part=1', 'nparts=1', f'nthr={nthr}',

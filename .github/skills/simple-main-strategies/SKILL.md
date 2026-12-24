@@ -43,7 +43,7 @@ programs (`solve/`, `refine3D_states`). The rule set is `AI_notes/policies/layer
 
 ## Tests
 
-Unit suites are in the subfolder guides. Workflow checks (`build/bin/simple_test_exec test=<entry>`):
+Unit suites are in the subfolder guides. Workflow checks (`build/bin/simple_exec test=<entry>`):
 
 - A change that claims identical results: `test=identity` on two builds at one thread
   (`AI_notes/policies/test_environment_policy.md` section 1.5); never judged on multi-threaded runs.

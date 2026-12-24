@@ -70,7 +70,7 @@ layout. See item 8 in the [solve stage guide](../simple-main-solve/references/so
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_project` (about 2 s): `suite=project_records` (the part
+- `build/bin/simple_exec test=unit_project` (about 2 s): `suite=project_records` (the part
   merge), `binoris`, `project_merge`, `eo_partition`, `state_weight_set` (both with earlier-release
   cases), `project_superset`, `particle_subset`, `micrograph_subset`, `cavgs_work_project`.
 - A format or merge change: `test=cont_refine3D_1jxy` (its distributed refine3D merges part documents;

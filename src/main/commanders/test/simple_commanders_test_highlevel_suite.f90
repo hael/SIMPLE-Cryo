@@ -16,7 +16,7 @@ integer, parameter :: GRACE_S = 60 ! seconds between SIGTERM and SIGKILL of a ch
 
 contains
 
-    ! simple_test_exec test=nightly [ncunits=<cores>] [dir=<output directory>]
+    ! simple_exec test=nightly [ncunits=<cores>] [dir=<output directory>]
     module subroutine exec_test_nightly( self, cline )
         class(commander_test_nightly), intent(inout) :: self
         class(cmdline),                intent(inout) :: cline
@@ -54,11 +54,11 @@ contains
         call simple_end('**** SIMPLE_TEST_NIGHTLY NORMAL STOP ****')
     end subroutine exec_test_nightly
 
-    ! simple_test_exec test=profile target=<entry[,entry...]|all> [suite=<sub-suite>] nseeds=<n> [nthr=<list>]
+    ! simple_exec test=profile target=<entry[,entry...]|all> [suite=<sub-suite>] nseeds=<n> [nthr=<list>]
     !     [ncunits=<cores>] [dir=<output directory>] [keep_outputs=<yes|no>]
     ! keep_outputs=no deletes each execution's outputs (the subdirectories of its run directory) when it
     ! ends, so that the disk budget counts only the running executions
-    ! or, to compare two profiles, simple_test_exec test=profile dir1=<profile> dir2=<profile>
+    ! or, to compare two profiles, simple_exec test=profile dir1=<profile> dir2=<profile>
     module subroutine exec_test_profile( self, cline )
         class(commander_test_profile), intent(inout) :: self
         class(cmdline),                intent(inout) :: cline
@@ -206,7 +206,7 @@ contains
 
     end subroutine exec_test_profile
 
-    ! simple_test_exec test=identity target=<entry> dir1=<run directory> dir2=<run directory>
+    ! simple_exec test=identity target=<entry> dir1=<run directory> dir2=<run directory>
     module subroutine exec_test_identity( self, cline )
         use simple_test_identity, only: compare_run_dirs
         class(commander_test_identity), intent(inout) :: self
@@ -231,7 +231,7 @@ contains
         call simple_end('**** SIMPLE_TEST_IDENTITY NORMAL STOP ****')
     end subroutine exec_test_identity
 
-    ! runs one test program in this process, as simple_test_exec does
+    ! runs one test program in this process, as simple_exec test= does
     subroutine route_test( prg, cline )
         use simple_test_exec_class,     only: exec_test_class_commander
         use simple_test_exec_highlevel, only: exec_test_highlevel_commander

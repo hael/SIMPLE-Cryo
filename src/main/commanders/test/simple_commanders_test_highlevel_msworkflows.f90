@@ -206,7 +206,7 @@ character(len=8) :: mlx_routes         = ''
 
 contains
 
-    ! simple_test_exec test=multistate_workflows [suite=assignment|<route>|<route>_identical|hard_<route>|cavgs_single|
+    ! simple_exec test=multistate_workflows [suite=assignment|<route>|<route>_identical|hard_<route>|cavgs_single|
     ! cavgs_as_particles|labels_prepare|labels_public|labels_public_named|labels_lane_reset|list]
     ! [nthr=<n>] [prob_athres=<deg>] [dir=<prepared start>] [nparts= ncunits= maxits= qsys_name= mlx= update_frac= pose_cont=]
     module subroutine exec_test_multistate_workflows( self, cline )
@@ -1654,6 +1654,7 @@ contains
         use simple_defs_qsys,           only: RESIDENT_PART_LOG_FBODY, RESIDENT_JOB_OK
         use simple_fileio,              only: basename, simple_copy_file, files_identical
         use simple_string_utils,        only: posix_quote
+        use simple_qsys_ctrl,           only: PART_ENTRY_SUFFIX
         class(string),   intent(in)    :: root, dir
         type(test_gate), intent(inout) :: gate
         character(len=7), parameter :: SCENARIOS(3) = [character(len=7) :: 'twice', 'order12', 'order21']
@@ -1666,16 +1667,16 @@ contains
         integer                   :: ipart, iscen, k, part, kind, ilane, plen, exitstat, nlanes_ok, status
         logical                   :: ok
         call get_environment_variable('SIMPLE_PATH', simple_path, length=plen)
-        exe  = trim(simple_path)//'/bin/simple_private_exec'
+        exe  = trim(simple_path)//'/bin/simple_exec'
         seed = 0_int64
         do ipart = 1, 2
             call read_part_script(ipart)
         enddo
-        ! fresh processes, as the part scripts start them
+        ! fresh processes, as the part scripts start them: the program by its part entry
         do ipart = 1, 2
             call new_copy('fresh'//int2str(ipart))
-            line = string('SIMPLE_SEED='//int2str_i8(seed)//' '//posix_quote(exe%to_char())//' ')//command(ipart)//&
-                &' > '//posix_quote('fresh.log')//' 2>&1'
+            line = string('SIMPLE_SEED='//int2str_i8(seed)//' '//posix_quote(exe%to_char())//' ')//&
+                &part_entry(command(ipart))//' > '//posix_quote('fresh.log')//' 2>&1'
             call exec_cmdline(line, exitstat=exitstat)
             call gate%check('lane_reset_fresh_part'//int2str(ipart)//'_exit', exitstat == 0)
             call keep_products(ipart, 'fresh'//int2str(ipart))
@@ -1776,7 +1777,8 @@ contains
             call pool%kill
         end subroutine one_lane_jobs
 
-        ! the part's command (its paths moved to the run's copy) and the seed of its script
+        ! the part's description, the command after the executable without its part entry's suffix (a pass frozen
+        ! by an older build names the program itself), and the seed of its script
         subroutine read_part_script( p )
             integer, intent(in) :: p
             character(len=16384) :: buf
@@ -1794,13 +1796,37 @@ contains
                 else if( index(buf, 'cd ') == 1 )then
                     orig = trim(buf(4:))
                 endif
-                k1 = index(buf, 'simple_private_exec ')
+                k1 = index(buf, ' prg=')
                 k2 = index(buf, ' >> ')
-                if( k1 > 0 .and. k2 > k1 .and. index(buf, 'prg=') > 0 ) cmds(p) = buf(k1+20:k2-1)
+                if( k1 > 0 .and. k2 > k1 ) cmds(p) = description(buf(k1+1:k2-1))
             enddo
             close(funit)
             if( .not. cmds(p)%is_allocated() ) THROW_HARD('no command in part script '//int2str(p))
         end subroutine read_part_script
+
+        ! a part's description from its script's command: the program named without its part entry's suffix
+        function description( cmd ) result( descr )
+            character(len=*), intent(in) :: cmd
+            character(len=:), allocatable :: descr
+            integer :: k, n
+            k = index(cmd, ' ')
+            if( k == 0 ) k = len_trim(cmd) + 1
+            n = len(PART_ENTRY_SUFFIX)
+            descr = cmd
+            if( k > n + 1 )then
+                if( cmd(k-n:k-1) == PART_ENTRY_SUFFIX ) descr = cmd(:k-n-1)//cmd(k:)
+            endif
+        end function description
+
+        ! the command a part script runs for a description: its program by the part entry
+        function part_entry( descr ) result( cmd )
+            character(len=*), intent(in) :: descr
+            character(len=:), allocatable :: cmd
+            integer :: k
+            k = index(descr, ' ')
+            if( k == 0 ) k = len_trim(descr) + 1
+            cmd = descr(:k-1)//PART_ENTRY_SUFFIX//descr(k:)
+        end function part_entry
 
         function command( p ) result( cmd )
             integer, intent(in) :: p

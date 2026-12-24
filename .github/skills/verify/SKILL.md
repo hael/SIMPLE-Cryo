@@ -23,7 +23,7 @@ It needs no compiler and takes seconds. The build scripts run it first and stop 
 ```
 
 `--with-tests` is the form for verifying: plain `./recompile.sh`, the developers' everyday build, compiles without
-the tests, the static gate and the fast gate, and removes `simple_test_exec`. `--no-gate` leaves the fast gate out.
+the tests, the static gate and the fast gate, and its `simple_exec` refuses `test=`. `--no-gate` leaves the fast gate out.
 It keeps the configuration of `build/` and its build type, and reruns CMake when a source under `src/` was added or
 removed. A fresh tree, or another build type, is built by `./compile_debug.sh` or `./compile_clean.sh`. With Pixi
 installed every script builds inside the checkout's Pixi environment (a scratch copy creates its own `.pixi/` on
@@ -43,9 +43,9 @@ jobs fail on their environment assertions, and a suite leaves its run directory 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$(mktemp -d)"
 export SIMPLE_PATH=$ROOT/build SIMPLE_QSYS=local PATH=$ROOT/build/bin:$ROOT/build/scripts:$PATH
-simple_test_exec test=unit_image                # one area suite
-simple_test_exec test=unit_image suite=masks    # one sub-suite of it
-simple_test_exec test=list                      # every test program
+simple_exec test=unit_image                # one area suite
+simple_exec test=unit_image suite=masks    # one sub-suite of it
+simple_exec test=list                      # every test program
 ```
 
 The areas: `core`, `ori`, `image`, `numerics`, `project`, `motion`, `ui`, `ipc`, `reconstruction`,
@@ -59,12 +59,12 @@ above it. Remove the scratch directory afterwards.
 When the change is to what a program does, run that program:
 
 - Find the high-level entry that runs it in `src/main/commanders/test/simple_test_registry.f90` and run it with
-  `simple_test_exec test=<entry>`. The entries make their own data and take minutes to hours: start a long one in
+  `simple_exec test=<entry>`. The entries make their own data and take minutes to hours: start a long one in
   the background and say which one is running.
 - For a new or changed key, run the program once with each of its values, and once with a value it has to
   refuse. The refusal has to come from the validation, with a message that names the key.
 - For a change that has to leave results as they were, compare two builds with
-  `simple_test_exec test=identity target=<entry> dir1=<run of the old build> dir2=<run of the new build>`, each at
+  `simple_exec test=identity target=<entry> dir1=<run of the old build> dir2=<run of the new build>`, each at
   one thread. Check with `cmp` that the two executables differ before trusting an identical result.
 - For a change to the GPU route, run the same case with `mlx=no` and with `mlx=yes`. The host route is the
   reference.

@@ -247,7 +247,7 @@ at a time (they share `.deps/mlx`). Record the mlx-fortran revision linked. Run 
 | Linux with NVIDIA GPU, `USE_MLX=ON` | `bash scripts/run_mlx_qualification.sh cuda build` |
 
 Read the runner's `status.tsv` and logs. Confirm the backend, custom kernel capability and actual route.
-For a focused rerun in a fresh test directory use `simple_test_exec test=gpu_route suite=projector_device mlx=yes`.
+For a focused rerun in a fresh test directory use `simple_exec test=gpu_route suite=projector_device mlx=yes`.
 Use `test=gpu_route suite=list` to find the affected suite. This test program accepts `auto` and `yes`.
 Use `mlx=no` on the **workflow** for the CPU control. Check refusal where capability or room is missing,
 including the reason under `auto` and the failure under `yes`.

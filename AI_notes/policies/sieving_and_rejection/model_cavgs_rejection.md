@@ -413,7 +413,7 @@ metrics.
 
 ## Tests
 
-`simple_test_exec test=unit_numerics` runs the backend's sub-suites "cavg quality relations"
+`simple_exec test=unit_numerics` runs the backend's sub-suites "cavg quality relations"
 (`simple_cavg_quality_relations_tester`), "cavg quality selection"
 (`simple_cavg_quality_selection_tester`) and "cavg quality nano" (`simple_cavg_quality_lattice_tester`: the
 lattice family on synthetic class averages, its normalization, the nano gates and preset, the model gate's cut in

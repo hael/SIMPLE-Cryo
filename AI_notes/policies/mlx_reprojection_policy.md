@@ -73,7 +73,7 @@ The seam's rules are section 4 of the backend policy; `scripts/simple_check.py m
 
 ## Validation
 
-`simple_test_exec test=gpu_route suite=projector_device mlx=yes` requires GPU hardware. On models of a
+`simple_exec test=gpu_route suite=projector_device mlx=yes` requires GPU hardware. On models of a
 refinement's small, middle and large sizes (500 to 5,000 directions) it holds:
 
 - a device's sample within 5.8e-5 of the host loop's, in units of eight times the sum of the sample's 27 absolute

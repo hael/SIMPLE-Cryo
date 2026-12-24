@@ -37,7 +37,6 @@ set(SIMPLE_UI_DEFAULTS_FILE "${SIMPLE_GEN_DIR}/simple_ui_default_values.f90")
 file(GLOB_RECURSE SIMPLE_UI_DEFAULTS_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/production/simple_exec.f90"
     "${CMAKE_SOURCE_DIR}/production/single_exec.f90"
-    "${CMAKE_SOURCE_DIR}/production/simple_stream.f90"
     "${CMAKE_SOURCE_DIR}/production/simple_viewer.f90"
     "${CMAKE_CURRENT_SOURCE_DIR}/defs/*.f90"
     "${CMAKE_CURRENT_SOURCE_DIR}/main/sieve/simple_ptcl_sieve.f90"
@@ -135,12 +134,12 @@ set(SIMPLE_ALL_SOURCES
     ${SIMPLE_src}
 )
 
-# Test-only code: the simple_test_exec front end (its commanders, exec routers
-# and API module) and the *_tester modules. No production executable uses any
-# of it, so it is compiled only with BUILD_TESTS=ON.
+# Test-only code: what simple_exec runs for test= (the test commanders, exec routers
+# and API module) and the *_tester modules. No production program uses any of
+# it, so it is compiled only with BUILD_TESTS=ON, when simple_exec reaches it.
 if(NOT BUILD_TESTS)
     list(FILTER SIMPLE_ALL_SOURCES EXCLUDE REGEX "/main/commanders/test/")
-    list(FILTER SIMPLE_ALL_SOURCES EXCLUDE REGEX "/main/exec/simple_test_exec[^/]*\\.[Ff]90$")
+    list(FILTER SIMPLE_ALL_SOURCES EXCLUDE REGEX "/main/exec/simple_test_exec_[^/]*\\.[Ff]90$")
     list(FILTER SIMPLE_ALL_SOURCES EXCLUDE REGEX "/main/apis/simple_test_exec_api\\.[Ff]90$")
     list(FILTER SIMPLE_ALL_SOURCES EXCLUDE REGEX "_tester\\.[Ff]90$")
 endif()

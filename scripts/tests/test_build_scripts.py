@@ -234,13 +234,15 @@ step() {
         prefix = self.cwd / 'prefix'
         (build / 'production').mkdir(parents=True)
         (prefix / 'bin').mkdir(parents=True)
-        stale = (build / 'production' / 'simple_test_exec', prefix / 'bin' / 'simple_test_exec',
-                 build / 'CTestTestfile.cmake')
+        stale = (build / 'CTestTestfile.cmake',)
+        # the executables simple_exec replaced, as an earlier build left them (names in two pieces: cli_chain)
+        retired = [where / ('simple_' + name) for where in (build / 'production', prefix / 'bin')
+                   for name in ('private_exec', 'stream', 'test_exec', 'persistent_worker')]
         cache = build / 'CMakeCache.txt'
 
         def tree(tests):
             cache.write_text('BUILD_TESTS:BOOL=' + tests + '\nCMAKE_INSTALL_PREFIX:PATH=' + str(prefix) + '\n')
-            for path in stale:
+            for path in stale + tuple(retired):
                 path.touch()
         args = ('recompile.sh', '--build-dir', build.name)
         # By default the tests leave the tree, with no static checks and no gate, and their executables go too.
@@ -249,6 +251,7 @@ step() {
         self.assertIn('-DBUILD_TESTS=OFF', self.commands[0])
         self.assertIn(str(build), self.commands[1])
         self.assertFalse(any(path.exists() for path in stale))
+        self.assertFalse(any(path.exists() for path in retired))
         tree('OFF')
         self.assertEqual(self.build_with(*args), ['compile', 'install'])
         self.assertEqual(self.build_with(*args, '--no-gate'), ['compile', 'install'])
@@ -257,6 +260,9 @@ step() {
         self.assertIn('-DBUILD_TESTS=ON', self.commands[1])
         tree('ON')
         self.assertEqual(self.build_with(*args, '--with-tests'), ['static', 'compile', 'gate', 'install'])
+        # a build with the tests removes the retired executables too, and keeps its test list
+        self.assertFalse(any(path.exists() for path in retired))
+        self.assertTrue(all(path.exists() for path in stale))
         self.assertEqual(self.build_with(*args, '--with-tests', '--no-gate'), ['static', 'compile', 'install'])
         self.assertEqual(self.build_with(*args, '--with-tests', '--exclude-tests'), ['configure', 'compile', 'install'])
         self.assertFalse(any(path.exists() for path in stale))

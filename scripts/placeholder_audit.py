@@ -7,7 +7,7 @@ applied back to the Fortran UI descriptors; this file never feeds the build.
 Examples:
 
   python3 scripts/placeholder_audit.py \
-    --ui-executable build/production/simple_private_exec \
+    --ui-executable build/production/simple_exec \
     --output-markdown AI_notes/notes/completed/ui_placeholder_review.md
 
   python3 scripts/placeholder_audit.py \
@@ -40,7 +40,7 @@ INPUT_SECTIONS = (
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--ui-executable", type=Path, help="Built simple_private_exec executable.")
+    source.add_argument("--ui-executable", type=Path, help="Built simple_exec executable.")
     source.add_argument("--registry-json", type=Path, help="Existing JSON emitted by prg=print_ui_json.")
     parser.add_argument("--output-markdown", type=Path, required=True, help="Review Markdown to write.")
     parser.add_argument("--timeout", type=float, default=30.0, help="Registry query timeout in seconds (default: 30).")

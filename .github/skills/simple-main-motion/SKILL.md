@@ -70,7 +70,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_motion` (under 1 s): `suite=motion_gain`, `motion_model`,
+- `build/bin/simple_exec test=unit_motion` (under 1 s): `suite=motion_gain`, `motion_model`,
   `particle_extractor`, `fraction_dose_metadata`. Also `test=unit_numerics suite=shift_search`,
   `test=unit_image suite=image` (flips), `test=unit_stream suite=preprocessing`.
 - `test=stream_preproc` (five simulated movies through the stage and its worker jobs),

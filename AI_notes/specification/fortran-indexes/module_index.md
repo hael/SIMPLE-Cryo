@@ -5360,6 +5360,7 @@ Uses:
 - `simple_projector_device`
 - `simple_projector_device_factory`
 - `simple_ptcl_sieve2`
+- `simple_qsys_ctrl`
 - `simple_qsys_resident`
 - `simple_qsys_resident_frame`
 - `simple_rec3d_exec`
@@ -5708,11 +5709,13 @@ Local symbols (enclosing procedure scope):
 - `run_labels_lane_reset::command` — function
 - `run_labels_lane_reset::compare` — subroutine
 - `run_labels_lane_reset::del_part_products` — subroutine
+- `run_labels_lane_reset::description` — function
 - `run_labels_lane_reset::int2str_i8` — function
 - `run_labels_lane_reset::keep_products` — subroutine
 - `run_labels_lane_reset::lane_memory` — subroutine
 - `run_labels_lane_reset::new_copy` — subroutine
 - `run_labels_lane_reset::one_lane_jobs` — subroutine
+- `run_labels_lane_reset::part_entry` — function
 - `run_labels_lane_reset::part_products` — subroutine
 - `run_labels_lane_reset::read_part_script` — subroutine
 - `run_mskfile_bench::make_masks` — subroutine
@@ -8069,10 +8072,13 @@ Uses:
 - `simple_exec_sieve`
 - `simple_exec_sim`
 - `simple_exec_solve3d`
+- `simple_exec_stream`
 - `simple_exec_sym`
 - `simple_exec_validate`
 - `simple_exec_volume`
 - `simple_jiffys`
+- `simple_persistent_worker_entry`
+- `simple_private_exec_driver`
 - `simple_ui`
 - `simple_ui_program`
 
@@ -8147,6 +8153,8 @@ Uses:
 - `simple_parameters`
 - `simple_qsys_env`
 - `simple_sp_project`
+- `simple_string_utils`
+- `simple_syslib`
 
 Public symbols:
 - `restarted_exec` — subroutine
@@ -8313,6 +8321,16 @@ Public symbols:
 - `exec_res_commander` — subroutine
 
 ---
+## Module: simple_exec_role
+
+Files:
+- `main/params/simple_exec_role.f90`
+
+Public symbols:
+- `exec_role` — function
+- `set_exec_role` — subroutine
+
+---
 ## Module: simple_exec_sieve
 
 Files:
@@ -8355,6 +8373,26 @@ Uses:
 
 Public symbols:
 - `exec_solve3D_commander` — subroutine
+
+---
+## Module: simple_exec_stream
+
+Files:
+- `main/exec/simple_exec_stream.f90`
+
+Uses:
+- `simple_cmdline`
+- `simple_commanders_stream_p00_master`
+- `simple_commanders_stream_p01_preprocess`
+- `simple_commanders_stream_p02_assign_optics`
+- `simple_commanders_stream_p03_initial_analysis`
+- `simple_commanders_stream_p04_refpick_extract`
+- `simple_commanders_stream_p05_sieve_cavgs`
+- `simple_commanders_stream_p06_pool2d`
+- `simple_commanders_stream_p07_solve3d_multistate`
+
+Public symbols:
+- `exec_stream_commander` — subroutine
 
 ---
 ## Module: simple_exec_sym
@@ -19170,7 +19208,7 @@ Uses:
 - `simple_decay_funs`
 - `simple_defs`
 - `simple_defs_consensus`
-- `simple_fileio`
+- `simple_exec_role`
 - `simple_magic_boxes`
 - `simple_mskfile_rules`
 - `simple_parameters_registry`
@@ -19269,6 +19307,7 @@ Uses:
 - `simple_cmdline`
 - `simple_default_clines`
 - `simple_defs`
+- `simple_exec_role`
 - `simple_fileio`
 - `simple_forked_process`
 - `simple_image`
@@ -19293,6 +19332,7 @@ Private symbols:
 - `test_cont_view` — subroutine
 - `test_envfsc_validation` — subroutine
 - `test_execution_project_copy` — subroutine
+- `test_execution_roles` — subroutine
 - `test_mirr_proj_binding` — subroutine
 - `test_mskfile_relative_path` — subroutine
 - `test_mskfile_rules` — subroutine
@@ -19482,6 +19522,38 @@ Public symbols:
 Private symbols:
 - `check_map` — subroutine
 - `test_pdb2mrc_model` — subroutine
+
+---
+## Module: simple_persistent_worker_entry
+
+Files:
+- `utils/persistent_worker/simple_persistent_worker_entry.f90`
+
+Uses:
+- `iso_c_binding`
+- `iso_fortran_env`
+- `simple_core_module_api`
+- `simple_ipc_tcp_socket_client`
+- `simple_jiffys`
+- `simple_persistent_worker_message_heartbeat`
+- `simple_persistent_worker_message_status`
+- `simple_persistent_worker_message_task`
+- `simple_persistent_worker_message_terminate`
+- `simple_persistent_worker_message_types`
+- `simple_persistent_worker_server`
+- `simple_posix`
+- `simple_qsys_job_record`
+
+Public symbols:
+- `run_persistent_worker` — subroutine
+
+Private symbols:
+- `get_nthr_used` — function
+- `join_slot_with_timeout` — subroutine
+- `refuse_task` — subroutine
+- `start_worker_thread` — subroutine
+- `worker_task_thread` — subroutine
+- `worker_thread_args` — type
 
 ---
 ## Module: simple_persistent_worker_message_base
@@ -21803,6 +21875,42 @@ Uses:
 - `single_commanders_tseries`
 
 ---
+## Module: simple_private_exec_driver
+
+Files:
+- `main/exec/simple_private_exec_driver.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_core_module_api`
+- `simple_defs_qsys`
+- `simple_exec_role`
+- `simple_gpu_device`
+- `simple_matcher_ptcl_io`
+- `simple_memory_monitor`
+- `simple_private_exec_api`
+- `simple_private_prgs`
+- `simple_qsys_ctrl`
+- `simple_qsys_process_pool`
+- `simple_qsys_resident_frame`
+- `simple_qsys_resident_lane`
+- `simple_syslib`
+
+Public symbols:
+- `is_internal_program` — function
+- `run_internal_program` — subroutine
+- `run_private_exec_line` — subroutine
+- `run_resident_lane` — subroutine
+
+Private symbols:
+- `dispatch_private_prg` — subroutine
+- `ensure_private_exec_ui` — subroutine
+- `extract_prg_from_line` — subroutine
+- `part_program` — function
+- `run_private_exec_line_unredirected` — subroutine
+- `run_resident_job` — subroutine
+
+---
 ## Module: simple_private_prgs
 
 Files:
@@ -21816,6 +21924,7 @@ Public symbols:
 - `get_private_keys_required` — function
 - `make_private_ui` — subroutine
 - `print_private_cmdline` — subroutine
+- `private_prg_exists` — function
 
 Private symbols:
 - `add_private_prg` — subroutine
@@ -23182,6 +23291,7 @@ Private symbols:
 - `make_ctrl` — subroutine
 - `max_concurrency` — function
 - `new` — subroutine
+- `on_local_backend` — function
 - `planned_lanes` — function
 - `poll_pause` — subroutine
 - `prep_part_jobs` — subroutine
@@ -23207,6 +23317,7 @@ Private symbols:
 - `test_failed_parts` — subroutine
 - `test_job_liveness` — subroutine
 - `test_jobs_status_round_trip` — subroutine
+- `test_local_job_cancel_in_allocation` — subroutine
 - `test_local_part_fails_before_sentinel` — subroutine
 - `test_local_parts_run` — subroutine
 - `test_multi_job_script` — subroutine
@@ -23232,6 +23343,8 @@ Local symbols (enclosing procedure scope):
 - `schedule_resident::fail` — subroutine
 - `schedule_resident::send_part` — function
 - `schedule_streaming::updatestack` — subroutine
+- `test_local_job_cancel_in_allocation::c_setenv` — function
+- `test_local_job_cancel_in_allocation::c_unsetenv` — function
 - `test_part_script_bytes::part_script_lines` — function
 
 ---
@@ -23263,6 +23376,7 @@ Uses:
 - `simple_qsys_slurm`
 - `simple_sp_project`
 - `simple_string_utils`
+- `simple_syslib`
 - `simple_test_utils`
 
 Public symbols:
@@ -23295,7 +23409,9 @@ Private symbols:
 - `get_qsys` — function
 - `inherited_omp_binding` — function
 - `init_qdescr_from_runtime` — subroutine
+- `installed_executable` — function
 - `kill` — subroutine
+- `lane_executable` — function
 - `new` — subroutine
 - `persistent_worker_warmup_callback` — subroutine
 - `qsys_env_ref` — type
@@ -30838,6 +30954,7 @@ Uses:
 - `simple_procimgstk`
 - `simple_ptcl_sieve`
 - `simple_qsys_async_job`
+- `simple_qsys_ctrl`
 - `simple_qsys_env`
 - `simple_rec_list`
 - `simple_refine3d_fnames`
@@ -31167,6 +31284,7 @@ Uses:
 - `simple_motion_gain_helpers`
 - `simple_oris`
 - `simple_parameters`
+- `simple_qsys_ctrl`
 - `simple_qsys_env`
 - `simple_qsys_funs`
 - `simple_sp_project`
@@ -33627,6 +33745,7 @@ Uses:
 - `simple_ui_program`
 - `simple_ui_simple_group`
 - `simple_ui_single_group`
+- `simple_ui_stream`
 - `simple_ui_stream_group`
 - `simple_ui_test_group`
 - `simple_ui_visibility`
@@ -33634,10 +33753,10 @@ Uses:
 Public symbols:
 - `get_prg_ptr` — subroutine
 - `get_test_prg_ptr` — subroutine
+- `is_stream_program` — function
 - `list_simple_prgs_in_ui` — subroutine
 - `list_simple_test_prgs_in_ui` — subroutine
 - `list_single_prgs_in_ui` — subroutine
-- `list_stream_prgs_in_ui` — subroutine
 - `list_viewer_prgs_in_ui` — subroutine
 - `make_test_ui` — subroutine
 - `make_ui` — subroutine
@@ -33651,6 +33770,7 @@ Private symbols:
 - `validate_category_metadata` — subroutine
 
 Local symbols (enclosing procedure scope):
+- `print_registered_programs::in_menu` — function
 - `validate_ui_presentation::validate_input_list` — subroutine
 
 ---

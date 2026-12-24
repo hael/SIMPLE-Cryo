@@ -61,7 +61,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_numerics suite=kaiser_bessel_kernel` (the kernel against
+- `build/bin/simple_exec test=unit_numerics suite=kaiser_bessel_kernel` (the kernel against
   closed-form values; the area about 2 s) and `test=unit_cart_align3D suite=cartesian_fourier`
   (embed/crop, envelopes, packed gathers, the B-spline oracle, the stencil switch; the area about 5 s).
 - Consumers: `unit_reconstruction` (`suite=rec3d_backend`, `rec_lattice`),

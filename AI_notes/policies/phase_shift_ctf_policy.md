@@ -300,19 +300,19 @@ The implementation was built and the following focused checks passed on
 
 - full CMake build
 - `simple_test_ctf`: 12/12 scalar/optimized, canonicalization, and restoration checks
-  (since 2026-09-23 the `CTF` sub-suite of `simple_test_exec test=unit_image`, which
+  (since 2026-09-23 the `CTF` sub-suite of `simple_exec test=unit_image`, which
   also pins the closed-form CTF, `nextrema` and `ft2img`; the executable is gone)
 - `simple_test_sp_project`: phase presence and all four project-field mappings
-  (since 2026-09-23 the `project records` sub-suite of `simple_test_exec test=unit_project`;
+  (since 2026-09-23 the `project records` sub-suite of `simple_exec test=unit_project`;
   the executable is gone)
 - `simple_test_phshift_star`: RELION degree/radian contract
   (since 2026-09-23 `test_relion_phase_shift` in the `STAR project` sub-suite of
-  `simple_test_exec test=unit_project`; the executable is gone)
+  `simple_exec test=unit_project`; the executable is gone)
 - `simple_test_phshift_policy`: all five fitting-program UI contracts
   (since 2026-09-23 `test_phshift_contract` in the `UI visibility` sub-suite of
-  `simple_test_exec test=unit_ui`; the executable is gone)
+  `simple_exec test=unit_ui`; the executable is gone)
 - `simple_test_project_merge`: project assembly and validation behavior
-  (the `project merge` sub-suite of `simple_test_exec test=unit_project`; the
+  (the `project merge` sub-suite of `simple_exec test=unit_project`; the
   duplicate executable is gone since 2026-09-23)
 - `simple_test_projdir_accumulator`: retired with `projrec` in release 4 (it was
   the `class-average accumulator` sub-suite of `unit_reconstruction` from 2026-09-23)
@@ -320,7 +320,7 @@ The implementation was built and the following focused checks passed on
 The broad pre-existing `simple_test_starfile` executable was not a clean
 acceptance gate because of unrelated legacy failures and nondeterministic
 lifetime errors. Its suite (`run_all_starproject_tests`) is, since
-2026-09-23, the `STAR project` sub-suite of `simple_test_exec test=unit_project`
+2026-09-23, the `STAR project` sub-suite of `simple_exec test=unit_project`
 and the executable is gone (test-environment plan, section 9.7, io batch).
 Phase-specific STAR checks must remain independently runnable until that
 sub-suite is known to be clean in the gate.
@@ -348,11 +348,11 @@ Run file-producing tests from separate temporary directories. The expected
 executables are:
 
 ```text
-build/bin/simple_test_exec test=unit_image    suite=ctf
-build/bin/simple_test_exec test=unit_project  suite=project_records
-build/bin/simple_test_exec test=unit_project  suite=star_project
-build/bin/simple_test_exec test=unit_ui       suite=ui_visibility
-build/bin/simple_test_exec test=unit_project  suite=project_merge
+build/bin/simple_exec test=unit_image    suite=ctf
+build/bin/simple_exec test=unit_project  suite=project_records
+build/bin/simple_exec test=unit_project  suite=star_project
+build/bin/simple_exec test=unit_ui       suite=ui_visibility
+build/bin/simple_exec test=unit_project  suite=project_merge
 ```
 
 Before inspecting experimental results, record the quantitative tolerances to

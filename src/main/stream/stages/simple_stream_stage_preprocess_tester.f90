@@ -233,7 +233,7 @@ contains
         call cline%set('gainref',  'gain.mrc')
         call stage%build_worker_cline(cline)
         val = stage%cline_exec%get_carg('prg')
-        call assert_char('preprocess', val%to_char(), 'workers run preprocess')
+        call assert_char('preprocess_part', val%to_char(), 'workers run preprocess by its part entry')
         val = stage%cline_exec%get_carg('mkdir')
         call assert_char('no',         val%to_char(), 'workers make no output directory')
         val = stage%cline_exec%get_carg('dir')

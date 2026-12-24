@@ -1064,7 +1064,7 @@ class BatchJob(Job):
             args={},
             name=self.name,
             dirc=self.dirc,
-            pckg="simple_stream",
+            pckg="stream",
             prog="link_particle_set",
             parent=self.parent,
             status="finished",

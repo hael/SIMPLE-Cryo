@@ -93,7 +93,7 @@ Silent ones first.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_pftc_align2D3D` (about 7 s): `suite=refine3d_in_plane_state`, `refine3d_pass`,
+- `build/bin/simple_exec test=unit_pftc_align2D3D` (about 7 s): `suite=refine3d_in_plane_state`, `refine3d_pass`,
   `cavg_registration`, `2d_probability_table`, `3d_probability_table`; `unit_cart_align3D suite=pose_strategy`
   (about 5 s); `lib_cart_align3D` (1JYX recovery).
 - The pipeline's draws: `test=polar_matching_bench suite=fills` (each route's batch pipeline at one thread

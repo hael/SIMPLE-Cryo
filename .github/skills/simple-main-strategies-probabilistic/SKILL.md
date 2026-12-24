@@ -72,7 +72,7 @@ Silent ones first.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_pftc_align2D3D suite=3d_probability_table` and `suite=2d_probability_table`
+- `build/bin/simple_exec test=unit_pftc_align2D3D suite=3d_probability_table` and `suite=2d_probability_table`
   (selection rules on a pipeline batch, draws, extras, n_eff); `test=unit_numerics suite=random_draws` (the
   generator's pinned vectors).
 - `test=polar_matching_bench suite=fills`: each route's pipeline at one thread against the team, in batches and parts,

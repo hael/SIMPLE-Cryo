@@ -7,7 +7,7 @@
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 
 ```text
-simple_stream prg=sieve_cavgs \
+simple_exec prg=sieve_cavgs \
   dir_target=<file> \
   nchunks=<number> \
   nparts=<number> \

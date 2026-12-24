@@ -3,7 +3,7 @@
 
 The stream launcher's JSON (``prg=print_ui_stream``, written by hand in
 ``print_stream_ui_json``) is validated against the registry too: its processes are
-simple_stream programs, the user inputs a process takes are defined, are inputs of its
+stream programs (category ``stream``), the user inputs a process takes are defined, are inputs of its
 program and carry that input's default. With the stream contract it is also compared
 with its reviewed reference, ``stream_launcher_contract.json``.
 
@@ -33,6 +33,7 @@ SECTIONS = (
     "computer controls",
 )
 VISIBILITIES = {"standard", "advanced", "developer"}
+STREAM_CATEGORY = "stream"  # the category of the stream programs (simple_ui_stream.f90)
 UI_DEFAULT_MAX_SIGNIFICANT_DIGITS = 6
 PATH_PLACEHOLDER_PREFIX = "e.g. "
 FORBIDDEN_PATH_PLACEHOLDERS = {"e.g. input.file", "e.g. input.mrc"}
@@ -252,12 +253,17 @@ def validate_program(program_name: str, entry: Any) -> None:
         number_value(requirement.get("max_selected"), f"{requirement_context}.max_selected")
 
 
+def is_stream_program(entry: dict[str, Any]) -> bool:
+    """A program of the stream category, which simple_exec runs in the stream role."""
+    return entry["program"]["category"] == STREAM_CATEGORY
+
+
 def canonical_stream_contract(registry: dict[str, Any]) -> str:
     """Return the reviewable, deterministic stream-GUI descriptor JSON."""
     stream_registry = {
         name: entry
         for name, entry in registry.items()
-        if entry["program"]["executable"] == "simple_stream"
+        if is_stream_program(entry)
     }
     if not stream_registry:
         fail("stream UI registry", "contains no programs")
@@ -311,8 +317,8 @@ def validate_stream_launcher(launcher: Any, registry: dict[str, Any]) -> None:
             fail(process_context, f"process name {name!r} is used twice")
         names.add(name)
         entry = registry.get(prg)
-        if entry is None or entry["program"]["executable"] != "simple_stream":
-            fail(f"{process_context}.{name}", f"prg={prg} is no simple_stream program of the registry")
+        if entry is None or not is_stream_program(entry):
+            fail(f"{process_context}.{name}", f"prg={prg} is no stream program of the registry")
         inputs = program_inputs(entry)
         for key in array_value(process.get("user_inputs", []), f"{process_context}.{name}.user_inputs"):
             key = string_value(key, f"{process_context}.{name}.user_inputs")

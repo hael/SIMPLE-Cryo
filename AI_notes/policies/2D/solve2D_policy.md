@@ -402,8 +402,8 @@ Design record:
 
 `refine2D` is a public `simple_exec` program, as `refine3D` is: it runs in
 shared memory, or as the distributed master when `nparts` is given (the
-private `simple_private_exec prg=refine2D_distr` is the same commander). The
-private `simple_private_exec prg=refine2D` is the worker of one partition,
+internal `simple_exec prg=refine2D_distr` is the same commander). The
+worker of one partition is `refine2D` of the internal programs (`refine2D_part` in a part script),
 which the master schedules; the memory estimator keys on that name. The
 partitions balance the active particles (`state > 0`), as in 3D (2026-11-03;
 before, equal particle ranges). 2D has the

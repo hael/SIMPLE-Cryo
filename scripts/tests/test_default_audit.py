@@ -26,10 +26,16 @@ class DefaultAudit(unittest.TestCase):
         self.assertEqual(seen, {'lp': '6.0', 'shared': '3'})
 
     def test_every_executable_is_followed(self):
+        # every router an entry program calls leads its programs to commanders, the stream programs' among them
         root = Path(__file__).resolve().parents[2]
-        routes = da.extract_stream_routes(root)
-        self.assertTrue(routes)
-        self.assertEqual([p for p, r in routes.items() if r[0]['commander_type'] is None], [])
+        procedures = da.extract_procedures(sorted((root / 'src/main/exec').rglob('*.f90')))
+        for executable in ('simple_exec', 'single_exec', 'simple_viewer'):
+            routers, _ = da.extract_entry_rules(root, executable, {})
+            routes = da.extract_router_routes(root, procedures, executable, routers, {})
+            own = {r for r in routers if any(p.path.stem.startswith(executable + '_') for p in procedures.get(r, []))}
+            self.assertEqual(sorted({r[0]['router'] for r in routes.values()}), sorted(own), executable)
+            self.assertEqual([p for p, r in routes.items() if r[0]['commander_type'] is None], [], executable)
+        self.assertIn('master', da.extract_router_routes(root, procedures, 'simple_exec', ['exec_stream_commander'], {}))
 
 
 if __name__ == '__main__':

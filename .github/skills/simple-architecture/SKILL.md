@@ -1,6 +1,6 @@
 ---
 name: simple-architecture
-description: Use when working anywhere in the SIMPLE repository and you need a high-level architectural map of the cryo-EM platform, including the relationship between production executables, the src core library, src/main subsystems, the strategy-owned distributed masters, the simple_test_exec test environment (fast gate, test registry, nightly/profile/identity), scripts, docs, and the NICE layer.
+description: Use when working anywhere in the SIMPLE repository and you need a high-level architectural map of the cryo-EM platform, including the relationship between production executables, the src core library, src/main subsystems, the strategy-owned distributed masters, the simple_exec test= environment (fast gate, test registry, nightly/profile/identity), scripts, docs, and the NICE layer.
 ---
 
 # SIMPLE Architecture
@@ -11,7 +11,7 @@ Use this skill first when the request spans multiple parts of SIMPLE.
 
 SIMPLE is a scientific application platform, not a narrow library.
 
-- `production/` contains thin executable entrypoints: `simple_exec`, `single_exec`, `simple_stream`, `simple_test_exec`, `simple_private_exec` (worker steps, dispatched in `simple_private_exec_driver.f90`) and `simple_persistent_worker`.
+- `production/` contains thin executable entrypoints: `simple_exec` (public and stream programs, tests with `test=`, internal programs and `<program>_part` entries dispatched in `src/main/exec/simple_private_exec_driver.f90`, resident lanes with `--resident`, the persistent worker with `prg=persistent_worker`), `single_exec` and `simple_viewer`.
 - `src/` builds one large static core library (no CMake targets for subsets of the sources).
 - `src/main/` groups application and domain sources by owner. The `solve/` and `refine3D/`
   folders hold their workflow controllers.
@@ -81,9 +81,9 @@ part. See `AI_notes/policies/3D/refine3D_policy.md` (sections 4 and 8) and
 
 - Read `AI_notes/policies/test_environment_policy.md` before adding, moving or
   deleting a test.
-- `simple_test_exec` is the only test executable (`BUILD_TESTS=ON`, the
+- `simple_exec test=` is the only test entry (`BUILD_TESTS=ON`, the
   `compile_*.sh` default; `--exclude-tests` turns it off). Every test is a
-  procedure in the library reached through `simple_test_exec test=<name>`.
+  procedure in the library reached through `simple_exec test=<name>`.
 - A unit test is a subroutine in a `simple_<thing>_tester.f90` module (or a
   submodule of the tested module, when it needs private entities) next to the
   code it tests, asserting through `simple_test_utils`, registered with
@@ -106,7 +106,7 @@ part. See `AI_notes/policies/3D/refine3D_policy.md` (sections 4 and 8) and
   section 4.5).
   A failed gate installs nothing. `.github/workflows/static_gate.yml` runs the static gate on every push,
   whatever files it changes. `library` runs nightly; `highlevel` only when
-  selected, or as a whole with `simple_test_exec test=nightly` (also
+  selected, or as a whole with `simple_exec test=nightly` (also
   `test=profile` over seeds and `test=identity` between run directories).
 - A program that only runs commanders or prints results is not a test; keep it
   in a local git worktree (scratch branches are not pushed) or make it a

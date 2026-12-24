@@ -12,7 +12,7 @@ type, extends(commander_base) :: commander_flex_pca
     procedure :: execute => exec_flex_pca
 end type commander_flex_pca
 
-! one part of a distributed run (simple_private_exec prg=flex_pca part=N), launched by the master
+! one part of a distributed run (simple_exec prg=flex_pca_part part=N), launched by the master
 type, extends(commander_base) :: commander_flex_pca_worker
   contains
     procedure :: execute => exec_flex_pca_worker

@@ -17,11 +17,11 @@ the one that is wrong.
 
 ## 1. The environment
 
-SIMPLE has one test executable, `simple_test_exec`, built by every
+SIMPLE's one executable runs the tests, `simple_exec test=<name>`, in every build of
 `compile_*.sh` unless it is given `--exclude-tests` (CMake option
-`BUILD_TESTS`, default ON). Every test is
+`BUILD_TESTS`, default ON; a build without it refuses `test=`). Every test is
 a procedure inside the library, not a program of its own, and every test is
-reached through `simple_test_exec test=<name>`. `simple_test_exec test=list`
+reached through `simple_exec test=<name>`. `simple_exec test=list`
 lists what exists.
 
 Tests are grouped into suites, and a suite is what CTest registers: one CTest
@@ -88,7 +88,7 @@ actual teams even when a tester calls `omp_set_num_threads(omp_get_num_procs())`
 The BLAS needs no limit of its own: SIMPLE's OpenBLAS threads a serial-region
 product on the OpenMP threads and stays on the calling thread inside a team.
 Thread-consistency checks still run with multiple workers. Full-machine thread stress can be run directly through
-`simple_test_exec` without these CTest limits.
+`simple_exec test=` without these CTest limits.
 
 **The process budget.** The number of CTest entries is fixed in
 `SIMPLE_CTEST_BUDGET` (`production/CMakeLists.txt`, currently 47: 15 fast,
@@ -100,7 +100,7 @@ the owner's agreement, and is recorded in the plan.
 
 **Every entry** runs in its own directory `build/test_runs/<entry>`, with its
 own `TIMEOUT` and an explicit `OMP_NUM_THREADS` (1 for the fast tier), and
-`simple_test_exec` fixes the seed of its process (below). Each suite writes a report,
+`simple_exec test=` fixes the seed of its process (below). Each suite writes a report,
 `SIMPLE_TEST_<suite>_<date>/simple_test_<suite>_report.txt`, with every check,
 every failure by name and the time of each sub-suite.
 
@@ -127,7 +127,7 @@ tester module (section 4.1).
 | `unit_single` | atoms, cif2mrc, C-alpha finder, species, density (the atomic density fitting primitives of `detect_atoms`: kernels, the transfer's kernel table against the closed-form notch, rendering, per-atom fit, profile regression, noise and atom-set lifecycle), tracking denoise (rectangular Fourier preservation, noise reduction and temporal-window bounds) |
 | `unit_stream` | preprocessing, optics assignment, initial analysis, reference picking, particle sieving, pool 2D, pool 2D object, solve 3D (the steps of the stream stages, without a queue or waits), stream master, job sets, meta plots, stream watcher |
 
-`simple_test_exec test=units` runs all fifteen in one process. It is a
+`simple_exec test=units` runs all fifteen in one process. It is a
 convenience and deliberately not a CTest entry.
 
 ### 1.2 Long-running CTest entries
@@ -163,7 +163,7 @@ convenience and deliberately not a CTest entry.
 
 ### 1.3 Programs that are not registered
 
-A few programs are reachable through `simple_test_exec` but are not CTest
+A few programs are reachable through `simple_exec test=` but are not CTest
 entries: `cont_refine3D_bench` (the `refine=cont` benchmark on simulated 1JYX particles:
 timings, work counts and pose errors, no thresholds; owner decision
 2026-10-19, `AI_notes/notes/completed/cont_lm_acceleration.md`; `suite=calibration` and
@@ -216,24 +216,24 @@ program joins this list without a reason: a diagnostic that runs on a user's
 data is a developer program (section 3.4), not a test.
 
 For any suite-based entry, print its accepted sub-suite identifiers without
-running tests using `simple_test_exec test=<entry> suite=list`; for example,
-`simple_test_exec test=unit_image suite=list`.
+running tests using `simple_exec test=<entry> suite=list`; for example,
+`simple_exec test=unit_image suite=list`.
 
 ### 1.4 Running tests
 
 ```text
 ./compile_debug.sh                                      # build, run the fast gate, install
 ./recompile.sh --with-tests                             # the same in the existing build, only what changed
-simple_test_exec test=list                              # every test program
-simple_test_exec test=unit_image                        # one area suite
-simple_test_exec test=unit_image suite=masks            # one sub-suite of it
-SIMPLE_UNIT_ORDER=reverse simple_test_exec test=units   # the sub-suites in reverse order
+simple_exec test=list                              # every test program
+simple_exec test=unit_image                        # one area suite
+simple_exec test=unit_image suite=masks            # one sub-suite of it
+SIMPLE_UNIT_ORDER=reverse simple_exec test=units   # the sub-suites in reverse order
 cd build && ctest -L fast --output-on-failure           # the gate by hand
 cd build && ctest -L library                            # a nightly tier by hand
 cd build && ctest -L highlevel --output-on-failure      # long tests, explicit only
 ./run_tests.sh [fast|library|highlevel|platform|all|list|<entry>]   # the same from an existing build
-simple_test_exec test=simulated_workflow suite=6vxx seed_offset=3   # the same test on other draws
-simple_test_exec test=nightly                           # the whole high-level suite (section 1.5)
+simple_exec test=simulated_workflow suite=6vxx seed_offset=3   # the same test on other draws
+simple_exec test=nightly                           # the whole high-level suite (section 1.5)
 ```
 
 `./run_tests.sh` reruns tests from an existing build without configuring or
@@ -242,13 +242,13 @@ compiling; it runs the fast gate when given no mode, and takes
 as the compile scripts. For day-to-day work in an existing `build/`, use
 `./recompile.sh`. By default it is the fastest build: `make -C build -j<n>` and `make -C build -j<n> install`,
 without the tests, the static checks or the fast gate. It reconfigures a tree that has the tests with
-`BUILD_TESTS=OFF` and removes `simple_test_exec` from `build/production/` and the install, and the stale CTest list;
+`BUILD_TESTS=OFF` and removes the stale CTest list;
 `./run_tests.sh` then stops and asks for `--with-tests`. `--with-tests`, the form
 before a handover or a commit, builds the tests and runs the static checks, `make -C build -j<n>`,
 `scripts/run_fast_gate.sh build --after-static`, then the install; `--no-gate` leaves the gate out of it. It reruns
 CMake before compilation when a source file under `src/` was added or removed (the library globs its sources at
 configure time). The compile scripts run the sequence with the tests from a fresh directory, and are the way to
-change the build type. `simple_test_exec` parses its command line against the
+change the build type. The test front door (`simple_exec test=`) parses its command line against the
 generated argument vocabulary, so a key that only the front door reads
 (`seed_offset`, `target`, `nseeds`, `dir1`, `dir2`, `keep_outputs`) is also
 listed in `scripts/simple_args_generator.pl`; a new such key not listed there
@@ -259,7 +259,7 @@ hyphens written as underscores and commas and slashes dropped
 (`stack I/O` is `stack_io`, `search, sort, locate` is `search_sort_locate`).
 The selectors of each suite are listed in the description of its `suite=`
 input in the test UI (`src/main/ui/simple_test/simple_test_ui_class.f90`). A
-run by hand draws what a CTest run draws: `simple_test_exec` sets
+run by hand draws what a CTest run draws: `simple_exec test=` sets
 `SIMPLE_SEED=20260923` for its own process first (`fix_test_seed`), whatever
 the environment holds. The seed is not a user setting yet: production programs
 read `SIMPLE_SEED` from the environment, and a seed key of `parameters` is
@@ -314,7 +314,7 @@ They run every test execution as a child process of the test dispatcher
   enters its own run directory, writes its output to `run.log` there, sets its
   `OMP_NUM_THREADS` and seed offset and runs the test program in the process;
 - gives every child the environment CTest gives an entry: `SIMPLE_PATH` the
-  build the running `simple_test_exec` belongs to, its `bin/` and `scripts/`
+  build the running `simple_exec` belongs to, its `bin/` and `scripts/`
   first on `PATH`, `SIMPLE_QSYS=local`, so that the child and the workers it
   starts run the same build;
 - starts the largest reservation queued (the first in queue order among
@@ -354,7 +354,7 @@ They run every test execution as a child process of the test dispatcher
   its parent through the same watchdog as a resident lane.
 - Processes that start a new session must inherit the marker and expose it
   to the dispatcher. Process snapshots show the environment at exec. A
-  session probe starts a `forked_process` and executes `simple_test_exec`
+  session probe starts a `forked_process` and executes `simple_exec test=`
   again so the marker set after the dispatcher's fork is visible. macOS
   can hide a protected system program's environment. The probes also check
   the separate group by its recorded PID, independently of the marker scan.
@@ -368,10 +368,10 @@ They run every test execution as a child process of the test dispatcher
   a time once the budget is spent.
 
 ```text
-simple_test_exec test=nightly [ncunits=24] [dir=<run>]
-simple_test_exec test=profile target=<entry[,entry...]|all> nseeds=20 [nthr=1,8] [suite=<sub-suite>] [ncunits=24] [dir=<profile>]
-simple_test_exec test=profile dir1=<profile> dir2=<profile>
-simple_test_exec test=identity target=<entry> dir1=<run directory> dir2=<run directory>
+simple_exec test=nightly [ncunits=24] [dir=<run>]
+simple_exec test=profile target=<entry[,entry...]|all> nseeds=20 [nthr=1,8] [suite=<sub-suite>] [ncunits=24] [dir=<profile>]
+simple_exec test=profile dir1=<profile> dir2=<profile>
+simple_exec test=identity target=<entry> dir1=<run directory> dir2=<run directory>
 ```
 
 - **`test=nightly`** runs every correctness entry of the registry once, each
@@ -901,8 +901,8 @@ The assertion and reporting layer. A tester uses the assertions and
 | `assert_double(expected, actual, msg[, ulp_tol])` | a double within a number of ulps (10 by default) |
 | `assert_char(expected, actual, msg)`, `assert_string_eq(char, string, msg)` | text, trimmed |
 | `set_fixed_seed(base[, propagate])` | seed the intrinsic generator with a fixed state, base plus the seed offset; `propagate=.true.` also sets `SIMPLE_SEED`, from which the commanders run in process reseed |
-| `fix_test_seed` | `SIMPLE_SEED` of the test process set to 20260923 plus the seed offset; called by `simple_test_exec` and the test dispatcher, not by testers |
-| `set_test_seed_offset(n)`, `offset_seed(base)` | the seed offset of the process (`seed_offset=` of `simple_test_exec`), and a base seed moved by it (a 64-bit integer); for the front door and the dispatcher, and for a test that prints its effective seed |
+| `fix_test_seed` | `SIMPLE_SEED` of the test process set to 20260923 plus the seed offset; called by the test front door and the test dispatcher, not by testers |
+| `set_test_seed_offset(n)`, `offset_seed(base)` | the seed offset of the process (`seed_offset=` of `simple_exec test=`), and a base seed moved by it (a 64-bit integer); for the front door and the dispatcher, and for a test that prints its effective seed |
 | `enter_fixture(tag, cwd_saved, fixture_root)`, `leave_fixture(cwd_saved, fixture_root, nfail_before)` | the scratch directory of a test (section 4.2): made and entered, then left and removed unless a check failed since `nfail_before` |
 | `begin_test_suite`, `end_test_suite`, `reset_test_report`, `report_summary`, `tests_run`, `tests_failed` | the runner's bookkeeping; not for testers |
 
@@ -946,7 +946,7 @@ What does not belong: anything that needs user data or a download, timing
 benchmarks, and anything that cannot fail.
 
 On the test machine the whole high-level tier runs as one command,
-`simple_test_exec test=nightly` (section 1.5), which packs the entries on the
+`simple_exec test=nightly` (section 1.5), which packs the entries on the
 machine's cores and writes one report; `ctest -L highlevel -j <cores>` runs the
 same entries packed by their `PROCESSORS`. Despite its name, `test=nightly` is
 not a nightly of record with archives and notifications: it is the tier of the
@@ -1337,7 +1337,7 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
 **`multistate_assignment`**
 
 - The entry also runs the particle consensus command fixture. Run it alone with
-  `simple_test_exec test=multistate_workflows suite=ptcl_consensus nthr=1`.
+  `simple_exec test=multistate_workflows suite=ptcl_consensus nthr=1`.
   It launches the sibling `simple_exec` in a temporary directory and checks
   legacy vote report bytes, command failures, project publication and pose coverage,
   and scores input runs, the target and a project of other images with `ptcl_consensus_report`.
@@ -1580,7 +1580,7 @@ CI. That route is closed; `production/tests` and the glob are gone. The
 reasons, all found in the review:
 
 - **Two routes, drifting apart.** 83 standalone programs and 83
-  `simple_test_exec` cases covered 130 identities; 36 existed on both routes,
+  cases of the test front door covered 130 identities; 36 existed on both routes,
   and the twins had diverged (`cmdline` duplicated the `command line` unit
   test; `imgfile` was a subset of `test_image`).
 - **No failure path.** 63 identities could not fail. A program that runs to
@@ -1637,7 +1637,7 @@ written as `sub-suite` (entry).
 | `ansi_colors` | `string` (`unit_core`) |
 | `assign_optics` | `optics assignment` (`lib_stream`) |
 | `atomfit` | deleted, with `atoms%fit_bfactors`, which nothing called |
-| `atoms_stats` | the high-level entries `single_atoms_stats` (Pt) and `single_atoms_stats_cdsew`, `_cdsez`, `_cdser` (`simple_test_exec test=single_atoms_stats`); the `nanoparticle atoms` sub-suite of `lib_single` no longer exists |
+| `atoms_stats` | the high-level entries `single_atoms_stats` (Pt) and `single_atoms_stats_cdsew`, `_cdsez`, `_cdser` (`simple_exec test=single_atoms_stats`); the `nanoparticle atoms` sub-suite of `lib_single` no longer exists |
 | `binoris`, `binoris_io`, `inside_write` | `binoris` (`unit_project`) |
 | `binoris_test`, `binoris_io_test` | deleted (empty stubs); see `binoris` |
 | `bounds_from_mask3D`, `bounds_from_mask3D_test`, `graphene_mask`, `mask`, `msk_routines` | `masks` (`unit_image`) |
@@ -1727,5 +1727,5 @@ written as `sub-suite` (entry).
 | `subproject_distr`, `ptcls_ppca_subproject_distr` | deleted with the subproject scheduling code, which had no other caller |
 | `trail_rec_blend` | deleted 2026-12-02 with the gridding reconstruction |
 | `ui_hash_test` | `UI hash` (`unit_ui`) |
-| `units` | `simple_test_exec test=units` (all fifteen area suites, not a CTest entry) |
+| `units` | `simple_exec test=units` (all fifteen area suites, not a CTest entry) |
 | the `unit_<area>` suites | unchanged names, CTest label `fast` |

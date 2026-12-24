@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a fast, reviewable snapshot of the generated SIMPLE UI registry.
 
-The registry is emitted once by ``simple_private_exec prg=print_ui_json``.
+The registry is emitted once by ``simple_exec prg=print_ui_json``.
 This script saves that exact JSON stdout and also writes a readable text
 inventory of the same program, input, visibility, default, option, activation,
 group, and requirement metadata. With ``--capture-cli``, it also writes one
@@ -45,7 +45,7 @@ def parse_args() -> argparse.Namespace:
         "--build-dir",
         type=Path,
         required=True,
-        help="CMake build directory containing production/simple_private_exec.",
+        help="CMake build directory containing production/simple_exec.",
     )
     parser.add_argument(
         "--output",
@@ -281,7 +281,7 @@ def render_review(registry: dict[str, Any], executable: Path, registry_output: P
 
 def main() -> int:
     args = parse_args()
-    executable = production_executable(args.build_dir, "simple_private_exec")
+    executable = production_executable(args.build_dir, "simple_exec")
     if not args.build_dir.is_dir():
         print(f"error: build directory does not exist: {args.build_dir}", file=sys.stderr)
         return 2

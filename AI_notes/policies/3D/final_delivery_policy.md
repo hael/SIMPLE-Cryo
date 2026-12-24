@@ -182,7 +182,7 @@ maintainer.
 
 ## 10. Tests
 
-- `simple_test_exec test=lib_reconstruction suite=fractional_reconstruction`: the native fixtures (records
+- `simple_exec test=lib_reconstruction suite=fractional_reconstruction`: the native fixtures (records
   against independent shell sums, planted faults, the window of the working solve, the no-mask fallback), the
   replay of the displays and its refusals, the output set and its stale names; the `automsk=nu` final after an NU
   iteration at half the native box (`nu_envelope`, the mask the resampled iteration envelope, the support the

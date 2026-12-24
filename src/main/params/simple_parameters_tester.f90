@@ -37,6 +37,7 @@ contains
         call test_odd_box_refused()
         call test_worker_project_recorded()
         call test_execution_project_copy()
+        call test_execution_roles()
         call test_mirr_proj_binding()
         call test_sigma2_anneal_defaults()
         call test_cont_view()
@@ -480,14 +481,15 @@ contains
         call cline%kill()
     end subroutine test_worker_project_recorded
 
-    ! A public workflow owns a copy of its project in its numbered run directory. The executable is identified
-    ! by its file name alone: a build path containing 'private' made a public run behave as a worker (no copy).
+    ! A public workflow owns a copy of its project in its numbered run directory. The role its front door sets
+    ! decides this, not the executable's path: a build path containing 'private' made a public run a worker.
     subroutine test_execution_project_copy()
         use simple_parameters, only: parameters
         use simple_sp_project, only: sp_project
         use simple_fileio,     only: filepath
         use simple_syslib,     only: file_exists, simple_getcwd
         use simple_ui,         only: make_ui
+        use simple_exec_role,  only: exec_role, EXEC_ROLE_PUBLIC
         class(parameters), allocatable :: params
         class(cmdline),    allocatable :: cline
         class(sp_project), allocatable :: proj
@@ -512,7 +514,7 @@ contains
         call cline%set('mkdir',    'yes')
         call cline%set('dir_exec', 'context')
         call params%new(cline, silent=.true.)
-        call assert_char('simple_test_exec', params%executable%to_char(), 'executable identity excludes its directory')
+        call assert_true(exec_role() == EXEC_ROLE_PUBLIC, 'a process runs the public role unless its front door sets another')
         call assert_true(params%sp_required, 'a public project workflow requires its project')
         call assert_true(file_exists(run_project), 'mkdir copies the input project to the run directory')
         call simple_getcwd(cwd)
@@ -535,6 +537,68 @@ contains
         call cline%kill
         call leave_fixture(saved, root, nfail0)
     end subroutine test_execution_project_copy
+
+    ! The other roles of the same public program: an internal one (a part, a lane, an internal job) makes no run
+    ! directory, needs no project and leaves the project where it is; a stream one takes dir_exec as its run
+    ! directory, unnumbered
+    subroutine test_execution_roles()
+        use simple_parameters, only: parameters
+        use simple_sp_project, only: sp_project
+        use simple_fileio,     only: filepath
+        use simple_syslib,     only: file_exists, dir_exists, simple_getcwd
+        use simple_ui,         only: make_ui
+        use simple_exec_role,  only: set_exec_role, EXEC_ROLE_PUBLIC, EXEC_ROLE_STREAM, EXEC_ROLE_INTERNAL
+        class(parameters), allocatable :: params
+        class(cmdline),    allocatable :: cline
+        class(sp_project), allocatable :: proj
+        type(string) :: saved, root, input_project, cwd
+        integer      :: nfail0
+        write(*,'(A)') 'test_execution_roles'
+        call make_ui
+        nfail0 = tests_failed
+        call enter_fixture('execution_roles', saved, root)
+        input_project = filepath(root, 'input.simple')
+        allocate(proj)
+        call proj%update_projinfo(input_project)
+        call proj%os_ptcl2D%new(1, is_ptcl=.true.)
+        call proj%os_ptcl2D%set(1, 'state', 1)
+        call proj%write(input_project)
+        call proj%kill
+        ! internal
+        call set_exec_role(EXEC_ROLE_INTERNAL)
+        allocate(params, cline)
+        call base_cline(cline)
+        call cline%set('prg',      'make_cavgs')
+        call cline%set('projfile', input_project)
+        call cline%set('oritype',  'ptcl2D')
+        call cline%set('mkdir',    'yes')
+        call cline%set('dir_exec', 'context')
+        call params%new(cline, silent=.true.)
+        call simple_getcwd(cwd)
+        call assert_char(root%to_char(), cwd%to_char(), 'an internal run stays in its launch directory')
+        call assert_true(.not. dir_exists(filepath(root, '1_context')), 'an internal run makes no run directory')
+        call assert_true(.not. params%sp_required, 'an internal run needs no project of its own')
+        call assert_char(input_project%to_char(), params%projfile%to_char(), 'an internal run keeps the project it is given')
+        call cline%kill
+        deallocate(params, cline)
+        ! stream
+        call set_exec_role(EXEC_ROLE_STREAM)
+        allocate(params, cline)
+        call base_cline(cline)
+        call cline%set('prg',      'make_cavgs')
+        call cline%set('projfile', input_project)
+        call cline%set('oritype',  'ptcl2D')
+        call cline%set('mkdir',    'yes')
+        call cline%set('dir_exec', 'context')
+        call params%new(cline, silent=.true.)
+        call simple_getcwd(cwd)
+        call assert_char(root%to_char()//'/context', cwd%to_char(), 'a stream run enters dir_exec as given')
+        call assert_true(file_exists(filepath(filepath(root, 'context'), 'input.simple')), &
+            &'a stream run copies its project into dir_exec')
+        call cline%kill
+        call set_exec_role(EXEC_ROLE_PUBLIC)
+        call leave_fixture(saved, root, nfail0)
+    end subroutine test_execution_roles
 
     ! A relative mskfile given with mkdir=yes is the caller's file: the run enters its numbered directory and both
     ! the parameters and the command line its children inherit hold the absolute path of the launch directory's file

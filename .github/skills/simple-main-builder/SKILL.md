@@ -25,5 +25,5 @@ resident lane (`AI_notes/policies/particle_read_path_policy.md`).
   noise region). A new input of the preparation up to the unshifted crop goes into the key, or a later pass
   takes a stale spectrum without an error.
 
-For toolbox changes, run `simple_test_exec test=units` and `test=simulated_workflow suite=6vxx`.
+For toolbox changes, run `simple_exec test=units` and `test=simulated_workflow suite=6vxx`.
 The project ownership contract is in `AI_notes/policies/layering_and_project_ownership_policy.md`.

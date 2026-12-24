@@ -39,7 +39,6 @@ integer, parameter :: MARKER_US   = 10000 ! between two looks for a marker
 ! the master of a process case, forked: its pool of lanes and the scheduler over six parts
 type, extends(forked_process) :: fixture_master
     character(len=:), allocatable :: ctl               ! the case directory: markers and the lanes' working directory
-    logical                       :: l_real  = .false. ! lanes of simple_private_exec instead of fixture lanes
     logical                       :: l_dealt = .false. ! two rounds of dealt jobs instead of a pass of parts
     integer                       :: at_once = NLANES  ! the lanes that run a dealt job at a time
   contains
@@ -1032,13 +1031,13 @@ contains
         call leave_fixture(cwd_saved, root, nfail0)
     end subroutine case_reader_gone_during_job
 
-    ! two lanes of simple_private_exec: READY; a command of the longest length and the most arguments runs through
+    ! two lanes of simple_exec: READY; a command of the longest length and the most arguments runs through
     ! the private parser and is answered UNDECLARED, as it declares no part finished; one beyond is refused by the master, and by the lane when it arrives; a part whose log
     ! lies in another directory runs there, one whose directory does not exist is refused; an oversized frame ends the lane that reads it; STOP ends the other
     subroutine case_real_lanes()
         type(qsys_resident)       :: pool
         type(qsys_resident_frame) :: done, job
-        type(string)              :: cwd_saved, root, exe, private_exec, argv(1)
+        type(string)              :: cwd_saved, root, exe, lane_exec, argv(1)
         character(len=:), allocatable :: log
         character(len=4) :: header
         integer          :: nfail0, kind, ilane, state, code, status, pids(NLANES)
@@ -1050,15 +1049,15 @@ contains
             write(*,'(A)') 'no path of this program on this platform: the real-lane case is skipped'
             return
         endif
-        private_exec = stemname(exe)//'/simple_private_exec'
-        if( .not. file_exists(private_exec) )then
-            write(*,'(A)') 'no simple_private_exec beside '//exe%to_char()//': the real-lane case is skipped'
+        lane_exec = stemname(exe)//'/simple_exec'
+        if( .not. file_exists(lane_exec) )then
+            write(*,'(A)') 'no simple_exec beside '//exe%to_char()//': the real-lane case is skipped'
             return
         endif
         call enter_fixture('resident_real_lanes', cwd_saved, root)
-        argv(1) = private_exec
+        argv(1) = lane_exec
         call pool%new(argv, NLANES, ok, ready_timeout_ms=WAIT_MS)
-        call assert_true(ok, 'two lanes of simple_private_exec announce themselves')
+        call assert_true(ok, 'two lanes of simple_exec announce themselves')
         if( .not. ok )then
             call pool%kill()
             call leave_fixture(cwd_saved, root, nfail0)

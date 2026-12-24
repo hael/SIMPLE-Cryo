@@ -43,7 +43,7 @@ Silent ones first: nothing reports these.
   `stream_master_gui_commands`, add it to `ipc_policy.md` section 6.
 - Signal handlers only set a flag; poll `sigterm_received()` between steps. `finalize` cancels the
   stage's jobs before `kill`. `forked_process` never restarts a child, and a forked stage exits
-  there, never running the tail of `production/simple_stream.f90`.
+  there, never running the tail of `production/simple_exec.f90`.
 - GUI domain work stays in stream code, not `src/utils/gui/metadata`. Threads and parts come from
   `simple_stream_master_resources`.
 
@@ -58,7 +58,7 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_stream` (about 4 s; `suite=` preprocessing,
+- `build/bin/simple_exec test=unit_stream` (about 4 s; `suite=` preprocessing,
   optics_assignment, initial_analysis, reference_picking, particle_sieving, pool_2d, pool_2d_object,
   solve_3d, stream_master, job_sets, meta_plots, stream_watcher); `unit_ipc suite=stream_pipe`;
   `unit_project suite=micrograph_import|micrograph_selection|optics_groups|optics_maps`;

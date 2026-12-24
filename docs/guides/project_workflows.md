@@ -27,7 +27,7 @@ simple_exec prg=list
   oriented particles under a wave model of the image (Ewald-sphere curvature,
   strong phase, multiple scattering).
 - [Simulated validation workflows](simulated_workflows.md) — run the
-  built-in molecular workflows and quantitative checks with `simple_test_exec`.
+  built-in molecular workflows and quantitative checks with `simple_exec test=`.
 
 ## Creating a New Project
 ```

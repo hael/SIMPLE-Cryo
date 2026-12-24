@@ -7,7 +7,7 @@
 This program is for developers: it is diagnostic, experimental or tied to how SIMPLE is built.
 
 ```text
-simple_stream prg=master \
+simple_exec prg=master \
   dir_movies=<folder> \
   cs=<number> \
   fraca=<number> \

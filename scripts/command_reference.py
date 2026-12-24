@@ -41,11 +41,12 @@ SECTIONS = (
     ('computer controls', 'Computing'),
 )
 EXECUTABLES = (
-    ('simple_exec', 'single-particle cryo-EM, from movies to maps'),
+    ('simple_exec', 'single-particle cryo-EM, from movies to maps, and the processing beside the microscope while it '
+                    'collects data (the stream programs)'),
     ('single_exec', 'nanoparticle time series, the SINGLE workflows'),
-    ('simple_stream', 'processing beside the microscope while it collects data'),
     ('simple_viewer', 'windows for looking at results and choosing among them'),
 )
+STREAM_CATEGORY = 'stream'  # its programs come after an executable's other programs, as in its prg=list
 LEVELS = (('standard', 'Common options'), ('advanced', 'Advanced options'), ('developer', 'Developer options'))
 UNITS = {'Angstroms': 'Å', 'Angstroms^2': 'Å²', 'e/Angstrom^2': 'e⁻/Å²'}
 VALUES = {'num': 'number', 'int': 'number', 'float': 'number', 'file': 'file', 'dir': 'folder'}
@@ -210,9 +211,10 @@ def catalogue(registry):
         for name, p in registry.items():
             about = p['program']
             if about['executable'] == executable:
-                found.setdefault((about['category_order'], about['category_display_name']), []).append(name)
+                key = (about['category'] == STREAM_CATEGORY, about['category_order'], about['category_display_name'])
+                found.setdefault(key, []).append(name)
         if found:
-            out.append((executable, purpose, [(k[1], sorted(found[k], key=str.lower)) for k in sorted(found)]))
+            out.append((executable, purpose, [(k[2], sorted(found[k], key=str.lower)) for k in sorted(found)]))
     return out
 
 

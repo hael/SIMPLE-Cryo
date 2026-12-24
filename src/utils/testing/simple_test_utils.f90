@@ -16,11 +16,11 @@ public :: tests_run, tests_failed
 public :: set_fixed_seed, fix_test_seed, set_test_seed_offset, offset_seed
 public :: enter_fixture, leave_fixture
 
-integer,        parameter :: TEST_SEED   = 20260923 ! the SIMPLE_SEED of every simple_test_exec run
+integer,        parameter :: TEST_SEED   = 20260923 ! the SIMPLE_SEED of every test run (simple_exec test=)
 ! A seed offset moves every base by a large odd stride: the bases of the tests lie a few apart
 ! (dates), so an offset added to one would land on another's, and adjacent draws would correlate
 integer(int64), parameter :: SEED_STRIDE = 2654435761_int64
-integer :: seed_offset = 0 ! seed_offset= of simple_test_exec, added to every fixed seed
+integer :: seed_offset = 0 ! seed_offset= of a test run, added to every fixed seed
 
 type :: test_suite_result
     character(len=STDLEN) :: name      = ''

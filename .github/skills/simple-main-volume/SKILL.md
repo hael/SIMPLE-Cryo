@@ -87,7 +87,7 @@ Call orders (callers `accumulate_rec_state_half`, `prepare_distributed_half_job`
 
 ## Tests
 
-- `build/bin/simple_test_exec test=unit_reconstruction` (about 7 s; `suite=list`, e.g.
+- `build/bin/simple_exec test=unit_reconstruction` (about 7 s; `suite=list`, e.g.
   `batch_accumulation`, `frozen_accumulator`).
 - The devices, with a GPU: `test=gpu_route suite=pcg_reconstruction`, `insertion_device`; their sizes and the
   plans the fit tests decide: `test=unit_parallel suite=resource_plan`.

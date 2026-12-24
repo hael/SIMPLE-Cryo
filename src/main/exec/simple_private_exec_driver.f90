@@ -1,34 +1,68 @@
-!@descr: callable driver for simple_private_exec private commander dispatch
+!@descr: the internal programs of simple_exec, its <program>_part entries and the resident lanes' dispatch
 module simple_private_exec_driver
-use simple_private_exec_api
+use simple_core_module_api,   only: STDLEN, XLONGSTRLEN, timer_int_kind, dp, tic, toc, string, stemname, simple_exception
+use simple_private_exec_api,  only: cmdline, cmdline_err, simple_print_timer, make_private_ui, print_subgroups, &
+    &print_slurm_env, make_ui, print_ui_json, write_ui_json, print_stream_ui_json, commander_extract, commander_reextract, &
+    &commander_pick_extract, commander_pick, commander_make_pickrefs, commander_preprocess, commander_motion_correct, &
+    &commander_gen_pspecs_and_thumbs, commander_ctf_estimate, commander_refine2D_distr_worker, commander_refine2D, &
+    &commander_make_cavgs, commander_cavgassemble, commander_cls_expansion, commander_rank_cavgs, &
+    &commander_shape_rank_cavgs, commander_assign_cavgs_states, commander_print_project_vals, commander_export_cavgs, &
+    &commander_prune_project, commander_scale_project, commander_refine3D_distr_worker, commander_refine3D_start, &
+    &commander_flex_pca_worker, commander_learn_pose_student, commander_predict_poses, commander_learn_class_student, &
+    &commander_predict_classes, commander_calc_pspec, commander_commit_sigma2, commander_calc_pspec_assemble, &
+    &commander_rec3D_worker, commander_check_box, commander_check_nptcls, commander_check_stoch_update, &
+    &commander_check_update_frac, commander_postprocess, commander_automask, commander_maskops, commander_scale, &
+    &commander_binarize, commander_aggregate_chunks, commander_kstest, commander_pearsn, commander_fractionate_model, &
+    &commander_rotmats2oris, commander_tseries_motion_correct, commander_tseries_track_particles, commander_split
+use simple_private_prgs,      only: private_prg_exists
 use simple_syslib,            only: redirect_stdout_stderr, restore_stdout_stderr
 use simple_memory_monitor,    only: mem_monitor_init, mem_monitor_finish
 use simple_qsys_process_pool, only: stop_process_pool
+use simple_qsys_ctrl,         only: PART_ENTRY_SUFFIX
+use simple_exec_role,         only: set_exec_role, EXEC_ROLE_INTERNAL
 implicit none
 private
-public :: run_private_exec_from_command_line, run_private_exec_line, run_resident_lane
+public :: is_internal_program, run_internal_program, run_private_exec_line, run_resident_lane
 #include "simple_local_flags.inc"
+
+! the programs a cluster part script runs, each by its entry <program>_part: the worker's command of that name, as a
+! lane runs it (the private meaning of a shared name, no run directory, no job history)
+character(len=24), parameter :: PART_PROGRAMS(20) = [character(len=24) :: 'cls_expansion', 'ctf_estimate', 'extract', &
+    &'flex_pca', 'fractionate_model', 'gen_pspecs_and_thumbs', 'make_cavgs', 'motion_correct', 'pick', &
+    &'predict_classes', 'predict_poses', 'preprocess', 'prune_project', 'reconstruct3D', 'reextract', 'refine2D', &
+    &'refine3D', 'scale', 'tseries_motion_correct', 'tseries_track_particles']
 
 logical, save :: private_exec_ui_ready = .false.
 
 contains
 
-    subroutine run_private_exec_from_command_line
-        character(len=STDLEN)   :: xarg, prg
+    ! a name simple_exec runs as an internal program: one of the private table, or a <program>_part entry
+    logical function is_internal_program( name )
+        character(len=*), intent(in) :: name
+        is_internal_program = len(part_program(name)) > 0
+        if( is_internal_program ) return
+        call ensure_private_exec_ui
+        is_internal_program = private_prg_exists(name)
+    end function is_internal_program
+
+    ! the internal program name in the internal role: parsed with the keys of the program it runs, no job history
+    subroutine run_internal_program( name )
+        character(len=*), intent(in) :: name
+        character(len=:), allocatable :: prg
         type(cmdline)           :: cline
-        integer                 :: cmdstat, cmdlen, pos
         integer(timer_int_kind) :: t0
         real(dp)                :: rt_exec
-        logical                 :: l_silent
+        logical                 :: l_silent, l_part
         t0 = tic()
-        call get_command_argument(1, xarg, cmdlen, cmdstat)
-        if( cmdstat /= 0 ) call cmdline_err(cmdstat, cmdlen, xarg, 0)
-        pos = index(xarg, '=')
-        call cmdline_err(cmdstat, cmdlen, xarg, pos)
-        prg = xarg(pos+1:)
+        call set_exec_role(EXEC_ROLE_INTERNAL)
+        prg    = part_program(name)
+        l_part = len(prg) > 0
+        if( .not. l_part ) prg = trim(name)
         call ensure_private_exec_ui
-        call cline%parse_private
-        call mem_monitor_init(cline, 'simple_private_exec:'//trim(prg))
+        call cline%parse_private(prg)
+        ! a part's command line names the program its worker runs, as the lane's does
+        if( l_part ) call cline%set('prg', prg)
+        call mem_monitor_init(cline, 'simple_exec:'//trim(name))
         call print_slurm_env
         call dispatch_private_prg(prg, cline, l_silent)
         rt_exec = toc(t0)
@@ -36,7 +70,24 @@ contains
         call stop_process_pool
         call mem_monitor_finish
         call cline%kill
-    end subroutine run_private_exec_from_command_line
+    end subroutine run_internal_program
+
+    ! the program a <program>_part entry runs, blank for any other name
+    function part_program( name ) result( program )
+        character(len=*), intent(in) :: name
+        character(len=:), allocatable :: program
+        integer :: i, n
+        program = ''
+        n = len_trim(name) - len(PART_ENTRY_SUFFIX)
+        if( n < 1 ) return
+        if( name(n+1:len_trim(name)) /= PART_ENTRY_SUFFIX ) return
+        do i = 1, size(PART_PROGRAMS)
+            if( name(:n) == trim(PART_PROGRAMS(i)) )then
+                program = name(:n)
+                return
+            endif
+        enddo
+    end function part_program
 
     subroutine run_private_exec_line( job_arg_line, output_file )
         character(len=*),           intent(in) :: job_arg_line
@@ -57,7 +108,7 @@ contains
         call extract_prg_from_line(job_arg_line, prg)
         call ensure_private_exec_ui
         call cline%parse_private_line(job_arg_line)
-        call mem_monitor_init(cline, 'simple_private_exec:'//trim(prg))
+        call mem_monitor_init(cline, 'simple_exec:'//trim(prg))
         call print_slurm_env
         call dispatch_private_prg(prg, cline, l_silent)
         rt_exec = toc(t0)
@@ -66,13 +117,14 @@ contains
         call cline%kill
     end subroutine run_private_exec_line_unredirected
 
-    ! simple_private_exec --resident <lane> <master pid>: a resident lane of the local queue, serving its master's
+    ! --resident <lane> <master pid>: a resident lane of the local queue, serving its master's
     ! parts until STOP or the end of its JOB pipe; ends the process with the lane's status
     subroutine run_resident_lane
         use simple_matcher_ptcl_io,    only: drop_kept_spectra
         use simple_qsys_resident_lane, only: qsys_resident_lane, LANE_EXIT_OK
         type(qsys_resident_lane) :: lane
         integer                  :: status
+        call set_exec_role(EXEC_ROLE_INTERNAL)
         call lane%new(status)
         if( status == LANE_EXIT_OK ) status = lane%serve(run_resident_job, drop_kept_spectra)
         call lane%kill()
@@ -230,7 +282,7 @@ contains
                 call xgen_pspecs_and_thumbs%execute(cline)
             case( 'ctf_estimate' )
                 call xctf_estimate%execute(cline)
-            case( 'pick_extract' )
+            case( 'pick_extract_set' )
                 call xpick_extract%execute(cline)
             case( 'pick' )
                 call xpick%execute(cline)

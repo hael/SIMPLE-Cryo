@@ -39,8 +39,8 @@ contains
     end subroutine new
 
     module subroutine setup_execution_context(self, cline, silent)
-        use simple_syslib, only: resolve_project_files
-        use simple_fileio, only: executable_name
+        use simple_syslib,    only: resolve_project_files
+        use simple_exec_role, only: exec_role, EXEC_ROLE_STREAM, EXEC_ROLE_INTERNAL
         class(parameters), intent(inout) :: self
         class(cmdline),    intent(inout) :: cline
         logical,           intent(in)    :: silent
@@ -51,8 +51,6 @@ contains
         if( .not. allocated(CWD_GLOB_ORIG) ) allocate(CWD_GLOB_ORIG, source=self%cwd%to_char())
         CWD_GLOB = self%cwd%to_char()
         self%pid = get_process_id()
-        ! Directory names do not determine whether this is a public command, worker or stream.
-        self%executable = executable_name()
         if( cline%defined('part') )then
             self%l_distr_worker = .true.
             part_glob = self%part
@@ -79,7 +77,7 @@ contains
             idir = find_next_int_dir_prefix(self%cwd, self%last_prev_dir)
             nsp_files = 0
         endif
-        if( associated(self%ptr2prg) .and. self%executable /= 'simple_private_exec' )then
+        if( associated(self%ptr2prg) .and. exec_role() /= EXEC_ROLE_INTERNAL )then
             self%sp_required = self%ptr2prg%requires_sp_project()
             if( trim(self%prg%to_char()) == 'model_cavgs_rejection' .and. &
                 (trim(self%quality_mode) == 'learn' .or. trim(self%quality_mode) == 'promote' .or. &
@@ -123,11 +121,11 @@ contains
             worker_projfile_glob = self%projfile%to_char()
         endif
         if( self%mkdir .eq. 'yes' )then
-            if( associated(self%ptr2prg) .and. self%executable /= 'simple_private_exec' )then
+            if( associated(self%ptr2prg) .and. exec_role() /= EXEC_ROLE_INTERNAL )then
                 if( self%prg .eq. 'mkdir' )then
                     self%exec_dir = int2str(idir)//'_'//self%dir%to_char()
                 else if( cline%defined('dir_exec') )then
-                    if( self%executable == 'simple_stream' )then
+                    if( exec_role() == EXEC_ROLE_STREAM )then
                         self%exec_dir = self%dir_exec
                     else
                         self%exec_dir = int2str(idir)//'_'//self%dir_exec%to_char()
@@ -156,7 +154,7 @@ contains
                 CWD_GLOB = self%cwd%to_char()
             endif
         endif
-        if( self%executable /= 'simple_private_exec' .and. STDOUT2LOG )then
+        if( exec_role() /= EXEC_ROLE_INTERNAL .and. STDOUT2LOG )then
             call fopen(logfhandle, status='replace', file=string(LOGFNAME), action='write')
         endif
     end subroutine setup_execution_context

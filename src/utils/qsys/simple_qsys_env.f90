@@ -61,6 +61,8 @@ type :: qsys_env
     procedure :: start_persistent_workers
     procedure, private :: start_resident_pool
     procedure, private :: command_lanes
+    procedure, private :: lane_executable
+    procedure, private :: installed_executable
     procedure :: service_persistent_worker_warmup
     procedure :: get_persistent_worker_server_address
     procedure :: get_persistent_worker_nthr
@@ -236,7 +238,7 @@ contains
         if( present(exec_bin) ) then
             self%simple_exec_bin = filepath(self%qdescr%get('simple_path'),string('bin'),exec_bin)
         else
-            self%simple_exec_bin = filepath(self%qdescr%get('simple_path'),string('bin'),string('simple_private_exec'))
+            self%simple_exec_bin = filepath(self%qdescr%get('simple_path'),string('bin'),string('simple_exec'))
         end if
         if( present(qsys_nthr) ) then
             call self%qdescr%set('job_cpus_per_task', int2str(qsys_nthr)) ! overrides env file and params
@@ -580,11 +582,11 @@ contains
         call cline%gen_job_descr(job_descr)
         if( present(exec_bin) ) then
             if( l_base ) then
-                call self%base_qscripts%generate_script(job_descr, self%qdescr, exec_bin, script_name, outfile=outfile,&
-                    &exit_code_fname=exit_code_fname)
+                call self%base_qscripts%generate_script(job_descr, self%qdescr, self%installed_executable(exec_bin),&
+                    &script_name, outfile=outfile, exit_code_fname=exit_code_fname)
             else
-                call self%qscripts%generate_script(job_descr, self%qdescr, exec_bin, script_name, outfile=outfile,&
-                    &exit_code_fname=exit_code_fname)
+                call self%qscripts%generate_script(job_descr, self%qdescr, self%installed_executable(exec_bin),&
+                    &script_name, outfile=outfile, exit_code_fname=exit_code_fname)
             end if
         else
             if( l_base ) then
@@ -615,7 +617,8 @@ contains
         class(string), optional,    intent(in)    :: exec_bins(:)    ! per-job executable overrides
         logical,       optional,    intent(in)    :: base            ! .true. to route via base controller
         class(string), optional,    intent(in)    :: exit_code_fname ! write the status of the failed or last job here
-        type(chash), allocatable :: jobs_descr(:)
+        type(chash),  allocatable :: jobs_descr(:)
+        type(string), allocatable :: bins(:)
         integer :: i, njobs
         logical :: l_base
         njobs = size(clines)
@@ -625,12 +628,24 @@ contains
         do i = 1, njobs
             call clines(i)%gen_job_descr(jobs_descr(i))
         end do
-        if( l_base ) then
+        if( present(exec_bins) )then
+            allocate(bins(size(exec_bins)))
+            do i = 1, size(exec_bins)
+                bins(i) = self%installed_executable(exec_bins(i))
+            end do
+            if( l_base ) then
+                call self%base_qscripts%generate_script(jobs_descr, self%qdescr, self%simple_exec_bin, script_name, outfile,&
+                    &exec_bins=bins, exit_code_fname=exit_code_fname)
+            else
+                call self%qscripts%generate_script(jobs_descr, self%qdescr, self%simple_exec_bin, script_name, outfile,&
+                    &exec_bins=bins, exit_code_fname=exit_code_fname)
+            end if
+        else if( l_base ) then
             call self%base_qscripts%generate_script(jobs_descr, self%qdescr, self%simple_exec_bin, script_name, outfile,&
-                &exec_bins=exec_bins, exit_code_fname=exit_code_fname)
+                &exit_code_fname=exit_code_fname)
         else
             call self%qscripts%generate_script(jobs_descr, self%qdescr, self%simple_exec_bin, script_name, outfile,&
-                &exec_bins=exec_bins, exit_code_fname=exit_code_fname)
+                &exit_code_fname=exit_code_fname)
         end if
         call wait_for_closure(script_name)
         if( l_base ) then
@@ -644,7 +659,7 @@ contains
         deallocate(jobs_descr)
     end subroutine exec_simple_prgs_in_queue_async
 
-    ! Submit one simple_persistent_worker process per slot through the base scheduler.
+    ! Submit one persistent worker process (simple_exec prg=persistent_worker) per slot through the base scheduler.
     ! Each worker is given the server host/port at launch so it can connect back.
     ! Scripts and logs are placed under WORKER_DIR for easy monitoring.
     subroutine start_persistent_workers( self, worker_ids )
@@ -675,8 +690,9 @@ contains
         ! Ensure per-worker output directories exist before submitting scripts.
         call simple_mkdir(WORKER_DIR)
         call simple_mkdir(WORKER_DIR//STDERROUT_DIR)
-        executable = 'simple_persistent_worker'
+        executable = 'simple_exec'
         ! Common connection parameters shared by every worker script.
+        call cline%set('prg',    'persistent_worker')
         call cline%set('nthr',   int2str(nthr))
         call cline%set('port',   int2str(port))
         call cline%set('server', host_ips%to_char())
@@ -735,7 +751,7 @@ contains
             nlanes = lanes%lanes()
             nthr   = lanes%threads()
             if( nlanes < 1 ) THROW_HARD('a resident run needs at least one lane')
-            argv(1) = self%simple_exec_bin
+            argv(1) = self%lane_executable()
             call borrow_process_pool(argv, nlanes, nthr, self%pool, nstarted, nlanes_before, nthr_before)
             call argv(1)%kill
             if( nstarted == 0 )then
@@ -817,6 +833,33 @@ contains
         if( .not. persistent_worker%server%is_running() ) return
         get_n_active_persistent_workers = persistent_worker%server%get_n_active_workers()
     end function get_n_active_persistent_workers
+
+    ! The lanes run the simple_exec beside the running program (itself, or SINGLE's sibling), so a master never starts
+    ! lanes of another installation; the configured one only where the platform cannot name the running program.
+    function lane_executable( self ) result( exe )
+        use simple_syslib, only: self_exe_path
+        class(qsys_env), intent(in) :: self
+        type(string) :: exe, running
+        running = self_exe_path()
+        if( running%strlen_trim() > 0 )then
+            exe = get_fpath(running)//'simple_exec'
+        else
+            exe = self%simple_exec_bin
+        endif
+    end function lane_executable
+
+    ! A job script names its executable by path: a bare name is taken from the configured installation
+    ! (simple_path), never looked up in the job's PATH.
+    function installed_executable( self, name ) result( exe )
+        class(qsys_env), intent(in) :: self
+        class(string),   intent(in) :: name
+        type(string) :: exe
+        if( name%has_substr('/') )then
+            exe = name
+        else
+            exe = filepath(self%qdescr%get('simple_path'), string('bin'), name)
+        endif
+    end function installed_executable
 
     ! Get fully resolved executable path used for generated scripts.
     function get_exec_bin( self ) result( exec_bin )

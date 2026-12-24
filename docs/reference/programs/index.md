@@ -16,7 +16,7 @@ A page lists the required inputs first, then the options from the common ones to
 
 ## simple_exec
 
-Single-particle cryo-EM, from movies to maps.
+Single-particle cryo-EM, from movies to maps, and the processing beside the microscope while it collects data (the stream programs).
 
 ### Project Management
 
@@ -246,6 +246,19 @@ Single-particle cryo-EM, from movies to maps.
 | --- | --- |
 | [cif2pdb](cif2pdb.md) | Convert PDBx/mmCIF atomic coordinates into PDB format. |
 
+### Stream Workflows
+
+| Program | What it does |
+| --- | --- |
+| [assign_optics](assign_optics.md) | Assign optics groups from microscope metadata. *For developers.* |
+| [gen_pickrefs](gen_pickrefs.md) | Do a mini stream to create the opening 2D for generation of picking references. |
+| [master](master.md) | Coordinate streaming jobs, metadata, and NICE communication. *For developers.* |
+| [pick_extract](pick_extract.md) | Pick particles and extract images as new microscope data arrive. |
+| [pool2D](pool2D.md) | Run streaming 2D analysis as new data arrive. *For developers.* |
+| [preproc](preproc.md) | Run streaming preprocessing as new data arrive. *For developers.* |
+| [sieve_cavgs](sieve_cavgs.md) | Run 2D particle analysis automatically as new data arrive. |
+| [solve3D_stream](solve3D_stream.md) | Run streaming 3D analysis as new data arrive. *For developers.* |
+
 ## single_exec
 
 Nanoparticle time series, the SINGLE workflows.
@@ -320,23 +333,6 @@ Nanoparticle time series, the SINGLE workflows.
 | [cavgsproc_nano](cavgsproc_nano.md) | Analysis of class averages along nanocrystal time-series. *For developers.* |
 | [ptclsproc_nano](ptclsproc_nano.md) | Analyze radial core and surface changes in nanoparticle class images. *For developers.* |
 | [validate_cavgs_vs_model](validate_cavgs_vs_model.md) | Validation of class averages against model projections. *For developers.* |
-
-## simple_stream
-
-Processing beside the microscope while it collects data.
-
-### Stream Workflows
-
-| Program | What it does |
-| --- | --- |
-| [assign_optics](assign_optics.md) | Assign optics groups from microscope metadata. *For developers.* |
-| [gen_pickrefs](gen_pickrefs.md) | Do a mini stream to create the opening 2D for generation of picking references. |
-| [master](master.md) | Coordinate streaming jobs, metadata, and NICE communication. *For developers.* |
-| [pick_extract](pick_extract.md) | Pick particles and extract images as new microscope data arrive. |
-| [pool2D](pool2D.md) | Run streaming 2D analysis as new data arrive. *For developers.* |
-| [preproc](preproc.md) | Run streaming preprocessing as new data arrive. *For developers.* |
-| [sieve_cavgs](sieve_cavgs.md) | Run 2D particle analysis automatically as new data arrive. |
-| [solve3D_stream](solve3D_stream.md) | Run streaming 3D analysis as new data arrive. *For developers.* |
 
 ## simple_viewer
 

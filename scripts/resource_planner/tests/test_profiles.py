@@ -10,8 +10,7 @@ class ProfileChecks(unittest.TestCase):
     def test_export_is_json_only(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
-            plan={'repetitions':3,'binaries':{'/original/simple_exec':'digest',
-                                             '/original/simple_private_exec':'digest'},
+            plan={'repetitions':3,'binaries':{'/original/simple_exec':'digest'},
                   'sizes':[4096],'cpus':list(range(32)),'known_shifts_x':[0]*8}
             summary=[{'size':4096,'nthr':4,'workers':8,'median_movies_per_second':0.8,
                       'median_wave_seconds':10,'max_worker_mib':1550},
