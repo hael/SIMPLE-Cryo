@@ -60,8 +60,8 @@ scored, in `geom` those of the particle's cone alone), and in the modes `shc` an
 reference's row and least loss from the device, the keyed walk on the host: a pass of rows alone, loaded without
 lattices); the cost of the neighbourhood table's continuous view solves (`prob_neigh` with `cont_view`,
 section 10); and the reference scores of the classic climb over several states (`refine=shc`, `nstates > 1`,
-`objfun=euclid`, a particle pass: `l_rows`, the same pass of rows alone on the particles the host prepared, the
-climb on the host). The [refine3D policy](3D/refine3D_policy.md), section 8, has the table of what each route scores.
+`objfun=euclid`, a particle pass: `l_rows`, the same pass of rows alone, the climb on the host; without shifts
+its particles are prepared on the device, section 11). The [refine3D policy](3D/refine3D_policy.md), section 8, has the table of what each route scores.
 Other matching paths stay on the CPU route under any key: the seeded path (`shift_sigma = 0`), `shc` and `snhc`
 with shifts, the 2D tables, `prob_post_diag`, `objfun=cc` and the other classic strategies (`refine=shc` over one
 state among them). Several states, cropped and uncropped passes and rings of up to
@@ -530,7 +530,8 @@ the device's call overhead, not its kernel, is what is left of the view pass.
 
 ## 11. The particle on the device
 
-On a pass whose table is matched on the device (`ptcl3D`, the polar calculator; `matcher_gpu_pass%l_match`) a
+On a pass whose table is matched on the device (`ptcl3D`, the polar calculator; `matcher_gpu_pass%l_match`), and in a
+classic climb over several states without shifts (`l_rows`), whose search reads its scores from the device alone, a
 particle goes up as its raw image where the pass is at the particles' box, or as the cropped spectrum the process
 keeps on the host (`particle_read_path_policy.md`), and nothing of its shifted transforms comes back. A pass whose
 table the host fills (a mode the matching device does not take, or a load refused under `mlx=auto`) prepares and

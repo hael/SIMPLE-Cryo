@@ -7005,6 +7005,7 @@ digraph module_graph {
   "simple_strategy3D_inplane_tester" -> "simple_core_module_api";
   "simple_strategy3D_inplane_tester" -> "simple_defs";
   "simple_strategy3D_inplane_tester" -> "simple_forked_process";
+  "simple_strategy3D_inplane_tester" -> "simple_gpu_array_device";
   "simple_strategy3D_inplane_tester" -> "simple_gpu_budget";
   "simple_strategy3D_inplane_tester" -> "simple_gpu_device";
   "simple_strategy3D_inplane_tester" -> "simple_gpu_traffic";

@@ -103,6 +103,8 @@ contains
         call prep_strategy3D(self%params, self%build)
         ! the classic climb's scores from the card: its references are loaded once the search knows which states exist
         call self%gpu_pass%load_rows(self%params, self%build%pftc, self%batchsz_max)
+        ! where the card holds the climb's particles, their residuals come from there
+        if( self%gpu_pass%l_rows ) self%l_card_resid = allocated(self%gpu_pass%ptcls)
         self%gpu_resident = max(self%gpu_resident, self%gpu_pass%resident)
         ! the polar shift map of the classic modes under the key
         self%l_map_classic = self%params%l_centring .and. self%params%l_doshift .and. .not. str_has_substr(self%params%refine, 'prob')

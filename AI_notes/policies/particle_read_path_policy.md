@@ -87,8 +87,10 @@ the raw images, from which its Cartesian slots are prepared.
 The kept spectra serve only the route that made them (`ptcl_spectra%serves`,
 which `take_records` asks): the host and the card put a transform's phase origin
 at different places. A pass can prepare on one and insert on the other: a classic
-`shc` pass over several states with `mlx=yes` prepares on the host and inserts on
-the card. There the reconstruction reads its images again, once.
+`shc` pass over several states that searches shifts, with `mlx=yes`, prepares on
+the host and inserts on the card. There the reconstruction reads its images
+again, once. Without shifts, as in the first two stages of `solve3D`, such a pass
+prepares on the card too.
 
 A resident lane keeps its spectra for its next pass. A spectrum is taken again
 only if nothing it was made from has changed: the two boxes, the two noise

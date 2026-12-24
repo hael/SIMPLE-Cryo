@@ -531,7 +531,7 @@ pairs are scored and how a shift is searched.
 *The classic climb on the GPU route.* `refine=shc` over several states (`objfun=euclid`, a particle pass) takes its
 reference scores from the matching device. For each batch the pass scores every reference of the states that exist
 against every particle at the stored shift (`matcher_gpu_pass%score_rows`: a pass of rows alone, loaded by
-`load_rows` once the search knows which states exist, on the particles the host prepared), and hands the search a
+`load_rows` once the search knows which states exist), and hands the search a
 row a particle (`s3D%row_corrs`, `s3D%row_inpls`): a reference's score as the host gives it, exp(-loss) at the least
 loss over the rotations, and the first rotation that has it. The searches read the rows where they scored
 (`strategy3D_srch%row_best`): `prep4srch` takes the previous reference's score from the row, so a climb compares
@@ -543,6 +543,9 @@ reaches needs sums pair by pair in place of the device's block products, and mea
 host's scores to rounding (the bound of the dense rows' least loss holds them), so a climb can part from the
 host's only where a reference's score is within that rounding of the previous one's. One state stays on the host
 (without the polar shift map its search finds a shift first and scores at it), as do passes over class averages.
+A climb without shifts (`trs=0`, as in the first two stages of `solve3D`) reads nothing of a particle but its row, so
+its particles are prepared, their residuals made and their observations inserted on the device, as in a pass whose
+table is matched there; with shifts the climb's shift search needs the transforms on the host, which prepares them.
 Without the GPU route, or where the device refuses the references under `mlx=auto`, the searches score on the
 host as before; with the key off the classic searches compute what they computed.
 

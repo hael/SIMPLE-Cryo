@@ -29387,6 +29387,7 @@ Uses:
 - `simple_core_module_api`
 - `simple_defs`
 - `simple_forked_process`
+- `simple_gpu_array_device`
 - `simple_gpu_budget`
 - `simple_gpu_device`
 - `simple_gpu_traffic`
@@ -29460,6 +29461,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `test_rec_observation_mask::record_and_reread` — subroutine
+- `test_search_rows_from_device::held_batch_rows` — subroutine
 - `test_search_rows_from_device::rows_against_host` — subroutine
 - `test_search_rows_from_device::score_batch` — subroutine
 - `test_view_recovery::recover` — subroutine

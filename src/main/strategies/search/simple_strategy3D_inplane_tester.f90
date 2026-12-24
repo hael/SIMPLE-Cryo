@@ -37,6 +37,7 @@ use simple_matcher_gpu_pass,        only: matcher_gpu_pass
 use simple_pftc_device,             only: pftc_match_device
 use simple_pftc_device_factory,     only: make_pftc_match_device
 use simple_compute_route,           only: gpu_route_built
+use simple_gpu_array_device,        only: gpu_array
 use simple_gpu_budget,              only: gpu_budget
 use simple_gpu_device,              only: gpu_session, gpu_device
 use simple_gpu_traffic,             only: gpu_traffic
@@ -1084,7 +1085,8 @@ contains
     ! device: two tiles of each half, one of three states empty, the batch in an order that is not the tiles'. Every
     ! row of a state that exists is the host's score of that particle and reference within the dense rows' bound, at
     ! a rotation that has the host's best within it, and the device's rows are the stand-in's within the bound. The
-    ! empty state is the second and the third: the second leaves a table that is not the calculator's first references
+    ! empty state is the second and the third: the second leaves a table that is not the calculator's first references.
+    ! Particles the device holds give the rows of the same particles handed over
     subroutine test_search_rows_from_device()
         integer,                  parameter           :: NPTCLS = 140, FIRST_PLACE = 17
         class(pftc_planted),      allocatable, target :: fx
@@ -1169,6 +1171,8 @@ contains
                             &log(real(standin_rows(1:2*spec%nspace,:), dp))))
                         write(*,'(A,ES9.2)') '    GPU against the stand-in, largest difference (nats) ', dstand
                         call assert_true(dstand <= LOWS_MAX_NATS, 'GPU: a row is the reference''s within the dense rows'' bound')
+                    else
+                        call held_batch_rows
                     endif
                     call fx%calc%drop_matcher
                     call pass%kill
@@ -1183,6 +1187,38 @@ contains
         deallocate(fx, pass, vals, standin_rows, pinds)
 
       contains
+
+        ! the batch scored again on the loaded pass with every particle held on the device, none on the host: its rows
+        ! beside those of the terms the host handed over
+        subroutine held_batch_rows()
+            class(gpu_array), allocatable :: hpft, hctf
+            real,             allocatable :: powers(:,:), handed(:,:)
+            complex,          allocatable :: pft(:,:)
+            integer,          allocatable :: iptcls(:), inpls(:,:)
+            real(dp) :: dheld
+            integer  :: kf(2), k, iptcl
+            kf     = fx%calc%get_kfromto()
+            iptcls = [(iptcl, iptcl=1,NPTCLS)]
+            handed = s3D%row_corrs(:,1:np)
+            inpls  = s3D%row_inpls(:,1:np)
+            allocate(powers(kf(2)-kf(1)+1,NPTCLS), pft(fx%calc%get_pftsz(),kf(1):kf(2)))
+            do iptcl = 1, NPTCLS
+                call fx%calc%get_ptcl_pft(iptcl, pft)
+                do k = kf(1), kf(2)
+                    powers(k-kf(1)+1,iptcl) = sum(real(pft(:,k) * conjg(pft(:,k))))
+                enddo
+            enddo
+            call fx%calc%match_hold(NPTCLS, iptcls, hpft, hctf)
+            call fx%calc%set_ptcls_held(NPTCLS, iptcls, powers, hpft, hctf, kf(2) - kf(1) + 1)
+            s3D%row_corrs = 0.
+            call pass%score_rows(fx%calc, pinds, FIRST_PLACE)
+            dheld = maxval(abs(log(real(max(s3D%row_corrs(:,1:np), tiny(1.)), dp)) - log(real(max(handed, tiny(1.)), dp))))
+            write(*,'(A,ES9.2,A,I0)') '    GPU, held particles against the same handed over: largest difference (nats) ', dheld,&
+                &'; other rotations ', count(s3D%row_inpls(:,1:np) /= inpls)
+            call assert_true(dheld <= LOWS_MAX_NATS, 'GPU: held particles give the rows of the same particles handed over')
+            call hpft%kill
+            call hctf%kill
+        end subroutine held_batch_rows
 
         ! the batch's rows through the pass on the adopted device, state iempty of the three without particles
         subroutine score_batch( iempty )

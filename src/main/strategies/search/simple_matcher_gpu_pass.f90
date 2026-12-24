@@ -130,8 +130,9 @@ contains
                 self%l_view  = .false.
                 self%l_rows  = .false.
             endif
-            ! the particles go where the table is matched: nothing of them comes back to a host table
-            if( self%l_match ) call self%load_particles(params, build)
+            ! the particles go where the table is matched: nothing of them comes back to a host table. A classic climb
+            ! reads the rows alone unless it searches shifts, which it does on the host's transforms
+            if( self%l_match .or. (self%l_rows .and. .not. params%l_doshift) ) call self%load_particles(params, build)
         endif
         if( self%route%refused() ) THROW_HARD(self%route%why())
         write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
@@ -141,7 +142,7 @@ contains
         endif
     end subroutine new
 
-    ! The pass's particles on the card where its table is matched there: the preparation's and the insertion's
+    ! The pass's particles on the card where its scores are made there: the preparation's and the insertion's
     ! devices made and loaded with the calculator's rings and the builder's masks. A refusal leaves the host's
     ! preparation and insertion, with its reason in the log, or stops where the key requires the GPU
     subroutine load_particles( self, params, build )
@@ -266,6 +267,9 @@ contains
         call pftc%drop_matcher
         self%l_rows = .false.
         deallocate(self%row_irefs)
+        ! a search that scores on the host reads the particles there
+        call self%drop_particles
+        self%l_particles = .false.
         if( .not. self%l_view ) call self%route%fall_back(message)
         write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
     end subroutine load_rows
