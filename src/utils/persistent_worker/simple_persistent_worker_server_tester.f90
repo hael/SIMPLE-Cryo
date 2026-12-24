@@ -1,21 +1,27 @@
 !@descr: unit tests for simple_persistent_worker_server
 module simple_persistent_worker_server_tester
-use, intrinsic :: iso_c_binding,            only: c_char, c_ptr, c_funloc, c_loc, c_f_pointer, c_null_char, c_associated
-use simple_posix,                           only: c_pthread_t, c_pthread_create, c_pthread_join, c_pthread_cancel, c_thread_finished, &
-    &c_run_worker_script, c_usleep, c_kill, c_signal, sig_ign, SIGTERM
-use simple_syslib,                          only: del_file, file_exists, get_process_id
-use simple_string_utils,                    only: int2str
-use simple_persistent_worker_server,        only: persistent_worker, persistent_worker_server, TCP_BUFSZ,&
+use, intrinsic :: iso_c_binding,                only: c_char, c_int, c_size_t, c_ptr, c_funloc, c_loc, c_f_pointer, c_null_char, c_associated
+use simple_posix,                               only: c_pthread_t, c_pthread_create, c_pthread_join, c_pthread_cancel, c_thread_finished, &
+    &c_socket, c_connect, c_send, c_close, c_run_worker_script, c_usleep, c_kill, c_signal, sig_ign, SIGTERM
+use simple_syslib,                              only: del_file, file_exists, get_process_id
+use simple_string_utils,                        only: int2str
+use simple_persistent_worker_server,            only: persistent_worker, persistent_worker_server, TCP_BUFSZ,&
     &forget_inherited_persistent_worker
-use simple_test_utils,                      only: assert_true, assert_false, assert_int, assert_string_eq
-use simple_persistent_worker_message_task,  only: qsys_persistent_worker_message_task
-use simple_persistent_worker_message_types, only: WORKER_HEARTBEAT_MSG, WORKER_TERMINATE_MSG
-use simple_string,                          only: string
+use simple_test_utils,                          only: assert_true, assert_false, assert_int, assert_string_eq
+use simple_persistent_worker_message_task,      only: qsys_persistent_worker_message_task
+use simple_persistent_worker_message_heartbeat, only: qsys_persistent_worker_message_heartbeat
+use simple_persistent_worker_message_status,    only: qsys_persistent_worker_message_status
+use simple_persistent_worker_message_types,     only: WORKER_HEARTBEAT_MSG, WORKER_TERMINATE_MSG, WORKER_NEW_TASK_MSG, WORKER_STATUS_MSG
+use simple_ipc_tcp_socket_client,               only: ipc_tcp_socket_client, TCP_TIMEOUT_MS
+use simple_framed_pipe,                         only: framed_pipe, FRAME_OK
+use simple_string,                              only: string
 implicit none
 
 integer,          parameter :: TEST_NWORKERS           = 1
 integer,          parameter :: TEST_NTHR_WORKERS       = 1
 integer,          parameter :: MAX_QUEUE_FILL_ATTEMPTS = 1200
+integer,          parameter :: STATUS_QUEUED           = 0           ! the listener's codes in its reply to a task
+integer,          parameter :: STATUS_REFUSED          = 2
 character(len=*), parameter :: TEST_SCRIPT             = '/dev/null' ! exists everywhere, and no worker runs it here
 
 public  :: run_all_persistent_worker_server_tests
@@ -44,6 +50,8 @@ contains
         call test_queue_task_priority_requests()
         call test_queue_task_refuses_bad_paths()
         call test_queue_task_eventually_rejects_when_full()
+        call test_repeated_submission_is_queued_once()
+        call test_message_in_pieces()
         call test_forget_inherited_persistent_worker()
 
         write(*,'(A)') '**** persistent worker server tests done ****'
@@ -381,6 +389,133 @@ contains
         end if
         call server%kill()
     end subroutine test_queue_task_eventually_rejects_when_full
+
+    ! A client whose reply was late sends the same record again: both are acknowledged, one job is dispatched.
+    ! A record of another size is refused.
+    subroutine test_repeated_submission_is_queued_once()
+        type(persistent_worker_server)            :: server
+        type(ipc_tcp_socket_client)               :: worker
+        type(qsys_persistent_worker_message_task) :: task
+        character(len=:), allocatable :: record
+        write(*,'(A)') 'test_repeated_submission_is_queued_once'
+        call server%new(TEST_NWORKERS, TEST_NTHR_WORKERS)
+        call build_test_task(task, TEST_SCRIPT, 1)
+        task%msg_type      = WORKER_NEW_TASK_MSG
+        task%submitter_pid = get_process_id()
+        task%submitted_ns  = 1
+        call task%serialise(record)
+        call assert_int(STATUS_QUEUED, submitted(server, record), 'the first submission is queued')
+        call assert_int(STATUS_QUEUED, submitted(server, record), 'the repeated one is acknowledged')
+        call assert_int(STATUS_REFUSED, submitted(server, record(:len(record)-4)), 'a shorter record is refused')
+        call worker%new(string('127.0.0.1'), server%get_port())
+        call assert_int(WORKER_NEW_TASK_MSG, heartbeat_reply(worker, task), 'a worker gets the job')
+        call assert_int(WORKER_STATUS_MSG,   heartbeat_reply(worker, task), 'and gets it once')
+        call stop_worker(server, worker)
+        call server%kill()
+    end subroutine test_repeated_submission_is_queued_once
+
+    ! The bytes of a message may arrive in any pieces. A message that is not complete yet is not acted on and holds
+    ! up no other client; complete, it is one message.
+    subroutine test_message_in_pieces()
+        type(persistent_worker_server)            :: server
+        type(ipc_tcp_socket_client)               :: worker
+        type(qsys_persistent_worker_message_task) :: task, received
+        type(framed_pipe)                         :: chan
+        character(len=:), allocatable :: record, reply
+        integer(c_int) :: fd, rc, header
+        integer        :: i, ncuts(5)
+        write(*,'(A)') 'test_message_in_pieces'
+        call server%new(TEST_NWORKERS, TEST_NTHR_WORKERS)
+        call build_test_task(task, TEST_SCRIPT, 1)
+        task%msg_type       = WORKER_NEW_TASK_MSG
+        task%exit_code_path = '/nowhere/exit_code'
+        call task%serialise(record)
+        header = int(len(record), c_int)
+        record = transfer(header, repeat(' ', 4))//record
+        ncuts  = [0, 2, 10, 500, len(record)]
+        fd = c_socket()
+        rc = c_connect(fd, '127.0.0.1'//c_null_char, server%get_port(), TCP_TIMEOUT_MS)
+        call assert_int(0, int(rc), 'a client connects')
+        do i = 1, 4
+            if( i == 4 )then
+                call worker%new(string('127.0.0.1'), server%get_port())
+                call assert_int(WORKER_STATUS_MSG, heartbeat_reply(worker, received), 'part of a task is no task')
+            endif
+            call send_bytes(fd, record(ncuts(i)+1:ncuts(i+1)))
+            rc = c_usleep(20000)
+        enddo
+        call chan%new(int(fd), int(fd), TCP_BUFSZ)
+        call assert_int(FRAME_OK, chan%receive_frame(reply), 'the complete message is answered')
+        if( allocated(reply) ) call assert_int(STATUS_QUEUED, status_of(reply), 'as a queued task')
+        call assert_int(WORKER_NEW_TASK_MSG, heartbeat_reply(worker, received), 'which a worker gets')
+        call assert_string_eq(trim(task%exit_code_path), string(trim(received%exit_code_path)), 'whole')
+        rc = c_close(fd)
+        call stop_worker(server, worker)
+        call server%kill()
+    end subroutine test_message_in_pieces
+
+    ! the status the listener answers a task record with; -1 without an answer
+    integer function submitted( server, record )
+        type(persistent_worker_server), intent(inout) :: server
+        character(len=*),               intent(in)    :: record
+        character(len=:), allocatable :: request
+        character(kind=c_char) :: reply(TCP_BUFSZ)
+        integer                :: nread
+        logical                :: sent
+        request   = record
+        submitted = -1
+        call server%ipc_socket_client%send_recv_msg(request, reply, sent, nread)
+        if( sent ) submitted = status_of(transfer(reply(:nread), repeat(' ', nread)))
+    end function submitted
+
+    integer function status_of( reply )
+        character(len=*), intent(in) :: reply
+        type(qsys_persistent_worker_message_status) :: msg
+        status_of = -1
+        if( len(reply) /= storage_size(msg) / 8 ) return
+        msg = transfer(reply, msg)
+        if( msg%msg_type == WORKER_STATUS_MSG ) status_of = msg%status
+    end function status_of
+
+    ! the type of the listener's reply to a heartbeat of idle worker 1, and the task when it is one
+    integer function heartbeat_reply( worker, task )
+        type(ipc_tcp_socket_client),               intent(inout) :: worker
+        type(qsys_persistent_worker_message_task), intent(inout) :: task
+        type(qsys_persistent_worker_message_heartbeat) :: heartbeat
+        character(len=:), allocatable :: request
+        character(kind=c_char) :: reply(TCP_BUFSZ)
+        integer                :: nread
+        logical                :: sent
+        call heartbeat%new()
+        heartbeat%worker_id  = 1
+        heartbeat%worker_uid = 'tester'
+        heartbeat%nthr_total = TEST_NTHR_WORKERS
+        call heartbeat%serialise(request)
+        call worker%send_recv_msg(request, reply, sent, nread)
+        heartbeat_reply = 0
+        if( .not. sent ) return
+        heartbeat_reply = transfer(reply, heartbeat_reply)
+        if( heartbeat_reply == WORKER_NEW_TASK_MSG ) task = transfer(reply, task)
+    end function heartbeat_reply
+
+    ! disconnects the worker and waits until the listener has seen it, so that kill has nobody to wait for
+    subroutine stop_worker( server, worker )
+        type(persistent_worker_server), intent(inout) :: server
+        type(ipc_tcp_socket_client),    intent(inout) :: worker
+        integer :: i, rc
+        call worker%kill()
+        do i = 1, 200
+            if( server%get_n_active_workers() == 0 ) exit
+            rc = c_usleep(5000)
+        enddo
+        call assert_int(0, server%get_n_active_workers(), 'the listener forgets a worker that disconnects')
+    end subroutine stop_worker
+
+    subroutine send_bytes( fd, bytes )
+        integer(c_int),           intent(in) :: fd
+        character(len=*), target, intent(in) :: bytes
+        call assert_int(len(bytes), int(c_send(fd, c_loc(bytes), int(len(bytes), c_size_t))), 'a piece is sent')
+    end subroutine send_bytes
 
     subroutine build_test_task(task, script_path, nthr)
         type(qsys_persistent_worker_message_task), intent(inout) :: task

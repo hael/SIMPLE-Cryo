@@ -1,4 +1,4 @@
-!@descr: length-prefixed frames over one pipe pair, every outcome of a read and of a write told apart
+!@descr: length-prefixed frames over a pipe pair or a stream socket, every outcome of a read and of a write told apart
 ! A frame is a C int byte count and that many payload bytes. receive_frame returns a buffered frame first, then
 ! reads once: a frame, nothing yet, end of file, end mid-frame, a bad length (buffered bytes dropped to resynchronise)
 ! or an error. send_frame waits on a full non-blocking pipe: a frame not begun in the retry budget is dropped, a begun

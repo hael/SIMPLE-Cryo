@@ -204,20 +204,40 @@ The wire protocol enumerates five fixed message types:
 | `WORKER_HEARTBEAT_MSG` | 2 | worker to server | liveness and thread-load report |
 | `WORKER_TASK_MSG` | 3 | none | set by `task%new()` only; never sent on the wire |
 | `WORKER_NEW_TASK_MSG` | 4 | `queue_task` to listener, listener to worker | task submission, and the dispatched task (same record, type unchanged) |
-| `WORKER_STATUS_MSG` | 5 | listener to worker or `queue_task` | idle reply to a heartbeat with no task; `queue_task` acknowledgement (idle = queued, error = queue full); error reply to unknown types |
+| `WORKER_STATUS_MSG` | 5 | listener to worker or `queue_task` | idle reply to a heartbeat with no task; `queue_task` acknowledgement (idle = queued, error = queue full or a record of the wrong size); error reply to unknown types |
 
 The listener sends TERMINATE in reply to a heartbeat during server shutdown,
 on cooldown scale-down, and when the `worker_id` is out of range or its UID
 does not match the registered one.
 
-Messages travel as their raw memory image. Every concrete message type
+Each message travels as one frame of `simple_framed_pipe` (a 32-bit byte count,
+then the message), the kill sentinel included, since TCP keeps no message
+boundaries. The listener's accepted sockets do not block: it keeps the pieces of
+an incomplete message per connection and serves the others meanwhile. A
+connection that sends anything but frames is closed.
+
+A connection carries one request at a time. The client waits up to
+`TCP_REPLY_TIMEOUT_MS` (10 s) for the reply on the same connection, and only then,
+or when the connection breaks, sends the request again on a new one, at most
+`TCP_MAX_RETRIES` times. The listener can therefore see a request twice.
+`queue_task` names each submission by its process and monotonic clock
+(`submitter_pid`, `submitted_ns`); the listener remembers the last
+`N_REMEMBERED_TASKS` it queued and acknowledges a repeated one without queueing
+it again. A heartbeat has no such identity: a task dispatched in a reply that
+never arrives is lost, and the liveness check of section 7 reports its part.
+
+A signal that interrupts the listener's wait does not end it. Every socket closes
+on exec, so no script or submission command inherits a port or a connection.
+
+Within its frame a message is its raw memory image. Every concrete message type
 overrides `serialise` with its own copy of the transfer body; do not send an
 extended type through the base `serialise`.
 
 The heartbeat carries Unix seconds as a 64-bit integer. The two queue-pressure
 cooldown clocks use the same kind. Deploy the server and workers from the same
 build. The listener answers a heartbeat of the wrong size with TERMINATE
-before reading its fields.
+before reading its fields; a worker of a build without frames is disconnected and
+ends after its retries.
 
 `TCP_BUFSZ = 1460` is the shared socket buffer size and must be large enough for
 every message type.

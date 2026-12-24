@@ -25,11 +25,10 @@ implicit none
 ! ------------------------------------------------------------------
 ! Constants
 ! ------------------------------------------------------------------
-integer, parameter :: HEARTBEAT_TIMEOUT_MS = 5000   ! unused; send_recv_msg uses the client's TCP_TIMEOUT_MS
-integer, parameter :: HEARTBEAT_MAX_RETRY  = 5      ! unused
-integer, parameter :: POLL_TIME_US         = 200000 ! unused
-integer, parameter :: JOIN_TIMEOUT_MS      = 10000  ! max wait before abandoning blocking join
-integer, parameter :: JOIN_POLL_US         = 100000 ! polling interval while waiting for completion
+integer, parameter :: HEARTBEAT_MAX_RETRY = 5      ! unused
+integer, parameter :: POLL_TIME_US        = 200000 ! unused
+integer, parameter :: JOIN_TIMEOUT_MS     = 10000  ! max wait before abandoning blocking join
+integer, parameter :: JOIN_POLL_US        = 100000 ! polling interval while waiting for completion
 
 ! ------------------------------------------------------------------
 ! Per-thread state: task description + pthread bookkeeping
