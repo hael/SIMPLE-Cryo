@@ -1124,6 +1124,12 @@ agreement matrix, the starts' matching scores and worths. The snapshot itself is
 reconstruction rewrites the volumes, because the reference-set record it validates
 stores their content digests.
 
+For a single state starting from noise, `solve3D` defaults to `nstarts=3` and accepts
+1 to 5. With `nstarts=1` it runs stage 1 once without a consensus. Multiple states,
+state continuation, class-average initialization, supplied volumes and add-ons keep
+one start and reject larger counts. The base manifest records the resolved count
+for a single state starting from noise. The add-on does not replay it.
+
 The starts search the same particles, so nothing has to be docked
 (`solve3D_starts%find_consensus`, on `common_frame` and `weighted_consensus` of
 `simple_ptcl_consensus`):

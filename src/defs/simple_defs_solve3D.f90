@@ -20,6 +20,7 @@ character(len=*), parameter :: INI3D_STAGE_SUFFIX       = '_ini3D'
 character(len=*), parameter :: CAVGS_SIGMA2_STATE_FNAME = 'solve3D_cavgs_sigma2_state.bin'
 
 ! stage-1 starts (nstarts > 1): their directories, report and the bounds of their worth
+integer,          parameter :: STARTS_DEFAULT      = 3              ! one state starting from noise
 integer,          parameter :: STARTS_MAX          = 5              ! largest number of stage-1 starts
 character(len=*), parameter :: STARTS_DIR_BODY     = 'stage1_start' ! body of the starts' directories, start k's ending in k
 character(len=*), parameter :: STARTS_REPORT_FNAME = 'stage1_starts.txt'

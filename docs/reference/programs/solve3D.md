@@ -64,7 +64,7 @@ simple_exec prg=solve3D \
 | `nspace` | `2500` | Continuous view bank size. Directions per state when cont_view is active. |
 | `cont_view` | `lm` | Continuous polar view solver. Solve one view per active state on polar sections, from a seed drawn among up to topk proposals of the state or geometric neighborhood search. The coarse bank uses nspace directions (1000 when it is not given). `no` or `lm`. |
 | `sigma2_anneal` | `yes` | Anneal bootstrap noise for matching. Start from white noise and reach the smoothed bootstrap over the sticky sampling stages (1-4), then reach model-based noise before the final two stages. The same stage schedule applies to full sampling and multiple states; shorter runs compress the ramps. Reconstruction retains measured spectra. Requires Euclidean matching. `yes` or `no`. |
-| `nstarts` | `1` | Random starts of stage 1. Number of random starts of stage 1, 1 to 5. With more than one the start that matches the particles best continues; a particle on whose pose other starts agree with it takes their mean pose, a start counting as far as it agrees with the best; single-state runs from a noise start only. |
+| `nstarts` | — | Random starts of stage 1. Single-state runs from noise use 3 starts by default (1 to 5). All other runs require 1. The best matching start continues. Where other starts agree on a particle pose, their poses contribute to a mean weighted by agreement with the best start. |
 
 ### Filtering
 

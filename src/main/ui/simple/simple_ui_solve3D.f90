@@ -22,6 +22,7 @@ contains
     end subroutine construct_solve3D_programs
 
     subroutine new_solve3D( prgtab )
+        use simple_defs_solve3D, only: STARTS_DEFAULT
         class(ui_hash), intent(inout) :: prgtab
         ! PROGRAM SPECIFICATION
         call solve3D%new(&
@@ -45,9 +46,10 @@ contains
             &'', .false., 'yes', group='search', choices=ui_choices([character(len=3) :: 'yes', 'no']), &
             &visibility=UI_VIS_ADVANCED)
         call solve3D%add_input(UI_SRCH, 'nstarts', 'num', 'Random starts of stage 1',&
-            &'Number of random starts of stage 1, 1 to 5. With more than one the start that matches the particles best continues; &
-            &a particle on whose pose other starts agree with it takes their mean pose, a start counting as far as it agrees with the &
-            &best; single-state runs from a noise start only{1}', '# starts{1}', .false., 1., group="search", visibility=UI_VIS_ADVANCED)
+            &'Single-state runs from noise use 3 starts by default (1 to 5). All other runs require 1. '//&
+            &'The best matching start continues. Where other starts agree on a particle pose, their poses contribute '//&
+            &'to a mean weighted by agreement with the best start', '# starts', .false., real(STARTS_DEFAULT), &
+            &group='search', visibility=UI_VIS_ADVANCED)
         call solve3D%add_input(UI_MASK, 'automsk', 'multi', 'Solve envelope in the last two stages', &
             &'From stage 7, density and nu use PCG density support. NU filtering tapers the cutoff with the '//&
             &'density envelope (density) or the evidence envelope (nu)(density|nu|no){no}', '', .false., 'no', &

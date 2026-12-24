@@ -427,6 +427,7 @@ contains
         call cl%set('gold_std_stage', GOLD_STD_3D)
         call xsolve3D%execute(cl)
         call gate%check('single_state_defaults_to_class', cl%get_carg('balance') == 'class')
+        call gate%check('single_state_defaults_to_three_starts', cl%get_iarg('nstarts') == 3)
         call cl%kill
         call simple_getcwd(frozen_run_proj)
         call gate%check('base native half-maps and three FSCs', published_final_fsc_matches(frozen_run_proj,1,BOX,SMPD))

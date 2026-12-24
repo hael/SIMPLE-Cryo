@@ -28,7 +28,8 @@ use simple_sigma2_state_file,                      only: sigma2_state_header, si
     &SIGMA2_STATE_FNAME
 use simple_ptcl_layout,                            only: ptcl_layout_digest
 use simple_solve3D_addon_report,                   only: solve3D_addon_report, ADDON_REPORT_FNAME
-use simple_defs_solve3D,                           only: CAVGS_SIGMA2_STATE_FNAME, INI3D_STAGE_SUFFIX, STARTS_MAX, PROB_NEIGH_REFINE_STAGE
+use simple_defs_solve3D,                           only: CAVGS_SIGMA2_STATE_FNAME, INI3D_STAGE_SUFFIX, STARTS_DEFAULT, STARTS_MAX, &
+    &PROB_NEIGH_REFINE_STAGE
 use simple_solve3D_starts,                         only: solve3D_starts
 use simple_timer,                                  only: clock_count, clock_seconds_since
 implicit none
@@ -913,7 +914,7 @@ contains
         logical                :: l_view_stage        ! the run has a state or geom neighborhood stage
         logical                :: l_force_full_sampling
         logical                :: l_sticky_prev       ! the previous stage refined a sticky subset (release_sticky_subset)
-        logical                :: l_starts            ! stage 1 runs from several random starts (nstarts > 1)
+        logical                :: l_allow_starts      ! one state starting from noise
         logical                :: l_have2D            ! the project carries a usable 2D solution
         logical                :: l_virgin2D          ! ptcl2D never searched: no 2D shifts to transfer
         type(string)           :: frcs_probe
@@ -972,7 +973,6 @@ contains
         ! the continuous view solve is the search of the particle neighborhood stages
         l_cont_view_default = .not. cline%defined('cont_view')
         if( .not. cline%defined('cont_view') ) call cline%set('cont_view', 'lm')
-        cline_entry = cline
         l_addon = cline%defined('addon_manifest')
         l_cohort_chain_seeded = .false.
         if( l_addon )then
@@ -989,6 +989,18 @@ contains
         nstates_on_cline = 1
         if( cline%defined('nstates') ) nstates_on_cline = cline%get_iarg('nstates')
         l_state_continue = cline%defined('state')
+        l_allow_starts = nstates_on_cline == 1 .and. .not. l_state_continue .and. .not. l_addon
+        if( cline%defined('vol1') ) l_allow_starts = .false.
+        if( cline%defined('cavg_ini') )then
+            if( cline%get_carg('cavg_ini') == 'yes' ) l_allow_starts = .false.
+        endif
+        if( cline%defined('cavg_ini_ext') )then
+            if( cline%get_carg('cavg_ini_ext') == 'yes' ) l_allow_starts = .false.
+        endif
+        if( l_allow_starts )then
+            if( .not. cline%defined('nstarts') ) call cline%set('nstarts', STARTS_DEFAULT)
+        endif
+        cline_entry = cline
         l_force_full_sampling = .false.
         sampled_active_frac   = 0.
         l_state_continue_mode = .false.
@@ -1068,6 +1080,8 @@ contains
         if( cline%defined('nstarts') )then
             if( cline%get_iarg('nstarts') < 1 .or. cline%get_iarg('nstarts') > STARTS_MAX ) &
                 &THROW_HARD('solve3D takes nstarts from 1 to '//int2str(STARTS_MAX))
+            if( .not. l_allow_starts .and. cline%get_iarg('nstarts') > 1 ) &
+                &THROW_HARD('nstarts > 1 needs a single-state solve3D run from a noise start')
         endif
         ! make master parameters
         call params%new(cline)
@@ -1396,12 +1410,6 @@ contains
                 endif
             endif
         endif
-        ! stage 1 from several random starts: a single-state run from noise only
-        l_starts = params%nstarts > 1
-        if( l_starts )then
-            if( params%nstates /= 1 .or. start_stage /= 1 .or. l_ini3D .or. l_vol_ini_ext .or. l_addon ) &
-                &THROW_HARD('nstarts > 1 needs a single-state solve3D run from a noise start')
-        endif
         ! Frequency marching
         call print_states(params, 0)
         l_sticky_prev = .false.
@@ -1445,7 +1453,7 @@ contains
             call release_sticky_subset(spproj, params%projfile, l_sticky_prev)
             ! Executing the refinement with the above settings
             call flush(logfhandle)
-            if( l_starts .and. istage == 1 )then
+            if( params%nstarts > 1 .and. istage == 1 )then
                 call exec_stage1_starts
             else
                 call exec_refine3D(xrefine3D)

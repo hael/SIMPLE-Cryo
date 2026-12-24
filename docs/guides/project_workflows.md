@@ -138,9 +138,14 @@ another. On the GPU route the lanes share the card's memory: when it does not ho
 once, the lanes take the card in turn, and the log says how many work at a time. A run with one state, and a run
 on a cluster queue, reconstruct in the master as before.
 
-With `nstarts` above 1, `solve3D` runs the random starts of its first stage side by side on the lanes, as many at once
-as the cores, the memory and, on the GPU route, the card hold. Each start has a directory of its own,
-`stage1_start1`, `stage1_start2` and so on, with its log. On a cluster queue the starts run one after another.
+For a single state starting from noise, `solve3D` runs stage 1 three times by default. Set `nstarts=1` to run it
+once. Only single-state runs from noise accept more than one start, up to five. The start that best matches the
+particles continues, with a mean pose for each particle where other starts agree. See `stage1_starts.txt` for
+the scores and agreement between starts.
+
+The starts run side by side on as many lanes as the cores, memory and GPU memory allow. Each start has a
+temporary directory of its own, `stage1_start1`, `stage1_start2` and so on, with its log. On a cluster queue the
+starts run one after another.
 
 While a program runs, a lane keeps the particles it prepared in memory for its next iteration and reads only those
 that are new to it. It gives the memory back between stages. Do not change or replace the particle stacks of a
