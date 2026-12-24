@@ -458,6 +458,9 @@ contains
         if( replace )then
             hx = apply(self,self%x,.false.)
             self%r = self%b-hx
+            ! Finish the replacement transform before building a second transform
+            ! for preconditioning. Ordinary steps stay lazy up to the line sums.
+            if( need_z ) call evaluate(self,[self%r])
         else
             self%r = self%r-alpha*self%hp
         endif

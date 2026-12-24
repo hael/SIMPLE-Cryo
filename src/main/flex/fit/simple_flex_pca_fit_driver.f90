@@ -135,6 +135,9 @@ contains
         if( L_BENCH_GLOB )then
             call fits(1)%mstep%pcg%bench%report(u, 'FLEX_MSTEP', params, rounds)
             write(u,'(a)') 'stage : merge'
+            write(u,'(a)') 'solve backend : '//merge('GPU','CPU',associated(fits(1)%mstep%solver))
+            if( associated(fits(1)%mstep%solver) ) write(u,'(a,i0)') 'solve peak bound (bytes) : ', &
+                &fits(1)%mstep%solver%peak_bound
             write(u,'(a,i0)') 'components : ', model%ncomp
             write(u,'(a,i0)') 'pairs : ', fits(1)%mstep%pcg%get_npairs()
             call fclose(u)
@@ -176,6 +179,7 @@ contains
             integer, parameter :: NFULLSET = 1
             call bench%lap('pair merge and weighting')
             if( associated(rounds%report) ) call rounds%report(rounds%sizes,'merge')
+            if( rounds%sizes%gpu_master ) call pass%finish_solve('merge')
             write(logfhandle,'(A,I0,A,I0,A)') '>>> FLEX_PCA MERGE FULL-SET FIT: ', &
                 &NFULLSET,' full-selection EM iteration(s) over ',sel%nptcls, &
                 &' particles from the merged basis'

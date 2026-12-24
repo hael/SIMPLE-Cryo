@@ -147,15 +147,20 @@ contains
         &mask of every node', &
             &'e.g. automask3D_state01.mrc', .false., '', group="mask", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, 'nparts', 'num', 'Fit partitions', &
-            &'Omit or use 1 for shared memory. Use 0 for local CPU planning on a fresh single fit, &
+            &'Omit or use 1 for shared memory. Use 0 to plan local workers for a fresh single fit, &
             &or give a fixed number of parts above 1', 'parts', .false., 1., group="compute", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, 'ncunits', 'num', 'Concurrent parts', &
             &'Limit the number of fixed parts running together. Leave out with nparts=0', &
             &'parts', .false., 0., group="compute", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
-        call flex_pca%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_ADVANCED)
-        call flex_pca%add_input(UI_COMP, nthr, required_override=.false., group="compute", &
+        call flex_pca%add_input(UI_COMP, mlx, label_override='GPU acceleration of a fresh single fit', &
+            &help_override='Use no for CPU, auto for eligible GPU stages, or yes to require the E-step, insertion and solve '//&
+            &'on GPU. Distributed GPU fits require local workers. State maps are reconstructed on CPU.', &
+            &group="compute", visibility=UI_VIS_ADVANCED)
+        call flex_pca%add_input(UI_COMP, nthr, label_override='Threads per fit or worker', &
+            &help_override='Omit or use 0 to divide the available cores among local workers. Specify a positive count '//&
+            &'per worker for distributed cluster jobs and scripts.', required_override=.false., group="compute", &
             &visibility=UI_VIS_STANDARD, preserve_default=.true.)
         call flex_pca%add_input(UI_FILT, 'min_state_frac', 'num', &
                     'Minimum state population fraction (default 0 = off)', &

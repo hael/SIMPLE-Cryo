@@ -27,6 +27,8 @@ end type insert_slot
 type :: flex_gpu_pass
     integer(int64)                        :: worker_room = -1
     logical                               :: worker      = .false.
+    logical                               :: master      = .false.
+    integer(int64)                        :: solve_bound = 0
     type(compute_route)                   :: route
     type(gpu_session)                     :: session
     type(gpu_budget)                      :: budget
@@ -37,6 +39,8 @@ type :: flex_gpu_pass
   contains
     procedure :: new
     procedure :: new_worker
+    procedure :: new_master
+    procedure :: finish_solve
     procedure :: lend
     procedure :: admit_estep
     procedure :: release
@@ -48,7 +52,7 @@ contains
     subroutine new( self, key )
         class(flex_gpu_pass), target, intent(inout) :: self
         character(len=*),             intent(in)    :: key
-        call open_pass(self,key,1,.false.)
+        call open_pass(self,key,1,.false.,.false.)
     end subroutine new
 
     subroutine new_worker( self, shares, cache_cap, device_cap )
@@ -56,19 +60,27 @@ contains
         integer,                      intent(in)    :: shares
         integer(int64),               intent(in)    :: cache_cap, device_cap
         if( shares < 1 ) THROW_HARD('FLEX GPU worker requires an admitted share')
-        call open_pass(self,'yes',shares,.true.,cache_cap,device_cap)
+        call open_pass(self,'yes',shares,.true.,.false.,cache_cap,device_cap)
     end subroutine new_worker
 
-    subroutine open_pass( self, key, shares, worker, cache_cap, device_cap )
+    ! The workers have returned their workspaces by the time the master loads a system.
+    subroutine new_master( self, key )
+        class(flex_gpu_pass), target, intent(inout) :: self
+        character(len=*),             intent(in)    :: key
+        call open_pass(self,key,1,.false.,.true.)
+    end subroutine new_master
+
+    subroutine open_pass( self, key, shares, worker, master, cache_cap, device_cap )
         class(flex_gpu_pass), target, intent(inout) :: self
         character(len=*),             intent(in)    :: key
         character(len=:), allocatable :: message
         integer,                  intent(in) :: shares
-        logical,                  intent(in) :: worker
+        logical,                  intent(in) :: worker, master
         integer(int64), optional, intent(in) :: cache_cap, device_cap
         integer :: status, f
         call self%kill
         self%worker = worker
+        self%master = master
         call self%traffic%new
         call open_gpu_route(key, .true., shares, self%route, self%budget, self%traffic, cache_cap=cache_cap)
         if( self%route%on_gpu() )then
@@ -85,20 +97,24 @@ contains
                     endif
                 endif
                 call self%session%set_cache_limit(self%budget%cache_bytes(),0_int64,self%traffic)
-                do f = 1, size(self%insertion)
-                    call make_flex_insert_device(self%session,self%budget,self%traffic,self%insertion(f)%device,status,message)
-                    if( status /= 0 )then
-                        call refuse_stage(self,'insertion',message)
-                        call release_insertion(self)
-                        exit
-                    endif
-                end do
+                if( .not.master )then
+                    do f = 1, size(self%insertion)
+                        call make_flex_insert_device(self%session,self%budget,self%traffic,self%insertion(f)%device,status,message)
+                        if( status /= 0 )then
+                            call refuse_stage(self,'insertion',message)
+                            call release_insertion(self)
+                            exit
+                        endif
+                    end do
+                endif
                 if( .not. worker )then
                     call make_flex_solve_device(self%session,self%budget,self%traffic,self%solver,status,message)
                     if( status /= 0 ) call refuse_stage(self,'solve',message)
                 endif
-                call make_flex_estep_device(self%session,self%budget,self%traffic,self%estep,status,message)
-                if( status /= 0 ) call refuse_stage(self,'E-step',message)
+                if( .not.master )then
+                    call make_flex_estep_device(self%session,self%budget,self%traffic,self%estep,status,message)
+                    if( status /= 0 ) call refuse_stage(self,'E-step',message)
+                endif
                 if( .not. allocated(self%solver) .and. .not. allocated(self%insertion(1)%device) .and. &
                     &.not. allocated(self%estep) )then
                     call self%release
@@ -153,6 +169,10 @@ contains
             if( fits )then
                 solver => self%solver
                 solver%peak_bound = need
+                if( self%master )then
+                    self%solve_bound = max(self%solve_bound,need)
+                    call self%budget%cap_cache(min(gpu_cache_cap(need),max(0_int64,room-need)))
+                endif
                 call self%session%set_cache_limit(self%budget%cache_bytes(),buffer,self%traffic)
             else
                 write(detail,'(a,i0,a,i0,a,i0)') 'resident, buffer or index limit. Bytes needed ',need, &
@@ -161,6 +181,21 @@ contains
             endif
         endif
     end subroutine lend
+
+    ! The PCG finish has fetched the solution and freed its workspace. Sample the
+    ! allocator without adding evaluations inside the recurrence, then return the
+    ! cached buffers before the next worker dispatch. Peak is cumulative since new.
+    subroutine finish_solve( self, stage )
+        use simple_gpu_device, only: gpu_memory_now
+        class(flex_gpu_pass), intent(inout) :: self
+        character(len=*),     intent(in)    :: stage
+        integer(int64) :: peak, active, cache
+        if( .not.self%master .or. .not.allocated(self%solver) ) return
+        call release_gpu_buffers()
+        call gpu_memory_now(peak,active,cache)
+        write(logfhandle,'(a,5(a,i0))') '>>> FLEX master GPU '//stage, ' peak=',peak,' bound=',self%solve_bound, &
+            &' cache peak sample=',self%traffic%cache_bytes(),' active after release=',active,' cache after release=',cache
+    end subroutine finish_solve
 
     ! Keep the admitted insertion when the two stages do not fit together.
     subroutine admit_estep( self, valid, need, largest, insertion )
@@ -185,8 +220,8 @@ contains
         endif
     end subroutine admit_estep
 
-    subroutine write_flex_backends( u, nfits, ninsert, nsolve, worker, pass )
-        logical,                        intent(in) :: worker
+    subroutine write_flex_backends( u, nfits, ninsert, nsolve, worker, master, pass )
+        logical,                        intent(in) :: worker, master
         integer,                        intent(in) :: u, nfits, ninsert, nsolve
         class(flex_gpu_pass), optional, intent(in) :: pass
         integer          :: active(3)
@@ -217,6 +252,10 @@ contains
         if( worker )then
             write(u,'(a)') 'fit backend : '//trim(merge(backend(1),'mixed',backend(1)==backend(3)))
             backend(2) = 'none'
+        else if( master )then
+            backend(1) = 'none'
+            backend(3) = 'none'
+            write(u,'(a)') 'fit backend : '//trim(backend(2))
         else
             write(u,'(a)') 'fit backend : '//trim(merge(backend(1),'mixed',all(backend == backend(1))))
         endif
@@ -260,6 +299,8 @@ contains
         call self%budget%kill
         self%worker_room = -1
         self%worker = .false.
+        self%master = .false.
+        self%solve_bound = 0
     end subroutine kill
 
 end module simple_flex_gpu_pass

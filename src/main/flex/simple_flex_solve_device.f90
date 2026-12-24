@@ -52,15 +52,19 @@ abstract interface
 end interface
 contains
 
-    ! A transform batch spans at most k channels. Count the resident tables, packed inputs,
-    ! two copies of the Gram bank while joining batches, twelve native fields and scratch
-    ! for a forward/inverse pair (including the stride copies and complex casts).
+    ! Count both copies of the Gram bank while joining slabs, the packed inputs,
+    ! tables, twelve native fields and one forward/inverse batch including casts
+    ! and stride copies. Small ranks peaked higher relative to that estimate.
+    ! Allow extra scratch for up to four components or the calibrated percentage,
+    ! whichever is larger. See the distributed FLEX note for measurements.
     pure subroutine flex_solve_fit( box, k, slots, room, largest, fits, need, buffer )
         integer,                  intent(in)  :: box, k, slots
         integer(int64),           intent(in)  :: room, largest
         logical,                  intent(out) :: fits
         integer(int64),           intent(out) :: need
         integer(int64), optional, intent(out) :: buffer
+        integer(int64), parameter :: MARGIN_PERCENT = 29_int64, BATCH_WORDS = 24_int64
+        integer(int64), parameter :: EXTRA_WORDS = 20_int64, EXTRA_RANK = 4_int64
         integer(int64) :: n, m, half, pairs, dense, packed, batch, biggest
         if( present(buffer) ) buffer = 0
         fits = .false.
@@ -77,7 +81,8 @@ contains
         batch = m*k
         biggest = 4*max(dense,packed,2*batch,2_int64*k*(slots+1_int64))
         if( present(buffer) ) buffer = biggest
-        need = 4*(2*dense + 2*packed + 2_int64*k*slots + 12*n*k + 2*half + m + 24*batch)
+        need = 4*(2*dense + 2*packed + 2_int64*k*slots + 12*n*k + 2*half + m + BATCH_WORDS*batch)
+        need = need + max(4*EXTRA_WORDS*min(batch,EXTRA_RANK*m), (MARGIN_PERCENT*need + 99_int64)/100_int64)
         fits = (room < 0 .or. need <= room) .and. (largest < 0 .or. biggest <= largest)
     end subroutine flex_solve_fit
 end module simple_flex_solve_device

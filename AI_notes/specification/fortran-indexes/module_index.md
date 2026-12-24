@@ -9325,10 +9325,12 @@ Public symbols:
 
 Private symbols:
 - `admit_estep` — subroutine
+- `finish_solve` — subroutine
 - `insert_slot` — type
 - `kill` — subroutine
 - `lend` — subroutine
 - `new` — subroutine
+- `new_master` — subroutine
 - `new_worker` — subroutine
 - `open_pass` — subroutine
 - `refuse_stage` — subroutine
@@ -10405,7 +10407,6 @@ Uses:
 - `simple_resource_demand`
 - `simple_resource_plan`
 - `simple_resource_records`
-- `simple_syslib`
 
 Public symbols:
 - `create_flex_pca_strategy` — function
@@ -10841,6 +10842,7 @@ Uses:
 - `simple_flex_solve_device`
 - `simple_flex_solve_device_factory`
 - `simple_gpu_device`
+- `simple_pcg_solver`
 - `simple_test_utils`
 
 Public symbols:
@@ -23428,6 +23430,7 @@ Public symbols:
 - `forget_warmup_envs` — subroutine
 - `is_warmup_owner` — function
 - `n_warmup_envs` — function
+- `project_queue` — function
 - `qsys_env` — type
 - `register_warmup_env` — subroutine
 - `run_all_qsys_env_tests` — subroutine

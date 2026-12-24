@@ -3354,7 +3354,6 @@ digraph module_graph {
   "simple_flex_pca_strategy" -> "simple_resource_demand";
   "simple_flex_pca_strategy" -> "simple_resource_plan";
   "simple_flex_pca_strategy" -> "simple_resource_records";
-  "simple_flex_pca_strategy" -> "simple_syslib";
   "simple_flex_pca_targets" -> "simple_core_module_api";
   "simple_flex_pca_targets" -> "simple_kcenter";
   "simple_flex_pca_targets" -> "simple_kd_tree";
@@ -3459,6 +3458,7 @@ digraph module_graph {
   "simple_flex_solve_device_tester" -> "simple_flex_solve_device";
   "simple_flex_solve_device_tester" -> "simple_flex_solve_device_factory";
   "simple_flex_solve_device_tester" -> "simple_gpu_device";
+  "simple_flex_solve_device_tester" -> "simple_pcg_solver";
   "simple_flex_solve_device_tester" -> "simple_test_utils";
   "simple_flex_traj_denoise" -> "simple_defs";
   "simple_flex_traj_denoise" -> "simple_error";

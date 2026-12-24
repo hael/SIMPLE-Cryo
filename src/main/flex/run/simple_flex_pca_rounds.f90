@@ -30,8 +30,8 @@ type :: flex_round_shape
     integer                 :: nfits=0, box=0, crop=0, team=0, sym=1, states=0, part=0, numlen=0, iter=0
     integer(timer_int_kind) :: last = 0
     integer(int64)          :: held=0, entry=0, carry=0, plane=0, cache=0, idle=0, delivery=0, device_held=0
-    logical                 :: gpu_worker = .false.
-    character(len=16)       :: stage      = 'setup'
+    logical                 :: gpu_worker = .false., gpu_master = .false.
+    character(len=16)       :: stage = 'setup'
 end type flex_round_shape
 
 abstract interface
@@ -44,7 +44,8 @@ end interface
 
 type, abstract :: flex_pca_rounds
     type(flex_round_shape)                           :: sizes
-    integer                                          :: gpu_shares = 0
+    integer                                          :: gpu_shares   = 0
+    logical                                          :: solve_on_gpu = .false.
     integer(int64)                                   :: cache_cap = -1, device_cap = -1
     procedure(report_iface),         pointer, nopass :: report         => null()
     logical                                          :: l_master       = .false.

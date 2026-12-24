@@ -5,7 +5,7 @@
 `src/main/resources/` owns cores, teams, memory shares and GPU allowances for one node.
 Distributed `refine3D` and the refinement stages of `solve3D` are the template. Add a new client's
 estimator beside `simple_refine3D_demand`. Programs without one use the queue's route and team rules.
-The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers distributed fit eligibility, teams, partitions and stages.
+The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers worker and master GPU admission, teams and CPU state delivery.
 
 ## The keys
 

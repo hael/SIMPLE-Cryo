@@ -22,7 +22,7 @@ contains
     subroutine run_flex_solve_tests( key )
         character(len=*), intent(in) :: key
         type(flex_gpu_pass), target    :: pass
-        integer(int64),      parameter :: PEAK = 2777632128_int64, LARGEST = 234291200_int64
+        integer(int64),      parameter :: PEAK = 3583145446_int64, LARGEST = 234291200_int64
         integer(int64) :: need, active, cached
         logical        :: fits, ok
         real(dp)       :: host, gpu
@@ -34,6 +34,15 @@ contains
         call assert_true(.not.fits,'FLEX solve one byte short on the Gram bank')
         call flex_solve_fit(64,huge(1),294320,PEAK,LARGEST,fits,need)
         call assert_true(.not.fits,'FLEX solve index overflow refused')
+        ! A single pair of transform workspaces undercounted a rank-three master.
+        call flex_solve_fit(64,2,294320,732430428_int64,LARGEST,fits,need)
+        call assert_true(.not.fits .and. need == 817603456_int64,'FLEX solve covers the cached rank two peak')
+        call flex_solve_fit(64,3,294320,730945920_int64,LARGEST,fits,need)
+        call assert_true(.not.fits .and. need == 1234262400_int64,'FLEX solve covers transient allocations at rank three')
+        call flex_solve_fit(64,4,294320,1557725336_int64,LARGEST,fits,need)
+        call assert_true(.not.fits .and. need == 1661795584_int64,'FLEX solve covers the cached rank four peak')
+        call flex_solve_fit(64,20,294320,8_int64*1024**3,-1_int64,fits,need)
+        call assert_true(fits .and. need == 8547256159_int64,'rank twenty solve fits eight GiB of resident room')
         call pass%new(key)
         call test_flex_coupled_operator(32,200,ok,gram_error=host)
         call assert_true(ok,'host fixture including exact nonuniform Gram')
@@ -57,6 +66,7 @@ contains
     end subroutine run_flex_solve_tests
 
     subroutine check_system( device )
+        use simple_pcg_solver, only: PCG_RESID_REPLACE
         class(flex_solve_device), optional, intent(inout) :: device
         type(flex_coupled_op), target :: op
         type(flex_solve_system)    :: sys
@@ -152,6 +162,16 @@ contains
                 call assert_true(all(transfer(x,[0])==transfer(repeat,[0])),'FLEX repeated solve is byte identical')
             endif
         end do
+        if( present(device) )then
+            ! Continue past the first replacement so the same step also needs preconditioning.
+            call op%finalize(density)
+            call op%solve(rhs,PCG_RESID_REPLACE+1,0.,x,outcome)
+            call assert_true(outcome%iteration_count == PCG_RESID_REPLACE+1,'host reaches residual replacement')
+            call op%finalize(density,device)
+            call op%solve(rhs,PCG_RESID_REPLACE+1,0.,repeat,outcome,device=device)
+            call assert_true(outcome%iteration_count == PCG_RESID_REPLACE+1,'GPU reaches residual replacement')
+            call assert_true(relative(repeat,real(x,dp))<1.e-5_dp,'replacement and preconditioning match host')
+        endif
         call op%kill
     end subroutine check_system
 

@@ -13,9 +13,10 @@ integer(int64), parameter :: GB = 1000000000_int64
 contains
 
     subroutine test_flex_cpu_plan
-        use simple_flex_demand, only: flex_partition_valid, plan_flex, admit_flex
-        use simple_gpu_budget,  only: gpu_runtime_reserve
-        use simple_parameters,  only: parameters
+        use simple_flex_demand,    only: flex_partition_valid, plan_flex, admit_flex
+        use simple_defs_resources, only: RES_SAFETY_FLEX_MASTER, RES_SAFETY_FLEX_PART
+        use simple_gpu_budget,     only: gpu_runtime_reserve
+        use simple_parameters,     only: parameters
         class(parameters), allocatable :: params
         type(allowance)         :: allowed
         type(resource_plan)     :: plan
@@ -32,6 +33,7 @@ contains
         params%smpd = 2.055
         params%smpd_crop = 5.78
         params%lp = 16.
+        params%mlx = 'auto'
         params%nthr = 24
         params%rec_states = 'no'
         params%pgrp = 'c1'
@@ -59,9 +61,16 @@ contains
         call allowed%new(described,0,-1)
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_true(plan%on_gpu() .and. plan%lanes()==4,'prefer GPU for four FLEX lanes')
-        call assert_true(master%device_bytes(500)==0 .and. worker%device_bytes(500)>0,'only FLEX workers use GPU')
-        room = plan%charged_master+2*plan%charged
+        call assert_true(master%device_bytes(500)>0 .and. worker%device_bytes(500)>0,'FLEX solves and workers use GPU')
+        ! The master's excess grows when fewer workers share its successive GPU peak.
+        room = byte_charge(RES_SAFETY_FLEX_MASTER,master%host_bytes(500,24)) + &
+            &2*byte_charge(RES_SAFETY_FLEX_PART,worker%host_bytes(500,6)) + &
+            &max(2*plan%charged_device,byte_charge(RES_SAFETY_FLEX_MASTER,master%device_bytes(500)))
+        call assert_int(1,admit_flex(plan,room-1,worker,master,0_int64,0_int64),'one byte short for two lanes and master')
         call assert_int(2,admit_flex(plan,room,worker,master,0_int64,0_int64),'unified worker readmission')
+        call assert_true(plan%charged_master+2*plan%charged == room,'report the readmitted host charge')
+        call assert_true(plan%serial_peak == byte_charge(RES_SAFETY_FLEX_MASTER,master%device_bytes(500)) .and. &
+            &plan%serial_peak > 2*plan%charged_device,'report the larger serial device peak')
         call plan%allocation(rec)
         call assert_true(rec%gpu_lanes()==2 .and. rec%cache_bytes()>0 .and. rec%device_bytes()==plan%lane_device_bytes(), &
             &'JOB preserves original device share on two lanes')
@@ -70,6 +79,23 @@ contains
         call allowed%new(described,0,-1)
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_true(plan%on_gpu() .and. plan%lanes()==1,'one GPU lane before CPU layout')
+        call assert_true(master%device_bytes(500)==0,'auto keeps a GPU worker when the solve does not fit')
+        params%mlx = 'yes'
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_false(plan%fits(),'strict FLEX refuses the same master limit')
+        call described%new_described(24,192*GB,0_int64,1,128*GB,.false.,buffer=16*GB)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_true(plan%on_gpu() .and. master%device_bytes(500)>0,'strict FLEX master on discrete device')
+        call described%new_described(24,192*GB,0_int64,1,24*GB,.false.,buffer=16*GB)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,20,4,0,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%on_gpu() .and. master%device_bytes(500)>0, &
+            &'rank twenty FLEX workers and master fit a discrete 24 GB card')
+        call allowed%new(described,0,0)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_false(plan%fits(),'strict FLEX refuses when ngpus is zero')
+        params%mlx = 'auto'
         call described%new_described(24,192*GB,0_int64,1,128*GB,.false.,buffer=1_int64)
         call allowed%new(described,0,-1)
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)

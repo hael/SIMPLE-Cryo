@@ -119,7 +119,7 @@ contains
             write(u,'(a,l1)') 'plane cache : ', cached
             write(u,'(a,l1)') 'UMAP : ', params%l_umap
             write(u,'(a,l1)') 'state reconstruction : ', maps
-            if( .not. resumed .and. .not. rounds%distributed() ) call traffic%write_bench(u, 'fit')
+            if( .not. resumed .and. (.not. rounds%distributed() .or. rounds%solve_on_gpu) ) call traffic%write_bench(u, 'fit')
             call fclose(u)
         endif
         call self%bench%kill
@@ -229,16 +229,21 @@ contains
                         &rounds%nparts(), ' parts, one part per worker per iteration'
                     call flush(logfhandle)
                 endif
-                if( .not. rounds%distributed() )then
+                if( .not.rounds%distributed() .or. rounds%solve_on_gpu )then
                     if( .not. allocated(self%gpu) ) allocate(flex_gpu_pass :: self%gpu)
-                    call self%gpu%new(params%mlx)
+                    if( rounds%distributed() )then
+                        call self%gpu%new_master(params%mlx)
+                    else
+                        call self%gpu%new(params%mlx)
+                    endif
                 endif
                 call run_flex_pca_paired(params, build, self%plane_store, self%rec_env, sess%sel, sess%col_sep, &
                     &sess%neigs_req, sess%model, rounds, self%bench, pass=self%gpu)
                 sess%l_paired_states = .true.
                 call sess%clamp_state_axis
+                if( rounds%distributed() .and. allocated(self%gpu) ) call self%gpu%release
                 call self%embed_all(params, build, rounds)
-                if( allocated(self%gpu) ) call self%gpu%release
+                if( .not.rounds%distributed() .and. allocated(self%gpu) ) call self%gpu%release
                 ! nothing after the embedding reads planes: free the resident ones, delete the disk cache
                 call self%plane_store%release
                 call self%bench%lap('raw cache and readouts')

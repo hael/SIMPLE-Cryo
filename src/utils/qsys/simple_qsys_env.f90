@@ -21,7 +21,7 @@ use simple_qsys_sge,                 only: qsys_sge
 use simple_string_utils,             only: log_item, lowercase
 implicit none
 
-public :: qsys_env, run_takes_lanes
+public :: qsys_env, run_takes_lanes, project_queue
 public :: forget_warmup_envs
 public :: run_all_qsys_env_tests
 public :: register_warmup_env, unregister_warmup_env, is_warmup_owner, n_warmup_envs
@@ -94,28 +94,15 @@ contains
     ! Build queue description from runtime parameters and environment variables.
     ! Falls back to shell environment variables (SIMPLE_PATH, SIMPLE_QSYS, …)
     ! when the corresponding parameter fields are empty.
-    subroutine init_qdescr_from_runtime( qdescr, params, qsys_name, qsys_partition )
+    subroutine init_qdescr_from_runtime( qdescr, params, qsys_partition )
         type(chash),             intent(inout) :: qdescr         ! populated with scheduler metadata on return
         class(parameters),       intent(in)    :: params         ! run-time parameter set
-        class(string), optional, intent(in)    :: qsys_name      ! explicit scheduler name; overrides params and environment
         class(string), optional, intent(in)    :: qsys_partition ! explicit partition; overrides environment
-        type(string) :: env_var, qsys_name_here, job_name
+        type(string) :: env_var, job_name
         integer      :: iostat
         ! Resolve SIMPLE installation path – mandatory.
         call qdescr%set('simple_path', simple_getenv('SIMPLE_PATH', iostat))
         if( iostat /= 0 ) THROW_HARD('SIMPLE_PATH is not defined in your environment; qsys_env::init_qdescr_from_runtime')
-        ! Resolve scheduler name: argument > params%qsys_name > SIMPLE_QSYS env var.
-        if( present(qsys_name) ) then
-            qsys_name_here = qsys_name
-        else
-            qsys_name_here = string(trim(params%qsys_name))
-            if( qsys_name_here%strlen_trim() == 0 ) then
-                env_var = simple_getenv('SIMPLE_QSYS', iostat)
-                if( iostat /= 0 ) THROW_HARD('SIMPLE_QSYS is not defined in your environment; qsys_env::init_qdescr_from_runtime')
-                qsys_name_here = env_var
-            end if
-        end if
-        call qdescr%set('qsys_name', qsys_name_here)
         ! User e-mail falls back to a placeholder when not configured.
         env_var = simple_getenv('SIMPLE_EMAIL', iostat, silent=.true.)
         if( iostat /= 0 ) env_var = 'my.name@uni.edu'
@@ -133,7 +120,6 @@ contains
         call qdescr%set('job_name', job_name)
         call qdescr%set('job_memory_per_task', string(JOB_MEMORY_PER_TASK_DEFAULT))
         call job_name%kill
-        call qsys_name_here%kill
         call env_var%kill
     end subroutine init_qdescr_from_runtime
 
@@ -204,7 +190,7 @@ contains
             if( iostat /= 0 ) THROW_HARD('SIMPLE_PATH is not defined in your environment; qsys_env::new')
             call self%qdescr%set('simple_path', runtime_simple_path)
         else
-            call init_qdescr_from_runtime(self%qdescr, params, qsys_name, qsys_partition)
+            call init_qdescr_from_runtime(self%qdescr, params, qsys_partition)
         end if
         ! set worker priority
         if( params%worker_priority == 'high' ) then
@@ -486,8 +472,8 @@ contains
         call self%qscripts%schedule_jobs
     end subroutine gen_scripts_and_schedule_jobs
 
-    ! whether this environment's parts run on resident lanes
-    ! the queue a job description names, else the command line's, else the environment's
+    ! An explicit launcher override has already replaced the saved queue in the description.
+    ! A blank name falls through to the parameters, then the shell.
     type(string) function requested_queue( qdescr, params ) result( qsnam )
         class(chash),      intent(in) :: qdescr
         class(parameters), intent(in) :: params
@@ -508,25 +494,33 @@ contains
         if( trim(params%script) /= 'yes' ) takes_lanes = qsnam == 'local'
     end function takes_lanes
 
-    ! whether an environment of the run params describes runs its jobs on resident lanes, asked without making one
+    ! Resolve from the caller's project before a persistent queue can launch workers.
+    type(string) function project_queue( params, project ) result( qsnam )
+        use simple_sp_project, only: sp_project
+        class(parameters), intent(in) :: params
+        class(sp_project), intent(in) :: project
+        type(ori)   :: compenv_o
+        type(chash) :: qdescr
+        call qdescr%new(1)
+        if( project%compenv%get_noris() > 0 )then
+            call project%compenv%get_ori(1, compenv_o)
+            qdescr = compenv_o%ori2chash()
+            call compenv_o%kill
+        endif
+        qsnam = requested_queue(qdescr, params)
+        call qdescr%kill
+    end function project_queue
+
+    ! Whether the run takes resident lanes, without constructing an environment.
     logical function run_takes_lanes( params )
         use simple_sp_project, only: sp_project
         class(parameters), intent(in) :: params
         type(sp_project) :: spproj
-        type(ori)        :: compenv_o
-        type(chash)      :: qdescr
         type(string)     :: qsnam
-        call qdescr%new(1)
-        if( params%projfile /= '' )then
-            call spproj%read_segment('compenv', params%projfile)
-            call spproj%compenv%get_ori(1, compenv_o)
-            qdescr = compenv_o%ori2chash()
-        endif
-        qsnam           = requested_queue(qdescr, params)
+        if( params%projfile /= '' ) call spproj%read_segment('compenv', params%projfile)
+        qsnam = project_queue(params,spproj)
         run_takes_lanes = takes_lanes(qsnam, params)
-        call compenv_o%kill
         call spproj%kill
-        call qdescr%kill
         call qsnam%kill
     end function run_takes_lanes
 

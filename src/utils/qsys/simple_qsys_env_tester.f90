@@ -196,7 +196,10 @@ contains
         params%qsys_name       = 'local'
         ! saved local
         call write_saved('local')
+        params%qsys_name = 'slurm'
+        call assert_string_eq('local',project_queue(params,project),'saved local queue precedes cluster parameters')
         call qenv%new(params, 2)
+        params%qsys_name = 'local'
         call check(qenv, 'local', 'local', .true., 'saved local')
         call qenv%kill
         ! the lanes' threads: nthr where the command line gives it, otherwise the run's cores divided evenly over
@@ -234,6 +237,7 @@ contains
         call qenv%kill
         ! the internal launcher override
         call write_saved('slurm')
+        call assert_string_eq('slurm',project_queue(params,project),'saved cluster queue precedes local parameters')
         call qenv%new(params, 2, qsys_name=string('local'))
         call check(qenv, 'local', 'local', .true., 'the internal override over a saved cluster queue')
         call qenv%kill

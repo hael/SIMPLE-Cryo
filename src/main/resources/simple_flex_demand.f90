@@ -1,7 +1,7 @@
 !@descr: distributed FLEX host and device demand over a fit round and the master's successive intervals
 module simple_flex_demand
 use, intrinsic :: iso_fortran_env, only: int64, real64
-use simple_defs,                   only: MAXIMGBATCHSZ, L_BENCH_GLOB, logfhandle
+use simple_defs,                   only: MAXIMGBATCHSZ, logfhandle
 use simple_defs_resources,         only: RES_SAFETY_FLEX_PART, RES_SAFETY_FLEX_MASTER
 use simple_node,                   only: allowance
 use simple_resource_plan,          only: resource_plan, most_lanes, PLAN_NO_MEMORY
@@ -13,7 +13,7 @@ use simple_memory_monitor,         only: memory_sample, mem_report, mem_span_beg
 use simple_qsys_resident_lane,     only: resident_job_allocation
 use simple_qsys_process_pool,      only: process_pool_footprint
 use simple_resource_records,       only: write_resources_record, measured_kind
-use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_THREAD, DEMAND_PER_PTCL, byte_sum, byte_product
+use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_THREAD, DEMAND_PER_PTCL, byte_sum, byte_product, byte_charge
 use simple_refine3D_demand,        only: add_assembly, add_rec_part
 use simple_gpu_device,             only: gpu_memory_now
 use simple_gpu_budget,             only: gpu_share_bytes, gpu_cache_cap
@@ -89,9 +89,9 @@ contains
         type(flex_round_shape) :: shape, base
         type(demand)           :: d
         integer                :: n, team, halves(2), rows(2), band(2), split, i, box, nrows
-        integer(int64)         :: largest, paired, device_peak, buffer_peak
+        integer(int64)         :: largest, paired, device_peak, buffer_peak, solve_peak, solve_buffer, solve_room
         real                   :: smpd
-        logical                :: ok, gpu
+        logical                :: ok, gpu, solve_ok, strict
         character(len=:), allocatable :: why
         call plan%refuse(PLAN_NO_MEMORY,'invalid FLEX working box')
         if( params%box_crop < 2 .or. params%box_crop > 1024 .or. mod(params%box_crop,2) /= 0 ) return
@@ -128,9 +128,28 @@ contains
             base%delivery = assembly_bytes(params,box)
         endif
         ! Only an allowance surveyed for the requested route can offer a GPU.
+        strict = params%mlx == 'yes'
         gpu = allowed%gpus() > 0
-        if( gpu ) call try_layouts
-        if( plan%fits() ) return
+        if( strict .and. .not.gpu )then
+            call plan%refuse(PLAN_NO_MEMORY,'mlx=yes requires a usable GPU with custom kernels')
+            return
+        endif
+        solve_ok = .false.
+        if( gpu )then
+            ! The same full-band bound covers both halves, the merge and the joint fit.
+            solve_room = gpu_share_bytes(allowed%device_bytes(),1,allowed%shares_host())
+            call flex_solve_fit(base%crop,rank,base%fit(1)%slots,solve_room,allowed%largest_buffer_bytes(), &
+                &solve_ok,solve_peak,solve_buffer)
+            solve_peak = byte_sum(solve_peak,gpu_cache_cap(solve_peak))
+            solve_ok = solve_ok .and. solve_buffer > 0 .and. allowed%largest_buffer_bytes() > 0 .and. &
+                &byte_charge(RES_SAFETY_FLEX_MASTER,solve_peak) <= solve_room
+            if( strict .and. .not.solve_ok )then
+                call plan%refuse(PLAN_NO_MEMORY,'mlx=yes master solve exceeds device, buffer or index limit')
+                return
+            endif
+            call try_layouts
+            if( plan%fits() .or. strict ) return
+        endif
         gpu = .false.
         call try_layouts
       contains
@@ -201,7 +220,23 @@ contains
                     if( device_peak > worker%device_bytes(MAXIMGBATCHSZ) ) call worker%add_device('other worker interval', &
                         &device_peak-worker%device_bytes(MAXIMGBATCHSZ),DEMAND_FIXED)
                     if( .not.flex_device_fits(worker,buffer_peak,allowed%device_bytes(),allowed%largest_buffer_bytes(), &
-                        &n,allowed%shares_host()) ) cycle
+                        &n,allowed%shares_host()) )then
+                        call plan%refuse(PLAN_NO_MEMORY,'FLEX worker exceeds device or single buffer limit')
+                        cycle
+                    endif
+                    ! Keep the host solve estimate for an auto fallback. Try the same
+                    ! workers with CPU PCG before reducing their concurrency.
+                    if( solve_ok )then
+                        d = master
+                        call d%add_device('serial solve and cache',solve_peak,DEMAND_FIXED)
+                        call plan%new(allowed,n,worker,worker,d,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER,nrows, &
+                            &gpu,team=request,batch_capacity=MAXIMGBATCHSZ,serial_device=.true.)
+                        if( plan%fits() )then
+                            master = d
+                            return
+                        endif
+                        if( strict ) cycle
+                    endif
                 endif
                 call plan%new(allowed,n,worker,worker,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER,nrows, &
                     &gpu,team=request,batch_capacity=MAXIMGBATCHSZ)
@@ -408,7 +443,6 @@ contains
         class(parameters),      intent(in)    :: params
         type(memory_sample) :: initial
         integer             :: box
-        if( .not. L_BENCH_GLOB ) return
         rounds%sizes = flex_round_shape(box=params%box,crop=params%box_crop,team=params%nthr, &
             &part=merge(params%part,0,rounds%is_worker()),numlen=params%numlen,held=flex_current_bytes())
         rounds%sizes%entry = rounds%sizes%held
@@ -453,8 +487,15 @@ contains
         endif
         peak = -1
         cache = -1
-        if( shape%gpu_worker ) call gpu_memory_now(peak,active,cache)
-        call build_flex_demand(shape,interval,shape%gpu_worker,d,largest,ok)
+        if( shape%gpu_worker .or. shape%gpu_master ) call gpu_memory_now(peak,active,cache)
+        if( shape%gpu_master .and. interval /= 'merge' .and. interval /= 'solve' )then
+            ! Only a point sample is available outside the solve. Do not report it as a peak.
+            peak = -1
+            shape%device_held = max(0_int64,active)
+        else
+            shape%device_held = 0
+        endif
+        call build_flex_demand(shape,interval,shape%gpu_worker .or. shape%gpu_master,d,largest,ok)
         if( ok )then
             if( shape%part > 0 )then
                 call write_resources_record(d,shape%iter,MAXIMGBATCHSZ,shape%team,trim(shape%stage),measured,kind, &
@@ -462,7 +503,7 @@ contains
                     &allocation=resident_job_allocation(),interval=interval,seconds=elapsed)
             else
                 call write_resources_record(d,shape%iter,MAXIMGBATCHSZ,shape%team,trim(shape%stage),measured,kind, &
-                    &RES_SAFETY_FLEX_MASTER,-1_int64,-1_int64,interval=interval,seconds=elapsed,idle=process_pool_footprint())
+                    &RES_SAFETY_FLEX_MASTER,peak,cache,interval=interval,seconds=elapsed,idle=process_pool_footprint())
             endif
         else
             write(logfhandle,'(a,a)') '>>> FLEX_PCA resource estimate unavailable for ',interval

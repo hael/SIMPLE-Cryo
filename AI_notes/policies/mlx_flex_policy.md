@@ -21,17 +21,17 @@ batch on the CPU could count it twice.
 The fit accelerates the E-step, M-step insertion and coupled solve. Plane
 preparation, posterior decisions, contrast embedding and state inference stay
 on the host. A cached embedding (`infile=`) bypasses fitting. Tree orchestration does
-not open this pass. `deliver_state_maps`
-builds a separate `reconstruct3D m_estimator=flex` command without forwarding
-`mlx`. Check its PCG route independently.
+not open this pass. `deliver_state_maps` keeps `reconstruct3D m_estimator=flex` on CPU.
+Before forwarding `mlx`, replay identical published weights at the same native box
+and layout. Verify worker insertion, master PCG, memory, maps and FSC separately.
 
 ## Local resident workers
 
 Omit `nparts` or use one for a shared fit. Explicit zero plans a fresh local single
 fit. Fixed counts above one keep their partition. On local workers, omitted or
 zero `nthr` divides the capped cores evenly. Require positive `nthr` for cluster jobs and scripts.
-Check the requested queue, including `SIMPLE_QSYS`, and the saved project queue
-before worker startup. Confirm `runs_resident()` for automatic teams. Size the local master's scratch for its own team.
+Use `project_queue` before startup. The saved queue precedes the parameter (default
+`local`), then `SIMPLE_QSYS`. Confirm `runs_resident()` before dispatch. Size master scratch for its team.
 
 Plan both halves, the joint pass, post-fit work and native CPU reconstruction.
 Require at least 100 particles per global mod-4 half, two per shard half and both
@@ -47,8 +47,12 @@ and current room. The [resource policy](resources_policy.md) defines the JOB.
 For a fresh local single fit with explicit zero or multiple parts, the master resolves
 `auto` once through `parts_mlx_key`. Use the [resource plan](resources_policy.md)
 for zero and the custom-kernel probe for a fixed layout. Respect `ngpus=0`.
-With `no` skip the probe. The master solves on the host, so distributed `yes`
-still refuses before dispatch. Script and nonlocal workers stay on the CPU.
+With `no` skip the probe. Scripts and nonlocal workers stay on CPU. Local `yes`
+requires GPU workers and master. Under `auto`, keep admitted GPU workers if
+the master needs CPU PCG. Check the full lattice before dispatch. The master
+borrows only the solver, after the ordered fold for each half, merge and joint fit.
+Release its cache before the next round. Charge the larger successive device
+peak on unified memory. Release the session before embedding.
 
 A worker given `yes` opens one strict pass per particle job, using the admitted
 GPU count and the cache and device limits from the JOB. Fixed layouts use
@@ -84,8 +88,9 @@ A negative limit means unknown. The matcher's batch cap does not bound the fit.
 - `flex_estep_fit` accounts for the resident models and scratch. Check sample
   addresses before conversion to float32. Admit the E-step alongside the
   admitted insertion allocation. If only insertion fits, retain it.
-- `flex_solve_fit` covers the solve workspace. Both insertions finish and
-  return their sums before the first solve. Check this peak separately.
+- Check the solve peak separately after insertion. `flex_solve_fit` charges
+  one transform batch plus a calibrated margin. Finish a residual replacement
+  before starting the preconditioner when a step requires both.
 
 ## Data and precision
 
@@ -129,7 +134,7 @@ no-library-matrix-product rules of the MLX seam.
   boundaries. Check both builds, including the CPU tile consumer,
   `test=unit_heterogeneity` and `test=flex_pca_blobs nthr=4`.
 - With benchmarking enabled, `test=flex_pca_blobs nthr=4 mlx=yes` requires
-  GPU stages on every distributed job against shared CPU truth. Inspect worker
+  GPU workers and master solves against shared CPU truth. Inspect worker
   `FLEX_FIT` traffic and `RESOURCES` peaks by part, PID, stage and iteration.
 - Verify one-thread `mlx=no` identity against reproducible baseline products.
   For GPU changes compare basis cosines, separation, coverage, adjusted Rand
@@ -140,6 +145,6 @@ no-library-matrix-product rules of the MLX seam.
   bank and residual downloads. Count the paired loop once. Separate nested
   timings and thread-seconds from elapsed time. Recheck peak memory without
   benchmark waits whenever the solve graph changes.
-- Run `scripts/check_tree.sh` and `scripts/run_mlx_qualification.sh` on the
-  corresponding builds. CUDA text and host cases complement device tests.
-  A CUDA hardware verdict requires execution on that backend.
+- Run `scripts/check_tree.sh` and `scripts/run_mlx_qualification.sh` for each
+  build. Require distributed `mlx=yes` jobs on the target backend, including
+  the 100k science and memory checks. CUDA text checks alone cannot qualify a card.

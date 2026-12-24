@@ -139,7 +139,6 @@ contains
         call simple_getcwd(root)
         CWD_GLOB = root%to_char()
         call gate%new(metrics_file)
-        call check_cluster_team(gate)
         ! two blob states, equal populations, at their true poses without shifts
         call fix%new('blob', FIX_KNOWN, 2, FLEX_PHANTOM_NPTCLS, PHANTOM_SNR, nthr, pops=[0.5, 0.5], sherr=0.)
         call fix%build
@@ -149,6 +148,7 @@ contains
         call write_mean_and_difference([truth_a, truth_b], root, fix%box(), fix%smpd(), truth_mean, truth_diff)
         truth_states_ab = read_truth_states(fix%truth_doc(), fix%nptcls)
         call fix%kill
+        call check_cluster_team(gate,phantom,truth_mean)
         call run_flex_mode('shared', 1, nthr, root, truth_a, truth_b, truth_mean, truth_diff, phantom, gate, shared, .false.)
         call run_flex_mode('distributed', 2, nthr, root, truth_a, truth_b, truth_mean, truth_diff, phantom, gate, &
             &distributed, gpu_workers)
@@ -183,19 +183,36 @@ contains
         call kill_result(distributed)
     end subroutine run_flex_pca_blobs_gate
 
-    ! No project: a missing worker team must stop before pickup, with no possible submission.
-    subroutine check_cluster_team( gate )
+    ! An undersized selection prevents submission even if the queue checks regress.
+    subroutine check_cluster_team( gate, phantom, truth_mean )
         use simple_string_utils, only: posix_quote
         use simple_syslib,       only: simple_getenv
         type(test_gate), intent(inout) :: gate
-        type(string) :: root
-        integer      :: status, found
+        class(string),   intent(in)    :: phantom, truth_mean
+        type(sp_project) :: project
+        type(string)     :: root, projfile
+        character(len=:), allocatable :: cmd
+        integer :: status, found
         root = simple_getenv('SIMPLE_PATH',status)
         if( status /= 0 ) THROW_HARD('FLEX_PCA_BLOBS needs SIMPLE_PATH')
-        call execute_command_line('SIMPLE_QSYS=slurm '//posix_quote(root%to_char()//'/bin/simple_exec')// &
-            &' prg=flex_pca mode=single nparts=4 > cluster.log 2>&1',exitstat=status)
+        projfile = 'queue.simple'
+        cmd = posix_quote(root%to_char()//'/bin/simple_exec')// &
+            &' prg=flex_pca mode=single projfile=queue.simple top=198 ncpus=4 mkdir=no pgrp=c1 mskdiam='// &
+            &int2str(nint(FLEX_PHANTOM_MSKDIAM))//' vol1='//posix_quote(truth_mean%to_char())
+        call project%read(phantom)
+        call project%compenv%set(1,'qsys_name','local')
+        call project%write(projfile)
+        call execute_command_line('SIMPLE_QSYS=slurm '//cmd//' nparts=0 > cluster.log 2>&1',exitstat=status)
+        call execute_command_line('grep -q "fewer than 100" cluster.log',exitstat=found)
+        call gate%check('saved local FLEX queue overrides the shell before planning',status /= 0 .and. found == 0)
+        call del_file(projfile)
+        call project%compenv%set(1,'qsys_name','slurm')
+        call project%write(projfile)
+        call execute_command_line('SIMPLE_QSYS=local '//cmd//' nparts=4 > cluster.log 2>&1',exitstat=status)
         call execute_command_line('grep -q "requires positive nthr on a cluster" cluster.log',exitstat=found)
-        call gate%check('SIMPLE_QSYS=slurm requires an explicit FLEX worker team',status /= 0 .and. found == 0)
+        call gate%check('saved cluster queue requires an explicit FLEX worker team',status /= 0 .and. found == 0)
+        call project%kill
+        call del_file(projfile)
         call del_file('cluster.log')
     end subroutine check_cluster_team
 
@@ -219,7 +236,7 @@ contains
         allocate(flex_pca, cline)
         call configure_flex_pca_phantom(cline, truth_mean, nparts, nthr)
         ! Keep the shared truth control on CPU. Verify every dispatched round below.
-        if( gpu_workers ) call cline%set('mlx','auto')
+        if( gpu_workers ) call cline%set('mlx','yes')
         call set_fixed_seed(FLEX_GATE_SEED, propagate=.true.)
         call flex_pca%execute(cline)
         call cline%kill
@@ -228,8 +245,10 @@ contains
         ! fails ends the run)
         if( nparts > 1 ) call gate%check(trim(tag)//': every part ran on a resident lane', &
             &all([(ran_on_lane(i), i = 1, nparts)]))
-        if( gpu_workers ) call gate%check('GPU worker stages and no worker solve in every round', &
-            &all([(gpu_rounds(i),i=1,nparts)]))
+        if( gpu_workers )then
+            call gate%check('GPU worker stages and no worker solve in every round',all([(gpu_rounds(i),i=1,nparts)]))
+            call gate%check('GPU master solves every paired and joint round',gpu_rounds(0))
+        endif
         call inspect_flex_result(tag, truth_a, truth_b, truth_diff, gate, result)
         call simple_chdir(root, status)
         if( status /= 0 ) THROW_HARD('FLEX_PCA_BLOBS FAILED: could not restore fixture directory')
@@ -243,21 +262,33 @@ contains
             type(string) :: fname
             integer      :: j, stages(4)
             gpu_rounds = .false.
-            fname = 'BENCH/FLEX_FIT_BENCH_PART'//int2str(ipart)//'.txt'
+            if( ipart == 0 )then
+                fname = 'BENCH/FLEX_FIT_BENCH.txt'
+            else
+                fname = 'BENCH/FLEX_FIT_BENCH_PART'//int2str(ipart)//'.txt'
+            endif
             if( .not.file_exists(fname) ) return
             call read_filetable(fname,lines)
             if( .not.allocated(lines) ) return
             stages = 0
             do j = 1,size(lines)
                 select case(lines(j)%to_char())
+                    case('role : master')
+                        if( ipart == 0 ) stages(1) = stages(1)+1
                     case('role : worker')
-                        stages(1) = stages(1)+1
+                        if( ipart > 0 ) stages(1) = stages(1)+1
+                    case('solve backend : GPU')
+                        if( ipart == 0 ) stages(4) = stages(4)+1
                     case('E-step backend : GPU')
-                        stages(2) = stages(2)+1
+                        if( ipart > 0 ) stages(2) = stages(2)+1
                     case('insertion backend : GPU')
-                        stages(3) = stages(3)+1
+                        if( ipart > 0 ) stages(3) = stages(3)+1
+                    case('E-step backend : none')
+                        if( ipart == 0 ) stages(2) = stages(2)+1
+                    case('insertion backend : none')
+                        if( ipart == 0 ) stages(3) = stages(3)+1
                     case('solve backend : none')
-                        stages(4) = stages(4)+1
+                        if( ipart > 0 ) stages(4) = stages(4)+1
                 end select
             end do
             ! The fixture schedules two paired rounds and one joint pass.

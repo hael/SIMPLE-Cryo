@@ -422,6 +422,7 @@ contains
                 call fits(f)%iter_begin(params, means(f)%p, it_eff, niters_eff, nthr)
                 fits(f)%model%z = 0.d0
             end do
+            if( l_distr ) rounds%sizes%gpu_master = associated(fits(1)%mstep%solver)
             call bench%lap('iteration setup')
             if( L_BENCH_GLOB .and. .not. rounds%is_worker() ) call size_iteration
             if( l_distr .and. associated(rounds%report) ) call rounds%report(rounds%sizes,'setup')
@@ -506,6 +507,7 @@ contains
             call bench%stop('cross fit diagnostics')
             if( associated(rounds%report) ) call rounds%report(rounds%sizes,'solve')
             call report_iteration
+            if( rounds%sizes%gpu_master ) call fits(1)%pass%finish_solve('round')
             ! exit when EVERY fit has converged (a converged fit keeps updating until then)
             if( all(fits(1:nfits)%history%l_converged) )then
                 if( nfits == 2 )then
@@ -568,7 +570,7 @@ contains
             call bench%report(u, 'FLEX_FIT', params, rounds, it_eff)
             write(u,'(a)') 'stage : '//trim(rounds%sizes%stage)
             call write_flex_backends(u, nfits, count([(associated(fits(j)%mstep%insertion),j=1,nfits)]), &
-                &count([(associated(fits(j)%mstep%solver),j=1,nfits)]), rounds%is_worker(), fits(1)%pass)
+                &count([(associated(fits(j)%mstep%solver),j=1,nfits)]), rounds%is_worker(), l_distr, fits(1)%pass)
             if( rounds%sizes%gpu_worker ) call fits(1)%pass%traffic%write_bench(u,'worker')
             write(u,'(a,i0)') 'fits : ', nfits
             write(u,'(a,i0)') 'particles : ', sum(fits%spec%npp)
@@ -617,10 +619,10 @@ contains
                         write(u,'(a,es14.6)') 'even relative residual : ', fit%mstep%pcg_residual(1)
                         write(u,'(a,es14.6)') 'odd relative residual : ', fit%mstep%pcg_residual(2)
                     endif
+                    if( associated(fit%mstep%solver) )then
+                        write(u,'(a,i0)') 'solve peak bound (bytes) : ', fit%mstep%solver%peak_bound
+                    endif
                     if( .not. l_distr )then
-                        if( associated(fit%mstep%solver) )then
-                            write(u,'(a,i0)') 'solve peak bound (bytes) : ', fit%mstep%solver%peak_bound
-                        endif
                         if( allocated(fit%mstep%kacc_e) )then
                             write(u,'(a,i0)') 'accumulators (bytes) : ', int(2.d0*(op%bytes_accum()+op%bytes_rhs_accum()),kind=int64)
                         else if( associated(fit%mstep%insertion) )then

@@ -153,29 +153,17 @@ contains
         endif
     end function create_flex_pca_strategy
 
-    ! The command can name a cluster before the project queue is available.
-    ! Never substitute the master's OpenMP team for an absent scheduler request.
+    ! Preserve the request before substituting the master's team. The queue
+    ! can only be resolved once the project is available.
     subroutine set_worker_request( rounds, cline, nparts )
-        use simple_syslib, only: simple_getenv
         type(flex_pca_master_rounds), intent(inout) :: rounds
         class(cmdline),               intent(in)    :: cline
         integer,                      intent(in)    :: nparts
-        type(string) :: queue
-        integer      :: request, status
+        integer :: request
         rounds%planned = nparts == 0
         request = 0
         if( cline%defined('nthr') ) request = cline%get_iarg('nthr')
         if( request < 0 ) THROW_HARD('flex_pca worker nthr must be zero or positive')
-        if( cline%defined('qsys_name') )then
-            queue = cline%get_carg('qsys_name')
-        else
-            queue = simple_getenv('SIMPLE_QSYS',status,silent=.true.)
-            if( status /= 0 ) queue = 'local'
-        endif
-        if( queue /= 'local' )then
-            call check_cluster_layout(rounds%planned,request < 1)
-            return
-        endif
         if( cline%defined('infile') ) return
         if( cline%defined('script') )then
             if( cline%get_carg('script') == 'yes' ) return
@@ -228,31 +216,29 @@ contains
     ! ------------------------------------------------------------------ distributed master
 
     subroutine master_initialize( self, params, build, cline )
+        use simple_qsys_env, only: project_queue
         class(flex_pca_master_strategy), intent(inout) :: self
         type(parameters),                intent(inout) :: params
         type(builder),                   intent(inout) :: build
         class(cmdline),                  intent(inout) :: cline
-        type(string) :: saved
+        type(string) :: queue
         ! Construct the master's scratch with its own team. The child command
         ! keeps the original worker request, including zero for even division.
         call set_master_threads(cline, 'FLEX_PCA', self%rounds%nthr_master)
         if( self%rounds%worker_request >= 0 ) call cline%set('nthr', self%rounds%nthr_master)
         call build%init_params_and_build_general_tbox(cline, params, do3d=.true.)
-        if( params%mlx == 'yes' .and. .not. cline%defined('infile') ) &
-            &THROW_HARD('distributed flex_pca does not yet support mlx=yes')
         if( self%rounds%worker_request >= 0 )then
             params%l_nthr_absent = self%rounds%worker_request == 0
             call cline%set('nthr',self%rounds%worker_request)
         endif
-        ! qsys_env takes a nonempty saved queue first. A persistent cluster backend
-        ! can start its workers inside new(), before runs_resident() can be queried.
-        if( build%spproj%compenv%get_noris() > 0 )then
-            if( build%spproj%compenv%isthere(1,'qsys_name') )then
-                saved = build%spproj%compenv%get_str(1,'qsys_name')
-                if( saved%strlen_trim() > 0 ) params%qsys_name = saved%to_char()
-            endif
-        endif
+        ! Resolve once for validation, resource planning and the reconstruction child.
+        queue = project_queue(params,build%spproj)
+        params%qsys_name = queue%to_char()
         if( params%qsys_name /= 'local' ) call check_cluster_layout(self%rounds%planned,params%l_nthr_absent)
+        if( params%mlx == 'yes' .and. .not.cline%defined('infile') )then
+            if( self%rounds%worker_request < 0 .or. params%qsys_name /= 'local' .or. params%ngpus == 0 ) &
+                &THROW_HARD('distributed flex_pca mlx=yes requires local resident workers and an enabled GPU')
+        endif
         self%rounds%l_master = .true.
         self%rounds%fit_sel = params%pcafit
         self%rounds%nparts_run = params%nparts
@@ -266,7 +252,7 @@ contains
         type(flex_pca_application) :: app
         ! the master runs the shared-memory control flow; each distributable phase fans its
         ! particle partition out as one qsys round through self%rounds and reduces the parts
-        if( .not. cline%defined('infile') ) call start_flex_records(self%rounds,params)
+        if( L_BENCH_GLOB .and. .not. cline%defined('infile') ) call start_flex_records(self%rounds,params)
         call app%run(params, build, cline, self%rounds)
         call finish_flex_records(self%rounds)
     end subroutine master_execute
@@ -327,12 +313,14 @@ contains
         integer,          allocatable :: eo(:)
         character(len=:), allocatable :: why
         logical :: look_gpu
+        character(len=:), allocatable :: parts_key
         integer :: ipart, first, last, nsel, numlen, rows(2), i, master_team
         nsel = size(pinds)
         if( nsel < 1 ) THROW_HARD('flex_pca plan_partitions: empty particle selection')
         if( params%split_mode /= 'even' ) THROW_HARD('flex_pca requires contiguous even partitions')
         self%nparts_run = min(self%nparts_run,nsel)
-        look_gpu = self%worker_request >= 0 .and. params%mlx == 'auto' .and. params%ngpus /= 0
+        look_gpu = self%worker_request >= 0 .and. params%mlx /= 'no' .and. params%ngpus /= 0 .and. &
+            &params%qsys_name == 'local'
         if( .not. cline%defined('infile') )then
             allocate(eo(nsel))
             do i = 1, nsel
@@ -382,14 +370,20 @@ contains
         nthr_glob = master_team
         call cline%gen_job_descr(self%job_descr,prg=string('flex_pca'))
         call self%job_descr%set('mkdir','no')
+        parts_key = 'no'
         if( self%planned )then
-            call self%job_descr%set('mlx',parts_mlx_key(params%mlx,planned_gpu=self%plan%on_gpu()))
+            parts_key = parts_mlx_key(params%mlx,planned_gpu=self%plan%on_gpu())
+            self%solve_on_gpu = self%master%device_bytes(MAXIMGBATCHSZ) > 0
+            if( parts_key == 'yes' .and. .not.self%solve_on_gpu ) &
+                &write(logfhandle,'(a)') '>>> FLEX master solve on CPU: device or memory limit'
         else if( look_gpu .and. self%qenv%runs_resident() )then
-            call self%job_descr%set('mlx',parts_mlx_key(params%mlx))
+            parts_key = parts_mlx_key(params%mlx)
+            self%solve_on_gpu = parts_key == 'yes'
             call self%job_descr%set('ncunits',int2str(gpu_share_count(params%nparts,params%ncunits)))
-        else
-            call self%job_descr%set('mlx','no')
         endif
+        if( params%mlx == 'yes' .and. .not.cline%defined('infile') .and. .not.self%solve_on_gpu ) &
+            &THROW_HARD('distributed flex_pca mlx=yes requires GPU workers and master solve')
+        call self%job_descr%set('mlx',parts_key)
         call self%job_descr%set('numlen',int2str(numlen))
         self%part_dir = flex_pca_local_part_dir(params,self%nparts_run)
         if( len_trim(self%part_dir) > 0 )then
@@ -536,7 +530,7 @@ contains
         type(builder),                   intent(inout) :: build
         class(cmdline),                  intent(inout) :: cline
         type(flex_pca_application) :: app
-        if( params%stage /= PCA_STAGE_EMBED ) call start_flex_records(self%rounds,params)
+        if( L_BENCH_GLOB .and. params%stage /= PCA_STAGE_EMBED ) call start_flex_records(self%rounds,params)
         call app%run_worker(params, build, cline, self%rounds)
         call finish_flex_records(self%rounds)
         call qsys_declare_part_finished(params, string('simple_flex_pca_strategy :: worker_execute'))

@@ -723,6 +723,8 @@ contains
         if( self%prg == 'flex_pca' .and. self%script == 'yes' )then
             if( self%nparts == 0 ) THROW_HARD('flex_pca nparts=0 requires local resident workers')
             if( self%nparts > 1 .and. self%l_nthr_absent ) THROW_HARD('distributed flex_pca scripts require positive nthr')
+            if( self%nparts > 1 .and. self%mlx == 'yes' .and. .not.cline%defined('infile') ) &
+                &THROW_HARD('distributed flex_pca mlx=yes requires local resident workers')
         endif
         ! the GPU route's key: a build without MLX has the CPU route alone
         select case(trim(self%mlx))

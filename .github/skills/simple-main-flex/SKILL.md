@@ -1,6 +1,6 @@
 ---
 name: simple-main-flex
-description: Use when working in SIMPLE's src/main/flex subsystem, including flex_pca heterogeneity analysis (the projection-aware low-rank latent volume model: paired probe EM over mod-4 halves, the model gather and the M-step on the PCG lattice, MAP embedding, latent deconvolution, state placement, kernel weights, two-gate merge), its application, rounds, plane cache and project gateway (state weight set, hard ptcl3D labels, delivered state maps), and the PPCA kernels of cls_expansion and trajectory_denoise.
+description: Use for SIMPLE flex_pca heterogeneity analysis, shared and distributed MLX GPU fits, resident worker planning, paired probe EM, coupled PCG, embedding, deconvolution, state weights and map delivery in src/main/flex, and the PPCA kernels of cls_expansion and trajectory_denoise.
 ---
 
 # `src/main/flex`: the flex_pca heterogeneity model and its PPCA kernels
@@ -69,13 +69,27 @@ Silent ones first: nothing reports these.
   `cls_*`, `traj_denoise` and testers are exempt. `flex_pca` keeps no run state at module scope: the
   application owns the session, plane store and PCG environment.
 
-## Shared-memory GPU fit
+## Shared and distributed GPU fits
 
-Read [the FLEX MLX policy](../../../AI_notes/policies/mlx_flex_policy.md) before changing a fit stage.
-The application owns one `flex_gpu_pass`. Only a fresh shared-memory fit opens it. Check each
-`FLEX_FIT` backend under `mlx=auto`. A GPU route line alone cannot tell you whether a stage fell
-back. Admit insertion ahead of the E-step, keep solve admission independent, and release the
-pass before delivering maps. The state reconstruction has its own command and route.
+Read the [FLEX MLX policy](../../../AI_notes/policies/mlx_flex_policy.md) and
+[resource policy](../../../AI_notes/policies/resources_policy.md) before changing a fit stage.
+For fresh `flex_pca mode=single` fits, `mlx=no` skips GPU probes. Cached embedding replay
+bypasses fitting. Embedding, state inference and `deliver_state_maps` stay on CPU.
+
+- **Shared** (omit `nparts` or use 1). The application owns one `flex_gpu_pass`. Under
+  `mlx=auto`, admit insertion before the E-step and consider the solve independently.
+- **Distributed** (`nparts=0` plans local workers, values above 1 fix the partition).
+  Use `project_queue` and confirm `runs_resident()` before GPU dispatch. Scripts and
+  nonlocal workers require positive `nthr` and use CPU. A one-lane plan still runs rounds.
+  In `simple_flex_demand`, size both halves, the joint pass, post-fit work and CPU delivery.
+  Readmission may reduce concurrency. Preserve contiguous shards and fold in part order.
+- **Workers** receive a resolved `mlx` key. Each GPU job opens a strict E-step and insertion
+  pass, writes its part and releases the session before DONE. Never retry a failed GPU job
+  on CPU, even under `auto`. That could count particles twice.
+- **Master** owns the mixture prior and solves after the ordered fold. Under `auto`, a
+  refused master solve keeps admitted GPU workers. Distributed `yes` requires both roles.
+  Release the solver cache before redispatch and the pass before embedding. On unified
+  memory charge the larger of the successive worker and master device peaks.
 
 Keep residual addresses tied to the owning fit's compact row and plane origin. With both
 stages on the GPU, check for zero insertion plane uploads and zero bank and residual downloads.
@@ -97,8 +111,14 @@ Check the solve peak with benchmark laps detached too. The lazy graph can retain
 
 - `test=gpu_route mlx=yes` includes `flex_insert_device`, `flex_solve_device` and
   `flex_estep_device`. Preserve the CPU tile consumer and independent double references.
-  Compare one-thread `mlx=no` outputs with the reproducible baseline.
-
+  Compare one-thread `mlx=no` outputs with the reproducible baseline at the same layout.
+- Run `test=flex_pca_blobs nthr=4 mlx=yes` with benchmarking enabled. Check worker
+  `FLEX_FIT_BENCH_PART*` for GPU E-step and insertion and the master's `FLEX_FIT_BENCH`
+  for GPU solves. Under `auto`, inspect each stage for fallback. Match `RESOURCES` by
+  stage, iteration, part and PID. Check live peaks, cache and release separately.
+- For [backend qualification](../../../AI_notes/notes/planned/flex_distributed_gpu.md#phase-5-qualification),
+  require strict distributed jobs on the target hardware. Use 10k for identity and 100k for
+  science. Compare fit and process wall separately because CPU delivery inherits the layout.
 - `build/bin/simple_exec test=unit_heterogeneity` (2 s; `suite=` `flex_pca`, `flex_probe_fit`, `flex_coupled_operator`,
   `flex_cls_expansion`, `flex_cls_expansion_kernel`); `python3 scripts/simple_check.py --verbose flex_dag`.
 - `test=lib_heterogeneity` (nightly, 35 s; `suite=` `flex_pca_two_state_phantom`,
@@ -115,4 +135,4 @@ Check the solve peak with benchmark laps detached too. The lazy graph can retain
 ## See also
 
 `src/main/flex/README.md` (module map), `docs/algorithms/heterogeneity_analysis/flex_pca.md`;
-skills `simple-refine3d`, `simple-main-volume`, `simple-main-opt`.
+skills `simple-main-resources`, `simple-refine3d`, `simple-main-volume`, `simple-main-opt`.

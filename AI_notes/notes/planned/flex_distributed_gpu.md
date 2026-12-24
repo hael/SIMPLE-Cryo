@@ -1,9 +1,10 @@
 # Distributed FLEX PCA on resident GPU lanes
 
-**Phase 3 worker gates passed on Metal.** See [GPU worker checks](#phase-3-on-m2-ultra).
-Next is Phase 4, the master solve and full fit verdict.
+**[Phase 5 qualification](#phase-5-qualification).** Use [four planned lanes at 100k and shared
+Metal at 10k](#phase-4-timing-verdict) on this M2 Ultra fixture.
 The [corrected CPU scientific baseline](#cpu-correction-before-phase-1-on-m2-ultra)
-supersedes the original distributed controls. The complete distributed route remains unqualified.
+supersedes the original distributed controls. NVIDIA hardware qualification and idle
+[delivery timings](#fixed-weight-state-delivery-at-native-box-180) remain open.
 
 ## 1. Why
 
@@ -308,6 +309,12 @@ private driver, refine3D strategy and demand as templates. Leave those implement
 | `AI_notes/policies/{resources_policy,mlx_flex_policy}.md`, `docs/guides/process_heterogeneous_datasets.md`, generated command reference and Fortran indexes | Measurement guide, CPU planning contract and GPU qualification through the owners | 1, 2, 5 |
 | `commanders/simple/simple_commanders_flex_tree.f90`, UI metadata, resources policy, user guide and generated references | Explicit zero is a local, fresh single fit only | 2 |
 | `mlx/simple_gpu_{device,budget,traffic_tester}.f90`, `commanders/test/simple_gpu_lifetime_tester.f90`, `pftc/mlx/simple_pftc_{match,view}_device_mlx.f90`, `volume/{simple_rec_device,mlx/simple_rec_device_mlx}.f90`, MLX backend policy | Apply and test the final free margin for all cache users | 3 review |
+| `resources/simple_resource_plan.f90`, `flex/run/simple_flex_pca_rounds.f90` | Reserve the larger of successive device peaks at planning and readmission | 4 |
+| `AI_notes/policies/mlx_flex_policy.md`, `docs/guides/process_heterogeneous_datasets.md` | Explain the master route, strict requests and CPU fallback | 4 |
+| `src/utils/qsys/simple_qsys_env{,_tester}.f90`, `strategies/parallelization/simple_flex_pca_strategy.f90` | Use the scheduler's queue resolution before planning or launching jobs | 4 review |
+| `flex/mlx/simple_flex_solve_device_mlx.f90` | Bound the lifetime of the residual replacement transform on long solves | 4 review |
+| `ui/simple/simple_ui_heterogeneity.f90` and generated `docs/reference/programs/flex_pca.md` | Correct FLEX help for local planning, worker teams and the fit route | 5 |
+| `.github/skills/simple-main-flex/SKILL.md` | Document shared and distributed GPU roles, admission and verification | 5 |
 | This note and `AI_notes/notes/README.md` | Progress and status | All |
 
 ## Progress
@@ -709,7 +716,7 @@ Phase 1 sizing. See the [resources contract](../../policies/resources_policy.md)
 `auto` resolves to CPU. Strict distributed GPU fitting stops before accumulation.
 Decision 3 is approved for the GPU work that follows.
 
-**Scheduler review.** A fixed distributed command needs a positive worker
+**Phase 2 scheduler review (superseded by the [Phase 4 review](#phase-4-review)).** A fixed distributed command needs a positive worker
 team on a cluster. Check the caller's queue or `SIMPLE_QSYS` before project
 pickup. Check the project's saved queue before constructing the environment,
 since persistent cluster workers can start during construction. Verify the
@@ -1068,3 +1075,559 @@ worker reductions. A selected GPU job fails closed. The master still requires
 CPU PCG, so distributed `mlx=yes` stops. Check the cache margin across GPU clients
 and the first setup footprint accounting. Retain the shared recommendation
 pending the larger scaling comparison and the NVIDIA hardware check.
+
+## Phase 4 on M2 Ultra
+
+### Master solve and admission
+
+The distributed master opens a solver-only pass. The paired halves, merge and
+joint fit borrow that solver in turn. Check the lattice before dispatch, load
+the actual system after the ordered fold, and return its workspace on finish.
+At the end of each round and the merge, release the cache and log the cumulative
+allocator peak, live bound, largest sampled cache and remaining active and
+cached bytes. The pass ends before embedding. State delivery stays on CPU.
+
+On an explicitly planned node, keep the host PCG allowance for fallback. Check
+the master against the single-buffer limit and the full device share after
+the runtime reserve. Its live storage and cache are successive with the
+workers' GPU allocations. On unified memory, charge the greater of those
+device peaks alongside the host allocations. Recompute the excess when a
+wave shrinks. The original worker share still applies to every JOB.
+With `mlx=auto`, try the same worker layout with host PCG before reducing
+concurrency. Strict `mlx=yes` requires both roles on the GPU. On an explicit
+positive partition, the user's layout remains fixed.
+
+### Initial reservation correction
+
+Keep the failed cached run as a control. At rank three, crop 64 and 294,320
+slots, the master reached 731,710,080 live bytes on the second round under
+load, above the old 730,945,920-byte estimate. The first round used 471,335,520
+bytes. All six releases returned zero live and cached bytes. This was a
+transient peak. Process counters alone cannot identify the overlapping buffers.
+
+The old count allowed one padded forward/inverse transform batch. In
+`advance`, residual replacement and the preconditioner can construct two
+such batches before one line reduction. Also, an evaluated batch can still
+be retiring as another starts. The first correction charged a second batch,
+including stride copies and complex casts. That raised the rank-three bound to
+1,334,925,696 bytes and rank ten to 4,790,898,048 at the same lattice.
+That conservative reservation also affected shared solves. The
+[Phase 4 review](#phase-4-review) replaces it. All timing and capacity
+numbers through the timing verdict describe the earlier build.
+
+### Reproduction
+
+The working tree is based on `81f73b9bc`. Local records are under
+`build/flex_dist4_81f73b9bc/`. Use the corrected VCRNAPOL projects, seed
+20261221, the original mean, four paired iterations and default CPU delivery.
+Each run has a fresh project copy, the exact command, process log, elapsed
+time and product hashes. The master and workers use the same installation.
+Use `gate/Release` for the revised estimate, `lazy-build/Release` with
+`L_BENCH_GLOB` false in an isolated source copy, and `base` for the
+pre-change worker-only GPU control.
+
+```sh
+SIMPLE_QSYS=local SIMPLE_SEED=20261221 simple_exec prg=flex_pca mode=single \
+    projfile=vcrnapol.simple vol1=truth_mean.mrc pgrp=c1 mskdiam=280 \
+    neigs=10 n_probe_iters=4 mkdir=yes ncpus=24 nthr=6 nparts=0 mlx=yes memreport=yes
+```
+
+The M2 Ultra has 16 performance and eight efficiency cores, 192 GiB unified
+memory and one Metal device. These are isolated Release builds with tests,
+GNU 15.3.0, FFTW 3.3.11 without fast math, MLX 0.32.5 and mlx-fortran
+`bb8a7ce74780`. The local `Release.sha256` manifests identify every
+executable. The `simple_exec` hash prefixes are `ef4f522f5425` for the revised
+build, `40c9dd145afe` for the lazy build and `4b13605af255` for the control.
+
+### Functional checks and measurements outside the timing block
+
+The first implementation build preserved every one of 38 products in each
+of two shared, two two-part and two four-part CPU runs against the corrected
+10k reference. One thread per team, 8,718 assigned, 1,282 unassigned,
+three states, separation 1 and ARI 0.6734915791. Four parts on two lanes
+also matched all 38 products. The scratch monitor initially copied the
+particle lists before the last one appeared. Waiting for the partition
+announcement before listing files captured all four lists on repetition
+(`waves4`). Completion order varied. Fold order and coverage held.
+
+On 400-row copies under `auto`, withholding half a shard stopped the worker,
+duplicating a list stopped the ordered reader, and a wrong prior iteration
+stopped the second round. No failed run published coordinates. An explicit
+`ngpus=0` selected CPU jobs. The ten negative layout checks and ten queue
+and saved-input checks passed. The latter exercise preflight without a
+scheduler submission.
+
+The revised Metal build passed all 15 fast tests, resource planning (535
+assertions), GPU traffic (78), queue environment (74), FLEX devices (32),
+unit and library heterogeneity (323 and 73), strict GPU route (2,714)
+and `flex_pca_blobs nthr=4 mlx=yes`. The blob test requires a GPU solve
+on the master and GPU E-step and insertion on workers in every fit round.
+The synthetic nodes include a refused master with a viable GPU worker,
+strict refusal at the same memory, discrete memory and one byte below the
+two-lane unified limit. Those checks do not qualify CUDA hardware.
+
+The two-batch estimate passed the following separate capacity runs. The cache
+column is the largest sampled cache, separate from live bytes. Each master
+sample after release showed zero active and cached bytes. Each row covered
+20 jobs over five dispatches and six master release points including merge.
+
+| VCRNAPOL case | Lanes | Master live bytes | Master bound | Master cache bytes | Worker live bytes | Worker bound |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 400 cached, rank 3, crop 64 | 2 | 471,335,520 | 1,334,925,696 | 645,727,252 | 127,352,036 | 508,455,984 |
+| 10k, rank 20, crop 64 | 4 | 4,206,758,012 | 10,652,311,808 | 7,823,283,068 | 2,314,648,704 | 3,324,977,488 |
+| 10k, rank 10, crop 96 | 4 | 5,698,225,356 | 16,289,601,696 | 10,246,294,740 | 3,161,892,160 | 4,459,693,168 |
+
+On the earlier estimate the 10k rank-20 run admitted two lanes under load.
+The monitor initially expected four. Checking the actual admission verified
+ten jobs, matching allocations and full coverage. The first strict 100k
+run (`science100`) overlapped other work. Exclude it from the speed block.
+It assigned 100,000 particles to four states with separation 1 and ARI
+0.5386761145. The matched labels numbered 99,939 against frozen shared CPU
+and 99,956 against both frozen four-part and Phase 2 planned CPU. No unmatched
+states. The least principal cosine was 0.9999999606. The minimum full-map
+shell FSC across the twelve comparisons was 0.99998272, with no crossing
+of 0.143 through Nyquist. See `science100/science.json` and
+`science100/*-state_fsc.tsv`.
+
+The separate CPU-only Release passed the 535 planner checks, 32 FLEX device
+checks and `flex_pca_blobs nthr=4`. With no MLX, `yes` failed before dispatch
+and `auto` completed ten CPU jobs. Both Release configurations used isolated
+build trees to preserve the installed development build. The static gate,
+documentation checker and strict MkDocs build passed.
+
+### Benchmark-off master
+
+In the isolated build the compile-time benchmark switch was false. The run
+created no BENCH directory. At 97.17% idle at launch, the 100k process took
+215.01 s with four planned six-thread workers and a 24-thread master. The six
+release records found no retained active or cached storage. Master peak was
+2,432,616,252 bytes with a 3,157,723,476-byte sampled cache. The live peak
+was 45% above the timed 1,676,149,708 bytes and inside the 4,790,898,048-byte
+bound. No intermediate evaluations were added to obtain these samples. Both
+schedules retained all 100,000 assignments, four states, separation 1 and ARI
+0.5386761145 on their first runs. The one uninstrumented run checks memory
+and execution. The interleaved block below supplies the speed comparison.
+
+### Timing protocol
+
+Use 24 cores on the same M2 Ultra, warm local storage and no plane cache.
+The scratch runner `block4.py` alternates forward and reverse order across
+six repetitions. It checks the most recent three-second CPU sample before
+every launch and waits for 90% idle. See `block4.log` for waits, launches,
+load and completion times. Each layout's first trial supplies a scientific
+comparison. Every repeat checks row coverage, truth thresholds at 100k,
+process exit, route and resource records. Distributed trials also check the
+part headers, ordered lists, worker identities and completion, cleanup and,
+where planned, JOB contents. Timings exclude the earlier concurrent checks.
+
+Use the command above for the planned arm. For fixed controls replace
+`nparts=0` with `nparts=4 ncunits=L` at the indicated team. The only
+worker-only GPU arm uses the base executable and `mlx=auto`. The CPU
+controls use `mlx=no`. For shared trials omit both part and lane keys and
+use `nthr=24`. Compare one through four lanes at six threads each and again
+with 24 threads divided equally. Three lanes take a second wave for the
+fourth list. CPU delivery uses the actual child layout on every arm.
+
+All times are seconds. Brackets give the full range around each median.
+Fit includes setup through contrast embedding. Rounds sum the nonoverlapping
+barriers and ordered folds. Solve includes merge. Neither is added again to
+fit. Delivery is the reconstruction child. Worker thread-seconds sum job wall
+times times actual team sizes. Slowest is the median of each run's longest
+worker job.
+
+### Phase 4 timing verdict
+
+**On this M2 Ultra use the planned four lanes for the 100k fixture. Keep
+shared Metal for 10k.** The plan chose the same four six-thread workers as
+the fastest explicit layout. Its process median was 1.64% higher, within
+the explicit layout's 2.29% spread. At 100k the planned fit beat shared
+Metal by 26.44% and the process by 15.70%, beyond the shared spreads of
+1.71% and 4.04%. The process comparison includes a different CPU delivery layout.
+Distributed CPU reconstruction took 37.05 s versus 51.03 s on the shared
+route. That 13.98 s difference accounts for roughly a third of the 40.51 s
+process difference. The medians are measured independently. The gain before
+delivery was 28.14 s in fit time. No matched-delivery comparison was run.
+The fit beat a single 24-thread worker by 35.58% and a
+single six-thread worker by 54.08%. With four parts, three lanes have to
+run a second wave for the fourth part.
+
+GPU workers with host PCG cut round wall by **80.73%** against distributed
+CPU, exceeding the 30% rule. Comparing the two fixed four-lane GPU arms
+isolates the master. GPU PCG cut solve and merge time by **32.15%** and
+fit time by 4.81%, above the respective 3.41% and 3.11% control spreads.
+The 3.02% process difference is inside the 3.90% control spread. Claim no
+separate whole-process gain for the master. At 10k the planned fit took
+6.18% longer than shared, above the 3.42% shared fit spread. The process
+difference of 2.57% was inside the 2.98% shared spread.
+
+Each row has six runs. Except for the last two rows the input is 100k.
+Worker counts refer to concurrent processes, all distributed arms have four
+parts. The rows with only lane and thread counts use GPU workers and GPU PCG.
+
+| Lanes × threads | Process | Fit | Rounds | Solve | Delivery | Worker thread-s | Slowest job |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared CPU | 1014.63 [1007.61–1047.49] | 868.46 [862.19–901.79] | — | — | 48.13 | — | — |
+| 4 × 6 CPU | 427.51 [426.09–435.96] | 290.63 [289.47–296.14] | 258.98 [258.07–264.08] | 11.07 [10.97–11.15] | 36.62 | 6008.97 | 52.14 |
+| 4 × 6 GPU workers, host PCG | 220.65 [217.22–225.82] | 81.53 [80.63–83.17] | 49.91 [49.37–50.84] | 11.17 [10.92–11.30] | 36.76 | 1077.60 | 9.15 |
+| Shared Metal | 257.99 [253.52–263.94] | 106.40 [105.67–107.49] | — | — | 51.03 | — | — |
+| 1 × 6 | 359.13 [353.25–365.65] | 170.43 [169.51–170.65] | 142.25 [141.50–142.78] | 7.49 [7.34–7.66] | 89.56 | 791.54 | 6.73 |
+| 1 × 24 | 273.68 [272.98–283.42] | 121.49 [120.38–121.91] | 93.46 [92.64–93.60] | 7.54 [7.37–7.63] | 53.60 | 2012.71 | 4.33 |
+| 2 × 6 | 260.49 [257.61–264.80] | 107.27 [106.21–108.86] | 79.17 [77.67–79.37] | 7.63 [7.50–7.90] | 52.52 | 869.07 | 7.39 |
+| 2 × 12 | 230.27 [227.39–233.85] | 88.37 [87.77–89.82] | 60.20 [59.78–61.03] | 7.62 [7.48–8.00] | 40.71 | 1296.48 | 5.52 |
+| 3 × 6 | 259.41 [257.91–263.21] | 106.88 [106.65–107.21] | 78.80 [78.61–79.06] | 7.54 [7.44–7.59] | 52.12 | 908.01 | 8.01 |
+| 3 × 8 | 242.46 [241.38–248.26] | 97.17 [96.92–97.79] | 69.18 [68.95–69.52] | 7.52 [7.46–7.79] | 45.44 | 1079.04 | 7.33 |
+| 4 × 6 explicit | 213.98 [212.29–217.19] | 77.61 [76.79–78.40] | 49.51 [49.05–49.90] | 7.58 [7.48–7.70] | 36.42 | 1070.04 | 9.07 |
+| 4 × 6 planned | 217.48 [213.41–220.73] | 78.26 [77.07–79.44] | 49.86 [49.39–50.61] | 7.75 [7.51–8.00] | 37.05 | 1075.98 | 9.16 |
+| Shared Metal, 10k | 41.08 [40.85–42.08] | 20.21 [20.05–20.74] | — | — | 9.10 | — | — |
+| 4 × 6 planned, 10k | 42.14 [41.74–42.36] | 21.46 [21.21–21.80] | 9.88 [9.76–10.26] | 7.01 [6.94–7.13] | 8.51 | 155.79 | 1.37 |
+
+### Final capacity and science
+
+All 84 timed runs and the benchmark-off run completed. Across 54 timed
+full distributed GPU runs, 1,080 worker jobs and 324 master releases passed
+the route and cleanup checks. All 18 input hashes and 28 installed executable
+hashes verified again. The frozen control file was unchanged.
+
+The 84 timed runs started at 90.49–98.71% CPU idle, one-minute load
+4.44–16.57. Across the distributed timings the largest measured/estimated
+host ratios were 1.0000 master and 1.0384 worker. The separate cached
+400-row validation reached 1.1447 at first master setup. These held-out
+measurements fit the frozen 1.17 and 1.10 charges. The worker allocator
+peaked at 858,012,800 live bytes, at most 63.6% of the live estimate. Its
+largest sampled cache was 1,298,173,724 bytes.
+
+In the six planned 100k runs the combined interval charge reached 21.56 GB
+against a 26.6 GB plan. Summing the maximum worker live and sampled cache
+across four lanes gives 8.62 GB against 11.3 GB charged on device. Both the
+master and worker estimates include their cache at admission. Device memory
+is already in the unified charge. The sampled idle pool reached 5.42 GB,
+node usage 81.14 GB, and available headroom was at least 125.02 GB. The
+master fetched 199,229,440 solution bytes and 34,242,560 line-sum bytes in
+`plan1`. Workers kept residuals on device and wrote 6,375,857,712 bytes
+of parts. See `capacity4.log`, `timings4.json` and each run's `checks.json`.
+
+Every 100k timing recovered four states, with separation and coverage 1.
+Planned ARI was 0.5386761145–0.5386837375. Both 10k arms assigned 8,718
+particles to three states with 1,282 unassigned and ARI 0.6734915791.
+The following comparisons use the first planned run with each schedule.
+All four states matched. No shell fell below FSC 0.143 through 4.11 Å.
+All ten principal cosines, label overlap matrices and the 90 FSC shells
+for each state are in `plan1/` and `lazy100/` under `science.json` and
+`*-state_fsc.tsv`. The current four-part control is `cpu1`.
+
+| Reference | Matched labels, both | Minimum cosine timed | Minimum cosine lazy | Minimum shell FSC, both |
+| --- | ---: | ---: | ---: | ---: |
+| Corrected shared CPU | 99,939 | 0.99999998327 | 0.99999998324 | 0.99998272 |
+| Corrected four-part CPU | 99,956 | 0.99999996061 | 0.99999996053 | 0.99998988 |
+| Current four-part CPU | 99,956 | 0.99999996067 | 0.99999996060 | 0.99998988 |
+
+### Phase 4 review
+
+**Solve memory.** The two-batch bound charged shared and distributed fits for
+scratch that was largely unused. The table compares the original measurements
+above to both reservations. GB is decimal. Cache is charged separately.
+
+| Rank, crop | Schedule | Live GB | Two batches GB | Used | Revised GB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 10, 64 | Benchmark off | 2.43 | 4.79 | 51% | 3.58 |
+| 20, 64 | Timed | 4.21 | 10.65 | 40% | 8.55 |
+| 10, 96 | Timed | 5.70 | 16.29 | 35% | 12.25 |
+
+Keep one transform batch. When replacement and preconditioning coincide,
+evaluate the new residual first. The default period is 25 steps. The other
+steps keep their existing evaluation schedule. The 26-step check reached
+replacement on CPU and Metal. The relative solution error was below 1e-5.
+
+Calibrate on 400-row VCRNAPOL copies at crop 64 under concurrent load.
+With timing off, the cached rank-three solve reached 897,090,052 bytes
+against 730,945,920 for a single batch. A 6% allowance failed. Multiplying that ratio
+by 1.05 and rounding up to a whole percentage gives a 29% margin. That alone
+failed at ranks two (732,430,428 bytes) and four (1,557,725,336). Allowing
+two extra components still missed a rank-three repeat (1,162,707,064).
+These two-step solves never replace the residual. The counters do not identify the transient buffers.
+
+Use the larger of the 29% margin and a scratch allowance for up to four
+components. Rank four required the most extra storage per component. Subtract
+the base of 990,706,944 bytes from 105% of its peak and divide by four
+components, 128³ padded voxels and four bytes per float. That gives 19.22
+extra floats per component per voxel, rounded up to 20. Only the percentage
+continues to grow beyond rank four. Keep individual buffer limits
+unchanged. These empirical allowances guide admission. The simulated
+discrete 24 GB card admits rank twenty with both roles. Its solve alone fits in 8 GiB.
+
+For the 400-row checks at ranks ten and twenty, the 29% term already
+dominates. The scratch floor introduced later leaves these charges unchanged.
+In table order, concurrent timed repeats reached 2.88, 5.75 and 6.20 GB.
+With timing off they reached 3.21, 5.83 and 7.43 GB. See the `checked-*`
+logs in the Phase 4 scratch directory. Each trial had six releases with
+zero active and cached bytes. These checks measure capacity under load.
+The idle timing block above remains the performance evidence.
+
+On the final allowance the cached benchmark-off repeats at ranks
+1, 2, 3, 4, 5, 6 and 8 reached 298, 594, 634, 1,327, 1,099, 2,051 and
+2,527 MB respectively. All 42 live and cache checks passed, with zero
+retained after release. Ranks two and four also passed with timing on.
+Use the recorded `bounded-rank*/command` and `timed-rank*/command` files
+for replay. Each selects 400 rows, four parts and two resident lanes.
+
+**Queue.** Capture the worker team before defaults and resolve the backend
+once the master loads the project. FLEX uses `project_queue` from
+`simple_qsys_env`. A nonempty saved queue wins over the parameter, which
+defaults to local. Only an empty parameter falls through to `SIMPLE_QSYS`.
+This matches dispatch and leaves the launcher's explicit override intact.
+Require a positive team for a cluster before queue construction. An ambient
+Slurm setting alone cannot veto local planning. Four preflight checks failed
+before this fix. All eleven passed on CPU and Metal builds, without submitting
+jobs. The two conflicting project and shell cases also run in the blob test.
+
+**Verification.** The review builds passed the 15 fast tests, unit and
+library heterogeneity, full strict Metal route (2,718 assertions) and
+`flex_pca_blobs nthr=4` on CPU and with `mlx=yes`. After the final small-rank
+change, reran the planner (536), queue (76) and solve tests (13 CPU, 26
+Metal), and the cached cases above. See `review/` for the build and gate
+logs. No CUDA hardware was exercised.
+
+The concurrent strict 100k checks (`review-metal-big`, `proof-metal-big`)
+used the initial 6% and revised 29% margins. At rank ten the final scratch
+floor leaves the latter charge unchanged. Both ran 20 jobs on four lanes
+and returned all six master allocations to zero. The second master reached
+2.19 GB live with a 3.39 GB sampled cache, each within 3.58 GB. Both passed
+the frozen science gates with 100% coverage, four states, separation 1 and
+ARI 0.5386761145 and 0.5386837375. Three labels differed between runs.
+Against the three CPU references, at least 99,938 labels matched, the
+least principal cosine exceeded 0.99999996 and every full-map shell FSC
+exceeded 0.9999827. See `science.json` and `*-state_fsc.tsv` in each run.
+
+**Review-before-push:** Distributed local `auto` can use float32 master PCG.
+Decision 3 is approved. A failed GPU job stops the round under `auto`.
+Strict `yes` requires both roles. Review queue precedence, successive device
+charges on readmission, the revised shared and distributed solve allowance
+and the wait on replacement steps that also precondition. The 100k process
+gain includes 13.98 s from the CPU delivery layout. The recommendation is
+specific to the measured Mac and inputs. See Phase 5 for the delivery trial
+and the remaining hardware gate.
+
+## Phase 5 qualification
+
+**Scope.** Release at `81f73b9bc` plus the local FLEX changes, M2 Ultra,
+24 cores, 192 GiB unified, 161.3 GiB available to MLX. GNU Fortran 15.3,
+mlx-fortran `bb8a7ce74780`, MLX-C 0.8.0 and MLX 0.32.5. Logs, input and
+binary hashes, source snapshots, commands and results are under
+`build/flex_dist5_81f73b9bc/`. The original Phase 4 review executables
+supply the matched reconstruction pair. The only subsequent Fortran change
+is the help text for three FLEX keys.
+
+The four shared planner regressions ran against both complete installations
+with `nthr=4`. `unit_parallel` passed 1,260 assertions including refine3D
+and solve3D sizing, `unit_reconstruction` 3,079, `forked_process` 332 and
+`unit_pftc_align2D3D` 9,753 without MLX and 10,107 with Metal.
+
+### CPU
+
+**Keep CPU as the default and the distributed reference.** The MLX-off
+Release passed `run_mlx_qualification.sh cpu` including the fast gate
+(15/15), reconstruction (3/3, including 6,167 library assertions) and
+automatic PCG on CPU (25). The first run lacked Ghostscript on PATH.
+Nine fraction dose export and three dose filter plot checks failed.
+Kept that report (`simple-mlx-cpu.R220q9`). With Ghostscript 10.04.0
+on PATH, the full rerun passed (`simple-mlx-cpu.q32tyP`). No test or
+tolerance changed.
+
+### Apple silicon
+
+**Keep Metal for local fits with the Phase 4 crossover guidance.** The
+Metal qualification on the review build passed the required GPU route
+(2,720 assertions), automatic reconstruction PCG on GPU (93) and polar
+matching (1,800). The Release rebuild with the revised help passed the
+static and fast gates (15/15), UI (1,058), resource plan (536), GPU
+traffic (78) and queue environment (76). The CPU and Metal UI registries
+agreed. Regenerated the command reference and checked the strict docs build.
+
+On that rebuild, used the section 8 command with seed 20261221, rank 10,
+working box 64, `nparts=0 ncpus=24 nthr=6 memreport=yes` and local
+storage. These were correctness runs under load. Use the interleaved
+[Phase 4 block](#phase-4-timing-verdict) for fit and process timings.
+Both plans ran four resident lanes of six threads. All 20 jobs per input
+covered their exact slices, ran E-step and insertion on GPU, and returned
+zero active and cached bytes. The five master rounds and merge used GPU
+PCG. Each released all active and cached memory. Delivery remained on CPU.
+
+- `auto10` (`mlx=auto`) assigned 8,718 of 10,000 particles to three
+  states, leaving 1,282 unassigned. Separation was 1 and ARI 0.673492.
+- `strict100` (`mlx=yes`) passed the scientific gate. All 100,000
+  particles were assigned to four states with separation 1 and ARI
+  0.538684. All four states matched each reference. The table gives
+  the lowest of ten principal cosines and 360 unmasked shell FSCs per
+  reference. No shell crossed 0.143. See `strict100/science.json` for
+  all cosines and overlaps and `*-state_fsc.tsv` for the profiles.
+
+| CPU reference | Matching labels | Minimum cosine | Minimum map FSC |
+| --- | ---: | ---: | ---: |
+| Corrected shared | 99,938 | 0.9999999833 | 0.99998274 |
+| Corrected four parts | 99,955 | 0.9999999606 | 0.99999145 |
+| Phase 4 four parts | 99,955 | 0.9999999607 | 0.99999145 |
+
+All 85 resource records per input were within their charged estimates.
+The worst 100k worker write reached 1.0005 of its raw estimate before
+the 1.10 allowance. In decimal GB, the master live peak was 1.676
+against 3.583 allowed on both inputs. Maximum cache samples were 3.102
+and 3.017 respectively. Per-worker live peaks were 0.841/1.332 and
+0.858/1.351 with separate cache samples of 1.137 and 1.297. Four times
+the largest worker live plus cache maxima bounded concurrent device
+use at 7.91 and 8.62 GB against plans of 11.2 and 11.3 GB. For host
+memory, combining the master with the busiest lane times four at the
+barrier or the idle pool elsewhere gave 11.83 and 13.11 GB against
+19.68 and 21.53 GB charged over those intervals. These are conservative
+combinations of interval readings. Unified memory is counted once.
+
+### Fixed-weight state delivery at native box 180
+
+Used the Phase 4 distributed `short1` and `proof-metal-big` publications
+after verifying the fit's six master releases. For each replay, copied the
+project, `sigma2_state.bin`, weight manifest and generation 1 weights into
+a fresh directory. Checked hashes of these inputs, source maps, FSCs and
+stacks, and verified applied mass and hard population per state. For each
+size the only requested compute change was `mlx=no` versus `yes`.
+Use three states for 10k and four for 100k.
+
+```bash
+simple_exec prg=reconstruct3D projfile="$PWD/vcrnapol.simple" mkdir=no oritype=ptcl3D \
+  nstates="$states" m_estimator=flex mskdiam=280 pgrp=c1 objfun=euclid \
+  nparts=4 ncpus=24 nthr=6 qsys_name=local maxits_rec=2 rtol=0 memreport=yes mlx="$key"
+```
+
+This invokes the gateway's `run_rec3D` through the standalone command.
+Each arm starts a new process, including launch and shutdown in process
+wall. Four resident workers run one part each and the master assembles
+with 24 threads. Check each part's insertion route and both halves of
+each state's base and ML solve. Each replay directory holds the command and BENCH records.
+Exclude the initial smoke test.
+
+**Map and capacity check.** One separate pair per size under load
+(`loaded/`, `measure-loaded.log`) verified the recorded routes and
+identical inputs. Both 10k arms reconstructed 8,718 assigned rows
+(8,935 weighted insertions), both 100k arms 100,000 (107,933 insertions).
+CPU reproduced every published voxel. The following comparisons use
+the CPU replay as reference and all 90 shells through Nyquist.
+
+| Size | Relative map L2 by state | Minimum unmasked FSC | Max absolute half-FSC change | Resolution at 0.143, both arms (Å) |
+| --- | --- | ---: | ---: | --- |
+| 10k | 1.36e-5, 1.66e-5, 5.27e-6 | 0.999999955 | 6.91e-6 | 4.16, 4.16, 4.11 |
+| 100k | 3.75e-6, 1.13e-5, 3.73e-6, 3.52e-6 | 0.999999992 | 3.46e-6 | 4.11 for all four |
+
+The [earlier shared comparison](flex_fit_gpu_report.md#vcrnapol-and-state-delivery)
+used four states at 10k. Its largest fixed-weight relative error was
+1.60e-5 and minimum shell FSC 0.999999912. Some state differences here
+also exceed the 6e-6 limit used for the separate reconstruction phantom.
+That phantom passed. No VCRNAPOL acceptance threshold is inferred from
+these observations.
+
+Metal assembly reached 3.982 GB live on both sizes versus 3.514 GB in
+the earlier trial, with 4.457 GB cache sampled separately. The largest
+worker live/cache measurements were 1.269/1.869 and 1.641/2.082 GB.
+Summing four worker readings gives 5.074/7.471 and 6.565/7.866 GB.
+The maxima across processes may occur at different times.
+Each GPU worker returned zero active and cached bytes before assembly.
+The live assembly peak alone exceeds the instrumented fit master's
+3.583 GB reservation. Delivery needs its own admission.
+
+**Reproducibility under load.** Six more pairs per size alternated
+CPU-first and GPU-first on warm local storage. All 24 processes passed
+route, mass, particle count, resolution and peak checks. Per backend, all six
+sets of map voxels and half-map FSC curves were byte-identical to the
+first capacity pair. Stack, input and executable hashes held. Across
+these repeats the largest worker cache sample at 10k rose to 1.993 GB.
+The assembly live peak stayed at 3,982,427,576 bytes. Maximum sampled
+node use including background work was 71.81 GB.
+
+**These process times are diagnostic only.** The three-second pre-launch
+samples were 57.87–89.48% idle, one-minute loads 28.88–40.79. The speed
+gate requires at least 90% idle at every launch. Keep this series out
+of the Phase 4 results. Times in seconds are medians [range]. Worker
+thread-seconds sum job intervals times six. Slowest is the median longest
+job. CPU process spreads were 1.93% and 4.05%. See `repeat-maps/`,
+`repeats.log`, `repeats-results.log` and `uniqueness.log`.
+
+| Input and route | Process | Assembly | Slowest job | Worker thread-s |
+| --- | ---: | ---: | ---: | ---: |
+| 10k CPU | 8.33 [8.29–8.45] | 5.25 [5.20–5.27] | 2.91 | 67.97 |
+| 10k Metal | 5.92 [5.89–6.73] | 3.83 [3.81–3.86] | 1.87 | 44.03 |
+| 100k CPU | 36.12 [35.74–37.20] | 7.34 [7.21–7.40] | 28.16 | 670.12 |
+| 100k Metal | 13.77 [13.10–14.10] | 5.40 [5.34–5.57] | 7.67 | 178.69 |
+
+**Open timing gate.** No run in this series qualified. The separate
+idle check in `block.log` also stayed below 90%. To repeat the timing
+block from this checkout with the saved binaries and publications,
+run `bash build/flex_dist5_81f73b9bc/retry_delivery.sh`. It checks the
+source patch, binary and fixture hashes, uses fresh directories, waits
+for 90% idle before each process and collects the four sets of six
+observations. The script passed shell syntax checking. The measured
+numbers above come from the separate reproducibility runs.
+
+**Keep CPU delivery in production.** The earlier single shared run
+measured 13.490 versus 8.468 s in the child and 45.94 versus 41.38 s
+in the entire FLEX process. The new standalone runs isolate reconstruction
+at fixed layout. They cannot establish an end-to-end FLEX gain. Before
+forwarding `mlx`, qualify the gateway's own memory and fallback behaviour
+and numerical limits under the [reconstruction policy](../../policies/mlx_reconstruction_policy.md).
+
+### NVIDIA replay
+
+**Limit CUDA to evaluation pending hardware qualification.** No NVIDIA
+device or allocated CUDA node was available. Clang accepted all 44 kernel
+texts and the 67 host cases passed, including 11 cases for the eight FLEX
+kernels with zero differences. The planted errors were detected. This
+leaves NVRTC, hardware numerics, discrete memory, resident jobs and speed
+open. Follow the [Blackwell build instructions](../../guides/blackwell_test_handoff.md)
+on a single allocated node. Set `DATA` to an absolute path to the corrected
+100k fixture with readable stack paths and a local queue. Use fresh copies.
+
+```bash
+set -e
+ROOT=$PWD
+export SIMPLE_PATH="$ROOT/build" SIMPLE_QSYS=local SIMPLE_SEED=20261221
+export PATH="$SIMPLE_PATH/bin:$SIMPLE_PATH/scripts:$PATH"
+unset MLX_ENABLE_TF32
+nvidia-smi
+python3 scripts/mlx_cuda_text.py check --plant --clang "$(command -v clang)"
+python3 scripts/mlx_cuda_text.py run --plant --cxx "$(command -v clang++)"
+bash scripts/run_mlx_qualification.sh cuda "$SIMPLE_PATH"
+RUN=$(mktemp -d "$PWD/build/flex-cuda.XXXXXX")
+(cd "$RUN" && simple_exec test=flex_pca_blobs nthr=4 mlx=yes)
+for key in no yes auto; do
+  mkdir "$RUN/$key"
+  cp "$DATA/vcrnapol.simple" "$DATA/truth_mean.mrc" "$RUN/$key/"
+  (cd "$RUN/$key"
+   simple_exec prg=flex_pca mode=single projfile="$PWD/vcrnapol.simple" \
+     vol1="$PWD/truth_mean.mrc" pgrp=c1 mskdiam=280 neigs=10 n_probe_iters=4 \
+     nparts=0 ncpus=24 nthr=6 mlx="$key" memreport=yes mkdir=yes > run.log 2>&1
+   python3 "$ROOT/scripts/tools/flex_truth_score.py" "$DATA/labels.txt" \
+     1_flex_pca/flex_pca_coordinates.txt)
+done
+```
+
+Use the 24-core settings on a node with that allocation. Record the plan
+and repeat with the same fixed partitions for CPU and GPU if their plans
+differ. Check worker `E-step backend` and `insertion backend` and master
+`solve backend` in each `FLEX_FIT` record. Verify allocator and cache
+against the job limits, including after release. Repeat with benchmarking
+off, especially cached ranks two through four. Apply section 6 to timing,
+truth, overlap-matched maps and subspace. A CPU choice under `auto` gives
+no GPU evidence.
+
+### Integration with `b410ae525`
+
+Use the shared planner's `charge_master` for the initial layout and each
+readmission. It already charges the master only for the excess over the
+admitted lanes on unified memory. FLEX includes the solver cache in its
+fixed demand. The saved serial peak is for reporting the larger device
+peak, including when a wave shrinks. On discrete cards the planner uses
+the device memory free at survey. The Phase 5 measurements above predate
+these upstream changes. Current builds run tests via `simple_exec test=`.
+
+**Review-before-push:** Read the Phase 4 review above for changes to
+`auto`, strict `yes`, queue selection and solve admission. The new help
+describes local planning and strict fit roles. Restrict the recommendation
+to the measured Mac and fixture sizes. The 100k whole-process difference
+includes CPU delivery layout. CUDA hardware and idle delivery timings
+remain open. Keep GPU state reconstruction experimental.

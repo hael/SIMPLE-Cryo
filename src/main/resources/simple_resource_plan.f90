@@ -44,6 +44,7 @@ type :: resource_plan
     integer                       :: at_once        = 0       ! the lanes that assemble a state each at once; 0: the master assembles
     integer                       :: status         = PLAN_NO_CORES
     logical                       :: l_shared       = .false. ! the GPU's memory is the host's
+    integer(int64)                :: serial_peak    = 0       ! charged device bytes for a master step between rounds
     logical                       :: l_unified      = .false. ! the allowance's GPU memory is the host's (a master's device steps too)
     logical                       :: l_team_given   = .false. ! the team is the command line's
     logical                       :: exists         = .false.
@@ -106,7 +107,7 @@ contains
     ! lanes assemble the run's states after their parts, at_once of them at a time, each at the demand assembly: a
     ! lane is then charged the larger of its part and its assembly
     subroutine new( self, allowed, nlanes, part_cpu, part_gpu, master, s_part, s_master, nptcls_part, l_gpu_route, team, &
-        &assembly, at_once, batch_capacity )
+        &assembly, at_once, batch_capacity, serial_device )
         use simple_defs_resources, only: RES_PARTS_PER_LANE
         use simple_defs,           only: BATCHTHRSZ
         use simple_gpu_budget,     only: gpu_runtime_reserve
@@ -121,6 +122,7 @@ contains
         integer,       optional, intent(in)    :: team
         class(demand), optional, intent(in)    :: assembly
         integer,       optional, intent(in)    :: at_once, batch_capacity
+        logical,       optional, intent(in)    :: serial_device
         integer(int64) :: avail, reserve
         logical        :: l_gpu
         call self%kill
@@ -160,7 +162,13 @@ contains
             self%batch = batch_capacity
             self%master_batch = batch_capacity
         endif
-        if( l_gpu ) self%device_total = allowed%device_bytes()
+        if( l_gpu )then
+            self%device_total = allowed%device_bytes()
+            ! Report a fixed master peak including its cache. Only charge_master accounts for the overlap.
+            if( present(serial_device) )then
+                if( serial_device ) self%serial_peak = byte_charge(s_master,master%device_bytes(self%master_batch))
+            endif
+        endif
         if( present(at_once) ) self%at_once = max(1, min(at_once, nlanes))
         call self%charges(nlanes, part_cpu, part_gpu, master, s_part, s_master, self%charged, self%charged_device, &
             &self%cache_limit, assembly)
@@ -236,6 +244,8 @@ contains
         end do
         self%nadmitted    = admit
         self%master_cache = master_cache
+        ! Report the master charge for the admitted wave when the solve exceeds the lanes' device peak.
+        if( self%serial_peak > 0 .and. admit > 0 ) self%charged_master = charged_master
     end function admit
 
     ! The charged estimates at the route, batch and team chosen, one evaluation for the start and its admissions: a
@@ -412,7 +422,7 @@ contains
         line = int2str(self%nlanes)//'x'//int2str(self%team)// &
             &merge(' GPU', ' CPU', self%l_gpu)//', parts '//int2str(self%nparts)//', admitted '// &
             &int2str(self%nadmitted)//', host '//gb(self%charged_master + int(self%nadmitted, int64) * self%charged)//'/'// &
-            &gb(self%headroom)//' GB, device '//gb(int(merge(self%nadmitted, 0, self%l_gpu), int64) * self%charged_device)// &
+            &gb(self%headroom)//' GB, device '//gb(max(self%serial_peak, int(self%nadmitted,int64)*self%charged_device))// &
             &'/'//gb(self%device_total)//' GB'
         if( self%at_once > 0 )then
             line = line//', assembly on '//int2str(self%at_once)//' lane(s) at once'
@@ -445,6 +455,7 @@ contains
         self%status         = PLAN_NO_CORES
         self%l_shared       = .false.
         self%l_unified      = .false.
+        self%serial_peak    = 0
         self%l_team_given   = .false.
         self%exists         = .false.
     end subroutine kill

@@ -470,20 +470,40 @@ simple_exec prg=flex_pca mode=single projfile=refined.simple mskdiam=180 nparts=
 
 Even a one-worker plan executes distributed rounds. Leave out `ncunits`
 when planning. For a fixed layout, `nparts=4 ncunits=2` processes four
-partitions on two workers. On a cluster or when writing batch scripts, set a
-positive `nthr` for each worker, including when selecting the scheduler through
-`SIMPLE_QSYS`. On a local workstation, omit `nthr` or set it to zero for even
-division. The local master can use the full CPU allowance between rounds.
+partitions on two workers. FLEX uses the project's saved queue first. If it
+is blank, FLEX uses `qsys_name` (default `local`). It consults `SIMPLE_QSYS`
+only if both are blank. On a cluster or when writing batch scripts, set a
+positive `nthr` for each worker. On a local workstation, omit `nthr` or set it
+to zero for even division. The local master can use the full CPU allowance
+between rounds.
 Tree runs, cached embedding replay and batch scripts do
 not support `nparts=0`.
 
-For local resident workers, add `mlx=auto` to try the GPU for the E-step
-and insertion. The master chooses one route for all partitions. With
-`nparts=0`, SIMPLE tries fewer GPU workers before falling back to CPU.
-With a fixed partition count, the master checks GPU availability and keeps
-your layout. A GPU job that cannot fit its share stops the run. Use
-`mlx=no` (the default) or `ngpus=0` with `auto` to keep workers on CPU.
-The master still solves on CPU, so a fresh distributed fit rejects `mlx=yes`.
+For a fresh local distributed fit, use `mlx=auto` to try GPU workers for the
+E-step and insertion. The master can use the GPU for the coupled solves
+after it has combined the parts. If the solve does not fit, the master
+can solve on CPU while keeping GPU workers. Use `mlx=yes` to require
+both roles on GPU. Embedding and state reconstruction still run on CPU.
+State reconstruction inherits the partition layout. Compare fit times
+separately when measuring the benefit of GPU acceleration.
+
+To check a local GPU installation, use a fresh project copy and require
+GPU workers and a GPU solve on the master.
+
+```shell
+simple_exec prg=flex_pca mode=single projfile=refined.simple mskdiam=180 nparts=0 mlx=yes memreport=yes
+```
+
+With benchmarking enabled, check the worker `BENCH/FLEX_FIT_BENCH_PART*`
+files for GPU E-step and insertion, and `BENCH/FLEX_FIT_BENCH.txt` for GPU
+solves. A later CPU message from `reconstruct3D` refers to state maps.
+The distributed fit has been tested on Apple silicon. NVIDIA hardware
+validation is still pending.
+
+With `nparts=0`, SIMPLE tries fewer GPU workers before taking the CPU route
+under `auto`. A fixed partition count keeps your layout. Once the master
+dispatches GPU jobs, a failed job stops the run to avoid counting particles
+twice. Use `mlx=no` (the default) or `ngpus=0` with `auto` for a CPU fit.
 
 To check memory use in a distributed fit, add `memreport=yes`.
 With benchmarking enabled, compare the master's estimates
