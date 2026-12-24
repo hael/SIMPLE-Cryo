@@ -1,6 +1,6 @@
 # What limits the stream's movies an hour: a profile of preprocessing and picking
 
-Status, 2026-12-24: Phases 0 and 1 done, Phase 2 waits for a quiet node. Base: `095f7b9a6`. Supersedes: none. Depends on: nothing unproven.
+Status, 2026-12-24: Phases 0 and 1 done and committed (`44175b203`); Phase 2 started, its timed runs wait for a quiet node. Base: `095f7b9a6`. Supersedes: none. Depends on: nothing unproven.
 Step 1 of the [GPU port's order of work](gpu_port_status.md).
 
 ## 1. Why
@@ -223,3 +223,23 @@ Paths under `src/main/` unless they start at the top of the repository. No row i
   10.9 s, one thread).
 - Kept in `/usr/local/data/elmlundho/agent_runs/stream_profile` for Phase 2: the binaries of the base (`base`) and of the change
   (`new2`), the runs, and `scripts` (feeder, identity, overhead, one movie a set).
+
+### Phase 2 (2026-12-24, same node): started, nothing timed yet
+
+- Set before the first timed run:
+  - Twenty movies a set: D0's first twenty, every fifth of the hundred of D1 to D3. They run as four blocks of five movies a
+    process, the size of a stream set. Every arm runs twice in a block, the second time in reverse order, so each block is a
+    complete table and the later ones narrow it. The one-thread arms of blocks 2 to 4 come last: they take most of the time.
+  - `SIMPLE_SEED=1` in every run, so the two runs of an arm search alike and their difference is the machine's.
+  - Quiet is measured, not read from the load average, which still counts the run before. An arm starts when no other job is on
+    the node, 60 GB of memory are available and others use at most 1.5 cores. An arm during which others used more is marked
+    disturbed; a warm arm that read over 5 % of its movies from the disk, or a cold one that read under 90 %, is marked too.
+    Marked arms run again, two times at most, whatever their time was. All are kept in `runs.tsv`.
+  - Picking and extraction follow each warm arm, on its micrographs and at its threads. References: D0 the tutorial's
+    reprojections; D1 and D2 `selected.mrcs` of the set's folder; D3 `prev/selected.mrcs`.
+  - D2 has 54 fractions of 20 frames by default and 27 of 40 in the arm with half of them (`eer_fraction=40`).
+- An untimed trial of block 1 at eight threads, and one cold arm, ran through for all sets beside another job. That job's
+  memory (172 GB) pushed movies out of the page cache, which is why a warm arm's bytes are checked.
+- The binaries are those built from the committed source before the commit, so their logs name `095f7b9a`.
+- Expected to take about twelve hours on a quiet node, block 1 about three. Driver, analysis and runs: `scripts/phase2.py`,
+  `scripts/analyse.py` and `runs/p2` of the scratch folder. A file `runs/p2/STOP` ends the series after the running arm.
