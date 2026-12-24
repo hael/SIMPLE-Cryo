@@ -6,18 +6,20 @@
 ! the fit's kill runs the pieces in dependency order. The probe fit (simple_flex_probe_fit) extends
 ! this type with its iteration procedures; nothing here computes.
 module simple_flex_pca_fit_types
-use simple_core_module_api,   only: dp, fplane_type, simple_exception, string
-use simple_flex_gpu_pass,     only: flex_gpu_pass
-use simple_image,             only: image
-use simple_rec_samples,       only: rec_samples
-use simple_flex_pca_polar,    only: flex_polar_bank
-use simple_flex_pca_crossfsc, only: crossfsc_file
-use simple_flex_pca_mstep,    only: flex_fit_mstep
-use simple_flex_pca_records,  only: flex_fit_model, flex_selection
+use, intrinsic :: iso_fortran_env, only: int64
+use simple_core_module_api,        only: dp, fplane_type, simple_exception, string
+use simple_flex_gpu_pass,          only: flex_gpu_pass
+use simple_image,                  only: image
+use simple_rec_samples,            only: rec_samples
+use simple_flex_pca_polar,         only: flex_polar_bank
+use simple_flex_pca_crossfsc,      only: crossfsc_file
+use simple_flex_pca_mstep,         only: flex_fit_mstep
+use simple_flex_pca_records,       only: flex_fit_model, flex_selection
 implicit none
 private
 #include "simple_local_flags.inc"
 
+public :: flex_fit_bytes, flex_host_storage
 public :: flex_fit, flex_fit_spec, flex_fit_model, flex_fit_history, flex_fit_mstep, flex_fit_diag, flex_fit_iter
 public :: flex_probe_part, probe_part_borrow, probe_part_restore
 public :: xfsc_ctx_t
@@ -154,7 +156,41 @@ type :: xfsc_ctx_t
     procedure :: kill => xfsc_ctx_kill
 end type xfsc_ctx_t
 
+type :: flex_host_storage
+    integer(int64) :: model, selection, warm, packed, accum, batch, thread, statistics, reader, cluster, fold_slots
+end type flex_host_storage
+
 contains
+
+    pure type(flex_host_storage) function flex_fit_bytes( crop, rank, rows, mixture, slots, expanded ) result( b )
+        integer, intent(in) :: crop, rank, rows, mixture, slots, expanded
+        integer(int64) :: k, m, n, half, sums, pairs
+        k = rank
+        m = mixture
+        n = int(crop,int64)**3
+        half = (crop+1_int64)*(2*crop)**2
+        pairs = k*(k+1)/2
+        ! The previous real basis and the mean and basis lattice volumes with their transforms.
+        b%model = 4*n*k+(k+1)*(4*n+8*half)
+        b%selection = 4_int64*rows*4
+        b%warm = 8*k*rows
+        b%packed = 2*(4*pairs+8*k)*slots
+        b%accum = 2*(4*pairs+8*k)*expanded
+        b%batch = 8*(k+k*k)+12
+        b%thread = 8*(4*k*k+5*k+5)+4
+        b%statistics = 16*k
+        sums = 0
+        if( m > 0 )then
+            ! dm and mxa moments, shared covariance, its inverse and cached prior factors.
+            sums = 8*(m*(1+k+k*k)+k*k)
+            b%statistics = b%statistics+sums+8*(2*k*k+2*k*m+3*m)
+            b%thread = b%thread+sums+8*(k+k*m+2*m)
+        endif
+        ! The reader returns indices and borrows z. The Gram and RHS blocks are read in succession.
+        b%reader = 4_int64*rows+8*k+max(sums,8*pairs*slots,16*k*slots)
+        b%cluster = 2*b%warm+8_int64*rows+8*(k*k+m*k)
+        b%fold_slots = 4*(expanded+1_int64)
+    end function flex_fit_bytes
 
     subroutine xfsc_ctx_new( self )
         class(xfsc_ctx_t), intent(inout) :: self

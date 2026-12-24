@@ -10,7 +10,7 @@ use, intrinsic :: iso_fortran_env, only: int64, real64
 use simple_cmdline,                only: cmdline
 use simple_error,                  only: simple_exception
 use simple_node,                   only: allowance
-use simple_resource_demand,        only: demand
+use simple_resource_demand,        only: demand, byte_sum, byte_charge
 use simple_allocation_record,      only: allocation_record
 implicit none
 
@@ -39,6 +39,7 @@ type :: resource_plan
     integer                       :: team           = 0       ! threads of a lane
     integer                       :: ncores         = 0       ! the allowance's cores: the master's threads
     integer                       :: batch          = 0
+    integer                       :: master_batch   = 0
     integer                       :: at_once        = 0       ! the lanes that assemble a state each at once; 0: the master assembles
     integer                       :: status         = PLAN_NO_CORES
     logical                       :: l_shared       = .false. ! the GPU's memory is the host's
@@ -96,13 +97,13 @@ contains
     ! allowance) or every lane on the CPU. A lane's team is team where the command line gives it (above 0), the
     ! cores divided evenly over the lanes otherwise. The demands are a part's on a CPU lane and on a GPU lane at the
     ! lanes' team, and the master's; s_part and s_master are the safety factors of the roles; a part's batch is at
-    ! most nptcls_part. The plan does not fit when the lanes' teams outnumber the cores, when the device does not
+    ! most nptcls_part unless the owner supplies a fixed batch_capacity. The plan does not fit when the lanes' teams outnumber the cores, when the device does not
     ! hold a share for each lane or when their charged estimates exceed the headroom: the caller then asks for fewer
     ! lanes, from most_lanes down. One lane takes a given team larger than the cores as it is. assembly, at_once: the
     ! lanes assemble the run's states after their parts, at_once of them at a time, each at the demand assembly: a
     ! lane is then charged the larger of its part and its assembly
     subroutine new( self, allowed, nlanes, part_cpu, part_gpu, master, s_part, s_master, nptcls_part, l_gpu_route, team, &
-        &assembly, at_once )
+        &assembly, at_once, batch_capacity )
         use simple_defs_resources, only: RES_PARTS_PER_LANE
         use simple_defs,           only: BATCHTHRSZ
         use simple_gpu_budget,     only: gpu_runtime_reserve
@@ -116,7 +117,7 @@ contains
         logical,                 intent(in)    :: l_gpu_route
         integer,       optional, intent(in)    :: team
         class(demand), optional, intent(in)    :: assembly
-        integer,       optional, intent(in)    :: at_once
+        integer,       optional, intent(in)    :: at_once, batch_capacity
         integer(int64) :: avail, reserve
         logical        :: l_gpu
         call self%kill
@@ -130,7 +131,7 @@ contains
                 self%l_team_given = .true.
             endif
         endif
-        if( nlanes < 1 .or. self%ncores < 1 .or. (nlanes > 1 .and. nlanes * self%team > self%ncores) )then
+        if( nlanes < 1 .or. self%ncores < 1 .or. (nlanes > 1 .and. int(nlanes,int64) * self%team > self%ncores) )then
             self%status = PLAN_NO_CORES
             self%why    = 'no lane fits the cores'
             return
@@ -146,7 +147,16 @@ contains
         self%l_shared  = l_gpu .and. self%l_unified
         reserve        = gpu_runtime_reserve(allowed%shares_host())
         ! the batch: the route's preferred batch, at most the part's particles
-        self%batch     = max(1, min(nptcls_part, self%team * BATCHTHRSZ))
+        self%batch = int(max(1_int64,min(int(nptcls_part,int64),int(self%team,int64)*BATCHTHRSZ)))
+        ! Some algorithms allocate their entire batch even on the shortest shard.
+        if( present(batch_capacity) )then
+            if( batch_capacity < 1 )then
+                call self%refuse(PLAN_NO_MEMORY,'invalid batch capacity')
+                return
+            endif
+            self%batch = batch_capacity
+            self%master_batch = batch_capacity
+        endif
         if( l_gpu ) self%device_total = allowed%device_bytes()
         if( present(at_once) ) self%at_once = max(1, min(at_once, nlanes))
         call self%charges(nlanes, part_cpu, part_gpu, master, s_part, s_master, self%charged, self%charged_master, &
@@ -163,7 +173,7 @@ contains
                 return
             endif
         endif
-        if( avail < int(nlanes, int64) * self%charged )then
+        if( avail < 0 .or. self%charged > avail/nlanes .or. max(self%charged,self%charged_master) == huge(avail) )then
             self%status = PLAN_NO_MEMORY
             self%why    = 'no layout of '//int2str(nlanes)//' lanes fits the headroom: a part is charged '// &
                 &gb(self%charged)//' GB ('
@@ -212,7 +222,9 @@ contains
             &charged_device, cache_limit, assembly)
         admit = self%nlanes
         do while( admit > 0 )
-            if( headroom - charged_master >= int(admit, int64) * charged ) exit
+            if( headroom >= charged_master .and. max(charged,charged_master) < huge(headroom) )then
+                if( charged <= (headroom-charged_master)/admit ) exit
+            endif
             admit = admit - 1
         end do
         self%nadmitted = admit
@@ -233,26 +245,26 @@ contains
         integer(int64),          intent(out) :: charged, charged_master, charged_device, cache_limit
         class(demand), optional, intent(in)  :: assembly
         integer(int64) :: dev_part, asm, dev_asm
-        charged_master = charge(s_master, master%host_bytes(0, self%ncores) + &
-            &merge(master%device_bytes(0), 0_int64, self%l_unified))
+        charged_master = byte_charge(s_master, byte_sum(master%host_bytes(self%master_batch, self%ncores), &
+            &merge(master%device_bytes(self%master_batch), 0_int64, self%l_unified)))
         charged_device = 0_int64
         cache_limit    = 0_int64
         if( self%l_gpu )then
             dev_part       = part_gpu%device_bytes(self%batch)
             cache_limit    = gpu_cache_cap(dev_part)
-            charged_device = charge(s_part, dev_part) + cache_limit
-            charged        = charge(s_part, part_gpu%host_bytes(self%batch, self%team))
-            if( self%l_shared ) charged = charged + charged_device
+            charged_device = byte_sum(byte_charge(s_part, dev_part), cache_limit)
+            charged        = byte_charge(s_part, part_gpu%host_bytes(self%batch, self%team))
+            if( self%l_shared ) charged = byte_sum(charged, charged_device)
         else
-            charged = charge(s_part, part_cpu%host_bytes(self%batch, self%team))
+            charged = byte_charge(s_part, part_cpu%host_bytes(self%batch, self%team))
         endif
         if( .not. present(assembly) ) return
         if( self%at_once < 1 .or. nlanes < 1 ) return
-        asm = charge(s_master, assembly%host_bytes(0, self%team))
+        asm = byte_charge(s_master, assembly%host_bytes(0, self%team))
         if( self%l_shared )then
             ! a lane's pass takes no more of the device than its share among those that assemble at once
-            dev_asm = min(charge(s_master, assembly%device_bytes(0)), gpu_share_bytes(self%device_total, self%at_once, .true.))
-            asm     = asm + (int(self%at_once, int64) * dev_asm + int(nlanes - 1, int64)) / int(nlanes, int64)
+            dev_asm = min(byte_charge(s_master, assembly%device_bytes(0)), gpu_share_bytes(self%device_total, self%at_once, .true.))
+            asm = byte_sum(asm, (int(self%at_once,int64)*dev_asm + int(nlanes-1,int64))/nlanes)
         endif
         charged = max(charged, asm)
     end subroutine charges
@@ -389,6 +401,7 @@ contains
         self%team           = 0
         self%ncores         = 0
         self%batch          = 0
+        self%master_batch   = 0
         self%at_once        = 0
         self%status         = PLAN_NO_CORES
         self%l_shared       = .false.
@@ -405,13 +418,6 @@ contains
         if( cline%get_iarg('nparts') /= 0 ) return
         if( cline%defined('ncunits') ) THROW_HARD('nparts=0 estimates the parts and runs them all at once: leave ncunits out')
     end subroutine check_plan_keys
-
-    ! safety times bytes
-    pure integer(int64) function charge( s, nbytes )
-        real,           intent(in) :: s
-        integer(int64), intent(in) :: nbytes
-        charge = int(real(max(1.0, s), real64) * real(max(0_int64, nbytes), real64), int64)
-    end function charge
 
     ! bytes in GB of 10^9, one decimal
     function gb( nbytes ) result( str )

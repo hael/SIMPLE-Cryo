@@ -12,10 +12,226 @@ integer(int64), parameter :: GB = 1000000000_int64
 
 contains
 
+    subroutine test_flex_cpu_plan
+        use simple_flex_demand, only: flex_partition_valid, plan_flex_cpu, admit_flex_cpu
+        use simple_parameters,  only: parameters
+        class(parameters), allocatable :: params
+        type(allowance)         :: allowed
+        type(resource_plan)     :: plan
+        type(demand)            :: worker, master
+        type(allocation_record) :: rec
+        integer                 :: i, rows(2), pinds(400), eo(400)
+        integer(int64)          :: room
+        character(len=:), allocatable :: why
+        logical :: valid
+        allocate(params)
+        params%box = 180
+        params%box_crop = 64
+        params%smpd = 2.055
+        params%smpd_crop = 5.78
+        params%lp = 16.
+        params%nthr = 24
+        params%rec_states = 'no'
+        params%pgrp = 'c1'
+        pinds = [(i,i=1,400)]
+        eo = mod(pinds,2)
+        valid = flex_partition_valid(pinds(1:199),eo(1:199),1,rows,why)
+        call assert_true(.not. valid,'global half below 100')
+        valid = flex_partition_valid(pinds,eo,100,rows,why)
+        call assert_true(valid .and. all(rows==2),'two rows per half on a short shard')
+        valid = flex_partition_valid(pinds,eo,101,rows,why)
+        call assert_true(.not. valid,'near-empty mod-4 shard')
+        call make_case(24,192*GB,0_int64,0,0_int64,.false.,0,0,allowed,worker,master)
+        call plan_flex_cpu(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%lanes()==4 .and. plan%lane_threads()==6,'even FLEX team')
+        room = plan%charged_master + 2*plan%charged
+        call assert_int(2,admit_flex_cpu(plan,room,worker,master,0_int64,0_int64),'four fixed lists on two lanes')
+        call assert_int(1,admit_flex_cpu(plan,room,worker,master,0_int64,1_int64),'waiting pool is not all reusable')
+        call assert_int(0,admit_flex_cpu(plan,room,worker,master,room,0_int64),'retained master exceeds its budget')
+        call assert_int(4,plan%parts(),'readmission keeps all lists')
+        call plan%allocation(rec)
+        call assert_true(rec%host_bytes()==plan%lane_host_bytes() .and. rec%batch_size()==500,'planned FLEX JOB')
+        call assert_int(0,admit_flex_cpu(plan,plan%charged_master,worker,master,0_int64,0_int64),'no room beside master')
+        call assert_int(4,admit_flex_cpu(plan,192*GB,worker,master,0_int64,0_int64),'never grow past initial lanes')
+        eo(1:100) = 0
+        valid = flex_partition_valid(pinds,eo,4,rows,why)
+        call assert_true(.not. valid,'explicit degenerate eo shard')
+        call plan_flex_cpu(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%lanes()==3 .and. plan%lane_threads()==8,'retry with fewer lanes')
+        eo = mod(pinds,2)
+        pinds(1:100) = [(4*i,i=1,100)]
+        pinds(101:400) = [(400+i,i=1,300)]
+        valid = flex_partition_valid(pinds,eo,4,rows,why)
+        call assert_true(.not. valid,'skewed original indices even with balanced eo')
+        call plan_flex_cpu(params,allowed,pinds,eo,10,4,6,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%lanes()==3 .and. plan%lane_threads()==6,'retry keeps explicit team')
+        call make_case(24,192*GB,0_int64,0,0_int64,.false.,4,0,allowed,worker,master)
+        call plan_flex_cpu(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%parts()==1 .and. plan%lane_threads()==4,'capped CPU lane')
+        call make_case(24,GB,GB,0,0_int64,.false.,0,0,allowed,worker,master)
+        call plan_flex_cpu(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_true(.not. plan%fits(),'no host memory refuses FLEX')
+        call plan%kill
+        call worker%kill
+        call master%kill
+        call rec%kill
+        call allowed%kill
+    end subroutine test_flex_cpu_plan
+
+    subroutine test_flex_rounds
+        use simple_flex_pca_coupled_op, only: flex_lattice_shape
+        use simple_flex_demand,         only: build_flex_demand, flex_device_fits
+        use simple_flex_pca_rounds,     only: flex_round_shape, flex_fit_shape
+        use simple_flex_pca_fit_types,  only: flex_host_storage, flex_fit_bytes
+        use simple_flex_estep_device,   only: flex_estep_fit
+        use simple_flex_insert_device,  only: flex_insert_lattice_fit
+        use simple_flex_solve_device,   only: flex_solve_fit
+        use simple_gpu_budget,          only: gpu_runtime_reserve, gpu_cache_cap
+        type(flex_round_shape)  :: s
+        type(flex_host_storage) :: b
+        type(resource_plan)     :: plan
+        type(allowance)         :: allowed
+        type(demand)            :: cpu, gpu, master
+        type(allocation_record) :: rec
+        integer(int64)          :: card, dev, biggest, resident, scratch, insert, need, buffer, host, exact, bound
+        integer                 :: i, j, slots, expanded
+        logical                 :: unified, ok
+        write(*,'(A)') 'test_flex_rounds'
+        ! Shapes observed with the same 10k selection and two working boxes. Rows on
+        ! a worker are local, the direction counts remain those of the full selections.
+        do i = 1, 2
+            s = flex_round_shape(nfits=2,part=1,team=12,box=180,crop=merge(64,96,i==1),plane=329420)
+            if( i == 1 )then
+                s%fit = flex_fit_shape(rank=10,rows=2500,slots=294320,expanded=580235,mixture=16,dirs=1000, &
+                    &polar=368,rings=23,low=431,area=1128,band=6,lattice=28709332,packed=176592000, &
+                    &accum=348141000,bank=37712000,bank_thread=35928)
+            else
+                s%fit = flex_fit_shape(rank=10,rows=2500,slots=1240596,expanded=2459167,mixture=16,dirs=1000, &
+                    &polar=1140,rings=39,low=1189,area=3160,band=11,lattice=107701396,packed=744357600, &
+                    &accum=1475500200,bank=110088000,bank_thread=110100)
+            endif
+            associate( a=>s%fit(1) )
+                call flex_lattice_shape(s%crop,5.78,merge(22,38,i==1),10,slots,expanded,host)
+                call assert_true(slots == a%slots .and. expanded == a%expanded .and. host == a%lattice, &
+                    &'preflight agrees with recorded FLEX lattice')
+                b = flex_fit_bytes(s%crop,a%rank,a%rows,a%mixture,a%slots,a%expanded)
+                call assert_true(b%packed == a%packed .and. b%accum == a%accum,'both halves match allocated packed and expanded sums')
+                call assert_true(b%warm == 200000 .and. b%thread == 20268 .and. b%batch == 892,'latent rows and moments')
+                call build_flex_demand(s,'worker',.false.,cpu,biggest,ok)
+                call assert_true(ok .and. cpu%device_bytes(500) == 0,'CPU FLEX has no device charge')
+                host = cpu%host_bytes(500,12)
+                call assert_true(host-cpu%host_bytes(499,12) == 131040+329420+2*892,'worker batch uses allocated images and planes')
+                s%fit(2)%bank = 0
+                call build_flex_demand(s,'worker',.false.,cpu,biggest,ok)
+                call assert_true(ok .and. host == cpu%host_bytes(500,12),'polar size predicted before allocation')
+                s%fit(2)%bank = a%bank-1
+                call build_flex_demand(s,'worker',.false.,cpu,biggest,ok)
+                call assert_true(.not. ok,'wrong second polar bank size detected')
+                s%fit(2)%bank = a%bank
+                call build_flex_demand(s,'worker',.false.,cpu,biggest,ok)
+                call build_flex_demand(s,'worker',.true.,gpu,biggest,ok)
+                call assert_true(ok,'GPU worker shape')
+                dev = gpu%device_bytes(500)
+                call flex_insert_lattice_fit(s%crop,10,a%slots,-1_int64,-1_int64,ok,insert,buffer)
+                resident = 0
+                scratch = 0
+                call flex_estep_fit(s%crop,11,1000,a%polar,a%rings,a%area,a%low,500,resident,scratch,buffer,ok)
+                call assert_true(ok .and. dev == insert+2*resident+scratch .and. biggest == buffer, &
+                    &'two insertion slots and two banks share one workspace')
+                call flex_insert_lattice_fit(s%crop,10,a%slots,insert-1,buffer,ok,need,bound)
+                call assert_true(.not. ok,'insertion one byte short at dispatch')
+                s%nfits = 1
+                call build_flex_demand(s,'worker',.true.,master,bound,ok)
+                call assert_true(ok .and. master%device_bytes(500) == dev-resident,'joint releases exactly one model bank')
+                s%nfits = 2
+                s%part = 0
+                s%team = 24
+                s%fit%rows = 5000
+                call build_flex_demand(s,'solve',.true.,master,bound,ok)
+                call assert_true(ok,'master solver shape')
+                call flex_solve_fit(s%crop,10,a%slots,-1_int64,-1_int64,ok,need,buffer)
+                call assert_true(ok .and. bound == buffer .and. master%device_bytes(500) == need,'solves are serial')
+                write(*,'(a,i0,3(a,i0))') 'FLEX crop ',s%crop,', paired worker device ',dev,', largest ',biggest,', solve ',need
+                call build_flex_demand(s,'barrier',.false.,master,bound,ok)
+                host = master%host_bytes(500,24)
+                call build_flex_demand(s,'fold',.false.,master,bound,ok)
+                call assert_true(master%host_bytes(500,24)-host == b%reader+10000,'one ordered reader with global row bound')
+                s%device_held = GB
+                call build_flex_demand(s,'barrier',.false.,master,bound,ok)
+                call assert_true(master%device_bytes(500)==GB,'master device retention is separate from its later solve')
+                s%device_held = 0
+                s%entry = 6*GB
+                s%idle = GB
+                call build_flex_demand(s,'barrier',.false.,master,bound,ok)
+                call assert_true(master%host_bytes(500,24)==7*GB,'master retention and idle pool charged once')
+            end associate
+            do j = 1, 2
+                unified = j == 1
+                card = 2*(gpu_runtime_reserve(unified)+dev+gpu_cache_cap(dev))
+                call assert_true(flex_device_fits(gpu,biggest,card,biggest,2,unified),'exact device and single buffer')
+                call assert_true(.not. flex_device_fits(gpu,biggest,card-1,biggest,2,unified),'device one byte short')
+                call assert_true(.not. flex_device_fits(gpu,biggest,card,biggest-1,2,unified),'buffer one byte short')
+                call assert_true(.not. flex_device_fits(gpu,biggest,-1_int64,biggest,2,unified),'unknown device')
+                call assert_true(.not. flex_device_fits(gpu,biggest,card,-1_int64,2,unified),'unknown allocation limit')
+                call make_case(24,192*GB,0_int64,1,card,unified,0,-1,allowed,cpu,master)
+                call plan%new(allowed,2,cpu,gpu,master,1.,1.,7,.true.,team=12,batch_capacity=MAXIMGBATCHSZ)
+                call assert_true(plan%fits(),'two FLEX lanes fit exactly')
+                call plan%allocation(rec)
+                call assert_int(500,rec%batch_size(),'short FLEX shard keeps full allocation in JOB')
+                call assert_true(rec%cache_bytes()==gpu_cache_cap(dev),'cache charged once')
+                host = gpu%host_bytes(500,12)+merge(dev+gpu_cache_cap(dev),0_int64,unified)
+                call assert_true(plan%charged == host,'shared device charged to host only on unified nodes')
+                exact = plan%charged_master+2*host
+                call assert_int(2,plan%admit(exact,cpu,gpu,master,1.,1.),'exact host headroom')
+                call assert_int(1,plan%admit(exact-1,cpu,gpu,master,1.,1.),'one byte short admits one lane')
+                call make_case(24,192*GB,0_int64,1,card-1,unified,0,-1,allowed,cpu,master)
+                call plan%new(allowed,2,cpu,gpu,master,1.,1.,7,.true.,team=12,batch_capacity=MAXIMGBATCHSZ)
+                call assert_true(.not. plan%fits(),'plan rejects short device')
+                call plan%new(allowed,2,cpu,gpu,master,1.,1.,7,.false.,team=12)
+                call plan%allocation(rec)
+                call assert_int(7,rec%batch_size(),'existing batch default')
+                call plan%new(allowed,2,cpu,gpu,master,1.,1.,7,.false.,batch_capacity=0)
+                call assert_true(.not. plan%fits(),'invalid capacity refused')
+            end do
+            s%part = 1
+            s%held = huge(s%held)
+            call build_flex_demand(s,'worker',.false.,cpu,biggest,ok)
+            call assert_true(.not. ok,'overflowing worker total refused')
+            s%held = 0
+            s%fit(2)%packed = 0
+            s%fit(2)%slots = huge(1)
+            call build_flex_demand(s,'worker',.true.,gpu,biggest,ok)
+            call assert_true(.not. ok,'bad second slot refuses whole worker')
+            call flex_insert_lattice_fit(huge(1),huge(1),huge(1),GB,GB,ok,need,buffer)
+            call assert_true(.not. ok,'overflow in tile dimensions refused')
+            resident = huge(resident)
+            call flex_estep_fit(64,11,1000,368,23,1128,431,500,resident,scratch,buffer,ok)
+            call assert_true(.not. ok,'bank sum cannot wrap')
+        end do
+        call cpu%kill
+        call gpu%kill
+        call master%kill
+        call plan%kill
+        call allowed%kill
+    end subroutine test_flex_rounds
+
+    subroutine test_capacity_overflow()
+        type(demand) :: d
+        call d%new('overflow')
+        call d%add_host('large', 2_int64**62, DEMAND_PER_PTCL)
+        call assert_true(d%host_bytes(2,1) == huge(0_int64), 'batch product overflow cannot make room')
+        call d%add_host('more', huge(0_int64), DEMAND_FIXED)
+        call assert_true(d%host_bytes(1,1) == huge(0_int64), 'demand sum saturates')
+        call d%kill
+    end subroutine test_capacity_overflow
+
     module subroutine run_all_resource_plan_tests()
         write(*,'(A)') '**** running all resource plan tests ****'
         call test_survey
         call test_demand
+        call test_capacity_overflow
+        call test_flex_cpu_plan
+        call test_flex_rounds
         call test_sizes
         call test_plan_table
         call test_given_team

@@ -1,11 +1,12 @@
 !@descr: flex_pca mode=tree: the FLEX state tree, driving flex_pca and refine3D per node
 module simple_commanders_flex_tree
-use simple_commanders_api,      only: builder, cmdline, commander_base, parameters, simple_end
+use simple_commanders_api,      only: builder, cmdline, commander_base, parameters, simple_end, simple_exception
 use simple_commanders_flex_pca, only: commander_flex_pca, apply_flex_pca_defaults
 implicit none
 
 public :: commander_flex_tree
 private
+#include "simple_local_flags.inc"
 
 type, extends(commander_base) :: commander_flex_tree
   contains
@@ -26,6 +27,9 @@ contains
         type(commander_rec3D),     target      :: xrec3D
         type(parameters) :: params
         type(builder)    :: build
+        if( cline%defined('nparts') )then
+            if( cline%get_iarg('nparts') == 0 ) THROW_HARD('flex_pca nparts=0 requires mode=single')
+        endif
         call apply_flex_pca_defaults(cline)
         strategy = create_flex_tree_strategy(cline)
         call strategy%set_runners(xflex, xrefine3D, xrec3D)

@@ -1,12 +1,13 @@
 !@descr: FLEX insertion of a batch into the two halves of one fit and retrieval of its packed sums
 module simple_flex_insert_device
 use, intrinsic :: iso_fortran_env, only: int64, real64
+use simple_defs,                   only: MAXIMGBATCHSZ
 use simple_gpu_array_device,       only: gpu_array
 implicit none
 private
 public :: flex_insert_device, flex_insert_source, flex_insert_tile
 
-public :: flex_insert_fit, FLEX_INSERT_SAMPLES
+public :: flex_insert_lattice_fit, flex_insert_fit, FLEX_INSERT_SAMPLES
 
 ! Keep sample numbers exactly representable in the float32 tap buffer.
 integer, parameter :: FLEX_INSERT_SAMPLES = 524288
@@ -92,20 +93,40 @@ contains
         !$omp end parallel do
     end subroutine add_packed
 
-    ! Bound the live pass for two fits. Each can hold the previous and next
-    ! packed sums, offsets, taps, samples, channel scales and three dimensions.
-    pure subroutine flex_insert_fit( width, slots, samples, taps, particles, room, largest, fits, need )
-        integer,        intent(in)  :: width, slots, samples, taps, particles
+    ! The same tile, addressing and two-slot reservation at planning and at dispatch.
+    pure subroutine flex_insert_lattice_fit( box, k, npk, room, largest, fits, need, buffer )
+        integer,        intent(in)  :: box, k, npk
         integer(int64), intent(in)  :: room, largest
         logical,        intent(out) :: fits
-        integer(int64), intent(out) :: need
+        integer(int64), intent(out) :: need, buffer
+        integer(int64) :: width
+        fits = .false.
+        need = 0
+        buffer = 0
+        if( min(box,k,npk) < 1 .or. (box+1_int64)**2 > FLEX_INSERT_SAMPLES ) return
+        width = int(k,int64)*(k+1_int64)/2+2_int64*k
+        if( max(width,2_int64*npk) > huge(1) ) return
+        call flex_insert_fit(int(width),2*npk,FLEX_INSERT_SAMPLES,27*FLEX_INSERT_SAMPLES, &
+            &MAXIMGBATCHSZ,room,largest,fits,need,buffer)
+    end subroutine flex_insert_lattice_fit
+
+    ! Bound the live pass for two fits. Each can hold the previous and next
+    ! packed sums, offsets, taps, samples, channel scales and three dimensions.
+    pure subroutine flex_insert_fit( width, slots, samples, taps, particles, room, largest, fits, need, buffer )
+        integer,                  intent(in)  :: width, slots, samples, taps, particles
+        integer(int64),           intent(in)  :: room, largest
+        logical,                  intent(out) :: fits
+        integer(int64),           intent(out) :: need
+        integer(int64), optional, intent(out) :: buffer
         integer(int64) :: buffers(6)
+        if( present(buffer) ) buffer = 0
         fits = .false.
         need = 0_int64
         if( min(width,slots,samples,taps,particles) < 1 .or. samples > FLEX_INSERT_SAMPLES ) return
         buffers = [int(width,int64)*slots, int(slots,int64)+1, 2_int64*taps, 4_int64*samples, &
             &int(width,int64)*particles, 3_int64]
         if( maxval(buffers) > huge(1)-255 ) return
+        if( present(buffer) ) buffer = 4_int64*maxval(buffers)
         need = 8_int64*(sum(buffers)+buffers(1))
         fits = (room < 0 .or. need <= room) .and. (largest < 0 .or. 4_int64*maxval(buffers) <= largest)
     end subroutine flex_insert_fit

@@ -7,6 +7,7 @@ use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_PTCL
 implicit none
 
 public :: refine3D_part_demand, refine3D_master_demand, refine3D_state_demand, refine3D_final_demand
+public :: add_assembly, add_rec_part
 public :: plan_refine3D, admit_refine3D, plan_children, plan_allowed, looks_at_gpu
 public :: plan_refine3D_starts, plan_starts_allowed
 private

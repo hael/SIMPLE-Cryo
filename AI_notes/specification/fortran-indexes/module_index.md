@@ -5496,6 +5496,7 @@ Private symbols:
 - `check_betagal` — subroutine
 - `check_blob_modes` — subroutine
 - `check_case` — subroutine
+- `check_cluster_team` — subroutine
 - `check_cube` — subroutine
 - `check_dense_refinement` — subroutine
 - `check_device_cube` — subroutine
@@ -9073,6 +9074,63 @@ Private symbols:
 - `check_operator` — subroutine
 
 ---
+## Module: simple_flex_demand
+
+Files:
+- `main/resources/simple_flex_demand.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_defs`
+- `simple_defs_resources`
+- `simple_flex_estep_device`
+- `simple_flex_insert_device`
+- `simple_flex_lattice_volume`
+- `simple_flex_pca_coupled_op`
+- `simple_flex_pca_deconv`
+- `simple_flex_pca_embed`
+- `simple_flex_pca_fit_types`
+- `simple_flex_pca_plane_cache`
+- `simple_flex_pca_polar`
+- `simple_flex_pca_rounds`
+- `simple_flex_pca_stages`
+- `simple_flex_probe_fit`
+- `simple_flex_reconstructor_latent_ops`
+- `simple_flex_solve_device`
+- `simple_gpu_budget`
+- `simple_map_reduce`
+- `simple_matcher_ptcl_io`
+- `simple_memory_monitor`
+- `simple_node`
+- `simple_parameters`
+- `simple_qsys_process_pool`
+- `simple_qsys_resident_lane`
+- `simple_refine3d_demand`
+- `simple_resource_demand`
+- `simple_resource_plan`
+- `simple_resource_records`
+- `simple_string_utils`
+- `simple_syslib`
+- `simple_timer`
+
+Public symbols:
+- `admit_flex_cpu` — function
+- `build_flex_demand` — subroutine
+- `finish_flex_records` — subroutine
+- `flex_device_fits` — function
+- `flex_partition_valid` — function
+- `plan_flex_cpu` — subroutine
+- `start_flex_records` — subroutine
+
+Private symbols:
+- `assembly_bytes` — function
+- `current_bytes` — function
+- `report_interval` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `plan_flex_cpu::consider` — subroutine
+
+---
 ## Module: simple_flex_estep_device
 
 Files:
@@ -9226,11 +9284,13 @@ Files:
 
 Uses:
 - `iso_fortran_env`
+- `simple_defs`
 - `simple_gpu_array_device`
 
 Public symbols:
 - `flex_insert_device` — type
 - `flex_insert_fit` — subroutine
+- `flex_insert_lattice_fit` — subroutine
 - `flex_insert_source` — type
 - `flex_insert_tile` — type
 
@@ -9326,6 +9386,7 @@ Files:
 - `main/flex/fit/simple_flex_lattice_volume.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_core_module_api`
 - `simple_image`
 - `simple_rec_lattice`
@@ -9333,6 +9394,7 @@ Uses:
 
 Public symbols:
 - `flex_lattice_volume` — type
+- `flex_prepare_bytes` — function
 
 Private symbols:
 - `apply_shell_filter` — subroutine
@@ -9544,7 +9606,10 @@ Uses:
 
 Public symbols:
 - `flex_coupled_op` — type
+- `flex_lattice_shape` — subroutine
+- `flex_solve_host_bytes` — subroutine
 - `flex_support_environment` — type
+- `flex_tile_bytes` — function
 - `test_flex_coupled_operator` — subroutine
 - `test_flex_coupled_operator` — subroutine
 - `test_flex_gather_adjoint` — subroutine
@@ -9563,6 +9628,7 @@ Private symbols:
 - `alloc_rhs_packed` — subroutine
 - `apply_operator` — subroutine
 - `apply_precond` — subroutine
+- `band_limit` — function
 - `bandlimit_img` — subroutine
 - `build_lists` — subroutine
 - `bytes_accum` — function
@@ -9599,6 +9665,7 @@ Private symbols:
 - `insert_tiles` — subroutine
 - `is_ready` — function
 - `kill` — subroutine
+- `lattice_bytes` — function
 - `native_shell` — function
 - `new` — subroutine
 - `pack_tile` — subroutine
@@ -9668,6 +9735,7 @@ Files:
 - `main/flex/states/simple_flex_pca_deconv.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_core_module_api`
 - `simple_linalg`
 - `simple_xd_gmm`
@@ -9675,6 +9743,7 @@ Uses:
 Public symbols:
 - `calibrate_noise_scale` — subroutine
 - `deconvolve_latent` — subroutine
+- `flex_deconv_bytes` — function
 
 Private symbols:
 - `noise_and_projection` — subroutine
@@ -9708,6 +9777,7 @@ Files:
 - `main/flex/fit/simple_flex_pca_embed.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_builder`
 - `simple_core_module_api`
 - `simple_flex_pca_artifacts`
@@ -9730,6 +9800,8 @@ Uses:
 
 Public symbols:
 - `embed_latents_with_contrast` — subroutine
+- `flex_embed_bytes` — function
+- `flex_latent_bytes` — function
 
 Private symbols:
 - `read_embed_stats_part` — subroutine
@@ -9804,6 +9876,7 @@ Files:
 - `main/flex/fit/simple_flex_pca_fit_types.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_core_module_api`
 - `simple_flex_gpu_pass`
 - `simple_flex_pca_crossfsc`
@@ -9816,10 +9889,12 @@ Uses:
 Public symbols:
 - `cleanup_plane` — subroutine
 - `flex_fit` — type
+- `flex_fit_bytes` — function
 - `flex_fit_diag` — type
 - `flex_fit_history` — type
 - `flex_fit_iter` — type
 - `flex_fit_spec` — type
+- `flex_host_storage` — type
 - `flex_probe_part` — type
 - `probe_part_borrow` — subroutine
 - `probe_part_restore` — subroutine
@@ -9949,6 +10024,8 @@ Uses:
 
 Public symbols:
 - `flex_pca_plane_cache` — type
+- `plane_cache_applicable` — function
+- `plane_cache_bytes` — function
 - `plane_cache_contract_header` — function
 - `plane_cache_master_matches` — function
 - `plane_cache_worker_matches` — function
@@ -9963,7 +10040,6 @@ Private symbols:
 - `open_for_read` — subroutine
 - `path_hash` — function
 - `plane_cache_adopt` — subroutine
-- `plane_cache_applicable` — function
 - `plane_cache_dir` — function
 - `plane_cache_ensure` — subroutine
 - `plane_cache_fill` — subroutine
@@ -9992,10 +10068,10 @@ Uses:
 
 Public symbols:
 - `flex_plane_store` — type
+- `plane_bytes` — function
 
 Private symbols:
 - `all_held` — function
-- `plane_gb` — function
 - `plane_store_adopt_cache` — subroutine
 - `plane_store_cache_in_use` — function
 - `plane_store_enable` — subroutine
@@ -10038,6 +10114,7 @@ Files:
 - `main/flex/fit/simple_flex_pca_polar.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_core_module_api`
 - `simple_flex_lattice_volume`
 - `simple_flex_reconstructor_latent_ops`
@@ -10045,6 +10122,7 @@ Uses:
 - `simple_rec_samples`
 
 Public symbols:
+- `flex_bank_bytes` — subroutine
 - `flex_polar_bank` — type
 - `polar_assign_directions` — subroutine
 - `polar_grid_build` — subroutine
@@ -10053,6 +10131,8 @@ Public symbols:
 - `polar_project_recs` — subroutine
 - `polar_relative_inplane` — subroutine
 - `polar_sample_particle_fused` — subroutine
+- `polar_samples` — function
+- `polar_split` — function
 
 Private symbols:
 - `flex_polar_bank_kill` — subroutine
@@ -10152,17 +10232,24 @@ Files:
 - `main/flex/run/simple_flex_pca_rounds.f90`
 
 Uses:
+- `iso_fortran_env`
+- `simple_builder`
+- `simple_cmdline`
 - `simple_core_module_api`
 - `simple_flex_pca_artifacts`
 - `simple_flex_pca_stages`
 - `simple_parameters`
+- `simple_timer`
 
 Public symbols:
+- `flex_fit_shape` — type
 - `flex_pca_rounds` — type
 - `flex_pca_rounds_shmem` — type
+- `flex_round_shape` — type
 
 Private symbols:
 - `plan_iface` — subroutine
+- `report_iface` — subroutine
 - `rounds_distributed` — function
 - `rounds_is_master` — function
 - `rounds_is_worker` — function
@@ -10199,6 +10286,7 @@ Files:
 - `main/flex/run/simple_flex_pca_stages.f90`
 
 Public symbols:
+- `flex_half_counts` — function
 - `flex_pca_half_of` — function
 - `flex_stage_request` — type
 
@@ -10232,18 +10320,30 @@ Files:
 - `main/strategies/parallelization/simple_flex_pca_strategy.f90`
 
 Uses:
+- `iso_fortran_env`
+- `simple_allocation_record`
 - `simple_builder`
 - `simple_cmdline`
 - `simple_core_module_api`
+- `simple_defs`
+- `simple_flex_demand`
 - `simple_flex_pca_application`
 - `simple_flex_pca_artifacts`
 - `simple_flex_pca_project_gateway`
 - `simple_flex_pca_rounds`
 - `simple_flex_pca_stages`
 - `simple_master_layout`
+- `simple_node`
 - `simple_parameters`
 - `simple_qsys_env`
 - `simple_qsys_funs`
+- `simple_qsys_lanes`
+- `simple_qsys_process_pool`
+- `simple_qsys_resident_lane`
+- `simple_resource_demand`
+- `simple_resource_plan`
+- `simple_resource_records`
+- `simple_syslib`
 
 Public symbols:
 - `create_flex_pca_strategy` — function
@@ -10251,6 +10351,8 @@ Public symbols:
 - `flex_pca_worker_strategy` — type
 
 Private symbols:
+- `admit_round` — subroutine
+- `check_cluster_layout` — subroutine
 - `cleanup_interface` — subroutine
 - `exec_interface` — subroutine
 - `finalize_interface` — subroutine
@@ -10264,6 +10366,7 @@ Private symbols:
 - `master_initialize` — subroutine
 - `master_plan_partitions` — subroutine
 - `master_run_stage` — subroutine
+- `set_worker_request` — subroutine
 - `shmem_cleanup` — subroutine
 - `shmem_execute` — subroutine
 - `shmem_finalize_run` — subroutine
@@ -10424,6 +10527,7 @@ Uses:
 - `simple_flex_pca_coupled_op`
 - `simple_flex_pca_crossfsc`
 - `simple_flex_pca_fit_types`
+- `simple_flex_pca_plane_cache`
 - `simple_flex_pca_planes`
 - `simple_flex_pca_polar`
 - `simple_flex_pca_posterior`
@@ -10446,6 +10550,8 @@ Uses:
 - `simple_test_utils`
 
 Public symbols:
+- `cov_polar_ndir` — function
+- `cov_polar_ndir` — function
 - `fit_batch` — type
 - `fit_engine_iterate` — subroutine
 - `fit_engine_iterate` — subroutine
@@ -10473,8 +10579,6 @@ Private symbols:
 - `close_probe_part_write` — subroutine
 - `cov_polar_enabled` — function
 - `cov_polar_enabled` — function
-- `cov_polar_ndir` — function
-- `cov_polar_ndir` — function
 - `device_model` — function
 - `dispatch_round` — subroutine
 - `exchange_prior` — subroutine
@@ -10525,6 +10629,7 @@ Private symbols:
 - `reduce_probe_parts` — subroutine
 - `reduce_probe_parts` — subroutine
 - `reduce_single_fit_parts` — subroutine
+- `size_bank` — subroutine
 - `subtract_mean_banded` — subroutine
 - `subtract_mean_banded` — subroutine
 - `test_paired_prior` — subroutine
@@ -10546,6 +10651,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `fit_engine_iterate::report_iteration` — subroutine
+- `fit_engine_iterate::size_iteration` — subroutine
 - `load_model::append_point` — subroutine
 
 ---
@@ -14616,15 +14722,19 @@ Files:
 
 Uses:
 - `iso_c_binding`
+- `iso_fortran_env`
 - `simple_core_module_api`
+- `simple_framed_pipe`
 - `simple_ipc_tcp_socket_helpers`
 - `simple_posix`
+- `simple_syslib`
 
 Public symbols:
 - `ipc_tcp_socket_client` — type
 
 Private symbols:
 - `connect` — subroutine
+- `disconnect` — subroutine
 - `kill` — subroutine
 - `new` — subroutine
 - `send_recv_msg` — subroutine
@@ -14660,6 +14770,7 @@ Uses:
 - `iso_c_binding`
 - `simple_core_module_api`
 - `simple_error`
+- `simple_framed_pipe`
 - `simple_ipc_tcp_socket_helpers`
 - `simple_posix`
 
@@ -14689,10 +14800,13 @@ Files:
 Uses:
 - `iso_c_binding`
 - `simple_core_module_api`
+- `simple_framed_pipe`
 - `simple_ipc_tcp_socket_client`
 - `simple_ipc_tcp_socket_helpers`
 - `simple_ipc_tcp_socket_server`
 - `simple_posix`
+- `simple_string_utils`
+- `simple_syslib`
 - `simple_test_utils`
 
 Public symbols:
@@ -14700,20 +14814,25 @@ Public symbols:
 
 Private symbols:
 - `assert_port_in_range` — subroutine
+- `count_signal` — subroutine
 - `destroy_listener_args` — subroutine
 - `init_listener_args` — subroutine
-- `listener_echo_ok_once` — subroutine
+- `listener_ok_once` — subroutine
 - `listener_ready_once` — subroutine
 - `poke_server_port` — subroutine
+- `send_signal` — subroutine
 - `test_client_send_recv_without_server_fails` — subroutine
 - `test_client_server_roundtrip` — subroutine
+- `test_client_waits_for_a_slow_reply` — subroutine
 - `test_helpers_accept_connection_invalid_fd` — subroutine
 - `test_helpers_constants` — subroutine
 - `test_helpers_fd_is_healthy_invalid_fd` — subroutine
 - `test_helpers_poll_fds_bounds_and_zero` — subroutine
+- `test_helpers_poll_interrupted_by_signal` — subroutine
 - `test_server_find_ips_and_port_range` — subroutine
 - `test_server_new_kill_lifecycle` — subroutine
 - `test_server_start_join_lifecycle` — subroutine
+- `test_sockets_close_on_exec` — subroutine
 
 ---
 ## Module: simple_is_check_assert
@@ -19406,6 +19525,7 @@ Files:
 - `utils/persistent_worker/message/simple_persistent_worker_message_task.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_defs`
 - `simple_persistent_worker_message_base`
 - `simple_persistent_worker_message_types`
@@ -19484,7 +19604,9 @@ Files:
 
 Uses:
 - `iso_c_binding`
+- `iso_fortran_env`
 - `simple_core_module_api`
+- `simple_framed_pipe`
 - `simple_ipc_tcp_socket_client`
 - `simple_ipc_tcp_socket_helpers`
 - `simple_ipc_tcp_socket_server`
@@ -19495,6 +19617,7 @@ Uses:
 - `simple_persistent_worker_message_types`
 - `simple_posix`
 - `simple_string`
+- `simple_syslib`
 
 Public symbols:
 - `forget_inherited_persistent_worker` — subroutine
@@ -19516,17 +19639,23 @@ Private symbols:
 - `worker_listener_thread` — subroutine
 
 Local symbols (enclosing procedure scope):
+- `worker_listener_thread::add_connection` — subroutine
 - `worker_listener_thread::clear_registry_entry_by_fd` — subroutine
 - `worker_listener_thread::clear_stale_registry_entry` — subroutine
 - `worker_listener_thread::count_active_workers` — function
 - `worker_listener_thread::count_effective_workers` — function
+- `worker_listener_thread::drop_connection` — subroutine
 - `worker_listener_thread::find_first_dispatchable` — function
 - `worker_listener_thread::handle_heartbeat_msg` — subroutine
 - `worker_listener_thread::handle_new_task_msg` — subroutine
 - `worker_listener_thread::handle_terminate_msg` — subroutine
 - `worker_listener_thread::handle_unknown_msg` — subroutine
+- `worker_listener_thread::is_repeated` — function
 - `worker_listener_thread::pack_task_queue` — subroutine
+- `worker_listener_thread::remember` — subroutine
 - `worker_listener_thread::send_idle_reply` — subroutine
+- `worker_listener_thread::send_reply` — subroutine
+- `worker_listener_thread::send_status` — subroutine
 - `worker_listener_thread::set_warmup_request` — subroutine
 - `worker_listener_thread::signal_ready` — subroutine
 - `worker_listener_thread::update_queue_pressure` — subroutine
@@ -19540,6 +19669,10 @@ Files:
 
 Uses:
 - `iso_c_binding`
+- `simple_framed_pipe`
+- `simple_ipc_tcp_socket_client`
+- `simple_persistent_worker_message_heartbeat`
+- `simple_persistent_worker_message_status`
 - `simple_persistent_worker_message_task`
 - `simple_persistent_worker_message_types`
 - `simple_persistent_worker_server`
@@ -19554,12 +19687,18 @@ Public symbols:
 
 Private symbols:
 - `build_test_task` — subroutine
+- `heartbeat_reply` — function
 - `run_script` — subroutine
+- `send_bytes` — subroutine
+- `status_of` — function
+- `stop_worker` — subroutine
+- `submitted` — function
 - `test_cancel_running_script` — subroutine
 - `test_claim_warmup_marks_launch_pending_and_clears_requests` — subroutine
 - `test_forget_inherited_persistent_worker` — subroutine
 - `test_get_host_ips_default_empty` — subroutine
 - `test_mark_worker_slots_launch_pending_sets_flags` — subroutine
+- `test_message_in_pieces` — subroutine
 - `test_module_defaults_and_constants` — subroutine
 - `test_new_and_kill_lifecycle` — subroutine
 - `test_new_client_only_invalid_address_rejected` — subroutine
@@ -19570,6 +19709,7 @@ Private symbols:
 - `test_queue_task_eventually_rejects_when_full` — subroutine
 - `test_queue_task_priority_requests` — subroutine
 - `test_queue_task_refuses_bad_paths` — subroutine
+- `test_repeated_submission_is_queued_once` — subroutine
 - `test_script_signals` — subroutine
 - `test_server_default_state` — subroutine
 - `test_startup_pending_prevents_duplicate_warmup_claim` — subroutine
@@ -25315,6 +25455,8 @@ Uses:
 - `simple_sym`
 
 Public symbols:
+- `add_assembly` — subroutine
+- `add_rec_part` — subroutine
 - `admit_refine3D` — function
 - `looks_at_gpu` — function
 - `plan_allowed` — subroutine
@@ -25328,10 +25470,8 @@ Public symbols:
 - `refine3D_state_demand` — subroutine
 
 Private symbols:
-- `add_assembly` — subroutine
 - `add_model_cube` — subroutine
 - `add_nu_bank` — subroutine
-- `add_rec_part` — subroutine
 - `add_reprojection` — subroutine
 - `add_sigma2` — subroutine
 - `children_part_demand` — subroutine
@@ -25971,6 +26111,9 @@ Uses:
 - `iso_fortran_env`
 
 Public symbols:
+- `byte_charge` — function
+- `byte_product` — function
+- `byte_sum` — function
 - `demand` — type
 
 Private symbols:
@@ -26006,6 +26149,13 @@ Uses:
 - `simple_defs_resources`
 - `simple_error`
 - `simple_eul_prob_tab_utils`
+- `simple_flex_demand`
+- `simple_flex_estep_device`
+- `simple_flex_insert_device`
+- `simple_flex_pca_coupled_op`
+- `simple_flex_pca_fit_types`
+- `simple_flex_pca_rounds`
+- `simple_flex_solve_device`
 - `simple_gpu_budget`
 - `simple_master_layout`
 - `simple_node`
@@ -26041,7 +26191,6 @@ Private symbols:
 - `assembling` — function
 - `assert_shares_fit` — subroutine
 - `batch_size` — function
-- `charge` — function
 - `charges` — subroutine
 - `check_case` — subroutine
 - `describe` — function
@@ -26066,9 +26215,12 @@ Private symbols:
 - `test_admission_master_device` — subroutine
 - `test_admission_sequence` — subroutine
 - `test_allocation_records` — subroutine
+- `test_capacity_overflow` — subroutine
 - `test_children_insert_band` — subroutine
 - `test_children_pcg_card` — subroutine
 - `test_demand` — subroutine
+- `test_flex_cpu_plan` — subroutine
+- `test_flex_rounds` — subroutine
 - `test_given_team` — subroutine
 - `test_lane_assembly_charge` — subroutine
 - `test_master_layout` — subroutine

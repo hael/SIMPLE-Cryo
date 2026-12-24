@@ -137,6 +137,7 @@ contains
         call simple_getcwd(root)
         CWD_GLOB = root%to_char()
         call gate%new(metrics_file)
+        call check_cluster_team(gate)
         ! two blob states, equal populations, at their true poses without shifts
         call fix%new('blob', FIX_KNOWN, 2, FLEX_PHANTOM_NPTCLS, PHANTOM_SNR, nthr, pops=[0.5, 0.5], sherr=0.)
         call fix%build
@@ -179,6 +180,22 @@ contains
         call kill_result(shared)
         call kill_result(distributed)
     end subroutine run_flex_pca_blobs_gate
+
+    ! No project: a missing worker team must stop before pickup, with no possible submission.
+    subroutine check_cluster_team( gate )
+        use simple_string_utils, only: posix_quote
+        use simple_syslib,       only: simple_getenv
+        type(test_gate), intent(inout) :: gate
+        type(string) :: root
+        integer      :: status, found
+        root = simple_getenv('SIMPLE_PATH',status)
+        if( status /= 0 ) THROW_HARD('FLEX_PCA_BLOBS needs SIMPLE_PATH')
+        call execute_command_line('SIMPLE_QSYS=slurm '//posix_quote(root%to_char()//'/bin/simple_exec')// &
+            &' prg=flex_pca mode=single nparts=4 > cluster.log 2>&1',exitstat=status)
+        call execute_command_line('grep -q "requires positive nthr on a cluster" cluster.log',exitstat=found)
+        call gate%check('SIMPLE_QSYS=slurm requires an explicit FLEX worker team',status /= 0 .and. found == 0)
+        call del_file('cluster.log')
+    end subroutine check_cluster_team
 
     subroutine run_flex_mode( tag, nparts, nthr, root, truth_a, truth_b, truth_mean, truth_diff, phantom, gate, result )
         character(len=*),       intent(in)    :: tag

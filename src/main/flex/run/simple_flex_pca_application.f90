@@ -93,11 +93,15 @@ contains
         cached = self%plane_store%cache_in_use()
         call self%bench%lap('plane cache and settings')
         call self%obtain_embedding(params, build, rounds)
+        if( associated(rounds%report) ) call rounds%report(rounds%sizes,'embedding')
         call self%bench%lap('deconvolved readouts')
         call self%infer_states(params, build, cline)
         call self%bench%lap('placement and pruning')
+        if( associated(rounds%report) ) call rounds%report(rounds%sizes,'states')
+        if( self%sess%l_state_rec ) rounds%sizes%states = self%sess%states%nstates
         call self%publish(params, build, rounds)
         call self%bench%lap('manifest')
+        if( associated(rounds%report) ) call rounds%report(rounds%sizes,'publication')
         particles = self%sess%sel%nptcls
         ncomp = self%sess%model%ncomp
         nstates = self%sess%states%nstates
@@ -154,8 +158,11 @@ contains
             sess%l_resume       = cline%defined('infile')
             sess%l_paired_states = .false.
             sess%l_pop_floor     = .false.
+            sess%neigs_req  = max(1, min(48, params%neigs))
+            ! npreimages = the state ceiling (>= MIN_NSTATES)
+            sess%states%nstates = max(MIN_NSTATES, params%npreimages)
             ! distributed master: one particle-index list per part, shipped as pindfile= (no-op otherwise)
-            call rounds%plan_partitions(params, sess%sel%pinds)
+            call rounds%plan_partitions(params, build, cline, sess%sel%pinds, sess%neigs_req, sess%states%nstates)
             call self%bench%lap('selection and partitioning')
             call load_and_validate_sigma(params, build, cline, sess%sigma_loaded, rounds=rounds)
             call self%bench%lap('sigma')
@@ -166,9 +173,6 @@ contains
             if( .not. rounds%distributed() .and. .not. rounds%is_worker() )then
                 call self%plane_store%enable(build%spproj_field%get_noris())
             endif
-            sess%neigs_req  = max(1, min(48, params%neigs))
-            ! npreimages = the state ceiling (>= MIN_NSTATES)
-            sess%states%nstates = max(MIN_NSTATES, params%npreimages)
             ! the minimum effective sample size of a delivered state: the occupancy floor that decides
             ! whether a state is reconstructed at all
             sess%min_neff = max(20, min(sess%sel%nptcls, params%min_neff))
@@ -220,7 +224,7 @@ contains
                 ! two disjoint mod-4-half fits advanced by one shared loop, merged, axis-weighted
                 ! and refit over the full set (combine-then-refit: no restart, frozen rank and axes). The
                 ! full-selection mean built above is not consumed: each fit scales its own.
-                if( rounds%nparts() > 1 )then
+                if( rounds%distributed() )then
                     write(logfhandle,'(A,I0,A)') '>>> FLEX_PCA PAIRED DISTRIBUTED: ', &
                         &rounds%nparts(), ' parts, one part per worker per iteration'
                     call flush(logfhandle)
@@ -403,7 +407,7 @@ contains
                 call write_discrete_state_project(build%spproj, sess%sel%pinds, sess%states%labels, sess%states%nstates, params%projfile)
                 call self%bench%lap('tables and project')
                 if( sess%l_state_rec )then
-                    call deliver_state_maps(params, build, sess%states%nstates, rounds%nparts())
+                    call deliver_state_maps(params, build, sess%states%nstates, rounds)
                     call self%bench%lap('state map delivery')
                 endif
             endif

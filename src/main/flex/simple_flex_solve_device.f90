@@ -55,12 +55,14 @@ contains
     ! A transform batch spans at most k channels. Count the resident tables, packed inputs,
     ! two copies of the Gram bank while joining batches, twelve native fields and scratch
     ! for a forward/inverse pair (including the stride copies and complex casts).
-    pure subroutine flex_solve_fit( box, k, slots, room, largest, fits, need )
-        integer,        intent(in)  :: box, k, slots
-        integer(int64), intent(in)  :: room, largest
-        logical,        intent(out) :: fits
-        integer(int64), intent(out) :: need
+    pure subroutine flex_solve_fit( box, k, slots, room, largest, fits, need, buffer )
+        integer,                  intent(in)  :: box, k, slots
+        integer(int64),           intent(in)  :: room, largest
+        logical,                  intent(out) :: fits
+        integer(int64),           intent(out) :: need
+        integer(int64), optional, intent(out) :: buffer
         integer(int64) :: n, m, half, pairs, dense, packed, batch, biggest
+        if( present(buffer) ) buffer = 0
         fits = .false.
         need = 0_int64
         if( min(box,k,slots) < 1 .or. mod(box,2) /= 0 ) return
@@ -74,6 +76,7 @@ contains
         packed = pairs*slots
         batch = m*k
         biggest = 4*max(dense,packed,2*batch,2_int64*k*(slots+1_int64))
+        if( present(buffer) ) buffer = biggest
         need = 4*(2*dense + 2*packed + 2_int64*k*slots + 12*n*k + 2*half + m + 24*batch)
         fits = (room < 0 .or. need <= room) .and. (largest < 0 .or. biggest <= largest)
     end subroutine flex_solve_fit

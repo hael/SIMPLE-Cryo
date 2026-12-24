@@ -3,7 +3,7 @@ module simple_flex_bench
 use simple_defs,            only: dp, L_BENCH_GLOB
 use simple_timer,           only: timer_int_kind, clock_count, tdiff
 use simple_bench_io,        only: open_bench_report, load_average
-use simple_syslib,          only: get_peak_rss_bytes
+use simple_syslib,          only: get_peak_rss_bytes, get_process_id
 use simple_matcher_ptcl_io, only: ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since
 use simple_parameters,      only: parameters
 use simple_flex_pca_rounds, only: flex_pca_rounds
@@ -121,6 +121,9 @@ contains
             write(u,'(a,i0)') 'parts : ', rounds%nparts()
             write(u,'(a)') 'role : '//merge('master','shared', rounds%distributed())
         endif
+        write(u,'(a,i0)') 'PID : ', get_process_id()
+        if( rounds%is_worker() ) write(u,'(a,i0)') 'part : ', params%part
+        if( present(iter) ) write(u,'(a,i0)') 'iteration : ', iter
         write(u,'(a,i0)') 'threads : ', params%nthr
         write(u,'(a,i0)') 'native box : ', params%box
         write(u,'(a,i0)') 'working box : ', params%box_crop

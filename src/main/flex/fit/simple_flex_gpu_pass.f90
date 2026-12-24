@@ -1,14 +1,14 @@
 !@descr: FLEX fit route, one session from paired setup through embedding, and the devices borrowed by the fits
 module simple_flex_gpu_pass
 use, intrinsic :: iso_fortran_env,     only: int64
-use simple_defs,                       only: logfhandle, MAXIMGBATCHSZ
+use simple_defs,                       only: logfhandle
 use simple_error,                      only: simple_exception
 use simple_compute_route,              only: compute_route
 use simple_gpu_open,                   only: open_gpu_route
 use simple_gpu_device,                 only: gpu_session, release_gpu_buffers
 use simple_gpu_budget,                 only: gpu_budget
 use simple_gpu_traffic,                only: gpu_traffic
-use simple_flex_insert_device,         only: flex_insert_device, flex_insert_fit, FLEX_INSERT_SAMPLES
+use simple_flex_insert_device,         only: flex_insert_device, flex_insert_lattice_fit
 use simple_flex_estep_device_factory,  only: make_flex_estep_device
 use simple_flex_estep_device,          only: flex_estep_device
 use simple_flex_solve_device,          only: flex_solve_device, flex_solve_fit
@@ -98,16 +98,15 @@ contains
         integer,                            intent(in)    :: slot, box, k, npk
         class(flex_insert_device), pointer, intent(out)   :: insertion
         class(flex_solve_device),  pointer, intent(out)   :: solver
-        integer(int64)     :: room, largest, need
+        integer(int64)     :: room, largest, need, buffer
         logical            :: fits
         character(len=128) :: detail
         nullify(insertion,solver)
         room = self%budget%room_bytes()
         largest = self%budget%largest_buffer()
         if( allocated(self%insertion(slot)%device) )then
-            call flex_insert_fit(k*(k+1)/2+2*k,2*npk,FLEX_INSERT_SAMPLES,27*FLEX_INSERT_SAMPLES, &
-                &MAXIMGBATCHSZ,room,largest,fits,need)
-            if( fits .and. (box+1_int64)**2 <= FLEX_INSERT_SAMPLES )then
+            call flex_insert_lattice_fit(box,k,npk,room,largest,fits,need,buffer)
+            if( fits )then
                 insertion => self%insertion(slot)%device
                 insertion%peak_bound = need
                 insertion%room = room

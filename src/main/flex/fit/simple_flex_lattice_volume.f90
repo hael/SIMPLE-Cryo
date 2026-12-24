@@ -2,15 +2,16 @@
 ! S u = padf^3 G(F_pd(embed(u / dep))): u is deapodized by the lattice's deposition envelope before the padded
 ! transform, so the gather is the exact sample of u's transform and the transpose of the M-step's right-hand side.
 module simple_flex_lattice_volume
-use simple_core_module_api, only: fplane_type, ori, simple_exception, string
-use simple_image,           only: image
-use simple_rec_lattice,     only: rec_lattice
-use simple_rec_samples,     only: rec_samples
+use, intrinsic :: iso_fortran_env, only: int64
+use simple_core_module_api,        only: fplane_type, ori, simple_exception, string
+use simple_image,                  only: image
+use simple_rec_lattice,            only: rec_lattice
+use simple_rec_samples,            only: rec_samples
 implicit none
 private
 #include "simple_local_flags.inc"
 
-public :: flex_lattice_volume
+public :: flex_lattice_volume, flex_prepare_bytes
 
 type :: flex_lattice_volume
     private
@@ -40,6 +41,12 @@ type :: flex_lattice_volume
 end type flex_lattice_volume
 
 contains
+
+    ! The native deposition envelope, padded input and in-place complex image during prepare.
+    pure integer(int64) function flex_prepare_bytes( crop )
+        integer, intent(in) :: crop
+        flex_prepare_bytes = 36_int64*crop**3+8_int64*(crop+1)*(2*crop)**2
+    end function flex_prepare_bytes
 
     ! a zero volume at the native box
     subroutine new( self, box, smpd )

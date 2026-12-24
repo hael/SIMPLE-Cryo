@@ -1,5 +1,6 @@
 !@descr: flex_pca: the MAP embedding of every particle with its per-particle contrast and statistics
 module simple_flex_pca_embed
+use, intrinsic :: iso_fortran_env,        only: int64
 !$ use omp_lib,                           only: omp_get_max_threads, omp_get_thread_num
 use simple_core_module_api,               only: del_file, dp, dtiny, eigsrt, fclose, file_exists, fileiochk, fopen, fplane_type, &
     &jacobi, logfhandle, maximgbatchsz, ori, simple_exception, simple_rename, string, tic, timer_int_kind, toc
@@ -19,12 +20,13 @@ use simple_stat,                          only: pearsn_serial_8
 use simple_flex_pca_fit_types,            only: cleanup_plane
 use simple_matcher_3Drec,                 only: init_rec, cleanup_rec_buffers
 use simple_matcher_ptcl_io,               only: prepimgbatch, ptcl_read_session
-use simple_flex_pca_planes,               only: flex_plane_store
+use simple_flex_pca_planes,               only: flex_plane_store, plane_bytes
 use simple_rec_samples,                   only: rec_samples
 implicit none
 private
 #include "simple_local_flags.inc"
 
+public :: flex_latent_bytes, flex_embed_bytes
 public :: embed_latents_with_contrast
 
 logical, parameter :: COV_EMBED_CONTRAST_GRID = .false.
@@ -32,6 +34,17 @@ integer, parameter :: GRAM_DIAG_STRIDE        = 200 ! subsample for the projecte
 integer, parameter :: EMBED_STATS_VERSION     = 1
 
 contains
+
+    pure integer(int64) function flex_latent_bytes( rows, rank )
+        integer, intent(in) :: rows, rank
+        flex_latent_bytes = 8_int64*rows*(rank**2+3*rank+3)
+    end function flex_latent_bytes
+
+    pure integer(int64) function flex_embed_bytes( rows, rank )
+        integer, intent(in) :: rows, rank
+        ! The all-selection Gcache, bcache and ccache coexist with the latent product.
+        flex_embed_bytes = 8_int64*rows*(rank**2+2*rank)
+    end function flex_embed_bytes
 
     ! Contrast-aware MAP embedding (supplement S.E, eqs S.14-S.15).
     subroutine embed_latents_with_contrast( params, build, plane_store, model, sel, latent, rounds, &
@@ -157,6 +170,7 @@ contains
                 batchlims = [ibatch, min(sel%nptcls, ibatch + MAXIMGBATCHSZ - 1)]
                 batchsz   = batchlims(2) - batchlims(1) + 1
                 call planes_batch_load(plane_store, params, build, sel%nptcls, sel%pinds, batchlims, fpls, l_pcache, reads)
+                if( associated(rounds%report) ) rounds%sizes%plane = plane_bytes(fpls(1))
                 do i = 1, batchsz
                     call build%spproj_field%get_ori(sel%pinds(batchlims(1)+i-1), orientations(i))
                 end do

@@ -2,9 +2,10 @@
 ! A term is fixed, per batch particle or per thread. The terms are sizes the modules that allocate them own; a
 ! demand only names and adds them.
 module simple_resource_demand
-use, intrinsic :: iso_fortran_env, only: int64
+use, intrinsic :: iso_fortran_env, only: int64, real64
 implicit none
 
+public :: byte_sum, byte_product, byte_charge
 public :: demand, DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_PER_THREAD
 private
 
@@ -165,7 +166,7 @@ contains
         s = 0_int64
         do i = 1, self%nterms
             if( self%on_device(i) .neqv. l_device ) cycle
-            s = s + scaled(self%bytes(i), self%scaling(i), nptcls, nthr)
+            s = byte_sum(s, scaled(self%bytes(i), self%scaling(i), nptcls, nthr))
         end do
     end function sum_terms
 
@@ -174,12 +175,41 @@ contains
         integer,        intent(in) :: scaling, nptcls, nthr
         select case(scaling)
             case(DEMAND_PER_PTCL)
-                scaled = nbytes * int(max(0, nptcls), int64)
+                scaled = byte_product(nbytes, int(max(0, nptcls), int64))
             case(DEMAND_PER_THREAD)
-                scaled = nbytes * int(max(1, nthr), int64)
+                scaled = byte_product(nbytes, int(max(1, nthr), int64))
             case DEFAULT
                 scaled = nbytes
         end select
     end function scaled
+
+    ! Saturation is a refusal, never a negative term that looks like free space.
+    pure integer(int64) function byte_sum( a, b )
+        integer(int64), intent(in) :: a, b
+        byte_sum = huge(a)
+        if( min(a,b) < 0 ) return
+        if( a <= huge(a)-b ) byte_sum = a+b
+    end function byte_sum
+
+    pure integer(int64) function byte_product( a, b )
+        integer(int64), intent(in) :: a, b
+        byte_product = huge(a)
+        if( min(a,b) < 0 ) return
+        if( a <= huge(a)/max(1_int64,b) ) byte_product = a*b
+    end function byte_product
+
+    pure integer(int64) function byte_charge( safety, nbytes )
+        real,           intent(in) :: safety
+        integer(int64), intent(in) :: nbytes
+        real(real64) :: amount
+        byte_charge = huge(nbytes)
+        if( nbytes < 0 ) return
+        if( safety <= 1.0 )then
+            byte_charge = nbytes
+            return
+        endif
+        amount = real(safety,real64)*real(nbytes,real64)
+        if( amount < real(huge(nbytes),real64) ) byte_charge = int(amount,int64)
+    end function byte_charge
 
 end module simple_resource_demand

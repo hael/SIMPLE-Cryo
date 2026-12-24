@@ -10,7 +10,7 @@ use simple_parameters,          only: parameters
 use simple_flex_lattice_volume, only: flex_lattice_volume
 use simple_rec_samples,         only: rec_samples
 use simple_ori,                 only: ori
-use simple_flex_pca_rounds,     only: flex_pca_rounds
+use simple_flex_pca_rounds,     only: flex_pca_rounds, flex_fit_shape
 use simple_flex_pca_fit_types,  only: flex_fit, flex_probe_part, xfsc_ctx_t
 use simple_flex_pca_planes,     only: flex_plane_store
 use simple_flex_pca_coupled_op, only: flex_support_environment
@@ -18,6 +18,7 @@ implicit none
 private
 #include "simple_local_flags.inc"
 
+public :: COV_EM_MIX, cov_polar_ndir
 public :: fit_batch, fit_polar_bank_build
 public :: flex_probe_fit, flex_mean_ref, probe_subspace_iteration, fit_engine_iterate
 public :: fit_estep_former_polar, polar_ring_gram, polar_ring_selfpower
@@ -25,7 +26,9 @@ public :: xfsc_paired_record
 public :: run_all_flex_probe_fit_tests
 
 type, extends(flex_bench) :: fit_bench
-    real(dp) :: read_sec, prep_sec
+    type(flex_fit_shape) :: bank(2)
+    integer              :: plane_bytes = 0
+    real(dp)             :: read_sec, prep_sec
 end type fit_bench
 
 ! Mean principal-angle cosine vs the previous basis at which a rank-1 fit stops early. Higher ranks

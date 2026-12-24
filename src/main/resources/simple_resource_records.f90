@@ -4,8 +4,8 @@
 ! counts the GPU's buffers on unified memory, so it is compared with the host and device terms together.
 module simple_resource_records
 use, intrinsic :: iso_fortran_env, only: int64, real64
-use simple_resource_demand,        only: demand
-use simple_syslib,                 only: memory_sample
+use simple_resource_demand,        only: demand, byte_sum, byte_charge
+use simple_syslib,                 only: memory_sample, get_process_id
 implicit none
 
 public :: write_resources_record, write_resources_survey, write_resources_plan, write_resources_cores, measured_kind
@@ -38,7 +38,7 @@ contains
     ! allocator peak and cache (-1 when none); part and numlen for a part's own file; state for the file of a state
     ! that a lane assembles
     subroutine write_resources_record( d, iter, nptcls, nthr, stage, measured, kind, safety, dev_peak, dev_cache, &
-        &part, numlen, allocation, state )
+        &part, numlen, allocation, state, interval, seconds, idle )
         use simple_bench_io, only: open_bench_report
         class(demand),              intent(in) :: d
         integer,                    intent(in) :: iter, nptcls, nthr
@@ -48,6 +48,9 @@ contains
         integer,          optional, intent(in) :: part, numlen
         character(len=*), optional, intent(in) :: allocation ! the allocation record the part read, as its text
         integer,          optional, intent(in) :: state
+        character(len=*), optional, intent(in) :: interval
+        real(real64),     optional, intent(in) :: seconds
+        integer(int64),   optional, intent(in) :: idle
         character(len=:), allocatable :: name
         integer(int64) :: host, dev, est, nbytes
         logical        :: l_device
@@ -55,7 +58,7 @@ contains
         host = d%host_bytes(nptcls, nthr)
         dev  = d%device_bytes(nptcls)
         est  = host
-        if( index(kind, 'footprint') > 0 ) est = host + dev
+        if( index(kind, 'footprint') > 0 ) est = byte_sum(host, dev)
         if( present(state) )then
             call open_bench_report(fnr, FAMILY_STATE, iter=iter, part=state)
         else
@@ -63,6 +66,12 @@ contains
         endif
         write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
         write(fnr,'(a,a)')  key('role'),               d%role_name()
+        if( present(interval) )then
+            write(fnr,'(a,i0)') key('PID'), get_process_id()
+            write(fnr,'(a,a)') key('interval'), trim(interval)
+        endif
+        if( present(idle) ) write(fnr,'(a,i0)') key('idle pool (bytes)'), idle
+        if( present(seconds) ) write(fnr,'(a,f0.6)') key('interval wall (s)'), seconds
         write(fnr,'(a,a)')  key('stage'),              trim(stage)
         write(fnr,'(a,i0)') key('batch (particles)'),  nptcls
         write(fnr,'(a,i0)') key('threads'),            nthr
@@ -74,7 +83,7 @@ contains
         write(fnr,'(a,i0)')   key('estimate device (bytes)'),  dev
         write(fnr,'(a,i0)')   key('estimate (bytes)'),         est
         write(fnr,'(a,f0.3)') key('safety factor'),            safety
-        write(fnr,'(a,i0)')   key('charged estimate (bytes)'), int(real(safety, real64) * real(est, real64), int64)
+        write(fnr,'(a,i0)')   key('charged estimate (bytes)'), byte_charge(safety, est)
         write(fnr,'(a,i0)')   key('measured (bytes)'),         measured
         write(fnr,'(a,a)')    key('measured kind'),            trim(kind)
         if( measured >= 0_int64 .and. est > 0_int64 )then

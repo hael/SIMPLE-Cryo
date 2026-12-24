@@ -22,7 +22,7 @@ implicit none
 private
 #include "simple_local_flags.inc"
 
-public :: flex_pca_plane_cache
+public :: flex_pca_plane_cache, plane_cache_bytes, plane_cache_applicable
 public :: plane_cache_contract_header, plane_cache_master_matches, plane_cache_worker_matches
 
 integer(8),       parameter :: PLANE_CACHE_MAGIC   = 7134151962_8
@@ -57,6 +57,11 @@ type :: flex_pca_plane_cache
 end type flex_pca_plane_cache
 
 contains
+
+    pure integer(int64) function plane_cache_bytes( crop )
+        integer, intent(in) :: crop
+        plane_cache_bytes = 8_int64*(crop+1)*2*crop
+    end function plane_cache_bytes
 
     subroutine cache_new( self, fname )
         class(flex_pca_plane_cache), intent(inout) :: self

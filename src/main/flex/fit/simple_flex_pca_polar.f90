@@ -4,12 +4,14 @@
 ! Approximations: direction snap and radial |T|^2 (tazim). Quadrature measure, KB weights and CTF adjoint must
 ! match the Cartesian cov_herm_inner path.
 module simple_flex_pca_polar
+use, intrinsic :: iso_fortran_env,        only: int64
 use simple_core_module_api,               only: cmplx_zero, dp, kbalpha, kbinterpol, kbwinsz, pi, simple_exception, tiny
 use simple_flex_lattice_volume,           only: flex_lattice_volume
 use simple_rec_samples,                   only: rec_samples
 use simple_flex_reconstructor_latent_ops, only: LATENT_WDIM
 implicit none
 private
+public :: flex_bank_bytes, polar_split, polar_samples
 #include "simple_local_flags.inc"
 
 public :: polar_grid_t, flex_polar_bank, polar_grid_build, polar_grid_kill
@@ -60,8 +62,32 @@ end type flex_polar_bank
 
 contains
 
+    ! UsallE and the three double precision ring tables, then UbankE, CspE and row scratch.
+    pure subroutine flex_bank_bytes( rank, dirs, polar, band, bank, per_thread )
+        integer,        intent(in)  :: rank, dirs, polar, band
+        integer(int64), intent(out) :: bank, per_thread
+        integer(int64) :: k
+        k = rank
+        bank = 8*dirs*((k+1)*polar+(k*k+k+1)*band)
+        per_thread = 4*(2*polar*(k+1)+(k+1)**2+2*polar+3*band+k+1)
+    end subroutine flex_bank_bytes
+
     ! Ring-wise polar grid over kfrom..kto. gate_lo makes the measure exclude h^2+k^2 <= gate_lo
     ! (nint shells: above shell r starts at r*(r+1)+1) instead of h^2+k^2 < kfrom^2.
+    pure integer function polar_split( band )
+        integer, intent(in) :: band
+        polar_split = max(0,min(nint(0.72*real(band)),band-1))
+    end function polar_split
+
+    integer function polar_samples( kfrom, kto )
+        integer, intent(in) :: kfrom, kto
+        integer :: r
+        polar_samples = 0
+        do r = kfrom, kto
+            polar_samples = polar_samples + polar_nang(r)
+        end do
+    end function polar_samples
+
     subroutine polar_grid_build( g, kfrom, kto, hlo, hhi, klo, gate_lo )
         class(polar_grid_t), intent(inout) :: g
         integer,             intent(in)    :: kfrom, kto, hlo, hhi, klo
@@ -75,10 +101,7 @@ contains
         g%kfrom = kfrom; g%kto = kto; g%nk = kto - kfrom + 1
         g%hlo = hlo; g%hhi = hhi; g%klo = klo
         ! --- band rings
-        g%nsamp = 0
-        do r = kfrom, kto
-            g%nsamp = g%nsamp + polar_nang(r)
-        end do
+        g%nsamp = polar_samples(kfrom,kto)
         allocate(g%rbeg(g%nk), g%rend(g%nk), g%wq_ring(g%nk))
         allocate(g%rad(g%nsamp), g%cs(g%nsamp), g%sn(g%nsamp), g%wq(g%nsamp), g%sqwq(g%nsamp))
         j = 0

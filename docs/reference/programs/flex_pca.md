@@ -7,15 +7,8 @@
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 
 ```text
-simple_exec prg=flex_pca \
-  nthr=<number>
+simple_exec prg=flex_pca
 ```
-
-## Required inputs
-
-| Input | Description |
-| --- | --- |
-| `nthr` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
 
 ## Common options
 
@@ -29,6 +22,7 @@ simple_exec prg=flex_pca \
 | `lp` | — | Variance resolution limit (default 16 A). Resolution to which the variability is resolved. It sets the working sampling to lp/2.5 and the working box from it (magic-box autoscale, never finer than the data, floor 64). With an explicit box_crop, lp instead defaults to 2.5\*smpd_crop. |
 | `min_state_frac` | `0` | Minimum state population fraction (default 0 = off). Population floor: every delivered state must hold at least this fraction of the embedded particles. Under-populated clusters are dropped, the targets re-placed on the retained particles with the count raised by the deficit until npreimages states qualify, and the dropped or unassigned particles receive a random label among the delivered states, which are then reconstructed from their hard labels. |
 | `mskdiam` | `0` Å | Mask diameter (in A) for application of a soft-edged circular mask to remove background noise. |
+| `nthr` | — | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
 
 ## Advanced options
 
@@ -64,7 +58,10 @@ simple_exec prg=flex_pca \
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `nparts` | `1` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
+| `nparts` | `1` | Fit partitions. Omit or use 1 for shared memory. Use 0 for local CPU planning on a fresh single fit, or give a fixed number of parts above 1. |
+| `ncunits` | `0` | Concurrent parts. Limit the number of fixed parts running together. Leave out with nparts=0. |
+| `ncpus` | `0` | CPU threads of the run. The CPU threads the whole run may use, its master and its parts together; 0 or absent: every processor of the node. |
+| `ngpus` | `-1` | GPUs of the run. The GPUs the run may use; absent: every usable one; 0: none, so that mlx=yes stops and mlx=auto takes the CPU route. |
 | `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |
 
 ## Developer options

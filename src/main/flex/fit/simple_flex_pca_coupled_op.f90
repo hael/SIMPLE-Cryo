@@ -24,6 +24,7 @@ use simple_defs_volume,                   only: REC_DEPOSITION_FLOOR
 use simple_rec_lattice,                   only: rec_lattice
 implicit none
 
+public :: flex_lattice_shape, flex_solve_host_bytes, flex_tile_bytes
 public :: test_flex_packed_map, test_flex_solve_tables
 public :: flex_coupled_op, flex_mstep_outcome_t, flex_support_environment, test_flex_coupled_operator, test_flex_gather_adjoint
 private
@@ -105,6 +106,7 @@ type, extends(rec_lattice) :: flex_coupled_op
     procedure          :: set_window_sphere => flex_set_window_sphere
     procedure          :: set_band
     procedure          :: get_npk
+    procedure          :: lattice_bytes
     procedure          :: get_nexp
     procedure          :: alloc_accum
     procedure          :: alloc_packed
@@ -202,6 +204,43 @@ interface
 end interface
 
 contains
+
+    ! One host operator retains its tables, transforms and FFT pools after the two solves.
+    ! Only the active operator also needs the transposition or recurrence workspace.
+    pure subroutine flex_solve_host_bytes( crop, rank, slots, gpu, tables, pool, work )
+        integer,        intent(in)  :: crop, rank, slots
+        logical,        intent(in)  :: gpu
+        integer(int64), intent(out) :: tables, pool, work
+        integer(int64) :: n, half, pairs, k
+        n = int(crop,int64)**3
+        half = (crop+1_int64)*(2*crop)**2
+        k = rank
+        pairs = k*(k+1)/2
+        ! The density and inverse preconditioner remain on the host for both routes.
+        tables = 8*pairs*slots
+        if( gpu )then
+            pool = 0
+            ! Both solutions, shell table, window and scales on upload, or four line reductions.
+            work = 8*n*k+max(4*(n+(crop/2+1_int64)*crop**2+(crop/2+2)*k),16_int64*crop**2*k)
+            return
+        endif
+        tables = tables+4*pairs*half+16*k*half
+        ! tp_work, tp_emb, tp_acc, wpool and npool. Finalization uses the entire team.
+        pool = 4*(n+8*n)+16*half+8_int64*(crop/2+1)*crop**2
+        work = 8*n*k+max(4*half*pairs,24*n*k)
+    end subroutine flex_solve_host_bytes
+
+    ! At most one tile is being built, including the range cursors, two tap tables,
+    ! offsets, four sample fields, scales and the per-particle symmetry lists.
+    pure integer(int64) function flex_tile_bytes( rank, slots, team, batch, sym )
+        integer, intent(in) :: rank, slots, team, batch, sym
+        integer(int64) :: nr, ns, width, rows
+        ns = FLEX_INSERT_SAMPLES
+        rows = int(batch,int64)*sym
+        nr = min(int(team,int64),rows,max(1_int64,27*ns/(2_int64*slots)))
+        width = int(rank,int64)*(rank+1)/2+2*rank
+        flex_tile_bytes = 4*(112*ns+(2_int64*slots+1)*(nr+1)+width*batch+17*rows+2)
+    end function flex_tile_bytes
 
     ! ---------------- lifecycle ----------------
 
@@ -405,18 +444,52 @@ contains
         get_npk = self%npk
     end function get_npk
 
+    pure integer(int64) function lattice_bytes( self )
+        class(flex_coupled_op), intent(in) :: self
+        lattice_bytes = 4_int64*(size(self%dep_c,kind=int64)+size(self%pidx,kind=int64))
+        if( allocated(self%mask) ) lattice_bytes = lattice_bytes+4*size(self%mask,kind=int64)
+        if( allocated(self%window) ) lattice_bytes = lattice_bytes+4*size(self%window,kind=int64)
+        lattice_bytes = lattice_bytes+4_int64*(size(self%emap,kind=int64)+size(self%pmap,kind=int64)+ &
+            &size(self%eijk,kind=int64)+size(self%pijk,kind=int64)+size(self%eorder,kind=int64)+size(self%efold,kind=int64))
+    end function lattice_bytes
+
     pure integer function get_nexp( self )
         class(flex_coupled_op), intent(in) :: self
         get_nexp = self%nexp
     end function get_nexp
+
+    ! Count on the same stencil as the allocator before committing any cubic storage.
+    subroutine flex_lattice_shape( crop, smpd, khi, rank, slots, expanded, bytes )
+        integer,        intent(in)  :: crop, khi, rank
+        real,           intent(in)  :: smpd
+        integer,        intent(out) :: slots, expanded
+        integer(int64), intent(out) :: bytes
+        type(flex_coupled_op) :: op
+        call op%new_lattice(crop,smpd)
+        op%nband = min(op%Rnat,band_limit(khi))
+        call build_lists(op,count_only=.true.)
+        slots = op%npk
+        expanded = op%nexp
+        ! Envelope, support, window, pair LUT, two maps, two index lists and the fold pairs.
+        bytes = 4_int64*(3_int64*crop**3+rank**2+product(int(op%lims3(:,2)-op%lims3(:,1)+1,int64))+ &
+            &product(int(op%cdim,int64))+3_int64*expanded+5_int64*slots)
+        call op%kill_lattice
+    end subroutine flex_lattice_shape
+
+    pure integer function band_limit( khi )
+        integer, intent(in) :: khi
+        band_limit = khi + 2
+    end function band_limit
 
     ! Expanded list: every expanded-lattice index within R of a wrap image of the origin, R the
     ! farthest a stencil point can land for a plane point inside the band (|loc| < pf*(nband+1/2),
     ! nint rounding 1/2, stencil half-diagonal sqrt(3)*iwinsz, +1 margin). Physical list and fold
     ! pairs: fold_accum's (m, k, h >= 0) loop, reading kacc at (wrap(h), k, m) into the physical
     ! address of (h,k,m), replayed here once and stored in the same order.
-    subroutine build_lists( self )
+    subroutine build_lists( self, count_only )
         class(flex_coupled_op), intent(inout) :: self
+        logical, optional,      intent(in)    :: count_only
+        logical :: sizing
         real    :: R, R2
         integer :: n1, n2, n3, ih, ik, im, h, k, m, hh, hm, km, mm, ne, np, nf, phys(3), es, ps, pass
         if( allocated(self%fold_slot) ) deallocate(self%fold_slot)
@@ -431,7 +504,10 @@ contains
         n1 = self%lims3(1,2) - self%lims3(1,1) + 1
         n2 = self%lims3(2,2) - self%lims3(2,1) + 1
         n3 = self%lims3(3,2) - self%lims3(3,1) + 1
-        allocate(self%emap(n1,n2,n3), source=0)
+        sizing = .false.
+        if( present(count_only) ) sizing = count_only
+        if( .not. sizing ) allocate(self%emap(n1,n2,n3), source=0)
+        np = 0
         do pass = 1, 2
             ne = 0
             do im = 1, n3
@@ -444,7 +520,9 @@ contains
                         h  = ih - 1 + self%lims3(1,1)
                         hm = min(abs(h), abs(h - self%boxpd), abs(h + self%boxpd))
                         if( real(hm*hm + km*km + mm*mm) > R2 ) cycle
+                        if( ne == huge(ne) ) THROW_HARD('FLEX lattice exceeds the index range')
                         ne = ne + 1
+                        if( sizing .and. h >= 0 ) np = np + 1
                         if( pass == 2 )then
                             self%emap(ih,ik,im) = ne
                             self%eijk(:,ne)     = [ih,ik,im]
@@ -452,6 +530,13 @@ contains
                     end do
                 end do
             end do
+            if( sizing )then
+                ! The physical walk visits h=0..Nyquist once. Wrapping +Nyquist to
+                ! its negative mate leaves the squared distance unchanged.
+                self%nexp = ne
+                self%npk = np
+                return
+            endif
             if( pass == 1 ) allocate(self%eijk(3,max(1,ne)), source=0)
         end do
         self%nexp = ne
@@ -573,7 +658,9 @@ contains
                 hi = hi+1
             end do
             call pack_tile(self,source,planes,rot,particle,limits,disk,first,lo,hi,device%pitch,device%position)
+            if( self%bench%active() ) call self%bench%lap('insertion list building')
             call device%add(source%tile)
+            if( self%bench%active() ) call self%bench%lap('insertion submission')
             source%tile = flex_insert_tile()
             lo = hi+1
         end do
@@ -1949,7 +2036,7 @@ contains
         endif
         ! the band the planes carry (projected_model_kfromto) plus two shells of margin: the
         ! accumulators and packed kernels of every operator live only on the points this band reaches
-        call op%set_band(khi + 2)
+        call op%set_band(band_limit(khi))
     end subroutine flex_install_window
 
 end module simple_flex_pca_coupled_op

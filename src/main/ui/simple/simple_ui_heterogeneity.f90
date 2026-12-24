@@ -146,10 +146,17 @@ contains
         &(state maps and basis); spherical mskdiam support when absent; with mode=tree it also multiplies the variance &
         &mask of every node', &
             &'e.g. automask3D_state01.mrc', .false., '', group="mask", visibility=UI_VIS_ADVANCED)
-        call flex_pca%add_input(UI_COMP, nparts, required_override=.false., &
-            group="compute", visibility=UI_VIS_ADVANCED)
+        call flex_pca%add_input(UI_COMP, 'nparts', 'num', 'Fit partitions', &
+            &'Omit or use 1 for shared memory. Use 0 for local CPU planning on a fresh single fit, &
+            &or give a fixed number of parts above 1', 'parts', .false., 1., group="compute", visibility=UI_VIS_ADVANCED)
+        call flex_pca%add_input(UI_COMP, 'ncunits', 'num', 'Concurrent parts', &
+            &'Limit the number of fixed parts running together. Leave out with nparts=0', &
+            &'parts', .false., 0., group="compute", visibility=UI_VIS_ADVANCED)
+        call flex_pca%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
+        call flex_pca%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_ADVANCED)
-        call flex_pca%add_input(UI_COMP, nthr, group="compute", visibility=UI_VIS_STANDARD)
+        call flex_pca%add_input(UI_COMP, nthr, required_override=.false., group="compute", &
+            &visibility=UI_VIS_STANDARD, preserve_default=.true.)
         call flex_pca%add_input(UI_FILT, 'min_state_frac', 'num', &
                     'Minimum state population fraction (default 0 = off)', &
                     'Population floor: every delivered state must hold at least this fraction of the embedded &

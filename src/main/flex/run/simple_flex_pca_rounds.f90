@@ -4,22 +4,52 @@
 ! strategies extend it: the master implements rounds on its qsys context, shared memory and workers
 ! refuse them. Part naming lives in simple_flex_pca_artifacts.
 module simple_flex_pca_rounds
-use simple_core_module_api,    only: simple_exception, string
-use simple_parameters,         only: parameters
-use simple_flex_pca_stages,    only: flex_stage_request, FLEX_FIT_ALL
-use simple_flex_pca_artifacts, only: flex_pca_artifact_catalog
+use, intrinsic :: iso_fortran_env, only: int64
+use simple_core_module_api,        only: simple_exception, string
+use simple_timer,                  only: timer_int_kind
+use simple_builder,                only: builder
+use simple_cmdline,                only: cmdline
+use simple_parameters,             only: parameters
+use simple_flex_pca_stages,        only: flex_stage_request, FLEX_FIT_ALL
+use simple_flex_pca_artifacts,     only: flex_pca_artifact_catalog
 implicit none
 private
 #include "simple_local_flags.inc"
 
-public :: flex_pca_rounds, flex_pca_rounds_shmem
+public :: flex_pca_rounds, flex_pca_rounds_shmem, flex_fit_shape, flex_round_shape
+
+! Allocation owners publish plain dimensions. Only the strategy installs a consumer.
+type :: flex_fit_shape
+    integer        :: rank=0, rows=0, slots=0, expanded=0, mixture=0
+    integer        :: dirs=0, polar=0, rings=0, low=0, area=0, band=0
+    integer(int64) :: lattice=0, packed=0, accum=0, bank=0, bank_thread=0
+end type flex_fit_shape
+
+type :: flex_round_shape
+    type(flex_fit_shape)    :: fit(2)
+    integer                 :: nfits=0, box=0, crop=0, team=0, sym=1, states=0, part=0, numlen=0, iter=0
+    integer(timer_int_kind) :: last = 0
+    integer(int64)          :: held=0, entry=0, carry=0, plane=0, cache=0, idle=0, delivery=0, device_held=0
+    character(len=16)       :: stage = 'setup'
+end type flex_round_shape
+
+abstract interface
+    subroutine report_iface( shape, interval )
+        import :: flex_round_shape
+        type(flex_round_shape), intent(inout) :: shape
+        character(len=*),       intent(in)    :: interval
+    end subroutine report_iface
+end interface
 
 type, abstract :: flex_pca_rounds
-    logical                                  :: l_master   = .false.
-    logical                                  :: l_worker   = .false.
-    integer                                  :: nparts_run = 1
-    integer                                  :: fit_sel    = FLEX_FIT_ALL ! the fit every scheduled round serves (two-fit harnesses)
-    type(flex_pca_artifact_catalog), private :: artifacts
+    type(flex_round_shape)                           :: sizes
+    procedure(report_iface),         pointer, nopass :: report         => null()
+    logical                                          :: l_master       = .false.
+    logical                                          :: l_worker       = .false.
+    integer                                          :: nparts_run     = 1
+    integer                                          :: worker_request = -1           ! zero divides the cores, negative inherits the shared team
+    integer                                          :: fit_sel        = FLEX_FIT_ALL ! the fit every scheduled round serves (two-fit harnesses)
+    type(flex_pca_artifact_catalog), private         :: artifacts
   contains
     procedure(plan_iface), deferred :: plan_partitions
     procedure(run_iface),  deferred :: run_stage
@@ -42,11 +72,13 @@ end type flex_pca_rounds_shmem
 
 abstract interface
     ! Partition the master's particle selection into one list per part (no-op unless distributed)
-    subroutine plan_iface( self, params, pinds )
-        import :: flex_pca_rounds, parameters
+    subroutine plan_iface( self, params, build, cline, pinds, rank, states )
+        import :: flex_pca_rounds, parameters, builder, cmdline
         class(flex_pca_rounds), intent(inout) :: self
         type(parameters),       intent(inout) :: params
-        integer,                intent(in)    :: pinds(:)
+        integer,                intent(in)    :: pinds(:), rank, states
+        type(builder),          intent(inout) :: build
+        class(cmdline),         intent(inout) :: cline
     end subroutine plan_iface
     ! One qsys round: every worker runs the requested stage over its own particle list and writes
     ! its part file; returns when all parts are on disk.
@@ -78,7 +110,7 @@ contains
     ! A distributable phase fans out iff this is the master of a multi-part run
     logical function rounds_distributed( self )
         class(flex_pca_rounds), intent(in) :: self
-        rounds_distributed = self%l_master .and. self%nparts_run > 1
+        rounds_distributed = self%l_master
     end function rounds_distributed
 
     function rounds_part_fname( self, prefix, part, numlen ) result( fname )
@@ -107,10 +139,12 @@ contains
         call self%artifacts%kill
     end subroutine rounds_kill_artifacts
 
-    subroutine shmem_plan_partitions( self, params, pinds )
+    subroutine shmem_plan_partitions( self, params, build, cline, pinds, rank, states )
         class(flex_pca_rounds_shmem), intent(inout) :: self
         type(parameters),             intent(inout) :: params
-        integer,                      intent(in)    :: pinds(:)
+        integer,                      intent(in)    :: pinds(:), rank, states
+        type(builder),                intent(inout) :: build
+        class(cmdline),               intent(inout) :: cline
     end subroutine shmem_plan_partitions
 
     subroutine shmem_run_stage( self, params, req )

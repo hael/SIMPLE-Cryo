@@ -88,7 +88,7 @@ contains
             allocate(pinds(nptcls), source=sel(1:nptcls))
             deallocate(sel)
         endif
-        if( nptcls < 100 ) THROW_HARD('flex_pca requires at least 100 active particles')
+        if( .not. rounds%is_worker() .and. nptcls < 100 ) THROW_HARD('flex_pca requires at least 100 active particles')
         if( build%spproj%os_ptcl2D%get_noris() > 0 .and. &
             &build%spproj%os_ptcl2D%get_noris() /= build%spproj%os_ptcl3D%get_noris() ) &
             &THROW_HARD('flex_pca requires matching ptcl2D and ptcl3D rows')
@@ -108,6 +108,7 @@ contains
         do q = 1, nptcls
             ihalf = build%spproj_field%get_half(pinds(q))
         end do
+        if( rounds%is_worker() ) return
         if( count([(build%spproj_field%get_eo(pinds(q))==0,q=1,nptcls)]) < 20 .or. &
             &count([(build%spproj_field%get_eo(pinds(q))==1,q=1,nptcls)]) < 20 ) &
             &THROW_HARD('flex_pca requires populated even and odd halfsets')
@@ -280,13 +281,14 @@ contains
     ! with m_estimator=flex from the weight set just published, in this process and directory, then
     ! registered as the project's ordinary vol and FSC entries of every state; the vol and FSC
     ! entries of states it does not deliver, and an earlier release's vol_flex entries, are removed
-    subroutine deliver_state_maps( params, build, nstates, nparts )
+    subroutine deliver_state_maps( params, build, nstates, rounds )
         use simple_rec3D_strategy,  only: run_rec3D
         use simple_refine3D_fnames, only: refine3D_state_vol_fname, refine3D_fsc_fname
         use simple_syslib,          only: simple_abspath
-        class(parameters), intent(in)    :: params
-        class(builder),    intent(inout) :: build
-        integer,           intent(in)    :: nstates, nparts
+        class(parameters),      intent(in)    :: params
+        class(builder),         intent(inout) :: build
+        integer,                intent(in)    :: nstates
+        class(flex_pca_rounds), intent(in)    :: rounds
         type(cmdline) :: cline_rec
         type(string)  :: vol_fname, fsc_fname
         integer       :: state, nstates_out
@@ -299,10 +301,15 @@ contains
         call cline_rec%set('mskdiam',     params%mskdiam)
         call cline_rec%set('pgrp',        trim(params%pgrp))
         call cline_rec%set('objfun',      trim(params%objfun))
-        call cline_rec%set('nthr',        params%nthr)
-        ! a distributed run reconstructs on its own parts (the master's single process read every particle)
-        if( nparts > 1 )then
-            call cline_rec%set('nparts',    nparts)
+        call cline_rec%set('nthr', params%nthr)
+        if( rounds%worker_request >= 0 )then
+            call cline_rec%set('nthr', rounds%worker_request)
+            call cline_rec%set('ncpus', params%ncpus)
+            if( params%ngpus >= 0 ) call cline_rec%set('ngpus', params%ngpus)
+            call cline_rec%set('ncunits', params%ncunits)
+        endif
+        if( rounds%distributed() )then
+            call cline_rec%set('nparts', rounds%nparts())
             call cline_rec%set('qsys_name', trim(params%qsys_name))
         endif
         if( params%rec_states_box > 0 ) call cline_rec%set('box_crop', params%rec_states_box)

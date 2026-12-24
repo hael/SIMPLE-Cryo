@@ -717,10 +717,15 @@ contains
             case DEFAULT
                 THROW_HARD('prob_post_diag must be yes or no')
         end select
-        ! the run's caps; nparts=0 asks for an estimated layout, which only refine3D and solve3D make
+        ! the run's caps; nparts=0 asks for an estimated layout, where the workflow supports it
         if( self%ncpus < 0 ) THROW_HARD('ncpus must be 0 (every processor) or more')
         if( self%ngpus < -1 ) THROW_HARD('ngpus must be 0 (no GPU) or more')
         if( self%nparts < 0 ) THROW_HARD('nparts must be 0 (a planned layout) or more')
+        ! Script generation parses the command and exits before the FLEX commander.
+        if( self%prg == 'flex_pca' .and. self%script == 'yes' )then
+            if( self%nparts == 0 ) THROW_HARD('flex_pca nparts=0 requires local resident workers')
+            if( self%nparts > 1 .and. self%l_nthr_absent ) THROW_HARD('distributed flex_pca scripts require positive nthr')
+        endif
         ! the GPU route's key: a build without MLX has the CPU route alone
         select case(trim(self%mlx))
             case('no','auto')

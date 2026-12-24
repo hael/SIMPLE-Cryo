@@ -12,7 +12,7 @@ implicit none
 private
 #include "simple_local_flags.inc"
 
-public :: flex_plane_store
+public :: flex_plane_store, plane_bytes
 
 type :: flex_plane_store
     private
@@ -172,7 +172,7 @@ contains
         if( self%l_full ) return
         do i = 1, size(rows)
             if( allocated(self%held(rows(i))%cmplx_plane) ) cycle
-            gb = plane_gb(fpls(i))
+            gb = real(plane_bytes(fpls(i)),dp)/1.d9
             if( self%gb_held + gb > self%gb_budget )then
                 self%l_full = .true.
                 write(logfhandle,'(A,I0,A,F8.1,A)') '>>> FLEX_PCA RESIDENT PLANES budget reached: ', &
@@ -186,15 +186,13 @@ contains
         end do
     end subroutine plane_store_store
 
-    real(dp) function plane_gb( fpl )
+    integer function plane_bytes( fpl ) result( bytes )
         type(fplane_type), intent(in) :: fpl
-        real(dp) :: bytes
-        bytes = 0.d0
-        if( allocated(fpl%cmplx_plane) )    bytes = bytes + 8.d0 * real(size(fpl%cmplx_plane),dp)
-        if( allocated(fpl%ctfsq_plane) )    bytes = bytes + 4.d0 * real(size(fpl%ctfsq_plane),dp)
-        if( allocated(fpl%transfer_plane) ) bytes = bytes + 8.d0 * real(size(fpl%transfer_plane),dp)
-        plane_gb = bytes / 1.d9
-    end function plane_gb
+        bytes = 0
+        if( allocated(fpl%cmplx_plane) )    bytes = bytes + 8 * size(fpl%cmplx_plane)
+        if( allocated(fpl%ctfsq_plane) )    bytes = bytes + 4 * size(fpl%ctfsq_plane)
+        if( allocated(fpl%transfer_plane) ) bytes = bytes + 8 * size(fpl%transfer_plane)
+    end function plane_bytes
 
     ! Release the store and report what it did.
     subroutine plane_store_kill( self )

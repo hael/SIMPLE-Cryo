@@ -60,6 +60,7 @@ LAYERS = {
     "simple_flex_pca_state_service": 4,
     "simple_flex_pca_delivery_3d": 4,
     "simple_flex_pca_application": 5,
+    "simple_flex_demand": 5,
     "simple_flex_pca_strategy": 6,
     "simple_flex_tree_strategy": 6,
 }
@@ -131,6 +132,7 @@ def run(ctx):
     paths = sorted((root / "src/main/flex").rglob("*.f90"))
     paths += [
         root / "src/defs/simple_defs_flex.f90",
+        root / "src/main/resources/simple_flex_demand.f90",
         root / "src/main/strategies/parallelization/simple_flex_pca_strategy.f90",
         root / "src/main/strategies/parallelization/simple_flex_tree_strategy.f90",
     ]

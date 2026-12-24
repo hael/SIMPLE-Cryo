@@ -4,13 +4,15 @@
 ! deconvolution (simple_xd_gmm). K is chosen by particle-half held-out log-likelihood on a strided
 ! subsample of ~XD_CV_MAX particles; the final fit uses all. z/precision become posterior means/precisions.
 module simple_flex_pca_deconv
-use simple_core_module_api, only: dp, dtiny, logfhandle, tic, timer_int_kind, toc
-use simple_linalg,          only: spd_inverse
-use simple_xd_gmm,          only: xd_gmm, xd_select_k
+use, intrinsic :: iso_fortran_env, only: int64
+use simple_core_module_api,        only: dp, dtiny, logfhandle, tic, timer_int_kind, toc
+use simple_linalg,                 only: spd_inverse
+use simple_xd_gmm,                 only: xd_gmm, xd_select_k
 implicit none
 private
 #include "simple_local_flags.inc"
 
+public :: flex_deconv_bytes
 public :: calibrate_noise_scale, deconvolve_latent
 
 integer,  parameter :: XD_MAXIT  = 150
@@ -20,6 +22,13 @@ real(dp), parameter :: XD_PI_MIN = 1.d-4
 integer,  parameter :: XD_KMAX   = 16
 
 contains
+
+    pure integer(int64) function flex_deconv_bytes( rows, rank )
+        integer, intent(in) :: rows, rank
+        ! R, Nz, xcov, xhat, the responsibilities and their returned copy, labels and mixture.
+        flex_deconv_bytes = 8_int64*rows*(3*rank**2+rank+2*XD_KMAX)+4_int64*rows+ &
+            &8_int64*XD_KMAX*(rank**2+rank+1)
+    end function flex_deconv_bytes
 
     ! ======================================================================= calibration
 

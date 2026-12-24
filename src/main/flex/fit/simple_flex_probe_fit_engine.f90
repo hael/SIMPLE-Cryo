@@ -4,6 +4,7 @@ submodule (simple_flex_probe_fit) simple_flex_probe_fit_engine
 use simple_core_module_api,        only: del_file, dtiny, fclose, file_exists, fileiochk, fopen, logfhandle, &
     &simple_rename, tic, timer_int_kind, toc
 use, intrinsic :: iso_fortran_env, only: int64
+use simple_flex_pca_plane_cache,   only: plane_cache_bytes
 use simple_defs,                   only: L_BENCH_GLOB
 use simple_flex_pca_stages,        only: flex_stage_request, PCA_STAGE_PROBE, PCA_STAGE_FULLSET
 use simple_flex_pca_artifacts,     only: FLEX_PCA_PART_MAGIC
@@ -422,12 +423,16 @@ contains
                 fits(f)%model%z = 0.d0
             end do
             call bench%lap('iteration setup')
+            if( L_BENCH_GLOB .and. .not. rounds%is_worker() ) call size_iteration
+            if( l_distr .and. associated(rounds%report) ) call rounds%report(rounds%sizes,'setup')
             ! ---- ACCUMULATE: distributed when the master has parts, in-process otherwise ----
             if( l_distr )then
                 call dispatch_round(params, fits, nfits, it_eff, niters_eff, rounds, bench)
                 call bench%lap('reduce worker parts')
+                if( associated(rounds%report) ) call rounds%report(rounds%sizes,'fold')
             else
                 call fit_estep_pass(params, build, plane_store, fits, means, nfits, it_eff, nthr, bench)
+                if( associated(rounds%report) ) call size_iteration
                 ! fold the thread accumulators (the distributed reduce above sums every worker's
                 ! contribution into the fit accumulators instead)
                 do f = 1, nfits
@@ -436,8 +441,10 @@ contains
                 call bench%lap('local reduction')
                 if( rounds%is_worker() )then
                     ! a worker ships its accumulators and stops: no master tail runs here
+                    if( associated(rounds%report) ) call rounds%report(rounds%sizes,'worker')
                     call write_worker_parts(params, fits, nfits, rounds)
                     call bench%stop('write worker part')
+                    if( associated(rounds%report) ) call rounds%report(rounds%sizes,'write')
                     call report_iteration
                     call xfsc_teardown(xfctx)
                     return
@@ -489,6 +496,7 @@ contains
             endif
             call flush(logfhandle)
             call bench%stop('cross fit diagnostics')
+            if( associated(rounds%report) ) call rounds%report(rounds%sizes,'solve')
             call report_iteration
             ! exit when EVERY fit has converged (a converged fit keeps updating until then)
             if( all(fits(1:nfits)%history%l_converged) )then
@@ -507,22 +515,50 @@ contains
 
     contains
 
-        subroutine report_iteration
-            integer          :: j, u
-            character(len=6) :: stage
-            if( .not. L_BENCH_GLOB ) return
-            stage = 'paired'
+        subroutine size_iteration
+            integer :: j
+            rounds%sizes%stage = 'paired'
             if( nfits == 1 )then
-                stage = 'probe'
+                rounds%sizes%stage = 'probe'
                 ! A worker receives the stage stamp and loads the basis before the fit is constructed.
                 if( rounds%is_worker() )then
-                    if( params%stage == PCA_STAGE_FULLSET ) stage = 'joint'
+                    if( params%stage == PCA_STAGE_FULLSET ) rounds%sizes%stage = 'joint'
                 else if( fits(1)%spec%fprefix%to_char() == 'flex_pca_fullset_pc' )then
-                    stage = 'joint'
+                    rounds%sizes%stage = 'joint'
                 endif
             endif
+            if( .not. associated(rounds%report) ) return
+            rounds%sizes%iter = it_eff
+            rounds%sizes%nfits = nfits
+            rounds%sizes%sym = build%pgrpsyms%get_nsym()
+            rounds%sizes%team = nthr
+            rounds%sizes%plane = bench%plane_bytes
+            rounds%sizes%cache = 0
+            if( plane_store%cache_in_use() ) rounds%sizes%cache = plane_cache_bytes(params%box_crop)
+            do j = 1, nfits
+                associate( s=>rounds%sizes%fit(j), fit=>fits(j), op=>fits(j)%mstep%pcg )
+                    s = bench%bank(j)
+                    s%rank = ranks(j)
+                    s%rows = fit%spec%npp
+                    s%mixture = fit%spec%kmix
+                    s%slots = op%get_npk()
+                    s%expanded = op%get_nexp()
+                    s%lattice = op%lattice_bytes()
+                    associate( m=>fit%mstep )
+                        s%packed = 4*(size(m%kpk_e,kind=int64)+size(m%kpk_o,kind=int64))+ &
+                            &8*(size(m%rpk_e,kind=int64)+size(m%rpk_o,kind=int64))
+                        if( allocated(m%kacc_e) ) s%accum = 4*(size(m%kacc_e,kind=int64)+size(m%kacc_o,kind=int64))+ &
+                            &8*(size(m%racc_e,kind=int64)+size(m%racc_o,kind=int64))
+                    end associate
+                end associate
+            end do
+        end subroutine size_iteration
+
+        subroutine report_iteration
+            integer :: j, u
+            if( .not. L_BENCH_GLOB ) return
             call bench%report(u, 'FLEX_FIT', params, rounds, it_eff)
-            write(u,'(a)') 'stage : '//trim(stage)
+            write(u,'(a)') 'stage : '//trim(rounds%sizes%stage)
             call write_flex_backends(u, nfits, count([(associated(fits(j)%mstep%insertion),j=1,nfits)]), &
                 &count([(associated(fits(j)%mstep%solver),j=1,nfits)]), fits(1)%pass)
             write(u,'(a,i0)') 'fits : ', nfits
@@ -547,10 +583,22 @@ contains
             do j = 1, nfits
                 associate( fit => fits(j), op => fits(j)%mstep%pcg )
                     call op%bench%report(u, 'FLEX_MSTEP', params, rounds, it_eff)
-                    write(u,'(a)') 'stage : '//trim(stage)
+                    write(u,'(a)') 'stage : '//trim(rounds%sizes%stage)
                     write(u,'(a,i0)') 'fit : ', j
                     write(u,'(a,i0)') 'components : ', ranks(j)
                     write(u,'(a,i0)') 'pairs : ', op%get_npairs()
+                    if( rounds%is_worker() )then
+                        associate( s=>rounds%sizes%fit(j) )
+                            write(u,'(a,i0)') 'packed slots : ', s%slots
+                            write(u,'(a,i0)') 'expanded slots : ', s%expanded
+                            write(u,'(a,i0)') 'bank directions : ', s%dirs
+                            write(u,'(a,i0)') 'polar samples : ', s%polar
+                            write(u,'(a,i0)') 'plane area : ', s%area
+                            write(u,'(a,i0)') 'exact samples : ', s%low
+                            write(u,'(a,i0)') 'rings : ', s%rings
+                            write(u,'(a,i0)') 'polar rings : ', s%band
+                        end associate
+                    endif
                     write(u,'(a,i0)') 'particles : ', fit%spec%npp
                     write(u,'(a,i0)') 'valid particles : ', fit%iter%nval
                     write(u,'(a,i0)') 'packed sums (bytes) : ', int(2.d0*(op%bytes_packed()+op%bytes_rhs_packed()),kind=int64)
@@ -606,6 +654,7 @@ contains
             call rounds%run_stage(params, flex_stage_request(stage=PCA_STAGE_PROBE, &
                 &label='paired probe iteration', which_iter=it_eff, maxits=niters_eff, nfits=2))
             call bench%lap('dispatch and wait')
+            if( associated(rounds%report) ) call rounds%report(rounds%sizes,'barrier')
             call paired_reduce_parts(params, fits, rounds=rounds)
         else
             call save_probe_state(fits(1)%model%ncomp, fits(1)%model%eigvals, fits(1)%model%sig2_eff)
@@ -618,6 +667,7 @@ contains
                     &label='probe iteration', which_iter=it_eff, maxits=niters_eff, nfits=1))
             endif
             call bench%lap('dispatch and wait')
+            if( associated(rounds%report) ) call rounds%report(rounds%sizes,'barrier')
             call reduce_single_fit_parts(params, fits(1), rounds)
         endif
         call del_file(COV_PROBE_META//'.prior')

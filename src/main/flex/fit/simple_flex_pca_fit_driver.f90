@@ -12,7 +12,8 @@ use simple_builder,             only: builder
 use simple_parameters,          only: parameters
 use simple_image,               only: image
 use simple_flex_pca_rounds,     only: flex_pca_rounds
-use simple_flex_pca_stages,     only: flex_pca_half_of, PCA_STAGE_FULLSET, FLEX_FIT_A, FLEX_MOD4_PAIRING
+use simple_flex_pca_stages,     only: flex_half_counts, FLEX_HALF_MIN, FLEX_SHARD_HALF_MIN, &
+    &flex_pca_half_of, PCA_STAGE_FULLSET, FLEX_FIT_A, FLEX_MOD4_PAIRING
 use simple_flex_pca_coupled_op, only: flex_support_environment
 use simple_flex_pca_basis,      only: apply_cached_mean_scale, estimate_mean_scale, init_mean_volume, &
     &init_basis_datafree, save_probe_state, load_probe_state, load_probe_basis, COV_PROBE_META
@@ -57,14 +58,8 @@ contains
         model%ncomp = 0
         model%sig2_eff  = 0.d0
         ! ---- the split: the ONE rule (flex_pca_half_of), shared with the paired workers ----
-        do f = 1, 2
-            cnt = 0
-            do i = 1, sel%nptcls
-                if( flex_pca_half_of(sel%pinds(i)) == f ) cnt = cnt + 1
-            end do
-            nhalf(f) = cnt
-            if( cnt < 100 ) THROW_HARD('paired engine: a mod-4 half has fewer than 100 particles')
-        end do
+        nhalf = flex_half_counts(sel%pinds)
+        if( minval(nhalf) < FLEX_HALF_MIN ) THROW_HARD('paired engine: a mod-4 half has fewer than 100 particles')
         write(logfhandle,'(A,I0,A,I0,A,I0,A)') '>>> FLEX_PCA PAIRED ENGINE: two resident fits, &
             &one shared loop; half A=',nhalf(1),'  half B=',nhalf(2),'  (mod-4 pairing ',FLEX_MOD4_PAIRING,')'
         call flush(logfhandle)
@@ -180,6 +175,7 @@ contains
 
             integer, parameter :: NFULLSET = 1
             call bench%lap('pair merge and weighting')
+            if( associated(rounds%report) ) call rounds%report(rounds%sizes,'merge')
             write(logfhandle,'(A,I0,A,I0,A)') '>>> FLEX_PCA MERGE FULL-SET FIT: ', &
                 &NFULLSET,' full-selection EM iteration(s) over ',sel%nptcls, &
                 &' particles from the merged basis'
@@ -260,14 +256,8 @@ contains
         integer              :: nhalf(2), f, i, cnt, nc_load, it_eff
         real(dp)             :: s2_load
         it_eff = max(1, it_stamp)
-        do f = 1, 2
-            cnt = 0
-            do i = 1, sel%nptcls
-                if( flex_pca_half_of(sel%pinds(i)) == f ) cnt = cnt + 1
-            end do
-            nhalf(f) = cnt
-            if( cnt < 2 ) THROW_HARD('paired worker: a mod-4 half of this shard is (near) empty')
-        end do
+        nhalf = flex_half_counts(sel%pinds)
+        if( minval(nhalf) < FLEX_SHARD_HALF_MIN ) THROW_HARD('paired worker: a mod-4 half of this shard is (near) empty')
         write(logfhandle,'(A,I0,A,I0,A,I0,A,I0)') '>>> FLEX_PCA PAIRED WORKER part=', params%part, &
             &'  it_eff=', it_eff, '  shard half A=', nhalf(1), '  B=', nhalf(2)
         call flush(logfhandle)

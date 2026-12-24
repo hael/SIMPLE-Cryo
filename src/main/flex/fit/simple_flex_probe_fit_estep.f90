@@ -5,10 +5,11 @@ use simple_core_module_api,               only: dtiny, logfhandle, maximgbatchsz
 use, intrinsic :: iso_fortran_env,        only: int64
 use simple_flex_estep_device,             only: flex_estep_device, flex_estep_model, flex_estep_rows, flex_estep_fit
 use simple_math,                          only: ceil_div, floor_div
-use simple_flex_pca_polar,                only: polar_grid_build, polar_project_recs, polar_relative_inplane, &
+use simple_flex_pca_polar,                only: polar_split, polar_grid_build, polar_project_recs, polar_relative_inplane, &
     &polar_assign_directions, polar_sample_particle_fused
 use simple_flex_reconstructor_latent_ops, only: planes_batch_load
 use simple_flex_pca_posterior,            only: probe_solve_plain, probe_solve_mix, mcfa_init, mcfa_condition, mcfa_mstep
+use simple_flex_pca_planes,               only: plane_bytes
 use simple_matcher_3Drec,                 only: init_rec, cleanup_rec_buffers
 use simple_matcher_ptcl_io,               only: prepimgbatch, ptcl_read_session
 implicit none
@@ -28,6 +29,25 @@ contains
         end do
         !$omp end parallel do
     end subroutine project_host
+
+    subroutine size_bank( fit, s )
+        type(flex_probe_fit), intent(in)  :: fit
+        type(flex_fit_shape), intent(out) :: s
+        integer :: hlo, klo, width
+        associate( b=>fit%estep )
+            call plane_extent(fit,hlo,klo,width,s%area)
+            s%dirs = b%ndir_es
+            s%polar = b%nsamp_es
+            s%band = b%nk_es
+            s%rings = b%nk_es+b%rhyb_es+1
+            s%low = b%npos_es
+            if( allocated(b%UsallE) )then
+                s%bank = 4*size(b%UsallE,kind=int64)+8*(size(b%Cfe,kind=int64)+size(b%Cm0E,kind=int64)+size(b%c00E,kind=int64))
+                s%bank_thread = 4_int64*(size(b%UbankE,1)*size(b%UbankE,2)*2+size(b%CspE,1)**2+ &
+                    &size(b%xws_es,1)+size(b%wr_es,1)+size(b%Reb_es,1)+2*size(b%wrd_es,1))
+            endif
+        end associate
+    end subroutine size_bank
 
     ! Retain the plane disc and the single extra tap on either side of
     ! each polar sample. Uncropped input stacks may be much larger.
@@ -258,8 +278,7 @@ contains
             ! real-data ladder (10049 gate, band 11: rhyb 6 -> b err 8.9%, min z
             ! corr 0.949, lambda head 153/282/326; rhyb 8 -> b err 3.1%, min z
             ! corr 0.990, lambda 166/273/394 vs Cartesian 166/264/382).
-            fit%estep%rhyb_es = nint(0.72*real(fit%estep%nyqb_es))
-            fit%estep%rhyb_es   = max(0, min(fit%estep%rhyb_es, fit%estep%nyqb_es-1))
+            fit%estep%rhyb_es = polar_split(fit%estep%nyqb_es)
             fit%estep%l_pol_hyb = fit%estep%rhyb_es > 0
             if( fit%estep%l_pol_hyb )then
                 call polar_grid_build(fit%estep%pg_es, fit%estep%rhyb_es+1, fit%estep%nyqb_es, &
@@ -703,6 +722,7 @@ contains
             call planes_batch_load(plane_store, params, build, nmrg, mrg_pinds, batchlims, fpls, &
                 &l_pcache, reads, sec_read, sec_prep)
             call bench%lap('plane load and preparation')
+            if( bench%active() ) bench%plane_bytes = plane_bytes(fpls(1))
             do i = 1, batchsz
                 call build%spproj_field%get_ori(mrg_pinds(batchlims(1)+i-1), orientations(i))
                 eo(i) = build%spproj_field%get_eo(mrg_pinds(batchlims(1)+i-1))
@@ -776,6 +796,11 @@ contains
         do i = 1, size(orientations)
             call orientations(i)%kill
         end do
+        if( bench%active() )then
+            do f = 1, nfits
+                call size_bank(fits(f),bench%bank(f))
+            end do
+        endif
         call cleanup_rec_buffers(build, fpls)
         deallocate(orientations, eo, mrg_pinds, mrg_owner, mrg_row)
         call bench%lap('pass teardown')

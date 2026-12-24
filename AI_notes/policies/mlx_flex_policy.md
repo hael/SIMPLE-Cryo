@@ -1,6 +1,6 @@
-# MLX for the shared-memory FLEX fit
+# MLX for the FLEX fit
 
-This contract covers a fresh `flex_pca mode=single` fit in one process. The
+This contract covers fresh `flex_pca mode=single` fits. The
 [MLX backend policy](mlx_backend_policy.md) owns device selection, the session,
 the budget and the boundary between host code and the library. The
 [reconstruction policy](mlx_reconstruction_policy.md) covers the separate PCG
@@ -21,11 +21,28 @@ batch on the CPU could count it twice.
 The fit accelerates the E-step, M-step insertion and coupled solve. Plane
 preparation, posterior decisions, contrast embedding and state inference stay
 on the host. A cached embedding (`infile=`) bypasses fitting. Distributed
-rounds and tree orchestration do not open this pass. `deliver_state_maps`
+rounds and tree orchestration do not open this pass. A fresh distributed fit
+(fixed parts above one or an explicit zero for [CPU planning](resources_policy.md))
+runs on CPU under `auto` and rejects `yes` before accumulation. `deliver_state_maps`
 builds a separate `reconstruct3D m_estimator=flex` command without forwarding
 `mlx`. Check its PCG route independently.
 
-## Pass and admission
+## Local resident workers
+
+Omit `nparts` or use one for a shared fit. Explicit zero plans a fresh local single
+fit. Fixed counts above one keep their partition. On local workers, omitted or
+zero `nthr` divides the capped cores evenly. Require positive `nthr` for cluster jobs and scripts.
+Check the requested queue, including `SIMPLE_QSYS`, and the saved project queue
+before worker startup. Confirm `runs_resident()` for automatic teams. Size the local master's scratch for its own team.
+
+Plan both halves, the joint pass, post-fit work and native CPU reconstruction.
+Require at least 100 particles per global mod-4 half, two per shard half and both
+project even/odd labels per shard. Reduce a planned count on invalid shards and
+reject a fixed invalid split. Keep contiguous lists in part order across every
+round, even for one lane. Check headroom before each planned dispatch. Fewer
+lanes may finish the same lists in waves. Stop before dispatch if none fit.
+
+## Shared pass and admission
 
 `simple_flex_pca_application` owns one `flex_gpu_pass` from paired setup through
 embedding. It releases the devices, buffers and session before publication,

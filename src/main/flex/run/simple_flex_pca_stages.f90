@@ -14,7 +14,9 @@ public :: flex_stage_request
 public :: PCA_STAGE_EMBED, PCA_STAGE_PROBE, PCA_STAGE_FULLSET
 public :: FLEX_FIT_ALL, FLEX_FIT_A, FLEX_FIT_B
 public :: FLEX_MOD4_PAIRING
-public :: flex_pca_half_of
+public :: flex_pca_half_of, flex_half_counts
+public :: FLEX_HALF_MIN, FLEX_SHARD_HALF_MIN
+integer, parameter :: FLEX_HALF_MIN = 100, FLEX_SHARD_HALF_MIN = 2
 
 ! Compact current stage protocol carried to workers in params%stage.
 integer, parameter :: PCA_STAGE_EMBED   = 1
@@ -60,5 +62,15 @@ contains
             ifit = FLEX_FIT_B
         endif
     end function flex_pca_half_of
+
+    pure function flex_half_counts( pinds ) result( halves )
+        integer, intent(in) :: pinds(:)
+        integer :: halves(2), i, f
+        halves = 0
+        do i = 1, size(pinds)
+            f = flex_pca_half_of(pinds(i))
+            halves(f) = halves(f) + 1
+        end do
+    end function flex_half_counts
 
 end module simple_flex_pca_stages

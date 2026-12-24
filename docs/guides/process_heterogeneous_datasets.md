@@ -455,10 +455,36 @@ simple_exec prg=flex_pca \
   nparts=<PARTITIONS> nthr=<THREADS>
 ```
 
-For a shared-memory fit (`mode=single`, omit `nparts`), use `mlx=auto` to
+For a shared-memory fit (`mode=single`, omit `nparts` or set it to 1), use `mlx=auto` to
 accelerate eligible fit stages or `mlx=yes` to require the GPU for the E-step,
 insertion and solve (default `mlx=no` keeps the fit on the CPU, and state
 maps always use the CPU).
+
+For a fresh local CPU fit, set `nparts=0` to choose resident workers from
+the available cores and memory. For example, this command allows up to
+24 CPU threads and lets SIMPLE divide them among the workers.
+
+```shell
+simple_exec prg=flex_pca mode=single projfile=refined.simple mskdiam=180 nparts=0 ncpus=24
+```
+
+Even a one-worker plan executes distributed rounds. Leave out `ncunits`
+when planning. For a fixed layout, `nparts=4 ncunits=2` processes four
+partitions on two workers. On a cluster or when writing batch scripts, set a
+positive `nthr` for each worker, including when selecting the scheduler through
+`SIMPLE_QSYS`. On a local workstation, omit `nthr` or set it to zero for even
+division. The local master can use the full CPU allowance between rounds.
+Distributed fits use the CPU under `mlx=no` and `mlx=auto`.
+A fresh distributed fit with `mlx=yes` stops before fitting. Tree runs,
+cached embedding replay and batch scripts do not support `nparts=0`.
+
+To check memory use in a distributed CPU fit, add `memreport=yes`.
+With benchmarking enabled, compare the master's estimates
+in `BENCH/RESOURCES_BENCH.txt` with the worker records in
+`BENCH/RESOURCES_BENCH_PART<n>.txt`. Match each record to the fit timings
+by stage, iteration, part and process ID. A worker's lifetime peak can
+come from an earlier iteration. Fixed layouts keep the requested partition and
+worker thread counts. A plan may run fewer workers at once if memory gets tight.
 
 The default `neigs=10` requests ten covariance components and
 `npreimages=16` sets an upper limit of sixteen representative state volumes;

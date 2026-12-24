@@ -27,10 +27,8 @@ contains
         class(flex_pca_strategy), allocatable :: strategy
         type(parameters) :: params
         type(builder)    :: build
-        ! defaults are the commander's; role logic is the strategy's (nparts>1 -> master, else shared
-        ! memory), exactly as rec3D/refine3D; the canonical sigma2 state is settled in initialize
-        call apply_flex_pca_defaults(cline)
         strategy = create_flex_pca_strategy(cline)
+        call apply_flex_pca_defaults(cline)
         call strategy%initialize(params, build, cline)
         call strategy%execute(params, build, cline)
         call strategy%finalize_run(params, build, cline)

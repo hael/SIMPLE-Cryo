@@ -75,12 +75,15 @@ contains
     ! Cumulative resident model and maximum transient allocation, in bytes. Each
     ! fit keeps one half spectrum, bank, ring products and geometry. Transforms
     ! run serially, as do the two owners' batches. Both residuals can coexist.
-    pure subroutine flex_estep_fit( box, channels, dirs, polar, rings, area, low, batch, resident, scratch, largest, ok )
-        integer,        intent(in)    :: box, channels, dirs, polar, rings, area, low, batch
-        integer(int64), intent(inout) :: resident, scratch, largest
-        logical,        intent(out)   :: ok
-        integer(int64) :: n, c, pairs, samples, gram, plane, native, cube, partial, exact, nbytes
+    pure subroutine flex_estep_fit( box, channels, dirs, polar, rings, area, low, batch, resident, scratch, largest, ok, upload, rows )
+        integer,                  intent(in)    :: box, channels, dirs, polar, rings, area, low, batch
+        integer(int64),           intent(inout) :: resident, scratch, largest
+        integer(int64), optional, intent(out)   :: upload, rows
+        logical,                  intent(out)   :: ok
+        integer(int64) :: n, c, pairs, samples, gram, plane, native, cube, partial, exact, nbytes, increment
         ok = .false.
+        if( present(upload) ) upload = 0
+        if( present(rows) ) rows = 0
         if( min(box,channels,dirs,polar,rings,area,batch) < 1 .or. low < 0 ) return
         if( rings > polar+int(box,int64)+1 .or. box > 1024 .or. channels > 1024 .or. dirs > 1000000 .or. polar > 10000000 ) return
         if( int(area,int64)*batch > 2_int64**24 .or. low > area ) return
@@ -96,8 +99,13 @@ contains
         partial = (pairs+c)*rings*batch
         nbytes = max(samples,gram,cube,4*n**2,6_int64*dirs,10_int64*batch,exact,partial,5*plane,3_int64*polar*batch)
         if( nbytes > huge(1)-255 ) return
+        increment = 4*(cube+samples+gram+4_int64*area+4_int64*polar+2_int64*rings+4*plane+64)
+        if( resident < 0 .or. resident > huge(resident)-increment ) return
         largest = max(largest,4*nbytes)
-        resident = resident+4*(cube+samples+gram+4_int64*area+4_int64*polar+2_int64*rings+4*plane+64)
+        resident = resident+increment
+        ! Host model upload and batch staging. The two fitted subsets partition the batch.
+        if( present(upload) ) upload = 4*(native+n**3+6_int64*dirs+4_int64*polar+2_int64*rings+4_int64*area)
+        if( present(rows) ) rows = 4*(5*plane+13_int64*batch+partial)
         ! Transform scratch: native input, envelope, quotient, the x and xy
         ! transforms (one quarter and one half of the final spectrum), phases
         ! and direction matrices. The xyz result already counts as resident.
