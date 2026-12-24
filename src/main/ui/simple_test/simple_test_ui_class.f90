@@ -253,11 +253,11 @@ contains
         call lib_polar_matching%new(&
             &'lib_polar_matching',&
             &'library tests: polar matching too heavy for the fast gate',&
-            &'is the nightly library suite of polar matching: the dense table''s fill on the matching device''s stand-in against its block fill at one to three states and on the GPU where one is usable, the double-precision reference against the host, the device''s stages on the GPU against the reference, the nearest-direction table on production-sized grids and the pose network''s toy problem',&
+            &'is the nightly library suite of polar matching: the dense table''s fill on the matching device''s stand-in against its block fill at one to three states and on the GPU where one is usable, the double-precision reference against the host, the device''s stages on the GPU against the reference, the nearest-direction table on production-sized grids, the full pose search batch and the pose network''s toy problem',&
             &'simple_exec test=',&
             &.false., display_name='Library Tests: Polar Matching')
         call lib_polar_matching%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this suite to run alone (fill_flow_matrix, polar_reference_matrix, matching_device_matrix, particle_preparation_matrix, insertion_device_matrix, nearest_direction_table, hhcnn_toy_problem)', '', .false., '')
+            &'One sub-suite of this suite to run alone (fill_flow_matrix, polar_reference_matrix, matching_device_matrix, particle_preparation_matrix, insertion_device_matrix, nearest_direction_table, search_poses, hhcnn_toy_problem)', '', .false., '')
         call add_ui_program('lib_polar_matching', lib_polar_matching, tsttab, UI_CATEGORY)
     end subroutine new_lib_polar_matching
 

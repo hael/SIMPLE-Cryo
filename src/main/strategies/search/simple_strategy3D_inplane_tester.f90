@@ -47,7 +47,7 @@ use, intrinsic :: iso_fortran_env, only: int64
 !$ use omp_lib,                    only: omp_get_max_threads, omp_set_num_threads
 implicit none
 private
-public :: run_all_strategy3D_inplane_tests, run_all_strategy3D_inplane_lib_tests
+public :: run_all_strategy3D_inplane_tests, run_all_strategy3D_inplane_lib_tests, run_search_poses_lib_tests
 
 ! a pass on a team larger than nthr_glob, which must stop
 type, extends(forked_process) :: oversized_team_pass
@@ -82,6 +82,9 @@ real(sp),         allocatable, target :: view_sigma2(:,:), shc_sigma2(:,:)
 ! tie or a wrong normal in the gate; the library suite runs the production-sized grids
 integer,          parameter           :: TABLE_NDIRS_FAST(3) = [60, 120, 180], TABLE_NPOSES_FAST = 200
 integer,          parameter           :: TABLE_NDIRS_LIB(3)  = [500, 1000, 2500], TABLE_NPOSES_LIB = 4000
+! The reversed batch starts with one particle per shift range per half, spanning all three states.
+! The fast stand-in scores those six. The GPU always takes the full batch, as does the nightly stand-in.
+integer,          parameter           :: POSE_BATCH = 137, POSE_BATCH_FAST = 6
 
 contains
 
@@ -107,7 +110,7 @@ contains
         call test_shc_rows_equal_host(.false.)
         call test_shc_rows_equal_host(.true.)
         call test_search_rows_from_device()
-        call test_search_poses_from_device()
+        call test_search_poses_from_device(POSE_BATCH_FAST)
         call test_greedy_commits_card_pose()
     end subroutine run_all_strategy3D_inplane_tests
 
@@ -115,6 +118,10 @@ contains
         write(*,'(A)') '**** running all strategy3D in-plane library tests ****'
         call test_nearest_direction_table(TABLE_NDIRS_LIB, TABLE_NPOSES_LIB)
     end subroutine run_all_strategy3D_inplane_lib_tests
+
+    subroutine run_search_poses_lib_tests()
+        call test_search_poses_from_device(POSE_BATCH)
+    end subroutine run_search_poses_lib_tests
 
     ! the reconstruction's state halves (rec_state_half, also the PCG backend's) take the used particles' half
     ! through get_half: a used particle with eo=-1 stops; a rejected one (state 0) is not looked at
@@ -1266,8 +1273,9 @@ contains
     ! the host's best at the stored shift; every particle finds its planted reference. Within the window every planted
     ! pose is found, scored no better than the pose by more than FIT_NATS; on the wider disk, whose screen reads half
     ! the band, all but one in eight. The stand-in first, then the device
-    subroutine test_search_poses_from_device()
-        integer,                  parameter           :: NPTCLS = 140, FIRST_PLACE = 17
+    subroutine test_search_poses_from_device( nstand )
+        integer, intent(in) :: nstand
+        integer,                  parameter           :: NPTCLS = POSE_BATCH + 3, FIRST_PLACE = 17
         real(dp),                 parameter           :: FIT_NATS = 3.e-3_dp
         class(pftc_planted),      allocatable, target :: fx
         class(matcher_gpu_pass),  allocatable         :: pass
@@ -1281,7 +1289,7 @@ contains
         character(len=:),  allocatable :: message
         real,              allocatable :: vals(:)
         integer,           allocatable :: pinds(:)
-        integer :: status, i, np
+        integer :: status, i
         write(*,'(A)') 'test_search_poses_from_device'
         spec%msk_crop = 36.
         spec%box_crop = 80
@@ -1305,15 +1313,14 @@ contains
                     call os%set(i, 'shsig', 0.1 * spec%trs)
             end select
         enddo
-        np    = NPTCLS - 3
-        pinds = [(NPTCLS + 1 - i, i=1,np)]
+        pinds = [(NPTCLS + 1 - i, i=1,POSE_BATCH)]
         allocate(vals(fx%calc%get_nrots()))
         allocate(pftc_match_device_host :: device)
         select type( d => device )
             type is( pftc_match_device_host )
                 call d%new(fx%calc, .false.)
         end select
-        call check_poses('stand-in')
+        call check_poses('stand-in', pinds(:nstand))
         if( .not. gpu_route_built() )then
             write(*,'(A)') '    the GPU''s poses: skipped, built without MLX'
         else
@@ -1326,7 +1333,7 @@ contains
                 call session%new(status, message)
                 call make_pftc_match_device(session, budget, traffic, device, status, message)
                 call assert_int(0, status, 'the GPU matching device is made')
-                if( status == 0 ) call check_poses('GPU')
+                if( status == 0 ) call check_poses('GPU', pinds)
                 call session%kill
                 call budget%kill
             endif
@@ -1340,11 +1347,13 @@ contains
       contains
 
         ! the batch searched on the device in hand, and every pose beside the host's scores and the planted pose
-        subroutine check_poses( who )
+        subroutine check_poses( who, batch )
             character(len=*), intent(in) :: who
+            integer,          intent(in) :: batch(:)
             real(dp) :: dscore, dstored, dwindow, dshift, score, truth
             real     :: sh(2)
-            integer  :: j, iptcl, nref, ndisk, nlost
+            integer  :: j, iptcl, nref, ndisk, nlost, np
+            np = size(batch)
             call fx%calc%adopt_matcher(device)
             call clean_strategy3D
             allocate(s3D%state_exists(spec%nstates), source=.true.)
@@ -1352,7 +1361,7 @@ contains
             pass%l_poses = .true.
             call pass%load_rows(fx%p, fx%calc, np)
             call assert_true(pass%l_poses, who//': the device takes the search''s references')
-            call pass%score_rows(fx%p, fx%calc, os, pinds, FIRST_PLACE)
+            call pass%score_rows(fx%p, fx%calc, os, batch, FIRST_PLACE)
             call assert_int(FIRST_PLACE, s3D%row_first, who//': the poses are the batch''s: its first place')
             call assert_int(np, s3D%row_n, who//': the poses are the batch''s: its particles')
             dscore  = 0._dp
@@ -1363,7 +1372,7 @@ contains
             ndisk   = 0
             nlost   = 0
             do j = 1, np
-                iptcl = pinds(j)
+                iptcl = batch(j)
                 sh    = shift_ptcl2ref(s3D%pose_shs(:,j), fx%calc%get_rot(s3D%pose_inpls(j)))
                 call fx%calc%gen_objfun_vals(s3D%pose_refs(j), iptcl, sh, vals)
                 score  = log(real(vals(s3D%pose_inpls(j)), dp))

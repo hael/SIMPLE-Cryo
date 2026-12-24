@@ -29818,6 +29818,7 @@ Uses:
 Public symbols:
 - `run_all_strategy3D_inplane_lib_tests` — subroutine
 - `run_all_strategy3D_inplane_tests` — subroutine
+- `run_search_poses_lib_tests` — subroutine
 
 Private symbols:
 - `alloc_state` — subroutine
