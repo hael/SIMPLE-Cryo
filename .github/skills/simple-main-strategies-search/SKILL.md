@@ -59,9 +59,14 @@ Silent ones first.
   the reconstruction's observation bit for bit (`prep_rec_observation`): change both together.
 - A polar pass at a cropped box keeps spectra (`ptcl_spectra`), and its batches read no image. The host's
   (`prepspec4align`) and the card's route (`crop`, `prepare_spectra`) each start from the kept crop, and a store
-  one route made never serves the other (`serves`): several states' `shc` under `mlx=yes` prepares on the host and
-  inserts on the card, so its reconstruction reads the images again. A process that holds Cartesian references
+  one route made never serves the other (`serves`): several states' `shc` with shifts under
+  `mlx=yes` prepares on the host and inserts on the card, so its reconstruction reads the images again; without
+  shifts it prepares on the card too. A process that holds Cartesian references
   (shared memory with `pose_cont=yes`) keeps its raw images. A resident lane keeps the store between its jobs until REST.
+- `refine=greedy` with shifts under `mlx=yes` (`objfun=euclid`, `shift_sigma > 0`, a particle pass) is searched on
+  the card whole (`matcher_gpu_pass`, `l_poses`): `strategy3D_greedy` commits the pose of least loss that came back
+  and draws nothing. The pose records no prior width of its shift, so a particle not yet centred stays so and the
+  next search takes it over the disk; recording one holds the next, finer search in its narrow window.
 - The 3D partial reconstruction's state halves (`rec_state_half`) and the
   batch scoring take each used particle's half from `oris%get_half`, which stops on an `eo = -1`
   particle (in no half; serially, before the parallel regions); only an invalid state is skipped with a
