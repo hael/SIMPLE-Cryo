@@ -115,16 +115,21 @@ interface
         integer(c_int) :: removedir
     end function removedir
 
-    function list_dirs(path, str_len, list_fout, str_len_fout, count) bind(c,name="list_dirs")
+    function list_dirs(path, str_len, names, nbytes, count) bind(c,name="list_dirs")
         use, intrinsic :: iso_c_binding
         implicit none
-        character(kind=c_char,len=1), dimension(*), intent(in)    :: path         ! input pathname
-        integer(c_int),                             intent(in)    :: str_len      ! input pathname string length
-        character(kind=c_char,len=1), dimension(*), intent(in)    :: list_fout    ! output list string file name
-        integer(c_int),                             intent(in)    :: str_len_fout ! output list file name string length
-        integer(c_int),                             intent(inout) :: count        ! return number of elements in results
+        character(kind=c_char,len=1), dimension(*), intent(in)  :: path    ! input pathname
+        integer(c_int),                             intent(in)  :: str_len ! input pathname string length
+        type(c_ptr),                                intent(out) :: names   ! null-terminated names; free with c_free
+        integer(c_int64_t),                         intent(out) :: nbytes  ! bytes in names
+        integer(c_int),                             intent(out) :: count   ! number of names
         integer(c_int) :: list_dirs ! return success
     end function list_dirs
+
+    subroutine c_free(ptr) bind(c,name="free")
+        import :: c_ptr
+        type(c_ptr), value :: ptr
+    end subroutine c_free
 
     function wait_pid(pid) bind(c,name="wait_pid")
         use, intrinsic :: iso_c_binding
@@ -1265,10 +1270,11 @@ contains
         class(*),          intent(in)  :: path
         integer, optional, intent(out) :: status
         type(string),                 allocatable :: list(:)
-        character(kind=c_char,len=:), allocatable :: pathhere
-        character(len=XLONGSTRLEN) :: buffer
-        type(string)               :: list_fname
-        integer                    :: stat, i,num_dirs, luntmp, pid
+        character(kind=c_char,len=:), allocatable :: pathhere, name
+        character(kind=c_char),       pointer     :: names(:)
+        type(c_ptr)        :: cnames
+        integer(c_int64_t) :: nbytes, first, last, j
+        integer            :: stat, i, num_dirs
         select type(path)
             type is(string)
                 allocate(pathhere, source=path%to_char()//c_null_char)
@@ -1277,18 +1283,24 @@ contains
             class default
                 call simple_exception('Unsupported type', __FILENAME__ , __LINE__)
         end select
-        pid        = getpid()
-        list_fname =  '__simple_dirlist_'//int2str(part_glob)//'_'//int2str(pid)//'__'
-        stat       = list_dirs(trim(pathhere),len_trim(pathhere), list_fname%to_char(), list_fname%strlen_trim(), num_dirs)
+        stat = list_dirs(pathhere, len(pathhere), cnames, nbytes, num_dirs)
         if( stat /= 0 )THROW_ERROR("failed to process list_dirs "//trim(pathhere))
-        open(newunit=luntmp, file=list_fname%to_char())
         allocate(list(num_dirs))
+        call c_f_pointer(cnames, names, [nbytes])
+        first = 1
         do i = 1,num_dirs
-            read(luntmp, '(a)') buffer
-            list(i) = trim(adjustl(buffer))
-        enddo
-        close(luntmp)
-        call del_file(list_fname)
+            last = first
+            do while( names(last) /= c_null_char )
+                last = last + 1
+            end do
+            name = repeat(' ', int(last - first))
+            do j = first,last - 1
+                name(j-first+1:j-first+1) = names(j)
+            end do
+            list(i) = name
+            first   = last + 1
+        end do
+        call c_free(cnames)
         deallocate(pathhere)
         if(present(status)) status= stat
     end function simple_list_dirs

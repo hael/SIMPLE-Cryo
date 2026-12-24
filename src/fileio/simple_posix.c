@@ -421,63 +421,60 @@ int removedir(char *path, int* len, int* count, size_t ivf_path)
     return 0;
 }
 
-// list directories in directory 'path'
-int list_dirs(char * path, int*len, char * fout, int*len_fout, int* count, size_t ivf_path)
+/* The names of the directories in path, without "." and "..", as count strings that each end in '\0', one after
+   the other in the nbytes of *names. The caller frees *names. Returns -1, with *names NULL, on an error. */
+int list_dirs(char *path, int *len, char **names, int64_t *nbytes, int *count)
 {
+    *names  = NULL;
+    *nbytes = 0;
+    *count  = 0;
     char *cpath = F90to_cstring(path, *len);
     if(cpath == NULL) {
-        printf("%d %s\nlist_dirs failed to open convert string (unprotected) %s\n", errno, strerror(errno), path);
-        perror("Failed : simple_posix.c::list_dirs ");
+        perror("Failed : simple_posix.c::list_dirs, converting the path ");
         return -1;
     }
-    char *cfout = F90to_cstring(fout, *len_fout);
-    if(cfout == NULL) {
-        printf("%d %s\nlist_dirs failed to convert string (unprotected) %s\n", errno, strerror(errno), fout);
+    DIR *d = opendir(cpath);
+    if(d == NULL) {
+        printf("%d %s\nlist_dirs opendir failed to open %s\n", errno, strerror(errno), cpath);
         perror("Failed : simple_posix.c::list_dirs ");
         free(cpath);
         return -1;
     }
-    // errno is provided by <errno.h> and system headers; do not redeclare.
-    DIR *d;
-    int fcount = 0;
-    d = opendir(cpath);
     free(cpath);
-    if(d) {
-        FILE* f = fopen(cfout, "w");
-        if(f) {
-            free(cfout);
-            fcount = 0;
-            struct dirent *dir;
-            while((dir = readdir(d)) != NULL) {
-                int is_directory = dir->d_type == DT_DIR;
-                // NFS and other network filesystems may not populate d_type.
-                if(!is_directory && dir->d_type == DT_UNKNOWN) {
-                    struct stat entry_stat;
-                    if(fstatat(dirfd(d), dir->d_name, &entry_stat, AT_SYMLINK_NOFOLLOW) == 0) {
-                        is_directory = S_ISDIR(entry_stat.st_mode);
-                    }
-                }
-                if(is_directory && strcmp(dir->d_name, ".") != 0 && strcmp(dir->d_name, "..") != 0) {
-                    fprintf(f, "%s\n", dir->d_name);
-                    fcount++;
-                }
-            }
-            fclose(f);
-        } else {
-            printf("%d %s\nlist_dirs opendir failed to open temp file\n", errno, strerror(errno));
-            perror("Failed : simple_posix.c::list_dirs ");
-            free(cfout);
-            closedir(d);
-            return -1;
-        }
+    char  *buf  = NULL;
+    size_t size = 0;
+    FILE  *f    = open_memstream(&buf, &size);
+    if(f == NULL) {
+        perror("Failed : simple_posix.c::list_dirs, open_memstream ");
         closedir(d);
-    } else {
-        printf("%d %s\nlist_dirs opendir failed to open %s\n", errno, strerror(errno), path);
-        perror("Failed : simple_posix.c::list_dirs ");
-        free(cfout);
         return -1;
     }
-    *count = fcount;
+    int fcount = 0;
+    struct dirent *dir;
+    while((dir = readdir(d)) != NULL) {
+        int is_directory = dir->d_type == DT_DIR;
+        // NFS and other network filesystems may not populate d_type.
+        if(!is_directory && dir->d_type == DT_UNKNOWN) {
+            struct stat entry_stat;
+            if(fstatat(dirfd(d), dir->d_name, &entry_stat, AT_SYMLINK_NOFOLLOW) == 0) {
+                is_directory = S_ISDIR(entry_stat.st_mode);
+            }
+        }
+        if(is_directory && strcmp(dir->d_name, ".") != 0 && strcmp(dir->d_name, "..") != 0) {
+            fwrite(dir->d_name, 1, strlen(dir->d_name) + 1, f);
+            fcount++;
+        }
+    }
+    closedir(d);
+    int failed = ferror(f);
+    if(fclose(f) != 0 || failed) {
+        perror("Failed : simple_posix.c::list_dirs, storing the names ");
+        free(buf);
+        return -1;
+    }
+    *names  = buf;
+    *nbytes = (int64_t)size;
+    *count  = fcount;
     return 0;
 }
 

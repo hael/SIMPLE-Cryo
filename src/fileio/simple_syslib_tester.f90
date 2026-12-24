@@ -376,21 +376,32 @@ contains
 
     subroutine test_simple_list_dirs()
         type(string), allocatable :: dirs(:)
-        type(string) :: d1, d2
-        integer      :: i, stat
+        type(string) :: saved, fixture, d1, d2
+        integer      :: i, stat, nfail0, funit
         write(*,'(A)') 'test_simple_list_dirs'
-        d1 = 'ldir_1'
-        d2 = 'ldir_2'
+        nfail0 = tests_failed
+        call enter_fixture('list_dirs', saved, fixture)
+        d1   = 'ldir_1'
+        d2   = 'ldir 2'
+        dirs = simple_list_dirs('.', status=stat)
+        call assert_int(0, stat, 'list_dirs: status of an empty directory')
+        call assert_int(0, size(dirs), 'list_dirs: an empty directory has none')
         call simple_mkdir(d1, verbose=.false.)
         call simple_mkdir(d2, verbose=.false.)
+        open(newunit=funit, file='a_file', status='new', action='write')
+        close(funit)
+        ! a listing writes nothing, so it works where the working directory cannot be written
+        stat = simple_chmod('.', 'u-w')
+        call assert_int(0, stat, 'list_dirs: the working directory made read-only')
         dirs = simple_list_dirs('.', status=stat)
         call assert_int(0, stat, 'list_dirs: status')
-        ! just check that both names appear at least once
+        call assert_int(2, size(dirs), 'list_dirs: the directories and not the file')
         call assert_true(any([ (dirs(i) == d1, i=1,size(dirs)) ]), 'list_dirs: contains d1')
         call assert_true(any([ (dirs(i) == d2, i=1,size(dirs)) ]), 'list_dirs: contains d2')
-        if (allocated(dirs)) deallocate(dirs)
-        call simple_rmdir(d1, status=stat)
-        call simple_rmdir(d2, status=stat)
+        dirs = simple_list_dirs(fixture)
+        call assert_int(2, size(dirs), 'list_dirs: a path given as a string')
+        stat = simple_chmod('.', 'u+w')
+        call leave_fixture(saved, fixture, nfail0)
     end subroutine test_simple_list_dirs
 
     !---------------- del_files_matching ----------------
