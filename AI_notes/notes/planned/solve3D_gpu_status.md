@@ -1,7 +1,7 @@
 # solve3D and refine3D on the card: what is done, what remains
 
 Status page, kept current: a step that lands moves from section 4 to section 1, with its commit. State of 2026-12-24, on
-`1a0c22472`. The contracts are in the [MLX backend policy](../../policies/mlx_backend_policy.md), the
+`2fbc0f2fe`. The contracts are in the [MLX backend policy](../../policies/mlx_backend_policy.md), the
 [reconstruction policy](../../policies/mlx_reconstruction_policy.md), the
 [reprojection policy](../../policies/mlx_reprojection_policy.md) and the
 [resources policy](../../policies/resources_policy.md); each row links the note with its measurements.
@@ -26,8 +26,8 @@ run or less on the M5, the limits of section 5, and the checks still open on CUD
 | Several states: a short first search | only the states not far behind are searched further (CPU route too) | [note](../completed/state_probe_cut.md) | `772e370e9` |
 | Several states, stages 1 and 2 | the particles' preparation and insertion | [note](../completed/multistate_climb_prep_on_card.md) | `8a0ceaa34` |
 | `refine=greedy` with shifts | the whole search: `refine3D_auto`'s registration pass, `solve3D`'s catch-up pass | [note](../completed/greedy_search_on_card.md) | `f29d807ca` |
-| `refine3D_auto` with `nparts=0` | the program plans its own layout | [resources policy](../../policies/resources_policy.md) | `eda59e7b9` |
-| The planner on shared memory | the master's card memory is counted once | the same | `1a0c22472` |
+| `refine3D_auto` with `nparts=0` | the program plans its own layout | [resources policy](../../policies/resources_policy.md) | `d13adb096` |
+| The planner on shared memory | the master's card memory is counted once | the same | `2fbc0f2fe` |
 
 `master_gpu_flow` built its label smoothing on the card and put it back: 0.083 s a call against the host's 0.030.
 
