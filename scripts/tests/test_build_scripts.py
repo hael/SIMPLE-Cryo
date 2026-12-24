@@ -185,6 +185,11 @@ step() {
         self.assertEqual(self.build_with(*args, '--after-static'), ['reference', 'ctest', 'budget'])
         self.assertEqual(self.build_with(*args, fail='reference', status=1), ['static', 'reference'])
         self.assertEqual(self.build_with(*args, fail='static', status=17), ['static'])
+        # A fast test that compiles a GPU kernel fails the gate, and the next run starts without what it left.
+        self.stub('ctest', 'step ctest; mkdir -p "$MLX_PTX_CACHE_DIR"; touch "$MLX_PTX_CACHE_DIR/custom_kernel_planted.cu"')
+        self.assertEqual(self.build_with(*args, status=1), ['static', 'reference', 'ctest', 'budget'])
+        self.stub('ctest', 'step ctest')
+        self.assertEqual(self.build_with(*args), ['static', 'reference', 'ctest', 'budget'])
 
     def test_missing_cmake_is_not_a_broken_rule(self):
         # A minimal copy prevents the nested gate from running this test again.

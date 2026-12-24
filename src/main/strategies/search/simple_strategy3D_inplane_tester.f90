@@ -48,6 +48,7 @@ use, intrinsic :: iso_fortran_env, only: int64
 implicit none
 private
 public :: run_all_strategy3D_inplane_tests, run_all_strategy3D_inplane_lib_tests, run_search_poses_lib_tests
+public :: run_search_device_tests
 
 ! a pass on a team larger than nthr_glob, which must stop
 type, extends(forked_process) :: oversized_team_pass
@@ -83,7 +84,7 @@ real(sp),         allocatable, target :: view_sigma2(:,:), shc_sigma2(:,:)
 integer,          parameter           :: TABLE_NDIRS_FAST(3) = [60, 120, 180], TABLE_NPOSES_FAST = 200
 integer,          parameter           :: TABLE_NDIRS_LIB(3)  = [500, 1000, 2500], TABLE_NPOSES_LIB = 4000
 ! The reversed batch starts with one particle per shift range per half, spanning all three states.
-! The fast stand-in scores those six. The GPU always takes the full batch, as does the nightly stand-in.
+! The fast stand-in scores those six. The GPU (test=gpu_route) takes the full batch, as does the nightly stand-in.
 integer,          parameter           :: POSE_BATCH = 137, POSE_BATCH_FAST = 6
 
 contains
@@ -109,8 +110,8 @@ contains
         call test_shc_walk_on_rows()
         call test_shc_rows_equal_host(.false.)
         call test_shc_rows_equal_host(.true.)
-        call test_search_rows_from_device()
-        call test_search_poses_from_device(POSE_BATCH_FAST)
+        call test_search_rows_from_device(.false.)
+        call test_search_poses_from_device(POSE_BATCH_FAST, .false.)
         call test_greedy_commits_card_pose()
     end subroutine run_all_strategy3D_inplane_tests
 
@@ -120,8 +121,14 @@ contains
     end subroutine run_all_strategy3D_inplane_lib_tests
 
     subroutine run_search_poses_lib_tests()
-        call test_search_poses_from_device(POSE_BATCH)
+        call test_search_poses_from_device(POSE_BATCH, .true.)
     end subroutine run_search_poses_lib_tests
+
+    ! the search's rows and poses from the GPU, beside the stand-in's: outside the fast gate, which compiles no kernel
+    subroutine run_search_device_tests()
+        call test_search_rows_from_device(.true.)
+        call test_search_poses_from_device(POSE_BATCH_FAST, .true.)
+    end subroutine run_search_device_tests
 
     ! the reconstruction's state halves (rec_state_half, also the PCG backend's) take the used particles' half
     ! through get_half: a used particle with eo=-1 stops; a rejected one (state 0) is not looked at
@@ -1091,13 +1098,14 @@ contains
         call del_file(PHANTOM)
     end subroutine test_shc_rows_equal_host
 
-    ! A batch's rows through the pass, from the port's host stand-in and, where this process can use a GPU, from the
+    ! A batch's rows through the pass, from the port's host stand-in and, with l_gpu and a usable GPU, from the
     ! device: two tiles of each half, one of three states empty, the batch in an order that is not the tiles'. Every
     ! row of a state that exists is the host's score of that particle and reference within the dense rows' bound, at
     ! a rotation that has the host's best within it, and the device's rows are the stand-in's within the bound. The
     ! empty state is the second and the third: the second leaves a table that is not the calculator's first references.
     ! Particles the device holds give the rows of the same particles handed over
-    subroutine test_search_rows_from_device()
+    subroutine test_search_rows_from_device( l_gpu )
+        logical, intent(in) :: l_gpu
         integer,                  parameter           :: NPTCLS = 140, FIRST_PLACE = 17
         class(pftc_planted),      allocatable, target :: fx
         class(matcher_gpu_pass),  allocatable         :: pass
@@ -1154,7 +1162,9 @@ contains
             call pass%kill
         enddo
         ! the device, the third state empty and then the second
-        if( .not. gpu_route_built() )then
+        if( .not. l_gpu )then
+            write(*,'(A)') '    the GPU''s rows: test=gpu_route suite=search_device'
+        else if( .not. gpu_route_built() )then
             write(*,'(A)') '    the GPU''s rows: skipped, built without MLX'
         else
             call gpu%new
@@ -1272,9 +1282,10 @@ contains
     ! width, a narrow one). Every pose's score is the host's at that reference, rotation and shift, and no worse than
     ! the host's best at the stored shift; every particle finds its planted reference. Within the window every planted
     ! pose is found, scored no better than the pose by more than FIT_NATS; on the wider disk, whose screen reads half
-    ! the band, all but one in eight. The stand-in first, then the device
-    subroutine test_search_poses_from_device( nstand )
+    ! the band, all but one in eight. The stand-in first, on nstand particles, then with l_gpu the device
+    subroutine test_search_poses_from_device( nstand, l_gpu )
         integer, intent(in) :: nstand
+        logical, intent(in) :: l_gpu
         integer,                  parameter           :: NPTCLS = POSE_BATCH + 3, FIRST_PLACE = 17
         real(dp),                 parameter           :: FIT_NATS = 3.e-3_dp
         class(pftc_planted),      allocatable, target :: fx
@@ -1321,7 +1332,9 @@ contains
                 call d%new(fx%calc, .false.)
         end select
         call check_poses('stand-in', pinds(:nstand))
-        if( .not. gpu_route_built() )then
+        if( .not. l_gpu )then
+            write(*,'(A)') '    the GPU''s poses: test=gpu_route suite=search_device'
+        else if( .not. gpu_route_built() )then
             write(*,'(A)') '    the GPU''s poses: skipped, built without MLX'
         else
             call gpu%new

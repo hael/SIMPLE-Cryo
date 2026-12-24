@@ -52,7 +52,17 @@ fi
 "$PY" "$ROOT/scripts/command_reference.py" --root "$ROOT" --registry "$BUILD/production/simple_ui.json" --check || exit 1
 mkdir -p "$BUILD/test_runs"
 LOG="$BUILD/test_runs/ctest_fast.log"
-( cd "$BUILD" && ctest -L fast --output-on-failure --parallel "$jobs" --timeout 600 2>&1 ) | tee "$LOG"
+# No fast test compiles a GPU kernel (test_environment_policy.md, section 3.2). On CUDA one that does leaves it in
+# this directory of the gate's own; Metal keeps no such cache.
+KERNELS="$BUILD/test_runs/fast_kernels"
+rm -rf "$KERNELS"
+( cd "$BUILD" && MLX_PTX_CACHE_DIR="$KERNELS" ctest -L fast --output-on-failure --parallel "$jobs" --timeout 600 2>&1 ) | tee "$LOG"
 ctest_status=$?
 "$PY" "$ROOT/scripts/simple_check.py" --root "$ROOT" ctest_budget "$LOG" --budget 60 --quiet || exit $?
+compiled=$(find "$KERNELS" -name '*.cu' 2>/dev/null | sed 's|.*/custom_kernel_||' | sort)
+if [ -n "$compiled" ]; then
+    echo "run_fast_gate: fast tests compiled GPU kernels; move those tests to test=gpu_route:" >&2
+    echo "$compiled" >&2
+    exit 1
+fi
 exit "$ctest_status"

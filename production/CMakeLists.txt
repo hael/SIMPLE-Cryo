@@ -424,7 +424,8 @@ if(BUILD_TESTS)
     # The GPU route through MLX on this node, in a process that owns the GPU while it runs: the route, the
     # traffic, the look at the node and the polar calculator's device. Without a usable GPU it checks that
     # mlx=auto takes the CPU route and says why; `test=gpu_route mlx=yes` is the mode that fails there.
-    simple_add_test(mlx platform 300 1 RUN_SERIAL
+    # Eight threads: the references in double precision on the host are most of its time.
+    simple_add_test(mlx platform 300 8 RUN_SERIAL
       COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=gpu_route)
   endif()
 

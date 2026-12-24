@@ -138,7 +138,7 @@ use simple_polarft_cont_calc,                 only: run_gpu_view_tests
 use simple_compute_route_tester,              only: run_all_compute_route_tests, test_gpu_node
 use simple_gpu_traffic_tester,                only: run_all_gpu_traffic_tests
 use simple_gpu_lifetime_tester,               only: run_gpu_lifetime_tests
-use simple_strategy3D_inplane_tester,         only: run_all_strategy3D_inplane_tests, run_all_strategy3D_inplane_lib_tests, run_search_poses_lib_tests
+use simple_strategy3D_inplane_tester,         only: run_all_strategy3D_inplane_tests, run_all_strategy3D_inplane_lib_tests, run_search_poses_lib_tests, run_search_device_tests
 use simple_refine3D_local_tester,             only: run_all_refine3D_local_tests, test_registration_pass_skips
 use simple_refine3D_startup,                  only: run_all_refine3D_startup_tests
 use simple_strategy3D_cont_tester,            only: run_all_strategy3D_cont_tests
@@ -1101,6 +1101,7 @@ contains
         call add_suite(s, n, 'GPU traffic',   run_all_gpu_traffic_tests)
         call add_suite(s, n, 'polar device',  run_all_polarft_mlx_tests)
         call add_suite(s, n, 'polar matching device', run_all_polarft_match_device_tests)
+        call add_suite(s, n, 'search device', run_search_device_tests)
         call add_suite(s, n, 'projector device', run_all_projector_device_tests)
         call add_suite(s, n, 'particle preparation', run_all_ptcl_prep_tests)
         call add_suite(s, n, 'FLEX insert device', with_arg=run_flex_insert_tests)

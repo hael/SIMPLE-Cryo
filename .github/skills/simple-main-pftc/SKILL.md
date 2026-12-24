@@ -110,8 +110,9 @@ Silent ones first: nothing reports these.
   correlation, polar shift map (the mechanics), polar shift map kernel (the calculator's
   kernel, a submodule tester of `simple_polarft_calc`), continuous in-plane, refine3D in-plane state, the 2D and 3D
   probability tables, sigma2 state and bootstrap, ...). The testers are here and in `strategies/search`; the polar
-  continuous view tests run in the continuous in-plane suite, the view device's among them (against the host's
-  cost and through the batch pipeline; skipped without MLX or a usable GPU).
+  continuous view tests run in the continuous in-plane suite, on the host only: the fast gate compiles no GPU
+  kernel. The view device's (against the host's cost and through the batch pipeline) are
+  `test=gpu_route suite=continuous_view`, and the search's rows and poses from the GPU `suite=search_device`.
 - New OpenMP code: repeated runs at many threads, not only the one-thread identity; for the tables'
   draws `test=polar_matching_bench suite=fills` (threads, batches and parts give identical entries).
 - Never judge a step, scale or stop rule of the shift searches on the fills' synthetic particles: there the

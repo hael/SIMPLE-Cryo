@@ -90,7 +90,6 @@ contains
         call test_view_gradient_and_curvature(.false.)
         call test_view_gradient_and_curvature(.true.)
         call test_threads()
-        call test_view_device()
         call test_fractional_view_seed()
         call test_view_lane_identity()
         call test_view_pipeline(1, 'geom')
@@ -101,8 +100,8 @@ contains
 
     module subroutine run_view_fill_tests()
         call write_phantom()
-        call test_view_pipeline(3, 'state')
-        call test_view_pipeline(3, 'geom')
+        call test_view_pipeline(3, 'state', require_gpu=.false.)
+        call test_view_pipeline(3, 'geom', require_gpu=.false.)
         call del_file(PHANTOM_FILE)
     end subroutine run_view_fill_tests
 
@@ -110,6 +109,7 @@ contains
         character(len=*), intent(in) :: key
         call write_phantom()
         call test_view_device(require_gpu=key == 'yes')
+        call test_view_pipeline(1, 'geom', require_gpu=key == 'yes')
         call test_view_pipeline(3, 'geom', require_gpu=key == 'yes')
         call test_view_pipeline(3, 'state', require_gpu=key == 'yes')
         call del_file(PHANTOM_FILE)
@@ -627,10 +627,10 @@ contains
     ! whether this build has the GPU route; without it the device's checks are skipped, and said so
     logical function view_device_built( require_gpu ) result( built )
         use simple_compute_route, only: gpu_route_built
-        logical, optional, intent(in) :: require_gpu
+        logical, intent(in) :: require_gpu
         built = gpu_route_built()
         if( built ) return
-        if( present(require_gpu) ) call assert_false(require_gpu, 'the required continuous view device needs an MLX build')
+        call assert_false(require_gpu, 'the required continuous view device needs an MLX build')
         write(*,'(A)') '  the device''s checks are skipped, built without MLX'
     end function view_device_built
 
@@ -642,12 +642,12 @@ contains
         use simple_gpu_traffic,              only: gpu_traffic
         use simple_pftc_view_device,         only: pftc_view_device
         use simple_pftc_view_device_factory, only: make_pftc_view_device
-        class(polarft_cont_calc),    intent(inout) :: pcont
-        type(gpu_session), target,   intent(inout) :: session
-        type(gpu_budget),  target,   intent(inout) :: budget
-        type(gpu_traffic), target,   intent(inout) :: traffic
-        logical,                     intent(out)   :: adopted
-        logical,           optional, intent(in)    :: require_gpu
+        class(polarft_cont_calc),  intent(inout) :: pcont
+        type(gpu_session), target, intent(inout) :: session
+        type(gpu_budget),  target, intent(inout) :: budget
+        type(gpu_traffic), target, intent(inout) :: traffic
+        logical,                   intent(out)   :: adopted
+        logical,                   intent(in)    :: require_gpu
         class(pftc_view_device), allocatable :: device
         character(len=:),        allocatable :: message
         type(gpu_device) :: gpu
@@ -656,7 +656,7 @@ contains
         if( .not. view_device_built(require_gpu) ) return
         call gpu%new
         if( .not. gpu%is_usable() .or. .not. gpu%has_kernels() )then
-            if( present(require_gpu) ) call assert_false(require_gpu, 'the required continuous view device: '//gpu%why_not())
+            call assert_false(require_gpu, 'the required continuous view device: '//gpu%why_not())
             write(*,'(A)') '  the device''s checks are skipped, '//gpu%why_not()
             return
         endif
@@ -672,6 +672,7 @@ contains
     end subroutine adopt_gpu_view_device
 
     ! The production geometry pipeline: bounded solves, no bank scans, pose/section consistency and team/batch identity.
+    ! With require_gpu the solves also run on the device: .true. asks for one, .false. takes one where it is usable
     subroutine test_view_pipeline( nstates, mode, require_gpu )
         use simple_eul_prob_tab_neigh, only: eul_prob_tab_neigh
         use simple_strategy3D_prob,    only: strategy3D_prob
@@ -744,8 +745,9 @@ contains
         call assert_true(all(serial == batched), 'view pipeline: '//mode//' batch size does not change results')
         call run_pipeline(NTEAM, 2, batched, parts=3)
         call assert_true(all(serial == batched), 'view pipeline: '//mode//' three parts agree by global particle')
-        ! the same batches with the solves as lanes on the device
-        call adopt_gpu_view_device(b%pcont, session, budget, traffic, on_gpu, require_gpu)
+        ! the same batches with the solves as lanes on the device; without the argument the host only (the fast gate)
+        on_gpu = .false.
+        if( present(require_gpu) ) call adopt_gpu_view_device(b%pcont, session, budget, traffic, on_gpu, require_gpu)
         if( on_gpu )then
             call b%pcont%get_counts(counts(1), counts(2), counts(3), ndev0)
             call run_pipeline(NTEAM, 5, batched)
@@ -1046,7 +1048,7 @@ contains
         use simple_gpu_budget,  only: gpu_budget
         use simple_gpu_device,  only: gpu_session
         use simple_gpu_traffic, only: gpu_traffic
-        logical, optional, intent(in) :: require_gpu
+        logical, intent(in) :: require_gpu
         class(builder),    allocatable, target :: b
         class(parameters), allocatable, target :: p
         complex(sp),       allocatable         :: pft(:,:)
