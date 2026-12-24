@@ -404,7 +404,7 @@
 | `simple_master_layout` | main/resources/simple_master_layout.f90 | 4 |
 | `simple_matcher_2Dprep` | main/strategies/search/simple_matcher_2Dprep.f90 | 7 |
 | `simple_matcher_3Drec` | main/volume/simple_matcher_3Drec.f90 | 5 |
-| `simple_matcher_gpu_pass` | main/strategies/search/simple_matcher_gpu_pass.f90 | 11 |
+| `simple_matcher_gpu_pass` | main/strategies/search/simple_matcher_gpu_pass.f90 | 12 |
 | `simple_matcher_gpu_ptcls` | main/strategies/search/simple_matcher_gpu_ptcls.f90 | 17 |
 | `simple_matcher_memory` | main/strategies/search/simple_matcher_memory.f90 | 4 |
 | `simple_matcher_memory_tester` | main/strategies/search/simple_matcher_memory_tester.f90 | 2 |
@@ -704,15 +704,15 @@
 | `simple_strategy3D_cont_1jyx_tester` | main/strategies/search/simple_strategy3D_cont_1jyx_tester.f90 | 17 |
 | `simple_strategy3D_cont_tester` | main/strategies/search/simple_strategy3D_cont_tester.f90 | 26 |
 | `simple_strategy3D_eval` | main/strategies/search/simple_strategy3D_eval.f90 | 4 |
-| `simple_strategy3D_greedy` | main/strategies/search/simple_strategy3D_greedy.f90 | 4 |
+| `simple_strategy3D_greedy` | main/strategies/search/simple_strategy3D_greedy.f90 | 5 |
 | `simple_strategy3D_greedy_inpl` | main/strategies/search/simple_strategy3D_greedy_inpl.f90 | 4 |
 | `simple_strategy3D_greedy_sub` | main/strategies/search/simple_strategy3D_greedy_sub.f90 | 4 |
-| `simple_strategy3D_inplane_tester` | main/strategies/search/simple_strategy3D_inplane_tester.f90 | 33 |
+| `simple_strategy3D_inplane_tester` | main/strategies/search/simple_strategy3D_inplane_tester.f90 | 36 |
 | `simple_strategy3D_matcher` | main/strategies/search/simple_strategy3D_matcher.f90<br>main/strategies/search/simple_strategy3D_matcher_bench.f90<br>main/strategies/search/simple_strategy3D_matcher_output.f90<br>main/strategies/search/simple_strategy3D_matcher_pipeline.f90<br>main/strategies/search/simple_strategy3D_matcher_search.f90<br>main/strategies/search/simple_strategy3D_matcher_setup.f90<br>main/strategies/search/simple_strategy3D_matcher_tester.f90 | 56 |
 | `simple_strategy3D_pftc` | main/strategies/search/simple_strategy3D_pftc.f90 | 0 |
 | `simple_strategy3D_prob` | main/strategies/search/probabilistic/simple_strategy3D_prob.f90 | 7 |
 | `simple_strategy3D_shc` | main/strategies/search/simple_strategy3D_shc.f90 | 4 |
-| `simple_strategy3D_srch` | main/strategies/search/simple_strategy3D_srch.f90 | 24 |
+| `simple_strategy3D_srch` | main/strategies/search/simple_strategy3D_srch.f90 | 26 |
 | `simple_strategy3D_utils` | main/strategies/search/simple_strategy3D_utils.f90 | 5 |
 | `simple_strategy_class_student` | main/strategies/parallelization/simple_strategy_class_student.f90 | 19 |
 | `simple_strategy_pose_student` | main/strategies/parallelization/simple_strategy_pose_student.f90 | 32 |

@@ -81,7 +81,7 @@ type :: strategy3D_matcher
     class(eul_prob_tab),       allocatable :: eulprob_obj_part ! the part's assignment (a neighbourhood table on the pipeline's prob_neigh route)
     type(prob_insert_poses)                :: extra_poses      ! the weighted insertion's poses of this part (topk > 1)
     type(matcher_gpu_pass)                 :: gpu_pass         ! the pass's route, budget and traffic, and its steps on the card
-    logical                                :: l_match_step, l_view_step, l_rows_step, l_card_resid, l_card_view_resid
+    logical                                :: l_match_step, l_view_step, l_rows_step, l_poses_step, l_card_resid, l_card_view_resid
     integer(int64)                         :: gpu_cache_active, gpu_cache_left
     type(strategy3D_per_ptcl), allocatable :: strategy3Dsrch(:)
     type(strategy3D_spec),     allocatable :: strategy3Dspecs(:)

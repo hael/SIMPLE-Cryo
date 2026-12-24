@@ -4187,11 +4187,13 @@ digraph module_graph {
   "simple_matcher_gpu_pass" -> "simple_eul_prob_fill_flow";
   "simple_matcher_gpu_pass" -> "simple_eul_prob_tab";
   "simple_matcher_gpu_pass" -> "simple_eul_prob_tab_neigh";
+  "simple_matcher_gpu_pass" -> "simple_eul_prob_tab_utils";
   "simple_matcher_gpu_pass" -> "simple_gpu_budget";
   "simple_matcher_gpu_pass" -> "simple_gpu_device";
   "simple_matcher_gpu_pass" -> "simple_gpu_open";
   "simple_matcher_gpu_pass" -> "simple_gpu_traffic";
   "simple_matcher_gpu_pass" -> "simple_matcher_gpu_ptcls";
+  "simple_matcher_gpu_pass" -> "simple_oris";
   "simple_matcher_gpu_pass" -> "simple_parameters";
   "simple_matcher_gpu_pass" -> "simple_pftc_device";
   "simple_matcher_gpu_pass" -> "simple_pftc_device_factory";
@@ -6973,6 +6975,7 @@ digraph module_graph {
   "simple_strategy3D_eval" -> "simple_strategy3d_utils";
   "simple_strategy3D_greedy" -> "simple_builder";
   "simple_strategy3D_greedy" -> "simple_core_module_api";
+  "simple_strategy3D_greedy" -> "simple_eul_prob_tab_utils";
   "simple_strategy3D_greedy" -> "simple_oris";
   "simple_strategy3D_greedy" -> "simple_parameters";
   "simple_strategy3D_greedy" -> "simple_strategy3d_alloc";
@@ -7030,6 +7033,7 @@ digraph module_graph {
   "simple_strategy3D_inplane_tester" -> "simple_rnd";
   "simple_strategy3D_inplane_tester" -> "simple_shiftmap_srch";
   "simple_strategy3D_inplane_tester" -> "simple_strategy3d_alloc";
+  "simple_strategy3D_inplane_tester" -> "simple_strategy3d_greedy";
   "simple_strategy3D_inplane_tester" -> "simple_strategy3d_greedy_inpl";
   "simple_strategy3D_inplane_tester" -> "simple_strategy3d_shc";
   "simple_strategy3D_inplane_tester" -> "simple_strategy3d_srch";

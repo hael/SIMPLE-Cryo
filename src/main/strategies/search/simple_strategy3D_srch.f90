@@ -101,6 +101,8 @@ type strategy3D_srch
     procedure          :: note_origin_best
     procedure          :: has_row
     procedure          :: row_best
+    procedure          :: has_pose
+    procedure          :: batch_pose
     procedure          :: note_origin_score
     procedure          :: get_disk_rejects
     procedure          :: kill
@@ -446,6 +448,28 @@ contains
         corr = s3D%row_corrs(ref,j)
         inpl = s3D%row_inpls(ref,j)
     end subroutine row_best
+
+    ! whether the batch's poses from the card hold this particle's
+    logical function has_pose( self )
+        class(strategy3D_srch), intent(in) :: self
+        has_pose = .false.
+        if( .not. allocated(s3D%pose_refs) ) return
+        has_pose = self%iptcl_map >= s3D%row_first .and. self%iptcl_map < s3D%row_first + s3D%row_n
+    end function has_pose
+
+    ! this particle's best pose from the card: reference, rotation, score and shift increment in the particle's
+    ! axes
+    subroutine batch_pose( self, ref, inpl, corr, sh )
+        class(strategy3D_srch), intent(in)  :: self
+        integer,                intent(out) :: ref, inpl
+        real,                   intent(out) :: corr, sh(2)
+        integer :: j
+        j    = self%iptcl_map - s3D%row_first + 1
+        ref  = s3D%pose_refs(j)
+        inpl = s3D%pose_inpls(j)
+        corr = s3D%pose_corrs(j)
+        sh   = s3D%pose_shs(:,j)
+    end subroutine batch_pose
 
     ! under the map, the stored shift's best over the rotations of reference ref, given as a score
     subroutine note_origin_score( self, ref, corr )

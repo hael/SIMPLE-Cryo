@@ -8,13 +8,14 @@ use simple_string,                  only: string
 use simple_ui,                      only: make_ui
 use simple_refine3D_strategy,       only: strip_refine3D_search_only_args
 use simple_strategy3D_alloc,        only: clean_strategy3D, closest_direction, prep_strategy3D, s3D
+use simple_strategy3D_greedy,       only: strategy3D_greedy
 use simple_strategy3D_greedy_inpl,  only: strategy3D_greedy_inpl
 use simple_strategy3D_shc,          only: strategy3D_shc
 use simple_oris,                    only: oris
 use simple_ori,                     only: ori
 use simple_sym,                     only: sym
 use simple_strategy3D_srch,         only: strategy3D_srch, strategy3D_spec, view_solve
-use simple_polarft_calc,            only: SHIFTMAP_WINDOW, shift_ref2ptcl
+use simple_polarft_calc,            only: SHIFTMAP_WINDOW, shift_ptcl2ref, shift_ref2ptcl
 use simple_builder,                 only: builder
 use simple_image,                   only: image
 use simple_syslib,                  only: del_file
@@ -106,6 +107,8 @@ contains
         call test_shc_rows_equal_host(.false.)
         call test_shc_rows_equal_host(.true.)
         call test_search_rows_from_device()
+        call test_search_poses_from_device()
+        call test_greedy_commits_card_pose()
     end subroutine run_all_strategy3D_inplane_tests
 
     subroutine run_all_strategy3D_inplane_lib_tests()
@@ -1092,6 +1095,7 @@ contains
         class(pftc_planted),      allocatable, target :: fx
         class(matcher_gpu_pass),  allocatable         :: pass
         class(pftc_match_device), allocatable         :: device
+        type(oris)              :: os
         type(pftc_planted_spec) :: spec
         type(gpu_device)        :: gpu
         type(gpu_budget),  target      :: budget
@@ -1211,7 +1215,7 @@ contains
             call fx%calc%match_hold(NPTCLS, iptcls, hpft, hctf)
             call fx%calc%set_ptcls_held(NPTCLS, iptcls, powers, hpft, hctf, kf(2) - kf(1) + 1)
             s3D%row_corrs = 0.
-            call pass%score_rows(fx%calc, pinds, FIRST_PLACE)
+            call pass%score_rows(fx%p, fx%calc, os, pinds, FIRST_PLACE)
             dheld = maxval(abs(log(real(max(s3D%row_corrs(:,1:np), tiny(1.)), dp)) - log(real(max(handed, tiny(1.)), dp))))
             write(*,'(A,ES9.2,A,I0)') '    GPU, held particles against the same handed over: largest difference (nats) ', dheld,&
                 &'; other rotations ', count(s3D%row_inpls(:,1:np) /= inpls)
@@ -1229,7 +1233,7 @@ contains
             pass%l_rows = .true.
             call pass%load_rows(fx%p, fx%calc, np)
             call assert_true(pass%l_rows, 'the device takes the search''s references')
-            call pass%score_rows(fx%calc, pinds, FIRST_PLACE)
+            call pass%score_rows(fx%p, fx%calc, os, pinds, FIRST_PLACE)
         end subroutine score_batch
 
         ! the rows of the states that exist beside the host's scores: the largest difference of a score and of the
@@ -1255,6 +1259,202 @@ contains
         end subroutine rows_against_host
 
     end subroutine test_search_rows_from_device
+
+    ! The poses of an exhaustive search with shifts, from the card: planted particles of three states and both halves,
+    ! in batches of no order, each particle under one of the three shift ranges of the search (never centred, a wide
+    ! width, a narrow one). Every pose's score is the host's at that reference, rotation and shift, and no worse than
+    ! the host's best at the stored shift; every particle finds its planted reference. Within the window every planted
+    ! pose is found, scored no better than the pose by more than FIT_NATS; on the wider disk, whose screen reads half
+    ! the band, all but one in eight. The stand-in first, then the device
+    subroutine test_search_poses_from_device()
+        integer,                  parameter           :: NPTCLS = 140, FIRST_PLACE = 17
+        real(dp),                 parameter           :: FIT_NATS = 3.e-3_dp
+        class(pftc_planted),      allocatable, target :: fx
+        class(matcher_gpu_pass),  allocatable         :: pass
+        class(pftc_match_device), allocatable         :: device
+        type(oris)              :: os
+        type(pftc_planted_spec) :: spec
+        type(gpu_device)        :: gpu
+        type(gpu_budget),  target      :: budget
+        type(gpu_traffic), target      :: traffic
+        type(gpu_session), target      :: session
+        character(len=:),  allocatable :: message
+        real,              allocatable :: vals(:)
+        integer,           allocatable :: pinds(:)
+        integer :: status, i, np
+        write(*,'(A)') 'test_search_poses_from_device'
+        spec%msk_crop = 36.
+        spec%box_crop = 80
+        spec%box      = 96
+        spec%nstates  = 3
+        spec%ctf      = 'yes '
+        spec%kfromto  = [2, 14]
+        spec%nspace   = 8
+        spec%nptcls   = NPTCLS
+        spec%noise    = 0.5
+        allocate(fx, pass)
+        call fx%new(spec, 1)
+        call os%new(NPTCLS, is_ptcl=.true.)
+        do i = 1, NPTCLS
+            select case( mod(i,3) )
+                case(0)
+                    call os%set(i, 'shsig', -1.)
+                case(1)
+                    call os%set(i, 'shsig', spec%trs)
+                case default
+                    call os%set(i, 'shsig', 0.1 * spec%trs)
+            end select
+        enddo
+        np    = NPTCLS - 3
+        pinds = [(NPTCLS + 1 - i, i=1,np)]
+        allocate(vals(fx%calc%get_nrots()))
+        allocate(pftc_match_device_host :: device)
+        select type( d => device )
+            type is( pftc_match_device_host )
+                call d%new(fx%calc, .false.)
+        end select
+        call check_poses('stand-in')
+        if( .not. gpu_route_built() )then
+            write(*,'(A)') '    the GPU''s poses: skipped, built without MLX'
+        else
+            call gpu%new
+            if( .not. gpu%is_usable() )then
+                write(*,'(A)') '    the GPU''s poses: skipped, '//gpu%why_not()
+            else
+                call traffic%new
+                call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
+                call session%new(status, message)
+                call make_pftc_match_device(session, budget, traffic, device, status, message)
+                call assert_int(0, status, 'the GPU matching device is made')
+                if( status == 0 ) call check_poses('GPU')
+                call session%kill
+                call budget%kill
+            endif
+            call gpu%kill
+        endif
+        call clean_strategy3D
+        call os%kill
+        call fx%kill
+        deallocate(fx, pass, vals, pinds)
+
+      contains
+
+        ! the batch searched on the device in hand, and every pose beside the host's scores and the planted pose
+        subroutine check_poses( who )
+            character(len=*), intent(in) :: who
+            real(dp) :: dscore, dstored, dwindow, dshift, score, truth
+            real     :: sh(2)
+            integer  :: j, iptcl, nref, ndisk, nlost
+            call fx%calc%adopt_matcher(device)
+            call clean_strategy3D
+            allocate(s3D%state_exists(spec%nstates), source=.true.)
+            pass%l_rows  = .true.
+            pass%l_poses = .true.
+            call pass%load_rows(fx%p, fx%calc, np)
+            call assert_true(pass%l_poses, who//': the device takes the search''s references')
+            call pass%score_rows(fx%p, fx%calc, os, pinds, FIRST_PLACE)
+            call assert_int(FIRST_PLACE, s3D%row_first, who//': the poses are the batch''s: its first place')
+            call assert_int(np, s3D%row_n, who//': the poses are the batch''s: its particles')
+            dscore  = 0._dp
+            dstored = 0._dp
+            dwindow = 0._dp
+            dshift  = 0._dp
+            nref    = 0
+            ndisk   = 0
+            nlost   = 0
+            do j = 1, np
+                iptcl = pinds(j)
+                sh    = shift_ptcl2ref(s3D%pose_shs(:,j), fx%calc%get_rot(s3D%pose_inpls(j)))
+                call fx%calc%gen_objfun_vals(s3D%pose_refs(j), iptcl, sh, vals)
+                score  = log(real(vals(s3D%pose_inpls(j)), dp))
+                dscore = max(dscore, abs(log(real(s3D%pose_corrs(j), dp)) - score))
+                call fx%calc%gen_objfun_vals(s3D%pose_refs(j), iptcl, [0., 0.], vals)
+                dstored = max(dstored, log(real(maxval(vals), dp)) - score)
+                call fx%calc%gen_objfun_vals(fx%true_ref(iptcl), iptcl, fx%true_shift(:,iptcl), vals)
+                truth  = log(real(vals(fx%true_rot(iptcl)), dp))
+                if( s3D%pose_refs(j) == fx%true_ref(iptcl) ) nref = nref + 1
+                if( mod(iptcl,3) == 2 )then
+                    dwindow = max(dwindow, truth - score)
+                    dshift  = max(dshift, real(norm2(sh - fx%true_shift(:,iptcl)), dp))
+                else
+                    ndisk = ndisk + 1
+                    if( truth - score > FIT_NATS ) nlost = nlost + 1
+                endif
+            enddo
+            write(*,'(A,3(1X,ES9.2),A,F6.3,A,I0,A,I0)') '    '//who//': score, stored shift and planted pose in the window (nats)',&
+                &dscore, dstored, dwindow, '; its shift within ', dshift, ' px; planted poses lost on the disk ', nlost, ' of ', ndisk
+            call assert_true(dscore <= LOWS_MAX_NATS, who//': a pose''s score is the host''s at that pose')
+            call assert_true(dstored <= LOWS_MAX_NATS, who//': no pose is worse than its reference''s best at the stored shift')
+            call assert_true(nref == np, who//': every particle finds its planted reference')
+            call assert_true(dwindow <= FIT_NATS, who//': in the window no planted pose scores better than the pose found')
+            call assert_true(dshift <= 0.5_dp, who//': in the window the planted shift is found')
+            call assert_true(8 * nlost <= ndisk, who//': on the disk all but one planted pose in eight is found')
+            call fx%calc%drop_matcher
+            call pass%kill
+        end subroutine check_poses
+
+    end subroutine test_search_poses_from_device
+
+    ! The exhaustive search commits the pose the card found, the particle the batch's second: its direction and its
+    ! shift about the stored one. The pose carries no prior width: a particle not yet centred stays so, a width of
+    ! before is kept, and a move to the bound of what was searched leaves that radius
+    subroutine test_greedy_commits_card_pose()
+        character(len=*),         parameter           :: PHANTOM = 'tmp_strategy3D_greedy_pose_phantom.mrc'
+        integer,                  parameter           :: NDIRS = 12, POSE_REF = 7, POSE_INPL = 5, FIRST_PLACE = 17
+        real,                     parameter           :: TRS = 5., STORED_SHIFT(2) = [1.25, -0.75], MOVE(2) = [0.5, -1.]
+        class(builder),           allocatable, target :: b
+        class(parameters),        allocatable, target :: p
+        class(strategy3D_srch),   allocatable         :: srch
+        class(strategy3D_greedy), allocatable         :: greedy
+        type(cmdline)         :: cline
+        type(strategy3D_spec) :: spec
+        type(ori)             :: o_start
+        real                  :: width(3), left(3), sh(2), euls(3)
+        integer               :: icase
+        write(*,'(A)') 'test_greedy_commits_card_pose'
+        call set_fixed_seed(20261223)
+        allocate(b, p, srch)
+        call one_particle_fixture(PHANTOM, STORED_SHIFT, b, p, cline, srch, spec, trs=TRS, nspace=NDIRS)
+        call srch%kill
+        p%refine      = 'greedy'
+        p%shift_sigma = 3.
+        call prep_strategy3D(p, b)
+        allocate(s3D%pose_refs(2), s3D%pose_inpls(2), source=1)
+        allocate(s3D%pose_corrs(2), s3D%pose_shs(2,2), source=0.)
+        s3D%row_first      = FIRST_PLACE
+        s3D%row_n          = 2
+        spec%iptcl_map     = FIRST_PLACE + 1
+        s3D%pose_refs(2)   = POSE_REF
+        s3D%pose_inpls(2)  = POSE_INPL
+        s3D%pose_corrs(2)  = 0.5
+        call b%spproj_field%get_ori(1, o_start)
+        width = [-1., 0.4, 0.4]
+        left  = [-1., 0.4, TRS]
+        do icase = 1, 3
+            call b%spproj_field%set_ori(1, o_start)
+            call b%spproj_field%set(1, 'shsig', width(icase))
+            s3D%pose_shs(:,2) = merge([TRS, 0.], MOVE, icase == 3)
+            allocate(greedy)
+            call greedy%new(p, spec, b)
+            call greedy%srch(b%spproj_field, 1)
+            sh   = b%spproj_field%get_2Dshift(1)
+            euls = b%spproj_field%get_euler(1)
+            call assert_real(0., norm2(sh - STORED_SHIFT - s3D%pose_shs(:,2)), 1.e-4, 'the card''s shift is added to the stored one')
+            call assert_real(0., maxval(abs(euls(1:2) - [b%eulspace%e1get(POSE_REF), b%eulspace%e2get(POSE_REF)])), 1.e-3,&
+                &'the card''s direction is committed')
+            call assert_real(left(icase), b%spproj_field%get(1, 'shsig'), 1.e-6, 'the particle keeps its centring state')
+            call greedy%kill
+            deallocate(greedy)
+        enddo
+        call o_start%kill
+        call clean_strategy3D
+        call b%pftc%kill
+        call b%kill_strategy3D_tbox
+        call b%kill_general_tbox
+        call cline%kill
+        call del_file(PHANTOM)
+        deallocate(b, p, srch)
+    end subroutine test_greedy_commits_card_pose
 
     ! a half ring shifted by s with the calculator's phase (shift_args), as a particle at shift s
     pure subroutine shift_half_ring( pftsz, kfromto, box, s, pft )

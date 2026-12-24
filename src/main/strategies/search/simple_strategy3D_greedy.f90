@@ -1,12 +1,13 @@
 !@descr: 3D strategy for exhaustive projection matching
 module simple_strategy3D_greedy
 use simple_core_module_api
-use simple_strategy3D_alloc, only: s3D, ref_state_from_index
-use simple_strategy3D_utils, only: extract_peak_ori
-use simple_parameters,       only: parameters
-use simple_oris,             only: oris
-use simple_strategy3D_pftc,  only: strategy3D_pftc
-use simple_strategy3D_srch,  only: strategy3D_spec
+use simple_strategy3D_alloc,   only: s3D, ref_state_from_index
+use simple_strategy3D_utils,   only: assign_ori, extract_peak_ori
+use simple_eul_prob_tab_utils, only: record_shift_state
+use simple_parameters,         only: parameters
+use simple_oris,               only: oris
+use simple_strategy3D_pftc,    only: strategy3D_pftc
+use simple_strategy3D_srch,    only: strategy3D_spec
 implicit none
 
 public :: strategy3D_greedy
@@ -15,11 +16,15 @@ private
 
 type, extends(strategy3D_pftc) :: strategy3D_greedy
   contains
-    procedure :: new         => new_greedy
-    procedure :: srch        => srch_greedy
-    procedure :: kill        => kill_greedy
-    procedure :: oris_assign => oris_assign_greedy
+    procedure          :: new         => new_greedy
+    procedure          :: srch        => srch_greedy
+    procedure          :: kill        => kill_greedy
+    procedure          :: oris_assign => oris_assign_greedy
+    procedure, private :: commit_batch_pose
 end type strategy3D_greedy
+
+! a committed pose that carries no posterior width of its shift
+real, parameter :: NO_WIDTH = -1.
 
 contains
 
@@ -43,6 +48,11 @@ contains
         if( os%get_state(self%s%iptcl) > 0 )then
             ! set thread index
             self%s%ithr = ithr
+            ! the card searched every reference with its shifts: its pose is the search's
+            if( self%s%has_pose() )then
+                call self%commit_batch_pose
+                return
+            endif
             ! prep
             call self%s%prep4srch
             ! shift search on previous best reference
@@ -80,6 +90,21 @@ contains
             call os%reject(self%s%iptcl)
         endif
     end subroutine srch_greedy
+
+    ! The particle's best pose from the batch's match on the card, committed; nothing of the particle is read here,
+    ! whose transform may be on the card alone. Its shift comes from this pass's coarse band, so the pose carries no
+    ! prior width: a particle not yet centred stays so, and the next search takes it over the disk
+    subroutine commit_batch_pose( self )
+        class(strategy3D_greedy), intent(inout) :: self
+        integer :: ref, inpl
+        real    :: corr, sh(2)
+        call self%s%prep4prob
+        self%s%nrefs_eval = self%s%nrefs
+        call self%s%batch_pose(ref, inpl, corr, sh)
+        call assign_ori(self%s, ref, inpl, corr, sh)
+        call record_shift_state(self%s%b_ptr%spproj_field, self%s%iptcl, norm2(sh), NO_WIDTH, self%s%p_ptr%shift_sigma,&
+            &self%s%p_ptr%smpd, self%s%p_ptr%box, self%s%p_ptr%trs, self%s%b_ptr%pftc%get_kfromto())
+    end subroutine commit_batch_pose
 
     subroutine oris_assign_greedy( self )
         class(strategy3D_greedy), intent(inout) :: self

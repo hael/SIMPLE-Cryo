@@ -39,6 +39,10 @@ type strategy3D_alloc
     real,           allocatable :: row_corrs(:,:)
     integer,        allocatable :: row_inpls(:,:)
     integer                     :: row_first = 0, row_n = 0
+    ! instead of rows, each of those particles' best pose over every reference, rotation and shift (an exhaustive
+    ! search with shifts): its reference, rotation, score and shift increment in the particle's axes
+    integer,        allocatable :: pose_refs(:), pose_inpls(:)
+    real,           allocatable :: pose_corrs(:), pose_shs(:,:)
 end type strategy3D_alloc
 
 type(strategy3D_alloc) :: s3D ! singleton
@@ -194,6 +198,7 @@ contains
         if( allocated(s3D%smpl_inpl_athres)    ) deallocate(s3D%smpl_inpl_athres)
         if( allocated(s3D%shc_walks)           ) deallocate(s3D%shc_walks, s3D%shc_refs_eval, s3D%shc_full, s3D%shc_secs)
         if( allocated(s3D%row_corrs)           ) deallocate(s3D%row_corrs, s3D%row_inpls)
+        if( allocated(s3D%pose_refs)           ) deallocate(s3D%pose_refs, s3D%pose_inpls, s3D%pose_corrs, s3D%pose_shs)
         s3D%row_first = 0
         s3D%row_n     = 0
         if( allocated(s3D%rts) )then

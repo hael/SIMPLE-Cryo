@@ -53,7 +53,8 @@ transforms back to every rotation, draws, pools, screens and fits, and returns t
 Every draw is keyed on the particle and the reference, so a table is the same bytes at one thread and at any team,
 and the same again.
 
-*What takes the route.* A pass's steps are named by its object (`matcher_gpu_pass`, `l_match`, `l_view` and `l_rows`): the
+*What takes the route.* A pass's steps are named by its object (`matcher_gpu_pass`, `l_match`, `l_view`, `l_rows` and
+`l_poses`): the
 map path of the dense 3D table (shifts on, `shift_sigma > 0`, `objfun=euclid`); the neighbourhood table's fill
 in the `state` mode and, without `cont_view`, the `geom` mode on the map path (every reference of every state
 scored, in `geom` those of the particle's cone alone), and in the modes `shc` and `snhc` without shifts (every
@@ -61,7 +62,9 @@ reference's row and least loss from the device, the keyed walk on the host: a pa
 lattices); the cost of the neighbourhood table's continuous view solves (`prob_neigh` with `cont_view`,
 section 10); and the reference scores of the classic climb over several states (`refine=shc`, `nstates > 1`,
 `objfun=euclid`, a particle pass: `l_rows`, the same pass of rows alone, the climb on the host; without shifts
-its particles are prepared on the device, section 11). The [refine3D policy](3D/refine3D_policy.md), section 8, has the table of what each route scores.
+its particles are prepared on the device, section 11); and the whole of an exhaustive classic search with shifts
+(`refine=greedy`, `shift_sigma > 0`, `objfun=euclid`, a particle pass, any number of states: `l_poses`, the table's
+rows, screens and fits with nothing drawn, each particle's best pose back). The [refine3D policy](3D/refine3D_policy.md), section 8, has the table of what each route scores.
 Other matching paths stay on the CPU route under any key: the seeded path (`shift_sigma = 0`), `shc` and `snhc`
 with shifts, the 2D tables, `prob_post_diag`, `objfun=cc` and the other classic strategies (`refine=shc` over one
 state among them). Several states, cropped and uncropped passes and rings of up to
@@ -347,7 +350,7 @@ cache, and `info_machine` the directory.
 | What | Where | Holds |
 | --- | --- | --- |
 | `unit_pftc_align2D3D`, suites `polar match`, `polar device`, `polar reference` and `fill flow` | fast gate, every build | the lattices' rules; the device's contract on the stand-in (its lifecycle, a refusal by status, and the stops of a second device, a match before a load, on other references and after a refusal, each a process of its own); the reference against the host; one case of the fill on the stand-in against the block fill |
-| `unit_pftc_align2D3D`, suite `refine3D in-plane state` | fast gate, every build; the device's cases with a usable GPU | the classic climb on a batch's rows: the walk against what the rows and the order say (improvements, ties, no improvement, an empty state), the climb on rows that hold the host's scores against the host's climb bit for bit with the shift search on, and a batch's rows through the pass from the stand-in and from the device (two tiles a half, a batch order that is not the tiles', an empty state) against the host's scores |
+| `unit_pftc_align2D3D`, suite `refine3D in-plane state` | fast gate, every build; the device's cases with a usable GPU | the classic climb on a batch's rows: the walk against what the rows and the order say (improvements, ties, no improvement, an empty state), the climb on rows that hold the host's scores against the host's climb bit for bit with the shift search on, and a batch's rows through the pass from the stand-in and from the device (two tiles a half, a batch order that is not the tiles', an empty state) against the host's scores; the exhaustive search's poses from both, over the three shift ranges: each at the host's score of that pose, the planted reference and, in the window, the planted shift found |
 | `mlx_seam` check; the checker of handle lifetimes | fast gate (the checker in builds with MLX) | section 4's rules |
 | `test=gpu_route mlx=auto` or `mlx=yes` | CTest platform entry `mlx`, registered only with `USE_MLX=ON` | route selection, traffic, the matching device's stages against the reference with their planted errors, projector, continuous view, PCG reconstruction and node capability |
 | `test=gpu_route`, suites `particle preparation`, `insertion device`, `NU filter device`, `polar matching device` (residuals, held particles), `continuous view` (residuals) and `PCG reconstruction` (the pass without room) | as the row above | section 11's devices and the nonuniform filter's against the reference in double precision and against the host, with planted errors |
@@ -531,8 +534,8 @@ the device's call overhead, not its kernel, is what is left of the view pass.
 ## 11. The particle on the device
 
 On a pass whose table is matched on the device (`ptcl3D`, the polar calculator; `matcher_gpu_pass%l_match`), and in a
-classic climb over several states without shifts (`l_rows`), whose search reads its scores from the device alone, a
-particle goes up as its raw image where the pass is at the particles' box, or as the cropped spectrum the process
+classic climb over several states without shifts (`l_rows`), whose search reads its scores from the device alone, or an
+exhaustive search whose poses come from there (`l_poses`), a particle goes up as its raw image where the pass is at the particles' box, or as the cropped spectrum the process
 keeps on the host (`particle_read_path_policy.md`), and nothing of its shifted transforms comes back. A pass whose
 table the host fills (a mode the matching device does not take, or a load refused under `mlx=auto`) prepares and
 inserts its particles on the host: a host table fed from transforms fetched back ended two FSC shells lower on

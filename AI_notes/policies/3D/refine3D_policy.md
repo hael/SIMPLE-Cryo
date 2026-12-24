@@ -549,6 +549,21 @@ table is matched there; with shifts the climb's shift search needs the transform
 Without the GPU route, or where the device refuses the references under `mlx=auto`, the searches score on the
 host as before; with the key off the classic searches compute what they computed.
 
+*The exhaustive search on the GPU route.* `refine=greedy` with shifts under the polar shift map (`objfun=euclid`, a
+particle pass) is searched on the matching device whole: the catch-up pass over particles no stage updated, and
+`refine3D_auto`'s registration pass. The device matches a batch as it does for the dense table, with nothing drawn: a row is a
+reference's least loss at the stored shift (the first rotation that has it), a particle's pool the references of the
+least such losses, twice the refined count; `npeaks_inpl` references a state are fitted. A particle's lattice follows its
+shift record as in the dense table: the window, the disk, or at its first centring the window about a centre found
+first. `matcher_gpu_pass%keep_poses` takes the least loss of the rows and the fitted pairs, and
+`strategy3D_greedy%commit_batch_pose` writes that pose. Its shift is found on the pass's band, coarser than the next
+search's after a registration pass, so the pose carries no prior width: a particle not yet centred stays so and the next
+search takes it over the disk (on the CPU route the particles whose fitted shift lost, about half). Nothing else of the
+search runs on the host, so the particles are prepared, their residuals made and their observations inserted on the
+device. The CPU route fits the single best cell of its map and is not the same search: over one pass the device's pose
+scores better for more than half the particles and worse by more than 1e-4 nats for 2 to 4 %. `objfun=cc`,
+`shift_sigma=0` and class averages stay on the host.
+
 On the GPU route a particle's candidates in `state` and `geom` are its refined pairs that beat their drawn rows
 and the drawn rows within 18 tempered units of its best (a row further off weighs below 2e-8 of it); under
 `cont_view` they are the refined pairs alone, whatever their rows drew, from which each state's view seed is
@@ -2280,7 +2295,9 @@ holds the counts behind it (`match3D shc active references` of one search,
 `greedy scans`, `climbs`, `climb references evaluated`, `climbs without
 improvement`), on the GPU route the pairs the device scored for the searches
 beside those the searches read and the seconds the scoring took (`shc scores
-from the GPU`, `shc scores the search read`, `shc GPU scoring wall`), and the
+from the GPU`, `shc scores the search read`, `shc GPU scoring wall`; `greedy
+scores from the GPU` and `greedy GPU search wall` where the device searched the
+poses), and the
 climbs' thread-seconds by step (`shc climb first shift
 search`, `reference walk`, `in-plane and shift`). A particle the greedy
 strategy searched counts every reference of every state, an empty state's

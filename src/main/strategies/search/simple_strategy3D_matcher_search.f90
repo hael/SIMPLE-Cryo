@@ -76,7 +76,8 @@ contains
             call self%build_batch_particles_local()
             if( self%ctrl%do_pipeline ) call self%pipeline_batch()
             if( self%ctrl%do_bench ) self%t_align = tic()
-            call self%gpu_pass%score_rows(self%build%pftc, self%pinds(self%batch_start:self%batch_end), self%batch_start)
+            call self%gpu_pass%score_rows(self%params, self%build%pftc, self%build%spproj_field, &
+                &self%pinds(self%batch_start:self%batch_end), self%batch_start)
             self%t_region = omp_get_wtime()
             ! a particle's cost varies, so the schedule is dynamic: a particle is searched whole by one thread, so the
             ! order changes only which thread, and so which random draws, it meets

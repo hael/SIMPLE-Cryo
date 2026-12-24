@@ -92,6 +92,10 @@ contains
                 &int(self%shc_nrefs_active, int64)
             write(self%fnr,'(a,f0.3)') 'match3D shc GPU scoring wall (s)    : ', self%gpu_pass%rows_secs
         endif
+        if( self%gpu_pass%l_poses )then
+            write(self%fnr,'(a,i0)') 'match3D greedy scores from the GPU  : ', self%gpu_pass%rows_scored
+            write(self%fnr,'(a,f0.3)') 'match3D greedy GPU search wall (s)  : ', self%gpu_pass%rows_secs
+        endif
         call write_sigma2_bench_context(self%fnr, 'match3D', self%nptcls2update)
         write(self%fnr,'(a,a)') 'match3D compute route               : ', self%gpu_pass%route%describe()
         if( self%gpu_pass%on_gpu() )then

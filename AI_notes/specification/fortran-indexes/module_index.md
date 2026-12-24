@@ -15637,11 +15637,13 @@ Uses:
 - `simple_eul_prob_fill_flow`
 - `simple_eul_prob_tab`
 - `simple_eul_prob_tab_neigh`
+- `simple_eul_prob_tab_utils`
 - `simple_gpu_budget`
 - `simple_gpu_device`
 - `simple_gpu_open`
 - `simple_gpu_traffic`
 - `simple_matcher_gpu_ptcls`
+- `simple_oris`
 - `simple_parameters`
 - `simple_pftc_device`
 - `simple_pftc_device_factory`
@@ -15655,6 +15657,7 @@ Public symbols:
 
 Private symbols:
 - `drop_particles` — subroutine
+- `keep_poses` — subroutine
 - `kill` — subroutine
 - `load_match` — subroutine
 - `load_particles` — subroutine
@@ -29304,6 +29307,7 @@ Files:
 Uses:
 - `simple_builder`
 - `simple_core_module_api`
+- `simple_eul_prob_tab_utils`
 - `simple_oris`
 - `simple_parameters`
 - `simple_strategy3d_alloc`
@@ -29315,6 +29319,7 @@ Public symbols:
 - `strategy3D_greedy` — type
 
 Private symbols:
+- `commit_batch_pose` — subroutine
 - `kill_greedy` — subroutine
 - `new_greedy` — subroutine
 - `oris_assign_greedy` — subroutine
@@ -29412,6 +29417,7 @@ Uses:
 - `simple_rnd`
 - `simple_shiftmap_srch`
 - `simple_strategy3d_alloc`
+- `simple_strategy3d_greedy`
 - `simple_strategy3d_greedy_inpl`
 - `simple_strategy3d_shc`
 - `simple_strategy3d_srch`
@@ -29439,6 +29445,7 @@ Private symbols:
 - `select_halfless` — subroutine
 - `shift_half_ring` — subroutine
 - `test_cart_refine_derivation` — subroutine
+- `test_greedy_commits_card_pose` — subroutine
 - `test_key_derivation` — subroutine
 - `test_map_initialised_refinement` — subroutine
 - `test_nearest_direction_table` — subroutine
@@ -29451,6 +29458,7 @@ Private symbols:
 - `test_rec_state_half_stops_on_eo` — subroutine
 - `test_refine_shift` — subroutine
 - `test_resolve_inplane_e3` — subroutine
+- `test_search_poses_from_device` — subroutine
 - `test_search_rows_from_device` — subroutine
 - `test_shc_rows_equal_host` — subroutine
 - `test_shc_walk_on_rows` — subroutine
@@ -29461,6 +29469,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `test_rec_observation_mask::record_and_reread` — subroutine
+- `test_search_poses_from_device::check_poses` — subroutine
 - `test_search_rows_from_device::held_batch_rows` — subroutine
 - `test_search_rows_from_device::rows_against_host` — subroutine
 - `test_search_rows_from_device::score_batch` — subroutine
@@ -29682,6 +29691,7 @@ Public symbols:
 - `view_solve` — type
 
 Private symbols:
+- `batch_pose` — subroutine
 - `begin_view_lane` — subroutine
 - `commit_view` — subroutine
 - `continuous_outcome` — subroutine
@@ -29689,6 +29699,7 @@ Private symbols:
 - `finish_view_lane` — subroutine
 - `get_disk_rejects` — function
 - `get_view_solution` — subroutine
+- `has_pose` — function
 - `has_row` — function
 - `inpl_srch` — subroutine
 - `inpl_srch_first` — subroutine

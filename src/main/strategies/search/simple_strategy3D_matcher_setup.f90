@@ -108,7 +108,7 @@ contains
         self%gpu_resident = max(self%gpu_resident, self%gpu_pass%resident)
         ! the polar shift map of the classic modes under the key
         self%l_map_classic = self%params%l_centring .and. self%params%l_doshift .and. .not. str_has_substr(self%params%refine, 'prob')
-        if( self%l_map_classic ) call setup_shiftmap_srch(self%params, self%build)
+        if( self%l_map_classic .and. .not. self%gpu_pass%l_poses ) call setup_shiftmap_srch(self%params, self%build)
     end subroutine prepare_references
 
     module subroutine init_ctrl( self )
@@ -245,10 +245,16 @@ contains
         ! form on the card (one state may search a shift first and score at what it finds)
         self%l_rows_step = trim(self%ctrl%refine_mode) == 'shc' .and. self%params%nstates > 1 .and. self%params%cc_objfun == OBJFUN_EUCLID .and.&
             &.not. self%params%l_cart_refine .and. trim(self%ctrl%oritype) == 'ptcl3D'
+        ! the exhaustive search with shifts under the shift maps: every step of it is the card's match, whose best
+        ! pose each particle takes
+        self%l_poses_step = trim(self%ctrl%refine_mode) == 'greedy' .and. self%params%l_centring .and. self%params%l_doshift .and.&
+            &self%params%cc_objfun == OBJFUN_EUCLID .and. .not. self%params%l_cart_refine .and. trim(self%ctrl%oritype) == 'ptcl3D'
+        self%l_rows_step  = self%l_rows_step .or. self%l_poses_step
         if( self%l_alloc )then
-            call self%gpu_pass%new(self%params, self%build, self%l_match_step, self%l_view_step, self%l_rows_step, self%alloc)
+            call self%gpu_pass%new(self%params, self%build, self%l_match_step, self%l_view_step, self%l_rows_step, self%l_poses_step,&
+                &self%alloc)
         else
-            call self%gpu_pass%new(self%params, self%build, self%l_match_step, self%l_view_step, self%l_rows_step)
+            call self%gpu_pass%new(self%params, self%build, self%l_match_step, self%l_view_step, self%l_rows_step, self%l_poses_step)
         endif
         ! particles prepared on the card keep their observations there for the pass's insertion
         if( allocated(self%gpu_pass%ptcls) ) call self%gpu_pass%ptcls%keep_obs(self%ctrl%do_write_partial_recs)
