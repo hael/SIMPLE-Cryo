@@ -5109,6 +5109,7 @@ Uses:
 - `simple_rnd`
 - `simple_segmentation_tester`
 - `simple_select2d_tester`
+- `simple_selection_tester`
 - `simple_sigma2_anchor_tester`
 - `simple_sigma2_bootstrap_tester`
 - `simple_sigma2_state`
@@ -11784,12 +11785,14 @@ Public symbols:
 - `gpu_budget` — type
 - `gpu_cache_cap` — function
 - `gpu_cache_threshold` — function
+- `gpu_plan_bytes` — function
 - `gpu_runtime_reserve` — function
 - `gpu_share_bytes` — function
 - `gpu_share_count` — function
 - `gpu_work_charge` — function
 
 Private symbols:
+- `cache_beside` — function
 - `cache_bytes` — function
 - `cap_cache` — subroutine
 - `describe` — function
@@ -11848,6 +11851,7 @@ Private symbols:
 - `memory_bytes` — function
 - `new` — subroutine
 - `new_session` — subroutine
+- `plan_bytes` — function
 - `probe` — subroutine
 - `session_is_open` — function
 - `set_cache_limit` — subroutine
@@ -11996,6 +12000,7 @@ Private symbols:
 - `count_lines` — function
 - `test_budget` — subroutine
 - `test_counters` — subroutine
+- `test_shared_card` — subroutine
 - `test_steps` — subroutine
 
 ---
@@ -24812,6 +24817,7 @@ Public symbols:
 - `rec_insert_blocks` — subroutine
 - `rec_insert_device` — type
 - `rec_insert_fit` — subroutine
+- `rec_insert_fold_bytes` — function
 - `rec_insert_lattice_bytes` — function
 - `rec_insert_setup` — type
 - `rec_insert_work_bytes` — function
@@ -26707,6 +26713,42 @@ Private symbols:
 - `update_status` — subroutine
 
 ---
+## Module: simple_selection_tester
+
+Files:
+- `main/commanders/simple/simple_selection_tester.f90`
+
+Uses:
+- `simple_cmdline`
+- `simple_commanders_project_core`
+- `simple_fileio`
+- `simple_forked_process`
+- `simple_sp_project`
+- `simple_string`
+- `simple_string_utils`
+- `simple_syslib`
+- `simple_test_utils`
+- `simple_ui`
+
+Public symbols:
+- `run_all_selection_tests` — subroutine
+
+Private symbols:
+- `absent_state_selector` — type
+- `assert_artifacts` — subroutine
+- `make_fixture` — subroutine
+- `read_output` — subroutine
+- `run_selection` — subroutine
+- `select_absent_state` — subroutine
+- `test_absent_state` — subroutine
+- `test_merged_states` — subroutine
+- `test_random_sample` — subroutine
+- `test_state` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `assert_artifacts::assert_registered` — subroutine
+
+---
 ## Module: simple_shiftmap_srch
 
 Files:
@@ -27831,6 +27873,8 @@ Private symbols:
 - `read_segments_info` — subroutine
 - `read_segments_info` — subroutine
 - `refuse_worker_write` — subroutine
+- `relabel_state_artifacts_in_osout` — subroutine
+- `relabel_state_artifacts_in_osout` — subroutine
 - `remove_duplicate_particles` — subroutine
 - `remove_duplicate_particles` — subroutine
 - `remove_entry_from_osout` — subroutine
@@ -34337,6 +34381,7 @@ Files:
 - `main/ui/simple/simple_ui_solve3D.f90`
 
 Uses:
+- `simple_defs_solve3d`
 - `simple_ui_modules`
 
 Public symbols:

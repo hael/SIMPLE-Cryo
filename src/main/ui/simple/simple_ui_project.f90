@@ -735,11 +735,16 @@ contains
             &visibility=UI_VIS_STANDARD)
         call selection%add_input(UI_PARM, oritype, &
             &visibility=UI_VIS_ADVANCED)
-        call selection%add_input(UI_PARM, 'state',           'num',    'State number', 'Map selection to oris with this state only', '{1}', .false., 1.0, &
+        call selection%add_input(UI_PARM, 'state',           'num',    'State number', &
+            &'State to extract: its particles alone are left, as state 1, and the others are pruned unless prune=no', &
+            &'state number', .false., 1.0, &
             &visibility=UI_VIS_ADVANCED)
-        call selection%add_input(UI_PARM, 'states',          'str',    'State numbers to select and merge', 'Comma-separated list of states to select and merge', 'e.g. 1,3,4', .false., '', &
+        call selection%add_input(UI_PARM, 'states',          'str',    'State numbers to select and merge', &
+            &'Comma-separated list of states to extract and merge: their particles alone are left, all as state 1, and the '//&
+            &'others are pruned unless prune=no', 'e.g. 1,3,4', .false., '', &
             &visibility=UI_VIS_ADVANCED)
         call selection%add_input(UI_PARM, prune, &
+            &help_override='Whether to prune deselected particles(yes|no). By default only a selection by state or states alone prunes', &
             &visibility=UI_VIS_ADVANCED)
         call selection%add_input(UI_PARM, 'append',          'binary', 'Append selection to existing', 'Previously deselected particles will stay deselected(yes|no){no}','', .false., 'no', &
             &choices=ui_choices([character(len=3) :: 'yes', 'no']), &

@@ -23,8 +23,8 @@ simple_exec prg=selection \
 | --- | --- |
 | `infile` | File with selection state (0/1) flags. Plain text file (.txt) with selection state (0/1) flags. |
 | `deselfile` | File with deselection indices. Plain text file (.txt) with deselection indices. |
-| `state` | State number. Map selection to oris with this state only. |
-| `states` | State numbers to select and merge. Comma-separated list of states to select and merge. |
+| `state` | State number. State to extract: its particles alone are left, as state 1, and the others are pruned unless prune=no. |
+| `states` | State numbers to select and merge. Comma-separated list of states to extract and merge: their particles alone are left, all as state 1, and the others are pruned unless prune=no. |
 | `dfmin` | Expected minimum defocus in microns. |
 | `nran` | Number of random samples. Number of entries to randomly sample. |
 | `ctfresthreshold` | CTF Resolution rejection threshold. Reject the micrographs whose CTF resolution (in A) is above this. By default none is rejected for it. |
@@ -36,5 +36,5 @@ simple_exec prg=selection \
 | Input | Default | Description |
 | --- | --- | --- |
 | `oritype` | `ptcl3D` | Oritype segment in project. One of `mic`, `stk`, `ptcl2D`, `cls2D`, `cls3D`, `ptcl3D`, `out`, `projinfo`, `jobproc`, `compenv`. |
-| `prune` | `no` | Automated particles pruning. Whether to prune deselected particles. `yes` or `no`. |
+| `prune` | — | Automated particles pruning. Whether to prune deselected particles. By default only a selection by state or states alone prunes. `yes` or `no`. |
 | `append` | `no` | Append selection to existing. Previously deselected particles will stay deselected. `yes` or `no`. |

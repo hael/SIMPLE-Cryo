@@ -312,13 +312,13 @@
 | `simple_gmm_tester` | utils/clustering/simple_gmm_tester.f90 | 4 |
 | `simple_gpu_array_device` | main/mlx/simple_gpu_array_device.f90 | 1 |
 | `simple_gpu_array_mlx` | main/mlx/mlx/simple_gpu_array_mlx.f90 | 3 |
-| `simple_gpu_budget` | main/mlx/simple_gpu_budget.f90 | 21 |
-| `simple_gpu_device` | main/mlx/simple_gpu_device.f90 | 29 |
+| `simple_gpu_budget` | main/mlx/simple_gpu_budget.f90 | 23 |
+| `simple_gpu_device` | main/mlx/simple_gpu_device.f90 | 30 |
 | `simple_gpu_kernel_text` | main/mlx/mlx/simple_gpu_kernel_text.f90 | 0 |
 | `simple_gpu_lifetime_tester` | main/commanders/test/simple_gpu_lifetime_tester.f90 | 13 |
 | `simple_gpu_open` | main/mlx/simple_gpu_open.f90 | 2 |
 | `simple_gpu_traffic` | main/mlx/simple_gpu_traffic.f90 | 27 |
-| `simple_gpu_traffic_tester` | main/mlx/simple_gpu_traffic_tester.f90 | 5 |
+| `simple_gpu_traffic_tester` | main/mlx/simple_gpu_traffic_tester.f90 | 6 |
 | `simple_gridding` | main/interp/simple_gridding.f90 | 3 |
 | `simple_gtk_display_panel` | main/gtk/simple_gtk_display_panel.f90 | 20 |
 | `simple_gtk_draw` | main/gtk/simple_gtk_draw.f90 | 10 |
@@ -607,7 +607,7 @@
 | `simple_rec_device_factory` | main/volume/simple_rec_device_factory.f90 | 6 |
 | `simple_rec_device_mlx` | main/volume/mlx/simple_rec_device_mlx.f90 | 38 |
 | `simple_rec_halfset_tester` | main/volume/simple_rec_halfset_tester.f90 | 21 |
-| `simple_rec_insert_device` | main/volume/simple_rec_insert_device.f90 | 11 |
+| `simple_rec_insert_device` | main/volume/simple_rec_insert_device.f90 | 12 |
 | `simple_rec_insert_device_factory` | main/volume/simple_rec_insert_device_factory.f90 | 1 |
 | `simple_rec_insert_device_mlx` | main/volume/mlx/simple_rec_insert_device_mlx.f90 | 14 |
 | `simple_rec_insert_device_tester` | main/volume/simple_rec_insert_device_tester.f90 | 8 |
@@ -644,6 +644,7 @@
 | `simple_segmentation_tester` | main/image_processing/simple_segmentation_tester.f90 | 14 |
 | `simple_select2D_tester` | main/commanders/simple/simple_select2D_tester.f90 | 11 |
 | `simple_select2D_window` | main/gtk/simple_select2D_window.f90 | 23 |
+| `simple_selection_tester` | main/commanders/simple/simple_selection_tester.f90 | 11 |
 | `simple_shiftmap_srch` | main/strategies/search/simple_shiftmap_srch.f90 | 8 |
 | `simple_sigma2_anchor` | main/sigma2/simple_sigma2_anchor.f90 | 7 |
 | `simple_sigma2_anchor_tester` | main/sigma2/simple_sigma2_anchor_tester.f90 | 11 |
@@ -666,7 +667,7 @@
 | `simple_solve3D_starts` | main/solve/simple_solve3D_starts.f90<br>main/solve/simple_solve3D_starts_tester.f90 | 25 |
 | `simple_solve3D_symmetry_tester` | main/solve/simple_solve3D_symmetry_tester.f90 | 6 |
 | `simple_solve3D_utils` | main/solve/simple_solve3D_controller.f90<br>main/solve/simple_solve3D_utils.f90 | 115 |
-| `simple_sp_project` | main/project/simple_sp_project.f90<br>main/project/simple_sp_project_cls.f90<br>main/project/simple_sp_project_core.f90<br>main/project/simple_sp_project_io.f90<br>main/project/simple_sp_project_mic.f90<br>main/project/simple_sp_project_optics.f90<br>main/project/simple_sp_project_out.f90<br>main/project/simple_sp_project_ptcl.f90<br>main/project/simple_sp_project_stk.f90 | 252 |
+| `simple_sp_project` | main/project/simple_sp_project.f90<br>main/project/simple_sp_project_cls.f90<br>main/project/simple_sp_project_core.f90<br>main/project/simple_sp_project_io.f90<br>main/project/simple_sp_project_mic.f90<br>main/project/simple_sp_project_optics.f90<br>main/project/simple_sp_project_out.f90<br>main/project/simple_sp_project_ptcl.f90<br>main/project/simple_sp_project_stk.f90 | 254 |
 | `simple_sp_project_tester` | main/project/simple_sp_project_tester.f90 | 37 |
 | `simple_srch_sort_loc` | utils/math/simple_srch_sort_loc.f90 | 28 |
 | `simple_srch_sort_loc_tester` | utils/math/simple_srch_sort_loc_tester.f90 | 19 |

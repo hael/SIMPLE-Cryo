@@ -135,7 +135,7 @@ contains
             &'simple_exec test=',&
             &.false., display_name='Unit Tests: Projects')
         call unit_project%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this area to run alone (star_file, star_project, star_stream_export, binoris, project_records, project_merge, class_compatibility, particle_sieve, particle_sieve2, micrograph_import, micrograph_selection, micrograph_subset, particle_subset, optics_groups, optics_maps, solve3d_manifest, project_superset, solve3d_addon_report, state_weight_set, consensus_reference, class_candidates, cavgs_work_project, eo_partition, select2d_save)', '', .false., '')
+            &'One sub-suite of this area to run alone (star_file, star_project, star_stream_export, binoris, project_records, project_merge, class_compatibility, particle_sieve, particle_sieve2, micrograph_import, micrograph_selection, micrograph_subset, particle_subset, optics_groups, optics_maps, solve3d_manifest, project_superset, solve3d_addon_report, state_weight_set, consensus_reference, class_candidates, cavgs_work_project, eo_partition, select2d_save, state_selection)', '', .false., '')
         call add_ui_program('unit_project', unit_project, tsttab, UI_CATEGORY)
     end subroutine new_unit_project
 

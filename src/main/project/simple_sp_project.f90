@@ -149,6 +149,7 @@ type sp_project
     procedure, private :: get_os_out_entry_index
     procedure          :: remove_entry_from_osout
     procedure          :: remove_state_artifacts_from_osout
+    procedure          :: relabel_state_artifacts_in_osout
     procedure          :: import_state_artifacts
     ! OUT - Getters
     procedure          :: isthere_in_osout
@@ -709,6 +710,11 @@ interface
         class(sp_project), intent(inout) :: self
         integer,           intent(in)    :: state
     end subroutine remove_state_artifacts_from_osout
+
+    module subroutine relabel_state_artifacts_in_osout( self, state, new_state )
+        class(sp_project), intent(inout) :: self
+        integer,           intent(in)    :: state, new_state
+    end subroutine relabel_state_artifacts_in_osout
 
     module subroutine import_state_artifacts( self, source, source_state, state )
         class(sp_project), intent(inout) :: self

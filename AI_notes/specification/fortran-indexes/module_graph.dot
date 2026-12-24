@@ -641,6 +641,7 @@ digraph module_graph {
   "simple_segmentation_tester";
   "simple_select2D_tester";
   "simple_select2D_window";
+  "simple_selection_tester";
   "simple_shiftmap_srch";
   "simple_sigma2_anchor";
   "simple_sigma2_anchor_tester";
@@ -2143,6 +2144,7 @@ digraph module_graph {
   "simple_commanders_test_class" -> "simple_rnd";
   "simple_commanders_test_class" -> "simple_segmentation_tester";
   "simple_commanders_test_class" -> "simple_select2d_tester";
+  "simple_commanders_test_class" -> "simple_selection_tester";
   "simple_commanders_test_class" -> "simple_sigma2_anchor_tester";
   "simple_commanders_test_class" -> "simple_sigma2_bootstrap_tester";
   "simple_commanders_test_class" -> "simple_sigma2_state";
@@ -6526,6 +6528,16 @@ digraph module_graph {
   "simple_select2D_window" -> "simple_stack_display";
   "simple_select2D_window" -> "simple_string";
   "simple_select2D_window" -> "simple_string_utils";
+  "simple_selection_tester" -> "simple_cmdline";
+  "simple_selection_tester" -> "simple_commanders_project_core";
+  "simple_selection_tester" -> "simple_fileio";
+  "simple_selection_tester" -> "simple_forked_process";
+  "simple_selection_tester" -> "simple_sp_project";
+  "simple_selection_tester" -> "simple_string";
+  "simple_selection_tester" -> "simple_string_utils";
+  "simple_selection_tester" -> "simple_syslib";
+  "simple_selection_tester" -> "simple_test_utils";
+  "simple_selection_tester" -> "simple_ui";
   "simple_shiftmap_srch" -> "simple_builder";
   "simple_shiftmap_srch" -> "simple_core_module_api";
   "simple_shiftmap_srch" -> "simple_defs";
@@ -8277,6 +8289,7 @@ digraph module_graph {
   "simple_ui_single_group" -> "single_ui_trajectory";
   "simple_ui_single_group" -> "single_ui_tseries";
   "simple_ui_single_group" -> "single_ui_validate";
+  "simple_ui_solve3D" -> "simple_defs_solve3d";
   "simple_ui_solve3D" -> "simple_ui_modules";
   "simple_ui_stream" -> "simple_ui_modules";
   "simple_ui_stream_group" -> "simple_ui_hash";

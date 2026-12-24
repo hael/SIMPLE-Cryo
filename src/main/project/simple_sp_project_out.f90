@@ -269,6 +269,20 @@ contains
         call self%remove_entry_from_osout('fsc',          state)
     end subroutine remove_state_artifacts_from_osout
 
+    ! registers state's artifacts (the kinds remove_state_artifacts_from_osout removes) as new_state's, replacing those
+    module subroutine relabel_state_artifacts_in_osout( self, state, new_state )
+        class(sp_project), intent(inout) :: self
+        integer,           intent(in)    :: state, new_state
+        character(len=8), parameter :: KINDS(4) = [character(len=8) :: 'vol', 'vol_cavg', 'vol_flex', 'fsc']
+        integer :: i, ind
+        if( state == new_state ) return
+        call self%remove_state_artifacts_from_osout(new_state)
+        do i = 1,size(KINDS)
+            ind = self%get_os_out_entry_index(trim(KINDS(i)), state)
+            if( ind > 0 ) call self%os_out%set(ind, 'state', new_state)
+        enddo
+    end subroutine relabel_state_artifacts_in_osout
+
     ! source's map and FSC of source_state registered as self's of state (the map with its hard population, applied
     ! mass and effective sample size), replacing state's artifacts; source's mask, one for all states, replaces self's
     module subroutine import_state_artifacts( self, source, source_state, state )

@@ -49,6 +49,7 @@ use simple_class_candidates,                  only: run_all_class_candidates_tes
 use simple_cavgs_work_project_tester,         only: run_all_cavgs_work_project_tests
 use simple_eo_partition,                      only: run_all_eo_partition_tests
 use simple_select2D_tester,                   only: run_all_select2D_tests
+use simple_selection_tester,                  only: run_all_selection_tests
 use simple_manual_picker_tester,              only: run_all_manual_picker_tests
 use simple_class_compatibility,               only: run_all_class_compatibility_tests
 use simple_ptcl_sieve,                        only: run_all_ptcl_sieve_tests
@@ -512,6 +513,7 @@ contains
         call add_suite(s, n, 'cavgs work project',      run_all_cavgs_work_project_tests)
         call add_suite(s, n, 'eo partition',            run_all_eo_partition_tests)
         call add_suite(s, n, 'select2D save',           run_all_select2D_tests)
+        call add_suite(s, n, 'state selection',         run_all_selection_tests)
     end subroutine suites_project
 
     subroutine suites_motion( s, n )

@@ -611,11 +611,16 @@ contains
         integer                         :: n_lines, fnr, noris, i, nstks, noris_in_state
         integer                         :: state, xtiles_sel, ytiles_sel, xtiles_desel, ytiles_desel
         integer                         :: s3d, maxs3d
-        logical                         :: l_ctfres, l_icefrac, l_append, l_keep, l_writecls2d, l_writestar
+        logical                         :: l_ctfres, l_icefrac, l_append, l_keep, l_writecls2d, l_writestar, l_updated
         l_append     = .false.
         l_writecls2d = .false.
         l_writestar  = .false.
         if( .not. cline%defined('mkdir')  ) call cline%set('mkdir', 'yes')
+        ! state= or states= alone extracts what it names: the project left holds nothing else, unless prune=no
+        if( (cline%defined('state') .or. cline%defined('states')) .and. &
+            &.not. (cline%defined('nran') .or. cline%defined('infile')) )then
+            if( .not. cline%defined('prune') ) call cline%set('prune', 'yes')
+        endif
         if( .not. cline%defined('prune')  ) call cline%set('prune',  'no')
         if( .not. cline%defined('append') ) call cline%set('append', 'no')
         if( cline%defined('state') .and. cline%defined('states') )then
@@ -653,8 +658,13 @@ contains
             enddo
             deallocate(ptcls_in_state)
         else if( cline%defined('state') )then
-            call pos%get_pinds(params%state, 'state', ptcls_in_state, l_require_updated= .true.)
+            ! a row never updated carries no assigned label, unless the segment has no update history at all
+            l_updated = any(pos%get_all_asint('updatecnt') > 0)
+            call pos%get_pinds(params%state, 'state', ptcls_in_state, l_require_updated=l_updated)
             noris_in_state = size(ptcls_in_state)
+            if( noris_in_state == 0 )then
+                THROW_HARD('nothing to select: no '//trim(params%oritype)//' entry has state='//int2str(params%state))
+            endif
             ! allocate states and set the state-flags
             allocate(states(noris), source=0)
             do i=1,noris_in_state
@@ -840,6 +850,8 @@ contains
                     do s3d = 1, maxs3d
                         if( count(states == 1 .and. orig_states3d == s3d) == 0 ) call spproj%remove_state_artifacts_from_osout(s3d)
                     enddo
+                    ! the selected state is state 1 from here on, and so are its map and FSC
+                    if( cline%defined('state') ) call spproj%relabel_state_artifacts_in_osout(params%state, 1)
                 endif
             case DEFAULT
                 THROW_HARD('Cannot report selection to segment '//trim(params%oritype)//'; exec_selection')
@@ -896,6 +908,7 @@ contains
                 enddo
             enddo
             !$omp end parallel do
+            if( .not. any(states == 1) ) THROW_HARD('nothing to select: no entry has any of states='//trim(params%states))
             ! remove state-associated 3D artifacts
             if( spproj%os_out%get_noris() > 0 )then
                 do s = mins,maxs
