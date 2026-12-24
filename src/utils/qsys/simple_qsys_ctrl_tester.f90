@@ -103,7 +103,7 @@ contains
         write(*,'(A)') 'test_part_script_bytes'
         nfail0 = tests_failed
         call enter_fixture('qsys_part_script_bytes', cwd_saved, root)
-        cwd_glob_saved = trim(CWD_GLOB)
+        call move_alloc(CWD_GLOB, cwd_glob_saved)
         CWD_GLOB = root%to_char()
         seed_line = ''
         if( has_global_seed() ) write(seed_line,'(a,i0)') 'export SIMPLE_SEED=', rnd_run_seed()
@@ -138,7 +138,7 @@ contains
         call assert_true(exitstat /= 0, 'the worker part script is not made executable')
         call ctrl%kill
         call worker_obj%kill
-        CWD_GLOB = cwd_glob_saved
+        call move_alloc(cwd_glob_saved, CWD_GLOB)
         call job_descr%kill
         call q_descr%kill
         call leave_fixture(cwd_saved, root, nfail0)
@@ -195,7 +195,7 @@ contains
         write(*,'(A)') 'test_local_parts_run'
         nfail0 = tests_failed
         call enter_fixture('qsys_local_parts_run', cwd_saved, root)
-        cwd_glob_saved = trim(CWD_GLOB)
+        call move_alloc(CWD_GLOB, cwd_glob_saved)
         CWD_GLOB = root%to_char()
         call run_stand_in_parts(qsys_obj, parts, ctrl, root, done, submitted, failed)
         call assert_true(all(done), 'every part is seen finished before the deadline')
@@ -223,7 +223,7 @@ contains
         call assert_true(max_concurrency('part_times.txt') <= NCUNITS, 'no more parts ran at once than computing units')
         call assert_true(max_concurrency('part_times.txt') == NCUNITS, 'and the units were used together')
         call assert_false(associated(persistent_worker%server), 'no persistent worker server was started')
-        CWD_GLOB = cwd_glob_saved
+        call move_alloc(cwd_glob_saved, CWD_GLOB)
         call ctrl%kill
         call qsys_obj%kill
         call leave_fixture(cwd_saved, root, nfail0)
@@ -245,7 +245,7 @@ contains
         write(*,'(A)') 'test_local_part_fails_before_sentinel'
         nfail0 = tests_failed
         call enter_fixture('qsys_local_part_fails', cwd_saved, root)
-        cwd_glob_saved = trim(CWD_GLOB)
+        call move_alloc(CWD_GLOB, cwd_glob_saved)
         CWD_GLOB = root%to_char()
         call write_lines('fail_part.txt', '3')
         call run_stand_in_parts(qsys_obj, parts, ctrl, root, done, submitted, failed)
@@ -263,7 +263,7 @@ contains
             rc = c_usleep(PART_POLL_US)
         end do
         call assert_int(1, count(submitted .and. .not. done), 'every other submitted part finished')
-        CWD_GLOB = cwd_glob_saved
+        call move_alloc(cwd_glob_saved, CWD_GLOB)
         call ctrl%kill
         call qsys_obj%kill
         call leave_fixture(cwd_saved, root, nfail0)
@@ -450,15 +450,17 @@ contains
         integer,                      parameter           :: NPOLLS = 750 ! fifteen seconds
         integer,                      allocatable, target :: parts(:,:)
         type(qsys_persistent_worker), target              :: worker_obj
+        character(len=:),             allocatable         :: cwd_glob_saved
         type(qsys_ctrl) :: ctrl
         type(chash)     :: job_descr, q_descr
-        type(string)    :: cwd_saved, root, exe, worker, cwd_glob_saved
+        type(string)    :: cwd_saved, root, exe, worker
         integer         :: nfail0, funit, ios, it, code
         integer(c_int)  :: rc
         logical         :: err
         write(*,'(A)') 'test_worker_tasks'
-        nfail0         = tests_failed
-        cwd_glob_saved = CWD_GLOB
+        nfail0 = tests_failed
+        ! Preserve the allocation state as well as the path.
+        call move_alloc(CWD_GLOB, cwd_glob_saved)
         call assert_false(associated(persistent_worker%server), 'no persistent worker server runs before the test')
         exe    = self_exe_path()
         worker = get_fpath(exe)//'simple_persistent_worker'
@@ -507,7 +509,7 @@ contains
         call q_descr%kill
         call ctrl%kill
         call worker_obj%kill
-        CWD_GLOB = cwd_glob_saved%to_char()
+        call move_alloc(cwd_glob_saved, CWD_GLOB)
         call leave_fixture(cwd_saved, root, nfail0)
     end subroutine test_worker_tasks
 
@@ -564,7 +566,7 @@ contains
         nfail0 = tests_failed
         call enter_fixture('qsys_failed_local_parts', cwd_saved, root)
         ! the scripts change to CWD_GLOB before they run
-        cwd_glob_saved = trim(CWD_GLOB)
+        call move_alloc(CWD_GLOB, cwd_glob_saved)
         CWD_GLOB = root%to_char()
         call qsys_obj%new()
         parts = split_nobjs_even(NPTCLS, NPARTS)
@@ -591,7 +593,7 @@ contains
         end do
         call assert_false(file_exists(string('EXIT_CODE_JOB_'//int2str(NCUNITS + 1)//JOB_INFO_EXT)), &
             &'the next part waits for a computing unit')
-        CWD_GLOB = cwd_glob_saved
+        call move_alloc(cwd_glob_saved, CWD_GLOB)
         call job_descr%kill
         call q_descr%kill
         call ctrl%kill
