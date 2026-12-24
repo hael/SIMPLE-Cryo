@@ -43,10 +43,13 @@ contains
         class(string),              intent(in)    :: moviename, fbody, dir_out
         class(string),    optional, intent(in)    :: gainref_fname
         character(len=*), optional, intent(in)    :: tseries
-        type(string) :: fbody_here, ext, star_fname, model_fname
-        real         :: goodnessoffit(2), scale, bfac_here, bid
-        integer      :: ldim(3), ldim_thumb(3), nxpatch, nypatch
-        logical      :: patch_success, l_tseries
+        type(string)            :: fbody_here, ext, star_fname, model_fname
+        real                    :: goodnessoffit(2), scale, bfac_here, bid
+        integer                 :: ldim(3), ldim_thumb(3), nxpatch, nypatch
+        integer(timer_int_kind) :: t_tot, t
+        real(dp)                :: rt_setup, rt_spectra, rt_docs, rt_write, rt_thumb, rt_release
+        logical                 :: patch_success, l_tseries
+        if( L_BENCH_GLOB ) t_tot = tic()
         patch_success = .false.
         l_tseries     = .false.
         if( present(tseries) ) l_tseries = tseries.eq.'yes'
@@ -100,10 +103,13 @@ contains
         if( cline%defined('bfac') ) bfac_here = params%bfac
         ! check, increment counter & print
         write(logfhandle,'(a,1x,a)') '>>> PROCESSING MOVIE:', moviename%to_char()
+        if( L_BENCH_GLOB ) rt_setup = toc(t_tot)
         ! execute the motion_correction
         call motion_correct_iso(params, self%moviename, ctfvars, bfac_here, self%moviesum, gainref_fname=gainref_fname)
+        if( L_BENCH_GLOB ) t = tic()
         call motion_correct_mic2spec(self%moviesum, GUI_PSPECSZ, speckind, LP_PSPEC_BACKGR_SUBTR, self%pspec_sum)
         call self%moviesum%kill
+        if( L_BENCH_GLOB ) rt_spectra = toc(t)
         ! shifts frames accordingly
         call motion_correct_iso_shift_frames
         ! destruct before anisotropic correction
@@ -156,9 +162,14 @@ contains
             call motion_correct_iso_calc_sums(self%moviesum_corrected, self%moviesum_ctf)
         endif
         ! STAR & model output
+        if( L_BENCH_GLOB ) t = tic()
         if( .not. l_tseries )then
             call motion_correct_write_docs(star_fname, model_fname, patch_success)
             call motion_correct_calc_bid(patch_success, bid)
+        endif
+        if( L_BENCH_GLOB )then
+            rt_docs = toc(t)
+            t = tic()
         endif
         ! generate power-spectra
         call motion_correct_mic2spec(self%moviesum_ctf, GUI_PSPECSZ, speckind, LP_PSPEC_BACKGR_SUBTR, self%pspec_ctf)
@@ -170,10 +181,18 @@ contains
         endif
         call self%pspec_sum%kill
         call self%pspec_ctf%kill
+        if( L_BENCH_GLOB )then
+            rt_spectra = rt_spectra + toc(t)
+            t = tic()
+        endif
         ! write output
         call self%moviesum_corrected%write(self%moviename_intg)
         if( .not. l_tseries ) call self%moviesum_ctf%write(self%moviename_forctf)
         call self%moviesum_ctf%kill
+        if( L_BENCH_GLOB )then
+            rt_write = toc(t)
+            t = tic()
+        endif
         ! generate thumbnail
         ldim            = self%moviesum_corrected%get_ldim()
         scale           = real(GUI_PSPECSZ)/maxval(ldim(1:2))
@@ -193,6 +212,7 @@ contains
         call self%pspec_half_n_half%kill
         call self%thumbnail%kill
         call self%img_jpg%kill
+        if( L_BENCH_GLOB ) rt_thumb = toc(t)
         ! report to ori object
         if( .not. l_tseries )then
             call orientation%set('movie',       simple_abspath(self%moviename))
@@ -206,11 +226,52 @@ contains
         call orientation%set('thumb',   simple_abspath(self%moviename_thumb))
         call orientation%set('imgkind', 'mic')
         if( motion_correct_with_patched ) call orientation%set('mceps', simple_abspath(patched_shift_fname))
+        if( L_BENCH_GLOB ) t = tic()
         call motion_correct_kill_common
+        if( L_BENCH_GLOB ) rt_release = toc(t)
+        ! a window of a time series is not a movie: no record
+        if( L_BENCH_GLOB .and. .not. l_tseries ) call write_bench
         call fbody_here%kill
         call ext%kill
         call star_fname%kill
         call model_fname%kill
+
+    contains
+
+        subroutine write_bench
+            use simple_bench_io, only: open_bench_report, write_process_bench_context, write_bench_total
+            character(len=*), parameter :: PREFIX = 'motion_correct'
+            type(string) :: fname, fext
+            real(dp)     :: rt_tot, rt_steps
+            integer      :: fnr
+            rt_tot = toc(t_tot)
+            fname  = basename(moviename)
+            fext   = fname2ext(fname)
+            call open_bench_report(fnr, 'MOTION_CORRECT', part=params%part, numlen=params%numlen)
+            write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
+            write(fnr,'(a,a)') PREFIX//' movie                       : ', fname%to_char()
+            write(fnr,'(a,a)') PREFIX//' format                      : ', fext%to_char()
+            call motion_correct_bench_context(fnr, PREFIX)
+            write(fnr,'(a,i0,a,i0)') PREFIX//' patches                     : ', params%nxpatch, ' x ', params%nypatch
+            write(fnr,'(a,l1)') PREFIX//' patch model accepted        : ', patch_success
+            call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
+            write(fnr,'(a)') ''
+            write(fnr,'(a)') '*** TIMINGS (s) ***'
+            write(fnr,'(a,1x,f0.3)') PREFIX//' setup                       :', rt_setup
+            call motion_correct_bench_timings(fnr, PREFIX, rt_steps)
+            write(fnr,'(a,1x,f0.3)') PREFIX//' power spectra               :', rt_spectra
+            write(fnr,'(a,1x,f0.3)') PREFIX//' STAR and motion model files :', rt_docs
+            write(fnr,'(a,1x,f0.3)') PREFIX//' micrograph writing          :', rt_write
+            write(fnr,'(a,1x,f0.3)') PREFIX//' thumbnail                   :', rt_thumb
+            write(fnr,'(a,1x,f0.3)') PREFIX//' frame release               :', rt_release
+            call write_bench_total(fnr, PREFIX, &
+                &rt_setup + rt_steps + rt_spectra + rt_docs + rt_write + rt_thumb + rt_release, rt_tot)
+            write(fnr,'(a)') ''
+            write(fnr,'(a)') '*** THREAD-SECONDS (summed over threads; not wall time) ***'
+            call motion_correct_bench_threads(fnr, PREFIX)
+            call fclose(fnr)
+        end subroutine write_bench
+
     end subroutine iterate
 
     subroutine calc_npatches( params, moviename, smpd, cline, o )

@@ -1,6 +1,7 @@
 !@descr: particle extraction from micrographs and motion-corrected movie frames
 module simple_particle_extractor
 use simple_core_module_api
+use simple_timer,                only: clock_count, clock_seconds_since
 use simple_image,                only: image
 use simple_eer_factory,          only: eer_decoder
 use simple_motion_correct_utils, only: correct_gain, pix2polycoords, apply_patch_poly
@@ -47,6 +48,8 @@ type :: ptcl_extractor
     logical                  :: l_mov           = .true.
     logical                  :: l_model         = .false.
     logical                  :: exists          = .false.
+    ! the last extract_particles_from_mic's seconds in windows and in normalisation, summed over the threads (L_BENCH_GLOB)
+    real(dp)                 :: ts_mic(2)       = 0._dp
   contains
     procedure          :: init_model
     procedure          :: init_mov
@@ -59,6 +62,7 @@ type :: ptcl_extractor
     procedure          :: display
     procedure          :: extract_particles
     procedure          :: extract_particles_from_mic
+    procedure          :: get_mic_seconds
     procedure          :: extract_all_particles_frames
     procedure          :: generate_cumulative_particles_stack
     procedure          :: extract_interval_sums
@@ -453,9 +457,11 @@ contains
         integer,               intent(in)    :: coords(:,:)
         type(image),           intent(inout) :: particles(:)
         real,                  intent(out)   :: vmin, vmax, vmean, vsdev
-        real    :: rmin, rmax, rmean, rsdev, sdev_noise
-        integer :: i,j,n,cnt,noutside
-        logical :: l_err
+        real                    :: rmin, rmax, rmean, rsdev, sdev_noise
+        integer                 :: i,j,n,cnt,noutside
+        logical                 :: l_err
+        integer(timer_int_kind) :: t
+        real(dp)                :: ts_window, ts_norm
         n = size(pinds)
         if( size(coords,dim=2) < n ) THROW_HARD('Inconsistent dimensions 1')
         if( size(particles)    < n ) THROW_HARD('Inconsistent dimensions 2')
@@ -464,13 +470,20 @@ contains
         vmax  = -vmin
         vmean = 0.0
         vsdev = 0.0
+        ts_window = 0._dp
+        ts_norm   = 0._dp
         !$omp parallel do schedule(static) default(shared) proc_bind(close)&
-        !$omp private(i,j,noutside,sdev_noise,l_err,rmin,rmax,rmean,rsdev)&
-        !$omp reduction(+:vmean,vsdev,cnt) reduction(min:vmin) reduction(max:vmax)
+        !$omp private(i,j,noutside,sdev_noise,l_err,rmin,rmax,rmean,rsdev,t)&
+        !$omp reduction(+:vmean,vsdev,cnt,ts_window,ts_norm) reduction(min:vmin) reduction(max:vmax)
         do i = 1,n
             j = pinds(i)
             noutside = 0
+            if( L_BENCH_GLOB ) t = clock_count()
             call mic%window(coords(1:2,j), self%box, particles(i), noutside)
+            if( L_BENCH_GLOB )then
+                ts_window = ts_window + clock_seconds_since(t)
+                t = clock_count()
+            endif
             call self%post_process(particles(i))
             call particles(i)%stats(rmean, rsdev, rmax, rmin, errout=l_err)
             if( .not.l_err )then
@@ -480,13 +493,22 @@ contains
                 vmean = vmean + rmean
                 vsdev = vsdev + rsdev*rsdev
             endif
+            if( L_BENCH_GLOB ) ts_norm = ts_norm + clock_seconds_since(t)
         end do
         !$omp end parallel do
+        self%ts_mic = [ts_window, ts_norm]
         if( cnt > 0 )then
             vmean = vmean / real(cnt)
             vsdev = sqrt(vsdev / real(cnt))
         endif
     end subroutine extract_particles_from_mic
+
+    ! seconds of the last extract_particles_from_mic, summed over the threads: windows, normalisation and statistics
+    pure function get_mic_seconds( self ) result( seconds )
+        class(ptcl_extractor), intent(in) :: self
+        real(dp) :: seconds(2)
+        seconds = self%ts_mic
+    end function get_mic_seconds
 
     subroutine extract_all_particles_frames( self, coords, ffromto )
         class(ptcl_extractor), intent(inout) :: self

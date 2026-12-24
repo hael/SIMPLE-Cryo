@@ -5,24 +5,30 @@ use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use simple_core_module_api
 use simple_image,                only: image
 use simple_parameters,           only: parameters
+use simple_timer,                only: clock_count, clock_seconds_since
 use simple_ft_expanded,          only: ft_expanded
 use simple_ftexp_shsrch,         only: ftexp_shsrch
 use simple_motion_correct_utils, only: motion_align_weights, shifts_rmsd
 use simple_math,                 only: parabolic_peak_offset
 implicit none
 
-public :: motion_align_hybrid
+public :: motion_align_hybrid, NALIGN_STEPS, ALIGN_STEP_LABELS
 private
 #include "simple_local_flags.inc"
 
-real,    parameter :: SMALLSHIFT = 1.
-real,    parameter :: SRCH_TOL   = 1.e-2
-real,    parameter :: CFTOL         = 1e-4, CGTOL=1e-4
-integer, parameter :: MINITS_DCORR  = 3, MAXITS_DCORR  = 10
-integer, parameter :: MINITS_CORR   = 2, MAXITS_CORR   = 5
-integer, parameter :: POLYDIM       = 4
-integer, parameter :: NRESUPDATES   = 2
-integer, parameter :: LBFGSB_MAXITS = 60
+real,             parameter :: SMALLSHIFT = 1.
+real,             parameter :: SRCH_TOL   = 1.e-2
+real,             parameter :: CFTOL         = 1e-4, CGTOL=1e-4
+integer,          parameter :: MINITS_DCORR  = 3, MAXITS_DCORR  = 10
+integer,          parameter :: MINITS_CORR   = 2, MAXITS_CORR   = 5
+integer,          parameter :: POLYDIM       = 4
+integer,          parameter :: NRESUPDATES   = 2
+integer,          parameter :: LBFGSB_MAXITS = 60
+! the steps of align that are timed
+integer,          parameter :: STEP_CROP = 1, STEP_SHIFT = 2, STEP_REF = 3, STEP_DISCRETE = 4, STEP_EXPAND = 5, STEP_CONTINUOUS = 6
+integer,          parameter :: NALIGN_STEPS = 6
+character(len=*), parameter :: ALIGN_STEP_LABELS(NALIGN_STEPS) = [character(len=20) :: 'frame cropping', &
+    &'frame shifting', 'reference sum', 'discrete search', 'expanded transforms', 'continuous search']
 
 type :: motion_align_hybrid
     private
@@ -52,23 +58,20 @@ type :: motion_align_hybrid
     real                           :: scale_movies     = 1.                ! scaling of movies for shift search
     real                           :: trs              = 10.               ! half correlation disrete search bound
     integer                        :: ldim(3)          = 0, ldim_sc(3) = 0 ! frame dimensions
-    integer                        :: cdim(3)      = 0
-    integer                        :: iwcrit       = 0                     ! wcrit enumerator
-    integer                        :: maxits_dcorr = MAXITS_DCORR          ! maximum number of iterations for discrete search
-    integer                        :: maxits_corr  = MAXITS_CORR           ! maximum number of iterations for continuous search
-    integer                        :: nframes      = 0                     ! number of frames
-    integer                        :: fixed_frame  = 1                     ! fixed (non-shifted) frame
-    integer                        :: px               = 0 , py=0          ! patch x/y id
+    integer                        :: cdim(3)          = 0
+    integer                        :: iwcrit           = 0                 ! wcrit enumerator
+    integer                        :: maxits_dcorr     = MAXITS_DCORR      ! maximum number of iterations for discrete search
+    integer                        :: maxits_corr      = MAXITS_CORR       ! maximum number of iterations for continuous search
+    integer                        :: nframes          = 0                 ! number of frames
+    integer                        :: fixed_frame      = 1                 ! fixed (non-shifted) frame
     integer                        :: lp_updates       = 1                 ! # of resolution updates performed [0;3]
     logical                        :: l_bfac           = .false.           ! whether to use b-factor weights
     logical                        :: fitshifts        = .false.           ! whether to perform iterative incremental shifts fitting
     logical                        :: rand_init_shifts = .false.           ! randomize initial condition?
     logical                        :: existence        = .false.
-    ! benchmarking
-    logical                        :: L_BENCH          = .false.
-    integer(timer_int_kind)        :: t_init,   t_coarse,  t_cont,  t_tot, t_initftexp, t, t_minimize
-    real(dp)                       :: rt_init, rt_coarse, rt_cont, rt_tot, rt_initftexp, rt_calc_shift, rt_minimize, rt_genref, rt_shift
-
+    ! benchmarking (L_BENCH_GLOB)
+    integer                        :: niters_dcorr = 0, niters_corr = 0    ! iterations of the discrete and continuous searches
+    real(dp)                       :: rt_steps(NALIGN_STEPS) = 0._dp       ! seconds of align's steps, on the calling thread
   contains
     ! Constructor
     procedure          :: new
@@ -101,10 +104,10 @@ type :: motion_align_hybrid
     procedure          :: get_shifts_toplot
     procedure          :: set_fixed_frame
     procedure          :: set_fitshifts
-    procedure          :: set_coords
-    procedure          :: get_coords
     procedure          :: is_fitshifts
     procedure          :: set_bfactor
+    procedure          :: get_step_seconds
+    procedure          :: get_niters
     ! Destructor
     procedure          :: kill
 end type motion_align_hybrid
@@ -248,53 +251,32 @@ contains
     subroutine align( self, ini_shifts, frameweights )
         class(motion_align_hybrid), intent(inout) :: self
         real, optional,             intent(in)    :: ini_shifts(self%nframes,2), frameweights(self%nframes)
-        if( self%L_BENCH )then
-            self%t_init = tic()
-            self%t_tot  = self%t_init
-            self%rt_calc_shift = 0.
-            self%rt_shift      = 0.
-            self%rt_genref     = 0.
-        endif
+        integer(timer_int_kind) :: t
+        self%rt_steps     = 0._dp
+        self%niters_dcorr = 0
+        self%niters_corr  = 0
         if ( .not. self%existence ) THROW_HARD('not instantiated; simple_motion_align_hybrid: align')
         if (( self%hp < 0. ) .or. ( self%lp < 0.))  THROW_HARD('hp or lp < 0; simple_motion_align_hybrid: align')
         ! deactivating polynomial fitting for low number of frames
         self%fitshifts = self%fitshifts .and. (self%nframes >= 3*POLYDIM)
         ! discrete correlation search
+        if( L_BENCH_GLOB ) t = clock_count()
         call self%init_images
-        if( self%L_BENCH )then
-            self%rt_init  = toc(self%t_init)
-            self%t_coarse = tic()
-        endif
+        if( L_BENCH_GLOB ) self%rt_steps(STEP_CROP) = clock_seconds_since(t)
         call self%align_dcorr( ini_shifts, frameweights )
         call self%dealloc_images
-        if( self%L_BENCH )then
-            self%rt_coarse   = toc(self%t_coarse)
-            self%t_initftexp = tic()
-        endif
         self%opt_shifts(:,1) = self%opt_shifts(:,1) / self%scale_factors(1)
         self%opt_shifts(:,2) = self%opt_shifts(:,2) / self%scale_factors(2)
         ! correlation continuous search
+        if( L_BENCH_GLOB ) t = clock_count()
         call self%init_ftexps
-        if( self%L_BENCH )then
-            self%rt_initftexp = toc(self%t_initftexp)
-            self%t_cont = tic()
+        if( L_BENCH_GLOB )then
+            self%rt_steps(STEP_EXPAND) = clock_seconds_since(t)
+            t = clock_count()
         endif
         call self%align_corr( frameweights )
         call self%dealloc_ftexps
-        if( self%L_BENCH )then
-            self%rt_cont  = toc(self%t_cont)
-            self%rt_tot   = toc(self%t_tot)
-            print *,'PATCH:',self%px,self%py
-            print *,'t_init:                ',self%rt_init
-            print *,'t_coarse:              ',self%rt_coarse
-            print *,'t_shift:                     ',self%rt_shift
-            print *,'t_genref:                    ',self%rt_genref
-            print *,'t_calc_shift:                ',self%rt_calc_shift
-            print *,'t_cont:                ',self%rt_cont
-            print *,'t_initftexp:                 ',self%rt_initftexp
-            print *,'t_minimize:                  ', self%rt_minimize
-            print *,'t_tot:                 ',self%rt_tot
-        endif
+        if( L_BENCH_GLOB ) self%rt_steps(STEP_CONTINUOUS) = clock_seconds_since(t)
         ! the end
         self%shifts_toplot = self%opt_shifts
     end subroutine align
@@ -338,9 +320,10 @@ contains
     subroutine align_dcorr( self, ini_shifts, frameweights )
         class(motion_align_hybrid), intent(inout) :: self
         real, optional,             intent(in)    :: ini_shifts(self%nframes,2), frameweights(self%nframes)
-        real    :: opt_shifts_prev(self%nframes, 2), rmsd
-        integer :: iter, iframe
-        logical :: l_calc_frameweights, valid(self%nframes)
+        integer(timer_int_kind) :: t
+        real                    :: opt_shifts_prev(self%nframes, 2), rmsd
+        integer                 :: iter, iframe
+        logical                 :: l_calc_frameweights, valid(self%nframes)
         ! frameweights
         if( present(frameweights) )then
             l_calc_frameweights = .false.
@@ -370,6 +353,7 @@ contains
         call motion_align_weights(self%reference, self%ldim, self%smpd, self%hp, self%lp, self%bfactor, self%weights)
         ! main loop
         do iter=1,self%maxits_dcorr
+            self%niters_dcorr = iter
             if(iter == self%maxits_dcorr)then
                 self%lp = self%lpstop
                 call motion_align_weights(self%reference, self%ldim, self%smpd, self%hp, self%lp, self%bfactor, self%weights)
@@ -385,28 +369,28 @@ contains
             ! recenter shifts
             call self%recenter_shifts(self%opt_shifts)
             ! shift frames, generate reference
-            if( self%L_BENCH ) self%t = tic()
+            if( L_BENCH_GLOB ) t = clock_count()
             !$omp parallel do default(shared) private(iframe) proc_bind(close) schedule(static)
             do iframe=1,self%nframes
                 call self%frames(iframe)%shift2Dserial(-self%opt_shifts(iframe,:), self%frames_sh(iframe))
             enddo
             !$omp end parallel do
-            if( self%L_BENCH ) self%rt_shift = self%rt_shift + toc(self%t)
-            if( self%L_BENCH ) self%t = tic()
+            if( L_BENCH_GLOB ) self%rt_steps(STEP_SHIFT) = self%rt_steps(STEP_SHIFT) + clock_seconds_since(t)
+            if( L_BENCH_GLOB ) t = clock_count()
             call self%reference%zero_and_flag_ft
             do iframe = 1,self%nframes
                 call self%reference%add_workshare(self%frames_sh(iframe), self%frameweights(iframe))
             enddo
-            if( self%L_BENCH ) self%rt_genref = self%rt_genref + toc(self%t)
+            if( L_BENCH_GLOB ) self%rt_steps(STEP_REF) = self%rt_steps(STEP_REF) + clock_seconds_since(t)
             ! Shifts optimization & correlation calculation
-            if( self%L_BENCH ) self%t = tic()
+            if( L_BENCH_GLOB ) t = clock_count()
             !$omp parallel do schedule(static) default(shared) private(iframe) proc_bind(close)
             do iframe = 1,self%nframes
                 call self%calc_shifts(iframe, valid(iframe))
             end do
             !$omp end parallel do
             if( .not. all(valid) ) self%fitshifts = .false.
-            if( self%L_BENCH ) self%rt_calc_shift = self%rt_calc_shift + toc(self%t)
+            if( L_BENCH_GLOB ) self%rt_steps(STEP_DISCRETE) = self%rt_steps(STEP_DISCRETE) + clock_seconds_since(t)
             self%corr = sum(self%corrs) / real(self%nframes)
             ! updates weights
             if( l_calc_frameweights ) self%frameweights = corrs2weights(self%corrs, self%iwcrit)
@@ -478,12 +462,11 @@ contains
         opt_shifts_saved   = self%opt_shifts
         frameweights_saved = self%frameweights
         ! main loop
-        if( self%L_BENCH ) self%rt_minimize = 0.
         do iter=1,self%maxits_corr
+            self%niters_corr = iter
             opt_shifts_prev  = self%opt_shifts
             corr_prev        = self%corr
             ! Shift, generates references & optimize shifts
-            if( self%L_BENCH ) self%t = tic()
             if( iter > 1 )then
                 cmat_sum = cmplx(0.,0.)
                 !$omp parallel do schedule(static) private(iframe) proc_bind(close) default(shared)
@@ -509,7 +492,6 @@ contains
             end do
             !$omp end parallel do
             self%corr = sum(self%corrs)/real(self%nframes)
-            if( self%L_BENCH ) self%rt_minimize = self%rt_minimize + toc(self%t)
             ! updates weights
             if( l_calc_frameweights ) self%frameweights = corrs2weights(self%corrs, self%iwcrit)
             ! convergence
@@ -693,20 +675,6 @@ contains
         self%shsrch_tol = shsrch_tol
     end subroutine set_shsrch_tol
 
-    subroutine set_coords( self, x, y )
-        class(motion_align_hybrid), intent(inout) :: self
-        integer,                    intent(in)    :: x, y
-        self%px = x
-        self%py = y
-    end subroutine set_coords
-
-    subroutine get_coords(self, x, y )
-        class(motion_align_hybrid), intent(inout) :: self
-        integer,                    intent(out)   :: x, y
-        x = self%px
-        y = self%py
-    end subroutine get_coords
-
     logical function is_fitshifts( self )
         class(motion_align_hybrid), intent(in) :: self
         is_fitshifts = self%fitshifts
@@ -758,6 +726,20 @@ contains
         real(dp) :: res(n)
         res = [1.d0, p, p*p, p*p*p]
     end function poly
+
+    ! the seconds of align's steps (ALIGN_STEP_LABELS), as the calling thread saw them
+    pure function get_step_seconds( self ) result( seconds )
+        class(motion_align_hybrid), intent(in) :: self
+        real(dp) :: seconds(NALIGN_STEPS)
+        seconds = self%rt_steps
+    end function get_step_seconds
+
+    ! the iterations of the discrete and of the continuous search
+    pure function get_niters( self ) result( niters )
+        class(motion_align_hybrid), intent(in) :: self
+        integer :: niters(2)
+        niters = [self%niters_dcorr, self%niters_corr]
+    end function get_niters
 
     ! Destructor
     subroutine kill( self )

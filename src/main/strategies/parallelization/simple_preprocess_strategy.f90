@@ -162,6 +162,15 @@ contains
         integer                   :: nmovies, fromto(2), imovie, ntot, frame_counter
         real                      :: shiftx, shifty
         logical                   :: l_del_forctf, l_gen_thumb, l_beamshift
+        integer(timer_int_kind)   :: t_tot, t
+        real(dp)                  :: rt_setup, rt_motion, rt_ctf, rt_segpick, rt_project
+        integer                   :: nmotion, nctf
+        if( L_BENCH_GLOB ) t_tot = tic()
+        rt_motion  = 0._dp
+        rt_ctf     = 0._dp
+        rt_segpick = 0._dp
+        nmotion    = 0
+        nctf       = 0
         ! gain reference thumbnail
         if( cline%defined('gainref') )then
             if(.not.file_exists(params%gainref) )then
@@ -226,6 +235,7 @@ contains
             params%numlen = len(int2str(nmovies))
         endif
         frame_counter = 0
+        if( L_BENCH_GLOB ) rt_setup = toc(t_tot)
         ! Loop over exposures (movies/micrographs)
         do imovie = fromto(1),fromto(2)
             ! Reset deletion flag per exposure (fixes latent carry-over bug)
@@ -243,6 +253,7 @@ contains
                     ctfvars = spproj%get_micparams(imovie)
                     call o_mov%getter('movie', moviename)
                     if( .not.file_exists(moviename)) cycle
+                    if( L_BENCH_GLOB ) t = tic()
                     if( cline%defined('gainref') )then
                         call mciter%iterate(params, cline, ctfvars, o_mov, fbody, frame_counter, moviename,&
                             &output_dir_motion_correct, gainref_fname=params%gainref)
@@ -250,6 +261,8 @@ contains
                         call mciter%iterate(params, cline, ctfvars, o_mov, fbody, frame_counter, moviename,&
                             &output_dir_motion_correct)
                     endif
+                    if( L_BENCH_GLOB ) rt_motion = rt_motion + toc(t)
+                    nmotion          = nmotion + 1
                     moviename_forctf = mciter%get_moviename('forctf')
                     l_del_forctf     = .true.
                 case('mic')
@@ -264,7 +277,10 @@ contains
             ! CTF estimate
             params%hp = params%hp_ctf_estimate
             params%lp = max(params%fny, params%lp_ctf_estimate)
+            if( L_BENCH_GLOB ) t = tic()
             call ctfiter%iterate(params, ctfvars, moviename_forctf, o_mov, output_dir_ctf_estimate, l_gen_thumb)
+            if( L_BENCH_GLOB ) rt_ctf = rt_ctf + toc(t)
+            nctf = nctf + 1
             ! Delete temporary file after estimation
             if( l_del_forctf )then
                 call o_mov%delete_entry('forctf')
@@ -300,20 +316,56 @@ contains
             call spproj%os_mic%set_ori(imovie, o_mov)
         end do
         ! Initial picking preprocessing
+        if( L_BENCH_GLOB ) t = tic()
         if(params%ninipick > 0 &
             &.and. spproj%os_mic%isthere(1, 'importind') &
             &.and. spproj%os_mic%get(1, 'importind') <= params%ninipick) then
             call segdiampick_preprocess( spproj, params%pcontrast, params%moldiam_max, output_dir_inipick_preproc )
+        endif
+        if( L_BENCH_GLOB )then
+            rt_segpick = toc(t)
+            t = tic()
         endif
         if( trim(params%stream).eq.'yes' )then
             call spproj%write_segment_inside(params%oritype)
         else
             call binwrite_oritab(params%outfile, spproj, spproj%os_mic, fromto, isegment=MIC_SEG)
         endif
+        if( L_BENCH_GLOB )then
+            rt_project = toc(t)
+            call write_bench
+        endif
         ! Cleanup
         call o_mov%kill
         call spproj%kill
         call ctfiter%kill
+
+    contains
+
+        subroutine write_bench
+            use simple_bench_io, only: open_bench_report, write_process_bench_context, write_bench_total
+            character(len=*), parameter :: PREFIX = 'preprocess'
+            real(dp) :: rt_tot
+            integer  :: fnr
+            rt_tot = toc(t_tot)
+            call open_bench_report(fnr, 'PREPROCESS', part=params%part, numlen=params%numlen)
+            write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
+            write(fnr,'(a,l1)') PREFIX//' stream                      : ', trim(params%stream).eq.'yes'
+            write(fnr,'(a,i0)') PREFIX//' exposures given             : ', ntot
+            write(fnr,'(a,i0)') PREFIX//' movies motion corrected     : ', nmotion
+            write(fnr,'(a,i0)') PREFIX//' micrographs CTF estimated   : ', nctf
+            call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
+            write(fnr,'(a)') ''
+            write(fnr,'(a)') '*** TIMINGS (s) ***'
+            write(fnr,'(a,1x,f0.3)') PREFIX//' setup and project read      :', rt_setup
+            write(fnr,'(a,1x,f0.3)') PREFIX//' motion correction           :', rt_motion
+            write(fnr,'(a,1x,f0.3)') PREFIX//' CTF estimation              :', rt_ctf
+            write(fnr,'(a,1x,f0.3)') PREFIX//' initial picks               :', rt_segpick
+            write(fnr,'(a,1x,f0.3)') PREFIX//' project write               :', rt_project
+            call write_bench_total(fnr, PREFIX, rt_setup + rt_motion + rt_ctf + rt_segpick + rt_project, rt_tot)
+            call fclose(fnr)
+        end subroutine write_bench
+
     end subroutine inmem_execute
 
     subroutine inmem_finalize_run(self, params, cline)

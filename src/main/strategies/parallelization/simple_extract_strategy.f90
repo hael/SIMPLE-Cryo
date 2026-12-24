@@ -157,22 +157,24 @@ contains
         real,        allocatable :: boxdata(:,:)
         integer,     allocatable :: ptcl_inds(:)
         logical,     allocatable :: oris_mask(:), mics_mask(:)
-        type(ptcl_extractor)   :: extractor
-        type(sp_project)       :: spproj_in, spproj
-        type(nrtxtfile)        :: boxfile
-        type(image)            :: micrograph, micrograph_pad
-        type(oris)             :: os_mic
-        type(ori)              :: o_mic, o_tmp
-        type(ctfparams)        :: ctfparms
-        type(ctf_estimate_fit) :: ctffit
-        type(stack_io)         :: stkio_w
-        type(string)           :: output_dir, mic_name, imgkind
-        type(string)           :: stack, boxfile_name, box_fname, ctfdoc, ext
-        real                   :: ptcl_pos(2), stk_mean,stk_sdev,stk_max,stk_min,dfx,dfy,prog
-        integer                :: ldim(3), lfoo(3), fromto(2)
-        integer                :: nframes, imic, iptcl, nptcls,nmics,nmics_here,box, i, iptcl_g
-        integer                :: cnt, nmics_tot, ifoo, state, iptcl_glob, nptcls2extract
-        logical                :: l_ctfpatch, l_gid_present, l_ogid_present, prog_write
+        type(ptcl_extractor)    :: extractor
+        type(sp_project)        :: spproj_in, spproj
+        type(nrtxtfile)         :: boxfile
+        type(image)             :: micrograph, micrograph_pad
+        type(oris)              :: os_mic
+        type(ori)               :: o_mic, o_tmp
+        type(ctfparams)         :: ctfparms
+        type(ctf_estimate_fit)  :: ctffit
+        type(stack_io)          :: stkio_w
+        type(string)            :: output_dir, mic_name, imgkind
+        type(string)            :: stack, boxfile_name, box_fname, ctfdoc, ext
+        real                    :: ptcl_pos(2), stk_mean,stk_sdev,stk_max,stk_min,dfx,dfy,prog
+        integer                 :: ldim(3), lfoo(3), fromto(2)
+        integer                 :: nframes, imic, iptcl, nptcls,nmics,nmics_here,box, i, iptcl_g
+        integer                 :: cnt, nmics_tot, ifoo, state, iptcl_glob, nptcls2extract
+        logical                 :: l_ctfpatch, l_gid_present, l_ogid_present, prog_write
+        integer(timer_int_kind) :: t_mic, t
+        real(dp)                :: rt_boxes, rt_buffers, rt_read, rt_windows, rt_write, rt_rows
         ! init
         output_dir = PATH_HERE
         fromto(:)  = [params%fromp, params%top]
@@ -281,6 +283,7 @@ contains
                     call spproj%os_mic%set_state(imic,     0)
                     cycle
                 endif
+                if( L_BENCH_GLOB ) t_mic = tic()
                 call spproj%os_mic%get_ori(imic, o_mic)
                 boxfile_name = o_mic%get_str('boxfile')
                 nptcls = 0
@@ -332,7 +335,16 @@ contains
                 call o_mic%getter('intg', mic_name)
                 ext   = fname2ext(basename(mic_name))
                 stack = output_dir//EXTRACT_STK_FBODY//get_fbody(basename(mic_name), ext)//STK_EXT
+                if( L_BENCH_GLOB )then
+                    rt_boxes = toc(t_mic)
+                    t = tic()
+                endif
                 call prepimgbatch(nptcls2extract)
+                if( L_BENCH_GLOB )then
+                    rt_buffers = toc(t)
+                    rt_read    = 0._dp
+                    t = tic()
+                endif
                 if( trim(params%extractfrommov).eq.'yes' )then
                     if( trim(params%ctf).eq.'flip' .and. o_mic%isthere('dfx') )then
                         THROW_HARD('extractfrommov=yes does not support ctf=flip')
@@ -344,9 +356,16 @@ contains
                 else
                     call micrograph%read(mic_name, 1)
                     if( trim(params%backgr_subtr).eq.'yes') call micrograph%subtract_background(HP_BACKGR_SUBTR)
-
+                    if( L_BENCH_GLOB )then
+                        rt_read = toc(t)
+                        t = tic()
+                    endif
                     call extractor%extract_particles_from_mic(micrograph, ptcl_inds, nint(boxdata), imgs,&
                         &stk_min,stk_max,stk_mean,stk_sdev)
+                endif
+                if( L_BENCH_GLOB )then
+                    rt_windows = toc(t)
+                    t = tic()
                 endif
                 call stkio_w%open(stack, params%smpd, 'write', box=params%box, wfloat16=trim(params%wfloat16).eq.'yes')
                 do i = 1,nptcls2extract
@@ -354,6 +373,10 @@ contains
                 enddo
                 call stkio_w%close
                 call imgs(1)%update_header_stats(stack, [stk_min, stk_max, stk_mean, stk_sdev])
+                if( L_BENCH_GLOB )then
+                    rt_write = toc(t)
+                    t = tic()
+                endif
                 call spproj%add_stk(stack, ctfparms)
                 l_ctfpatch = .false.
                 if( o_mic%isthere('ctfdoc') )then
@@ -399,6 +422,10 @@ contains
                 iptcl_glob = iptcl_glob + nptcls2extract
                 call boxfile%kill
                 call ctffit%kill
+                if( L_BENCH_GLOB )then
+                    rt_rows = toc(t)
+                    call write_bench
+                endif
                 if(prog_write) then
                     if( (real(imic) / real(nmics_here)) > prog + 0.05 ) then
                         prog = real(imic) / real(nmics_here)
@@ -440,6 +467,42 @@ contains
         call spproj%kill
 
     contains
+
+        subroutine write_bench
+            use simple_bench_io, only: open_bench_report, write_process_bench_context, write_bench_total, write_bench_team
+            character(len=*), parameter :: PREFIX = 'extract'
+            type(string) :: fname
+            real(dp)     :: rt_tot, ts(2)
+            integer      :: fnr
+            rt_tot = toc(t_mic)
+            fname  = basename(mic_name)
+            call open_bench_report(fnr, 'EXTRACT', part=params%part, numlen=params%numlen)
+            write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
+            write(fnr,'(a,a)')       PREFIX//' micrograph                  : ', fname%to_char()
+            write(fnr,'(a,i0,a,i0)') PREFIX//' micrograph size             : ', ldim(1), ' x ', ldim(2)
+            write(fnr,'(a,i0)')      PREFIX//' box                         : ', params%box
+            write(fnr,'(a,i0)')      PREFIX//' particles                   : ', nptcls2extract
+            write(fnr,'(a,l1)')      PREFIX//' from movie                  : ', extractor%from_mov()
+            call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
+            write(fnr,'(a)') ''
+            write(fnr,'(a)') '*** TIMINGS (s) ***'
+            write(fnr,'(a,1x,f0.3)') PREFIX//' box file                    :', rt_boxes
+            write(fnr,'(a,1x,f0.3)') PREFIX//' particle buffers            :', rt_buffers
+            write(fnr,'(a,1x,f0.3)') PREFIX//' reading and background      :', rt_read
+            write(fnr,'(a,1x,f0.3)') PREFIX//' windows and normalisation   :', rt_windows
+            write(fnr,'(a,1x,f0.3)') PREFIX//' stack writing               :', rt_write
+            write(fnr,'(a,1x,f0.3)') PREFIX//' project rows                :', rt_rows
+            call write_bench_total(fnr, PREFIX, rt_boxes + rt_buffers + rt_read + rt_windows + rt_write + rt_rows, rt_tot)
+            if( .not. extractor%from_mov() )then
+                ts = extractor%get_mic_seconds()
+                write(fnr,'(a)') ''
+                write(fnr,'(a)') '*** THREAD-SECONDS (summed over threads; not wall time) ***'
+                call write_bench_team(fnr, PREFIX//' windows and normalisation', sum(ts), rt_windows, nthr_glob)
+                write(fnr,'(a,1x,f0.3)') PREFIX//' windows                     :', ts(1)
+                write(fnr,'(a,1x,f0.3)') PREFIX//' normalisation               :', ts(2)
+            endif
+            call fclose(fnr)
+        end subroutine write_bench
 
         subroutine prepimgbatch( batchsz )
             integer, intent(in) :: batchsz

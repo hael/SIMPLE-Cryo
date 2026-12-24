@@ -2359,6 +2359,7 @@ digraph module_graph {
   "simple_commanders_test_single" -> "single_commanders_trajectory_solve3d";
   "simple_commanders_test_stream" -> "ieee_arithmetic";
   "simple_commanders_test_stream" -> "iso_c_binding";
+  "simple_commanders_test_stream" -> "simple_bench_io";
   "simple_commanders_test_stream" -> "simple_commanders_api";
   "simple_commanders_test_stream" -> "simple_commanders_sim";
   "simple_commanders_test_stream" -> "simple_commanders_stream_p01_preprocess";
@@ -2482,6 +2483,7 @@ digraph module_graph {
   "simple_ctf_estimate_fit" -> "simple_memoize_ft_maps";
   "simple_ctf_estimate_fit" -> "simple_starfile_wrappers";
   "simple_ctf_estimate_fit" -> "simple_timer";
+  "simple_ctf_estimate_iter" -> "simple_bench_io";
   "simple_ctf_estimate_iter" -> "simple_core_module_api";
   "simple_ctf_estimate_iter" -> "simple_ctf_estimate_fit";
   "simple_ctf_estimate_iter" -> "simple_image";
@@ -2900,6 +2902,7 @@ digraph module_graph {
   "simple_external_reference_pose_initialization" -> "simple_estimate_ssnr";
   "simple_external_reference_pose_initialization" -> "simple_refine3d_demand";
   "simple_external_reference_pose_initialization" -> "simple_refine3d_fnames";
+  "simple_extract_strategy" -> "simple_bench_io";
   "simple_extract_strategy" -> "simple_cmdline";
   "simple_extract_strategy" -> "simple_commanders_api";
   "simple_extract_strategy" -> "simple_ctf_estimate_fit";
@@ -4470,6 +4473,7 @@ digraph module_graph {
   "simple_motion_align_hybrid" -> "simple_math";
   "simple_motion_align_hybrid" -> "simple_motion_correct_utils";
   "simple_motion_align_hybrid" -> "simple_parameters";
+  "simple_motion_align_hybrid" -> "simple_timer";
   "simple_motion_align_hybrid_tester" -> "ieee_arithmetic";
   "simple_motion_align_hybrid_tester" -> "simple_ft_expanded";
   "simple_motion_align_hybrid_tester" -> "simple_image";
@@ -4483,6 +4487,7 @@ digraph module_graph {
   "simple_motion_align_nano" -> "simple_motion_correct_utils";
   "simple_motion_align_nano" -> "simple_parameters";
   "simple_motion_correct" -> "ieee_arithmetic";
+  "simple_motion_correct" -> "simple_bench_io";
   "simple_motion_correct" -> "simple_core_module_api";
   "simple_motion_correct" -> "simple_eer_factory";
   "simple_motion_correct" -> "simple_ft_expanded";
@@ -4492,6 +4497,7 @@ digraph module_graph {
   "simple_motion_correct" -> "simple_motion_model";
   "simple_motion_correct" -> "simple_motion_patched";
   "simple_motion_correct" -> "simple_parameters";
+  "simple_motion_correct_iter" -> "simple_bench_io";
   "simple_motion_correct_iter" -> "simple_cmdline";
   "simple_motion_correct_iter" -> "simple_core_module_api";
   "simple_motion_correct_iter" -> "simple_image";
@@ -4550,6 +4556,7 @@ digraph module_graph {
   "simple_motion_patched" -> "simple_opt_spec";
   "simple_motion_patched" -> "simple_optimizer";
   "simple_motion_patched" -> "simple_parameters";
+  "simple_motion_patched" -> "simple_timer";
   "simple_mrc_validate_tester" -> "simple_defs";
   "simple_mrc_validate_tester" -> "simple_image";
   "simple_mrc_validate_tester" -> "simple_imghead";
@@ -4848,6 +4855,7 @@ digraph module_graph {
   "simple_particle_extractor" -> "simple_parameters";
   "simple_particle_extractor" -> "simple_rnd";
   "simple_particle_extractor" -> "simple_test_utils";
+  "simple_particle_extractor" -> "simple_timer";
   "simple_pcg_solver" -> "ieee_arithmetic";
   "simple_pcg_solver" -> "iso_fortran_env";
   "simple_pcg_solver" -> "simple_core_module_api";
@@ -5056,6 +5064,7 @@ digraph module_graph {
   "simple_picker_iter" -> "simple_image";
   "simple_picker_iter" -> "simple_parameters";
   "simple_picker_iter" -> "simple_picker_utils";
+  "simple_picker_utils" -> "simple_bench_io";
   "simple_picker_utils" -> "simple_core_module_api";
   "simple_picker_utils" -> "simple_image";
   "simple_picker_utils" -> "simple_imgarr_utils";
@@ -5063,6 +5072,7 @@ digraph module_graph {
   "simple_picker_utils" -> "simple_pickref";
   "simple_picker_utils" -> "simple_picksegdiam";
   "simple_picker_utils" -> "simple_string_utils";
+  "simple_pickref" -> "simple_bench_io";
   "simple_pickref" -> "simple_core_module_api";
   "simple_pickref" -> "simple_gui_utils";
   "simple_pickref" -> "simple_image";
@@ -5305,6 +5315,7 @@ digraph module_graph {
   "simple_postprocess_strategy" -> "simple_syslib";
   "simple_postprocess_strategy" -> "simple_vol_pproc_policy";
   "simple_postprocess_strategy" -> "simple_volume_writer";
+  "simple_preprocess_strategy" -> "simple_bench_io";
   "simple_preprocess_strategy" -> "simple_binoris_io";
   "simple_preprocess_strategy" -> "simple_cmdline";
   "simple_preprocess_strategy" -> "simple_commanders_api";

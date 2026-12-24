@@ -28,11 +28,16 @@ contains
         class(ori),               intent(inout) :: orientation
         class(string),            intent(in)    :: dir_out
         logical,                  intent(in)    :: l_gen_thumb
-        type(ctf_estimate_fit) :: ctffit
-        type(string)           :: fname_diag, moviename_thumb, docname, tmpl_fname
-        integer                :: nframes, ldim(3)
-        real                   :: phlim_lo, phlim_hi
-        character(len=STDLEN)  :: phmsg
+        type(ctf_estimate_fit)  :: ctffit
+        type(string)            :: fname_diag, moviename_thumb, docname, tmpl_fname
+        integer                 :: nframes, ldim(3)
+        real                    :: phlim_lo, phlim_hi
+        character(len=STDLEN)   :: phmsg
+        integer(timer_int_kind) :: t_tot, t
+        real(dp)                :: rt_read, rt_thumb, rt_doc, rt_diag
+        if( L_BENCH_GLOB ) t_tot = tic()
+        rt_thumb = 0._dp
+        rt_doc   = 0._dp
         if( .not. file_exists(moviename_forctf) )&
             & write(logfhandle,*) 'inputted micrograph does not exist: ', moviename_forctf%to_char()
         call find_ldim_nptcls(moviename_forctf, ldim, nframes)
@@ -54,6 +59,7 @@ contains
         call self%micrograph%read(moviename_forctf, 1)
         call self%micrograph%bp(real(params%pspecsz) * ctfvars%smpd, 0.)
         call self%micrograph%ifft
+        if( L_BENCH_GLOB ) rt_read = toc(t_tot)
         ! Fitting policy belongs to the estimation request, not to acquisition
         ! metadata. Resolve it here so every caller of the shared iterator has
         ! identical behavior.
@@ -92,18 +98,24 @@ contains
             endif
         endif
         if( l_gen_thumb )then
+            if( L_BENCH_GLOB ) t = tic()
             call self%gen_thumbnail( ctffit, params%pspecsz )
             call self%img_jpg%write_jpg(moviename_thumb, norm=.true., quality=92)
             call orientation%set('thumb', simple_abspath(moviename_thumb))
+            if( L_BENCH_GLOB ) rt_thumb = toc(t)
         endif
         ! patch based fitting
         if( trim(params%ctfpatch).eq.'yes' )then
             call ctffit%fit_patches
+            if( L_BENCH_GLOB ) t = tic()
             call ctffit%write_doc(moviename_forctf, docname)
+            if( L_BENCH_GLOB ) rt_doc = toc(t)
             call orientation%set('ctfdoc', simple_abspath(docname))
         endif
         ! diagnostic image
+        if( L_BENCH_GLOB ) t = tic()
         call ctffit%write_diagnostic(fname_diag)
+        if( L_BENCH_GLOB ) rt_diag = toc(t)
         ! reporting
         call orientation%set_dfx(              ctfvars%dfx)
         call orientation%set_dfy(              ctfvars%dfy)
@@ -115,8 +127,39 @@ contains
         call orientation%set('icefrac',        ctffit%get_icefrac())
         call orientation%set('astig',          ctffit%get_astig())
         call orientation%set('ctfjpg',         simple_abspath(fname_diag))
+        if( L_BENCH_GLOB ) call write_bench
         ! clean
         call ctffit%kill
+
+    contains
+
+        subroutine write_bench
+            use simple_bench_io, only: open_bench_report, write_process_bench_context, write_bench_total
+            character(len=*), parameter :: PREFIX = 'ctf_estimate'
+            type(string) :: fname
+            real(dp)     :: rt_tot, rt_steps
+            integer      :: fnr
+            rt_tot = toc(t_tot)
+            fname  = basename(moviename_forctf)
+            call open_bench_report(fnr, 'CTF_ESTIMATE', part=params%part, numlen=params%numlen)
+            write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
+            write(fnr,'(a,a)')       PREFIX//' micrograph                  : ', fname%to_char()
+            write(fnr,'(a,i0,a,i0)') PREFIX//' size                        : ', ldim(1), ' x ', ldim(2)
+            write(fnr,'(a,i0)')      PREFIX//' spectrum size               : ', params%pspecsz
+            write(fnr,'(a,i0)')      PREFIX//' patches                     : ', ctffit%get_npatches()
+            write(fnr,'(a,l1)')      PREFIX//' phase shift fitted          : ', ctfvars%l_fit_phshift
+            call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
+            write(fnr,'(a)') ''
+            write(fnr,'(a)') '*** TIMINGS (s) ***'
+            write(fnr,'(a,1x,f0.3)') PREFIX//' reading and filter          :', rt_read
+            call ctffit%bench_timings(fnr, PREFIX, rt_steps)
+            write(fnr,'(a,1x,f0.3)') PREFIX//' thumbnail                   :', rt_thumb
+            write(fnr,'(a,1x,f0.3)') PREFIX//' document writing            :', rt_doc
+            write(fnr,'(a,1x,f0.3)') PREFIX//' diagnostic image            :', rt_diag
+            call write_bench_total(fnr, PREFIX, rt_read + rt_steps + rt_thumb + rt_doc + rt_diag, rt_tot)
+            call fclose(fnr)
+        end subroutine write_bench
+
     end subroutine iterate
 
     ! generate thumbnail

@@ -44,6 +44,8 @@ type pickref
     logical                  :: l_black_ptcls_input = .true.
     logical                  :: l_roi               = .false.
     logical                  :: exists              = .false.
+    ! benchmarking (L_BENCH_GLOB): wall seconds of refpick's steps on this object's grid, and the correlation's own
+    real(dp)                 :: rt_grid = 0._dp, rt_roi = 0._dp, rt_corr = 0._dp, rt_peaks = 0._dp, corr_seconds(4) = 0._dp
   contains
     procedure          :: new
     procedure          :: refpick
@@ -62,6 +64,9 @@ type pickref
     procedure          :: report_thumb_den
     procedure          :: report_boxfile
     procedure, private :: refine_upscaled
+    procedure          :: bench_context
+    procedure          :: bench_timings
+    procedure          :: bench_threads
     procedure          :: kill
 end type
 
@@ -89,10 +94,22 @@ contains
         class(pickref),           intent(inout) :: self
         class(pickref), optional, intent(inout) :: self_refine
         integer, allocatable :: pos(:,:)
-        if( present(self_refine) ) call self_refine%setup_iterators
+        integer(timer_int_kind) :: t
+        if( L_BENCH_GLOB ) t = tic()
+        if( present(self_refine) )then
+            call self_refine%setup_iterators
+            if( L_BENCH_GLOB )then
+                self_refine%rt_grid = toc(t)
+                t = tic()
+            endif
+        endif
         if( self%l_roi )then
             call flag_ice(mic_raw, self%l_mic_mask)
             call flag_amorphous_carbon(self%mic_roi, self%l_mic_mask)
+            if( L_BENCH_GLOB )then
+                self%rt_roi = toc(t)
+                t = tic()
+            endif
             if( count(self%l_mic_mask) < nint(0.01*product(self%ldim)) )then
                 self%npeaks = 0
                 if( present(self_refine) ) self_refine%npeaks = 0
@@ -101,19 +118,36 @@ contains
         endif
         ! establish iterators
         call self%setup_iterators
+        if( L_BENCH_GLOB )then
+            self%rt_grid = toc(t)
+            t = tic()
+        endif
         ! matching
         call self%match_boximgs
+        if( L_BENCH_GLOB )then
+            self%rt_corr = toc(t)
+            t = tic()
+        endif
         call self%detect_peaks
+        if( L_BENCH_GLOB ) self%rt_peaks = toc(t)
         if( self%npeaks == 0 )then
             if( present(self_refine) ) self_refine%npeaks = 0
             return
         endif
+        if( L_BENCH_GLOB ) t = tic()
         call self%peak_vs_nonpeak_stats
+        if( L_BENCH_GLOB ) self%rt_peaks = self%rt_peaks + toc(t)
         if( present(self_refine) )then
+            if( L_BENCH_GLOB ) t = tic()
             call self%get_positions(pos, self_refine%smpd_shrink)
             call self_refine%refine_upscaled(pos, self%smpd_shrink, self%offset)
+            if( L_BENCH_GLOB )then
+                self_refine%rt_corr = toc(t)
+                t = tic()
+            endif
             call self_refine%distance_filter
             call self_refine%limit_nboxes
+            if( L_BENCH_GLOB ) self_refine%rt_peaks = toc(t)
             deallocate(pos)
         endif
     end subroutine refpick
@@ -278,6 +312,7 @@ contains
         allocate(scores(self%nboxes), source=-1.)
         call corr%score_positions(self%positions(:self%nboxes,:), scores)
         call corr%report_stats('coarse')
+        self%corr_seconds = corr%get_seconds()
         self%box_scores = -1.
         do ioff = 1,self%nx_offset
             do joff = 1,self%ny_offset
@@ -697,9 +732,46 @@ contains
             self%npeaks = count(self%box_scores >= self%t .and. self%inds_offset > 0)
         endif
         write(logfhandle,'(a,1x,I5)') '# positions after refining upscaled:   ', self%npeaks
+        self%corr_seconds = corr%get_seconds()
         call corr%kill
         deallocate(candidates, candidate_scores, starts, ends, pos_refined, scores_refined, valid_refined)
     end subroutine refine_upscaled_batch
+
+    ! This grid's part of a micrograph's benchmark record; rt_sum is what the written steps add up to
+
+    subroutine bench_context( self, fnr, prefix )
+        class(pickref),   intent(in) :: self
+        integer,          intent(in) :: fnr
+        character(len=*), intent(in) :: prefix
+        write(fnr,'(a,i0,a,i0)') prefix//' size                 : ', self%ldim(1), ' x ', self%ldim(2)
+        write(fnr,'(a,i0)')      prefix//' box                  : ', self%ldim_box(1)
+        write(fnr,'(a,i0)')      prefix//' references           : ', self%nrefs
+        write(fnr,'(a,i0)')      prefix//' positions            : ', self%nboxes
+    end subroutine bench_context
+
+    subroutine bench_timings( self, fnr, prefix, rt_sum )
+        class(pickref),   intent(in)  :: self
+        integer,          intent(in)  :: fnr
+        character(len=*), intent(in)  :: prefix
+        real(dp),         intent(out) :: rt_sum
+        write(fnr,'(a,1x,f0.3)') prefix//' position grid        :', self%rt_grid
+        if( self%l_roi ) write(fnr,'(a,1x,f0.3)') prefix//' region of interest   :', self%rt_roi
+        write(fnr,'(a,1x,f0.3)') prefix//' correlation          :', self%rt_corr
+        write(fnr,'(a,1x,f0.3)') prefix//' peaks                :', self%rt_peaks
+        rt_sum = self%rt_grid + self%rt_roi + self%rt_corr + self%rt_peaks
+    end subroutine bench_timings
+
+    subroutine bench_threads( self, fnr, prefix )
+        use simple_bench_io, only: write_bench_team
+        class(pickref),   intent(in) :: self
+        integer,          intent(in) :: fnr
+        character(len=*), intent(in) :: prefix
+        call write_bench_team(fnr, prefix//' correlation', sum(self%corr_seconds(2:4)), &
+            &max(0._dp, self%rt_corr - self%corr_seconds(1)), nthr_glob)
+        write(fnr,'(a,1x,f0.3)') prefix//' window gathering     :', self%corr_seconds(2)
+        write(fnr,'(a,1x,f0.3)') prefix//' matrix product       :', self%corr_seconds(3)
+        write(fnr,'(a,1x,f0.3)') prefix//' reduction            :', self%corr_seconds(4)
+    end subroutine bench_threads
 
     subroutine kill( self )
         class(pickref), intent(inout) :: self

@@ -29,11 +29,14 @@ contains
         class(image),            intent(inout) :: pickrefs(:)
         class(string), optional, intent(in)    :: dir_out
         integer,       optional, intent(in)    :: nboxes_max
-        type(pickref) :: refp, refp_refine
-        type(string)  :: boxfile, fbody_here, ext, fname_thumb_den
-        real          :: maxdiam
-        integer       :: box
-        logical       :: l_roi, l_backgr_subtr
+        type(pickref)           :: refp, refp_refine
+        type(string)            :: boxfile, fbody_here, ext, fname_thumb_den
+        real                    :: maxdiam
+        integer                 :: box
+        logical                 :: l_roi, l_backgr_subtr
+        integer(timer_int_kind) :: t_tot, t
+        real(dp)                :: rt_read, rt_shrink, rt_write
+        if( L_BENCH_GLOB ) t_tot = tic()
         fbody_here      = basename(micname)
         ext             = fname2ext(fbody_here)
         fbody_here      = get_fbody(fbody_here, ext)
@@ -44,6 +47,10 @@ contains
         l_roi           = trim(params%pick_roi).eq.'yes'
         l_backgr_subtr  = l_roi .or. (trim(params%backgr_subtr).eq.'yes')
         call read_mic_raw_pickref(micname, smpd, subtr_backgr=l_backgr_subtr)
+        if( L_BENCH_GLOB )then
+            rt_read = toc(t_tot)
+            t = tic()
+        endif
         if( present(nboxes_max) )then
             call refp%new(params%pcontrast, params%particle_density, SMPD_SHRINK1, pickrefs, &
                 &offset=OFFSET, roi=l_roi, nboxes_max=nboxes_max, thres=params%thres)
@@ -55,8 +62,10 @@ contains
             call refp_refine%new(params%pcontrast, params%particle_density, SMPD_SHRINK2, pickrefs, &
                 &offset=1, thres=params%thres)
         endif
+        if( L_BENCH_GLOB ) rt_shrink = toc(t)
         call refp%refpick(refp_refine)
         ! write
+        if( L_BENCH_GLOB ) t = tic()
         maxdiam = refp%get_maxdiam() + refp%get_maxdiam() * BOX_EXP_FAC
         box     = find_larger_magic_box(round2even(maxdiam / smpd))
         call refp_refine%report_boxfile(box, smpd, boxfile, nptcls)
@@ -68,8 +77,45 @@ contains
             boxfile_out   = simple_abspath(boxfile)
             thumb_den_out = simple_abspath(fname_thumb_den)
         endif
+        if( L_BENCH_GLOB )then
+            rt_write = toc(t)
+            call write_bench
+        endif
         call refp%kill
         call refp_refine%kill
+
+    contains
+
+        subroutine write_bench
+            use simple_bench_io, only: open_bench_report, write_process_bench_context, write_bench_total
+            character(len=*), parameter :: PREFIX = 'pick'
+            type(string) :: fname
+            real(dp)     :: rt_tot, rt_coarse, rt_fine
+            integer      :: fnr
+            rt_tot = toc(t_tot)
+            fname  = basename(micname)
+            call open_bench_report(fnr, 'PICK', part=params%part, numlen=params%numlen)
+            write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
+            write(fnr,'(a,a)')  PREFIX//' micrograph                  : ', fname%to_char()
+            write(fnr,'(a,i0)') PREFIX//' particles                   : ', nptcls
+            call refp%bench_context(fnr, PREFIX//' coarse grid')
+            call refp_refine%bench_context(fnr, PREFIX//' fine grid')
+            call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
+            write(fnr,'(a)') ''
+            write(fnr,'(a)') '*** TIMINGS (s) ***'
+            write(fnr,'(a,1x,f0.3)') PREFIX//' reading and background      :', rt_read
+            write(fnr,'(a,1x,f0.3)') PREFIX//' shrinking and references    :', rt_shrink
+            call refp%bench_timings(fnr, PREFIX//' coarse', rt_coarse)
+            call refp_refine%bench_timings(fnr, PREFIX//' fine', rt_fine)
+            write(fnr,'(a,1x,f0.3)') PREFIX//' box file and thumbnail      :', rt_write
+            call write_bench_total(fnr, PREFIX, rt_read + rt_shrink + rt_coarse + rt_fine + rt_write, rt_tot)
+            write(fnr,'(a)') ''
+            write(fnr,'(a)') '*** THREAD-SECONDS (summed over threads; not wall time) ***'
+            call refp%bench_threads(fnr, PREFIX//' coarse')
+            call refp_refine%bench_threads(fnr, PREFIX//' fine')
+            call fclose(fnr)
+        end subroutine write_bench
+
     end subroutine exec_refpick
 
     subroutine exec_segdiampick( params, micname, boxfile_out, thumb_den_out, smpd, nptcls, moldiam_max, dir_out )

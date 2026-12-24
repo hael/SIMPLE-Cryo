@@ -27,6 +27,7 @@ type :: pickref_corr_batch
     procedure :: new
     procedure :: score_positions
     procedure :: report_stats
+    procedure :: get_seconds
     procedure :: kill
 end type pickref_corr_batch
 
@@ -207,6 +208,13 @@ contains
             'prepare=', self%prepare_seconds, 'gather=', self%gather_seconds, &
             'gemm=', self%gemm_seconds, 'reduce=', self%reduce_seconds
     end subroutine report_stats
+
+    ! the wall seconds of new, and the seconds summed over the threads of gathering, product and reduction
+    pure function get_seconds( self ) result( seconds )
+        class(pickref_corr_batch), intent(in) :: self
+        real(dp) :: seconds(4)
+        seconds = [self%prepare_seconds, self%gather_seconds, self%gemm_seconds, self%reduce_seconds]
+    end function get_seconds
 
     subroutine kill( self )
         class(pickref_corr_batch), intent(inout) :: self

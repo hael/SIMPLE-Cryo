@@ -4,7 +4,7 @@ use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use simple_core_module_api
 use simple_ft_expanded,          only: ftexp_transfmat_init, ftexp_transfmat_kill
 use simple_motion_patched,       only: motion_patched
-use simple_motion_align_hybrid,  only: motion_align_hybrid
+use simple_motion_align_hybrid,  only: motion_align_hybrid, NALIGN_STEPS, ALIGN_STEP_LABELS
 use simple_image,                only: image
 use simple_eer_factory,          only: eer_decoder
 use simple_parameters,           only: parameters
@@ -21,6 +21,7 @@ public :: motion_correct_with_patched
 ! Common & convenience
 public :: motion_correct_kill_common, motion_correct_mic2spec, patched_shift_fname
 public :: motion_correct_calc_bid, motion_correct_write_docs
+public :: motion_correct_bench_context, motion_correct_bench_timings, motion_correct_bench_threads
 private
 #include "simple_local_flags.inc"
 
@@ -70,12 +71,13 @@ class(parameters), pointer :: p_ptr => null()
 ! Motion model instance
 type(motion_model) :: mmodel
 
-! benchmarking
-logical                 :: L_BENCH = .false.
-integer(timer_int_kind) :: t_read, t_cure, t_forctf, t_mic, t_fft_clip, t_patched, t_patched_forctf, t_patched_mic
-integer(timer_int_kind) :: t_correct_iso_init, t_correct_iso_transfmat,  t_correct_iso_align, t_dose, t_new, t_, t_mic2spec
-real(dp)                :: rt_read, rt_cure, rt_forctf, rt_mic, rt_fft_clip, rt_patched, rt_patched_forctf, rt_patched_mic, rt_aniso_align
-real(dp)                :: rt_correct_iso_init, rt_correct_iso_transfmat, rt_correct_iso_align, rt_dose, rt_new, rt_align_poly
+! benchmarking (L_BENCH_GLOB): wall seconds of a movie's steps, set to zero by motion_correct_init
+real(dp) :: rt_header, rt_alloc, rt_read, rt_decode, rt_gain, rt_cure, rt_crop, rt_model
+real(dp) :: rt_global, rt_global_steps(NALIGN_STEPS), rt_shift, rt_real, rt_patch_search, rt_patch_fit, rt_patch_plot
+real(dp) :: rt_forctf, rt_dose, rt_mic
+! the patch search's seconds, summed over the threads
+real(dp) :: ts_patch_search, ts_patch_gather, ts_patch_steps(NALIGN_STEPS)
+integer  :: niters_global(2), niters_patch(2), npatches_searched ! discrete and continuous iterations; patches of all tries
 
 contains
 
@@ -89,8 +91,11 @@ contains
         type(image),                 intent(inout) :: movie_sum
         class(string),     optional, intent(in)    :: gainref           ! gain reference filename
         type(image), allocatable :: movie_frames(:)
-        real    :: dimo4
-        integer :: shp(3), iframe, n_eer_frames, ldim_input(2)
+        integer(timer_int_kind) :: t
+        real                    :: dimo4
+        integer                 :: shp(3), iframe, n_eer_frames, ldim_input(2)
+        call reset_bench
+        if( L_BENCH_GLOB ) t = tic()
         p_ptr => params
         total_dose = p_ptr%total_dose
         ! get number of frames & dim from stack
@@ -169,47 +174,35 @@ contains
                 THROW_HARD('gain reference: '//gainref%to_char()//' not found; motion_correct_init')
             endif
         endif
-        if( L_BENCH )then
-            rt_read                  = 0.
-            rt_cure                  = 0.
-            rt_forctf                = 0.
-            rt_mic                   = 0.
-            rt_fft_clip              = 0.
-            rt_patched               = 0.
-            rt_patched_forctf        = 0.
-            rt_patched_mic           = 0.
-            rt_aniso_align           = 0.
-            rt_correct_iso_init      = 0.
-            rt_correct_iso_transfmat = 0.
-            rt_correct_iso_align     = 0.
-            rt_dose                  = 0.
-            rt_new                   = 0.
-            rt_align_poly            = 0.
-        endif
+        if( L_BENCH_GLOB ) rt_header = toc(t)
         ! allocate & read frames
         if( l_eer )then
-            if( l_BENCH ) t_read = tic()
+            if( L_BENCH_GLOB ) t = tic()
             call eer%new(movie_stack_fname, ctfvars%smpd, p_ptr%eer_upsampling) ! 4K, default
-            if( l_BENCH ) rt_read = toc(t_read)
-            if( l_BENCH ) t_new = tic()
+            if( L_BENCH_GLOB )then
+                rt_read = toc(t)
+                t = tic()
+            endif
             call eer%decode(movie_frames, eer_fraction)
-            if( l_BENCH ) rt_new = toc(t_new)
+            if( L_BENCH_GLOB ) rt_decode = toc(t)
         else
-            if( l_BENCH ) t_new = tic()
+            if( L_BENCH_GLOB ) t = tic()
             !$omp parallel do schedule(guided) default(shared) private(iframe) proc_bind(close)
             do iframe=1,nframes
                 call movie_frames(iframe)%new(ldim, smpd, wthreads=.false.)
             enddo
             !$omp end parallel do
-            if( l_BENCH ) rt_new = toc(t_new)
-            if( l_BENCH ) t_read = tic()
+            if( L_BENCH_GLOB )then
+                rt_alloc = toc(t)
+                t = tic()
+            endif
             do iframe=1,nframes
                 call movie_frames(iframe)%read(movie_stack_fname, iframe)
             end do
-            if( l_BENCH ) rt_read = toc(t_read)
+            if( L_BENCH_GLOB ) rt_read = toc(t)
         endif
         ! gain reference & outliers detections
-        if( l_BENCH ) t_cure = tic()
+        if( L_BENCH_GLOB ) t = tic()
         if( present(gainref) )then
             if( l_eer )then
                 call correct_gain(movie_frames, gainref, gain_img, eerdecoder=eer)
@@ -217,10 +210,16 @@ contains
                 call correct_gain(movie_frames, gainref, gain_img)
             endif
         endif
+        if( L_BENCH_GLOB )then
+            rt_gain = toc(t)
+            t = tic()
+        endif
         call cure_outliers( movie_frames)
         call gain_img%kill
-        if( l_BENCH ) rt_cure = toc(t_cure)
-        if( l_BENCH ) t_fft_clip = tic()
+        if( L_BENCH_GLOB )then
+            rt_cure = toc(t)
+            t = tic()
+        endif
         call movie_sum%new(ldim_scaled, smpd_scaled)
         shp = movie_sum%get_array_shape()
         !$omp parallel do schedule(guided) default(shared) private(iframe) proc_bind(close)
@@ -237,18 +236,16 @@ contains
             call movie_sum%add_workshare(movie_frames_scaled(iframe))
         enddo
         call movie_sum%ifft
-        if( l_BENCH ) rt_fft_clip = toc(t_fft_clip)
         deallocate(movie_frames)
+        if( L_BENCH_GLOB )then
+            rt_crop = toc(t)
+            t = tic()
+        endif
         ! deformation model object
         call mmodel%new(p_ptr, movie_stack_fname, ldim_input, ctfvars%smpd, movie_frames_scaled,&
             &total_nframes, fixed_frame, kv, dose_per_frame,eer_fraction, gain=gainref)
         call mmodel%set_outlier_coords(pos_outliers)
-        if( L_BENCH )then
-            print *,'t_fft_clip: ',rt_fft_clip
-            print *,'t_cure:     ',rt_cure
-            print *,'t_new:      ',rt_new
-            print *,'t_read:     ',rt_read
-        endif
+        if( L_BENCH_GLOB ) rt_model = toc(t)
     end subroutine motion_correct_init
 
     ! isotropic motion_correction of DDD movie
@@ -262,14 +259,11 @@ contains
         real                      :: ave, sdev, var, minw, maxw, corr
         logical                   :: err_stat
         type(motion_align_hybrid) :: hybrid_srch
+        integer(timer_int_kind)   :: t
         ! initialise
-        if( l_BENCH ) t_correct_iso_init = tic()
         call motion_correct_init(params, movie_stack_fname, ctfvars, movie_sum, gainref_fname)
-        if( l_BENCH ) rt_correct_iso_init = toc(t_correct_iso_init)
-        if( l_BENCH ) t_correct_iso_transfmat = tic()
+        if( L_BENCH_GLOB ) t = tic()
         call ftexp_transfmat_init(movie_frames_scaled(1), p_ptr%lpstop)
-        if( l_BENCH ) rt_correct_iso_transfmat = toc(t_correct_iso_transfmat)
-        if( l_BENCH ) t_correct_iso_align = tic()
         call hybrid_srch%new(p_ptr, movie_frames_scaled)
         call hybrid_srch%set_reslims(hp, p_ptr%lpstart, p_ptr%lpstop)
         call hybrid_srch%set_bfactor(bfactor)
@@ -282,6 +276,8 @@ contains
         corr = hybrid_srch%get_corr()
         call hybrid_srch%get_opt_shifts(opt_shifts)
         call hybrid_srch%get_shifts_toplot(shifts_toplot)
+        rt_global_steps = hybrid_srch%get_step_seconds()
+        niters_global   = hybrid_srch%get_niters()
         call hybrid_srch%kill
         if( .not. all(ieee_is_finite(frameweights)) )then
             THROW_HARD('nonfinite integration weights from motion correction')
@@ -294,7 +290,7 @@ contains
             write(logfhandle,'(a,7x,f7.4)') '>>> OPTIMAL CORRELATION:', corr
             THROW_WARN('OPTIMAL CORRELATION < 0.0')
         endif
-        if( l_BENCH ) rt_correct_iso_align = toc(t_correct_iso_align)
+        if( L_BENCH_GLOB ) rt_global = toc(t)
         ! deals with reference frame convention
         select case(trim(p_ptr%mcconvention))
             case('relion','first')
@@ -313,36 +309,32 @@ contains
         write(logfhandle,'(a,7x,4f7.4)') '>>> WEIGHTS AVE/SDEV/MIN/MAX :', ave, sdev, minw, maxw
         ! report the sampling distance of the possibly scaled movies
         ctfvars%smpd = smpd_scaled
-        if( L_BENCH )then
-            print *,'rt_correct_iso_init:      ',rt_correct_iso_init
-            print *,'rt_correct_iso_transfmat: ',rt_correct_iso_transfmat
-            print *,'rt_correct_iso_align:     ',rt_correct_iso_align
-        endif
     end subroutine motion_correct_iso
 
     ! shift fft-ed frames
     subroutine motion_correct_iso_shift_frames()
-        integer :: iframe
-        if( l_BENCH ) t_ = tic()
+        integer(timer_int_kind) :: t
+        integer                 :: iframe
+        if( L_BENCH_GLOB ) t = tic()
         !$omp parallel do default(shared) private(iframe) proc_bind(close) schedule(static)
         do iframe=1,nframes
             call movie_frames_scaled(iframe)%shift2Dserial(-opt_shifts(iframe,:))
         end do
         !$omp end parallel do
-        if( L_BENCH ) print *,'t_shift:      ', toc(t_)
+        if( L_BENCH_GLOB ) rt_shift = toc(t)
     end subroutine motion_correct_iso_shift_frames
 
     !  Generates sums, movie_frames_scaled are assumed shifted
     subroutine motion_correct_iso_calc_sums( movie_sum_corrected, movie_sum_ctf )
         type(image), intent(inout) :: movie_sum_corrected, movie_sum_ctf
-        real    :: scalar_weight
-        integer :: iframe
+        integer(timer_int_kind) :: t
+        real                    :: scalar_weight
+        integer                 :: iframe
         ! for CTF estimation
-        if( l_BENCH ) t_forctf = tic()
+        if( L_BENCH_GLOB ) t = tic()
         call movie_sum_ctf%new(ldim_scaled, smpd_scaled)
         scalar_weight = 1. / real(nframes)
         ! in case anisotropic alignement failed
-        if( l_BENCH ) t_forctf = tic()
         !$omp parallel do default(shared) private(iframe) proc_bind(close) schedule(static)
         do iframe=1,nframes
             call movie_frames_scaled(iframe)%fft
@@ -354,28 +346,27 @@ contains
             call movie_sum_ctf%add_workshare(movie_frames_scaled(iframe), scalar_weight)
         end do
         call movie_sum_ctf%ifft
-        if( l_BENCH ) rt_forctf = toc(t_forctf)
+        if( L_BENCH_GLOB )then
+            rt_forctf = toc(t)
+            t = tic()
+        endif
         ! dose-weighting
-        if( l_BENCH ) t_dose = tic()
         if( p_ptr%l_dose_weight )then
             call movie_frames_scaled(1)%apply_dose_weighing(nframes,&
                 &movie_frames_scaled(:), [1,nframes], total_dose, kV, mode='GG')
         endif
-        if( l_BENCH ) rt_dose = toc(t_dose)
+        if( L_BENCH_GLOB )then
+            rt_dose = toc(t)
+            t = tic()
+        endif
         ! Micrograph
-        if( l_BENCH ) t_mic = tic()
         call movie_sum_corrected%new(ldim_scaled, smpd_scaled)
         call movie_sum_corrected%zero_and_flag_ft
         do iframe=1,nframes
             call movie_sum_corrected%add_workshare(movie_frames_scaled(iframe), frameweights(iframe))
         end do
         call movie_sum_corrected%ifft
-        if( l_BENCH ) rt_mic = toc(t_mic)
-        if( L_BENCH )then
-            print *,'t_forctf:     ',rt_forctf
-            print *,'t_dose:       ',rt_dose
-            print *,'t_mic:        ',rt_mic
-        endif
+        if( L_BENCH_GLOB ) rt_mic = toc(t)
     end subroutine motion_correct_iso_calc_sums
 
     subroutine motion_correct_calc_bid( include_patch, bid )
@@ -410,14 +401,16 @@ contains
         real,              intent(in)  :: bfac, rmsd_threshold
         integer,           intent(in)  :: npatch(2)
         real,              intent(out) :: rmsd(2) ! whether polynomial fitting was within threshold
-        integer :: iframe, polysz
-        if( l_BENCH ) t_patched = tic()
+        integer(timer_int_kind) :: t
+        integer                 :: iframe, polysz
         call mmodel%add_patches(npatch(1), npatch(2))
+        if( L_BENCH_GLOB ) t = tic()
         !$omp parallel do default(shared) private(iframe) proc_bind(close) schedule(static)
         do iframe=1,nframes
             call movie_frames_scaled(iframe)%ifft
         end do
         !$omp end parallel do
+        if( L_BENCH_GLOB ) rt_real = rt_real + toc(t)
         rmsd = huge(rmsd(1))
         call motion_patch%new(params, npatch, p_ptr%scale_movies*p_ptr%trs)
         write(logfhandle,'(A,I2,A3,I2,A1)') '>>> PATCH-BASED REFINEMENT (',npatch(1),' x ',npatch(2),')'
@@ -427,33 +420,33 @@ contains
         call motion_patch%set_interp_fixed_frame(fixed_frame)
         call motion_patch%set_bfactor(bfac)
         call motion_patch%correct(hp, movie_frames_scaled, patched_shift_fname, global_shifts=shifts_toplot)
+        call motion_patch%add_bench(rt_patch_search, rt_patch_fit, rt_patch_plot, ts_patch_search, ts_patch_gather, &
+            &ts_patch_steps, niters_patch)
+        npatches_searched = npatches_searched + product(npatch)
         rmsd = motion_patch%get_polyfit_rmsd()
         call motion_patch%get_poly4star(patched_polyn, patched_shifts, patched_centers)
         call mmodel%set_local_offsets(real(patched_shifts(1,:,:,:)), real(patched_shifts(2,:,:,:)))
         polysz = size(patched_polyn,1)/2
         call mmodel%set_model_coeffs(patched_polyn(1:polysz), patched_polyn(polysz+1:2*polysz))
-        if( L_BENCH )then
-            rt_patched = toc(t_patched)
-            print *,'rt_patched:      ',rt_patched
-        endif
     end subroutine motion_correct_patched
 
     ! weighted & un-weighted sums, dose-weighting
     ! movie_frames_shifted assumed in real-space
     subroutine motion_correct_patched_calc_sums( movie_sum_corrected, movie_sum_ctf )
         type(image), intent(inout) :: movie_sum_corrected, movie_sum_ctf
-        real    :: scalar_weight, weights(nframes)
-        integer :: iframe
+        integer(timer_int_kind) :: t
+        real                    :: scalar_weight, weights(nframes)
+        integer                 :: iframe
         scalar_weight = 1. / real(nframes)
         ! for CTF estimation
-        if( l_BENCH ) t_patched_forctf = tic()
+        if( L_BENCH_GLOB ) t = tic()
         call movie_sum_ctf%new(ldim_scaled, smpd_scaled)
         weights = scalar_weight
         call motion_patch%gen_micrograph(movie_frames_scaled(:), weights, movie_sum_ctf)
-        if( l_BENCH ) rt_patched_forctf = toc(t_patched_forctf)
+        if( L_BENCH_GLOB ) rt_forctf = toc(t)
         if( p_ptr%l_dose_weight )then
             ! dose weighing
-            if( l_BENCH ) t_dose = tic()
+            if( L_BENCH_GLOB ) t = tic()
             !$omp parallel do default(shared) private(iframe) proc_bind(close) schedule(guided)
             do iframe=1,nframes
                 call movie_frames_scaled(iframe)%fft
@@ -468,20 +461,14 @@ contains
                 call movie_frames_scaled(iframe)%ifft
             end do
             !$omp end parallel do
-            if( l_BENCH ) rt_dose = toc(t_dose)
+            if( L_BENCH_GLOB ) rt_dose = toc(t)
         endif
         ! micrograph
-        if( l_BENCH ) t_patched_mic = tic()
+        if( L_BENCH_GLOB ) t = tic()
         call movie_sum_corrected%new(ldim_scaled, smpd_scaled)
         weights = frameweights
         call motion_patch%gen_micrograph(movie_frames_scaled(:), weights, movie_sum_corrected)
-        if( l_BENCH ) rt_patched_mic = toc(t_patched_mic)
-        if( L_BENCH )then
-            rt_patched = toc(t_patched)
-            print *,'rt_patched_forctf: ',rt_patched_forctf
-            print *,'rt_patched_mic   : ',rt_patched_mic
-            print *,'rt_dose          : ',rt_dose
-        endif
+        if( L_BENCH_GLOB ) rt_mic = toc(t)
     end subroutine motion_correct_patched_calc_sums
 
     subroutine motion_correct_patched_kill
@@ -504,7 +491,6 @@ contains
         real        :: smpd
         integer     :: ldim(3), i,j, n, hbox, ithr
         logical     :: outside
-        if( L_BENCH ) t_mic2spec = tic()
         hbox = box/2
         call img_in%ifft
         smpd = img_in%get_smpd()
@@ -547,7 +533,6 @@ contains
             call tiles(ithr)%kill
             call tmp(ithr)%kill
         enddo
-        if( L_BENCH ) print *,'rt_mic2spec:        ',toc(t_mic2spec)
     end subroutine motion_correct_mic2spec
 
     subroutine motion_correct_kill_common
@@ -570,6 +555,91 @@ contains
         call mmodel%kill
     end subroutine motion_correct_kill_common
 
+    ! BENCHMARK RECORD: the movie's part of the record its iterator writes, valid until the next movie starts
+
+    subroutine reset_bench
+        rt_header         = 0._dp
+        rt_alloc          = 0._dp
+        rt_read           = 0._dp
+        rt_decode         = 0._dp
+        rt_gain           = 0._dp
+        rt_cure           = 0._dp
+        rt_crop           = 0._dp
+        rt_model          = 0._dp
+        rt_global         = 0._dp
+        rt_global_steps   = 0._dp
+        rt_shift          = 0._dp
+        rt_real           = 0._dp
+        rt_patch_search   = 0._dp
+        rt_patch_fit      = 0._dp
+        rt_patch_plot     = 0._dp
+        rt_forctf         = 0._dp
+        rt_dose           = 0._dp
+        rt_mic            = 0._dp
+        ts_patch_search   = 0._dp
+        ts_patch_gather   = 0._dp
+        ts_patch_steps    = 0._dp
+        niters_global     = 0
+        niters_patch      = 0
+        npatches_searched = 0
+    end subroutine reset_bench
+
+    subroutine motion_correct_bench_context( fnr, prefix )
+        integer,          intent(in) :: fnr
+        character(len=*), intent(in) :: prefix
+        write(fnr,'(a,i0)')      prefix//' frames                      : ', nframes
+        write(fnr,'(a,i0,a,i0)') prefix//' native size                 : ', ldim(1), ' x ', ldim(2)
+        write(fnr,'(a,i0,a,i0)') prefix//' scaled size                 : ', ldim_scaled(1), ' x ', ldim_scaled(2)
+        write(fnr,'(a,i0)')      prefix//' global discrete iterations  : ', niters_global(1)
+        write(fnr,'(a,i0)')      prefix//' global continuous iterations : ', niters_global(2)
+        write(fnr,'(a,i0)')      prefix//' patches searched            : ', npatches_searched
+        write(fnr,'(a,i0)')      prefix//' patch discrete iterations   : ', niters_patch(1)
+        write(fnr,'(a,i0)')      prefix//' patch continuous iterations : ', niters_patch(2)
+    end subroutine motion_correct_bench_context
+
+    ! rt_sum is what the written steps add up to
+    subroutine motion_correct_bench_timings( fnr, prefix, rt_sum )
+        integer,          intent(in)  :: fnr
+        character(len=*), intent(in)  :: prefix
+        real(dp),         intent(out) :: rt_sum
+        integer :: i
+        write(fnr,'(a,1x,f0.3)') prefix//' header and dimensions       :', rt_header
+        write(fnr,'(a,1x,f0.3)') prefix//' frame allocation            :', rt_alloc
+        write(fnr,'(a,1x,f0.3)') prefix//' frame reading               :', rt_read
+        write(fnr,'(a,1x,f0.3)') prefix//' EER decoding                :', rt_decode
+        write(fnr,'(a,1x,f0.3)') prefix//' gain correction             :', rt_gain
+        write(fnr,'(a,1x,f0.3)') prefix//' outlier curation            :', rt_cure
+        write(fnr,'(a,1x,f0.3)') prefix//' transform and crop          :', rt_crop
+        write(fnr,'(a,1x,f0.3)') prefix//' motion model setup          :', rt_model
+        do i = 1,NALIGN_STEPS
+            write(fnr,'(a,1x,f0.3)') prefix//' global '//ALIGN_STEP_LABELS(i)//' :', rt_global_steps(i)
+        enddo
+        write(fnr,'(a,1x,f0.3)') prefix//' global search, other        :', rt_global - sum(rt_global_steps)
+        write(fnr,'(a,1x,f0.3)') prefix//' frame shift                 :', rt_shift
+        write(fnr,'(a,1x,f0.3)') prefix//' frames to real space        :', rt_real
+        write(fnr,'(a,1x,f0.3)') prefix//' patch search                :', rt_patch_search
+        write(fnr,'(a,1x,f0.3)') prefix//' patch polynomial fit        :', rt_patch_fit
+        write(fnr,'(a,1x,f0.3)') prefix//' patch plot                  :', rt_patch_plot
+        write(fnr,'(a,1x,f0.3)') prefix//' sum for the CTF             :', rt_forctf
+        write(fnr,'(a,1x,f0.3)') prefix//' dose weighting              :', rt_dose
+        write(fnr,'(a,1x,f0.3)') prefix//' weighted sum                :', rt_mic
+        rt_sum = rt_header + rt_alloc + rt_read + rt_decode + rt_gain + rt_cure + rt_crop + rt_model + rt_global + rt_shift + &
+            &rt_real + rt_patch_search + rt_patch_fit + rt_patch_plot + rt_forctf + rt_dose + rt_mic
+    end subroutine motion_correct_bench_timings
+
+    subroutine motion_correct_bench_threads( fnr, prefix )
+        use simple_bench_io, only: write_bench_team
+        integer,          intent(in) :: fnr
+        character(len=*), intent(in) :: prefix
+        integer :: i
+        if( npatches_searched == 0 ) return
+        call write_bench_team(fnr, prefix//' patch search', ts_patch_search, rt_patch_search, nthr_glob)
+        write(fnr,'(a,1x,f0.3)') prefix//' patch window gathering      :', ts_patch_gather
+        do i = 1,NALIGN_STEPS
+            write(fnr,'(a,1x,f0.3)') prefix//' patch '//ALIGN_STEP_LABELS(i)//'  :', ts_patch_steps(i)
+        enddo
+    end subroutine motion_correct_bench_threads
+
     ! COMMON PRIVATE UTILITY METHODS
 
     ! identify and cure outliers
@@ -582,7 +652,6 @@ contains
         integer :: iframe, noutliers, i,j,k,ii,jj, nvals, winsz, n
         logical :: outliers(ldim(1),ldim(2)), err
         allocate(rsum(ldim(1),ldim(2)),source=0.)
-        if( l_BENCH ) t_cure = tic()
         ! sum
         do iframe = 1,nframes
             call frames(iframe)%add_rmat2mat_workshare(rsum)

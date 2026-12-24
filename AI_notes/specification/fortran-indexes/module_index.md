@@ -922,6 +922,9 @@ Public symbols:
 - `bench_report_fname` — function
 - `load_average` — function
 - `open_bench_report` — subroutine
+- `write_bench_team` — subroutine
+- `write_bench_total` — subroutine
+- `write_process_bench_context` — subroutine
 - `write_rec3D_assembly_common` — subroutine
 
 Local symbols (enclosing procedure scope):
@@ -5852,6 +5855,7 @@ Files:
 Uses:
 - `ieee_arithmetic`
 - `iso_c_binding`
+- `simple_bench_io`
 - `simple_commanders_api`
 - `simple_commanders_sim`
 - `simple_commanders_stream_p01_preprocess`
@@ -5869,6 +5873,7 @@ Public symbols:
 
 Local symbols (enclosing procedure scope):
 - `exec_test_stream_preproc::assert_output_file` — subroutine
+- `exec_test_stream_preproc::check_bench_records` — subroutine
 - `exec_test_stream_preproc::check_worker_jobs` — subroutine
 - `exec_test_stream_preproc::find_simulation` — function
 - `exec_test_stream_preproc::max_motion_error` — function
@@ -6278,6 +6283,7 @@ Public symbols:
 - `ctf_estimate_fit` — type
 
 Private symbols:
+- `bench_timings` — subroutine
 - `calc_ctfres` — subroutine
 - `calc_icefrac` — subroutine
 - `ctf2pspecimg` — subroutine
@@ -6293,6 +6299,7 @@ Private symbols:
 - `get_ccfit` — function
 - `get_ctfres` — function
 - `get_icefrac` — function
+- `get_npatches` — function
 - `get_parms` — subroutine
 - `get_pspec` — subroutine
 - `kill` — subroutine
@@ -6329,6 +6336,7 @@ Files:
 - `main/ctf/simple_ctf_estimate_iter.f90`
 
 Uses:
+- `simple_bench_io`
 - `simple_core_module_api`
 - `simple_ctf_estimate_fit`
 - `simple_image`
@@ -6341,6 +6349,9 @@ Private symbols:
 - `gen_thumbnail` — subroutine
 - `iterate` — subroutine
 - `kill` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `iterate::write_bench` — subroutine
 
 ---
 ## Module: simple_ctf_estimate_strategy
@@ -8465,6 +8476,7 @@ Files:
 - `main/strategies/parallelization/simple_extract_strategy.f90`
 
 Uses:
+- `simple_bench_io`
 - `simple_cmdline`
 - `simple_commanders_api`
 - `simple_ctf_estimate_fit`
@@ -8501,6 +8513,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `inmem_execute::prepimgbatch` — subroutine
+- `inmem_execute::write_bench` — subroutine
 
 ---
 ## Module: simple_feature_volume
@@ -16571,6 +16584,7 @@ Uses:
 - `simple_math`
 - `simple_motion_correct_utils`
 - `simple_parameters`
+- `simple_timer`
 
 Public symbols:
 - `motion_align_hybrid` — type
@@ -16584,11 +16598,12 @@ Private symbols:
 - `dealloc_ftexps` — subroutine
 - `dealloc_images` — subroutine
 - `fit_polynomial` — subroutine
-- `get_coords` — subroutine
 - `get_corr` — function
 - `get_corrs` — subroutine
+- `get_niters` — function
 - `get_opt_shifts` — subroutine
 - `get_shifts_toplot` — subroutine
+- `get_step_seconds` — function
 - `get_weights` — subroutine
 - `init_ftexps` — subroutine
 - `init_images` — subroutine
@@ -16600,7 +16615,6 @@ Private symbols:
 - `recenter_shifts` — subroutine
 - `refine` — subroutine
 - `set_bfactor` — subroutine
-- `set_coords` — subroutine
 - `set_fitshifts` — subroutine
 - `set_fixed_frame` — subroutine
 - `set_rand_init_shifts` — subroutine
@@ -16676,6 +16690,7 @@ Files:
 
 Uses:
 - `ieee_arithmetic`
+- `simple_bench_io`
 - `simple_core_module_api`
 - `simple_eer_factory`
 - `simple_ft_expanded`
@@ -16687,6 +16702,9 @@ Uses:
 - `simple_parameters`
 
 Public symbols:
+- `motion_correct_bench_context` — subroutine
+- `motion_correct_bench_threads` — subroutine
+- `motion_correct_bench_timings` — subroutine
 - `motion_correct_calc_bid` — subroutine
 - `motion_correct_iso` — subroutine
 - `motion_correct_iso_calc_sums` — subroutine
@@ -16702,6 +16720,7 @@ Public symbols:
 Private symbols:
 - `cure_outliers` — subroutine
 - `motion_correct_init` — subroutine
+- `reset_bench` — subroutine
 
 ---
 ## Module: simple_motion_correct_iter
@@ -16710,6 +16729,7 @@ Files:
 - `main/motion/simple_motion_correct_iter.f90`
 
 Uses:
+- `simple_bench_io`
 - `simple_cmdline`
 - `simple_core_module_api`
 - `simple_image`
@@ -16724,6 +16744,9 @@ Private symbols:
 - `calc_npatches` — subroutine
 - `get_moviename` — function
 - `iterate` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `iterate::write_bench` — subroutine
 
 ---
 ## Module: simple_motion_correct_strategy
@@ -16947,11 +16970,13 @@ Uses:
 - `simple_opt_spec`
 - `simple_optimizer`
 - `simple_parameters`
+- `simple_timer`
 
 Public symbols:
 - `motion_patched` — type
 
 Private symbols:
+- `add_bench` — subroutine
 - `allocate_patches` — subroutine
 - `correct` — subroutine
 - `deallocate_patches` — subroutine
@@ -19375,6 +19400,7 @@ Uses:
 - `simple_parameters`
 - `simple_rnd`
 - `simple_test_utils`
+- `simple_timer`
 
 Public symbols:
 - `ptcl_extractor` — type
@@ -19409,6 +19435,7 @@ Private symbols:
 - `generate_cumulative_particles_stack` — subroutine
 - `get_box` — function
 - `get_l_neg` — function
+- `get_mic_seconds` — function
 - `get_nframes` — function
 - `get_particle_mask` — subroutine
 - `has_frames` — function
@@ -20351,6 +20378,7 @@ Files:
 - `main/pick/simple_picker_utils.f90`
 
 Uses:
+- `simple_bench_io`
 - `simple_core_module_api`
 - `simple_image`
 - `simple_imgarr_utils`
@@ -20364,6 +20392,9 @@ Public symbols:
 - `exec_refpick` — subroutine
 - `exec_segdiampick` — subroutine
 
+Local symbols (enclosing procedure scope):
+- `exec_refpick::write_bench` — subroutine
+
 ---
 ## Module: simple_pickref
 
@@ -20371,6 +20402,7 @@ Files:
 - `main/pick/simple_pickref.f90`
 
 Uses:
+- `simple_bench_io`
 - `simple_core_module_api`
 - `simple_gui_utils`
 - `simple_image`
@@ -20384,6 +20416,9 @@ Public symbols:
 - `read_mic_raw_pickref` — subroutine
 
 Private symbols:
+- `bench_context` — subroutine
+- `bench_threads` — subroutine
+- `bench_timings` — subroutine
 - `detect_peaks` — subroutine
 - `distance_filter` — subroutine
 - `distance_filter_grid` — subroutine
@@ -20422,6 +20457,7 @@ Public symbols:
 - `pickref_corr_batch` — type
 
 Private symbols:
+- `get_seconds` — function
 - `kill` — subroutine
 - `new` — subroutine
 - `report_stats` — subroutine
@@ -21802,6 +21838,7 @@ Files:
 - `main/strategies/parallelization/simple_preprocess_strategy.f90`
 
 Uses:
+- `simple_bench_io`
 - `simple_binoris_io`
 - `simple_cmdline`
 - `simple_commanders_api`
@@ -21837,6 +21874,9 @@ Private symbols:
 - `inmem_execute` — subroutine
 - `inmem_finalize_run` — subroutine
 - `inmem_initialize` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `inmem_execute::write_bench` — subroutine
 
 ---
 ## Module: simple_private_exec_api

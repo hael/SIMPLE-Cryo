@@ -4,10 +4,11 @@ use simple_defs,         only: dp
 use simple_string,       only: string
 use simple_string_utils, only: int2str_pad
 use simple_fileio,       only: fopen
-use simple_syslib,       only: dir_exists, file_exists, simple_mkdir
+use simple_syslib,       only: dir_exists, file_exists, simple_mkdir, get_peak_rss_bytes, get_node_mem_in_use_bytes
 implicit none
 
 public :: BENCH_DIR, bench_report_fname, open_bench_report, write_rec3D_assembly_common, load_average
+public :: write_process_bench_context, write_bench_total, write_bench_team
 private
 
 character(len=*), parameter :: BENCH_DIR = 'BENCH'
@@ -66,6 +67,39 @@ contains
             &max(0._dp, rt_tot - rt_reduce - rt_chain - rt_solve - rt_nu - rt_proj)
         write(fnr,'(a,1x,f0.3)') 'rec3D assembly total time             :', rt_tot
     end subroutine write_rec3D_assembly_common
+
+    ! The process and the machine a record was made on: what its seconds and memory have to be read against
+    subroutine write_process_bench_context( fnr, prefix, pid, nthr )
+        integer,          intent(in) :: fnr, pid, nthr
+        character(len=*), intent(in) :: prefix
+        write(fnr,'(a,i0)')   prefix//' process pid                 : ', pid
+        write(fnr,'(a,i0)')   prefix//' threads                     : ', nthr
+        write(fnr,'(a,f0.2)') prefix//' load average                : ', load_average()
+        write(fnr,'(a,i0)')   prefix//' peak RSS (bytes)            : ', get_peak_rss_bytes()
+        write(fnr,'(a,i0)')   prefix//' node memory in use (bytes)  : ', get_node_mem_in_use_bytes()
+    end subroutine write_process_bench_context
+
+    ! The lines a timings section ends with: the total and the share of it that the steps above add up to
+    subroutine write_bench_total( fnr, prefix, rt_steps, rt_tot )
+        integer,          intent(in) :: fnr
+        character(len=*), intent(in) :: prefix
+        real(dp),         intent(in) :: rt_steps, rt_tot
+        write(fnr,'(a,1x,f0.3)') prefix//' total time                  :', rt_tot
+        if( rt_tot > 0._dp ) write(fnr,'(a,1x,f0.2)') prefix//' % accounted for             :', 100._dp * rt_steps / rt_tot
+    end subroutine write_bench_total
+
+    ! A parallel region whose threads each do whole pieces: the thread-seconds ts of the pieces, the region's wall
+    ! time, the team, and their ratio
+    subroutine write_bench_team( fnr, prefix, ts, wall, nthr )
+        integer,          intent(in) :: fnr, nthr
+        character(len=*), intent(in) :: prefix
+        real(dp),         intent(in) :: ts, wall
+        character(len=*), parameter :: LABELS(4) = [character(len=17) :: '', ' region wall time', ' threads', ' load balance']
+        write(fnr,'(a,a,1x,f0.3)') prefix//LABELS(1), ':', ts
+        write(fnr,'(a,a,1x,f0.3)') prefix//LABELS(2), ':', wall
+        write(fnr,'(a,a,1x,i0)')   prefix//LABELS(3), ':', nthr
+        if( wall > 0._dp ) write(fnr,'(a,a,1x,f0.3)') prefix//LABELS(4), ':', ts / (wall * real(nthr,dp))
+    end subroutine write_bench_team
 
     ! the one-minute load average (-1 when unavailable), written beside a benchmark's timings
     real function load_average()

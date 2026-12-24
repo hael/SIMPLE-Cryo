@@ -23,7 +23,7 @@
 | `simple_atomic_species` | main/nano/simple_atomic_species.f90 | 23 |
 | `simple_atoms` | main/nano/simple_atoms.f90 | 57 |
 | `simple_atoms_tester` | main/nano/simple_atoms_tester.f90 | 19 |
-| `simple_bench_io` | fileio/simple_bench_io.f90 | 5 |
+| `simple_bench_io` | fileio/simple_bench_io.f90 | 8 |
 | `simple_binoris` | main/project/simple_binoris.f90 | 30 |
 | `simple_binoris_io` | main/project/simple_binoris_io.f90 | 4 |
 | `simple_binoris_tester` | main/project/simple_binoris_tester.f90 | 22 |
@@ -133,7 +133,7 @@
 | `simple_commanders_test_class` | main/commanders/test/simple_commanders_test_class.f90 | 54 |
 | `simple_commanders_test_highlevel` | main/commanders/test/simple_commanders_test_highlevel.f90<br>main/commanders/test/simple_commanders_test_highlevel_addon.f90<br>main/commanders/test/simple_commanders_test_highlevel_automask.f90<br>main/commanders/test/simple_commanders_test_highlevel_center.f90<br>main/commanders/test/simple_commanders_test_highlevel_class_student.f90<br>main/commanders/test/simple_commanders_test_highlevel_cont.f90<br>main/commanders/test/simple_commanders_test_highlevel_fixture.f90<br>main/commanders/test/simple_commanders_test_highlevel_flex.f90<br>main/commanders/test/simple_commanders_test_highlevel_frac.f90<br>main/commanders/test/simple_commanders_test_highlevel_masterref.f90<br>main/commanders/test/simple_commanders_test_highlevel_matchbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_msworkflows.f90<br>main/commanders/test/simple_commanders_test_highlevel_pose.f90<br>main/commanders/test/simple_commanders_test_highlevel_rec.f90<br>main/commanders/test/simple_commanders_test_highlevel_recbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_refinement_loop.f90<br>main/commanders/test/simple_commanders_test_highlevel_sieve2.f90<br>main/commanders/test/simple_commanders_test_highlevel_stream.f90<br>main/commanders/test/simple_commanders_test_highlevel_suite.f90<br>main/commanders/test/simple_commanders_test_highlevel_workflow.f90 | 313 |
 | `simple_commanders_test_single` | main/commanders/test/simple_commanders_test_single.f90 | 47 |
-| `simple_commanders_test_stream` | main/commanders/test/simple_commanders_test_stream.f90 | 6 |
+| `simple_commanders_test_stream` | main/commanders/test/simple_commanders_test_stream.f90 | 7 |
 | `simple_commanders_validate` | main/commanders/simple/simple_commanders_validate.f90 | 3 |
 | `simple_commanders_volops` | main/commanders/simple/simple_commanders_volops.f90 | 11 |
 | `simple_commanders_volops_tester` | main/commanders/simple/simple_commanders_volops_tester.f90 | 8 |
@@ -144,8 +144,8 @@
 | `simple_corrmat` | main/strategies/search/simple_corrmat.f90 | 2 |
 | `simple_ctf` | main/ctf/simple_ctf.f90 | 10 |
 | `simple_ctf_estimate_cost` | main/ctf/simple_ctf_estimate_cost.f90<br>main/ctf/simple_ctf_estimate_cost_tester.f90 | 26 |
-| `simple_ctf_estimate_fit` | main/ctf/simple_ctf_estimate_fit.f90 | 41 |
-| `simple_ctf_estimate_iter` | main/ctf/simple_ctf_estimate_iter.f90 | 3 |
+| `simple_ctf_estimate_fit` | main/ctf/simple_ctf_estimate_fit.f90 | 43 |
+| `simple_ctf_estimate_iter` | main/ctf/simple_ctf_estimate_iter.f90 | 4 |
 | `simple_ctf_estimate_strategy` | main/strategies/parallelization/simple_ctf_estimate_strategy.f90 | 16 |
 | `simple_ctf_tester` | main/ctf/simple_ctf_tester.f90 | 13 |
 | `simple_decay_funs` | utils/math/simple_decay_funs.f90 | 8 |
@@ -228,7 +228,7 @@
 | `simple_exec_validate` | main/exec/simple_exec_validate.f90 | 1 |
 | `simple_exec_volume` | main/exec/simple_exec_volume.f90 | 1 |
 | `simple_external_reference_pose_initialization` | main/refine3D/simple_external_reference_pose_initialization.f90 | 3 |
-| `simple_extract_strategy` | main/strategies/parallelization/simple_extract_strategy.f90 | 18 |
+| `simple_extract_strategy` | main/strategies/parallelization/simple_extract_strategy.f90 | 19 |
 | `simple_feature_volume` | main/learn/simple_feature_volume.f90 | 9 |
 | `simple_fftw3` | defs/simple_fftw3.f90 | 138 |
 | `simple_file_digest` | fileio/simple_file_digest.f90 | 9 |
@@ -434,8 +434,8 @@
 | `simple_motion_align_hybrid` | main/motion/simple_motion_align_hybrid.f90 | 33 |
 | `simple_motion_align_hybrid_tester` | main/motion/simple_motion_align_hybrid_tester.f90 | 6 |
 | `simple_motion_align_nano` | main/motion/simple_motion_align_nano.f90 | 13 |
-| `simple_motion_correct` | main/motion/simple_motion_correct.f90 | 13 |
-| `simple_motion_correct_iter` | main/motion/simple_motion_correct_iter.f90 | 3 |
+| `simple_motion_correct` | main/motion/simple_motion_correct.f90 | 17 |
+| `simple_motion_correct_iter` | main/motion/simple_motion_correct_iter.f90 | 4 |
 | `simple_motion_correct_strategy` | main/strategies/parallelization/simple_motion_correct_strategy.f90 | 16 |
 | `simple_motion_correct_utils` | main/motion/simple_motion_correct_utils.f90 | 9 |
 | `simple_motion_gain_analysis` | main/motion/simple_motion_gain_analysis.f90 | 5 |
@@ -443,7 +443,7 @@
 | `simple_motion_gain_tester` | main/motion/simple_motion_gain_tester.f90 | 11 |
 | `simple_motion_model` | main/motion/simple_motion_model.f90 | 18 |
 | `simple_motion_model_tester` | main/motion/simple_motion_model_tester.f90 | 13 |
-| `simple_motion_patched` | main/motion/simple_motion_patched.f90 | 22 |
+| `simple_motion_patched` | main/motion/simple_motion_patched.f90 | 23 |
 | `simple_mrc_validate_tester` | main/image/simple_mrc_validate_tester.f90 | 5 |
 | `simple_mskfile_rules` | main/params/simple_mskfile_rules.f90 | 6 |
 | `simple_nano_density` | main/nano/simple_nano_density.f90<br>main/nano/simple_nano_density_tester.f90 | 94 |
@@ -490,7 +490,7 @@
 | `simple_parameters` | main/params/simple_parameters.f90<br>main/params/simple_parameters_core.f90<br>main/params/simple_parameters_parse.f90<br>main/params/simple_parameters_phases.f90 | 36 |
 | `simple_parameters_registry` | main/params/simple_parameters_registry.f90 | 15 |
 | `simple_parameters_tester` | main/params/simple_parameters_tester.f90 | 24 |
-| `simple_particle_extractor` | main/preprocess/simple_particle_extractor.f90<br>main/preprocess/simple_particle_extractor_tester.f90 | 56 |
+| `simple_particle_extractor` | main/preprocess/simple_particle_extractor.f90<br>main/preprocess/simple_particle_extractor_tester.f90 | 57 |
 | `simple_pcg_solver` | main/opt/simple_pcg_solver.f90 | 21 |
 | `simple_pcg_workspace` | main/opt/simple_pcg_workspace.f90 | 7 |
 | `simple_pdb2mrc_tester` | main/nano/simple_pdb2mrc_tester.f90 | 3 |
@@ -518,9 +518,9 @@
 | `simple_pick_positions_window` | main/gtk/simple_pick_positions_window.f90 | 15 |
 | `simple_pick_strategy` | main/strategies/parallelization/simple_pick_strategy.f90 | 19 |
 | `simple_picker_iter` | main/pick/simple_picker_iter.f90 | 3 |
-| `simple_picker_utils` | main/pick/simple_picker_utils.f90 | 3 |
-| `simple_pickref` | main/pick/simple_pickref.f90 | 22 |
-| `simple_pickref_corr_batch` | main/pick/simple_pickref_corr_batch.f90 | 4 |
+| `simple_picker_utils` | main/pick/simple_picker_utils.f90 | 4 |
+| `simple_pickref` | main/pick/simple_pickref.f90 | 25 |
+| `simple_pickref_corr_batch` | main/pick/simple_pickref_corr_batch.f90 | 5 |
 | `simple_pickref_corr_batch_tester` | main/pick/simple_pickref_corr_batch_tester.f90 | 5 |
 | `simple_picksegdiam` | main/pick/simple_picksegdiam.f90 | 9 |
 | `simple_polar_feats` | main/learn/simple_polar_feats.f90 | 35 |
@@ -538,7 +538,7 @@
 | `simple_pose_student_align_tester` | main/strategies/parallelization/simple_pose_student_align_tester.f90 | 11 |
 | `simple_posix` | fileio/simple_posix.f90 | 34 |
 | `simple_postprocess_strategy` | main/strategies/parallelization/simple_postprocess_strategy.f90 | 10 |
-| `simple_preprocess_strategy` | main/strategies/parallelization/simple_preprocess_strategy.f90 | 16 |
+| `simple_preprocess_strategy` | main/strategies/parallelization/simple_preprocess_strategy.f90 | 17 |
 | `simple_private_exec_api` | main/apis/simple_private_exec_api.f90 | 0 |
 | `simple_private_exec_driver` | main/exec/simple_private_exec_driver.f90 | 10 |
 | `simple_private_prgs` | main/ui/simple_private_prgs.f90 | 13 |

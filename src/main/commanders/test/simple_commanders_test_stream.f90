@@ -267,6 +267,12 @@ contains
         enddo
         ! the path: the stage ran its work as worker jobs of the local queue
         call check_worker_jobs
+        ! one set: a record of its process, and one of every movie's motion correction and CTF fit
+        if( L_BENCH_GLOB )then
+            call check_bench_records('PREPROCESS',     1)
+            call check_bench_records('MOTION_CORRECT', STREAM_NMOVS_SET)
+            call check_bench_records('CTF_ESTIMATE',   STREAM_NMOVS_SET)
+        endif
         call spproj%kill
         call cline_preproc%kill
         ! the negative controls are gate rows only
@@ -308,6 +314,42 @@ contains
             if( size(finished) == 0 .or. njobs == 0 .or. nbad > 0 )&
                 &THROW_HARD('TEST_PREPROC FAILED: the stage did not run its work as worker jobs that finished cleanly')
         end subroutine check_worker_jobs
+
+        ! The benchmark records of a family in the jobs' folder, whichever slot ran the set: their number, each with
+        ! its total, and with steps that do not add up to more than it
+        subroutine check_bench_records( family, expected )
+            use simple_bench_io, only: BENCH_DIR
+            use simple_syslib,   only: simple_list_files
+            character(len=*), intent(in) :: family
+            integer,          intent(in) :: expected
+            type(string), allocatable :: reports(:)
+            character(len=STDLEN) :: line
+            real                  :: accounted
+            integer               :: i, funit, ios, nrecords, ntotals, nsound
+            call simple_list_files(TEST_OUTDIR//'/spprojs/'//BENCH_DIR//'/'//family//'_BENCH_PART*.txt', reports)
+            nrecords = 0
+            ntotals  = 0
+            nsound   = 0
+            do i = 1, size(reports)
+                open(newunit=funit, file=reports(i)%to_char(), status='old', action='read', iostat=ios)
+                do while( ios == 0 )
+                    read(funit, '(a)', iostat=ios) line
+                    if( ios /= 0 ) exit
+                    if( line == '*** BENCHMARK RECORD ***' ) nrecords = nrecords + 1
+                    if( index(line, ' total time ') > 0 ) ntotals = ntotals + 1
+                    if( index(line, '% accounted for') > 0 )then
+                        read(line(index(line, ':', back=.true.)+1:), *, iostat=ios) accounted
+                        if( ios /= 0 ) exit
+                        if( accounted > 0. .and. accounted < 100.5 ) nsound = nsound + 1
+                    endif
+                enddo
+                close(funit, iostat=ios)
+            enddo
+            write(logfhandle,'(a,a,a,i0,a,i0,a,i0)') '>>> TEST_PREPROC ', family, ' records ', nrecords, ', totals ', &
+                &ntotals, ', sound ', nsound
+            call require('bench_records_'//family, nrecords == expected .and. ntotals == expected .and. nsound == expected, &
+                &'the benchmark records of '//family//' are not one a unit of work, each with its total')
+        end subroutine check_bench_records
 
         ! a contract check: a gate row, then the stop when it fails
         subroutine require( name, ok, what )

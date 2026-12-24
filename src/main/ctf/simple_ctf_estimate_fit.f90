@@ -17,7 +17,6 @@ private
 real,    parameter :: TOL = 1.e-5
 integer, parameter :: NSTEPS     = 200, NBINS=6, POLYDIM = 10
 logical, parameter :: DEBUG_HERE = .false.
-logical, parameter :: BENCH      = .false.
 integer :: glob_count = 0 ! debug only
 
 type ctf_estimate_fit
@@ -62,8 +61,9 @@ type ctf_estimate_fit
     integer                       :: ldim_mic(3)     = 0           ! logical dimensions
     integer                       :: npix_msk        = 0           ! # pixels in non-redudant resolution mask
     logical                       :: exists          = .false.
-    integer(timer_int_kind)       :: t, t_tot
-    real(dp)                      :: rt_gen_tiles, rt_mic2spec, rt_2Dprep, rt_2D, rt_stats, rt_tot, rt_patch, rt_icefrac
+    ! benchmarking (L_BENCH_GLOB): wall seconds of the fit's steps
+    real(dp)                      :: rt_setup = 0._dp, rt_tiles = 0._dp, rt_mean = 0._dp, rt_prep = 0._dp, rt_grid = 0._dp
+    real(dp)                      :: rt_refine = 0._dp, rt_ctfres = 0._dp, rt_ice = 0._dp, rt_patch = 0._dp
   contains
     ! constructor
     procedure          :: new
@@ -99,6 +99,9 @@ type ctf_estimate_fit
     procedure, private :: fit_polynomial
     procedure, private :: pix2poly
     procedure          :: pix2polyvals
+    ! benchmark record
+    procedure          :: bench_timings
+    procedure          :: get_npatches
     ! destructor
     procedure          :: kill
 end type ctf_estimate_fit
@@ -115,9 +118,10 @@ contains
         real,                    intent(in)    :: astigtol_in     ! tolerated astigmatism, 0.05 microns default
         real,                    intent(in)    :: phshift_lims(2) ! phase-shift range (radians)
         real,                    intent(in)    :: phshift_step    ! phase-shift grid step (radians)
-        integer :: i,j,sh
+        integer(timer_int_kind) :: t_tot, t
+        integer                 :: i,j,sh
         call self%kill
-        if( BENCH ) self%t_tot = tic()
+        if( L_BENCH_GLOB ) t_tot = tic()
         ! set constants
         self%parms%smpd         = parms%smpd
         self%parms%cs           = parms%Cs
@@ -166,9 +170,9 @@ contains
         enddo
         call memoize_ft_maps(self%ldim_box, self%smpd)
         ! generate windows
-        if( BENCH ) self%t = tic()
+        if( L_BENCH_GLOB ) t = tic()
         call self%gen_tiles
-        if( BENCH ) self%rt_gen_tiles = toc(self%t)
+        if( L_BENCH_GLOB ) self%rt_tiles = toc(t)
         ! init patches power spectra images
         if( all(self%ntiles>2) )then
             if( is_even(self%ntiles(1)) )then
@@ -218,7 +222,7 @@ contains
         ! random seed
         call seed_rnd
         self%exists = .true.
-        if( BENCH ) self%rt_tot = toc(self%t_tot)
+        if( L_BENCH_GLOB ) self%rt_setup = toc(t_tot) - self%rt_tiles
     end subroutine new
 
     ! constructor for reading and evaluating the polynomials only
@@ -347,46 +351,46 @@ contains
         type(ctfparams),         intent(inout) :: parms
         real,                    intent(in)    :: ctfresthreshold
         logical, optional,       intent(in)    :: nano
-        integer :: freslims1d(2)
-        logical :: l_nano
-        if( BENCH ) self%t_tot = tic()
+        integer                 :: freslims1d(2)
+        integer(timer_int_kind) :: t
+        logical                 :: l_nano
         l_nano = .false.
         if( present(nano) ) l_nano = nano
         ! generate spectrum from tiles
-        if( BENCH ) self%t = tic()
+        if( L_BENCH_GLOB ) t = tic()
         call self%mic2spec(self%pspec)
-        if( BENCH ) self%rt_mic2spec = toc(self%t)
+        if( L_BENCH_GLOB )then
+            self%rt_mean = toc(t)
+            t = tic()
+        endif
         self%pspec4ctfres = self%pspec
-        if( BENCH ) self%t = tic()
         if( self%parms%l_fit_phshift ) call self%dampen_pspec4srch(self%pspec)
         ! generate & normalize 1D spectrum
         call self%gen_roavspec1d
-        if( BENCH ) self%t = tic()
         ! normalize 2D spectrum with respect to resolution range
         call self%norm_pspec(self%pspec)
-        if( BENCH ) self%rt_2Dprep = toc(self%t)
+        if( L_BENCH_GLOB ) self%rt_prep = toc(t)
         ! 1D grid search with rotational average + 3/4D refinement
-        if( BENCH ) self%t = tic()
         call self%srch
         self%parms%phshift = canonical_phshift(self%parms%phshift)
-        if( BENCH ) self%rt_2D = toc(self%t)
         ! calculate CTF stats
-        if( BENCH ) self%t = tic()
+        if( L_BENCH_GLOB ) t = tic()
         call self%calc_ctfres(ctfresthreshold)
-        if( BENCH ) self%rt_stats = toc(self%t)
+        if( L_BENCH_GLOB )then
+            self%rt_ctfres = toc(t)
+            t = tic()
+        endif
         ! calculate ice stats
-        if( BENCH ) self%t = tic()
         freslims1d = self%freslims1d ! needs to be preserved for visualization
         call self%calc_icefrac
         self%freslims1d = freslims1d
-        if( BENCH ) self%rt_icefrac = toc(self%t)
+        if( L_BENCH_GLOB ) self%rt_ice = toc(t)
         ! output
         parms%dfx          = self%parms%dfx
         parms%dfy          = self%parms%dfy
         parms%angast       = self%parms%angast
         parms%phshift      = canonical_phshift(self%parms%phshift)
         parms%l_fit_phshift = self%parms%l_fit_phshift
-        if( BENCH )self%rt_tot = self%rt_tot+toc(self%t_tot)
     end subroutine fit
 
     !  Performs patch based refinement
@@ -395,8 +399,9 @@ contains
         type(ctf_estimate_cost4Dcont) :: costcont_patch(self%npatches(1),self%npatches(2))
         real                          :: limits(2,2), cc, sumw, w, dist
         integer                       :: pi,pj,i,j
-        if( BENCH )self%t = tic()
+        integer(timer_int_kind)       :: t
         if( self%ntotpatch <= 0 ) return
+        if( L_BENCH_GLOB ) t = tic()
         limits(1,1) = max(self%df_lims(1),self%parms%dfx-1.)
         limits(1,2) = max(self%df_lims(1),self%parms%dfy-1.)
         limits(2,1) = min(self%df_lims(2),self%parms%dfx+1.)
@@ -441,18 +446,7 @@ contains
         enddo
         !$omp end parallel do
         call self%fit_polynomial
-        if( BENCH )then
-            self%rt_patch = toc(self%t)
-            self%rt_tot = self%rt_tot+self%rt_patch
-            print *,'TIMING '
-            print *,'gen_tiles: ', self%rt_gen_tiles
-            print *,'mic2spec:  ', self%rt_mic2spec
-            print *,'2Dprep:    ', self%rt_2Dprep
-            print *,'2D:        ', self%rt_2D
-            print *,'stats:     ', self%rt_stats
-            print *,'patch:     ', self%rt_patch
-            print *,'total:     ', self%rt_tot
-        endif
+        if( L_BENCH_GLOB ) self%rt_patch = toc(t)
     end subroutine fit_patches
 
     ! mic2spec calculates the average powerspectrum over a micrograph
@@ -658,6 +652,8 @@ contains
         real                      :: dfs(NSTEPS), costs(NSTEPS), best_phases(NSTEPS), &
             &cc_fine(NBINS), df_best, phase, phase_cost
         integer                   :: i, loc, start, end, step, cnt, iph, nphases
+        integer(timer_int_kind)   :: t
+        if( L_BENCH_GLOB ) t = tic()
         ! no astigmatism
         costs       = huge(1.)
         best_phases = self%parms%phshift
@@ -687,6 +683,10 @@ contains
             call ctfcosts(i)%kill
         enddo
         !$omp end parallel do
+        if( L_BENCH_GLOB )then
+            self%rt_grid = toc(t)
+            t = tic()
+        endif
         ! 3/4D search over bins
         step = ceiling(real(NSTEPS)/real(NBINS))
         cnt = 0
@@ -707,6 +707,7 @@ contains
         loc = maxloc(cc_fine,dim=1)
         self%parms  = ctf_parms(loc)
         self%cc_fit = cc_fine(loc)
+        if( L_BENCH_GLOB ) self%rt_refine = toc(t)
     end subroutine srch
 
     ! 2D search over whole spectrum
@@ -1489,6 +1490,31 @@ contains
     end subroutine write_doc
 
     ! DESTRUCTOR
+
+    ! The fit's part of a micrograph's benchmark record; rt_sum is what the written steps add up to
+    subroutine bench_timings( self, fnr, prefix, rt_sum )
+        class(ctf_estimate_fit), intent(in)  :: self
+        integer,                 intent(in)  :: fnr
+        character(len=*),        intent(in)  :: prefix
+        real(dp),                intent(out) :: rt_sum
+        write(fnr,'(a,1x,f0.3)') prefix//' fit setup                   :', self%rt_setup
+        write(fnr,'(a,1x,f0.3)') prefix//' tile spectra                :', self%rt_tiles
+        write(fnr,'(a,1x,f0.3)') prefix//' mean spectrum               :', self%rt_mean
+        write(fnr,'(a,1x,f0.3)') prefix//' spectrum preparation        :', self%rt_prep
+        write(fnr,'(a,1x,f0.3)') prefix//' grid search                 :', self%rt_grid
+        write(fnr,'(a,1x,f0.3)') prefix//' refinement                  :', self%rt_refine
+        write(fnr,'(a,1x,f0.3)') prefix//' resolution estimate         :', self%rt_ctfres
+        write(fnr,'(a,1x,f0.3)') prefix//' ice fraction                :', self%rt_ice
+        write(fnr,'(a,1x,f0.3)') prefix//' patch refinement            :', self%rt_patch
+        rt_sum = self%rt_setup + self%rt_tiles + self%rt_mean + self%rt_prep + self%rt_grid + self%rt_refine + &
+            &self%rt_ctfres + self%rt_ice + self%rt_patch
+    end subroutine bench_timings
+
+    ! number of patches the micrograph is fitted in
+    pure integer function get_npatches( self )
+        class(ctf_estimate_fit), intent(in) :: self
+        get_npatches = self%ntotpatch
+    end function get_npatches
 
     subroutine kill( self )
         class(ctf_estimate_fit), intent(inout) :: self
