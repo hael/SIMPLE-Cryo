@@ -1092,8 +1092,7 @@ contains
         endif
         status = 0
         self%exists = .true.
-        call self%session%set_cache_limit(self%budget%cache_bytes())
-        call traffic%called(1)
+        call self%session%set_cache_limit(self%budget%cache_bytes(),0_int64,self%traffic)
         call traffic%add_startup(GPU_START_DEVICE, omp_get_wtime() - t0)
     end subroutine new
 
@@ -1190,15 +1189,15 @@ contains
             return
         endif
         t0 = omp_get_wtime()
+        ! Each half has its own reference arrays. Reserve before uploading either one.
+        self%resident = pftc_match_resident_bytes(setup)
+        call self%budget%hold_resident(self%resident)
+        call self%session%set_cache_limit(self%budget%cache_bytes(),self%resident/2,self%traffic)
         do ih = 1, 2
             call self%load_refs(ih, refs(:,:,:,ih), status, message)
             if( status /= 0 ) exit
         enddo
         if( status == 0 )then
-            self%resident = pftc_match_resident_bytes(setup)
-            call self%budget%hold_resident(self%resident)
-            call self%session%set_cache_limit(self%budget%cache_bytes())
-            call self%traffic%called(1)
             call self%traffic%add_sent(GPU_SENT_REFS, 2_int64 * 8_int64 * int(self%r, int64) * int(self%pftsz, int64) * int(self%nk, int64))
         endif
         call self%traffic%add_startup(GPU_START_REFS, omp_get_wtime() - t0)
@@ -1246,6 +1245,7 @@ contains
             call self%drop
             return
         endif
+        call self%session%set_cache_limit(self%budget%cache_bytes(),max(self%rows_bytes,self%chunk_bytes,setup%held_bytes),self%traffic)
         self%loaded = .true.
     end subroutine load
 
@@ -2317,7 +2317,7 @@ contains
         if( allocated(self%gs)   ) deallocate(self%gs)
         if( self%resident > 0_int64 .and. associated(self%budget) )then
             call self%budget%hold_resident(-self%resident)
-            call self%session%set_cache_limit(self%budget%cache_bytes())
+            call self%session%set_cache_limit(self%budget%cache_bytes(),0_int64,self%traffic)
         endif
         self%resident    = 0_int64
         self%rows_bytes      = 0_int64

@@ -560,12 +560,16 @@ contains
 
     ! nbytes more are resident (negative: released): the budget counts them, and MLX's cache is capped at what
     ! the budget leaves it
-    subroutine hold( self, nbytes )
+    subroutine hold( self, nbytes, tile )
         class(pftc_view_device_mlx), intent(inout) :: self
         integer(int64),              intent(in)    :: nbytes
+        integer, optional,           intent(in)    :: tile
+        integer(int64) :: buffer
+        buffer = max(0_int64,nbytes)
+        ! The actual sums and solve tiles can be much smaller than the allowed work.
+        if( present(tile) ) buffer = max(buffer,4_int64*tile*max(VIEW_NSUMS*self%nk,NSTATE,VIEW_NGEOM,VIEW_NLANE))
         call self%budget%hold_resident(nbytes)
-        call self%session%set_cache_limit(self%budget%cache_bytes())
-        call self%traffic%called(1)
+        call self%session%set_cache_limit(self%budget%cache_bytes(),buffer,self%traffic)
     end subroutine hold
 
     subroutine drop_refs( self )
@@ -796,7 +800,7 @@ contains
         self%par(4:5)   = axy
         self%par(6)     = dang
         self%ptcl_bytes = nbytes
-        call self%hold(nbytes)
+        call self%hold(nbytes,tile)
         self%seconds(1) = self%seconds(1) + (omp_get_wtime() - t0)
         if( any(self%kernel_shape /= [nk, tile]) )then
             call self%kernel%kill()

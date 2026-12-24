@@ -2981,6 +2981,7 @@ digraph module_graph {
   "simple_flex_demand" -> "simple_flex_reconstructor_latent_ops";
   "simple_flex_demand" -> "simple_flex_solve_device";
   "simple_flex_demand" -> "simple_gpu_budget";
+  "simple_flex_demand" -> "simple_gpu_device";
   "simple_flex_demand" -> "simple_map_reduce";
   "simple_flex_demand" -> "simple_matcher_ptcl_io";
   "simple_flex_demand" -> "simple_memory_monitor";
@@ -3314,6 +3315,8 @@ digraph module_graph {
   "simple_flex_pca_strategy" -> "simple_flex_pca_project_gateway";
   "simple_flex_pca_strategy" -> "simple_flex_pca_rounds";
   "simple_flex_pca_strategy" -> "simple_flex_pca_stages";
+  "simple_flex_pca_strategy" -> "simple_gpu_budget";
+  "simple_flex_pca_strategy" -> "simple_gpu_open";
   "simple_flex_pca_strategy" -> "simple_master_layout";
   "simple_flex_pca_strategy" -> "simple_node";
   "simple_flex_pca_strategy" -> "simple_parameters";
@@ -3620,6 +3623,8 @@ digraph module_graph {
   "simple_gpu_device" -> "iso_fortran_env";
   "simple_gpu_device" -> "mlxf";
   "simple_gpu_device" -> "simple_defs";
+  "simple_gpu_device" -> "simple_gpu_budget";
+  "simple_gpu_device" -> "simple_gpu_traffic";
   "simple_gpu_device" -> "simple_string";
   "simple_gpu_device" -> "simple_string_utils";
   "simple_gpu_device" -> "simple_syslib";

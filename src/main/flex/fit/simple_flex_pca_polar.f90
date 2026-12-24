@@ -11,7 +11,7 @@ use simple_rec_samples,                   only: rec_samples
 use simple_flex_reconstructor_latent_ops, only: LATENT_WDIM
 implicit none
 private
-public :: flex_bank_bytes, polar_split, polar_samples
+public :: flex_bank_bytes, polar_split, polar_samples, polar_exact_samples
 #include "simple_local_flags.inc"
 
 public :: polar_grid_t, flex_polar_bank, polar_grid_build, polar_grid_kill
@@ -78,6 +78,18 @@ contains
         integer, intent(in) :: band
         polar_split = max(0,min(nint(0.72*real(band)),band-1))
     end function polar_split
+
+    ! Half-plane raster up to the split shell, including DC.
+    pure integer function polar_exact_samples( split )
+        integer, intent(in) :: split
+        integer :: h, k
+        polar_exact_samples = 0
+        do k = -split, 0
+            do h = -split, merge(0,split,k==0)
+                if( h*h+k*k <= split*(split+1) ) polar_exact_samples = polar_exact_samples+1
+            end do
+        end do
+    end function polar_exact_samples
 
     integer function polar_samples( kfrom, kto )
         integer, intent(in) :: kfrom, kto

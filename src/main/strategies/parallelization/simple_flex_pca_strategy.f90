@@ -18,6 +18,8 @@ use simple_qsys_resident_lane,       only: resident_job_allocation
 use simple_qsys_lanes,               only: qsys_lanes
 use simple_node,                     only: node, allowance
 use simple_allocation_record,        only: allocation_record
+use simple_gpu_open,                 only: parts_mlx_key
+use simple_gpu_budget,               only: gpu_share_count
 use simple_resource_plan,            only: resource_plan, check_plan_keys
 use simple_resource_demand,          only: demand
 use simple_resource_records,         only: write_resources_plan, write_resources_survey
@@ -25,7 +27,7 @@ use simple_builder,                  only: builder
 use simple_cmdline,                  only: cmdline
 use simple_parameters,               only: parameters
 use simple_qsys_env,                 only: qsys_env
-use simple_flex_demand,              only: start_flex_records, finish_flex_records, plan_flex_cpu, flex_partition_valid, admit_flex_cpu
+use simple_flex_demand,              only: start_flex_records, finish_flex_records, flex_current_bytes, plan_flex, flex_partition_valid, admit_flex
 use simple_flex_pca_rounds,          only: flex_pca_rounds, flex_pca_rounds_shmem
 use simple_flex_pca_stages,          only: flex_stage_request, FLEX_FIT_ALL, &
     &PCA_STAGE_PROBE, PCA_STAGE_FULLSET, PCA_STAGE_EMBED
@@ -324,20 +326,23 @@ contains
         type(allowance) :: allowed
         integer,          allocatable :: eo(:)
         character(len=:), allocatable :: why
+        logical :: look_gpu
         integer :: ipart, first, last, nsel, numlen, rows(2), i, master_team
         nsel = size(pinds)
         if( nsel < 1 ) THROW_HARD('flex_pca plan_partitions: empty particle selection')
         if( params%split_mode /= 'even' ) THROW_HARD('flex_pca requires contiguous even partitions')
         self%nparts_run = min(self%nparts_run,nsel)
+        look_gpu = self%worker_request >= 0 .and. params%mlx == 'auto' .and. params%ngpus /= 0
         if( .not. cline%defined('infile') )then
             allocate(eo(nsel))
             do i = 1, nsel
                 eo(i) = build%spproj_field%get_eo(pinds(i))
             end do
             if( self%planned )then
-                call survey%new(.false.)
-                call allowed%new(survey,params%ncpus,0)
-                call plan_flex_cpu(params,allowed,pinds,eo,rank,states,self%worker_request,self%plan,self%worker,self%master)
+                call survey%new(look_gpu,needs_kernels=.true.)
+                call allowed%new(survey,params%ncpus,params%ngpus)
+                call plan_flex(params,allowed,pinds,eo,rank,states,self%worker_request,self%plan,self%worker,self%master, &
+                    &nsym=build%pgrpsyms%get_nsym())
                 if( .not. self%plan%fits() )then
                     write(logfhandle,'(A,I0)') '>>> FLEX_PCA available host bytes=',allowed%host_bytes()
                     THROW_HARD('flex_pca cannot plan: '//self%plan%why_not())
@@ -349,7 +354,7 @@ contains
             else
                 if( .not. flex_partition_valid(pinds,eo,self%nparts_run,rows,why) ) THROW_HARD('flex_pca: '//why)
             endif
-            if( L_BENCH_GLOB ) call write_resources_survey(params%ncpus,params%ngpus,.false.)
+            if( L_BENCH_GLOB ) call write_resources_survey(params%ncpus,params%ngpus,look_gpu .and. self%planned)
         endif
         params%nparts = self%nparts_run
         numlen = len(int2str(self%nparts_run))
@@ -377,7 +382,14 @@ contains
         nthr_glob = master_team
         call cline%gen_job_descr(self%job_descr,prg=string('flex_pca'))
         call self%job_descr%set('mkdir','no')
-        call self%job_descr%set('mlx','no')
+        if( self%planned )then
+            call self%job_descr%set('mlx',parts_mlx_key(params%mlx,planned_gpu=self%plan%on_gpu()))
+        else if( look_gpu .and. self%qenv%runs_resident() )then
+            call self%job_descr%set('mlx',parts_mlx_key(params%mlx))
+            call self%job_descr%set('ncunits',int2str(gpu_share_count(params%nparts,params%ncunits)))
+        else
+            call self%job_descr%set('mlx','no')
+        endif
         call self%job_descr%set('numlen',int2str(numlen))
         self%part_dir = flex_pca_local_part_dir(params,self%nparts_run)
         if( len_trim(self%part_dir) > 0 )then
@@ -396,6 +408,9 @@ contains
             call self%part_params(ipart)%set('pindfile', fname%to_char())
             call fname%kill
         end do
+        ! The first setup inherits the canonical sigma bootstrap, queue and device probe.
+        ! Their storage is already live before the fit allocates its two models.
+        if( associated(self%report) ) self%sizes%held = max(self%sizes%held,flex_current_bytes())
         call self%job_descr%set('nparts', int2str(self%nparts_run))
         write(logfhandle,'(A,I0,A,I0,A)') '>>> FLEX_PCA partitioned ',nsel,' selected particles over ', &
             &self%nparts_run,' parts (one index list per part)'
@@ -413,7 +428,7 @@ contains
         character(len=:), allocatable :: why
         call survey%new(.false.)
         call allowed%new(survey,params%ncpus,0)
-        n = admit_flex_cpu(self%plan,allowed%host_bytes(),self%worker,self%master, &
+        n = admit_flex(self%plan,allowed%host_bytes(),self%worker,self%master, &
             &survey%own_footprint_bytes(),process_pool_footprint())
         if( n == 0 )then
             write(logfhandle,'(A,I0)') '>>> FLEX_PCA available host bytes=',allowed%host_bytes()
@@ -474,14 +489,30 @@ contains
         if( .not. cline%defined('pindfile') ) THROW_HARD('pindfile= (the part''s particle list) must be defined for flex_pca worker execution')
         call cline%set('mkdir', 'no')
         call build%init_params_and_build_general_tbox(cline, params, do3d=.true.)
+        self%rounds%gpu_shares = 0
+        self%rounds%cache_cap = -1
+        self%rounds%device_cap = -1
+        if( params%mlx == 'auto' ) THROW_HARD('FLEX worker route must be resolved by the master')
         call rec%read_part(status)
         if( status == 0 )then
-            call expected%new(.false.,params%nthr,rec%host_bytes(),0_int64,0_int64,0,MAXIMGBATCHSZ)
+            if( params%mlx == 'yes' )then
+                if( rec%gpu_lanes() < 1 .or. rec%gpu_lanes() > params%nparts .or. rec%cache_bytes() < 0 .or. &
+                    &rec%device_bytes() <= rec%cache_bytes() ) THROW_HARD('FLEX worker received invalid GPU limits')
+                self%rounds%gpu_shares = rec%gpu_lanes()
+                self%rounds%cache_cap = rec%cache_bytes()
+                self%rounds%device_cap = rec%device_bytes()
+                call expected%new(.true.,params%nthr,rec%host_bytes(),rec%device_bytes(),rec%cache_bytes(), &
+                    &rec%gpu_lanes(),MAXIMGBATCHSZ)
+            else
+                call expected%new(.false.,params%nthr,rec%host_bytes(),0_int64,0_int64,0,MAXIMGBATCHSZ)
+            endif
             if( rec%to_text() /= expected%to_text() ) THROW_HARD('FLEX worker team or limits disagree with the JOB')
             write(logfhandle,'(A,/,A)') '>>> FLEX_PCA JOB received',rec%to_text()
             call expected%kill
         else if( len_trim(resident_job_allocation()) > 0 )then
             THROW_HARD('FLEX worker received an incomplete JOB allocation')
+        else if( params%mlx == 'yes' )then
+            self%rounds%gpu_shares = gpu_share_count(params%nparts,params%ncunits)
         endif
         call rec%kill
         select case(params%stage)

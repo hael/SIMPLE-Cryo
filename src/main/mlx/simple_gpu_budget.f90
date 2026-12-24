@@ -9,7 +9,7 @@ use, intrinsic :: iso_fortran_env, only: int64
 use simple_defs,                   only: GIB
 implicit none
 
-public :: gpu_budget, gpu_runtime_reserve, gpu_cache_cap, gpu_work_charge, gpu_share_count, gpu_share_bytes
+public :: gpu_budget, gpu_runtime_reserve, gpu_cache_cap, gpu_cache_threshold, gpu_work_charge, gpu_share_count, gpu_share_bytes
 private
 
 ! what a part's runtime takes of the device beside MLX's arrays: of memory the device shares with the host, and of a
@@ -86,6 +86,18 @@ contains
         integer(int64), intent(in) :: demand_bytes
         gpu_cache_cap = max(CACHE_FLOOR, demand_bytes)
     end function gpu_cache_cap
+
+    ! MLX tests the cache before adding the freed buffer. Both GPU allocators round large
+    ! buffers to pages. Subtract the rounded margin without rounding a huge buffer upward.
+    pure integer(int64) function gpu_cache_threshold( reservation, buffer ) result( threshold )
+        integer(int64), intent(in) :: reservation, buffer
+        integer(int64), parameter :: PAGE_BYTES = 16384_int64
+        integer(int64) :: padding
+        threshold = 0_int64
+        if( buffer < 0 .or. buffer >= reservation ) return
+        padding = modulo(-buffer,PAGE_BYTES)
+        threshold = max(0_int64,reservation-buffer-padding)
+    end function gpu_cache_threshold
 
     ! what a plan charges a match whose work takes nbytes with every chunk of its screen in flight: the matching
     ! device takes chunks out of flight until the work is within its budget's work share, never above the cap

@@ -131,7 +131,7 @@
 | `simple_commanders_stream_p06_pool2D` | main/commanders/stream/simple_commanders_stream_p06_pool2D.f90 | 2 |
 | `simple_commanders_stream_p07_solve3D_multistate` | main/commanders/stream/simple_commanders_stream_p07_solve3D_multistate.f90 | 2 |
 | `simple_commanders_test_class` | main/commanders/test/simple_commanders_test_class.f90 | 54 |
-| `simple_commanders_test_highlevel` | main/commanders/test/simple_commanders_test_highlevel.f90<br>main/commanders/test/simple_commanders_test_highlevel_addon.f90<br>main/commanders/test/simple_commanders_test_highlevel_automask.f90<br>main/commanders/test/simple_commanders_test_highlevel_center.f90<br>main/commanders/test/simple_commanders_test_highlevel_class_student.f90<br>main/commanders/test/simple_commanders_test_highlevel_cont.f90<br>main/commanders/test/simple_commanders_test_highlevel_fixture.f90<br>main/commanders/test/simple_commanders_test_highlevel_flex.f90<br>main/commanders/test/simple_commanders_test_highlevel_frac.f90<br>main/commanders/test/simple_commanders_test_highlevel_masterref.f90<br>main/commanders/test/simple_commanders_test_highlevel_matchbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_msworkflows.f90<br>main/commanders/test/simple_commanders_test_highlevel_pose.f90<br>main/commanders/test/simple_commanders_test_highlevel_rec.f90<br>main/commanders/test/simple_commanders_test_highlevel_recbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_refinement_loop.f90<br>main/commanders/test/simple_commanders_test_highlevel_sieve2.f90<br>main/commanders/test/simple_commanders_test_highlevel_stream.f90<br>main/commanders/test/simple_commanders_test_highlevel_suite.f90<br>main/commanders/test/simple_commanders_test_highlevel_workflow.f90 | 310 |
+| `simple_commanders_test_highlevel` | main/commanders/test/simple_commanders_test_highlevel.f90<br>main/commanders/test/simple_commanders_test_highlevel_addon.f90<br>main/commanders/test/simple_commanders_test_highlevel_automask.f90<br>main/commanders/test/simple_commanders_test_highlevel_center.f90<br>main/commanders/test/simple_commanders_test_highlevel_class_student.f90<br>main/commanders/test/simple_commanders_test_highlevel_cont.f90<br>main/commanders/test/simple_commanders_test_highlevel_fixture.f90<br>main/commanders/test/simple_commanders_test_highlevel_flex.f90<br>main/commanders/test/simple_commanders_test_highlevel_frac.f90<br>main/commanders/test/simple_commanders_test_highlevel_masterref.f90<br>main/commanders/test/simple_commanders_test_highlevel_matchbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_msworkflows.f90<br>main/commanders/test/simple_commanders_test_highlevel_pose.f90<br>main/commanders/test/simple_commanders_test_highlevel_rec.f90<br>main/commanders/test/simple_commanders_test_highlevel_recbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_refinement_loop.f90<br>main/commanders/test/simple_commanders_test_highlevel_sieve2.f90<br>main/commanders/test/simple_commanders_test_highlevel_stream.f90<br>main/commanders/test/simple_commanders_test_highlevel_suite.f90<br>main/commanders/test/simple_commanders_test_highlevel_workflow.f90 | 311 |
 | `simple_commanders_test_single` | main/commanders/test/simple_commanders_test_single.f90 | 47 |
 | `simple_commanders_test_stream` | main/commanders/test/simple_commanders_test_stream.f90 | 6 |
 | `simple_commanders_validate` | main/commanders/simple/simple_commanders_validate.f90 | 3 |
@@ -239,12 +239,12 @@
 | `simple_flex_cls_expansion_tester` | main/flex/simple_flex_cls_expansion_tester.f90 | 7 |
 | `simple_flex_cls_kernel` | main/flex/simple_flex_cls_kernel.f90<br>main/flex/simple_flex_cls_kernel_tester.f90 | 38 |
 | `simple_flex_coupled_op_tester` | main/flex/simple_flex_coupled_op_tester.f90 | 5 |
-| `simple_flex_demand` | main/resources/simple_flex_demand.f90 | 11 |
+| `simple_flex_demand` | main/resources/simple_flex_demand.f90 | 12 |
 | `simple_flex_estep_device` | main/flex/simple_flex_estep_device.f90 | 6 |
 | `simple_flex_estep_device_factory` | main/flex/simple_flex_estep_device_factory.f90 | 1 |
 | `simple_flex_estep_device_mlx` | main/flex/mlx/simple_flex_estep_device_mlx.f90 | 9 |
 | `simple_flex_estep_device_tester` | main/flex/simple_flex_estep_device_tester.f90 | 11 |
-| `simple_flex_gpu_pass` | main/flex/fit/simple_flex_gpu_pass.f90 | 8 |
+| `simple_flex_gpu_pass` | main/flex/fit/simple_flex_gpu_pass.f90 | 10 |
 | `simple_flex_insert_device` | main/flex/simple_flex_insert_device.f90 | 7 |
 | `simple_flex_insert_device_factory` | main/flex/simple_flex_insert_device_factory.f90 | 1 |
 | `simple_flex_insert_device_mlx` | main/flex/mlx/simple_flex_insert_device_mlx.f90 | 5 |
@@ -267,7 +267,7 @@
 | `simple_flex_pca_plane_cache` | main/flex/fit/simple_flex_pca_plane_cache.f90 | 25 |
 | `simple_flex_pca_planes` | main/flex/fit/simple_flex_pca_planes.f90 | 13 |
 | `simple_flex_pca_plot` | main/flex/simple_flex_pca_plot.f90 | 7 |
-| `simple_flex_pca_polar` | main/flex/fit/simple_flex_pca_polar.f90 | 11 |
+| `simple_flex_pca_polar` | main/flex/fit/simple_flex_pca_polar.f90 | 12 |
 | `simple_flex_pca_posterior` | main/flex/fit/simple_flex_pca_posterior.f90 | 10 |
 | `simple_flex_pca_project_gateway` | main/flex/run/simple_flex_pca_project_gateway.f90 | 10 |
 | `simple_flex_pca_records` | main/flex/run/simple_flex_pca_records.f90 | 5 |
@@ -310,8 +310,8 @@
 | `simple_gmm_tester` | utils/clustering/simple_gmm_tester.f90 | 4 |
 | `simple_gpu_array_device` | main/mlx/simple_gpu_array_device.f90 | 1 |
 | `simple_gpu_array_mlx` | main/mlx/mlx/simple_gpu_array_mlx.f90 | 3 |
-| `simple_gpu_budget` | main/mlx/simple_gpu_budget.f90 | 20 |
-| `simple_gpu_device` | main/mlx/simple_gpu_device.f90 | 27 |
+| `simple_gpu_budget` | main/mlx/simple_gpu_budget.f90 | 21 |
+| `simple_gpu_device` | main/mlx/simple_gpu_device.f90 | 28 |
 | `simple_gpu_kernel_text` | main/mlx/mlx/simple_gpu_kernel_text.f90 | 0 |
 | `simple_gpu_lifetime_tester` | main/commanders/test/simple_gpu_lifetime_tester.f90 | 13 |
 | `simple_gpu_open` | main/mlx/simple_gpu_open.f90 | 2 |
@@ -599,7 +599,7 @@
 | `simple_rec3D_wave_strategy` | main/strategies/parallelization/simple_rec3D_wave_strategy.f90 | 15 |
 | `simple_rec3D_wave_strategy_tester` | main/strategies/parallelization/simple_rec3D_wave_strategy_tester.f90 | 4 |
 | `simple_rec_atomic_prior` | main/volume/simple_rec_atomic_prior.f90<br>main/volume/simple_rec_atomic_prior_tester.f90 | 50 |
-| `simple_rec_device` | main/volume/simple_rec_device.f90 | 22 |
+| `simple_rec_device` | main/volume/simple_rec_device.f90 | 23 |
 | `simple_rec_device_factory` | main/volume/simple_rec_device_factory.f90 | 6 |
 | `simple_rec_device_mlx` | main/volume/mlx/simple_rec_device_mlx.f90 | 38 |
 | `simple_rec_halfset_tester` | main/volume/simple_rec_halfset_tester.f90 | 21 |

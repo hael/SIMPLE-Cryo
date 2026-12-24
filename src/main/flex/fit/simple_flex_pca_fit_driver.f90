@@ -241,14 +241,15 @@ contains
     ! ONE mod-4 rule and runs the engine for one iteration keyed to the master's global stamp:
     ! the same shared E-step pass the shared-memory master runs, then one shared-codec part carrying both
     ! fits' accumulator blocks. No master tail runs here (the engine returns on a worker).
-    subroutine run_flex_pca_paired_worker( params, build, plane_store, rec_env, sel, it_stamp, niters_stamp, rounds )
-        type(flex_selection),            intent(in)    :: sel
-        class(flex_pca_rounds),          intent(inout) :: rounds
-        class(parameters),               intent(inout) :: params
-        type(builder),                   intent(inout) :: build
-        class(flex_plane_store),         intent(inout) :: plane_store
-        class(flex_support_environment), intent(in)    :: rec_env
-        integer,                         intent(in)    :: it_stamp, niters_stamp
+    subroutine run_flex_pca_paired_worker( params, build, plane_store, rec_env, sel, it_stamp, niters_stamp, rounds, pass )
+        class(flex_gpu_pass), optional, target, intent(inout) :: pass
+        type(flex_selection),                   intent(in)    :: sel
+        class(flex_pca_rounds),                 intent(inout) :: rounds
+        class(parameters),                      intent(inout) :: params
+        type(builder),                          intent(inout) :: build
+        class(flex_plane_store),                intent(inout) :: plane_store
+        class(flex_support_environment),        intent(in)    :: rec_env
+        integer,                                intent(in)    :: it_stamp, niters_stamp
         type(flex_probe_fit), target      :: fits(2)
         real(dp),             allocatable :: ev_load(:)
         type(flex_mean_ref)  :: means(2)
@@ -278,6 +279,7 @@ contains
             call half%kill
             ! per-fit mean: deterministic rebuild from vol1 + the MASTER-fitted per-fit radial
             ! scale (a worker must never re-fit the scale on its own shard)
+            if( present(pass) ) call fits(f)%borrow(pass, f)
             call init_mean_volume(params, fits(f)%model%mean_vol)
             call apply_cached_mean_scale(params, fits(f)%model%mean_vol, cache_fname=HALF_SCALE(f))
             ! per-fit basis + meta, refreshed by the master before this round was scheduled
@@ -303,14 +305,15 @@ contains
         end do
     end subroutine run_flex_pca_paired_worker
 
-    subroutine probe_worker_pass( params, build, plane_store, rec_env, model, sel, rounds )
-        type(flex_fit_model),            intent(inout) :: model ! the workers mean in; the basis of this round loaded here
-        type(flex_selection),            intent(in)    :: sel
-        class(flex_pca_rounds),          intent(inout) :: rounds
-        class(parameters),               intent(inout) :: params
-        type(builder),                   intent(inout) :: build
-        class(flex_plane_store),         intent(inout) :: plane_store
-        class(flex_support_environment), intent(in)    :: rec_env
+    subroutine probe_worker_pass( params, build, plane_store, rec_env, model, sel, rounds, pass )
+        class(flex_gpu_pass), optional, target, intent(inout) :: pass
+        type(flex_fit_model),                   intent(inout) :: model ! the workers mean in; the basis of this round loaded here
+        type(flex_selection),                   intent(in)    :: sel
+        class(flex_pca_rounds),                 intent(inout) :: rounds
+        class(parameters),                      intent(inout) :: params
+        type(builder),                          intent(inout) :: build
+        class(flex_plane_store),                intent(inout) :: plane_store
+        class(flex_support_environment),        intent(in)    :: rec_env
         integer :: s
         ! the master refreshed the basis volumes and the probe-state file before scheduling this
         ! round; which_iter keys every iteration schedule inside probe_subspace_iteration off the
@@ -322,7 +325,7 @@ contains
             ! using the same pinned balanced split as the master, one paired part
             if( allocated(model%eigvals) ) deallocate(model%eigvals)
             call run_flex_pca_paired_worker(params, build, plane_store, rec_env, sel, params%which_iter, &
-                &params%maxits, rounds=rounds)
+                &params%maxits, rounds=rounds, pass=pass)
             return
         endif
         if( params%stage == PCA_STAGE_FULLSET )then
@@ -331,7 +334,7 @@ contains
             call load_probe_basis(params, model%ncomp, model%basis_vols)
         endif
         call probe_subspace_iteration(params, build, plane_store, rec_env, model, sel, 1, &
-            &it_glob=params%which_iter, niters_glob=params%maxits, rounds=rounds)
+            &it_glob=params%which_iter, niters_glob=params%maxits, rounds=rounds, pass=pass)
         do s = 1, size(model%basis_vols)
             call model%basis_vols(s)%kill
         end do

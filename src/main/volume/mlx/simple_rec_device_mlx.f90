@@ -5,7 +5,7 @@ use omp_lib,                       only: omp_get_wtime
 use simple_gpu_device,             only: gpu_session
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_VOLUMES, GPU_FETCHED_VOLUMES, GPU_FETCHED_SOLVE_SUMS, &
     &GPU_START_DEVICE
-use simple_rec_device,             only: rec_device, pcg_step_norms, REC_HELD_SLOTS
+use simple_rec_device,             only: rec_device, pcg_step_norms, REC_HELD_SLOTS, rec_device_buffer_bytes
 use simple_gpu_array_device,       only: gpu_array
 use simple_gpu_array_mlx,          only: hold_array
 use simple_error,                  only: simple_exception
@@ -100,7 +100,7 @@ contains
         t0 = omp_get_wtime()
         self%traffic => traffic
         call mlx_reset_peak_memory()
-        call session%set_cache_limit(cache)
+        call session%set_cache_limit(cache,rec_device_buffer_bytes(padded),traffic)
         ! Exercise both transforms at the requested size while auto can still take the host route.
         seed     = mlx_from(reshape([1.0], [1,1,1]))
         spectrum = mlx_rfftn(seed, n=[padded,padded,padded])

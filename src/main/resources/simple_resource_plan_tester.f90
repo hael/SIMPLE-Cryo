@@ -13,13 +13,15 @@ integer(int64), parameter :: GB = 1000000000_int64
 contains
 
     subroutine test_flex_cpu_plan
-        use simple_flex_demand, only: flex_partition_valid, plan_flex_cpu, admit_flex_cpu
+        use simple_flex_demand, only: flex_partition_valid, plan_flex, admit_flex
+        use simple_gpu_budget,  only: gpu_runtime_reserve
         use simple_parameters,  only: parameters
         class(parameters), allocatable :: params
         type(allowance)         :: allowed
         type(resource_plan)     :: plan
         type(demand)            :: worker, master
         type(allocation_record) :: rec
+        type(node)              :: described
         integer                 :: i, rows(2), pinds(400), eo(400)
         integer(int64)          :: room
         character(len=:), allocatable :: why
@@ -42,34 +44,54 @@ contains
         valid = flex_partition_valid(pinds,eo,101,rows,why)
         call assert_true(.not. valid,'near-empty mod-4 shard')
         call make_case(24,192*GB,0_int64,0,0_int64,.false.,0,0,allowed,worker,master)
-        call plan_flex_cpu(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_true(plan%fits() .and. plan%lanes()==4 .and. plan%lane_threads()==6,'even FLEX team')
         room = plan%charged_master + 2*plan%charged
-        call assert_int(2,admit_flex_cpu(plan,room,worker,master,0_int64,0_int64),'four fixed lists on two lanes')
-        call assert_int(1,admit_flex_cpu(plan,room,worker,master,0_int64,1_int64),'waiting pool is not all reusable')
-        call assert_int(0,admit_flex_cpu(plan,room,worker,master,room,0_int64),'retained master exceeds its budget')
+        call assert_int(2,admit_flex(plan,room,worker,master,0_int64,0_int64),'four fixed lists on two lanes')
+        call assert_int(1,admit_flex(plan,room,worker,master,0_int64,1_int64),'waiting pool is not all reusable')
+        call assert_int(0,admit_flex(plan,room,worker,master,room,0_int64),'retained master exceeds its budget')
         call assert_int(4,plan%parts(),'readmission keeps all lists')
         call plan%allocation(rec)
         call assert_true(rec%host_bytes()==plan%lane_host_bytes() .and. rec%batch_size()==500,'planned FLEX JOB')
-        call assert_int(0,admit_flex_cpu(plan,plan%charged_master,worker,master,0_int64,0_int64),'no room beside master')
-        call assert_int(4,admit_flex_cpu(plan,192*GB,worker,master,0_int64,0_int64),'never grow past initial lanes')
+        call assert_int(0,admit_flex(plan,plan%charged_master,worker,master,0_int64,0_int64),'no room beside master')
+        call assert_int(4,admit_flex(plan,192*GB,worker,master,0_int64,0_int64),'never grow past initial lanes')
+        call described%new_described(24,192*GB,0_int64,1,128*GB,.true.,buffer=16*GB)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_true(plan%on_gpu() .and. plan%lanes()==4,'prefer GPU for four FLEX lanes')
+        call assert_true(master%device_bytes(500)==0 .and. worker%device_bytes(500)>0,'only FLEX workers use GPU')
+        room = plan%charged_master+2*plan%charged
+        call assert_int(2,admit_flex(plan,room,worker,master,0_int64,0_int64),'unified worker readmission')
+        call plan%allocation(rec)
+        call assert_true(rec%gpu_lanes()==2 .and. rec%cache_bytes()>0 .and. rec%device_bytes()==plan%lane_device_bytes(), &
+            &'JOB preserves original device share on two lanes')
+        room = gpu_runtime_reserve(.true.)+plan%charged_device
+        call described%new_described(24,192*GB,0_int64,1,room,.true.,buffer=room)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_true(plan%on_gpu() .and. plan%lanes()==1,'one GPU lane before CPU layout')
+        call described%new_described(24,192*GB,0_int64,1,128*GB,.false.,buffer=1_int64)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_true(.not.plan%on_gpu() .and. plan%lanes()==4,'single buffer refusal restores full CPU search')
+        call described%kill
         eo(1:100) = 0
         valid = flex_partition_valid(pinds,eo,4,rows,why)
         call assert_true(.not. valid,'explicit degenerate eo shard')
-        call plan_flex_cpu(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_true(plan%fits() .and. plan%lanes()==3 .and. plan%lane_threads()==8,'retry with fewer lanes')
         eo = mod(pinds,2)
         pinds(1:100) = [(4*i,i=1,100)]
         pinds(101:400) = [(400+i,i=1,300)]
         valid = flex_partition_valid(pinds,eo,4,rows,why)
         call assert_true(.not. valid,'skewed original indices even with balanced eo')
-        call plan_flex_cpu(params,allowed,pinds,eo,10,4,6,plan,worker,master)
+        call plan_flex(params,allowed,pinds,eo,10,4,6,plan,worker,master)
         call assert_true(plan%fits() .and. plan%lanes()==3 .and. plan%lane_threads()==6,'retry keeps explicit team')
         call make_case(24,192*GB,0_int64,0,0_int64,.false.,4,0,allowed,worker,master)
-        call plan_flex_cpu(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_true(plan%fits() .and. plan%parts()==1 .and. plan%lane_threads()==4,'capped CPU lane')
         call make_case(24,GB,GB,0,0_int64,.false.,0,0,allowed,worker,master)
-        call plan_flex_cpu(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_true(.not. plan%fits(),'no host memory refuses FLEX')
         call plan%kill
         call worker%kill

@@ -167,7 +167,7 @@ contains
             call load_and_validate_sigma(params, build, cline, sess%sigma_loaded, rounds=rounds)
             call self%bench%lap('sigma')
             ! a shared-memory run keeps its prepped planes across every pass; the distributed master
-            ! never runs a pass itself and a worker is a fresh process per round
+            ! never runs a particle pass itself and workers release their planes after each job
             ! cache=yes: the plane cache is built once by the process that owns the run (workers adopt it)
             call self%plane_store%ensure_cache(params, build, sess%sel%pinds, sess%sel%nptcls)
             if( .not. rounds%distributed() .and. .not. rounds%is_worker() )then
@@ -444,7 +444,13 @@ contains
                     if( .not. allocated(self%rec_env) ) allocate(self%rec_env)
                     call self%rec_env%new(params%mskfile, params%box, params%smpd, &
                         &params%mskdiam, params%box_crop, params%smpd_crop)
-                    call probe_worker_pass(params, build, self%plane_store, self%rec_env, model, sel, rounds=rounds)
+                    if( rounds%gpu_shares > 0 )then
+                        allocate(flex_gpu_pass :: self%gpu)
+                        call self%gpu%new_worker(rounds%gpu_shares,rounds%cache_cap,rounds%device_cap)
+                        rounds%sizes%gpu_worker = .true.
+                    endif
+                    call probe_worker_pass(params, build, self%plane_store, self%rec_env, model, sel, rounds, pass=self%gpu)
+                    if( allocated(self%gpu) ) call self%gpu%release
                 endif
                 call model%mean_vol%kill
             case default

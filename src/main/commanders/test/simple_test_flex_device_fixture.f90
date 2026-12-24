@@ -78,7 +78,21 @@ contains
         deallocate(pass%solver)
         call pass%lend(1,64,10,294320,insertion,solver)
         call assert_true(associated(insertion) .and. .not.associated(solver),'FLEX missing solve keeps insertion')
+        call pass%budget%new(2*(reserve+8*GIB),2*GIB,2,.false.)
+        pass%worker = .true.
+        pass%worker_room = GIB
+        call pass%lend(1,128,10,3000000,insertion,solver)
+        call assert_true(.not.associated(insertion),'smaller JOB limits a readmitted worker')
+        call pass%admit_estep(.true.,GIB-1,1_int64,2_int64)
+        call assert_true(.not.pass%estep%active,'insertion counts against worker E-step room')
+        pass%worker_room = 6*GIB
+        call pass%lend(2,64,10,294320,insertion,solver)
+        call pass%budget%cap_cache(2*GIB)
+        call pass%admit_estep(.true.,GIB,GIB-1,GIB)
+        call assert_true(pass%budget%cache_bytes()==2*GIB,'worker keeps the JOB reservation separate from the MLX threshold')
+        call assert_true(associated(insertion) .and. pass%estep%active .and. .not.associated(solver),'worker borrows no solve')
         call pass%kill
+        call assert_true(pass%worker_room < 0,'job limit cleared for lane reuse')
     end subroutine test_stage_admission
 
     subroutine fixture_new( self, key )

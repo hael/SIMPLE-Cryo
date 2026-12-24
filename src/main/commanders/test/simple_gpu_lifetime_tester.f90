@@ -94,6 +94,14 @@ contains
         call assert_true(all(status == 0), label//': the four devices are made')
         call gpu_library_state(on_gpu, limit)
         call assert_true(on_gpu, label//': the GPU is the default while the devices live')
+        call assert_true(limit < budget%cache_bytes(),label//': the matcher keeps the view trial margin')
+        call session%set_cache_limit(8388608_int64,1048577_int64,traffic)
+        call assert_true(session%cache_threshold() == 7323648_int64,label//': reports the threshold sent to MLX')
+        call check_state(label//', rounded free',.true.,7323648_int64)
+        call session%set_cache_limit(8388608_int64,1_int64,traffic)
+        call check_state(label//', smaller device preserves margin',.true.,7323648_int64)
+        call session%set_cache_limit(16384_int64,1_int64,traffic)
+        call check_state(label//', no room for the last free',.true.,0_int64)
         do i = 1, NDEV
             call kill_one(order(i))
             call gpu_library_state(on_gpu, limit)
@@ -189,6 +197,7 @@ contains
         call assert_true(allocated(pcg), 'the PCG device is made')
         call gpu_library_state(on_gpu, limit)
         call assert_true(on_gpu, 'the GPU is the default while the PCG device lives')
+        call assert_true(limit == max(0_int64,cache-8_int64*128**3),'one complex FFT buffer below the PCG reservation')
         if( allocated(pcg) ) call pcg%kill
         call session%kill
         call check_state('the PCG device alone, killed', .false., START_CAP(1))

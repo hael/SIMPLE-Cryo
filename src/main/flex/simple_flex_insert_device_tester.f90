@@ -1,4 +1,4 @@
-!@descr: Exercise the FLEX insertion port through the same shared fit session as production
+!@descr: Exercise FLEX insertion and ordered packed sums through production fit sessions
 module simple_flex_insert_device_tester
 use, intrinsic :: iso_fortran_env, only: int64
 !$ use omp_lib,                    only: omp_get_max_threads, omp_set_num_threads
@@ -74,7 +74,16 @@ contains
         call assert_true(.not.fits,'FLEX one byte short on a packed buffer')
         call flex_insert_fit(huge(1),2,1,1,1,PEAK,LARGEST,fits,need)
         call assert_true(.not.fits,'FLEX launch index overflow')
-        call pass%new(key)
+        if( key == 'yes' )then
+            call pass%new_worker(1,LARGEST,PEAK+LARGEST)
+            call assert_true(allocated(pass%estep) .and. .not.allocated(pass%solver),'strict worker has no solver')
+            call assert_true(allocated(pass%insertion(1)%device) .and. allocated(pass%insertion(2)%device), &
+                &'strict worker opens both insertion slots')
+            call assert_true(pass%budget%cache_bytes() <= LARGEST .and. pass%worker_room <= PEAK+LARGEST, &
+                &'worker honours JOB limits')
+        else
+            call pass%new(key)
+        endif
         if( .not. allocated(pass%insertion(1)%device) )then
             allocate(host_tile_insert :: pass%insertion(1)%device, pass%insertion(2)%device)
         endif
@@ -211,6 +220,11 @@ contains
         call assert_true(all(bits == packed_bits()),'FLEX different batch sizes give identical packed bytes')
         call run_batch(NPL)
         call assert_true(all(bits == packed_bits()),'FLEX repeat gives identical packed bytes')
+        ! Two independent packed contributions in part order, before the host solve.
+        call run_batch(4,split=.true.)
+        call compare_reference(CLEAN,err)
+        call assert_true(all(err <= 2*host),'two packed contributions against double scatter')
+        call run_batch(NPL)
         call seed_sums
         bits = packed_bits()
         call run_batch(NPL,.true.)
@@ -230,8 +244,8 @@ contains
             sys%rpk_o = sys%rpk_o+(-2.,3.)
         end subroutine seed_sums
 
-        subroutine run_batch( step, seeded )
-            logical, optional, intent(in) :: seeded
+        subroutine run_batch( step, seeded, split )
+            logical, optional, intent(in) :: seeded, split
             integer,           intent(in) :: step
             integer :: lo, hi
             sys%kpk_e = 0.
@@ -243,6 +257,7 @@ contains
                 hi = min(NPL,lo+step-1)
                 call sys%accumulate_batch(build,poses(lo:hi),planes(lo:hi),z(:,lo:hi),density(:,:,lo:hi), &
                     &even(lo:hi),odd(lo:hi),hi-lo+1)
+                if( present(split) .and. hi < NPL ) call sys%reduce_local
             end do
             call sys%reduce_local
         end subroutine run_batch

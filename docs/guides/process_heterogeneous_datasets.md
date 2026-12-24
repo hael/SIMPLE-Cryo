@@ -460,7 +460,7 @@ accelerate eligible fit stages or `mlx=yes` to require the GPU for the E-step,
 insertion and solve (default `mlx=no` keeps the fit on the CPU, and state
 maps always use the CPU).
 
-For a fresh local CPU fit, set `nparts=0` to choose resident workers from
+For a fresh local single fit, set `nparts=0` to choose resident workers from
 the available cores and memory. For example, this command allows up to
 24 CPU threads and lets SIMPLE divide them among the workers.
 
@@ -474,11 +474,18 @@ partitions on two workers. On a cluster or when writing batch scripts, set a
 positive `nthr` for each worker, including when selecting the scheduler through
 `SIMPLE_QSYS`. On a local workstation, omit `nthr` or set it to zero for even
 division. The local master can use the full CPU allowance between rounds.
-Distributed fits use the CPU under `mlx=no` and `mlx=auto`.
-A fresh distributed fit with `mlx=yes` stops before fitting. Tree runs,
-cached embedding replay and batch scripts do not support `nparts=0`.
+Tree runs, cached embedding replay and batch scripts do
+not support `nparts=0`.
 
-To check memory use in a distributed CPU fit, add `memreport=yes`.
+For local resident workers, add `mlx=auto` to try the GPU for the E-step
+and insertion. The master chooses one route for all partitions. With
+`nparts=0`, SIMPLE tries fewer GPU workers before falling back to CPU.
+With a fixed partition count, the master checks GPU availability and keeps
+your layout. A GPU job that cannot fit its share stops the run. Use
+`mlx=no` (the default) or `ngpus=0` with `auto` to keep workers on CPU.
+The master still solves on CPU, so a fresh distributed fit rejects `mlx=yes`.
+
+To check memory use in a distributed fit, add `memreport=yes`.
 With benchmarking enabled, compare the master's estimates
 in `BENCH/RESOURCES_BENCH.txt` with the worker records in
 `BENCH/RESOURCES_BENCH_PART<n>.txt`. Match each record to the fit timings

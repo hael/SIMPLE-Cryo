@@ -15,6 +15,7 @@ use simple_qsys_process_pool,      only: process_pool_footprint
 use simple_resource_records,       only: write_resources_record, measured_kind
 use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_THREAD, DEMAND_PER_PTCL, byte_sum, byte_product
 use simple_refine3D_demand,        only: add_assembly, add_rec_part
+use simple_gpu_device,             only: gpu_memory_now
 use simple_gpu_budget,             only: gpu_share_bytes, gpu_cache_cap
 use simple_matcher_ptcl_io,        only: imgbatch_bytes
 use simple_flex_pca_rounds,        only: flex_pca_rounds, flex_round_shape
@@ -30,7 +31,8 @@ use simple_flex_solve_device,      only: flex_solve_fit
 implicit none
 private
 
-public :: plan_flex_cpu, flex_partition_valid, admit_flex_cpu
+public :: plan_flex, flex_partition_valid, admit_flex
+public :: flex_current_bytes
 public :: build_flex_demand, flex_device_fits, start_flex_records, finish_flex_records
 
 contains
@@ -72,9 +74,9 @@ contains
 
     ! One part per lane. A rank can decrease during the fit. Size at the
     ! requested rank and the full fitting band, including the final joint pass.
-    subroutine plan_flex_cpu( params, allowed, pinds, eo, rank, states, request, plan, worker, master )
+    subroutine plan_flex( params, allowed, pinds, eo, rank, states, request, plan, worker, master, nsym )
         use simple_flex_pca_coupled_op,           only: flex_lattice_shape
-        use simple_flex_pca_polar,                only: polar_split, polar_samples
+        use simple_flex_pca_polar,                only: polar_split, polar_samples, polar_exact_samples
         use simple_flex_probe_fit,                only: COV_EM_MIX, cov_polar_ndir
         use simple_flex_pca_plane_cache,          only: plane_cache_applicable, plane_cache_bytes
         use simple_flex_reconstructor_latent_ops, only: projected_model_kfromto
@@ -83,12 +85,13 @@ contains
         integer,             intent(in)    :: pinds(:), eo(:), rank, states, request
         type(resource_plan), intent(inout) :: plan
         type(demand),        intent(inout) :: worker, master
+        integer, optional,   intent(in)    :: nsym
         type(flex_round_shape) :: shape, base
-        type(demand)           :: d, unused
+        type(demand)           :: d
         integer                :: n, team, halves(2), rows(2), band(2), split, i, box, nrows
-        integer(int64)         :: largest, paired
+        integer(int64)         :: largest, paired, device_peak, buffer_peak
         real                   :: smpd
-        logical                :: ok
+        logical                :: ok, gpu
         character(len=:), allocatable :: why
         call plan%refuse(PLAN_NO_MEMORY,'invalid FLEX working box')
         if( params%box_crop < 2 .or. params%box_crop > 1024 .or. mod(params%box_crop,2) /= 0 ) return
@@ -98,7 +101,7 @@ contains
             return
         endif
         halves = rows
-        base = flex_round_shape(box=params%box,crop=params%box_crop,held=current_bytes(),iter=2)
+        base = flex_round_shape(box=params%box,crop=params%box_crop,held=flex_current_bytes(),iter=2)
         ! Complex observation and transfer and real CTF square on the native half-plane.
         base%plane = 20_int64*(params%box+1)*(params%box/2+1)
         if( plane_cache_applicable(params) ) base%cache = plane_cache_bytes(base%crop)
@@ -111,6 +114,11 @@ contains
             a%band = band(2)-split
             call flex_lattice_shape(base%crop,params%smpd_crop,band(2),rank,a%slots,a%expanded,a%lattice)
         end associate
+        ! Full disc with a tap beyond the outer ring. Plane clipping can only reduce it.
+        base%fit(1)%rings = band(2)+1
+        base%fit(1)%area = (2*band(2)+3)*(band(2)+2)
+        base%fit(1)%low = polar_exact_samples(split)
+        if( present(nsym) ) base%sym = nsym
         base%fit(2) = base%fit(1)
         box = params%box
         if( params%rec_states_box > 0 ) box = params%rec_states_box
@@ -119,93 +127,114 @@ contains
             base%states = states
             base%delivery = assembly_bytes(params,box)
         endif
-        call plan%refuse(PLAN_NO_MEMORY,'no CPU lane fits the core allowance')
-        do n = min(most_lanes(allowed,request),size(pinds)), 1, -1
-            if( .not. flex_partition_valid(pinds,eo,n,rows,why) ) cycle
-            team = allowed%team(n)
-            if( request > 0 ) team = request
-            nrows = (size(pinds)+n-1)/n
-            call worker%new('flex worker')
-            call master%new('flex master')
-            ok = .true.
-            paired = 0
-            do i = 2, 1, -1
-                shape = base
-                shape%nfits = i
-                shape%team = allowed%cores()
-                shape%carry = paired
-                shape%fit%rows = halves
-                if( i == 1 ) shape%fit(1)%rows = size(pinds)
-                shape%fit(1)%dirs = cov_polar_ndir(shape%fit(1)%rows)
-                shape%fit(2)%dirs = cov_polar_ndir(halves(2))
-                call consider('setup',master)
-                call consider('fold',master)
-                call consider('solve',master)
-                if( i == 2 )then
-                    call consider('merge',master)
-                    ! Reserve the paired objects that can live through the joint solve.
-                    ! Exclude the process and cache, already charged to the joint fit.
-                    call consider('barrier',master)
-                    paired = max(0_int64,d%host_bytes(MAXIMGBATCHSZ,shape%team)-base%held-base%cache*MAXIMGBATCHSZ)
-                else
-                    call consider('embedding',master)
-                    call consider('states',master)
-                    call consider('publication',master)
-                endif
-                shape%carry = 0
-                shape%part = 1
-                shape%team = team
-                shape%fit%rows = rows
-                if( i == 1 ) shape%fit(1)%rows = nrows
-                call consider('worker',worker)
-            end do
-            if( .not. ok )then
-                call plan%refuse(PLAN_NO_MEMORY,'invalid FLEX demand dimensions')
-                return
-            endif
-            ! Delivery is successive. Reserve the larger per-lane peak, never
-            ! a reconstruction at the cropped fitting lattice.
-            if( base%states > 0 )then
-                call d%new('flex delivery')
-                call d%add_host('project and process',base%held,DEMAND_FIXED)
-                ! The child divides project rows before filtering. A contiguous
-                ! subset can land entirely on one reconstruction worker.
-                nrows = min(size(pinds),max(nrows,1+(params%nptcls-1)/n))
-                call add_rec_part(params,box,smpd,nrows,team,.false.,d)
-                if( d%host_bytes(0,team) > worker%host_bytes(MAXIMGBATCHSZ,team) ) worker = d
-            endif
-            call plan%new(allowed,n,worker,unused,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER,nrows, &
-                &.false.,team=request,batch_capacity=MAXIMGBATCHSZ)
-            if( plan%fits() ) return
-        end do
+        ! Only an allowance surveyed for the requested route can offer a GPU.
+        gpu = allowed%gpus() > 0
+        if( gpu ) call try_layouts
+        if( plan%fits() ) return
+        gpu = .false.
+        call try_layouts
       contains
+        subroutine try_layouts
+            call plan%refuse(PLAN_NO_MEMORY,'no FLEX lane fits the core allowance')
+            do n = min(most_lanes(allowed,request),size(pinds)), 1, -1
+                if( .not. flex_partition_valid(pinds,eo,n,rows,why) ) cycle
+                team = allowed%team(n)
+                if( request > 0 ) team = request
+                nrows = (size(pinds)+n-1)/n
+                call worker%new('flex worker')
+                call master%new('flex master')
+                ok = .true.
+                paired = 0
+                device_peak = 0
+                buffer_peak = 0
+                do i = 2, 1, -1
+                    shape = base
+                    shape%nfits = i
+                    shape%team = allowed%cores()
+                    shape%carry = paired
+                    shape%fit%rows = halves
+                    if( i == 1 ) shape%fit(1)%rows = size(pinds)
+                    shape%fit(1)%dirs = cov_polar_ndir(shape%fit(1)%rows)
+                    shape%fit(2)%dirs = cov_polar_ndir(halves(2))
+                    call consider('setup',master)
+                    call consider('fold',master)
+                    call consider('solve',master)
+                    if( i == 2 )then
+                        call consider('merge',master)
+                        ! Reserve the paired objects that can live through the joint solve.
+                        ! Exclude the process and cache, already charged to the joint fit.
+                        call consider('barrier',master)
+                        paired = max(0_int64,d%host_bytes(MAXIMGBATCHSZ,shape%team)-base%held-base%cache*MAXIMGBATCHSZ)
+                    else
+                        call consider('embedding',master)
+                        call consider('states',master)
+                        call consider('publication',master)
+                    endif
+                    shape%carry = 0
+                    shape%part = 1
+                    shape%team = team
+                    shape%fit%rows = rows
+                    if( i == 1 ) shape%fit(1)%rows = nrows
+                    call consider('worker',worker)
+                    if( gpu .and. ok )then
+                        device_peak = max(device_peak,d%device_bytes(MAXIMGBATCHSZ))
+                        buffer_peak = max(buffer_peak,largest)
+                    endif
+                end do
+                if( .not. ok )then
+                    call plan%refuse(PLAN_NO_MEMORY,'invalid FLEX demand dimensions')
+                    return
+                endif
+                ! Delivery is successive. Reserve the larger per-lane peak, never
+                ! a reconstruction at the cropped fitting lattice.
+                if( base%states > 0 )then
+                    call d%new('flex delivery')
+                    call d%add_host('project and process',base%held,DEMAND_FIXED)
+                    ! The child divides project rows before filtering. A contiguous
+                    ! subset can land entirely on one reconstruction worker.
+                    nrows = min(size(pinds),max(nrows,1+(params%nptcls-1)/n))
+                    call add_rec_part(params,box,smpd,nrows,team,.false.,d)
+                    if( d%host_bytes(0,team) > worker%host_bytes(MAXIMGBATCHSZ,team) ) worker = d
+                endif
+                ! Successive intervals can set different host and device maxima.
+                if( gpu )then
+                    if( device_peak > worker%device_bytes(MAXIMGBATCHSZ) ) call worker%add_device('other worker interval', &
+                        &device_peak-worker%device_bytes(MAXIMGBATCHSZ),DEMAND_FIXED)
+                    if( .not.flex_device_fits(worker,buffer_peak,allowed%device_bytes(),allowed%largest_buffer_bytes(), &
+                        &n,allowed%shares_host()) ) cycle
+                endif
+                call plan%new(allowed,n,worker,worker,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER,nrows, &
+                    &gpu,team=request,batch_capacity=MAXIMGBATCHSZ)
+                if( plan%fits() ) return
+            end do
+        end subroutine try_layouts
+
         subroutine consider( interval, peak )
             character(len=*), intent(in)    :: interval
             type(demand),     intent(inout) :: peak
             if( .not. ok ) return
-            call build_flex_demand(shape,interval,.false.,d,largest,ok)
+            call build_flex_demand(shape,interval,gpu .and. shape%part>0,d,largest,ok)
             if( d%host_bytes(MAXIMGBATCHSZ,shape%team) > peak%host_bytes(MAXIMGBATCHSZ,shape%team) ) peak = d
         end subroutine consider
-    end subroutine plan_flex_cpu
+    end subroutine plan_flex
 
-    integer function admit_flex_cpu( plan, headroom, worker, master, live, waiting ) result( n )
+    integer function admit_flex( plan, headroom, worker, master, live, waiting ) result( n )
         type(resource_plan), intent(inout) :: plan
         integer(int64),      intent(in)    :: headroom
         type(demand),        intent(in)    :: worker, master
         integer(int64),      intent(in)    :: live, waiting
-        type(demand)   :: unused
         integer(int64) :: room, held
         ! The survey credits the master's footprint and the waiting pool as reusable.
         ! Reserve any excess over the master estimate. On a reduction the pool
         ! reports only an aggregate, so conservatively withhold that credit.
         held = master%host_bytes(MAXIMGBATCHSZ,plan%master_threads())
         room = max(0_int64,headroom-max(0_int64,max(0_int64,live)-held))
-        n = plan%admit(room,worker,unused,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER)
+        n = plan%admit(room,worker,worker,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER)
         if( n > 0 .and. n < plan%lanes() .and. waiting > 0 )then
             room = max(0_int64,room-waiting)
-            n = plan%admit(room,worker,unused,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER)
+            n = plan%admit(room,worker,worker,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER)
         endif
-    end function admit_flex_cpu
+    end function admit_flex
 
     integer(int64) function assembly_bytes( params, box )
         class(parameters), intent(in) :: params
@@ -369,10 +398,10 @@ contains
         ok = max(d%host_bytes(MAXIMGBATCHSZ,shape%team),d%device_bytes(MAXIMGBATCHSZ)) < huge(0_int64)
     end subroutine build_flex_demand
 
-    integer(int64) function current_bytes()
-        current_bytes = get_current_footprint_bytes()
-        if( current_bytes < 0 ) current_bytes = max(0_int64,get_current_rss_bytes())
-    end function current_bytes
+    integer(int64) function flex_current_bytes()
+        flex_current_bytes = get_current_footprint_bytes()
+        if( flex_current_bytes < 0 ) flex_current_bytes = max(0_int64,get_current_rss_bytes())
+    end function flex_current_bytes
 
     subroutine start_flex_records( rounds, params )
         class(flex_pca_rounds), intent(inout) :: rounds
@@ -381,7 +410,7 @@ contains
         integer             :: box
         if( .not. L_BENCH_GLOB ) return
         rounds%sizes = flex_round_shape(box=params%box,crop=params%box_crop,team=params%nthr, &
-            &part=merge(params%part,0,rounds%is_worker()),numlen=params%numlen,held=current_bytes())
+            &part=merge(params%part,0,rounds%is_worker()),numlen=params%numlen,held=flex_current_bytes())
         rounds%sizes%entry = rounds%sizes%held
         if( .not. rounds%is_worker() )then
             ! The CPU assembly estimator scales linearly with the number of delivered states.
@@ -409,7 +438,7 @@ contains
         character(len=*),       intent(in)    :: interval
         type(memory_sample) :: sample, reading
         type(demand)        :: d
-        integer(int64)      :: largest, measured
+        integer(int64)      :: largest, measured, peak, active, cache
         real(real64)        :: elapsed
         logical             :: ok
         character(len=:), allocatable :: kind
@@ -422,11 +451,14 @@ contains
             measured = merge(reading%lifetime,reading%interval,shape%part > 0)
             kind = measured_kind(reading,shape%part > 0)
         endif
-        call build_flex_demand(shape,interval,.false.,d,largest,ok)
+        peak = -1
+        cache = -1
+        if( shape%gpu_worker ) call gpu_memory_now(peak,active,cache)
+        call build_flex_demand(shape,interval,shape%gpu_worker,d,largest,ok)
         if( ok )then
             if( shape%part > 0 )then
                 call write_resources_record(d,shape%iter,MAXIMGBATCHSZ,shape%team,trim(shape%stage),measured,kind, &
-                    &RES_SAFETY_FLEX_PART,-1_int64,-1_int64,part=shape%part,numlen=shape%numlen, &
+                    &RES_SAFETY_FLEX_PART,peak,cache,part=shape%part,numlen=shape%numlen, &
                     &allocation=resident_job_allocation(),interval=interval,seconds=elapsed)
             else
                 call write_resources_record(d,shape%iter,MAXIMGBATCHSZ,shape%team,trim(shape%stage),measured,kind, &
@@ -436,7 +468,7 @@ contains
             write(logfhandle,'(a,a)') '>>> FLEX_PCA resource estimate unavailable for ',interval
         endif
         call d%kill
-        if( shape%part == 0 ) shape%entry = current_bytes()
+        if( shape%part == 0 ) shape%entry = flex_current_bytes()
         if( interval == 'merge' ) shape%carry = max(0_int64,shape%entry-shape%held-shape%cache*MAXIMGBATCHSZ)
         if( interval == 'solve' .and. shape%nfits == 1 ) shape%carry = 0
         if( interval /= 'cleanup' )then

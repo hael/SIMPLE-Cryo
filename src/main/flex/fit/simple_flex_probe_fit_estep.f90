@@ -5,7 +5,7 @@ use simple_core_module_api,               only: dtiny, logfhandle, maximgbatchsz
 use, intrinsic :: iso_fortran_env,        only: int64
 use simple_flex_estep_device,             only: flex_estep_device, flex_estep_model, flex_estep_rows, flex_estep_fit
 use simple_math,                          only: ceil_div, floor_div
-use simple_flex_pca_polar,                only: polar_split, polar_grid_build, polar_project_recs, polar_relative_inplane, &
+use simple_flex_pca_polar,                only: polar_exact_samples, polar_split, polar_grid_build, polar_project_recs, polar_relative_inplane, &
     &polar_assign_directions, polar_sample_particle_fused
 use simple_flex_reconstructor_latent_ops, only: planes_batch_load
 use simple_flex_pca_posterior,            only: probe_solve_plain, probe_solve_mix, mcfa_init, mcfa_condition, mcfa_mstep
@@ -287,13 +287,7 @@ contains
                 ! exact-part lattice positions, cov_herm_inner's half-plane rule
                 ! (k<=0; on the k=0 line only h<=0), shells 0..rhyb by the nint
                 ! convention: h^2+k^2 <= rhyb*(rhyb+1). Raster order k-outer.
-                fit%estep%npos_es = 0
-                do kx_es = -fit%estep%rhyb_es, 0
-                    do jx_es = -fit%estep%rhyb_es, merge(0, fit%estep%rhyb_es, kx_es == 0)
-                        if( jx_es*jx_es + kx_es*kx_es > fit%estep%rhyb_es*(fit%estep%rhyb_es+1) ) cycle
-                        fit%estep%npos_es = fit%estep%npos_es + 1
-                    end do
-                end do
+                fit%estep%npos_es = polar_exact_samples(fit%estep%rhyb_es)
                 allocate(fit%estep%hex_es(fit%estep%npos_es), fit%estep%kex_es(fit%estep%npos_es))
                 fit%estep%npos_es = 0
                 do kx_es = -fit%estep%rhyb_es, 0

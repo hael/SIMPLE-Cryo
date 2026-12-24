@@ -9,7 +9,7 @@ use simple_gpu_array_device,       only: gpu_array
 implicit none
 private
 public :: rec_device, pcg_step_norms, rec_device_peak_bytes, rec_device_resident_bytes, rec_device_cache_bytes
-public :: rec_device_held_bytes, rec_device_hold_fit, REC_HELD_SLOTS
+public :: rec_device_buffer_bytes, rec_device_held_bytes, rec_device_hold_fit, REC_HELD_SLOTS
 public :: rec_device_fit, REC_FIT_OK, REC_FIT_COUNTER, REC_FIT_BUFFER, REC_FIT_SHARE
 
 ! rec_device_fit's verdicts: the PCG fits; its working set would overflow the byte counter; one complex padded volume
@@ -90,6 +90,11 @@ contains
     ! The device's sizes on a padded lattice of padded voxels a side, one formula for the device and the plan: its
     ! live allowance (resident vectors, transform scratch and transient graphs), what stays resident of one half's
     ! solve, and the cache of freed buffers it keeps for the transforms' reuse
+    pure integer(int64) function rec_device_buffer_bytes( padded )
+        integer, intent(in) :: padded
+        rec_device_buffer_bytes = REC_COMPLEX_BYTES * int(padded,int64)**3
+    end function rec_device_buffer_bytes
+
     pure integer(int64) function rec_device_peak_bytes( padded )
         integer, intent(in) :: padded
         rec_device_peak_bytes = REC_FFT_PEAK_BYTES * int(padded, int64)**3
@@ -139,7 +144,7 @@ contains
         if( m > huge(m) / m / m / rec_device_cache_bytes(1) ) return
         need   = rec_device_peak_bytes(padded) + rec_device_resident_bytes(padded)
         status = REC_FIT_BUFFER
-        if( largest >= 0_int64 .and. REC_COMPLEX_BYTES * m**3 > largest ) return
+        if( largest >= 0_int64 .and. rec_device_buffer_bytes(padded) > largest ) return
         status = REC_FIT_SHARE
         if( share >= 0_int64 .and. need > share ) return
         status = REC_FIT_OK

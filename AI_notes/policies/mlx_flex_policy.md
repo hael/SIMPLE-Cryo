@@ -6,7 +6,7 @@ the budget and the boundary between host code and the library. The
 [reconstruction policy](mlx_reconstruction_policy.md) covers the separate PCG
 reconstruction of maps.
 
-## Which computation runs where
+## Shared-memory routing
 
 | Key | Behaviour during the fit |
 | --- | --- |
@@ -20,10 +20,8 @@ batch on the CPU could count it twice.
 
 The fit accelerates the E-step, M-step insertion and coupled solve. Plane
 preparation, posterior decisions, contrast embedding and state inference stay
-on the host. A cached embedding (`infile=`) bypasses fitting. Distributed
-rounds and tree orchestration do not open this pass. A fresh distributed fit
-(fixed parts above one or an explicit zero for [CPU planning](resources_policy.md))
-runs on CPU under `auto` and rejects `yes` before accumulation. `deliver_state_maps`
+on the host. A cached embedding (`infile=`) bypasses fitting. Tree orchestration does
+not open this pass. `deliver_state_maps`
 builds a separate `reconstruct3D m_estimator=flex` command without forwarding
 `mlx`. Check its PCG route independently.
 
@@ -41,6 +39,25 @@ project even/odd labels per shard. Reduce a planned count on invalid shards and
 reject a fixed invalid split. Keep contiguous lists in part order across every
 round, even for one lane. Check headroom before each planned dispatch. Fewer
 lanes may finish the same lists in waves. Stop before dispatch if none fit.
+Try GPU counts down to one before CPU. Account for individual buffers and both
+fit peaks including cache on unified memory. Keep the original device share
+and cache ceiling in waves. Check the actual lattice against both that share
+and current room. The [resource policy](resources_policy.md) defines the JOB.
+
+For a fresh local single fit with explicit zero or multiple parts, the master resolves
+`auto` once through `parts_mlx_key`. Use the [resource plan](resources_policy.md)
+for zero and the custom-kernel probe for a fixed layout. Respect `ngpus=0`.
+With `no` skip the probe. The master solves on the host, so distributed `yes`
+still refuses before dispatch. Script and nonlocal workers stay on the CPU.
+
+A worker given `yes` opens one strict pass per particle job, using the admitted
+GPU count and the cache and device limits from the JOB. Fixed layouts use
+the concurrent part count. Rebuild the paired or joint models from the current
+round. Require both E-step and insertion, with no solver. Fetch each fit once
+and return after writing the part. Drop all borrowed handles and release the
+session before DONE, even when the next job runs in the same process.
+A failed job aborts the round. Never retry a partial accumulation or fold
+an incomplete round. Mean preparation, embedding and map delivery stay on CPU.
 
 ## Shared pass and admission
 
@@ -111,6 +128,9 @@ no-library-matrix-product rules of the MLX seam.
   references, planted faults, owner mapping, tile order and admission
   boundaries. Check both builds, including the CPU tile consumer,
   `test=unit_heterogeneity` and `test=flex_pca_blobs nthr=4`.
+- With benchmarking enabled, `test=flex_pca_blobs nthr=4 mlx=yes` requires
+  GPU stages on every distributed job against shared CPU truth. Inspect worker
+  `FLEX_FIT` traffic and `RESOURCES` peaks by part, PID, stage and iteration.
 - Verify one-thread `mlx=no` identity against reproducible baseline products.
   For GPU changes compare basis cosines, separation, coverage, adjusted Rand
   index and overlap-matched state maps. Do not compare raw cluster numbers.

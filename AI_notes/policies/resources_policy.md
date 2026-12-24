@@ -93,7 +93,8 @@ physical cores. Charge the master's memory while lanes work. Reserve no concurre
 
 `resource_plan%charges` applies at initial planning and every admission. On unified memory charge host
 and device together, including the cache. Each GPU share must hold the device charge and reservation
-(`gpu_cache_cap`, one more working set subject to its floor). Reuse the same fit predicates at planning and setup.
+(`gpu_cache_cap`, one more working set subject to its floor). The [session](mlx_backend_policy.md#5-the-budget-and-what-a-part-logs)
+sets the lower allocator threshold. Reuse the same fit predicates at planning and setup.
 
 | Device | Admission and charge |
 | --- | --- |
@@ -138,7 +139,7 @@ device and particle buffer shares (`runs_side_by_side`).
 
 - `simple_test_exec test=unit_parallel suite=resource_plan` covers synthetic unified and discrete
   nodes, CPU-only nodes, caps, pressure, teams, routes, admission, allocation records and master layout.
-  Run `qsys_environment` for team selection, `gpu_traffic` for device shares and cache ceilings,
+  Run `qsys_environment` for team selection, `gpu_traffic` for device shares and cache thresholds,
   `qsys_resident` for JOB transport and `test=forked_process` for live lanes.
 - Check `suite=particle_memory`, exact sizes in `unit_reconstruction` and `unit_pftc_align2D3D`,
   and final reconstruction threads in the `solve3D` stage rules of `unit_reconstruction`.

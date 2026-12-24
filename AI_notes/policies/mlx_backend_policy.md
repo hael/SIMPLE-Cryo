@@ -279,6 +279,13 @@ the fast gate also runs mlx-fortran's checker of handle lifetimes (`share/mlxf/c
 
 ## 5. The budget and what a part logs
 
+The cache reservation travels unchanged in the JOB and budget. Metal and CUDA
+check the cache before recycling the last buffer. `gpu_session%set_cache_limit`
+tracks the largest buffer bound across its devices. `gpu_cache_threshold` subtracts
+that bound rounded up to 16 KiB from the reservation, stopping at zero.
+A lower limit alone retains existing cached bytes. Clear the cache if it already
+exceeds the reservation. Restore the original library limit exactly on close.
+
 A part on the GPU route takes the device's memory as the library reports it (on a Mac the recommended working
 set) divided by the parts that share the device (those that run at once on one machine: the lanes of a planned
 layout, otherwise `nparts` or, where fewer, `ncunits`), less a reserve for the runtime: its share. The reserve is

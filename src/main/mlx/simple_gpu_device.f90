@@ -71,12 +71,15 @@ type :: gpu_session
     private
     integer        :: previous_device = -1
     integer(int64) :: previous_cap    = -1_int64
+    integer(int64) :: largest_free    = 0_int64
+    integer(int64) :: threshold       = -1_int64
     logical        :: l_open          = .false.
     logical        :: l_cap           = .false.
   contains
     procedure :: new           => new_session
     procedure :: is_open       => session_is_open
     procedure :: set_cache_limit
+    procedure :: cache_threshold
     procedure :: kill          => kill_session
 end type gpu_session
 
@@ -332,22 +335,36 @@ contains
         session_is_open = self%l_open
     end function session_is_open
 
-    ! the cache limit of the step's devices; the limit in effect before the first change is kept for the kill
-    subroutine set_cache_limit( self, bytes )
+    ! Overlapping devices share one cache. Keep the largest possible free until all have
+    ! finished. Lowering the MLX threshold alone leaves previously cached bytes in place.
+    subroutine set_cache_limit( self, bytes, buffer, traffic )
+        use simple_gpu_traffic, only: gpu_traffic
+        use simple_gpu_budget,  only: gpu_cache_threshold
         class(gpu_session), intent(inout) :: self
-        integer(int64),     intent(in)    :: bytes
+        integer(int64),     intent(in)    :: bytes, buffer
+        type(gpu_traffic),  intent(inout) :: traffic
         if( .not. self%l_open ) return
+        self%largest_free = max(self%largest_free,buffer)
+        self%threshold = gpu_cache_threshold(bytes,self%largest_free)
 #ifdef USE_MLX
         if( self%l_cap )then
-            call mlx_set_cache_limit(bytes)
+            call mlx_set_cache_limit(self%threshold)
         else
-            call mlx_set_cache_limit(bytes, previous=self%previous_cap)
+            call mlx_set_cache_limit(self%threshold, previous=self%previous_cap)
             self%l_cap = .true.
         endif
-#else
-        if( bytes < 0_int64 ) return
+        call traffic%called(2)
+        if( mlx_cache_memory() > bytes )then
+            call mlx_clear_cache()
+            call traffic%called(1)
+        endif
 #endif
     end subroutine set_cache_limit
+
+    integer(int64) function cache_threshold( self )
+        class(gpu_session), intent(in) :: self
+        cache_threshold = self%threshold
+    end function cache_threshold
 
     ! after the step's work has completed: the cache limit put back, then the default device; idempotent
     subroutine kill_session( self )
@@ -364,6 +381,8 @@ contains
 #endif
         self%previous_device = -1
         self%previous_cap    = -1_int64
+        self%largest_free    = 0_int64
+        self%threshold       = -1_int64
         self%l_cap           = .false.
         self%l_open          = .false.
     end subroutine kill_session

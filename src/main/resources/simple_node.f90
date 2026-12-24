@@ -74,14 +74,15 @@ contains
     ! ---------------- node ----------------
 
     ! surveys this machine; look_gpu: look at its GPU (one thread, outside any parallel region)
-    subroutine new( self, look_gpu )
+    subroutine new( self, look_gpu, needs_kernels )
         use simple_qsys_process_pool,    only: process_pool_footprint
         use simple_syslib,               only: get_cpu_info, get_node_mem_total_bytes, get_node_mem_in_use_bytes, &
             &get_current_footprint_bytes, get_cgroup_headroom_bytes
         use, intrinsic :: iso_c_binding, only: c_int
         !$ use omp_lib,                  only: omp_get_num_procs
-        class(node), intent(inout) :: self
-        logical,     intent(in)    :: look_gpu
+        class(node),       intent(inout) :: self
+        logical,           intent(in)    :: look_gpu
+        logical, optional, intent(in)    :: needs_kernels
         integer(c_int) :: kind
         integer        :: npackages
         call self%kill
@@ -101,6 +102,9 @@ contains
             self%gpu_looked = .true.
             if( self%gpu%is_usable() )then
                 self%ngpus_usable = 1
+                if( present(needs_kernels) )then
+                    if( needs_kernels .and. .not.self%gpu%has_kernels() ) self%ngpus_usable = 0
+                endif
                 self%gpu_mem      = self%gpu%memory_bytes()
                 self%gpu_buffer   = self%gpu%largest_buffer_bytes()
                 self%gpu_unified  = self%gpu%shares_host_memory()
@@ -111,11 +115,12 @@ contains
 
     ! a node given by its numbers: cores, physical memory and memory in use (bytes), usable GPUs, the memory a
     ! process may plan with on each (bytes) and whether it is the host's
-    subroutine new_described( self, ncpus, mem_total, mem_in_use, ngpus, gpu_mem, gpu_unified )
-        class(node),    intent(inout) :: self
-        integer,        intent(in)    :: ncpus, ngpus
-        integer(int64), intent(in)    :: mem_total, mem_in_use, gpu_mem
-        logical,        intent(in)    :: gpu_unified
+    subroutine new_described( self, ncpus, mem_total, mem_in_use, ngpus, gpu_mem, gpu_unified, buffer )
+        class(node),              intent(inout) :: self
+        integer,                  intent(in)    :: ncpus, ngpus
+        integer(int64),           intent(in)    :: mem_total, mem_in_use, gpu_mem
+        logical,                  intent(in)    :: gpu_unified
+        integer(int64), optional, intent(in)    :: buffer
         call self%kill
         self%model        = 'described'
         allocate(self%kind_names(0), self%kind_cores(0))
@@ -129,6 +134,7 @@ contains
         self%gpu_looked   = .true.
         if( self%ngpus_usable > 0 )then
             self%gpu_mem     = gpu_mem
+            if( present(buffer) ) self%gpu_buffer = buffer
             self%gpu_unified = gpu_unified
         endif
         self%exists = .true.

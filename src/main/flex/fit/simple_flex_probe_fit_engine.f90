@@ -392,8 +392,8 @@ contains
         l_distr = rounds%distributed()
         ! ---- DOWNSCALED-PARTICLE CACHE ----
         ! Every EM iteration re-reads and re-preps the SAME particles, and one qsys round is
-        ! launched per iteration, so the workers are fresh processes each time and nothing held in
-        ! memory survives them. The on-disk cache does survive: it stores the iteration-independent
+        ! launched per iteration. Resident lanes release the fit between jobs. The shared
+        ! on-disk cache survives and stores the iteration-independent
         ! prefix (noise normalisation, FFT, crop to box_crop), which at box=360/box_crop=64 is where
         ! the measured 48% of probe time goes. Masking keeps the full box.
         if( plane_store%cache_in_use() )then
@@ -407,7 +407,7 @@ contains
                 call flush(logfhandle)
             endif
             write(logfhandle,'(A,I0,A,I0,A)') '>>> FLEX_PCA PAIRED: basis dim A=',fits(1)%model%ncomp, &
-                &' B=',fits(2)%model%ncomp,'  CPU+POLAR E-step'
+                &' B=',fits(2)%model%ncomp,'  hybrid polar E-step'
             call flush(logfhandle)
         endif
         niters_eff = niters
@@ -440,6 +440,14 @@ contains
                 end do
                 call bench%lap('local reduction')
                 if( rounds%is_worker() )then
+                    ! Reject an incomplete route before publishing any part, even without BENCH.
+                    if( rounds%gpu_shares > 0 )then
+                        do f = 1,nfits
+                            if( .not.associated(fits(f)%mstep%insertion) .or. associated(fits(f)%mstep%solver) ) &
+                                &THROW_HARD('FLEX GPU worker requires insertion only in the M-step')
+                        end do
+                        if( .not.fits(1)%pass%estep%active ) THROW_HARD('FLEX GPU worker requires the E-step')
+                    endif
                     ! a worker ships its accumulators and stops: no master tail runs here
                     if( associated(rounds%report) ) call rounds%report(rounds%sizes,'worker')
                     call write_worker_parts(params, fits, nfits, rounds)
@@ -560,7 +568,8 @@ contains
             call bench%report(u, 'FLEX_FIT', params, rounds, it_eff)
             write(u,'(a)') 'stage : '//trim(rounds%sizes%stage)
             call write_flex_backends(u, nfits, count([(associated(fits(j)%mstep%insertion),j=1,nfits)]), &
-                &count([(associated(fits(j)%mstep%solver),j=1,nfits)]), fits(1)%pass)
+                &count([(associated(fits(j)%mstep%solver),j=1,nfits)]), rounds%is_worker(), fits(1)%pass)
+            if( rounds%sizes%gpu_worker ) call fits(1)%pass%traffic%write_bench(u,'worker')
             write(u,'(a,i0)') 'fits : ', nfits
             write(u,'(a,i0)') 'particles : ', sum(fits%spec%npp)
             write(u,'(a,i0)') 'valid particles : ', sum(fits%iter%nval)

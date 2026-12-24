@@ -5702,6 +5702,7 @@ Local symbols (enclosing procedure scope):
 - `run_final_bench::run_calibration` — subroutine
 - `run_final_bench::run_nu_planted` — subroutine
 - `run_final_bench::shell_of` — function
+- `run_flex_mode::gpu_rounds` — function
 - `run_flex_mode::ran_on_lane` — function
 - `run_labels_lane_reset::command` — function
 - `run_labels_lane_reset::compare` — subroutine
@@ -9098,6 +9099,7 @@ Uses:
 - `simple_flex_reconstructor_latent_ops`
 - `simple_flex_solve_device`
 - `simple_gpu_budget`
+- `simple_gpu_device`
 - `simple_map_reduce`
 - `simple_matcher_ptcl_io`
 - `simple_memory_monitor`
@@ -9114,21 +9116,22 @@ Uses:
 - `simple_timer`
 
 Public symbols:
-- `admit_flex_cpu` — function
+- `admit_flex` — function
 - `build_flex_demand` — subroutine
 - `finish_flex_records` — subroutine
+- `flex_current_bytes` — function
 - `flex_device_fits` — function
 - `flex_partition_valid` — function
-- `plan_flex_cpu` — subroutine
+- `plan_flex` — subroutine
 - `start_flex_records` — subroutine
 
 Private symbols:
 - `assembly_bytes` — function
-- `current_bytes` — function
 - `report_interval` — subroutine
 
 Local symbols (enclosing procedure scope):
-- `plan_flex_cpu::consider` — subroutine
+- `plan_flex::consider` — subroutine
+- `plan_flex::try_layouts` — subroutine
 
 ---
 ## Module: simple_flex_estep_device
@@ -9272,6 +9275,8 @@ Private symbols:
 - `kill` — subroutine
 - `lend` — subroutine
 - `new` — subroutine
+- `new_worker` — subroutine
+- `open_pass` — subroutine
 - `refuse_stage` — subroutine
 - `release` — subroutine
 - `release_insertion` — subroutine
@@ -10125,6 +10130,7 @@ Public symbols:
 - `flex_bank_bytes` — subroutine
 - `flex_polar_bank` — type
 - `polar_assign_directions` — subroutine
+- `polar_exact_samples` — function
 - `polar_grid_build` — subroutine
 - `polar_grid_kill` — subroutine
 - `polar_grid_t` — type
@@ -10332,6 +10338,8 @@ Uses:
 - `simple_flex_pca_project_gateway`
 - `simple_flex_pca_rounds`
 - `simple_flex_pca_stages`
+- `simple_gpu_budget`
+- `simple_gpu_open`
 - `simple_master_layout`
 - `simple_node`
 - `simple_parameters`
@@ -11735,6 +11743,7 @@ Uses:
 Public symbols:
 - `gpu_budget` — type
 - `gpu_cache_cap` — function
+- `gpu_cache_threshold` — function
 - `gpu_runtime_reserve` — function
 - `gpu_share_bytes` — function
 - `gpu_share_count` — function
@@ -11767,6 +11776,8 @@ Uses:
 - `iso_fortran_env`
 - `mlxf`
 - `simple_defs`
+- `simple_gpu_budget`
+- `simple_gpu_traffic`
 - `simple_string`
 - `simple_string_utils`
 - `simple_syslib`
@@ -11782,6 +11793,7 @@ Public symbols:
 - `set_gpu_library_state` — subroutine
 
 Private symbols:
+- `cache_threshold` — function
 - `describe` — subroutine
 - `gpu_usable` — subroutine
 - `has_kernels` — function
@@ -24511,6 +24523,7 @@ Uses:
 
 Public symbols:
 - `rec_device` — type
+- `rec_device_buffer_bytes` — function
 - `rec_device_cache_bytes` — function
 - `rec_device_fit` — subroutine
 - `rec_device_held_bytes` — function

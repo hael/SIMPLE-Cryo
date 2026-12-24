@@ -99,7 +99,7 @@ contains
         class(parameters), allocatable :: params
         type(string) :: cwd_saved, fixture_root
         integer      :: nthr, status
-        logical      :: all_ok
+        logical      :: all_ok, gpu_workers
         call simple_getcwd(cwd_saved)
         fixture_root = filepath(cwd_saved, 'test_flex_pca_blobs_'//int2str(get_process_id()))
         if( dir_exists(fixture_root) ) call simple_rmdir(fixture_root)
@@ -109,9 +109,10 @@ contains
         allocate(params)
         call params%new(cline)
         nthr = params%nthr
+        gpu_workers = params%mlx == 'yes'
         deallocate(params)
         all_ok = .true.
-        call run_flex_pca_blobs_gate(nthr, filepath(cwd_saved, 'metrics.tsv'), all_ok)
+        call run_flex_pca_blobs_gate(nthr, filepath(cwd_saved, 'metrics.tsv'), all_ok, gpu_workers)
         call simple_chdir(cwd_saved, status)
         if( status /= 0 ) THROW_HARD('FLEX_PCA_BLOBS FAILED: could not restore original directory')
         CWD_GLOB = cwd_saved%to_char()
@@ -124,7 +125,8 @@ contains
         endif
     end subroutine exec_test_flex_pca_blobs
 
-    subroutine run_flex_pca_blobs_gate( nthr, metrics_file, all_ok )
+    subroutine run_flex_pca_blobs_gate( nthr, metrics_file, all_ok, gpu_workers )
+        logical,       intent(in)    :: gpu_workers
         integer,       intent(in)    :: nthr
         class(string), intent(in)    :: metrics_file
         logical,       intent(inout) :: all_ok
@@ -147,9 +149,9 @@ contains
         call write_mean_and_difference([truth_a, truth_b], root, fix%box(), fix%smpd(), truth_mean, truth_diff)
         truth_states_ab = read_truth_states(fix%truth_doc(), fix%nptcls)
         call fix%kill
-        call run_flex_mode('shared', 1, nthr, root, truth_a, truth_b, truth_mean, truth_diff, phantom, gate, shared)
+        call run_flex_mode('shared', 1, nthr, root, truth_a, truth_b, truth_mean, truth_diff, phantom, gate, shared, .false.)
         call run_flex_mode('distributed', 2, nthr, root, truth_a, truth_b, truth_mean, truth_diff, phantom, gate, &
-            &distributed)
+            &distributed, gpu_workers)
         call gate%check('shared and distributed runs publish valid result sets', shared%valid .and. distributed%valid)
         if( shared%valid .and. distributed%valid )then
             call gate%report('published_state_count_difference', real(abs(shared%nstates - distributed%nstates)))
@@ -197,7 +199,8 @@ contains
         call del_file('cluster.log')
     end subroutine check_cluster_team
 
-    subroutine run_flex_mode( tag, nparts, nthr, root, truth_a, truth_b, truth_mean, truth_diff, phantom, gate, result )
+    subroutine run_flex_mode( tag, nparts, nthr, root, truth_a, truth_b, truth_mean, truth_diff, phantom, gate, result, gpu_workers )
+        logical,                intent(in)    :: gpu_workers
         character(len=*),       intent(in)    :: tag
         integer,                intent(in)    :: nparts, nthr
         class(string),          intent(in)    :: root, truth_a, truth_b, truth_mean, truth_diff, phantom
@@ -215,6 +218,8 @@ contains
         CWD_GLOB = run_dir%to_char()
         allocate(flex_pca, cline)
         call configure_flex_pca_phantom(cline, truth_mean, nparts, nthr)
+        ! Keep the shared truth control on CPU. Verify every dispatched round below.
+        if( gpu_workers ) call cline%set('mlx','auto')
         call set_fixed_seed(FLEX_GATE_SEED, propagate=.true.)
         call flex_pca%execute(cline)
         call cline%kill
@@ -223,12 +228,42 @@ contains
         ! fails ends the run)
         if( nparts > 1 ) call gate%check(trim(tag)//': every part ran on a resident lane', &
             &all([(ran_on_lane(i), i = 1, nparts)]))
+        if( gpu_workers ) call gate%check('GPU worker stages and no worker solve in every round', &
+            &all([(gpu_rounds(i),i=1,nparts)]))
         call inspect_flex_result(tag, truth_a, truth_b, truth_diff, gate, result)
         call simple_chdir(root, status)
         if( status /= 0 ) THROW_HARD('FLEX_PCA_BLOBS FAILED: could not restore fixture directory')
         CWD_GLOB = root%to_char()
 
     contains
+
+        logical function gpu_rounds( ipart )
+            integer, intent(in) :: ipart
+            type(string), allocatable :: lines(:)
+            type(string) :: fname
+            integer      :: j, stages(4)
+            gpu_rounds = .false.
+            fname = 'BENCH/FLEX_FIT_BENCH_PART'//int2str(ipart)//'.txt'
+            if( .not.file_exists(fname) ) return
+            call read_filetable(fname,lines)
+            if( .not.allocated(lines) ) return
+            stages = 0
+            do j = 1,size(lines)
+                select case(lines(j)%to_char())
+                    case('role : worker')
+                        stages(1) = stages(1)+1
+                    case('E-step backend : GPU')
+                        stages(2) = stages(2)+1
+                    case('insertion backend : GPU')
+                        stages(3) = stages(3)+1
+                    case('solve backend : none')
+                        stages(4) = stages(4)+1
+                end select
+            end do
+            ! The fixture schedules two paired rounds and one joint pass.
+            gpu_rounds = all(stages==3)
+            call lines%kill
+        end function gpu_rounds
 
         ! part ipart left its lane's log in the working directory and no part script
         logical function ran_on_lane( ipart )

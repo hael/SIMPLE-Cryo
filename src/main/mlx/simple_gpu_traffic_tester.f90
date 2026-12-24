@@ -2,7 +2,7 @@
 module simple_gpu_traffic_tester
 use, intrinsic :: iso_fortran_env, only: int64, real64
 use simple_defs,                   only: GIB
-use simple_gpu_budget,             only: gpu_budget, gpu_runtime_reserve, gpu_work_charge
+use simple_gpu_budget,             only: gpu_budget, gpu_runtime_reserve, gpu_work_charge, gpu_cache_threshold
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_REFS, GPU_SENT_PTCLS, GPU_FETCHED_DENSE, &
     &GPU_START_REFS
 use simple_test_utils,             only: assert_true, assert_int
@@ -109,6 +109,10 @@ contains
         call assert_true(gpu_work_charge(4_int64 * GIB - 1_int64) == 4_int64 * GIB - 1_int64, &
             &'a plan charges a match below the cap its own work')
         call assert_true(gpu_work_charge(9_int64 * GIB) == 4_int64 * GIB, 'and one above it the cap')
+        call assert_true(gpu_cache_threshold(65536_int64,16385_int64) == 32768_int64,'round a last free up to two pages')
+        call assert_true(gpu_cache_threshold(65536_int64,16384_int64) == 49152_int64,'aligned frees need no extra page')
+        call assert_true(gpu_cache_threshold(16383_int64,1_int64) == 0,'no room for a whole page disables caching')
+        call assert_true(gpu_cache_threshold(0_int64,huge(card)) == 0,'an exact fit cannot overflow the margin')
         call b%kill
     end subroutine test_budget
 
