@@ -53,6 +53,10 @@ between parts. Only the whole-run caps of `flex_tree`
 `simple_defs_resources` owns host reserve, safety factors, headroom, parts per lane and minimum team.
 `gpu_runtime_reserve` in `simple_gpu_budget` owns the per-process reserve of 4 GiB on shared memory
 or 1 GiB on discrete cards. Divide memory among concurrent device users, then subtract this reserve.
+On a discrete card divide what is free at the survey plus what this process gives back before its parts
+start (`gpu_plan_bytes`), never the card's whole memory: a desktop, other programs, the master's context
+and the lanes the layout leaves idle keep theirs (354 MiB a waiting lane on the Blackwell card). A planned
+part's budget takes the plan's share from its record, not its own even part of the card.
 Memory limits the lane count unless measurements justify a lower saturation cap on that machine.
 
 ## Sizes stay beside their allocations
@@ -64,8 +68,9 @@ host walk, planes and records. Charge the host the downloaded half lattice and t
 observations and insertion work. `rec_insert_work_bytes` counts two blocked grids using the device's
 `rec_insert_blocks` and the dense padded output of the fold. Use `rec_insert_fold_bytes` for that output
 on both host and device. Before each half, a standalone reconstruction applies the worker's cache
-reservation through its own session, allowing for the fold buffer on release. A matcher keeps control
-of its own session during insertion.
+reservation through its own session, allowing for the fold buffer on release. A matcher's insertion does
+the same through the pass's session: its cache is what the share leaves beside the kept observations and
+the lattice (`gpu_budget%cache_beside`), and the limit falls with each batch whose observations are kept.
 
 ## Kinds of measurement and the records
 

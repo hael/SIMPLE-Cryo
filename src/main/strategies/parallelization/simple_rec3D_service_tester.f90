@@ -199,7 +199,7 @@ contains
         use simple_builder,                only: builder
         use simple_eo_partition,           only: ensure_field_halves
         use simple_gpu_budget,             only: gpu_budget
-        use simple_gpu_device,             only: gpu_device
+        use simple_gpu_device,             only: gpu_device, gpu_session
         use simple_gpu_traffic,            only: gpu_traffic
         use simple_matcher_gpu_ptcls,      only: gpu_ptcl_flow
         use simple_matcher_ptcl_io,        only: prepimgbatch, killimgbatch, ptcl_read_session
@@ -217,6 +217,7 @@ contains
         class(gpu_ptcl_flow), allocatable         :: flow
         type(gpu_budget),     allocatable, target :: budget
         type(gpu_traffic),    allocatable, target :: traffic
+        type(gpu_session),    allocatable, target :: session
         character(len=:),     allocatable         :: message
         real,                 allocatable         :: powers(:,:)
         integer,              allocatable         :: pinds(:)
@@ -229,7 +230,7 @@ contains
         nkept    = 0
         nrefused = 0
         call make_project(dir, labels)
-        allocate(params, build, cline, flow, budget, traffic)
+        allocate(params, build, cline, flow, budget, traffic, session)
         call cline%set('prg',         'reconstruct3D')
         call cline%set('projfile',    'phantom.simple')
         call cline%set('mkdir',       'no')
@@ -250,7 +251,7 @@ contains
         call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
         call gpu%kill
         call traffic%new
-        call flow%new(budget, traffic, status, message)
+        call flow%new(session, budget, traffic, status, message)
         if( status == 0 )then
             ! no rings are read: one shell of four angles
             ring = reshape([0., -2., 2., 0., 0., 2., -2., 0.], [2,4,1])

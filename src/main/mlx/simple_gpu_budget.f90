@@ -10,6 +10,7 @@ use simple_defs,                   only: GIB
 implicit none
 
 public :: gpu_budget, gpu_runtime_reserve, gpu_cache_cap, gpu_cache_threshold, gpu_work_charge, gpu_share_count, gpu_share_bytes
+public :: gpu_plan_bytes
 private
 
 ! what a part's runtime takes of the device beside MLX's arrays: of memory the device shares with the host, and of a
@@ -47,6 +48,7 @@ type :: gpu_budget
     procedure :: room_bytes
     procedure :: resident_top_bytes
     procedure :: cache_bytes
+    procedure :: cache_beside
     procedure :: largest_buffer
     procedure :: describe
     procedure :: kill
@@ -79,6 +81,16 @@ contains
         gpu_share_bytes = max(0_int64, device_bytes / int(max(1, nparts), int64) - gpu_runtime_reserve(shares_host))
     end function gpu_share_bytes
 
+    ! The bytes of a device a layout may divide: its memory, or on a card with its own what is free (free_bytes, -1 or 0
+    ! unknown) with the bytes own_bytes this process gives back before its parts start
+    pure integer(int64) function gpu_plan_bytes( device_bytes, free_bytes, own_bytes, shares_host )
+        integer(int64), intent(in) :: device_bytes, free_bytes, own_bytes
+        logical,        intent(in) :: shares_host
+        gpu_plan_bytes = device_bytes
+        if( shares_host .or. device_bytes <= 0_int64 .or. free_bytes <= 0_int64 ) return
+        gpu_plan_bytes = min(device_bytes, free_bytes + max(0_int64, own_bytes))
+    end function gpu_plan_bytes
+
     ! the cap of a planned part's MLX cache, which the part's budget takes as its cap: one more working set of its device
     ! demand (what stays resident and the work in flight), so that a pass reuses what the last one freed; never below
     ! the cache's floor
@@ -108,12 +120,13 @@ contains
 
     ! the share of one of nparts parts on a device of device_bytes whose largest buffer is largest_bytes (either
     ! -1 when the device does not say), and the cache's cap with nothing resident. shares_host: the device's memory
-    ! is the host's (the larger reserve)
-    subroutine new( self, device_bytes, largest_bytes, nparts, shares_host )
-        class(gpu_budget), intent(inout) :: self
-        integer(int64),    intent(in)    :: device_bytes, largest_bytes
-        integer,           intent(in)    :: nparts
-        logical,           intent(in)    :: shares_host
+    ! is the host's (the larger reserve). share_bytes: the share a plan gave the part, which holds instead
+    subroutine new( self, device_bytes, largest_bytes, nparts, shares_host, share_bytes )
+        class(gpu_budget),        intent(inout) :: self
+        integer(int64),           intent(in)    :: device_bytes, largest_bytes
+        integer,                  intent(in)    :: nparts
+        logical,                  intent(in)    :: shares_host
+        integer(int64), optional, intent(in)    :: share_bytes
         call self%kill
         self%device  = device_bytes
         self%largest = largest_bytes
@@ -121,6 +134,9 @@ contains
         self%l_host  = shares_host
         if( device_bytes > 0 )then
             self%share = gpu_share_bytes(device_bytes, self%nparts, shares_host)
+            if( present(share_bytes) )then
+                if( share_bytes > 0_int64 ) self%share = min(self%share, share_bytes)
+            endif
             self%tile  = min(max(self%share / 2_int64, TILE_FLOOR), TILE_CAP)
         else
             ! a device that does not report its memory: the measured tile, and the cache at its floor
@@ -205,6 +221,14 @@ contains
         class(gpu_budget), intent(in) :: self
         cache_bytes = self%cache
     end function cache_bytes
+
+    ! the cache's cap while a step of work bytes runs beside what is resident: what the share leaves, at most `most`
+    integer(int64) function cache_beside( self, work, most )
+        class(gpu_budget), intent(in) :: self
+        integer(int64),    intent(in) :: work, most
+        cache_beside = min(self%cache, max(0_int64, most))
+        if( self%device > 0 ) cache_beside = min(cache_beside, max(0_int64, self%share - self%resident - work))
+    end function cache_beside
 
     ! the largest single buffer the device allocates (bytes); -1 unknown
     integer(int64) function largest_buffer( self )

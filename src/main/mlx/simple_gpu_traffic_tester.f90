@@ -2,7 +2,8 @@
 module simple_gpu_traffic_tester
 use, intrinsic :: iso_fortran_env, only: int64, real64
 use simple_defs,                   only: GIB
-use simple_gpu_budget,             only: gpu_budget, gpu_runtime_reserve, gpu_work_charge, gpu_cache_threshold
+use simple_gpu_budget,             only: gpu_budget, gpu_runtime_reserve, gpu_work_charge, gpu_cache_threshold, &
+    &gpu_plan_bytes
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_REFS, GPU_SENT_PTCLS, GPU_FETCHED_DENSE, &
     &GPU_START_REFS
 use simple_test_utils,             only: assert_true, assert_int
@@ -17,6 +18,7 @@ contains
         call test_counters()
         call test_steps()
         call test_budget()
+        call test_shared_card()
     end subroutine run_all_gpu_traffic_tests
 
     ! A step's record is what crossed between two readings of a pass's record: calls, bytes by kind and seconds are
@@ -115,6 +117,27 @@ contains
         call assert_true(gpu_cache_threshold(0_int64,huge(card)) == 0,'an exact fit cannot overflow the margin')
         call b%kill
     end subroutine test_budget
+
+    ! A card of 48 GiB of which other processes hold 8: a layout divides the 40 free and the 2 this process gives back; a
+    ! part keeps the share the plan gave it; and beside 5 GiB kept, a step of 2 GiB leaves a share of 8 one of cache
+    subroutine test_shared_card()
+        type(gpu_budget) :: b
+        write(*,'(A)') 'test_shared_card'
+        call assert_true(gpu_plan_bytes(48*GIB, 40*GIB, 2*GIB, .false.) == 42*GIB, 'a layout divides what is free and what comes back')
+        call assert_true(gpu_plan_bytes(48*GIB, 47*GIB, 2*GIB, .false.) == 48*GIB, 'never more than the card')
+        call assert_true(gpu_plan_bytes(48*GIB, -1_int64, 0_int64, .false.) == 48*GIB, 'a card that does not say: its memory')
+        call assert_true(gpu_plan_bytes(48*GIB, 40*GIB, 0_int64, .true.) == 48*GIB, 'memory of the host''s: the headroom counts it')
+        call b%new(48*GIB, -1_int64, 4, .false., share_bytes=8*GIB)
+        call assert_true(b%share_bytes() == 8*GIB, 'the plan''s share holds, not the card''s even part of 11 GiB')
+        call b%hold_resident(5*GIB)
+        call assert_true(b%cache_bytes() == 2*GIB, 'the cache beside the tile')
+        call assert_true(b%cache_beside(2*GIB, 4*GIB) == GIB, 'the cache beside a larger step')
+        call assert_true(b%cache_beside(4*GIB, 4*GIB) == 0_int64, 'none where the step takes the rest')
+        call assert_true(b%cache_beside(GIB, GIB/2) == GIB/2, 'never above what the step can use')
+        call b%new(48*GIB, -1_int64, 4, .false., share_bytes=0_int64)
+        call assert_true(b%share_bytes() == 11*GIB, 'without a plan''s share the even part')
+        call b%kill
+    end subroutine test_shared_card
 
     ! calls, bytes by kind, start-up, wait and copy seconds add up per object; the look's calls are counted beside the
     ! device's; of the memory figures a device notes the largest peak and the last active one are kept; a new object

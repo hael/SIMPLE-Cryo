@@ -97,7 +97,7 @@ contains
         class(pftc_match_device), allocatable :: match_device
         class(pftc_view_device),  allocatable :: view_device
         character(len=:),         allocatable :: message, kernel_cache
-        integer(int64) :: cache_cap
+        integer(int64) :: cache_cap, share
         integer        :: status, nshare
         call self%kill
         call self%traffic%new
@@ -109,13 +109,15 @@ contains
         endif
         nshare    = gpu_share_count(params%nparts, params%ncunits)
         cache_cap = -1_int64
+        share     = 0_int64
         if( present(alloc) )then
             nshare    = gpu_share_count(params%nparts, alloc%gpu_lanes())
             cache_cap = alloc%cache_bytes()
+            share     = alloc%device_bytes()
         endif
         ! the match and the view cost on the device are custom kernels
         call open_gpu_route(params%mlx, .true., nshare, self%route, self%budget, self%traffic, cache_cap=cache_cap,&
-            &kernel_cache=kernel_cache)
+            &kernel_cache=kernel_cache, share_bytes=share)
         if( self%route%on_gpu() )then
             ! the session is opened before the first device and closed by release, after the pass's last use of the card
             call self%session%new(status, message)
@@ -162,7 +164,7 @@ contains
         integer :: status, pdim(3), k, p
         if( trim(params%oritype) /= 'ptcl3D' .or. params%l_cart_refine ) return
         allocate(gpu_ptcl_flow :: self%ptcls)
-        call self%ptcls%new(self%budget, self%traffic, status, message)
+        call self%ptcls%new(self%session, self%budget, self%traffic, status, message)
         if( status == 0 )then
             pdim = build%pftc%get_pdim_interp()
             allocate(rings(2,pdim(1),pdim(3)-pdim(2)+1))

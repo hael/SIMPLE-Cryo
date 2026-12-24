@@ -107,7 +107,7 @@ contains
                 if( present(needs_kernels) )then
                     if( needs_kernels .and. .not.self%gpu%has_kernels() ) self%ngpus_usable = 0
                 endif
-                self%gpu_mem      = self%gpu%memory_bytes()
+                self%gpu_mem      = self%gpu%plan_bytes()
                 self%gpu_buffer   = self%gpu%largest_buffer_bytes()
                 self%gpu_unified  = self%gpu%shares_host_memory()
             endif

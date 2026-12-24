@@ -47,6 +47,7 @@ type :: gpu_ptcl_flow
     private
     type(gpu_budget),         pointer     :: budget  => null() ! the pass's
     type(gpu_traffic),        pointer     :: traffic => null() ! the pass's
+    type(gpu_session),        pointer     :: session => null() ! the pass's: its cache limit follows what is kept
     type(gpu_budget),         allocatable :: own_budget        ! of a reconstruction outside a matcher pass
     type(gpu_traffic),        allocatable :: own_traffic
     type(gpu_session),        allocatable :: own_session       ! of a reconstruction outside a matcher pass
@@ -85,13 +86,15 @@ contains
 
     ! the two devices within budget's share, counting on traffic, inside the pass's session (which holds the GPU and
     ! outlives them); status 0, or message says why not
-    subroutine new( self, budget, traffic, status, message )
+    subroutine new( self, session, budget, traffic, status, message )
         class(gpu_ptcl_flow),           intent(inout) :: self
+        type(gpu_session), target,      intent(inout) :: session
         type(gpu_budget),  target,      intent(inout) :: budget
         type(gpu_traffic), target,      intent(inout) :: traffic
         integer,                        intent(out)   :: status
         character(len=:),  allocatable, intent(out)   :: message
         call self%kill
+        self%session => session
         self%budget  => budget
         self%traffic => traffic
         call make_ptcl_prep_device(budget, traffic, self%prep, status, message)
@@ -119,7 +122,7 @@ contains
         type(compute_route)     :: route
         character(len=:), allocatable :: key
         real           :: ring(2,4,1)
-        integer(int64) :: cache_cap
+        integer(int64) :: cache_cap, share
         integer        :: alloc_status, nshare
         call self%kill
         status  = 1
@@ -128,6 +131,7 @@ contains
         key          = trim(params%mlx)
         nshare       = gpu_share_count(params%nparts, params%ncunits)
         cache_cap    = -1_int64
+        share        = 0_int64
         alloc_status = 1
         if( params%l_distr_worker ) call alloc%read_part(alloc_status)
         ! a planned part takes the key as the pass does (yes stops where the GPU cannot be had); a CPU lane none
@@ -135,11 +139,13 @@ contains
             if( .not. alloc%is_gpu() ) key = 'no'
             nshare    = gpu_share_count(params%nparts, alloc%gpu_lanes())
             cache_cap = alloc%cache_bytes()
+            share     = alloc%device_bytes()
         endif
         if( key == 'no' ) return
         allocate(self%own_budget, self%own_traffic)
         call self%own_traffic%new
-        call open_gpu_route(key, .true., nshare, route, self%own_budget, self%own_traffic, cache_cap=cache_cap)
+        call open_gpu_route(key, .true., nshare, route, self%own_budget, self%own_traffic, cache_cap=cache_cap, &
+            &share_bytes=share)
         if( route%refused() ) THROW_HARD(route%why())
         if( .not. route%on_gpu() )then
             message = route%describe()
@@ -153,6 +159,7 @@ contains
         if( status == 0 ) call make_ptcl_prep_device(self%own_budget, self%own_traffic, self%prep, status, message)
         if( status == 0 ) call make_rec_insert_device(self%own_budget, self%own_traffic, self%insert, status, message)
         if( status == 0 )then
+            self%session => self%own_session
             self%budget  => self%own_budget
             self%traffic => self%own_traffic
             self%exists  = .true.
@@ -383,6 +390,7 @@ contains
         self%nkept = self%nkept + 1
         call self%budget%hold_resident(obs%nbytes)
         self%kept_bytes = self%kept_bytes + obs%nbytes
+        call self%session%set_cache_limit(self%budget%cache_bytes(), obs%nbytes, self%traffic)
         call move_alloc(obs, self%kept(self%nkept)%obs)
         do i = 1, n
             self%kept_batch(pinds(i)) = self%nkept
@@ -409,7 +417,8 @@ contains
     ! place in pinds) inserted on the device and added to recop's open accumulators: kept observations where they
     ! are, the others prepared again from the spectra the pass keeps, or from their images, read through rsess
     subroutine insert_half( self, params, build, rsess, pinds, pose_ptcl, recop )
-        use simple_rec_insert_device, only: rec_insert_fold_bytes
+        use simple_gpu_budget,        only: gpu_cache_cap
+        use simple_rec_insert_device, only: rec_insert_fold_bytes, rec_insert_lattice_bytes
         class(gpu_ptcl_flow),     intent(inout) :: self
         class(parameters),        intent(in)    :: params
         class(builder),           intent(inout) :: build
@@ -420,15 +429,18 @@ contains
         type(rec_insert_setup) :: setup
         character(len=:), allocatable :: message
         real,             allocatable :: ps(:,:), rots(:,:,:), half(:,:,:,:), powers(:,:)
-        integer,          allocatable :: ipose(:), iplane(:), miss(:), where_miss(:), batch_of(:)
+        integer(int64) :: work
+        integer, allocatable :: ipose(:), iplane(:), miss(:), where_miss(:), batch_of(:)
         integer :: status, n, npose, ib, p, np, i, i0, i1, nb, nmiss, boxpd
         if( .not. self%loaded ) THROW_HARD('no pass is loaded on the particles'' devices; gpu_ptcl_flow%insert_half')
         n     = size(pinds)
         npose = size(pose_ptcl)
         if( npose < 1 ) return
         call recop%insert_setup(setup)
-        ! A standalone reconstruction owns the cache limit. Leave room for the dense fold when MLX frees it.
-        if( allocated(self%own_session) ) call self%own_session%set_cache_limit(self%budget%cache_bytes(), &
+        ! The match's freed buffers do not serve the insertion: the cache is cut to what the share leaves beside the kept
+        ! observations and the lattice, with room for the dense fold when MLX frees it
+        work = rec_insert_lattice_bytes(setup%r)
+        call self%session%set_cache_limit(self%budget%cache_beside(work, gpu_cache_cap(work)), &
             &rec_insert_fold_bytes(setup%boxpd), self%traffic)
         call self%insert%open(setup, status, message)
         if( status /= 0 )then
@@ -566,6 +578,7 @@ contains
             call self%insert%kill
             deallocate(self%insert)
         endif
+        self%session => null()
         self%budget  => null()
         self%traffic => null()
         ! the session last: the devices are gone and their work completed at its kill

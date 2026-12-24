@@ -22,10 +22,12 @@ contains
 
     ! The route of a step under key (no, yes or auto) and, where the key asks, one look at the node's GPU:
     ! needs_kernels, the step's GPU form is custom kernels. On the GPU route, budget is the share of a device that
-    ! nshare parts use at once, MLX's cache capped at cache_cap where it is not negative. no_form: the step has no
+    ! nshare parts use at once, or share_bytes where above 0 (what the layout gave the part), MLX's cache capped at
+    ! cache_cap where it is not negative. no_form: the step has no
     ! GPU form here (what it is): the CPU route under any key, without a look. kernel_cache: the look's line for the
     ! kernels' cache, empty without a look. A route the key requires and cannot have is left refused: the caller stops
-    subroutine open_gpu_route( key, needs_kernels, nshare, route, budget, traffic, cache_cap, no_form, kernel_cache )
+    subroutine open_gpu_route( key, needs_kernels, nshare, route, budget, traffic, cache_cap, no_form, kernel_cache, &
+        &share_bytes )
         character(len=*),                        intent(in)    :: key
         logical,                                 intent(in)    :: needs_kernels
         integer,                                 intent(in)    :: nshare
@@ -35,6 +37,7 @@ contains
         integer(int64),   optional,              intent(in)    :: cache_cap
         character(len=*), optional,              intent(in)    :: no_form
         character(len=:), allocatable, optional, intent(out)   :: kernel_cache
+        integer(int64),   optional,              intent(in)    :: share_bytes
         type(gpu_device)        :: gpu
         integer(timer_int_kind) :: t_look
         call budget%kill
@@ -52,7 +55,7 @@ contains
         call traffic%add_startup(GPU_START_LOOK, real(toc(t_look), real64))
         if( present(kernel_cache) ) kernel_cache = gpu%kernel_cache_line()
         if( route%on_gpu() )then
-            call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), nshare, gpu%shares_host_memory())
+            call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), nshare, gpu%shares_host_memory(), share_bytes)
             if( present(cache_cap) )then
                 if( cache_cap >= 0_int64 ) call budget%cap_cache(cache_cap)
             endif

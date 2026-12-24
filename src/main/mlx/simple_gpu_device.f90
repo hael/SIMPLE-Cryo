@@ -42,6 +42,7 @@ type :: gpu_device
     character(len=:), allocatable :: why                         ! what the probe found missing, empty when nothing
     character(len=:), allocatable :: kernel_cache                ! the kernel cache's directory, 'none: ' and why, or empty (no cache)
     integer(int64)                :: memory_size       = -1
+    integer(int64)                :: memory_free       = -1      ! over all processes; -1 where the device does not say
     integer(int64)                :: max_buffer_length = -1
     integer(int64)                :: max_working_set   = -1
     integer                       :: ndevices          = 0
@@ -58,6 +59,7 @@ type :: gpu_device
     procedure          :: why_not
     procedure          :: kernel_cache_line
     procedure          :: memory_bytes
+    procedure          :: plan_bytes
     procedure          :: largest_buffer_bytes
     procedure          :: shares_host_memory
     procedure          :: library_calls
@@ -204,6 +206,17 @@ contains
         if( memory_bytes <= 0 ) memory_bytes = -1
     end function memory_bytes
 
+    ! the memory a layout may divide: a card's memory less what other processes, this one's waiting lanes among them,
+    ! held at the look; -1 when unknown
+    integer(int64) function plan_bytes( self )
+        use simple_gpu_budget, only: gpu_plan_bytes
+        class(gpu_device), intent(in) :: self
+        integer(int64) :: peak, active, cached
+        call gpu_memory_now(peak, active, cached)
+        plan_bytes = gpu_plan_bytes(self%memory_bytes(), self%memory_free, max(0_int64, active) + max(0_int64, cached), &
+            &self%shares_host_memory())
+    end function plan_bytes
+
     ! the largest single buffer the device allocates (bytes); -1 unknown
     integer(int64) function largest_buffer_bytes( self )
         class(gpu_device), intent(in) :: self
@@ -234,6 +247,7 @@ contains
         if( allocated(self%why)          ) deallocate(self%why)
         if( allocated(self%kernel_cache) ) deallocate(self%kernel_cache)
         self%memory_size       = -1
+        self%memory_free       = -1
         self%max_buffer_length = -1
         self%max_working_set   = -1
         self%ndevices          = 0
@@ -462,6 +476,8 @@ contains
             ! Metal reports memory_size, a CUDA card total_memory
             self%memory_size       = mlx_device_info_size(gpu, 'memory_size')
             if( self%memory_size <= 0 ) self%memory_size = mlx_device_info_size(gpu, 'total_memory')
+            ! a card alone reports what is free, over all processes
+            self%memory_free       = mlx_device_info_size(gpu, 'free_memory')
             self%max_buffer_length = mlx_device_info_size(gpu, 'max_buffer_length')
             self%max_working_set   = mlx_device_info_size(gpu, 'max_recommended_working_set_size')
         endif
