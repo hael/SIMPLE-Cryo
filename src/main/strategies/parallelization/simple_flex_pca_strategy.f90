@@ -429,7 +429,7 @@ contains
         call survey%new(.false.)
         call allowed%new(survey,params%ncpus,0)
         n = admit_flex(self%plan,allowed%host_bytes(),self%worker,self%master, &
-            &survey%own_footprint_bytes(),process_pool_footprint())
+            &flex_current_bytes(),process_pool_footprint())
         if( n == 0 )then
             write(logfhandle,'(A,I0)') '>>> FLEX_PCA available host bytes=',allowed%host_bytes()
             why = 'flex_pca no lane fits current host headroom. Largest worker term: '// &

@@ -311,7 +311,7 @@
 | `simple_gpu_array_device` | main/mlx/simple_gpu_array_device.f90 | 1 |
 | `simple_gpu_array_mlx` | main/mlx/mlx/simple_gpu_array_mlx.f90 | 3 |
 | `simple_gpu_budget` | main/mlx/simple_gpu_budget.f90 | 21 |
-| `simple_gpu_device` | main/mlx/simple_gpu_device.f90 | 28 |
+| `simple_gpu_device` | main/mlx/simple_gpu_device.f90 | 29 |
 | `simple_gpu_kernel_text` | main/mlx/mlx/simple_gpu_kernel_text.f90 | 0 |
 | `simple_gpu_lifetime_tester` | main/commanders/test/simple_gpu_lifetime_tester.f90 | 13 |
 | `simple_gpu_open` | main/mlx/simple_gpu_open.f90 | 2 |
@@ -401,7 +401,7 @@
 | `simple_manual_picker` | main/pick/simple_manual_picker.f90 | 16 |
 | `simple_manual_picker_tester` | main/pick/simple_manual_picker_tester.f90 | 5 |
 | `simple_map_reduce` | utils/parallel/simple_map_reduce.f90 | 6 |
-| `simple_master_gpu_pass` | main/strategies/parallelization/simple_master_gpu_pass.f90 | 16 |
+| `simple_master_gpu_pass` | main/strategies/parallelization/simple_master_gpu_pass.f90 | 17 |
 | `simple_master_layout` | main/resources/simple_master_layout.f90 | 4 |
 | `simple_matcher_2Dprep` | main/strategies/search/simple_matcher_2Dprep.f90 | 7 |
 | `simple_matcher_3Drec` | main/volume/simple_matcher_3Drec.f90 | 5 |
@@ -451,7 +451,7 @@
 | `simple_neighs` | utils/math/simple_neighs.f90 | 8 |
 | `simple_nlcg_solver` | main/opt/simple_nlcg_solver.f90 | 12 |
 | `simple_nlcg_solver_tester` | main/opt/simple_nlcg_solver_tester.f90 | 23 |
-| `simple_node` | main/resources/simple_node.f90 | 24 |
+| `simple_node` | main/resources/simple_node.f90 | 25 |
 | `simple_nrtxtfile` | fileio/simple_nrtxtfile.f90 | 8 |
 | `simple_nu_filter` | main/nu_filt/simple_nu_filter.f90<br>main/nu_filt/simple_nu_filter_apply.f90<br>main/nu_filt/simple_nu_filter_bank.f90<br>main/nu_filt/simple_nu_filter_envmask.f90<br>main/nu_filt/simple_nu_filter_potts.f90<br>main/nu_filt/simple_nu_filter_state.f90<br>main/nu_filt/simple_nu_filter_stats.f90<br>main/nu_filt/simple_nu_filter_tester.f90 | 153 |
 | `simple_nu_filter_device` | main/nu_filt/simple_nu_filter_device.f90 | 8 |
@@ -630,8 +630,8 @@
 | `simple_refine3D_strategy` | main/strategies/parallelization/simple_refine3D_strategy.f90<br>main/strategies/parallelization/simple_refine3D_strategy_tester.f90 | 99 |
 | `simple_refine3D_workflow_controller` | main/refine3D/simple_refine3D_workflow_controller.f90 | 10 |
 | `simple_relion` | main/star/simple_relion.f90 | 12 |
-| `simple_resource_demand` | main/resources/simple_resource_demand.f90 | 17 |
-| `simple_resource_plan` | main/resources/simple_resource_plan.f90<br>main/resources/simple_resource_plan_tester.f90 | 64 |
+| `simple_resource_demand` | main/resources/simple_resource_demand.f90 | 18 |
+| `simple_resource_plan` | main/resources/simple_resource_plan.f90<br>main/resources/simple_resource_plan_tester.f90 | 66 |
 | `simple_resource_records` | main/resources/simple_resource_records.f90 | 7 |
 | `simple_rnd` | utils/math/simple_rnd.f90<br>utils/math/simple_rnd_tester.f90 | 70 |
 | `simple_sauron` | main/ori/simple_sauron.f90 | 3 |

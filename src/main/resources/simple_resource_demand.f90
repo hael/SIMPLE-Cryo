@@ -1,15 +1,15 @@
 !@descr: what one process of one role needs for one step: named host and device terms
-! A term is fixed, per batch particle or per thread. The terms are sizes the modules that allocate them own; a
-! demand only names and adds them.
+! A term is fixed, per batch particle or per thread, or spare: taken up to its bytes where there is room. The terms
+! are sizes the modules that allocate them own; a demand only names and adds them.
 module simple_resource_demand
 use, intrinsic :: iso_fortran_env, only: int64, real64
 implicit none
 
 public :: byte_sum, byte_product, byte_charge
-public :: demand, DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_PER_THREAD
+public :: demand, DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_PER_THREAD, DEMAND_SPARE
 private
 
-integer, parameter :: DEMAND_FIXED = 1, DEMAND_PER_PTCL = 2, DEMAND_PER_THREAD = 3
+integer, parameter :: DEMAND_FIXED = 1, DEMAND_PER_PTCL = 2, DEMAND_PER_THREAD = 3, DEMAND_SPARE = 4
 integer, parameter :: NAME_LEN = 40
 
 type :: demand
@@ -29,6 +29,7 @@ type :: demand
     procedure :: role_name
     procedure :: host_bytes
     procedure :: device_bytes
+    procedure :: spare_bytes
     procedure :: nterms_held
     procedure :: term
     procedure :: largest_term
@@ -56,7 +57,7 @@ contains
         call self%add_term(name, nbytes, scaling, .false.)
     end subroutine add_host
 
-    ! a device term of nbytes, fixed or per batch particle
+    ! a device term of nbytes, fixed, per batch particle or spare
     subroutine add_device( self, name, nbytes, scaling )
         class(demand),    intent(inout) :: self
         character(len=*), intent(in)    :: name
@@ -104,12 +105,22 @@ contains
         host_bytes = sum_terms(self, .false., nptcls, nthr)
     end function host_bytes
 
-    ! the device bytes of a batch of nptcls particles
+    ! the device bytes of a batch of nptcls particles, the spare ones in full
     integer(int64) function device_bytes( self, nptcls )
         class(demand), intent(in) :: self
         integer,       intent(in) :: nptcls
         device_bytes = sum_terms(self, .true., nptcls, 1)
     end function device_bytes
+
+    ! of the device bytes, those it takes only where there is room
+    integer(int64) function spare_bytes( self )
+        class(demand), intent(in) :: self
+        integer :: i
+        spare_bytes = 0_int64
+        do i = 1, self%nterms
+            if( self%on_device(i) .and. self%scaling(i) == DEMAND_SPARE ) spare_bytes = byte_sum(spare_bytes, self%bytes(i))
+        end do
+    end function spare_bytes
 
     integer function nterms_held( self )
         class(demand), intent(in) :: self

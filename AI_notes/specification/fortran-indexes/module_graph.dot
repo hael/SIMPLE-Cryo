@@ -2932,6 +2932,7 @@ digraph module_graph {
   "simple_final_rec" -> "simple_defs_solve3d";
   "simple_final_rec" -> "simple_final_halfmaps";
   "simple_final_rec" -> "simple_memory_monitor";
+  "simple_final_rec" -> "simple_node";
   "simple_final_rec" -> "simple_parameters";
   "simple_final_rec" -> "simple_refine3d_demand";
   "simple_final_rec" -> "simple_refine3d_fnames";
@@ -2940,7 +2941,6 @@ digraph module_graph {
   "simple_final_rec" -> "simple_sigma2_bootstrap";
   "simple_final_rec" -> "simple_solve3d_utils";
   "simple_final_rec" -> "simple_state_weight_set";
-  "simple_final_rec" -> "simple_syslib";
   "simple_final_rec" -> "simple_vol_pproc_policy";
   "simple_flex_bench" -> "simple_bench_io";
   "simple_flex_bench" -> "simple_core_module_api";
@@ -6309,6 +6309,7 @@ digraph module_graph {
   "simple_refine3D_strategy" -> "simple_matcher_refvol_utils";
   "simple_refine3D_strategy" -> "simple_matcher_smpl_and_lplims";
   "simple_refine3D_strategy" -> "simple_memory_monitor";
+  "simple_refine3D_strategy" -> "simple_node";
   "simple_refine3D_strategy" -> "simple_nu_filter_device";
   "simple_refine3D_strategy" -> "simple_oris";
   "simple_refine3D_strategy" -> "simple_parameters";

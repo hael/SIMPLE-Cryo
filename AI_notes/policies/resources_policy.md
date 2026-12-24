@@ -90,12 +90,23 @@ ratio in the measurement block. Above 1.5, find the missing term, size it beside
 Start with at most one lane per requested team or per five cores when unspecified, at least one on
 a small node. Reduce by one and recompute teams, particles and demands until both host and device
 fit. Try all GPU counts before CPU under `auto`. Keep teams equal and unpinned so the OS can distribute
-physical cores. Charge the master's memory while lanes work. Reserve no concurrent master cores.
+physical cores. Charge the master's host memory while lanes work. Reserve no concurrent master cores.
 
 `resource_plan%charges` applies at initial planning and every admission. On unified memory charge host
 and device together, including the cache. Each GPU share must hold the device charge and reservation
 (`gpu_cache_cap`, one more working set subject to its floor). The [session](mlx_backend_policy.md#5-the-budget-and-what-a-part-logs)
 sets the lower allocator threshold. Reuse the same fit predicates at planning and setup.
+
+On unified memory the master's device steps and the lanes' parts take the device in turn. The master
+closes its pass before the parts start and a lane releases its buffers after its part. Charge the larger
+of the two, never their sum (`charge_master`: the master's device bytes count only beyond the lanes').
+The PCG's cache is a spare term (`DEMAND_SPARE`): it refuses no layout and is granted what the headroom
+leaves, up to `rec_device_cache_bytes`. The master's pass takes the grant as its limit
+(`master_cache_bytes`, `master_gpu_pass%cap_cache`) at the start and at every admission. The native final
+and the startup reconstructions run passes of their own, limited by the device's share alone. A card
+with its own memory gets no such limit. Charge as held at the start only what the process holds beside
+the GPU library's buffers (`host_bytes_held`), since the unified footprint contains them. A FLEX master
+solves on the host and has no device terms. Its plan charges the whole footprint.
 
 | Device | Admission and charge |
 | --- | --- |

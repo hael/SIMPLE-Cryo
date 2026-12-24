@@ -7,7 +7,7 @@ use simple_error,                  only: simple_exception
 use simple_string_utils,           only: int2str
 use simple_cmdline,                only: cmdline
 use simple_parameters,             only: parameters
-use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_PTCL
+use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_SPARE
 implicit none
 #include "simple_local_flags.inc"
 
@@ -215,7 +215,7 @@ contains
         type(allowance) :: allowed
         call survey%new(look_gpu=looks_at_gpu(params))
         call allowed%new(survey, params%ncpus, params%ngpus)
-        call plan_allowed(params, allowed, max(0_int64, survey%own_footprint_bytes()), .false., l_lanes, plan, &
+        call plan_allowed(params, allowed, survey%own_host_bytes(), .false., l_lanes, plan, &
             &survey%gpu_why_not())
         call allowed%kill
         call survey%kill
@@ -234,7 +234,7 @@ contains
         type(allowance) :: allowed
         call survey%new(look_gpu=looks_at_gpu(params))
         call allowed%new(survey, params%ncpus, params%ngpus)
-        call plan_allowed(params, allowed, max(0_int64, survey%own_footprint_bytes()), .true., .false., plan, &
+        call plan_allowed(params, allowed, survey%own_host_bytes(), .true., .false., plan, &
             &survey%gpu_why_not())
         call allowed%kill
         call survey%kill
@@ -293,7 +293,7 @@ contains
         endif
         call survey%new(look_gpu=looks_at_gpu(params))
         call allowed%new(survey, ncores, params%ngpus)
-        call plan_starts_allowed(params, allowed, max(0_int64, survey%own_footprint_bytes()), nstarts, plan)
+        call plan_starts_allowed(params, allowed, survey%own_host_bytes(), nstarts, plan)
         call allowed%kill
         call survey%kill
     end subroutine plan_refine3D_starts
@@ -555,7 +555,7 @@ contains
         call allowed%new(survey, params%ncpus, 0)
         nptcls_part = max(1, (updated_ptcls(params) + plan%parts() - 1) / max(1, plan%parts()))
         call planned_demands(params, nptcls_part, plan%lane_threads(), plan%on_gpu(), plan%on_gpu(), l_lanes, plan%lanes(), &
-            &max(0_int64, survey%own_footprint_bytes()), part_cpu, part_gpu, master, assembly)
+            &survey%own_host_bytes(), part_cpu, part_gpu, master, assembly)
         if( l_lanes )then
             nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, &
                 &assembly)
@@ -687,12 +687,12 @@ contains
             &DEMAND_FIXED)
         if( l_gpu )then
             ! the device solves the halves in turn: one padded working set, its resident vectors, a state's operators
-            ! where it keeps them, and the cache of freed buffers it keeps (at most this; the device's setup clips it
-            ! to what the share leaves)
+            ! where it keeps them, and the cache of freed buffers it keeps (at most this: a plan on shared memory
+            ! grants what is left, and the device's setup clips it to what the share leaves)
             call d%add_device('PCG device', rec_device_peak_bytes(OSMPL_PAD_FAC * box), DEMAND_FIXED)
             call d%add_device('PCG resident vectors', rec_device_resident_bytes(OSMPL_PAD_FAC * box), DEMAND_FIXED)
             call d%add_device('PCG kept operators', rec_device_held_bytes(OSMPL_PAD_FAC * box), DEMAND_FIXED)
-            call d%add_device('PCG MLX cache', rec_device_cache_bytes(OSMPL_PAD_FAC * box), DEMAND_FIXED)
+            call d%add_device('PCG MLX cache', rec_device_cache_bytes(OSMPL_PAD_FAC * box), DEMAND_SPARE)
         else
             call d%add_host('PCG work vectors', nhalves * pcg_host_bytes(int(nvox)), DEMAND_FIXED)
         endif

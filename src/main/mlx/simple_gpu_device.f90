@@ -18,12 +18,14 @@ use mlxf,                          only: mlx_array, mlx_to, mlx_last_error, mlx_
 implicit none
 
 public :: gpu_device, gpu_session, gpu_support_built, release_gpu_cache, release_gpu_buffers, gpu_library_state, set_gpu_library_state
-public :: gpu_memory_now
+public :: gpu_memory_now, gpu_bytes_in_footprint
 private
 
 #ifdef USE_MLX
 ! whether this process has looked at the GPU: every GPU step looks before its first other call into the library
 logical, save :: l_looked                = .false.
+! whether the GPU looked at keeps its buffers in the host's memory
+logical, save :: l_shares_host           = .false.
 ! whether a GPU session opened, or was still open, since the library's cache was last given back: a job that held
 ! none gives nothing back
 logical, save :: l_session_since_release = .false.
@@ -298,6 +300,20 @@ contains
 #endif
     end subroutine gpu_memory_now
 
+    ! the bytes of this process's footprint that are the library's buffers, in use and cached: none where the GPU has
+    ! its own memory or was not looked at. A demand that charges the device's terms leaves them out of what is held
+    integer(int64) function gpu_bytes_in_footprint()
+#ifdef USE_MLX
+        integer(int64) :: peak, active, cached
+#endif
+        gpu_bytes_in_footprint = 0_int64
+#ifdef USE_MLX
+        if( .not. l_shares_host ) return
+        call gpu_memory_now(peak, active, cached)
+        gpu_bytes_in_footprint = max(0_int64, active) + max(0_int64, cached)
+#endif
+    end function gpu_bytes_in_footprint
+
     ! THE SESSION OF A GPU STEP
 
     ! the GPU selected after the default device in effect is saved; status 0, or message says why not (no look at
@@ -453,6 +469,7 @@ contains
         ! the look is counted whole: the process has spoken to the library
         self%ncalls = 1
         l_looked    = .true.
+        l_shares_host = self%shares_host_memory()
 #else
         self%backend      = 'none'
         self%name         = ''

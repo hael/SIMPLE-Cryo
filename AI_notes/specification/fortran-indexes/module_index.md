@@ -8873,6 +8873,7 @@ Uses:
 - `simple_defs_solve3d`
 - `simple_final_halfmaps`
 - `simple_memory_monitor`
+- `simple_node`
 - `simple_parameters`
 - `simple_refine3d_demand`
 - `simple_refine3d_fnames`
@@ -8881,7 +8882,6 @@ Uses:
 - `simple_sigma2_bootstrap`
 - `simple_solve3d_utils`
 - `simple_state_weight_set`
-- `simple_syslib`
 - `simple_vol_pproc_policy`
 
 Public symbols:
@@ -11785,6 +11785,7 @@ Uses:
 - `simple_syslib`
 
 Public symbols:
+- `gpu_bytes_in_footprint` — function
 - `gpu_device` — type
 - `gpu_library_state` — subroutine
 - `gpu_memory_now` — subroutine
@@ -15662,6 +15663,7 @@ Public symbols:
 
 Private symbols:
 - `assemble_at_once` — function
+- `cap_cache` — subroutine
 - `close` — subroutine
 - `expect_rec_device` — subroutine
 - `hold_rec_operators` — subroutine
@@ -17414,6 +17416,7 @@ Uses:
 
 Public symbols:
 - `allowance` — type
+- `host_bytes_held` — function
 - `node` — type
 
 Private symbols:
@@ -17437,7 +17440,7 @@ Private symbols:
 - `new` — subroutine
 - `new_allowance` — subroutine
 - `new_described` — subroutine
-- `own_footprint_bytes` — function
+- `own_host_bytes` — function
 - `print` — subroutine
 - `print_allowance` — subroutine
 
@@ -25888,6 +25891,7 @@ Uses:
 - `simple_matcher_refvol_utils`
 - `simple_matcher_smpl_and_lplims`
 - `simple_memory_monitor`
+- `simple_node`
 - `simple_nu_filter_device`
 - `simple_oris`
 - `simple_parameters`
@@ -26148,6 +26152,7 @@ Private symbols:
 - `nterms_held` — function
 - `role_name` — function
 - `scaled` — function
+- `spare_bytes` — function
 - `sum_terms` — function
 - `term` — subroutine
 
@@ -26210,6 +26215,7 @@ Private symbols:
 - `assembling` — function
 - `assert_shares_fit` — subroutine
 - `batch_size` — function
+- `charge_master` — subroutine
 - `charges` — subroutine
 - `check_case` — subroutine
 - `describe` — function
@@ -26223,6 +26229,7 @@ Private symbols:
 - `lane_threads` — function
 - `lanes` — function
 - `make_case` — subroutine
+- `master_cache_bytes` — function
 - `master_threads` — function
 - `new` — subroutine
 - `on_gpu` — function

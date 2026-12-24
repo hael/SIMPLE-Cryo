@@ -5,7 +5,7 @@ use simple_test_utils
 use simple_node,            only: node
 use simple_master_layout,   only: run_master_threads => master_threads, ptcl_buffer_share
 use simple_syslib,          only: get_node_mem_total_bytes
-use simple_resource_demand, only: DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_PER_THREAD
+use simple_resource_demand, only: DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_PER_THREAD, DEMAND_SPARE
 implicit none
 
 integer(int64), parameter :: GB = 1000000000_int64
@@ -951,9 +951,13 @@ contains
         call described%kill
     end subroutine test_children_insert_band
 
-    ! On unified memory the master's device work is host memory: 20 GB of it beside its 4 GB and the M5's lanes of
-    ! 22.5 GB. 60 GB of headroom admits one lane (46.5 GB), not two (69 GB); 46.5 GB exactly admits one, a byte less none
+    ! On unified memory the master's device work is host memory, taken in turn with the lanes': 4 GB of host and 20 GB of
+    ! device beside lanes of 20.5 GB of host and 2 GB of device. 60 GB of headroom admits one lane (44.5 GB), not two
+    ! (65 GB); 44.5 GB exactly admits one, a byte less none. A spare 10 GB of cache takes what is left and refuses no
+    ! lane: nothing at 44.5 GB, 5.5 GB at 50 GB, all of it beside three lanes (85.5 GB) at 100 GB. A master with less
+    ! device work than its lanes is charged none; a device with its own memory sets the master no limit
     subroutine test_admission_master_device()
+        integer(int64), parameter :: ONE_LANE = 44500000000_int64
         type(resource_plan) :: plan
         type(allowance)     :: allowed
         type(demand)        :: part, master
@@ -964,11 +968,45 @@ contains
         call plan_most(plan, allowed, part, master, .true.)
         call assert_true(plan%fits(), 'the M5 plans with the master''s device work')
         n = plan%admit(60_int64 * GB, part, part, master, 1.0, 1.0)
-        call assert_int(1, n, '60 GB of headroom admits one lane beside the master''s 24 GB')
-        n = plan%admit(46500000000_int64, part, part, master, 1.0, 1.0)
-        call assert_int(1, n, 'the master and one lane fit 46.5 GB exactly')
-        n = plan%admit(46500000000_int64 - 1_int64, part, part, master, 1.0, 1.0)
+        call assert_int(1, n, '60 GB of headroom admits one lane beside the master')
+        n = plan%admit(ONE_LANE, part, part, master, 1.0, 1.0)
+        call assert_int(1, n, 'the master and one lane fit 44.5 GB exactly')
+        n = plan%admit(ONE_LANE - 1_int64, part, part, master, 1.0, 1.0)
         call assert_int(0, n, 'a byte less admits none')
+        call assert_true(master%spare_bytes() == 0_int64, 'a fixed device term is not spare')
+        call master%add_device('PCG MLX cache', 10_int64 * GB, DEMAND_SPARE)
+        call assert_true(master%device_bytes(0) == 30_int64 * GB, 'the record holds the spare cache in full')
+        call assert_true(master%spare_bytes() == 10_int64 * GB, 'the cache is spare')
+        call plan_most(plan, allowed, part, master, .true.)
+        n = plan%admit(ONE_LANE, part, part, master, 1.0, 1.0)
+        call assert_int(1, n, 'the cache takes no lane')
+        call assert_true(plan%master_cache_bytes() == 0_int64, 'and none is left for it')
+        n = plan%admit(50_int64 * GB, part, part, master, 1.0, 1.0)
+        call assert_int(1, n, '50 GB admits one lane')
+        call assert_true(plan%master_cache_bytes() == 5500000000_int64, 'and leaves 5.5 GB of cache')
+        n = plan%admit(100_int64 * GB, part, part, master, 1.0, 1.0)
+        call assert_int(3, n, '100 GB admits three lanes')
+        call assert_true(plan%master_cache_bytes() == 10_int64 * GB, 'and the whole cache')
+        call plan_most(plan, allowed, part, master, .true.)
+        call assert_shares_fit(plan, allowed, 'the M5 with the master''s device work')
+        call plan%kill
+        call part%kill
+        call master%kill
+        call allowed%kill
+        ! 1 GB of device work beside three lanes of 2 GB
+        call make_case(30, 103079215104_int64, 0_int64, 1, 77800000000_int64, .true., 0, -1, allowed, part, master)
+        call master%add_device('PCG device', GB, DEMAND_FIXED)
+        call plan_most(plan, allowed, part, master, .true.)
+        call assert_true(plan%charged_master == 4_int64 * GB, 'device work within the lanes'' adds nothing')
+        call plan%kill
+        call part%kill
+        call master%kill
+        call allowed%kill
+        call make_case(96, 256_int64 * GB, 0_int64, 1, 51324859187_int64, .false., 0, -1, allowed, part, master)
+        call master%add_device('PCG MLX cache', 10_int64 * GB, DEMAND_SPARE)
+        call plan_most(plan, allowed, part, master, .true.)
+        call assert_true(plan%charged_master == 4_int64 * GB, 'a device with its own memory: the host bytes alone')
+        call assert_true(plan%master_cache_bytes() == -1_int64, 'and no limit on the master''s cache')
         call plan%kill
         call part%kill
         call master%kill

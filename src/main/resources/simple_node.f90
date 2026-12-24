@@ -7,7 +7,7 @@ use simple_string,                 only: string
 use simple_gpu_device,             only: gpu_device
 implicit none
 
-public :: node, allowance
+public :: node, allowance, host_bytes_held
 private
 
 type :: node
@@ -19,6 +19,7 @@ type :: node
     integer(int64)                :: mem_total    = -1 ! physical memory (bytes)
     integer(int64)                :: mem_in_use   = -1 ! memory in use on the node at the survey (bytes)
     integer(int64)                :: footprint    = -1 ! this process's footprint at the survey (bytes)
+    integer(int64)                :: held         = 0  ! of it, what is not the GPU library's buffers (bytes)
     integer(int64)                :: lanes        = 0  ! what this process's waiting lanes hold at the survey (bytes)
     integer(int64)                :: cgroup_left  = -1 ! headroom under the finite cgroup limits; -1 none
     integer(int64)                :: gpu_mem      = -1 ! the memory a process may plan with on the GPU (bytes)
@@ -36,7 +37,7 @@ type :: node
     procedure :: new_described
     procedure :: ncpus
     procedure :: mem_total_bytes
-    procedure :: own_footprint_bytes
+    procedure :: own_host_bytes
     procedure :: headroom_bytes
     procedure :: gpus_usable
     procedure :: gpu_memory_bytes
@@ -93,6 +94,7 @@ contains
         self%mem_total   = get_node_mem_total_bytes()
         self%mem_in_use  = get_node_mem_in_use_bytes()
         self%footprint   = get_current_footprint_bytes()
+        self%held        = host_bytes_held()
         self%lanes       = process_pool_footprint()
         self%cgroup_left = get_cgroup_headroom_bytes(kind)
         self%cgroup_kind = int(kind)
@@ -151,11 +153,12 @@ contains
         mem_total_bytes = self%mem_total
     end function mem_total_bytes
 
-    ! this process's footprint at the survey (bytes); -1 unknown
-    integer(int64) function own_footprint_bytes( self )
+    ! what this process held at the survey beside the GPU library's buffers (bytes), which a demand charges as the
+    ! device's; 0 when it could not be read
+    integer(int64) function own_host_bytes( self )
         class(node), intent(in) :: self
-        own_footprint_bytes = self%footprint
-    end function own_footprint_bytes
+        own_host_bytes = self%held
+    end function own_host_bytes
 
     ! the memory this process may still use: the node's free memory, or less under a finite cgroup limit, plus
     ! what the process itself and its waiting lanes, which run its parts, already hold; -1 when the node's memory could not be read
@@ -264,6 +267,7 @@ contains
         self%mem_total    = -1
         self%mem_in_use   = -1
         self%footprint    = -1
+        self%held         = 0
         self%lanes        = 0
         self%cgroup_left  = -1
         self%gpu_mem      = -1
@@ -277,6 +281,13 @@ contains
         self%gpu_unified  = .false.
         self%exists       = .false.
     end subroutine kill
+
+    ! what this process holds now beside the GPU library's buffers (bytes); 0 when it could not be read
+    integer(int64) function host_bytes_held()
+        use simple_gpu_device, only: gpu_bytes_in_footprint
+        use simple_syslib,     only: get_current_footprint_bytes
+        host_bytes_held = max(0_int64, get_current_footprint_bytes() - gpu_bytes_in_footprint())
+    end function host_bytes_held
 
     ! ---------------- allowance ----------------
 

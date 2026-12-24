@@ -27,20 +27,22 @@ type :: master_gpu_pass
     type(gpu_budget)                     :: budget
     type(gpu_traffic)                    :: traffic
     type(gpu_session)                    :: session
-    class(rec_device),       allocatable :: rec                    ! the PCG's device, lent to the assembly
-    class(projector_device), allocatable :: proj                   ! the reprojection model's device, lent to the model
-    class(nu_filter_device), allocatable :: nu                     ! the nonuniform filter's device, lent to the assembly
-    integer(int64)                       :: rec_held     = 0_int64 ! the PCG's resident bytes held in the budget
-    integer(int64)                       :: ops_held     = 0_int64 ! the bytes of the operators the PCG's device keeps
+    class(rec_device),       allocatable :: rec                     ! the PCG's device, lent to the assembly
+    class(projector_device), allocatable :: proj                    ! the reprojection model's device, lent to the model
+    class(nu_filter_device), allocatable :: nu                      ! the nonuniform filter's device, lent to the assembly
+    integer(int64)                       :: rec_held     = 0_int64  ! the PCG's resident bytes held in the budget
+    integer(int64)                       :: ops_held     = 0_int64  ! the bytes of the operators the PCG's device keeps
+    integer(int64)                       :: cache_cap    = -1_int64 ! a planned layout's limit on the library's cache, kept over the passes; -1 none
     integer                              :: rec_padded   = 0
-    integer                              :: rec_proven   = 0       ! the size a PCG device last opened with, kept over the passes
+    integer                              :: rec_proven   = 0        ! the size a PCG device last opened with, kept over the passes
     logical                              :: l_open       = .false.
-    logical                              :: l_log        = .false. ! the key asks for the GPU: the pass writes its lines
-    logical                              :: l_told       = .false. ! the pass has logged its fall back to the host
-    logical                              :: l_rec_made   = .false. ! the PCG's device was asked for in this pass
-    logical                              :: l_proj_tried = .false. ! the projector was asked for in this pass
-    logical                              :: l_nu_tried   = .false. ! the filter's device was asked for in this pass
+    logical                              :: l_log        = .false.  ! the key asks for the GPU: the pass writes its lines
+    logical                              :: l_told       = .false.  ! the pass has logged its fall back to the host
+    logical                              :: l_rec_made   = .false.  ! the PCG's device was asked for in this pass
+    logical                              :: l_proj_tried = .false.  ! the projector was asked for in this pass
+    logical                              :: l_nu_tried   = .false.  ! the filter's device was asked for in this pass
   contains
+    procedure :: cap_cache
     procedure :: open
     procedure :: is_open
     procedure :: log_fallback
@@ -61,6 +63,13 @@ end type master_gpu_pass
 
 contains
 
+    ! the library's cache limited to nbytes in the passes opened from now on, a negative one: by the device alone
+    subroutine cap_cache( self, nbytes )
+        class(master_gpu_pass), intent(inout) :: self
+        integer(int64),         intent(in)    :: nbytes
+        self%cache_cap = nbytes
+    end subroutine cap_cache
+
     ! the step's route under key, one look at the node and, on the GPU route, the session; a route the key requires
     ! and cannot have stops. A second open of an open pass does nothing. nshare: the processes whose passes of this
     ! kind use the device at once, where the states' lanes assemble side by side (absent: this one alone)
@@ -76,7 +85,8 @@ contains
         ! the master runs alone while its step runs: no part shares the device then
         nsharers = 1
         if( present(nshare) ) nsharers = max(1, nshare)
-        call open_gpu_route(key, .false., nsharers, self%route, self%budget, self%traffic)
+        call open_gpu_route(key, .false., nsharers, self%route, self%budget, self%traffic, &
+            &cache_cap=self%cache_cap)
         if( self%route%on_gpu() )then
             call self%session%new(status, message)
             if( status /= 0 ) call self%route%fall_back(message)

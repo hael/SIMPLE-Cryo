@@ -910,7 +910,7 @@ contains
         use simple_qsys_funs,      only: qsys_declare_part_finished
         use simple_gpu_budget,     only: gpu_share_count
         use simple_memory_monitor, only: mem_report, memory_sample, mem_span_begin, mem_span_end
-        use simple_syslib,         only: get_current_footprint_bytes
+        use simple_node,           only: host_bytes_held
         class(cmdline), intent(inout) :: cline
         type(rec_state_outcome), allocatable :: made(:)
         real,                    allocatable :: nu_align_lps(:)
@@ -941,7 +941,7 @@ contains
         endif
         call take_dealt_state(params, state)
         if( L_BENCH_GLOB ) t_tot = tic()
-        held = get_current_footprint_bytes()
+        held = host_bytes_held()
         call mem_span_begin
         call mem_report('state.assembly.begin', boundary=.true.)
         ! the lanes that assemble at once share the card
@@ -2350,6 +2350,9 @@ contains
         nthr_glob = self%nthr_master
         allocate(self%lanes)
         call self%plan%fill_lanes(self%lanes)
+        ! the master's device steps keep the cache the plan leaves them
+        if( .not. allocated(self%gpu_pass) ) allocate(self%gpu_pass)
+        call self%gpu_pass%cap_cache(self%plan%master_cache_bytes())
         write(logfhandle,'(A)') log_item('RESOURCES', self%plan%describe())
         call write_resources_plan(params%startit, self%plan%describe(), self%plan%master_threads())
     end subroutine apply_plan
@@ -2367,6 +2370,9 @@ contains
             THROW_HARD(why)
         endif
         call self%plan%fill_lanes(self%lanes)
+        ! the master's device steps keep the cache the plan leaves them
+        if( .not. allocated(self%gpu_pass) ) allocate(self%gpu_pass)
+        call self%gpu_pass%cap_cache(self%plan%master_cache_bytes())
         write(logfhandle,'(A)') log_item('RESOURCES', self%plan%describe())
         call write_resources_plan(iter, self%plan%describe(), self%plan%master_threads())
     end subroutine admit_lanes
@@ -2395,7 +2401,7 @@ contains
     subroutine distr_execute_iteration(self, params, build, cline, converged)
         use simple_memory_monitor,   only: mem_report, mem_monitor_is_enabled, memory_sample, mem_span_begin, mem_span_end
         use simple_resource_records, only: measured_kind
-        use simple_syslib,           only: get_current_footprint_bytes
+        use simple_node,             only: host_bytes_held
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(inout) :: params
         type(builder),                  intent(inout) :: build
@@ -2416,7 +2422,7 @@ contains
         if( L_BENCH_GLOB ) self%bench%t_model = tic()
         if( mem_monitor_is_enabled() ) call mem_report('iter.'//int2str(iter)//'.reprojection.begin', boundary=.true.)
         iter_peak = -1_int64
-        iter_held = get_current_footprint_bytes()
+        iter_held = host_bytes_held()
         call mem_span_begin
         call materialize_reprojection_model_master(self, params, cline, build, dev_peak, dev_cache)
         if( L_BENCH_GLOB ) self%bench%rt_model = toc(self%bench%t_model)

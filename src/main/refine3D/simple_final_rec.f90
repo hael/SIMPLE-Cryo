@@ -1,7 +1,7 @@
 !@descr: the shared final all-particle reconstruction at native sampling
 module simple_final_rec
 use simple_memory_monitor,         only: mem_report, memory_sample, mem_span_begin, mem_span_end
-use simple_syslib,                 only: get_current_footprint_bytes
+use simple_node,                   only: host_bytes_held
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_commanders_api
 use simple_parameters,       only: parameters
@@ -91,7 +91,7 @@ contains
             if( final_automsk == 'nu' ) call retain_final_nu_envelopes(params%nstates)
         endif
         write(logfhandle,'(A,I0)') '>>> FINAL PCG COLD-SOLVE ITERATION BUDGET: ', cline_final%get_iarg('maxits_rec')
-        final_held = get_current_footprint_bytes()
+        final_held = host_bytes_held()
         call mem_report('final.native.begin', boundary=.true.)
         call mem_span_begin
         call xrec3D%execute(cline_final)
