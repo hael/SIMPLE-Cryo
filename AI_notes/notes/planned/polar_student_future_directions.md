@@ -1,68 +1,51 @@
 # Polar students: directions beyond the supervised assignment
 
 Status, 2026-12-17. Section 7.5 records the bgal experiments and the proposed nine-dataset evaluation.
+Section 8, added 2026-12-24, narrows section 7 and turns to the student inside solve3D.
+Sections 1, 3 and 4 were closed on 2026-12-25.
 The other open ideas remain exploratory. Base: `5c9de89d7` (first written 2026-11-12 on
 `f2e907c24`). The supervised 2D student is `completed/class_student_2D.md`; the 3D student is
 `docs/algorithms/pose_student.md`. Each open idea lists what it would give, what it needs, the pitfalls, and the
 first measurement that would decide whether to pursue it. Settled ideas keep their section number, cut to a short
 record, because completed and rejected notes cite them by number.
 
+## What the students are for
+
+(Hans, 2026-12-25.) The CNN students exist to cut the exhaustive search when a solution is extended to particles it
+has not seen: new particles sorted into the classes of a 2D solution, or given poses against a 3D one. The network
+does not give the answer. It gives each particle a short list of classes or directions, and an alignment over the
+shift disk against that list alone gives the class or pose and the shift. Every idea below is judged by that use:
+whether the list holds the search's answer, how short it is, and what the alignment over it costs.
+
+That alignment is the route's main cost: 0.5 to 1.2 ms per particle for the class student and 3.2 to 5.0 ms for the
+pose student, against 0.1 to 0.3 ms for the class student's prediction. It is the polar shift search of the classic
+modes and runs on the host. The 2D and 3D searches score on the card under `mlx=yes`; the students' alignment does
+not yet. Moving it there is expected to remove most of the cost. That is not built and not measured.
+
 | Section | Idea | Where it stands |
 |---|---|---|
-| 1 | Rotation-invariant embeddings from the HHCNN | Open, not tried. |
+| 1 | Rotation-invariant embeddings from the HHCNN | Not pursued 2026-12-25, nothing measured. Replaced by [2D analysis at scale](solve2D_at_scale.md). |
 | 2 | A shift-robust front end | Settled 2026-11-18: no front end. Both students align after prediction; a learned centring network was rejected. |
-| 3 | Generative models of the polar transform | Open, not tried. A related denoised-particle objective was removed from the code on 2026-10-01. |
-| 4 | The angle cap in the polar machinery | Open; its measurement has not been run. |
+| 3 | Generative models of the polar transform | Not pursued 2026-12-25, nothing measured. A related denoised-particle objective was removed from the code on 2026-10-01. |
+| 4 | The angle cap in the polar machinery | Closed 2026-12-25 on a bgal measurement: larger rings gave nothing in `solve3D`, a smaller one lost little. A cap where the ring is oversampled is not measured. |
 | 5 | The continuous machinery after prediction | Open; not measured. |
 | 6 | The candidate list as a neighbourhood | Adopted by both students. |
 | 7 | Common lines inside the network | Shared-volume templates improved bgal shortlists in three seeds. The [nine-dataset plan](#nine-dataset-evaluation-plan) tests repeatability, search cost and encoder transfer. |
+| 8 | Where learning pays; the student inside solve3D | Added 2026-12-24. Learned registration of particle sets, and pretraining as a route to it, are set aside. Open: the rebuild test, the row-count curve and a warm start between stages. |
 
-## 1. Rotation-invariant embeddings from the HHCNN
+## 1. Rotation-invariant embeddings from the HHCNN — not pursued
 
-**The observation.** The network is rotation-equivariant along the angle. Its convolutions are circular on
-the half ring with the conjugate wrap, and its gate and ring pooling act pointwise. The readout takes the
-angular Fourier coefficients F_ch,band(m) of its map (orders m = 0 to 16, eight channels by eight ring
-bands). An in-plane rotation by α multiplies F(m) by exp(-i m α). Invariant summaries follow:
-- **power invariants** |F(m)|^2: about 1,100 numbers, cheap, but blind to the relative phase between
-  orders;
-- **bispectrum-type invariants** F(m1) F(m2) F*(m1 + m2) over chosen triples: complete up to rotation, and
-  without bias from Gaussian noise in expectation. The cryo-EM literature uses bispectrum invariants with
-  steerable PCA for class averaging (ASPIRE); here they would be taken on learned feature maps;
-- **the class posterior** of a trained student: invariant by construction (the readout maximises over
-  rotations), but limited to the teacher's classes.
+**Not pursued (Hans, 2026-12-25); nothing was measured.** The idea was a per-particle vector unchanged by in-plane
+rotation, taken from the network's angular harmonics (their powers or bispectrum triples) or from a trained
+student's class scores, to cluster particles without alignment and to find views the classes lack. The reason it
+is dropped: the clustering is already mapped onto the particles, and a set of features per particle for millions
+of them has no consumer. The plan that replaces it looks for missing views on aligned particles, with
+`cls_expansion` inside each class, and joins `solve2D`, the class student, class expansion and local 2D refinement:
+[solve2D_at_scale.md](solve2D_at_scale.md).
 
-**Three ways to obtain one.**
-1. *From a trained student* (comes almost free with the 2D student). Uses: novelty detection in the
-   stream (a confident-nowhere particle far from every template is a view the pool lacks, and a group of
-   them is the signal to add classes); splitting a class whose members' embeddings are bimodal; merging
-   classes whose member clouds overlap; a per-particle fit score beside `cavg_quality`.
-2. *Fixed invariants without training.* Bispectrum invariants of the polar Fourier rings, compressed by
-   PCA. Use: class proposals for millions of particles by mini-batch k-means or a nearest-neighbour graph,
-   to seed solve2D instead of random references. The cost is linear: at the 3D student's 670 particles
-   per second, a million particles in about 25 minutes on 24 threads.
-3. *Self-supervised training of the HHCNN* (contrastive). Two augmented copies of one particle (rotation,
-   shift, noise, another defocus's CTF) map to the same invariant vector, and different particles apart.
-   Rotation invariance comes from the architecture; shift and CTF invariance are learned. The data sets of
-   millions of particles supply the volume this needs. Section 7 argues for the opposite design: features
-   that rotate with the particle and are tied to 3D through common lines.
-
-**Pitfalls.**
-- **The CTF.** Untrained invariants of CTF-multiplied data cluster by defocus. Option 2 needs phase
-  flipping or Wiener filtering first; options 1 and 3 learn around it.
-- **Shift.** The readout invariants are not shift-invariant, since the network sees complex Fourier values
-  whose phases move with a shift.
-- **Mirror.** The 2D search treats a class and its reflection as distinct. In the HHCNN's mirror convention,
-  reflection conjugates each angular harmonic. Its power is identical for the two images, even when the order
-  m is recorded. To distinguish them, retain a phase-sensitive quantity such as the imaginary part of a complex
-  bispectrum triple, which changes sign under reflection.
-- **Invariants discard angular structure.** The pose student's first head pooled rotation-invariant
-  statistics (harmonic magnitudes among them) and was replaced because it lost the angular structure that
-  tells views apart (`docs/algorithms/pose_student.md`, the readout). Power invariants carry the same risk for
-  clustering.
-
-**First measurement.** On the fixed 2D teachers of the supervised plan: do clusters in embedding space
-reproduce the teacher's classes (adjusted Rand index), and does the distance to the assigned template
-predict which held-out assignments are wrong?
+Two facts for anyone who reopens it. The readout's invariants move with a shift, and the shift-invariant front ends
+of section 2 learned almost nothing. The pose student's first head pooled rotation-invariant statistics and was
+replaced because it lost the angular structure that tells views apart (`docs/algorithms/pose_student.md`).
 
 ## 2. A shift-robust front end — settled
 
@@ -82,38 +65,73 @@ The measurements behind it (2026-11-13): the real sets' picking error has a medi
 percentile of 16 to 22 Å; classical centring brought 19% of trpv1's picks within 3 Å of the converged shift; the
 full polar search reached 36% after three passes, against 69% between two converged solve2D runs.
 
-## 3. Generative models of the polar transform
+**What this settles.** The shift is not cured before the network; it is searched after it, over the short list
+alone. That is the intended use of the students ("What the students are for", above), not a workaround. The cost of
+that search is what remains to cut: by refining fewer candidates
+([student_align_pruning.md](student_align_pruning.md)) and by running it on the card.
 
-A network that predicts the clean polar Fourier transform of a particle at its read-out pose could serve
-two purposes:
-- **denoising for alignment:** match against a denoised particle and keep the noise model for the
-  likelihood;
-- **shift-invariant registration by design:** align raw particles to their own generated clean version.
+## 3. Generative models of the polar transform — not pursued
 
-It needs:
-- a decoder, which the HHCNN has not, and a loss that respects the Euclidean objective's noise model;
-- a guard against the model's own reference bias, for example training on one half and applying it to the
-  other.
+**Not pursued (Hans, 2026-12-25); nothing was measured.** The idea was a network that predicts a particle's clean
+polar Fourier transform at its read-out pose, for two uses. The reasons are arguments, not measurements:
+- **Aligning a raw particle to its own generated clean copy** asks the network to see through the shift first.
+  Section 2 settled that: the shift is searched after prediction, and the centre student's measured ceiling left
+  nothing to gain from a better start.
+- **Matching a denoised particle** adds no information where the noise model holds. Under the sigma2 whitening and
+  the Euclidean objective, matching the raw particle is the matched filter, so a linear denoiser changes nothing. A
+  nonlinear one adds only a prior, which here is the references: a clean copy rendered at the predicted pose is close
+  to the reference itself, and aligning to it is reference bias.
+- **It does not serve the students' use** ("What the students are for"): a decoder neither shortens the candidate
+  list nor cheapens the alignment over it.
 
-**Related history.** Alignment against denoised particles existed in another form: `denoise_project` with the
-hybrid objective `objfun_den`, removed from the code on 2026-10-01 (`rejected/denoise_project_flex3d_generative.md`;
-no measured verdict is recorded there). ARCHER ([arXiv 2608.22029](https://arxiv.org/abs/2608.22029)) feeds a
-denoised copy of each particle to its pose network; the measured gain was confined to fine precision (median error
-5.07° against 5.22° on held-out simulated proteins, the fraction within 15° unchanged).
+What exists in its place: `cls_expansion` gives each particle's pre-image from a CTF- and noise-weighted low-rank
+model of its class, and the shared feature volume of section 7 generates the templates from one learned volume.
 
-**First measurement.** Whether polar alignment of denoised particles against the same references beats raw
-alignment, on truth-pose simulated data at the SNR of the fixed sets.
+**Related history.** Alignment against denoised particles existed as `denoise_project` with the hybrid objective
+`objfun_den`, removed from the code on 2026-10-01 (`rejected/denoise_project_flex3d_generative.md`; no measured
+verdict is recorded there). ARCHER ([arXiv 2608.22029](https://arxiv.org/abs/2608.22029)) feeds a denoised copy of
+each particle to its pose network; the measured gain was confined to fine precision (median error 5.07° against
+5.22° on held-out simulated proteins, the fraction within 15° unchanged).
 
-## 4. The angle cap in the polar machinery
+**What would reopen it.** A denoiser pretrained across data sets, for the start of a de novo run where the references
+and the noise model are still wrong. No student can be trained there, so that is another project.
 
-The student caps its network's half ring at twice the band's angular sampling limit (2 π k_max). bgal
-trained twice as fast with its reads inside the seed spread, and the student lost accuracy at 1 π k_max.
-The polar calculator still sizes its half ring from the mask (`magic_pftsz`), which oversamples a
-low-pass band 2 to 3 times at the native box. On cropped solve3D stages it lands near 1 π k_max, where the
-student failed. This was raised with Cyril on 2026-11-11.
+## 4. The angle cap in the polar machinery — measured, closed
 
-**First measurement.** A refine3D stage at a fixed crop with the calculator's half ring at 1, 1.5 and
-2 π k_max: the search's accuracy against truth poses and its time.
+**Closed 2026-12-25 on a measurement (Hans).** The worry was that the polar calculator's half ring is too small on
+cropped stages. The calculator sizes it from the cropped mask radius alone (`magic_pftsz`, π times the radius), where
+the student takes twice π k_max and lost accuracy at 1 π k_max. By that rule bgal's ring runs from about 76 angles
+at stage 1 of `solve3D` (box 88, 1.7 π k_max) to about 138 at stage 8 (box 162, 0.54 π k_max, which is critical
+sampling for an object of the mask's size).
+
+Measured: whole bgal `solve3D` runs (5,513 particles, D2, `mlx=yes`, three parts of ten threads) on the M5 at
+`f45f2bf2a`, with `pftsz` given on the command line and so held for every stage, three seeds per ring size. The
+final FSC curve is read at the full box.
+
+| Half ring (angles) | Wall time (s), mean | Mean FSC, 8 to 4 Å [range] | FSC 0.143 (Å), whole shell |
+| --- | --- | --- | --- |
+| 76 | 91 | 0.6948 [0.6939, 0.6955] | 4.08 |
+| default (76 to 138) | 99 | 0.7003 [0.6980, 0.7019] | 4.08 |
+| 216 | 109 | 0.7027 [0.6995, 0.7048] | 4.08 |
+| 256 | 116 | 0.7007 [0.7004, 0.7011] | 4.08 |
+| 384 | 126 | 0.7002 [0.6998, 0.7004] | 4.08 |
+
+- **More angles give nothing.** The three larger rings lie inside or across the default's range and cost 10, 17 and
+  27% more time.
+- **Fewer angles lose a little.** At 76 angles the late stages have about half the default's ring, and all three
+  runs fall below all three default runs, by 0.005 in mean FSC. The measurement can see a loss, and the default
+  is on the right side of it.
+- **Why the student's loss did not carry over.** The calculator's correlations are linear, and `solve3D` refines
+  the in-plane angle continuously after the grid search (improved for 99.6% of particles in a last-stage iteration).
+  The network applies a pointwise gate to each ring, which a critically sampled ring does not support.
+
+Three seeds on one data set, one route: a lead. The resolution in whole shells does not separate any ring size,
+the control included; only the curve's mean does. The runs, their launchers and the two collectors are on the M5 under
+`~/agent_runs/pftsz_cap`.
+
+**Not measured.** The other direction, a cap where the ring is oversampled: runs at the native box with a low-pass
+limit far below Nyquist, and the students' alignment at the full box. In `solve3D` the crop follows the band, so
+there is little to cap; the smaller ring was not faster there.
 
 ## 5. The continuous machinery after prediction
 
@@ -517,6 +535,9 @@ row restricted to the shortlist, at no extra cost.
   particles must keep receiving full dense rows.
 - It does not widen a broad teacher, which is the same likelihood; it only adds rows. It would follow step 1.
 
+*2026-12-24: steps 2 and 3 below are not pursued as a route to a general registration machine; see
+[8.2](#82-learned-registration-of-particle-sets-set-aside). The text is kept as the record of the proposal.*
+
 **2. Pretraining across molecules.** Train a shared line encoder on particles simulated from many EMDB maps,
 with known poses, real CTFs and measured noise spectra. Fit one feature volume per map. A common pixel size and
 real-space box after masking and padding or cropping give each ring the same spatial frequency across maps.
@@ -589,3 +610,133 @@ This tests whether the learned term helps the solver reach the correct solution 
 **First measurement.** Step 1 of 7.5. Shortlist inclusion at fixed lengths against the radial control tests
 sharing a volume. Against today's HHCNN, with the unseen maps, it decides whether the proposed student earns a
 trial in its place.
+
+## 8. Where learning pays: the 2026-12-24 review, and the student inside solve3D
+
+Added 2026-12-24 from a discussion between Hans and Claude. It reports no new measurement: every figure is quoted
+from the note linked beside it, and the code was read at `9fcb51d3d`. It narrows section 7. Learning across
+molecules is set aside as a route to a general registration machine (8.2). One question about generalization is
+kept (8.3), and the student's next use is inside the stages of solve3D and on large sets (8.4).
+
+### 8.1 Two problems, kept apart
+
+- **Matching against a map.** Given a map, each particle is scored on its own. The physical likelihood is the best
+  score (7.7), so a network can only approach it at lower cost. The pose student does this, and its line encoder
+  suits it. Attention between the lines of one particle would break the proposition of the
+  [introduction](pose_student_line_encoder_intro.md#4-consistency-with-the-projection-slice-theorem), because a
+  line's neighbours depend on the particle's whole orientation.
+- **Registering a set with no map.** A single image has no orientation: the answer is defined only up to a global
+  rotation and the hand, so it is a property of the set. One pair of particles is near chance on its common line
+  (7.7). The images must therefore exchange information, either through a shared volume, which is SIMPLE's
+  probabilistic search with reconstruction, or directly by attention between images.
+
+### 8.2 Learned registration of particle sets: set aside
+
+**What exists.** Two papers were read on 2026-12-24 through page summaries; their figures were not checked against
+the papers' tables.
+
+- CryoFastAR (arXiv 2506.05864) predicts poses in one pass. A ViT-Large reads real-space 128 by 128 images with no
+  CTF input. Cross-attention gathers the other views into one reference view, and every pose is expressed relative
+  to it. Training used about 113,600 structures from the PDB with 100 simulated projections each, sets of 2 to 32
+  views, noise down to a signal-to-noise ratio of 0.1, and 32 GPUs for about three weeks. Inference reads 128 views
+  per pass. On real data its poses still go through CryoSPARC refinement, its speed is about 3.3 times
+  CryoSPARC's, and its accuracy on the 50S ribosome is well below the baselines'.
+- The polar transformer (arXiv 2506.11283) aligns and averages sets of images in the plane. Its attention runs over
+  image pairs and all relative in-plane angles and learns to group images by viewing direction; no common line
+  enters the network. It was trained on 5,000 structures and tested on 100 others, which shows that small polar
+  networks trained across molecules carry over to unseen ones for that 2D task.
+
+**Why it is not pursued.** Hans: SIMPLE solves this problem from random starts in a few minutes, with no training.
+The pose space grows exponentially with the number of images, but the search is not over that space:
+
+- the unknown is the volume, which has a few hundred independent values at low resolution, and given a volume
+  every pose follows image by image;
+- thousands of images constrain those values, so a volume from random orientations already carries a bias that
+  matching amplifies;
+- starting at low resolution keeps the landscape smooth, and probabilistic assignment avoids early commitment.
+
+A network that removes the iteration and the explicit volume has to learn from data what they supply, hence the
+training cost. A network that keeps them, the unrolled loop of step 3 in 7.5, has little left to learn: with an
+identity encoder that loop is the existing ab initio search. Steps 2 and 3 of 7.5 are therefore not pursued as a
+way to a general registration machine. Their text is kept as the record of the proposal.
+
+**A learned prior on the volume.** Blush regularization (Kimanius et al., Nat. Methods 21, 1216–1221, 2024) trains a
+denoiser on half-map pairs across EMDB entries and uses it in place of the smoothness prior. Hans: it has been run
+within SIMPLE and gave nothing beyond what the NU machinery already gives. No figures are recorded here.
+
+**Where the argument does not reach.** The likelihood is the best score only while its noise model holds and the
+search is affordable. Structured background in cells, and pose strongly coupled to conformation, are outside both
+conditions, and outside this note.
+
+### 8.3 What remains of generalization: one line encoder for every data set
+
+The useful form of the question is whether one encoder can serve every data set, so that a student needs no
+training of its own.
+
+- **The encoder carries no geometry.** For `radial` and `volume` its weights are the three radial kernels, the gate
+  biases and the channel map: 7,776 + 112 + 448 = 8,336 numbers at width 16, with no dependence on the ring count,
+  the angles, the grid or the point group ([network](../../../src/main/learn/simple_hhcnn.f90), `new`).
+- **Its unit is the radial line.** The encoder never sees a molecule, only lines of about 22 complex samples with
+  their CTF profile. Whether it carries over to another molecule is a question about line statistics (the radial
+  power profile and the correlation along the radius), which can be compared across data sets without training.
+- **Today nothing forces the learning into the encoder.** `init_radial_templates` builds the volume as the encoder
+  applied to the reprojections, but `update_volume` then steps the voxels as free Adam parameters. After training
+  the volume is no longer the encoder of the map, and what was learned may sit in it.
+
+**The rebuild test.** Take a trained volume checkpoint, discard its voxels, rebuild the volume from the trained
+encoder with `init_templates`, keep the trained logit scale, and replay top-16 inclusion on the unseen particles.
+Read it against two numbers on the same particles: the untrained encoder with its initial volume, and the trained
+checkpoint (89.3% on bgal at seed 20260923, 7.5). Near the trained value, the encoder carries the learning, and the
+same rebuild on another molecule is a transfer test with no fitting. Near the untrained value, the learning sits
+in the volume; this is inconclusive for the encoder, which was never asked to be consistent with a rebuilt volume.
+
+**Tied templates.** If the rebuild test is low, train with the volume rebuilt from the encoder every epoch in place
+of `update_volume`, the templates taken as constants in the gradient. This needs no new backward code. A student
+trained this way on one data set is the upper bound, up to the optimiser, for a shared encoder with tied templates
+on that data set. The transfer of step 5 in the nine-dataset plan then starts from such an encoder, and still
+needs the encoder-only loader named there: `read_weights` refuses any difference in geometry or seed.
+
+### 8.4 Fast within-data-set training, and the stages of solve3D
+
+Raised by Hans: make the per-data-set training very fast, to accelerate the refinement of large sets and to bring
+the student into the stages of solve3D.
+
+**Where the time goes.** Training is no longer the slow part.
+
+| Cost | Figure | Source |
+|---|---|---|
+| Training, HHCNN, 1,500 bgal rows, 24 threads | 34.7 s (200 rows: 8.5 s; 24,000 rows: 369.3 s, of which 56 s table fill) | [speed report](../completed/pose_student_training_speed_report.md) |
+| Teacher (a fresh solve3D) against training, bgal end to end | 288 to 655 s against 36 to 51 s | same report |
+| Training, volume student, bgal, eight threads | 68.26 s | 7.5 |
+| Prediction plus alignment, 2,757 particles, eight threads | 22.59 s at 16 pairs, 19.50 s at 13: 8.2 and 7.1 ms per particle | 7.5 |
+
+At 8.2 ms per particle a million particles take about 2.3 hours on eight threads, so on large sets the alignment
+over the shortlist dominates, and inside a workflow the teacher does.
+
+**What would bring it into solve3D.**
+
+1. *Teacher rows at no extra cost.* Each iteration's outer sample is searched probabilistically, and its table fill
+   holds the rows ([fractional update policy](../../policies/importance_sampling_fractional_update_policy.md)). The
+   student trains on them and proposes for the particles outside the sample. This joins the likelihood feedback of
+   7.5. To check: that the rows the table keeps are the dense rows the student's targets need.
+2. *A warm start between stages.* The map changes at every stage. Carry the encoder over (8.3: it does not depend on
+   the band or the grid), rebuild the templates from the new map with the existing initialisation, and train for an
+   epoch or two. If the rebuild test of 8.3 is high, the cost per stage approaches the rebuild alone.
+3. *Fewer rows.* The curve of shortlist inclusion against the number of rows gives the smallest sample that serves
+   a stage.
+
+**Where it pays.** On large sets, particles the search has not seen receive a seed without a dense pass. In late
+stages the posteriors are sharp. In early stages they are broad: in the earlier validation 44% of bgal cones, 90% of
+trpv1 cones and all streptavidin cones reached the cap of 64 pairs (7.5), and a shortlist then saves little.
+
+**GPU order.** Port the alignment over the shortlist and the dense table fill first: both are polar matching and
+both scale with the number of particles. The network is worth porting from about 10,000 rows, where its training
+takes minutes.
+
+### 8.5 First measurements, in order (proposed)
+
+1. The rebuild test of 8.3 on the three bgal volume checkpoints of 7.5. No training.
+2. Shortlist inclusion against the number of training rows on bgal, at fixed seed and width.
+3. A warm start across two consecutive solve3D stages: encoder carried over, templates rebuilt, one or two epochs,
+   against a student trained from scratch on the second stage's rows.
+4. The time per particle of the alignment over the shortlist on the GPU against eight CPU threads.

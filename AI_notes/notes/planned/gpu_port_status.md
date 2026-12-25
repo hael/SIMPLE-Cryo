@@ -16,6 +16,7 @@ share a card, then the port of motion correction and CTF estimation.
 | --- | --- | --- | --- |
 | Particles, 3D | prepare, match, insert, solve, filter, reproject | On the card for default `solve3D` and `refine3D`; key `mlx`, default `no` | [status](solve3D_gpu_status.md) |
 | Particles, 2D | prepare, match, class sums | Unattended run on the M5 | [plan](solve2D_on_card.md) |
+| Particles, after a student's prediction | the alignment over the shift disk against the class student's candidate classes, or the pose student's cone | Not started; on the host, and the main cost of both students' routes (0.5 to 1.2 and 3.2 to 5.0 ms per particle); not profiled for the card and not placed in the order of work | [purpose](polar_student_future_directions.md#what-the-students-are-for), [fewer candidates](student_align_pruning.md) |
 | Heterogeneity | FLEX PCA fit | Shared-memory fit and distributed workers pass on Metal; master solve and full verdict open | [shared](flex_fit_gpu_report.md), [distributed](flex_distributed_gpu.md) |
 | Micrographs | movie, motion, CTF; later pick, extract | Not started; the profile's records are in place, its timed runs are next | [profile](stream_preprocess_profile.md) |
 | Volumes and the rest | docking, symmetry search, class-average processing, student training, SINGLE | Not started; not profiled for this purpose | none |
