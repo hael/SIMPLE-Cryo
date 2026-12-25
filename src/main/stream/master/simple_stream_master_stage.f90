@@ -1,27 +1,8 @@
 !@descr: one stream stage as the master runs it: its forked process, command line and master-side pipes
-!==============================================================================
-! MODULE: simple_stream_master_stage
-!
-! PURPOSE:
-!   The master keeps one stream_master_stage per stage (simple_stream_master_stage_ids
-!   gives the ids). It starts, stops and restarts the stage's forked process,
-!   reads the stage's GUI messages and sends it the GUI updates, through two
-!   stream_pipes on the stage's pipes. NICE answers every heartbeat with its
-!   whole state, so an update goes to a stage only when it differs from the
-!   last one the stage was sent since it started, and never to a stage asked
-!   to stop. The update writer abandons a frame still part-written after
-!   UPDATE_PARTIAL_RETRIES (a stage that stopped reading must not hold the
-!   master); the channel is mended by the discard before the next start.
-!   One fork type serves every stage: its
-!   execute closes the other stages' pipe ends and runs the commander the
-!   master gave the stage, so this module knows commanders only as
-!   commander_base. fork_gui_status reads a forked process into the record
-!   the GUI heartbeat takes.
-!
-! LIFECYCLE:
-!   new(id, commander, cline, l_updates, max_frame_bytes) -> start / request_stop /
-!   force_stop / discard_pipes + start ... -> kill
-!==============================================================================
+! Each fork runs its own commander and keeps only its stage's pipe ends. The master
+! reports the reaped child status in the GUI heartbeat. NICE sends its whole state
+! in each answer, so send only changes and stop sending when shutdown begins.
+! A restart discards old frames and repairs a writer that abandoned a partial frame.
 module simple_stream_master_stage
 use simple_defs,                    only: logfhandle
 use simple_error,                   only: simple_exception
@@ -87,6 +68,7 @@ contains
         use simple_persistent_worker_server, only: forget_inherited_persistent_worker
         use simple_qsys_env,                 only: forget_warmup_envs
         use simple_qsys_process_pool,        only: forget_process_pool
+        use simple_stream_sigterm,           only: retain_stage_sigterm_handler
         class(stream_master_stage_fork), intent(inout) :: self
         class(cmdline),                  intent(inout) :: cline
         call close_other_pipe_ends(self%id)
@@ -94,6 +76,7 @@ contains
         call forget_warmup_envs()
         call forget_process_pool()
         if( .not. allocated(self%commander) ) THROW_HARD('no commander for stream stage '//stage_label(self%id))
+        call retain_stage_sigterm_handler()
         call self%commander%execute(cline)
     end subroutine execute_stage
 

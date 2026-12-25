@@ -21,7 +21,7 @@ char_constructor 2 src/fileio/simple_epu_xml_tester.f90
 char_constructor 6 src/main/commanders/test/simple_test_tools_tester.f90
 char_constructor 5 src/main/volume/simple_frozen_accum_tester.f90
 
-# file_header: 1094 in 120 files
+# file_header: 1065 in 118 files
 file_header 6 src/fileio/simple_imgfile.f90
 file_header 6 src/fileio/simple_imghead.f90
 file_header 8 src/main/apis/simple_private_exec_api.f90
@@ -92,7 +92,6 @@ file_header 1 src/main/strategies/search/probabilistic/simple_eul_prob_tab2D_tes
 file_header 11 src/main/stream/master/simple_stream_master_gui_commands.f90
 file_header 12 src/main/stream/master/simple_stream_master_meta_store.f90
 file_header 20 src/main/stream/master/simple_stream_master_resources.f90
-file_header 18 src/main/stream/master/simple_stream_master_stage.f90
 file_header 8 src/main/stream/master/simple_stream_master_stage_ids.f90
 file_header 14 src/main/stream/pool2D/simple_stream_pool2D.f90
 file_header 13 src/main/stream/shared/simple_mic_import.f90
@@ -102,7 +101,6 @@ file_header 20 src/main/stream/shared/simple_optics_maps.f90
 file_header 10 src/main/stream/shared/simple_stream_gui_senders.f90
 file_header 23 src/main/stream/shared/simple_stream_job_sets.f90
 file_header 10 src/main/stream/shared/simple_stream_meta_plots.f90
-file_header 11 src/main/stream/shared/simple_stream_sigterm.f90
 file_header 24 src/main/stream/simple_stream_chain_tester.f90
 file_header 87 src/main/stream/stages/simple_stream_stage_initial_analysis.f90
 file_header 2 src/main/stream/stages/simple_stream_stage_initial_analysis_tester.f90
@@ -158,7 +156,7 @@ public_attribute 2 src/utils/comm/simple_ipc_tcp_socket_client.f90
 public_attribute 2 src/utils/comm/simple_ipc_tcp_socket_server.f90
 public_attribute 5 src/utils/qsys/simple_forked_process.f90
 
-# use_only: 809 in 484 files
+# use_only: 808 in 483 files
 use_only 1 production/simple_exec.f90
 use_only 1 production/simple_persistent_worker.f90
 use_only 1 production/simple_private_exec_driver.f90
@@ -486,7 +484,6 @@ use_only 1 src/main/strategies/search/simple_strategy3D_shc.f90
 use_only 1 src/main/strategies/search/simple_strategy3D_srch.f90
 use_only 1 src/main/strategies/search/simple_strategy3D_utils.f90
 use_only 1 src/main/strategies/search/simple_view_partition_sampling.f90
-use_only 1 src/main/stream/master/simple_stream_master_tester.f90
 use_only 2 src/main/stream/pool2D/simple_stream_pool2D.f90
 use_only 1 src/main/stream/pool2D/simple_stream_pool2D_tester.f90
 use_only 1 src/main/stream/pool2D/simple_stream_refine2D_utils.f90

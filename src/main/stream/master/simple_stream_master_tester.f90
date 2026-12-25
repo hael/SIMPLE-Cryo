@@ -2,9 +2,9 @@
 ! The GUI's answer is parsed from JSON text, the store is fed serialised metadata objects, and a
 ! stage's pipes are opened and used from both sides in this process. run_stream_heartbeat_tests
 ! reads live forked processes into the GUI heartbeat's records, so it runs in the forked_process
-! entry. Forking the stages and the HTTP link are left to the high-level stream tests.
+! entry. A forked stage there receives a repeated stop during cleanup.
 module simple_stream_master_tester
-use simple_test_utils
+use simple_test_utils,                             only: assert_char, assert_false, assert_int, assert_real, assert_true
 use simple_string,                                 only: string
 use simple_cmdline,                                only: cmdline
 use simple_commander_base,                         only: commander_base
@@ -18,10 +18,12 @@ use simple_stream_pipe,                            only: stream_pipe
 use simple_stream_master_stage_ids,                only: NSTAGES, STAGE_PREPROCESS, STAGE_POOL2D, STAGE_SOLVE3D, stage_gui_key,&
     &stage_job_name, master_fds, stage_fds
 use simple_stream_master_stage,                    only: stream_master_stage, fork_gui_status
-use simple_gui_assembler,                          only: gui_stage_status, GUI_STAGE_STATUS_RUNNING, GUI_STAGE_STATUS_FINISHED
+use simple_gui_assembler,                          only: gui_stage_status, GUI_STAGE_STATUS_RUNNING, GUI_STAGE_STATUS_FINISHED,&
+    &GUI_STAGE_STATUS_FAILED
 use simple_forked_process,                         only: forked_process, FORK_POLL_TIME
 use simple_timer,                                  only: timer_int_kind
-use simple_posix,                                  only: c_usleep
+use simple_posix,                                  only: c_usleep, c_getpid, c_kill, c_exit, SIGTERM
+use simple_stream_sigterm,                         only: install_sigterm_handler, restore_sigterm_handler, sigterm_received
 use simple_stream_master_meta_store,               only: stream_master_meta_store
 use simple_stream_master_gui_commands,             only: stream_master_gui_commands
 use simple_gui_metadata_stream_update,             only: MAX_PICKREFS_SELECTION, MAX_SNAPSHOT2D_SELECTION, MAX_SNAPSHOT_FNAME_LEN
@@ -31,11 +33,17 @@ implicit none
 private
 public :: run_all_stream_master_tests, run_stream_heartbeat_tests
 
-! a stage's commander for the tests, which never fork the stage
+! The in-process fixtures need only a commander to store.
 type, extends(commander_base) :: noop_commander
   contains
     procedure :: execute => execute_noop
 end type noop_commander
+
+type, extends(commander_base) :: stopping_commander
+    integer :: exit_code = 0
+  contains
+    procedure :: execute => execute_stopping
+end type stopping_commander
 
 contains
 
@@ -420,6 +428,9 @@ contains
     subroutine run_stream_heartbeat_tests()
         write(*,'(A)') '**** running all stream heartbeat tests ****'
         call test_fork_gui_status()
+        call test_repeated_stage_stop(0,  GUI_STAGE_STATUS_FINISHED)
+        call test_repeated_stage_stop(23, GUI_STAGE_STATUS_FAILED)
+        call test_in_process_restore()
     end subroutine run_stream_heartbeat_tests
 
     ! a running child reports running, with its pid and start time and no stop time; once
@@ -443,7 +454,53 @@ contains
         call assert_true(stage_status%stoptime > 0,                     'with its stop time')
     end subroutine test_fork_gui_status
 
+    subroutine test_repeated_stage_stop( exit_code, expected_status )
+        integer, intent(in) :: exit_code, expected_status
+        class(stream_master_stage), allocatable :: proc
+        class(cmdline),             allocatable :: cline
+        type(stopping_commander) :: commander
+        type(gui_stage_status)   :: stage_status
+        write(*,'(A,I0)') 'test_repeated_stage_stop exit=', exit_code
+        allocate(proc, cline)
+        call cline%set('memreport', 'no')
+        commander%exit_code = exit_code
+        call proc%new(STAGE_PREPROCESS, commander, cline, .false., max_metadata_size())
+        call proc%fork%start(name=string('TEST_STOPPING_STAGE'))
+        call proc%fork%await_final_status()
+        stage_status = fork_gui_status(proc%fork)
+        call assert_int(exit_code, proc%fork%get_exit_code(), 'repeated SIGTERM preserves the child exit code')
+        call assert_int(expected_status, stage_status%status, 'the heartbeat reports the actual stage outcome')
+        call proc%kill()
+        call cline%kill()
+    end subroutine test_repeated_stage_stop
+
+    ! Check the disposition left by an in-process commander and restore the test runner's.
+    subroutine test_in_process_restore()
+        use, intrinsic :: iso_c_binding, only: c_funptr, c_associated
+        use simple_posix,                only: c_signal, sig_ign
+        type(c_funptr) :: previous, restored
+        write(*,'(A)') 'test_in_process_restore'
+        previous = c_signal(SIGTERM, sig_ign())
+        call install_sigterm_handler()
+        call restore_sigterm_handler()
+        restored = c_signal(SIGTERM, previous)
+        call assert_false(c_associated(restored), 'an in-process commander restores default SIGTERM')
+    end subroutine test_in_process_restore
+
     ! ---- fixtures ------------------------------------------------------------
+
+    ! Deliver both signals from the single-threaded child so the second always lands
+    ! after the commander's restore step and before control returns to the fork wrapper.
+    subroutine execute_stopping( self, cline )
+        class(stopping_commander), intent(inout) :: self
+        class(cmdline),            intent(inout) :: cline
+        call install_sigterm_handler()
+        if( c_kill(c_getpid(), SIGTERM) /= 0 ) call c_exit(1)
+        if( .not. sigterm_received() ) call c_exit(2)
+        call restore_sigterm_handler()
+        if( c_kill(c_getpid(), SIGTERM) /= 0 ) call c_exit(3)
+        if( self%exit_code /= 0 ) call c_exit(self%exit_code)
+    end subroutine execute_stopping
 
     subroutine execute_noop( self, cline )
         class(noop_commander), intent(inout) :: self

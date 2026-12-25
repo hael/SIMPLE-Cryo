@@ -144,7 +144,10 @@ an answer. A key not listed in section 6 is not part of the contract and is igno
    - the large ones are asked one after another, downstream first, each once the one before has
      stopped (or been killed), so their final writes do not hold their memory at the same time;
      one waiting its turn runs on;
-   - a stage asked and still running is asked again on each pass;
+   - a stage asked and still running is asked again on each pass. A forked stage keeps its
+     flag-only SIGTERM handler through process exit. A retry after the commander's final
+     write must leave the child's exit status intact. The master and in-process callers
+     still restore the default signal actions when they return;
    - a stage still running `MASTER_STOP_TIMEOUT_S` (600 s) after it was asked is killed (SIGKILL), and
      the master cancels the jobs recorded in its folder that wrote no exit status
      (`cancel_unfinished_jobs`), which the killed stage can no longer cancel. The large stages
@@ -192,7 +195,8 @@ an answer. A key not listed in section 6 is not part of the contract and is igno
     (a copy received by transfer holds the same fields), a volume without its reprojection tiles;
   - `unit_ui` "GUI assembler": the sections and the heartbeat, from stage-status records;
   - `forked_process` "stream heartbeat": a live process read into its heartbeat record
-    (`fork_gui_status`).
+    (`fork_gui_status`), and a second SIGTERM during stage cleanup with both a normal
+    exit and a deliberate failure.
 
 ## 9. Known gaps
 

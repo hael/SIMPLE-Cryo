@@ -567,6 +567,10 @@ with packages from PyPI under `build/nice/`. The `nice_local` launcher
 opens `http://localhost:8000` and prints the local login details in the terminal. Stop it with Ctrl+C.
 Keep the build folder because NICE runs from it.
 
+When you stop a stream, allow time for the stages to finish writing their results. NICE reports
+`finished` after a clean shutdown, even if the master repeated the stop request. A stage that
+fails or has to be killed at its time limit still makes the stream report `failed`.
+
 When you restart an older stream, NICE updates the executable in the saved `stream_master.script`
 to run `simple_exec prg=master`. It keeps the scheduler directives, arguments and log paths.
 If NICE cannot identify a single older launch command in a custom script, check the path in the
