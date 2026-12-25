@@ -11,7 +11,7 @@ use simple_defs_pftc,                only: PFTC_SC_TEMP, PFTC_MAP_WINDOW, PFTC_M
 use simple_error,                    only: simple_exception
 use simple_allocation_record,        only: allocation_record
 use simple_builder,                  only: builder
-use simple_cavg_sum_device,          only: cavg_sum_setup
+use simple_cavg_sum_device,          only: cavg_sum_setup, cavg_sum_batch_room
 use simple_compute_route,            only: compute_route
 use simple_eul_prob_fill_flow,       only: eul_prob_fill_flow, flow_batch
 use simple_eul_prob_tab,             only: eul_prob_tab, eul_prob_fill_base
@@ -24,6 +24,7 @@ use simple_gpu_device,               only: gpu_session
 use simple_gpu_open,                 only: open_gpu_route
 use simple_gpu_traffic,              only: gpu_traffic
 use simple_matcher_gpu_ptcls,        only: gpu_ptcl_flow
+use simple_matcher_memory,           only: matcher_card_batch, matcher_cut_batch
 use simple_oris,                     only: oris
 use simple_parameters,               only: parameters
 use simple_pftc_device,              only: pftc_match_device, pftc_shift_lattice
@@ -73,6 +74,7 @@ type :: matcher_gpu_pass
     real(real64)                      :: rows_secs   = 0._real64
   contains
     procedure :: open
+    procedure :: cut_batch
     procedure :: new
     procedure :: load_match
     procedure :: load_match2D
@@ -126,6 +128,26 @@ contains
         call open_gpu_route(params%mlx, .true., nshare, self%route, self%budget, self%traffic, cache_cap=cache_cap,&
             &kernel_cache=self%kernel_cache, share_bytes=share)
     end subroutine open
+
+    ! The batch of an opened pass that holds its particles on the card, cut to what the devices' loads take in the work
+    ! share, before anything is made for a batch: the match of nspace directions (2D: classes) by nstates states, with
+    ! l_lattices on its shift lattices, and with box_sums the class sums of that box. The log says so where it is cut
+    subroutine cut_batch( self, params, nspace, nstates, l_lattices, batchsz, box_sums )
+        class(matcher_gpu_pass), intent(in)    :: self
+        class(parameters),       intent(in)    :: params
+        integer,                 intent(in)    :: nspace, nstates
+        logical,                 intent(in)    :: l_lattices
+        integer,                 intent(inout) :: batchsz
+        integer, optional,       intent(in)    :: box_sums
+        integer :: room, cut
+        if( .not. self%route%on_gpu() ) return
+        room = matcher_card_batch(params, nspace, nstates, l_lattices, self%budget%work_bytes())
+        if( present(box_sums) ) room = min(room, cavg_sum_batch_room(nspace, box_sums, self%budget%work_bytes()))
+        cut = matcher_cut_batch(batchsz, params%nthr, room)
+        if( cut < batchsz ) write(logfhandle,'(A,I0,A,I0,A)') '>>> GPU BUDGET       alignment batch reduced from ', batchsz, &
+            &' to ', cut, ' particles: the work share holds no more beside the pass''s work'
+        batchsz = cut
+    end subroutine cut_batch
 
     ! On the opened pass's GPU route, the devices of its steps: l_match the dense table's match (the
     ! polar calculator adopts the matching device), l_view the view solves' cost (the view calculator adopts its

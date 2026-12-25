@@ -9,7 +9,7 @@ use simple_gpu_array_device,       only: gpu_array
 implicit none
 
 public :: cavg_sum_setup, cavg_sum_device, cavg_sum_resident_bytes, cavg_sum_batch_bytes, cavg_sum_fit
-public :: cavg_sum_grid_bytes, cavg_sum_plane_bytes
+public :: cavg_sum_grid_bytes, cavg_sum_plane_bytes, cavg_sum_batch_room
 public :: CSUM_NPLANE, CSUM_PL_SHX, CSUM_PL_SHY, CSUM_PL_WL, CSUM_PL_CS, CSUM_PL_DFSUM, CSUM_PL_DFDIFF, CSUM_PL_ANGAST
 public :: CSUM_PL_PHSHIFT, CSUM_PL_AMP, CSUM_PL_CTF, CSUM_PL_HALF
 public :: CSUM_NPOSE, CSUM_PS_PLANE, CSUM_PS_SLOT, CSUM_PS_COS, CSUM_PS_SIN, CSUM_PS_WEIGHT
@@ -152,5 +152,15 @@ contains
         need   = cavg_sum_batch_bytes(ncls, box, nplanes)
         l_fits = work < 0_int64 .or. need <= work
     end subroutine cavg_sum_fit
+
+    ! the most planes a batch hands that cavg_sum_fit takes: its need solved for them; 0 where not one fits
+    pure integer function cavg_sum_batch_room( ncls, box, work ) result( nplanes )
+        integer,        intent(in) :: ncls, box
+        integer(int64), intent(in) :: work
+        nplanes = huge(nplanes)
+        if( work < 0_int64 ) return
+        nplanes = int(min(int(huge(nplanes), int64), &
+            &max(0_int64, work - cavg_sum_grid_bytes(ncls, box)) / cavg_sum_plane_bytes(box)))
+    end function cavg_sum_batch_room
 
 end module simple_cavg_sum_device

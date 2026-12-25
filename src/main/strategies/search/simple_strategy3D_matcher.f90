@@ -42,7 +42,7 @@ use simple_matcher_2Dprep,          only: ptcl_on_disk
 use simple_strategy3D,              only: strategy3D
 use simple_type_defs,               only: OBJFUN_EUCLID
 use simple_matcher_memory,          only: matcher_memory_terms, matcher_batch_capacity, matcher_block_kernel_bytes,&
-    &matcher_shiftmap_bytes, matcher_card_batch
+    &matcher_shiftmap_bytes
 use simple_cartft_calc,             only: cartft_calc
 use simple_memory_monitor,          only: mem_report, mem_span_begin, mem_span_end
 implicit none

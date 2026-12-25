@@ -101,13 +101,14 @@ contains
     ! allowance) or every lane on the CPU. A lane's team is team where the command line gives it (above 0), the
     ! cores divided evenly over the lanes otherwise. The demands are a part's on a CPU lane and on a GPU lane at the
     ! lanes' team, and the master's; s_part and s_master are the safety factors of the roles; a part's batch is at
-    ! most nptcls_part unless the owner supplies a fixed batch_capacity. The plan does not fit when the lanes' teams outnumber the cores, when the device does not
-    ! hold a share for each lane or when their charged estimates exceed the headroom: the caller then asks for fewer
-    ! lanes, from most_lanes down. One lane takes a given team larger than the cores as it is. assembly, at_once: the
-    ! lanes assemble the run's states after their parts, at_once of them at a time, each at the demand assembly: a
-    ! lane is then charged the larger of its part and its assembly
+    ! most nptcls_part, and on the GPU batch_most where given, unless the owner supplies a fixed batch_capacity. The
+    ! plan does not fit when the lanes' teams outnumber the cores, when the device does not hold a share for each lane
+    ! or when their charged estimates exceed the headroom: the caller then asks for fewer lanes, from most_lanes down.
+    ! One lane takes a given team larger than the cores as it is. assembly, at_once: the lanes assemble the run's
+    ! states after their parts, at_once of them at a time, each at the demand assembly: a lane is then charged the
+    ! larger of its part and its assembly
     subroutine new( self, allowed, nlanes, part_cpu, part_gpu, master, s_part, s_master, nptcls_part, l_gpu_route, team, &
-        &assembly, at_once, batch_capacity, serial_device )
+        &assembly, at_once, batch_capacity, serial_device, batch_most )
         use simple_defs_resources, only: RES_PARTS_PER_LANE
         use simple_defs,           only: BATCHTHRSZ
         use simple_gpu_budget,     only: gpu_runtime_reserve
@@ -123,6 +124,7 @@ contains
         class(demand), optional, intent(in)    :: assembly
         integer,       optional, intent(in)    :: at_once, batch_capacity
         logical,       optional, intent(in)    :: serial_device
+        integer,       optional, intent(in)    :: batch_most
         integer(int64) :: avail, reserve
         logical        :: l_gpu
         call self%kill
@@ -153,6 +155,10 @@ contains
         reserve        = gpu_runtime_reserve(allowed%shares_host())
         ! the batch: the route's preferred batch, at most the part's particles
         self%batch = int(max(1_int64,min(int(nptcls_part,int64),int(self%team,int64)*BATCHTHRSZ)))
+        ! a part on the card may cut its batch to its work share
+        if( present(batch_most) .and. l_gpu )then
+            self%batch = max(1, min(self%batch, batch_most))
+        endif
         ! Some algorithms allocate their entire batch even on the shortest shard.
         if( present(batch_capacity) )then
             if( batch_capacity < 1 )then

@@ -121,7 +121,7 @@ solves on the host and has no device terms. Its plan charges the whole footprint
 
 | Device | Admission and charge |
 | --- | --- |
-| Match | `gpu_part_device` charges resident references, work in flight and held batches (`ptcl_prep_held_bytes` through `pftc_match_flight_bytes`). `gpu_work_charge` caps work at the maximum the matcher accepts. It reduces concurrent chunks to fit. Use the same charge in part records. The plan charges the batch of the whole team; the part cuts it to the work share (`matcher_card_batch`). |
+| Match | `gpu_part_device` charges resident references, work in flight and held batches (`ptcl_prep_held_bytes` through `pftc_match_flight_bytes`). `gpu_work_charge` caps work at the maximum the matcher accepts. It reduces concurrent chunks to fit. Use the same charge in part records. The part cuts its batch to the work share (`matcher_gpu_pass%cut_batch`). The 3D plan charges the batch of the whole team, the 2D plan the cut one (`lane_batch`). |
 | Insertion | `rec_insert_fit` tests the plane lattice against each lane's work share, using the full band in the plan and actual radius on the device. |
 | Class sums (2D) | `cavg_sum_fit` tests one batch's work (the sums once more, a plane's values and its observation a particle) against each lane's work share, in the plan and where the sums open. Charge the sums resident and once more, a batch's planes, the held batch and its in-plane rows (`pftc_inpl_rows_bytes`) on the device, and the fetched sums twice on the host. |
 | PCG | `rec_device_fit` checks counter overflow, one complex padded volume against the buffer limit and peak plus resident vectors against the share. Negative limits are unknown. At an exact fit leave zero cache. `plan_rec_fft` uses this predicate. Charge peak, vectors, held state operators and cache from `rec_device` size functions. |
@@ -159,7 +159,7 @@ before the sigma2 bootstrap, which takes the layout) and admits its lanes before
 (`admit_refine2D`). A part is charged a pass over its share of all particles: the matcher's context with the
 classes' sums, its batch, the block kernel and the shift maps of a table, and on the GPU the device terms of the
 table above. The master has no step on the device. The batch on both routes is fifty particles a thread within the
-buffer's budget. Each `solve2D` stage gets `nparts=0` with the team, route and caps as given and replans at its
+buffer's budget, on the GPU also within its lane's work share. Each `solve2D` stage gets `nparts=0` with the team, route and caps as given and replans at its
 box; the sigma2 bootstrap and the final class averages, which have no step on the GPU, take one layout on the host
 under any key, charged a pass at the particles' box (`adopt_refine2D_layout`, `hand_children_layout`). A part of a
 planned 2D run reads its buffer's budget and its share of the device from its JOB as a 3D part does, and writes its

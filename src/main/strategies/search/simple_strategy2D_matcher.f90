@@ -97,6 +97,7 @@ contains
         logical                 :: l_card      ! the pass's particles are prepared, scored and summed on the GPU
         type(allocation_record) :: alloc       ! a planned part's allocation
         logical                 :: l_alloc
+        logical                 :: l_match_step, l_rows_step ! the pass's steps with a form on the card
         type(memory_sample)     :: pass_sample ! a part's resident-set peak over its pass
         integer(int64)          :: held_start  ! what the process holds when its pass starts
         integer                 :: iptcl, fnr, iptcl_map, iptcl_batch, ibatch, nptcls2update, inpl_mmax
@@ -403,12 +404,15 @@ contains
             else
                 pipeline_budget = ptcl_buffer_budget(p_ptr, b_ptr%spproj)
             endif
+            call open_gpu_route2D()
             if( nptcls2update < 1 )then
                 batchsz_max = 1
                 nbatches    = 0
                 allocate(batches(0,2))
             else
                 batchsz_max = min(nptcls2update, p_ptr%nthr * BATCHTHRSZ)
+                if( l_match_step .or. l_rows_step ) call gpu_pass%cut_batch(p_ptr, p_ptr%ncls, 1, l_match_step, batchsz_max, &
+                    &box_sums=merge(p_ptr%box_crop, p_ptr%box, ctrl%l_crop_sums))
                 if( ctrl%l_pipeline )then
                     nthreads = 1
                     !$ nthreads = omp_get_max_threads()
@@ -452,12 +456,10 @@ contains
             endif
         end subroutine prepare_alignment_references
 
-        ! The pass's route and, on the GPU route, the matching device of its steps that have a form there: the
-        ! tables' fill on the map path, and the class scores of a classic stage without shifts, whose strategies
-        ! read a class's best rotation. Any other pass runs on the host and says so where the key asks for the card
-        subroutine open_gpu_pass()
-            type(cavg_sum_setup) :: csetup
-            logical              :: l_match_step, l_rows_step
+        ! The pass's route, opened before the batches are cut to its share of the card, and its steps that have a form
+        ! there: the tables' fill on the map path, and the class scores of a classic stage without shifts, whose
+        ! strategies read a class's best rotation. Any other pass runs on the host
+        subroutine open_gpu_route2D()
             l_match_step = .false.
             l_rows_step  = .false.
             if( p_ptr%cc_objfun == OBJFUN_EUCLID .and. .not. ctrl%l_stream .and. trim(p_ptr%tseries) /= 'yes' )then
@@ -470,6 +472,12 @@ contains
             else
                 call gpu_pass%open(p_ptr, l_match_step .or. l_rows_step)
             endif
+        end subroutine open_gpu_route2D
+
+        ! On the opened route, the matching device and the class sums of the pass's steps on the card; a pass without
+        ! one says so where the key asks for the card
+        subroutine open_gpu_pass()
+            type(cavg_sum_setup) :: csetup
             call gpu_pass%new(p_ptr, b_ptr, l_match_step, .false., l_rows_step, .false.)
             ! a pass on the GPU keeps its particles there and sums its classes there: no mixed pairing
             if( gpu_pass%l_match .or. gpu_pass%l_rows )then

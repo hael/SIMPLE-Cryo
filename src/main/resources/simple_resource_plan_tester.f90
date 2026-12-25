@@ -307,6 +307,7 @@ contains
         call test_refine2D_sizes
         call test_refine2D_terms
         call test_planned_refine2D
+        call test_planned_large_refine2D
         call test_chunks_side_by_side
     end subroutine run_all_resource_plan_tests
 
@@ -338,7 +339,8 @@ contains
 
     ! the sizes the 2D demand adds on the device, each at two sizes against its arrays' counts
     subroutine test_refine2D_sizes()
-        use simple_cavg_sum_device, only: cavg_sum_grid_bytes, cavg_sum_plane_bytes, cavg_sum_resident_bytes, cavg_sum_batch_bytes
+        use simple_cavg_sum_device, only: cavg_sum_grid_bytes, cavg_sum_plane_bytes, cavg_sum_resident_bytes, cavg_sum_batch_bytes,&
+            &cavg_sum_batch_room
         use simple_pftc_device,     only: pftc_inpl_rows_bytes
         write(*,'(A)') 'test_refine2D_sizes'
         ! three real32 a point of (box/2+1, box), two halves a class
@@ -354,6 +356,11 @@ contains
             &'a batch is the sums once more and its planes')
         call assert_true(cavg_sum_batch_bytes(5, 32, 0) == cavg_sum_grid_bytes(5, 32) + cavg_sum_plane_bytes(32), &
             &'a batch counts a plane at least')
+        ! the sums of 3 classes of 16 pixels are 10368 bytes, a plane 2988: seven planes take 31284
+        call assert_int(7, cavg_sum_batch_room(3, 16, 31284_int64), 'the room of exactly seven planes')
+        call assert_int(6, cavg_sum_batch_room(3, 16, 31283_int64), 'one byte less holds six')
+        call assert_int(0, cavg_sum_batch_room(3, 16, 10368_int64), 'a share the sums fill holds no plane')
+        call assert_int(0, cavg_sum_batch_room(3, 16, 1_int64), 'nor does a share below the sums')
         ! a pair's shifted particle (complex, pftsz by nk), its losses at 2 pftsz rotations and eight numbers
         call assert_true(pftc_inpl_rows_bytes(10, 5, 3) == 3_int64*(8*10*5 + 4*20 + 32), 'the in-plane rows of 3 pairs')
         call assert_true(pftc_inpl_rows_bytes(20, 7, 2) == 2_int64*(8*20*7 + 4*40 + 32), 'the in-plane rows of 2 pairs')
@@ -511,6 +518,54 @@ contains
         call part_gpu%kill
         call master%kill
     end subroutine test_planned_refine2D
+
+    ! Two hundred classes of a ribosome at a box of 336 on a card of 47.8 GiB with a team of 112: fifty particles a thread,
+    ! 5600, were charged more than the card and refused at its 4 GiB of work. The part cuts its batch, and the plan
+    ! charges the batch it cuts to
+    subroutine test_planned_large_refine2D()
+        use simple_parameters,      only: parameters
+        use simple_refine2D_demand, only: plan_refine2D_allowed
+        integer(int64),    parameter   :: NODE_MEM = 540000000000_int64, CARD = 51312000000_int64, WORK = 4294967296_int64
+        integer(int64),    parameter   :: PTCL  = 12_int64 * 384_int64 * 166_int64           ! a held particle: shells 2 to 167
+        integer(int64),    parameter   :: SUMS  = 12_int64 * 169 * 336 * 2 * 200             ! the class sums
+        integer(int64),    parameter   :: PLANE = 12_int64 * 337 * 169 + 8_int64 * 169 * 336 ! a particle's plane there
+        class(parameters), allocatable :: params
+        type(node)          :: described
+        type(allowance)     :: allowed
+        type(resource_plan) :: plan
+        integer(int64)      :: batch
+        write(*,'(A)') 'test_planned_large_refine2D'
+        allocate(params)
+        call refine2D_case(params)
+        params%nptcls        = 751729
+        params%top           = params%nptcls
+        params%ncls          = 200
+        params%box           = 336
+        params%smpd          = 1.464
+        params%box_crop      = 336
+        params%box_croppd    = 672
+        params%smpd_crop     = 1.464
+        params%pftsz         = 384
+        params%kfromto       = [2,40]
+        params%msk_crop      = 0.5 * 360. / 1.464
+        params%nthr          = 112
+        params%l_nthr_absent = .false.
+        params%mlx           = 'yes'
+        call described%new_described(112, NODE_MEM, 0_int64, 1, CARD, .false.)
+        call allowed%new(described, 0, -1)
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan)
+        write(*,'(A)') 'large particles '//plan%describe()//' '//plan%why_not()
+        call assert_true(plan%fits(), '2D: the card holds a part of large particles at its cut batch')
+        call assert_int(1, plan%gpu_lanes(), '2D: one lane of the whole team')
+        batch = int(plan%batch_size(), int64)
+        write(*,'(A,I0)') '    particles a batch: ', batch
+        call assert_true(batch >= 112_int64 .and. batch < 5600_int64, '2D: the batch is cut, to a particle a thread at least')
+        call assert_true(3_int64 * batch * PTCL <= WORK, '2D: the held particles are within the match''s work share')
+        call assert_true(SUMS + batch * PLANE <= WORK, '2D: the planes are within the class sums'' work share')
+        call plan%kill
+        call allowed%kill
+        call described%kill
+    end subroutine test_planned_large_refine2D
 
     ! Chunks side by side on the GPU: as many of those asked for as have a share that holds a part's charge; chunks of
     ! several parts one at a time; none on a card that holds no part, with the reason

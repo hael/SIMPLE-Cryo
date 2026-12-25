@@ -3,7 +3,7 @@ module simple_matcher_memory_tester
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_defs,                   only: GIB
 use simple_matcher_memory,         only: matcher_batch_capacity, matcher_memory_terms, matcher_block_kernel_bytes,&
-    &matcher_shiftmap_bytes, matcher_card_batch
+    &matcher_shiftmap_bytes, matcher_card_batch, matcher_card_most, matcher_cut_batch
 use simple_parameters,             only: parameters
 use simple_test_utils,             only: assert_int, assert_true
 implicit none
@@ -114,15 +114,22 @@ contains
         params%kfromto     = [2,82]
         params%nspace      = 1000
         params%nstates     = 3
-        batch = matcher_card_batch(params, .true., 4_int64 * GIB)
+        batch = matcher_card_batch(params, params%nspace, params%nstates, .true., 4_int64 * GIB)
         write(*,'(A,I0)') '    particles a batch at the ribosome''s three states: ', batch
         call assert_true(batch < REFUSED, 'the batch the device refused is cut')
         call assert_true(3_int64 * int(batch + 63, int64) * PTCL + BESIDE <= 4_int64 * GIB, &
             &'the batch in whole chunks of 64 fits beside the rows and the chunk that pass took')
         call assert_true(batch >= REFUSED / 2, 'two batches take its particles')
-        rows = matcher_card_batch(params, .false., 4_int64 * GIB)
+        rows = matcher_card_batch(params, params%nspace, params%nstates, .false., 4_int64 * GIB)
         call assert_true(rows > batch, 'a pass of rows alone has no chunk of the screen beside it')
-        call assert_int(0, matcher_card_batch(params, .true., GIB), 'a share the match itself fills holds no batch')
+        call assert_int(0, matcher_card_batch(params, params%nspace, params%nstates, .true., GIB), 'a share the match itself fills holds no batch')
+        call assert_true(matcher_card_most(params, 4_int64 * GIB) >= rows, 'the plan''s bound is not below the batch of any pass')
+        call assert_true(3_int64 * int(matcher_card_most(params, 4_int64 * GIB), int64) * PTCL <= 4_int64 * GIB, &
+            &'and its held particles fill the share at most')
+        call assert_int(1800, matcher_cut_batch(5600, 112, 1800), 'a batch is cut to the room')
+        call assert_int(112,  matcher_cut_batch(5600, 112, 0),    'never below a particle a thread')
+        call assert_int(100,  matcher_cut_batch(100, 112, 0),     'nor above what the pass has')
+        call assert_int(5600, matcher_cut_batch(5600, 112, 9000), 'and stays where there is room')
     end subroutine test_card_batch
 
 end module simple_matcher_memory_tester

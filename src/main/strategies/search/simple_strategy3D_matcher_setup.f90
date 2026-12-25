@@ -199,12 +199,13 @@ contains
         self%l_rows_step  = self%l_rows_step .or. self%l_poses_step
     end subroutine choose_gpu_steps
 
-    ! the batches, cut to what the matching device holds beside its work on the GPU route; the pipeline's capacity is planned from the parameters as they are here: the band is the
-    ! command's (the model's, adopted in prepare_refs_sigmas_and_pftc, may differ) and the diagnostic's second
-    ! model is assumed whenever it could be read, so the estimate is conservative, not exact
+    ! the batches, cut to what the matching device holds beside its work on the GPU route; the pipeline's capacity is
+    ! planned from the parameters as they are here: the band is the command's (the model's, adopted in
+    ! prepare_refs_sigmas_and_pftc, may differ) and the diagnostic's second model is assumed whenever it could be read,
+    ! so the estimate is conservative, not exact
     module subroutine prepare_particles_batches( self )
         class(strategy3D_matcher), target, intent(inout) :: self
-        integer :: nrefs, nthreads, preferred, card_batch
+        integer :: nrefs, nthreads, preferred
         logical :: l_form, l_lattices
         self%batchsz_max     = min(self%nptcls2update, self%params%nthr * BATCHTHRSZ)
         if( self%l_alloc )then
@@ -219,17 +220,11 @@ contains
         else
             call self%gpu_pass%open(self%params, l_form)
         endif
-        if( self%gpu_pass%route%on_gpu() .and. (self%l_match_step .or. self%l_rows_step) )then
+        if( self%l_match_step .or. self%l_rows_step )then
             ! the climb's rows and the walk of the neighbourhood's come without lattices
             l_lattices = self%l_poses_step .or. self%l_match_step
             if( trim(self%ctrl%refine_mode) == 'prob_neigh' ) l_lattices = neigh_match_form(self%params) /= NEIGH_MATCH_WALK
-            card_batch = max(min(self%batchsz_max, self%params%nthr), &
-                &matcher_card_batch(self%params, l_lattices, self%gpu_pass%budget%work_bytes()))
-            if( card_batch < self%batchsz_max )then
-                write(logfhandle,'(A,I0,A,I0,A)') '>>> GPU BUDGET       alignment batch reduced from ', self%batchsz_max, ' to ', &
-                    &card_batch, ' particles: the work share holds no more beside the match'
-                self%batchsz_max = card_batch
-            endif
+            call self%gpu_pass%cut_batch(self%params, self%params%nspace, self%params%nstates, l_lattices, self%batchsz_max)
         endif
         if( self%ctrl%do_pipeline )then
             nrefs = self%params%nspace * self%params%nstates

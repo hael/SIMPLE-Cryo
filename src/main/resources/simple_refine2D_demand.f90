@@ -134,7 +134,7 @@ contains
         character(len=*), optional, intent(in)    :: why_no_gpu
         type(demand) :: part_cpu, part_gpu, master
         character(len=:), allocatable :: why_sums
-        integer :: nptcls_part, nlanes, nparts, team, lane_team
+        integer :: nptcls_part, nlanes, nparts, team, lane_team, batch
         logical :: l_gpu, l_required, l_tried
         l_required = trim(params%mlx) == 'yes'
         l_gpu      = trim(params%mlx) /= 'no' .and. allowed%gpus() > 0
@@ -162,13 +162,15 @@ contains
                 nptcls_part = max(1, (max(1, params%nptcls) + nparts - 1) / nparts)
                 lane_team   = allowed%team(nlanes)
                 if( team > 0 ) lane_team = team
+                batch = huge(batch)
                 if( l_gpu )then
-                    if( .not. lanes_sums_fit(params, allowed, nlanes, nptcls_part, lane_team, why_sums) ) cycle
+                    batch = lane_batch(params, allowed, nlanes, nptcls_part, lane_team)
+                    if( .not. lanes_sums_fit(params, allowed, nlanes, batch, why_sums) ) cycle
                 endif
                 l_tried = .true.
                 call planned_demands(params, nptcls_part, lane_team, l_gpu, allowed%cores(), held, part_cpu, part_gpu, master)
                 call plan%new(allowed, nlanes, part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, nptcls_part, &
-                    &l_gpu, team)
+                    &l_gpu, team, batch_most=batch)
                 if( plan%fits() ) exit
             end do
             ! no lane count's work share holds a batch of the class sums: no plan on the GPU, with its bytes
@@ -182,23 +184,40 @@ contains
         call master%kill
     end subroutine plan_refine2D_allowed
 
-    ! Each of nlanes GPU lanes holds a batch of its class sums in its work share, as its budget makes it and as the
-    ! device's open judges it (cavg_sum_fit), at the batch of a part of nptcls_part particles and team threads; why
-    ! names the bytes when it does not fit
-    logical function lanes_sums_fit( params, allowed, nlanes, nptcls_part, team, why ) result( l_fits )
+    ! The most particles a batch has in one of nlanes GPU parts of nptcls_part particles and team threads: fifty a thread,
+    ! cut to the work share its budget makes as the part cuts it (matcher_gpu_pass%cut_batch), wherever its band ends
+    integer function lane_batch( params, allowed, nlanes, nptcls_part, team ) result( batch )
         use simple_defs,               only: BATCHTHRSZ
+        use simple_node,               only: allowance
+        use simple_gpu_budget,         only: gpu_budget
+        use simple_cavg_sum_device,    only: cavg_sum_batch_room
+        use simple_matcher_memory,     only: matcher_card_most, matcher_cut_batch
+        use simple_matcher_ptcl_batch, only: crop_particles2D
+        class(parameters), intent(in) :: params
+        class(allowance),  intent(in) :: allowed
+        integer,           intent(in) :: nlanes, nptcls_part, team
+        type(gpu_budget) :: budget
+        integer          :: room
+        call budget%new(allowed%device_bytes(), allowed%largest_buffer_bytes(), nlanes, allowed%shares_host())
+        room  = min(matcher_card_most(params, budget%work_bytes()), cavg_sum_batch_room(params%ncls, &
+            &merge(params%box_crop, params%box, crop_particles2D(params)), budget%work_bytes()))
+        batch = matcher_cut_batch(max(1, min(nptcls_part, team * BATCHTHRSZ)), team, room)
+        call budget%kill
+    end function lane_batch
+
+    ! Each of nlanes GPU lanes holds a batch of its class sums in its work share, as its budget makes it and as the
+    ! device's open judges it (cavg_sum_fit), at the part's batch (lane_batch); why names the bytes when it does not fit
+    logical function lanes_sums_fit( params, allowed, nlanes, batch, why ) result( l_fits )
         use simple_node,               only: allowance
         use simple_gpu_budget,         only: gpu_budget
         use simple_cavg_sum_device,    only: cavg_sum_fit
         use simple_matcher_ptcl_batch, only: crop_particles2D
         class(parameters),             intent(in)    :: params
         class(allowance),              intent(in)    :: allowed
-        integer,                       intent(in)    :: nlanes, nptcls_part, team
+        integer,                       intent(in)    :: nlanes, batch
         character(len=:), allocatable, intent(inout) :: why
         type(gpu_budget) :: budget
         integer(int64)   :: need
-        integer          :: batch
-        batch = max(1, min(nptcls_part, team * BATCHTHRSZ))
         call budget%new(allowed%device_bytes(), allowed%largest_buffer_bytes(), nlanes, allowed%shares_host())
         call cavg_sum_fit(params%ncls, merge(params%box_crop, params%box, crop_particles2D(params)), batch, &
             &budget%work_bytes(), l_fits, need)
@@ -309,7 +328,6 @@ contains
     ! a share of the device for each of their processes (the device over them, less the runtime's reserve) that
     ! holds what a part is charged there with its cache, and a work share that holds a batch of its class sums
     subroutine chunks_allowed( params, allowed, nptcls_run, nthr_run, nasked, nparts_run, nruns, why )
-        use simple_defs,            only: BATCHTHRSZ
         use simple_node,            only: allowance
         use simple_gpu_budget,      only: gpu_cache_cap, gpu_share_bytes
         use simple_resource_demand, only: byte_charge, byte_sum
@@ -331,25 +349,24 @@ contains
         endif
         nthr        = max(1, nthr_run)
         nptcls_part = max(1, (max(1, nptcls_run) + max(1, nparts_run) - 1) / max(1, nparts_run))
-        batch       = max(1, min(nptcls_part, nthr * BATCHTHRSZ))
         call refine2D_part_demand(params, nptcls_part, nthr, .true., 0_int64, 0_int64, part)
-        need  = byte_charge(RES_SAFETY_PART, part%device_bytes(batch))
-        need  = byte_sum(need, gpu_cache_cap(part%device_bytes(batch)))
-        call part%kill
         do n = merge(1, max(1, nasked), nparts_run > 1), 1, -1
             nprocs = n * max(1, nparts_run)
             share  = gpu_share_bytes(allowed%device_bytes(), nprocs, allowed%shares_host())
+            batch  = lane_batch(params, allowed, nprocs, nptcls_part, nthr)
+            need   = byte_sum(byte_charge(RES_SAFETY_PART, part%device_bytes(batch)), gpu_cache_cap(part%device_bytes(batch)))
             if( share >= need )then
-                if( lanes_sums_fit(params, allowed, nprocs, nptcls_part, nthr, why) )then
+                if( lanes_sums_fit(params, allowed, nprocs, batch, why) )then
                     nruns = n
                     why   = ''
-                    return
+                    exit
                 endif
             else
                 why = 'a part of a chunk''s run is charged '//bytes2str(need)//' of the GPU against a share of '//&
                     &bytes2str(share)//' at '//int2str(nprocs)//' at once'
             endif
         end do
+        call part%kill
     end subroutine chunks_allowed
 
 end module simple_refine2D_demand

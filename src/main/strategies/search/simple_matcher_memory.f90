@@ -6,6 +6,7 @@ use simple_type_defs,              only: ptcl_ref
 implicit none
 private
 public :: matcher_memory_terms, matcher_batch_capacity, matcher_block_kernel_bytes, matcher_shiftmap_bytes, matcher_card_batch
+public :: matcher_card_most, matcher_cut_batch
 
 contains
 
@@ -85,24 +86,47 @@ contains
             &real(disk_radius_px(params%shift_sigma, params%smpd, params%box),dp), real(params%trs,dp), nthreads, l_rows)
     end function matcher_shiftmap_bytes
 
-    ! The largest batch the matching device's load takes held on the device in a work share of work_bytes, on the band of
-    ! params: beside the tiles' rows and one chunk of the screen (match_held_room), any rounding up to whole chunks of the
-    ! preparation allowed for. A held particle has the calculator's shells, to the cropped box's edge.
-    ! l_lattices: the pass screens pairs on its shift lattices. 0 where nothing is left
-    pure integer function matcher_card_batch( params, l_lattices, work_bytes ) result( batch )
-        use simple_math_ft,            only: fdim
+    ! The largest batch the matching device's load takes held on the device in a work share of work_bytes, for a pass of
+    ! nspace directions (2D: classes) by nstates states on the band of params: beside the tiles' rows and one chunk of
+    ! the screen (match_held_room), any rounding up to whole chunks of the preparation allowed for. l_lattices: the pass
+    ! screens pairs on its shift lattices. 0 where nothing is left
+    pure integer function matcher_card_batch( params, nspace, nstates, l_lattices, work_bytes ) result( batch )
         use simple_polarft_calc,       only: match_held_room
         use simple_eul_prob_tab_utils, only: disk_radius_px
-        use simple_ptcl_prep_device,   only: ptcl_prep_held_bytes, PREP_CHUNK_MAX
+        use simple_ptcl_prep_device,   only: PREP_CHUNK_MAX
         class(parameters), intent(in) :: params
+        integer,           intent(in) :: nspace, nstates
         logical,           intent(in) :: l_lattices
         integer(int64),    intent(in) :: work_bytes
-        integer(int64) :: room, per_ptcl
-        room     = match_held_room(params%pftsz, params%kfromto, params%box, params%box_crop, params%msk_crop, params%trs, &
-            &disk_radius_px(params%shift_sigma, params%smpd, params%box), params%nspace, params%nstates, l_lattices, work_bytes)
-        per_ptcl = ptcl_prep_held_bytes(params%pftsz, fdim(params%box_crop) - params%kfromto(1), 1)
-        batch    = int(max(0_int64, min(int(huge(batch), int64), room / per_ptcl) - int(PREP_CHUNK_MAX - 1, int64)))
+        integer(int64) :: room
+        room  = match_held_room(params%pftsz, params%kfromto, params%box, params%box_crop, params%msk_crop, params%trs, &
+            &disk_radius_px(params%shift_sigma, params%smpd, params%box), nspace, nstates, l_lattices, work_bytes)
+        batch = int(max(0_int64, min(int(huge(batch), int64), room / held_ptcl_bytes(params)) - int(PREP_CHUNK_MAX - 1, int64)))
     end function matcher_card_batch
+
+    ! The most matcher_card_batch gives on a band from params%kfromto(1), wherever it ends, for a plan made before the
+    ! pass sets its band: the held particles alone fill the work share
+    pure integer function matcher_card_most( params, work_bytes ) result( batch )
+        use simple_pftc_device, only: pftc_match_flight_bytes
+        class(parameters), intent(in) :: params
+        integer(int64),    intent(in) :: work_bytes
+        batch = int(min(int(huge(batch), int64), max(0_int64, work_bytes) / &
+            &pftc_match_flight_bytes(0_int64, 0_int64, 0, held_ptcl_bytes(params))))
+    end function matcher_card_most
+
+    ! a particle held on the device has the calculator's shells, from the band's first to the cropped box's edge
+    pure integer(int64) function held_ptcl_bytes( params )
+        use simple_math_ft,          only: fdim
+        use simple_ptcl_prep_device, only: ptcl_prep_held_bytes
+        class(parameters), intent(in) :: params
+        held_ptcl_bytes = ptcl_prep_held_bytes(params%pftsz, fdim(params%box_crop) - max(1, params%kfromto(1)), 1)
+    end function held_ptcl_bytes
+
+    ! a batch cut to the room there is, at least one particle a thread: a batch's parallel loops give each thread one
+    pure integer function matcher_cut_batch( batchsz, nthreads, room )
+        integer, intent(in) :: batchsz, nthreads, room
+        matcher_cut_batch = max(1, min(batchsz, max(room, nthreads)))
+    end function matcher_cut_batch
 
     ! Keep the preferred capacity when it fits; an empty part still needs one calculator slot.
     ! A missing budget leaves capacity unchanged. A tight budget never reduces it below one particle

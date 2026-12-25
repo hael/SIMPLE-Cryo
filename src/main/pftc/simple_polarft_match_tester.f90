@@ -110,7 +110,7 @@ contains
     subroutine test_pass_lattices()
         integer, parameter :: KFROMTO(2) = [2, 43], BOX = 128, BOX_CROP = 104, PFTSZ = 88
         real,    parameter :: TRS = 5., RDISK = 23.
-        type(pftc_shift_lattice) :: maps(PFTC_NMAPS)
+        type(pftc_shift_lattice) :: maps(PFTC_NMAPS), still(PFTC_NMAPS)
         integer                  :: k_screen
         write(*,'(A)') 'test_pass_lattices'
         call match_shift_lattices(KFROMTO, BOX, BOX_CROP, PFTSZ, TRS, RDISK, maps)
@@ -128,6 +128,11 @@ contains
         call assert_true(all(maps%nfives >= 1) .and. all(maps%nfives <= 3), 'the fit starts from one to three fives of rotations')
         call assert_true(maps(PFTC_MAP_DISK)%centre_max < 0. .and. maps(PFTC_MAP_WINDOW)%centre_max < 0., 'no hexagonal lattice centres')
         call assert_int(0, maps(PFTC_MAP_CENTRING)%nsh, 'the centring lattice is not a hexagonal one: the load takes the host''s')
+        ! a pass without shifts (trs=0): no window to screen, and the disk as before
+        call match_shift_lattices(KFROMTO, BOX, BOX_CROP, PFTSZ, 0., RDISK, still)
+        call assert_int(0, still(PFTC_MAP_WINDOW)%nsh, 'no shifts, no window lattice')
+        call assert_int(0, size(still(PFTC_MAP_WINDOW)%sh, 2), 'and none of its shifts stored')
+        call assert_int(maps(PFTC_MAP_DISK)%nsh, still(PFTC_MAP_DISK)%nsh, 'the disk does not depend on the window')
     end subroutine test_pass_lattices
 
     ! The work a pass puts on the device: a centred tile's chunk holds the centring lattice's arrays beside its own, no

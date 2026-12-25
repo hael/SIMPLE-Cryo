@@ -449,14 +449,19 @@ contains
     end function hex_shift_count
 
     ! The hexagonal lattice of spacing step within radius, the origin first. A lattice of fewer points than the
-    ! least count takes the radius as its spacing: the origin with its six neighbours
+    ! least count takes the radius as its spacing: the origin with its six neighbours. No radius, no lattice: a pass without shifts
     pure module subroutine hex_shift_lattice( step, radius, lattice )
         real,                     intent(in)  :: step, radius
         type(pftc_shift_lattice), intent(out) :: lattice
         integer :: a, b, m, n
         real    :: x, y
         lattice%step = step
-        n            = hex_shift_count(step, radius)
+        lattice%nsh  = 0
+        if( radius <= 0. )then
+            allocate(lattice%sh(2,0), lattice%logarea(0), lattice%logmult(0))
+            return
+        endif
+        n = hex_shift_count(step, radius)
         if( n < PFTC_SCREEN_MIN_SHIFTS )then
             lattice%step = radius
             n            = hex_shift_count(radius, radius)

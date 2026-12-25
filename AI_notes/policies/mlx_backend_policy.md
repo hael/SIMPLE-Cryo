@@ -342,8 +342,9 @@ part's RESOURCES record calls the same routine, so the plan's charge stands besi
 pass tells the calculator the largest batch it will hold (`expect_held`, its bytes the preparation device's
 `held_bytes`: its slots in whole chunks) before the load, and the load refuses a pass where that batch leaves no
 room for one chunk beside the tiles' rows. The matcher therefore opens its route before it cuts its batches
-(`matcher_gpu_pass%open`) and cuts them to that room (`matcher_card_batch`, by `pftc_match_held_room`, the load's
-count solved for the held bytes), at least one particle a thread: a large team, several states or a large box give
+(`matcher_gpu_pass%open`) and cuts them to that room (`matcher_gpu_pass%cut_batch`: `matcher_card_batch`, by
+`pftc_match_held_room`, the load's count solved for the held bytes, and in 2D also `cavg_sum_batch_room`, the class
+sums' rule solved for the planes), at least one particle a thread: a large team, several states or a large box give
 more batches, not a refused pass.
 
 A kernel's on-chip memory is fixed (32 KiB a threadgroup), so the transforms' kernels are made by the ring: to
