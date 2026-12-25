@@ -8,15 +8,18 @@ use simple_gpu_array_device,       only: gpu_array
 implicit none
 
 public :: ptcl_prep_setup, ptcl_prep_device, ptcl_prep_pft_bytes, ptcl_prep_ctf_bytes, ptcl_prep_held_bytes
+public :: PREP_CHUNK_MAX
 public :: PREP_NSCALARS, PREP_SC_SHX, PREP_SC_SHY, PREP_SC_WL, PREP_SC_CS, PREP_SC_DFSUM, PREP_SC_DFDIFF, PREP_SC_ANGAST
 public :: PREP_SC_PHSHIFT, PREP_SC_AMP, PREP_SC_CTF, PREP_SC_MSK, PREP_SC_NOISE, PREP_CTF_NONE, PREP_CTF_SIGN, PREP_CTF_ABS
 private
 
+! a device prepares a batch in chunks of at most this many particles, and holds whole chunks
+integer, parameter :: PREP_CHUNK_MAX = 64
 ! A particle's numbers: the phase a step of h and of k of its shift on the cropped box (radians); the wavelength
 ! in pixels of the cropped box, half its square times the spherical aberration, the defoci's sum and difference,
 ! the astigmatism's angle, the phase shift and the amplitude contrast's phase; the transfer function's form; the
 ! mask's radius in cropped pixels; the noise region (0 or 1)
-integer, parameter :: PREP_NSCALARS = 12
+integer, parameter :: PREP_NSCALARS  = 12
 integer, parameter :: PREP_SC_SHX    = 1, PREP_SC_SHY = 2, PREP_SC_WL = 3, PREP_SC_CS = 4, PREP_SC_DFSUM = 5
 integer, parameter :: PREP_SC_DFDIFF = 6, PREP_SC_ANGAST = 7, PREP_SC_PHSHIFT = 8, PREP_SC_AMP = 9, PREP_SC_CTF = 10
 integer, parameter :: PREP_SC_MSK    = 11, PREP_SC_NOISE = 12

@@ -176,17 +176,60 @@ contains
         endif
     end subroutine sample_particles_for_update
 
-    ! the batches; the pipeline's capacity is planned from the parameters as they are here: the band is the
+    ! The GPU form of this pass: the dense table's fill on the map path, the neighbourhood table's fill where it has
+    ! one, its continuous view solves, the classic searches' scores
+    module subroutine choose_gpu_steps( self )
+        class(strategy3D_matcher), target, intent(inout) :: self
+        self%l_match_step = .false.
+        self%l_view_step  = .false.
+        if( self%ctrl%do_pipeline .and. self%params%cc_objfun == OBJFUN_EUCLID .and. .not. self%params%l_cart_refine )then
+            self%l_match_step = trim(self%ctrl%refine_mode) == 'prob' .and. self%params%l_centring .and. self%params%l_doshift .and.&
+                &.not. self%params%l_prob_post_diag
+            self%l_view_step  = trim(self%ctrl%refine_mode) == 'prob_neigh' .and. self%params%l_cont_view
+            if( trim(self%ctrl%refine_mode) == 'prob_neigh' ) self%l_match_step = neigh_match_form(self%params) /= NEIGH_MATCH_NONE
+        endif
+        ! the classic climb over several states scores every reference at the stored shift: those scores have a
+        ! form on the card (one state may search a shift first and score at what it finds)
+        self%l_rows_step = trim(self%ctrl%refine_mode) == 'shc' .and. self%params%nstates > 1 .and. self%params%cc_objfun == OBJFUN_EUCLID .and.&
+            &.not. self%params%l_cart_refine .and. trim(self%ctrl%oritype) == 'ptcl3D'
+        ! the exhaustive search with shifts under the shift maps: every step of it is the card's match, whose best
+        ! pose each particle takes
+        self%l_poses_step = trim(self%ctrl%refine_mode) == 'greedy' .and. self%params%l_centring .and. self%params%l_doshift .and.&
+            &self%params%cc_objfun == OBJFUN_EUCLID .and. .not. self%params%l_cart_refine .and. trim(self%ctrl%oritype) == 'ptcl3D'
+        self%l_rows_step  = self%l_rows_step .or. self%l_poses_step
+    end subroutine choose_gpu_steps
+
+    ! the batches, cut to what the matching device holds beside its work on the GPU route; the pipeline's capacity is planned from the parameters as they are here: the band is the
     ! command's (the model's, adopted in prepare_refs_sigmas_and_pftc, may differ) and the diagnostic's second
     ! model is assumed whenever it could be read, so the estimate is conservative, not exact
     module subroutine prepare_particles_batches( self )
         class(strategy3D_matcher), target, intent(inout) :: self
-        integer :: nrefs, nthreads, preferred
+        integer :: nrefs, nthreads, preferred, card_batch
+        logical :: l_form, l_lattices
         self%batchsz_max     = min(self%nptcls2update, self%params%nthr * BATCHTHRSZ)
         if( self%l_alloc )then
             self%pipeline_budget = ptcl_buffer_budget(self%params, self%build%spproj, self%alloc)
         else
             self%pipeline_budget = ptcl_buffer_budget(self%params, self%build%spproj)
+        endif
+        call self%choose_gpu_steps
+        l_form = self%l_match_step .or. self%l_view_step .or. self%l_rows_step
+        if( self%l_alloc )then
+            call self%gpu_pass%open(self%params, l_form, self%alloc)
+        else
+            call self%gpu_pass%open(self%params, l_form)
+        endif
+        if( self%gpu_pass%route%on_gpu() .and. (self%l_match_step .or. self%l_rows_step) )then
+            ! the climb's rows and the walk of the neighbourhood's come without lattices
+            l_lattices = self%l_poses_step .or. self%l_match_step
+            if( trim(self%ctrl%refine_mode) == 'prob_neigh' ) l_lattices = neigh_match_form(self%params) /= NEIGH_MATCH_WALK
+            card_batch = max(min(self%batchsz_max, self%params%nthr), &
+                &matcher_card_batch(self%params, l_lattices, self%gpu_pass%budget%work_bytes()))
+            if( card_batch < self%batchsz_max )then
+                write(logfhandle,'(A,I0,A,I0,A)') '>>> GPU BUDGET       alignment batch reduced from ', self%batchsz_max, ' to ', &
+                    &card_batch, ' particles: the work share holds no more beside the match'
+                self%batchsz_max = card_batch
+            endif
         endif
         if( self%ctrl%do_pipeline )then
             nrefs = self%params%nspace * self%params%nstates
@@ -231,31 +274,7 @@ contains
             endif
         endif
         call prep_sigmas_objfun(self%params, self%build)
-        ! the GPU form of this pass: the dense table's fill on the map path, the neighbourhood table's fill where it
-        ! has one, and its continuous view solves
-        self%l_match_step = .false.
-        self%l_view_step  = .false.
-        if( self%ctrl%do_pipeline .and. self%params%cc_objfun == OBJFUN_EUCLID .and. .not. self%params%l_cart_refine )then
-            self%l_match_step = trim(self%ctrl%refine_mode) == 'prob' .and. self%params%l_centring .and. self%params%l_doshift .and.&
-                &.not. self%params%l_prob_post_diag
-            self%l_view_step  = trim(self%ctrl%refine_mode) == 'prob_neigh' .and. self%params%l_cont_view
-            if( trim(self%ctrl%refine_mode) == 'prob_neigh' ) self%l_match_step = neigh_match_form(self%params) /= NEIGH_MATCH_NONE
-        endif
-        ! the classic climb over several states scores every reference at the stored shift: those scores have a
-        ! form on the card (one state may search a shift first and score at what it finds)
-        self%l_rows_step = trim(self%ctrl%refine_mode) == 'shc' .and. self%params%nstates > 1 .and. self%params%cc_objfun == OBJFUN_EUCLID .and.&
-            &.not. self%params%l_cart_refine .and. trim(self%ctrl%oritype) == 'ptcl3D'
-        ! the exhaustive search with shifts under the shift maps: every step of it is the card's match, whose best
-        ! pose each particle takes
-        self%l_poses_step = trim(self%ctrl%refine_mode) == 'greedy' .and. self%params%l_centring .and. self%params%l_doshift .and.&
-            &self%params%cc_objfun == OBJFUN_EUCLID .and. .not. self%params%l_cart_refine .and. trim(self%ctrl%oritype) == 'ptcl3D'
-        self%l_rows_step  = self%l_rows_step .or. self%l_poses_step
-        if( self%l_alloc )then
-            call self%gpu_pass%new(self%params, self%build, self%l_match_step, self%l_view_step, self%l_rows_step, self%l_poses_step,&
-                &self%alloc)
-        else
-            call self%gpu_pass%new(self%params, self%build, self%l_match_step, self%l_view_step, self%l_rows_step, self%l_poses_step)
-        endif
+        call self%gpu_pass%new(self%params, self%build, self%l_match_step, self%l_view_step, self%l_rows_step, self%l_poses_step)
         ! particles prepared on the card keep their observations there for the pass's insertion
         if( allocated(self%gpu_pass%ptcls) ) call self%gpu_pass%ptcls%keep_obs(self%ctrl%do_write_partial_recs)
         if( self%ctrl%do_bench ) self%rt_prep_refs = toc(self%t_prep_refs)

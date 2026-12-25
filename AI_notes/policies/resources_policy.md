@@ -121,7 +121,7 @@ solves on the host and has no device terms. Its plan charges the whole footprint
 
 | Device | Admission and charge |
 | --- | --- |
-| Match | `gpu_part_device` charges resident references, work in flight and held batches (`ptcl_prep_held_bytes` through `pftc_match_flight_bytes`). `gpu_work_charge` caps work at the maximum the matcher accepts. It reduces concurrent chunks to fit. Use the same charge in part records. |
+| Match | `gpu_part_device` charges resident references, work in flight and held batches (`ptcl_prep_held_bytes` through `pftc_match_flight_bytes`). `gpu_work_charge` caps work at the maximum the matcher accepts. It reduces concurrent chunks to fit. Use the same charge in part records. The plan charges the batch of the whole team; the part cuts it to the work share (`matcher_card_batch`). |
 | Insertion | `rec_insert_fit` tests the plane lattice against each lane's work share, using the full band in the plan and actual radius on the device. |
 | Class sums (2D) | `cavg_sum_fit` tests one batch's work (the sums once more, a plane's values and its observation a particle) against each lane's work share, in the plan and where the sums open. Charge the sums resident and once more, a batch's planes, the held batch and its in-plane rows (`pftc_inpl_rows_bytes`) on the device, and the fetched sums twice on the host. |
 | PCG | `rec_device_fit` checks counter overflow, one complex padded volume against the buffer limit and peak plus resident vectors against the share. Negative limits are unknown. At an exact fit leave zero cache. `plan_rec_fft` uses this predicate. Charge peak, vectors, held state operators and cache from `rec_device` size functions. |

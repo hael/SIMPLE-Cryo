@@ -13,7 +13,7 @@ implicit none
 public :: pftc_shift_lattice, pftc_match_setup, pftc_match_source, pftc_match_device
 public :: pftc_round_up, pftc_match_rim, pftc_match_domain, pftc_fold_rows, pftc_chunk_blocks, pftc_probe_blocks, pftc_rest_blocks, pftc_match_rows_bytes,&
     &pftc_match_chunk_bytes, pftc_match_flight_bytes, pftc_match_alive_chunk_bytes, pftc_match_work_bytes,&
-    &pftc_inpl_rows_bytes,&
+    &pftc_inpl_rows_bytes, pftc_match_held_room,&
     &pftc_match_resident_bytes, pftc_state_probe, pftc_states_behind, pftc_cuts_states
 public :: PFTC_POOL_STATE_CAP
 private
@@ -386,10 +386,11 @@ contains
         enddo
     end function pftc_match_alive_chunk_bytes
 
-    ! The work in flight of setup's pass with every chunk of the screen in flight and no held batch: the most the
-    ! device's load counts against its budget's work share
-    pure integer(int64) function pftc_match_work_bytes( setup ) result( nbytes )
-        type(pftc_match_setup), intent(in) :: setup
+    ! What a match of setup's pass counts against its budget's work share: the bytes of a tile's rows, and of one chunk
+    ! of the screen (zero without lattices)
+    pure subroutine pftc_match_parts( setup, rows_bytes, chunk_bytes )
+        type(pftc_match_setup), intent(in)  :: setup
+        integer(int64),         intent(out) :: rows_bytes, chunk_bytes
         integer, allocatable :: koff(:), kmin(:)
         integer(int64) :: chunks(PFTC_NMAPS)
         integer        :: nk, nb, ne, r, imap, nbm, s, nms, nprobe
@@ -401,7 +402,8 @@ contains
         ne     = koff(nb+1)
         nprobe = 0
         if( pftc_cuts_states(setup) ) nprobe = PFTC_MATCH_QCAP * pftc_probe_blocks(setup%nstates)
-        chunks = 0_int64
+        chunks     = 0_int64
+        rows_bytes = pftc_match_rows_bytes(setup%pftsz, nk, ne, pftc_fold_rows(nb, .true.), r)
         if( allocated(setup%maps) )then
             do imap = 1, size(setup%maps)
                 if( setup%maps(imap)%nsh < 1 ) cycle
@@ -413,9 +415,28 @@ contains
                     &nprobe, nms, setup%nper * setup%nstates)
             enddo
         endif
-        nbytes = pftc_match_flight_bytes(pftc_match_rows_bytes(setup%pftsz, nk, ne, pftc_fold_rows(nb, .true.), r),&
-            &pftc_match_alive_chunk_bytes(chunks), PFTC_MATCH_NFLIGHT, 0_int64)
+        chunk_bytes = pftc_match_alive_chunk_bytes(chunks)
+    end subroutine pftc_match_parts
+
+    ! The work in flight of setup's pass with every chunk of the screen in flight and no held batch: the most the
+    ! device's load counts against its budget's work share
+    pure integer(int64) function pftc_match_work_bytes( setup ) result( nbytes )
+        type(pftc_match_setup), intent(in) :: setup
+        integer(int64) :: rows_bytes, chunk_bytes
+        call pftc_match_parts(setup, rows_bytes, chunk_bytes)
+        nbytes = pftc_match_flight_bytes(rows_bytes, chunk_bytes, PFTC_MATCH_NFLIGHT, 0_int64)
     end function pftc_match_work_bytes
+
+    ! The largest held batch (bytes) the device's load takes for setup's pass in a work share of work_bytes, beside the
+    ! rows and one chunk: pftc_match_flight_bytes solved for its held bytes; zero where they leave none
+    pure integer(int64) function pftc_match_held_room( setup, work_bytes ) result( nbytes )
+        type(pftc_match_setup), intent(in) :: setup
+        integer(int64),         intent(in) :: work_bytes
+        integer(int64) :: rows_bytes, chunk_bytes
+        call pftc_match_parts(setup, rows_bytes, chunk_bytes)
+        nbytes = max(0_int64, work_bytes - pftc_match_flight_bytes(rows_bytes, chunk_bytes, 1, 0_int64)) /&
+            &pftc_match_flight_bytes(0_int64, 0_int64, 0, 1_int64)
+    end function pftc_match_held_room
 
     ! The bytes setup's pass holds resident on the device: both halves' references on the band, their spectra on the
     ! truncated domain, their powers, and their copy for the screen on the widest band a lattice screens

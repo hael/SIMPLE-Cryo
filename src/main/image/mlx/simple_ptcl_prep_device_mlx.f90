@@ -17,7 +17,7 @@ use simple_gpu_budget,             only: gpu_budget
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_IMAGES, GPU_SENT_PTCL_NUMBERS, GPU_FETCHED_POWERS, GPU_FETCHED_PTCLS,&
     &GPU_FETCHED_OBS, GPU_SENT_SPECTRA, GPU_FETCHED_SPECTRA
 use simple_ptcl_prep_device,       only: ptcl_prep_device, ptcl_prep_setup, PREP_NSCALARS, PREP_SC_NOISE, ptcl_prep_pft_bytes,&
-    &ptcl_prep_ctf_bytes, ptcl_prep_held_bytes
+    &ptcl_prep_ctf_bytes, ptcl_prep_held_bytes, NB_MAX => PREP_CHUNK_MAX
 implicit none
 
 public :: ptcl_prep_device_mlx
@@ -26,7 +26,6 @@ private
 character(len=1), parameter :: NL      = achar(10)
 integer,          parameter :: TG      = 512 ! threads of a particle's group
 integer,          parameter :: NQ      = PREP_NSCALARS
-integer,          parameter :: NB_MAX  = 64  ! particles a chunk at most
 integer,          parameter :: NFLIGHT = 3   ! chunks queued before one is waited for
 
 ! the transfer function at squared frequency s2 and angle ang; a clipped coefficient with its shift's phase and,

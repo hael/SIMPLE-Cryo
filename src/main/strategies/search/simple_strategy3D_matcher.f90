@@ -12,7 +12,7 @@ use simple_binoris_io,              only: binwrite_oritab
 use simple_builder,                 only: builder
 use simple_eo_partition,            only: ensure_field_halves
 use simple_eul_prob_tab,            only: eul_prob_tab
-use simple_eul_prob_tab_neigh,      only: eul_prob_tab_neigh, neigh_match_form, NEIGH_MATCH_NONE
+use simple_eul_prob_tab_neigh,      only: eul_prob_tab_neigh, neigh_match_form, NEIGH_MATCH_NONE, NEIGH_MATCH_WALK
 use simple_eul_prob_tab_utils,      only: prob_insert_poses, insert_cone_from_fsc, prob_readout, prob_readout_fname, &
     &prob_fill_profile, write_fill_profile_bench, &
     &write_prob_readout, PROB_READOUT_3D_DENSE, PROB_READOUT_3D_NEIGH
@@ -42,7 +42,7 @@ use simple_matcher_2Dprep,          only: ptcl_on_disk
 use simple_strategy3D,              only: strategy3D
 use simple_type_defs,               only: OBJFUN_EUCLID
 use simple_matcher_memory,          only: matcher_memory_terms, matcher_batch_capacity, matcher_block_kernel_bytes,&
-    &matcher_shiftmap_bytes
+    &matcher_shiftmap_bytes, matcher_card_batch
 use simple_cartft_calc,             only: cartft_calc
 use simple_memory_monitor,          only: mem_report, mem_span_begin, mem_span_end
 implicit none
@@ -158,6 +158,7 @@ type :: strategy3D_matcher
     procedure, private :: ensure_even_odd_partition
     procedure, private :: write_empty_readout
     procedure, private :: sample_particles_for_update
+    procedure, private :: choose_gpu_steps
     procedure, private :: prepare_particles_batches
     procedure, private :: prepare_refs_sigmas_and_pftc
     procedure, private :: begin_pipeline
@@ -225,6 +226,9 @@ interface
     module subroutine sample_particles_for_update( self )
         class(strategy3D_matcher), target, intent(inout) :: self
     end subroutine sample_particles_for_update
+    module subroutine choose_gpu_steps( self )
+        class(strategy3D_matcher), target, intent(inout) :: self
+    end subroutine choose_gpu_steps
     module subroutine prepare_particles_batches( self )
         class(strategy3D_matcher), target, intent(inout) :: self
     end subroutine prepare_particles_batches

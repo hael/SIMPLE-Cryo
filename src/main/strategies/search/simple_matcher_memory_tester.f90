@@ -3,7 +3,7 @@ module simple_matcher_memory_tester
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_defs,                   only: GIB
 use simple_matcher_memory,         only: matcher_batch_capacity, matcher_memory_terms, matcher_block_kernel_bytes,&
-    &matcher_shiftmap_bytes
+    &matcher_shiftmap_bytes, matcher_card_batch
 use simple_parameters,             only: parameters
 use simple_test_utils,             only: assert_int, assert_true
 implicit none
@@ -63,6 +63,7 @@ contains
         call assert_true(matcher_block_kernel_bytes(params,10) == &
             &10_int64 * (976640 + 17920 + 446464 + 446464 + 442368 + 128), 'ten block workspaces, 108 polar samples and 35 shells')
         call test_shiftmap_bytes(params)
+        call test_card_batch(params)
         deallocate(params)
     end subroutine run_all_matcher_memory_tests
 
@@ -93,5 +94,35 @@ contains
             &'the work is per thread')
         params%l_centring  = .false.
     end subroutine test_shiftmap_bytes
+
+    ! Three states of 1000 directions of a ribosome at a box of 336, cropped to 200, in one part with batches of 5000: one
+    ! held on the device took 5681166848 bytes beside the rows and one chunk, against a work share of 4 GiB, and
+    ! the load refused the pass. The batch leaves its rows and chunk their room, and two still take what one did
+    subroutine test_card_batch( params )
+        integer,        parameter :: REFUSED = 5000
+        integer(int64), parameter :: PTCL    = 12_int64 * 224_int64 * 99_int64                ! a held particle: 12 bytes a sample of shells 2 to 100
+        integer(int64), parameter :: BESIDE  = 5681166848_int64 - 3_int64 * 5056_int64 * PTCL ! the rows and one chunk of that pass
+        class(parameters), intent(inout) :: params
+        integer :: batch, rows
+        params%box         = 336
+        params%box_crop    = 200
+        params%smpd        = 1.464
+        params%msk_crop    = 0.5 * 360. / (1.464 * 336. / 200.)
+        params%trs         = 12. * 200. / (1.464 * 336.) ! an alpha helix's width in cropped pixels
+        params%shift_sigma = 10.
+        params%pftsz       = 224
+        params%kfromto     = [2,82]
+        params%nspace      = 1000
+        params%nstates     = 3
+        batch = matcher_card_batch(params, .true., 4_int64 * GIB)
+        write(*,'(A,I0)') '    particles a batch at the ribosome''s three states: ', batch
+        call assert_true(batch < REFUSED, 'the batch the device refused is cut')
+        call assert_true(3_int64 * int(batch + 63, int64) * PTCL + BESIDE <= 4_int64 * GIB, &
+            &'the batch in whole chunks of 64 fits beside the rows and the chunk that pass took')
+        call assert_true(batch >= REFUSED / 2, 'two batches take its particles')
+        rows = matcher_card_batch(params, .false., 4_int64 * GIB)
+        call assert_true(rows > batch, 'a pass of rows alone has no chunk of the screen beside it')
+        call assert_int(0, matcher_card_batch(params, .true., GIB), 'a share the match itself fills holds no batch')
+    end subroutine test_card_batch
 
 end module simple_matcher_memory_tester

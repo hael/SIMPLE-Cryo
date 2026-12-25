@@ -7,7 +7,8 @@ use simple_defs_pftc,          only: PFTC_DIST_CEILING, PFTC_DIST_INVALID, PFTC_
     &PFTC_SCREEN_MAX_SHIFTS, PFTC_SCREEN_MIN_SHIFTS, PFTC_FIT_MAX_FIVES, PFTC_NSCALARS, PFTC_SC_ROWS_NORM, PFTC_SC_TEMP,&
     &PFTC_SC_FIT_NORM, PFTC_SC_BAND, PFTC_SC_CENTRING, PFTC_STATE_CUT_NATS
 use simple_eul_prob_tab_utils, only: posterior_temperature
-use simple_pftc_device,        only: pftc_match_setup, pftc_match_rim, pftc_match_work_bytes, pftc_match_resident_bytes
+use simple_pftc_device,        only: pftc_match_setup, pftc_match_rim, pftc_match_work_bytes, pftc_match_resident_bytes,&
+    &pftc_match_held_room
 use simple_rnd,                only: rnd_keyed, rnd_draw_key, RND_FAM_INPL
 #include "simple_local_flags.inc"
 implicit none
@@ -489,6 +490,21 @@ contains
         nbytes = pftc_match_work_bytes(planned_match_setup(pftsz, kfromto, box, box_crop, msk_crop, trs, radius_disk,&
             &nspace, nstates))
     end function match_work_bytes
+
+    ! The largest batch (bytes) such a pass may hold on the matching device in a work share of work_bytes, from its
+    ! parameters, as load_matcher sets it up; without l_lattices the pass asks for rows alone
+    pure module function match_held_room( pftsz, kfromto, box, box_crop, msk_crop, trs, radius_disk, nspace, nstates,&
+        &l_lattices, work_bytes ) result( nbytes )
+        integer,        intent(in) :: pftsz, kfromto(2), box, box_crop, nspace, nstates
+        real,           intent(in) :: msk_crop, trs, radius_disk
+        logical,        intent(in) :: l_lattices
+        integer(int64), intent(in) :: work_bytes
+        integer(int64)         :: nbytes
+        type(pftc_match_setup) :: setup
+        setup = planned_match_setup(pftsz, kfromto, box, box_crop, msk_crop, trs, radius_disk, nspace, nstates)
+        if( .not. l_lattices ) setup%maps(:)%nsh = 0
+        nbytes = pftc_match_held_room(setup, work_bytes)
+    end function match_held_room
 
     ! The bytes a pass of nspace directions by nstates states holds resident on the matching device, from its
     ! parameters, as load_matcher sets it up

@@ -55,6 +55,7 @@ type :: matcher_gpu_pass
     type(compute_route)               :: route                 ! CPU or GPU for the pass's steps that have both
     type(gpu_budget)                  :: budget                ! this part's share of the GPU (GPU route)
     type(gpu_traffic)                 :: traffic               ! what crossed to the GPU and back in this pass
+    character(len=:),     allocatable :: kernel_cache          ! the look's line for the kernels' cache
     type(gpu_session)                 :: session               ! the pass's hold on the GPU, from its first device to its release
     integer(int64)                    :: resident = 0_int64    ! the most the devices held resident at once in the pass
     logical                           :: l_match  = .false.    ! the table's match runs on the card
@@ -71,6 +72,7 @@ type :: matcher_gpu_pass
     integer(int64)                    :: rows_scored = 0_int64
     real(real64)                      :: rows_secs   = 0._real64
   contains
+    procedure :: open
     procedure :: new
     procedure :: load_match
     procedure :: load_match2D
@@ -94,28 +96,21 @@ end type matcher_gpu_pass
 
 contains
 
-    ! The route of a pass and, on the GPU route, the devices of its steps: l_match the dense table's match (the
-    ! polar calculator adopts the matching device), l_view the view solves' cost (the view calculator adopts its
-    ! device and loads its references), l_rows the classic search's scores (the matching device, as load_rows loads
-    ! it), l_poses with l_rows: an exhaustive search with shifts, of which each particle's best pose comes back. After
-    ! the calculators are made, before the references are memoised. The route is the mlx key's; a planned part (alloc)
-    ! shares the device with the lanes admitted, any other with the parts that run at once
-    subroutine new( self, params, build, l_match, l_view, l_rows, l_poses, alloc )
-        class(matcher_gpu_pass),  target,   intent(inout) :: self
+    ! The pass's route and, on the GPU route, this part's share of the device, before the batches are cut to it: l_form,
+    ! the pass has a step with a GPU form. The route is the mlx key's; a planned part (alloc) shares the device with
+    ! the lanes admitted, any other with the parts that run at once
+    subroutine open( self, params, l_form, alloc )
+        class(matcher_gpu_pass),            intent(inout) :: self
         class(parameters),                  intent(in)    :: params
-        class(builder),                     intent(inout) :: build
-        logical,                            intent(in)    :: l_match, l_view, l_rows, l_poses
+        logical,                            intent(in)    :: l_form
         class(allocation_record), optional, intent(in)    :: alloc
-        class(pftc_match_device), allocatable :: match_device
-        class(pftc_view_device),  allocatable :: view_device
-        character(len=:),         allocatable :: message, kernel_cache
         integer(int64) :: cache_cap, share
-        integer        :: status, nshare
+        integer        :: nshare
         call self%kill
         call self%traffic%new
         self%rows_scored = 0_int64
         self%rows_secs   = 0._real64
-        if( .not. (l_match .or. l_view .or. l_rows) )then
+        if( .not. l_form )then
             call open_gpu_route(params%mlx, .true., 1, self%route, self%budget, self%traffic, no_form='this pass')
             return
         endif
@@ -129,7 +124,24 @@ contains
         endif
         ! the match and the view cost on the device are custom kernels
         call open_gpu_route(params%mlx, .true., nshare, self%route, self%budget, self%traffic, cache_cap=cache_cap,&
-            &kernel_cache=kernel_cache, share_bytes=share)
+            &kernel_cache=self%kernel_cache, share_bytes=share)
+    end subroutine open
+
+    ! On the opened pass's GPU route, the devices of its steps: l_match the dense table's match (the
+    ! polar calculator adopts the matching device), l_view the view solves' cost (the view calculator adopts its
+    ! device and loads its references), l_rows the classic search's scores (the matching device, as load_rows loads
+    ! it), l_poses with l_rows: an exhaustive search with shifts, of which each particle's best pose comes back. After
+    ! the calculators are made, before the references are memoised
+    subroutine new( self, params, build, l_match, l_view, l_rows, l_poses )
+        class(matcher_gpu_pass), target, intent(inout) :: self
+        class(parameters),               intent(in)    :: params
+        class(builder),                  intent(inout) :: build
+        logical,                         intent(in)    :: l_match, l_view, l_rows, l_poses
+        class(pftc_match_device), allocatable :: match_device
+        class(pftc_view_device),  allocatable :: view_device
+        character(len=:),         allocatable :: message
+        integer :: status
+        if( .not. (l_match .or. l_view .or. l_rows) ) return
         if( self%route%on_gpu() )then
             ! the session is opened before the first device and closed by release, after the pass's last use of the card
             call self%session%new(status, message)
@@ -160,7 +172,7 @@ contains
         write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
         if( self%route%on_gpu() )then
             write(logfhandle,'(A)') '>>> GPU BUDGET       '//self%budget%describe()
-            if( len(kernel_cache) > 0 ) write(logfhandle,'(A)') '>>> GPU KERNEL CACHE '//kernel_cache
+            if( len(self%kernel_cache) > 0 ) write(logfhandle,'(A)') '>>> GPU KERNEL CACHE '//self%kernel_cache
         endif
     end subroutine new
 
@@ -734,6 +746,7 @@ contains
         self%l_rows   = .false.
         self%l_poses  = .false.
         if( allocated(self%row_irefs) ) deallocate(self%row_irefs)
+        if( allocated(self%kernel_cache) ) deallocate(self%kernel_cache)
     end subroutine kill
 
 end module simple_matcher_gpu_pass

@@ -14,7 +14,7 @@ use simple_gpu_device,              only: gpu_session, gpu_device
 use simple_gpu_traffic,             only: gpu_traffic
 use simple_gpu_array_device,        only: gpu_array
 use simple_pftc_device,             only: pftc_match_device, pftc_shift_lattice, pftc_match_setup, pftc_match_rim,&
-    &pftc_match_work_bytes, pftc_match_resident_bytes, pftc_state_probe
+    &pftc_match_work_bytes, pftc_match_held_room, pftc_match_resident_bytes, pftc_state_probe
 use simple_polarft_calc,            only: match_work_bytes, match_resident_bytes
 use simple_pftc_device_factory,     only: make_pftc_match_device
 use simple_rnd,                     only: rnd_key, rnd_scope_key, RND_PROG_REFINE3D, RND_PASS_ALIGN
@@ -358,6 +358,17 @@ contains
         call assert_true(status /= 0, 'a held batch of the work share leaves no room and is refused; '//label)
         if( status /= 0 ) write(*,'(A)') '    '//message
         call fx%calc%drop_matcher
+        ! the room the batches are cut to is exactly what the load takes
+        do ishort = 0, 1
+            if( .not. session%is_open() ) call session%new(status, message)
+            call make_pftc_match_device(session, budget, traffic, device, status, message)
+            call fx%calc%adopt_matcher(device)
+            call fx%calc%expect_held(fx%calc%get_nptcls(), pftc_match_held_room(setup, budget%work_bytes()) + int(ishort, int64))
+            call fx%calc%load_matcher(nrefs, [(i, i=1,nrefs)], spec%nspace, spec%nstates, nper, PROJS_NS, sigma_px,&
+                &radius_disk, status, message, state_cut=PFTC_STATE_CUT_NATS)
+            call assert_true((status == 0) .eqv. (ishort == 0), 'a batch that fills the room is taken, one byte more refused; '//label)
+            call fx%calc%drop_matcher
+        enddo
         call fx%calc%expect_held(0, 0_int64)
         call budget%kill
         planned = setup

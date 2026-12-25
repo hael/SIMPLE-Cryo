@@ -341,7 +341,10 @@ resident, the work at three chunks in flight, and with the particles on the devi
 part's RESOURCES record calls the same routine, so the plan's charge stands beside the part's measurement. The
 pass tells the calculator the largest batch it will hold (`expect_held`, its bytes the preparation device's
 `held_bytes`: its slots in whole chunks) before the load, and the load refuses a pass where that batch leaves no
-room for one chunk beside the tiles' rows.
+room for one chunk beside the tiles' rows. The matcher therefore opens its route before it cuts its batches
+(`matcher_gpu_pass%open`) and cuts them to that room (`matcher_card_batch`, by `pftc_match_held_room`, the load's
+count solved for the held bytes), at least one particle a thread: a large team, several states or a large box give
+more batches, not a refused pass.
 
 A kernel's on-chip memory is fixed (32 KiB a threadgroup), so the transforms' kernels are made by the ring: to
 508 rotations 16 columns a group, to 1,020 eight, and to 2,040 eight with the spectra in two passes, the screen's

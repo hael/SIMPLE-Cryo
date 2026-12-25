@@ -31,7 +31,7 @@ use simple_eul_prob_fill_flow, only: flow_batch
 use simple_defs_pftc,          only: PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH
 implicit none
 
-public :: eul_prob_tab_neigh, neigh_match_form, NEIGH_MATCH_NONE
+public :: eul_prob_tab_neigh, neigh_match_form, NEIGH_MATCH_NONE, NEIGH_MATCH_WALK
 private
 #include "simple_local_flags.inc"
 

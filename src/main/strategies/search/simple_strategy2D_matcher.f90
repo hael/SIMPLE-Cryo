@@ -466,10 +466,11 @@ contains
             endif
             allocate(gpu_pass)
             if( l_alloc )then
-                call gpu_pass%new(p_ptr, b_ptr, l_match_step, .false., l_rows_step, .false., alloc)
+                call gpu_pass%open(p_ptr, l_match_step .or. l_rows_step, alloc)
             else
-                call gpu_pass%new(p_ptr, b_ptr, l_match_step, .false., l_rows_step, .false.)
+                call gpu_pass%open(p_ptr, l_match_step .or. l_rows_step)
             endif
+            call gpu_pass%new(p_ptr, b_ptr, l_match_step, .false., l_rows_step, .false.)
             ! a pass on the GPU keeps its particles there and sums its classes there: no mixed pairing
             if( gpu_pass%l_match .or. gpu_pass%l_rows )then
                 call cavger_device_setup(csetup)
