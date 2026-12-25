@@ -1,216 +1,431 @@
 # One exchange for the parts' sums
 
-Status, 2026-12-25: planned, nothing built. Base: `8045eed41`; `origin/master` is one commit ahead of it (`e6e5bec46`,
-stream shutdown, none of the files below). Supersedes: none. Depends on: the resident lanes (validated: yes, on master
-since 2026-12-23). Starts after the maintainer's `solve3D` benchmark on the M5, and ends before or after it, never during.
+**Planned, 2026-12-25.** Implementation base reviewed at `f1150a9e2`. Nothing built. The three deliverables
+are **solve3D/refine3D, solve2D/refine2D and FLEX PCA**. Start after the maintainer's M5 solve3D
+benchmark. Phases 2, 3 and 4 each depend on Phase 1 and can proceed in any order. Each has its own
+acceptance record. Finish all three before closing this plan.
 
 ## 1. Why
 
-`solve3D`/`refine3D`, `refine2D` and `flex_pca` do the same thing at the end of every pass: each part writes a header and
-a few arrays to a file, and the master checks the header, adds the arrays in part order and deletes the file. Each has a
-codec of its own (`write_raw_accum`/`add_raw_accum`, `cavg_sums%write`/`read`, `write_probe_part_fit`/
-`fold_probe_part_fit`), its own stale-file guard and its own error texts. On one machine the bytes also pass through the
-file system although both processes share the memory.
+Parts of a repeated local job currently publish short-lived sums on the filesystem. A busy shared
+filesystem can hold up the last writer and every reader, even when the processes share a machine.
+The M5 recorded 4.7 s of writing, reading and addition in a 94 s solve3D run and 0.33 s in the
+solve2D master in 66 s. Four FLEX workers wrote 6.36 GB over five fit rounds on the M2 Ultra.
+The goal in **each** workflow is zero filesystem traffic for eligible contributions, predictable
+completion under storage load and unchanged science. [Section 7](#7-measurement-and-acceptance)
+separates the existing measurements from estimates.
 
-What it costs today, from the BENCH records of 2026-12-24 and 25 on the M5 (one run each):
+## 2. Contract
 
-| Program | Hand-over | Run |
+- One layout per domain operation, one publication protocol and one numerical reducer per operation.
+  Files and shared memory expose the same typed records. A worker writes only its own contributions.
+  The master alone owns project updates, even when a lane assembles a state.
+- For fixed inputs and partitioning, each output element receives parts in ascending part order.
+  Keep all kinds, normalization points and checks. Threads may own disjoint output elements.
+  Completion order, waves, the carrier and the number of reduction threads must leave the same bytes.
+- The expected set is fixed before launch. A published empty contribution is distinct from an absent
+  one. No incomplete set reaches a blend, solve, state decision or durable publication. A failed pass
+  cannot be retried on another carrier or another device.
+- Preserve the current formats and lifetimes of 3D trailing chains, frozen sets and final snapshots,
+  2D carried sums, FLEX models and delivered products. Continuing a run needs no exchange state.
+- A job without an exchange inherits no previous request or view. In-process paths that already keep
+  sums in memory stay there. A file pass makes no shared allocation, mapping or descriptor transfer.
+  Script queues retain their completion rules. Existing resident JOB/DONE semantics remain authoritative.
+- Keep [layering and project ownership](../../policies/layering_and_project_ownership_policy.md),
+  [resource admission](../../policies/resources_policy.md) and the [test process budget](../../policies/test_environment_policy.md).
+
+## 3. Decisions and scope
+
+Decisions 1, 2 and 8 retain the original rulings. The maintainer confirmed all three applications
+on 2026-12-25. The remaining choices are implementation defaults proposed here. Record any changes
+by number. The original baseline `8045eed41` did not resolve in this checkout.
+
+1. One exchange serves all three applications. No timing result in one cancels another.
+2. Judge readability before speed. Keep the call sites at the existing publish and reduce boundaries.
+3. Use shared memory for eligible resident jobs on one node and files elsewhere. The Unix socket
+   passes descriptors only. Sending the arrays before DONE could block a sender waiting for the
+   master to drain the socket. Another lane can also need the same input in a later job.
+4. No user key or environment switch. Select once per producing pass, after admission, by one
+   resource-layer predicate. Require a resident queue, a repeated operation and enough host room.
+   Determine repetition from the enclosing iteration or fit budget, including its last iteration.
+   Do not probe disk speed at runtime. Section 4 specifies private job metadata for scripts.
+5. Single reconstructions, native finals and offline `make_cavgs` use the file carrier. Include
+   those producers and consumers in the migration. A fresh mapping costs nearly a file pass on the M5.
+6. Keep the existing partition, lane count, thread budget and device route when choosing a carrier.
+   Prefer files when optional shared storage would displace a lane. Account for both carriers,
+   including fixed `nparts`, planned `nparts=0` and readmission in waves.
+7. A whole stage-1 start on a lane keeps its one-process behaviour. A resident process alone
+   does not imply an exchange.
+8. **Ruled, 2026-12-25.** All transient 3D parts go through the exchange, including files. A file
+   writer holds one private slot and a concurrent half pair holds two. Measure and charge that peak.
+   Keep the raw artifact codec for longer-lived sets and as a test reference. If full slots break a
+   supported layout, bring the measured case and a bounded-slice proposal back before changing this ruling.
+9. Reuse storage within one queue environment at the working shape. Retire it at REST.
+   `distr_cleanup` calls `qenv%kill` between refine3D runs. Lane PIDs persist across stages
+   (`eef3c5a92`), but a fresh stage pays first use again. Keep no uncharged native-box reservation.
+
+**Outside this change.** Multi-node memory transport, direct GPU writes into slots, a shared writable
+accumulator, changes to numerical kernels, stream scheduling, `cls_expansion`, orientation documents,
+sigma2 and probabilistic readouts. FLEX particle lists, basis/prior inputs and twice-read `embedstats`
+stay on their current paths. Measure the 3D model download in Phase 5 only.
+
+## 4. Common design
+
+### Ownership and interface
+
+| Owner | Interface and lifetime |
+| --- | --- |
+| Domain | One layout builder beside each allocation owner, used for sizing and access. Return typed fields by stable field ID. Own scientific validation, empty semantics and reduction. |
+| Strategy | Own the logical exchange from before the producing dispatch through the final reader. Pass it to in-process assembly. Give qsys a bounded job description and role. |
+| Resources | Choose carrier and charge bytes from the layout. Keep allocation records and GPU shares independent of exchange metadata. |
+| qsys | The resident pool owns the backing object. A queue borrows it. The worker sees only its current job's exchange, scoped like `resident_job_allocation`. Script launch installs the corresponding file context. |
+| Foundation, `src/utils/comm` | `shared_memory` owns a mapping and descriptor. `part_layout` computes sizes, offsets and layout identity. `part_exchange` owns slot access, validation, publication and retirement. These modules import neither qsys nor scientific types. |
+
+The intended call sequence, with argument names illustrative, is
+
+```fortran
+! The strategy builds the layout, admits the pass and keeps its identity.
+call exchange%begin_pass(layout, generation, storage)
+call qenv%gen_scripts_and_schedule_jobs(job_descr, exchange=exchange)
+call exchange%seal()
+call assemble(params, build, exchange)
+call exchange%finish_pass()
+
+! Inside the worker's existing publication routine.
+call exchange%open_slot(part, item, slot)
+call pack_contribution(slot)
+call slot%publish()
+```
+
+The reader opens a validated slot, obtains typed contiguous views, applies the domain operation and
+releases the views before closing the slot. Use named integer constants for fields and kind-specific
+bindings. No strings or dispatch in element loops. Require explicit `new` and idempotent `kill` on
+resource owners. Never copy an owning handle or retain a pointer into a closed or reused slot.
+The queue lends access at the strategy boundary. FLEX methods see only their rounds interface.
+
+### Record and transaction
+
+1. The master creates a unique run identity independent of the scientific RNG and a strictly increasing
+   generation for each producing pass. Keep backing-object identity, contribution generation and
+   scheduler pass ID distinct. Key each slot by family, run, generation, part and item. Include format
+   version, number of parts, item count, layout digest, capacity, used bytes and publication status.
+2. Build the layout in canonical part, item and field order. Allow different capacities per item and
+   actual lengths up to capacity. Include field ID, kind, rank, extents and aligned offsets in the
+   layout identity. Digest the declared capacities and field shapes. Record actual variable
+   lengths separately so a worker can reproduce the identity before packing. Use checked 64-bit arithmetic before every sum, product, alignment and conversion.
+   Explicitly encode fixed-width values. Never serialize a Fortran derived type's in-memory representation.
+   Check bounds, overlap, kind, shape and exact file size before associating a pointer or allocating from
+   an input length. A digest supplements those checks.
+3. Clear publication state on reuse. Each writer fills only its assigned slots, records valid lengths
+   and publishes last. Use release/acquire synchronization on a process-shared publication word through
+   the C binding, with a capability check before selection. For files, close a sibling temporary and
+   publish atomically. Refuse duplicate publication. Send success only after every item is published.
+4. Seal after the scheduler accepts all expected successes, or after the in-process producer returns.
+   Check the entire expected header set, including skipped states and both fits, before consumption.
+   Reject missing, duplicate, wrong-generation, wrong-layout or malformed data. Never sum padding.
+   A failure during payload read discards partial reductions and aborts before their output is committed.
+5. Keep the sealed generation readable through all dependent jobs. Release each file after its last
+   reader and remove unconsumed items and temporaries on close. Wait for every reader before clearing
+   or replacing backing storage. On failure stop writers and readers before cleanup. A restarted run
+   never accepts an abandoned generation. Log family, generation, part, item and reason on failure.
+
+### Delivery and fallback
+
+- **Resident lanes.** Extend the counted JOB fields separately from the allocation and command.
+  Carry the role, family, run, generation, backing ID, size and layout identity. Keep
+  `RESIDENT_MAX_FRAME_BYTES` enforced. Store a variable slot directory in the mapping and validate it
+  against the expected schema. A producing lane can take several parts in waves. An assembling lane
+  may have produced none. Both obtain the same backing before first access.
+- **Descriptor transfer.** Use a private Unix socket pair per capable lane, descriptor 5 beside pipes
+  3 and 4. In `simple_spawn_lane` duplicate sources clear of all targets first. Set close-on-exec on
+  every retained descriptor. Use `SCM_RIGHTS` with the backing ID and length, exactly one descriptor
+  and bounded send/receive. Reject truncation, wrong sizes and stale transfers. Close every received
+  descriptor on error. Track delivery by lane incarnation and backing ID, including new and replaced
+  lanes. A JOB requiring a new mapping must adopt it before running its command.
+- **Storage.** Linux uses `memfd_create`, macOS exclusive `shm_open` with immediate unlink. Size a new
+  object once, then map it shared. Grow by replacing an idle object. Release old mappings on all
+  holders including surplus lanes. REST has no acknowledgement today. For a pool with outstanding
+  mappings, acknowledge release by backing ID with a bounded wait before reclaiming the allowance.
+  Keep this control reply separate from job completion. Leave ordinary REST unchanged.
+  Cover STOP, pool termination, child `forget`, failed spawn and parent watchdog exit.
+- **File jobs.** The same logical header and domain payload travel through files. Keep existing name
+  builders and scratch roots. For scheduled files scope payloads and temporaries to a unique generation
+  directory under that root. Use one file per 3D half or 2D contribution. In FLEX keep one
+  file per part with an item directory for its one or two fits, published in a single rename.
+  Write only valid payload bytes and use checked file offsets independent of mapping padding.
+  Give script workers the master's immutable identity at script creation,
+  never by looking up a mutable “current” file. Proposed default for `generate_script_part` is a
+  command-local `SIMPLE_PART_EXCHANGE` assignment containing a validated numeric run/generation token.
+  In that directory publish the immutable layout once before scheduling. The worker reads its own
+  entry and checks it against its actual domain shape. The token is scoped to the launched process.
+  Consume and clear the token at the private part entry before any child launch. It cannot select a carrier
+  or a path. This private transport field revises the draft's blanket prohibition on environment
+  variables. Resident file jobs receive the token in JOB. Preserve direct, unscheduled part and
+  assembly calls with the existing names in their working directory and explicit standalone file mode.
+  A malformed context always fails. Never search another namespace when an expected file is missing.
+- **Failure boundary.** Unsupported operations, insufficient room or failed setup before any producer
+  starts select files for the entire generation with one logged reason. After dispatch a descriptor
+  mismatch, failed mapping, lost active lane or failed job aborts the pass. No partial replay. A header
+  published by a lane killed before successful DONE never makes the set eligible.
+
+### Memory accounting
+
+Choose capacity using the domain layout. Sum all parts and items even when concurrency drops. Charge
+shared backing once at node level during production and reduction, including retained capacity between
+passes. Charge private file buffers per live writer or reader, temporary copies, directory and scratch
+at their actual peaks. Include retained spectra, chains, GPU cache on unified memory, cgroup limits
+and planner safety factors. Do not add mapped pages back repeatedly as reclaimable idle lane RSS.
+Measure the accounting on each OS. If ownership is uncertain, use a conservative allowance.
+Report estimated, allocated and used bytes, peaks and their measurement kind in `RESOURCES`.
+
+## 5. Application contracts
+
+### 5.1 solve3D, refine3D and reconstruction
+
+Follow the [reconstruction](../../policies/3D/reconstruct3D_policy.md) and
+[refinement](../../policies/3D/refine3D_policy.md) policies.
+
+- In `run_iteration_parts` open the exchange only for the job producing partial reconstructions.
+  With `pose_cont=yes`, the discrete job has `volrec=no` and the follow-up produces the sums.
+  Skip requests that emit no partials. Cover both `finish_empty` and `finish` in the matcher,
+  `inmem_execute_iteration`, and `rec3D_service` in-process and queued calls.
+- One item per state and half per part. Publish valid zero-contributor headers without payload.
+  Preserve geometry, limits, padding, sampling, state, half, provenance, contributor count, applied
+  mass in double precision and weight-set generation and layout identity. Keep hard labels, weight
+  sets and in-process weight tables. Validate before `find_empty_states` counts contributors.
+- Use the existing row lengths and packed complex B and real D. Share the count, copy and add
+  operations of `pack_raw_records` and `add_raw_records` with the slot views. Bound capacity by the
+  complete stored half lattice, including its Nyquist mate, or a **proved** tighter bound. The safe
+  starting bound is `(lims3(1,2)+1) × size(k) × size(m)` entries plus the row lengths and header.
+  Pack only used entries to files. Validate each row and the final prefix sum before adding.
+- **Regression case from review.** At box 162 rotate (68,44) onto the positive body diagonal.
+  Its squared plane radius is 6560, inside 81². Padding gives 93.5236 along each axis. The separable
+  window includes (95,95,95) with positive density at radius 164.545. The draft's radius 164
+  would cut that row at 94. Plant this truncation and a wrapped Nyquist error.
+- Pass the sealed producer identity through `assemble_distr_iteration` to `rec3D_master_exec` or
+  `assemble_refine3D_on_lanes`. Both `schedule_resident` and `schedule_dealt` allocate new scheduler
+  IDs. The assembler reads all parts of its state using the producer's identity. Preserve the
+  ordered half reduction, existing file-unit serialization and combined thread budget. Reuse
+  `add_raw_slice`. Keep trailing blend, final replay, state records and project commit in their
+  existing owners. Retire only after state jobs and `commit_rec_states` finish.
+- At the observed 431.6 MB per packed slot, three parts at box 256 represent 2.59 GB per state,
+  10.36 GB for four. Full half-lattice capacity is larger. Price reserved capacity separately from
+  packed file bytes and measure one writer, the two-half master and simultaneous state assemblers.
+
+### 5.2 solve2D, refine2D and class-average assembly
+
+Follow the [solve2D policy](../../policies/2D/solve2D_policy.md).
+
+- In the distributed iteration keep `carryover_needs_full_update`, sample selection and sigma2 setup
+  in place. For `restore_cavgs=yes` prepare one item per part before scheduling. With restoration off
+  publish and consume nothing. Route the matcher and offline `make_cavgs` through the same
+  `cavger_write_contribution`. Pass the sealed set through `run_distributed_cavg_assembly` and
+  `cavgassemble_exec`. Carry the file context through the offline assembly hook too.
+- The `cavg_sums` owner defines the contribution schema. Include part, class count, crop box, sampling,
+  Fourier shape, effective fractional flag, real offsets and integer populations each shaped
+  `(2,ncls)`, complex single numerators and real CTF² sums each shaped
+  `(fdim(box_crop),box_crop,ncls,2)`. Size both halves, metadata and alignment. A part with no
+  sampled rows publishes zero sums and counts with the actual reference offsets.
+- Merge alignment documents and readouts as today. In `cavger_assemble_sums_from_parts` validate
+  geometry and fractional agreement, take offsets from part 1 and preserve the warning for differences
+  above `1.e-3`. Sum the two half populations and arrays once in part order. Apply centering and
+  `commit_carryover` once, then restore, write FRCs and update the project in the current order.
+  Keep the carried `cavg_state.bin` codec and atomic replacement. Missing or incompatible carry
+  forces a full update. Missing current contributions fail. Retain the in-process restoration path.
+- Split the current combined I/O, sum and blend timer. Record worker conversion and publish separately,
+  including any GPU fetch. Preserve the existing file name helper for standalone callers. Remove only
+  superseded contribution serialization after proving its users. Leave state serialization intact.
+
+### 5.3 FLEX PCA
+
+Follow the [FLEX fit policy](../../policies/mlx_flex_policy.md).
+
+- `master_plan_partitions` retains contiguous particle lists. Derive row counts per part and fit
+  from these exact ranges using `flex_half_counts` and `flex_pca_half_of`. Preserve the split checks
+  in `flex_partition_valid`. Project even/odd and the mod-4 fit split serve different purposes.
+- In `dispatch_round` describe the current fit shapes after iteration setup. Give the layout to
+  `flex_pca_rounds`. Its strategy implementation `master_run_stage` admits and dispatches the round.
+  Cover `PCA_STAGE_PROBE` with paired A/B or a single selected fit, and `PCA_STAGE_FULLSET` with one
+  joint fit. `PCA_STAGE_EMBED` and cached embedding do not request this exchange. Preserve local
+  `cache_dir` placement for files through the artifact catalog.
+- Publish one item per fit per part. Validate stage, iteration, fit ID, fit count, rank K, band shape,
+  pair count, mixture count M, selected row count R and valid count. Store ordered integer particle
+  IDs, double gamma(K) and log likelihood, and both halves' real packed kernels and complex RHS.
+  For P packed positions their bytes per fit are `2 P (4 K(K+1)/2 + 8 K)` at the current kinds.
+  Include optional double mixture arrays of shapes (M), (K,M), (K,K,M), (K,K) and warm rows (R,K)
+  precisely when borrowed. Rebuild the layout when rank, mixture, warm-up or fit count changes.
+- Preserve `probe_part_borrow` and `probe_part_restore` ownership. Never transfer a mapped pointer
+  into an owning allocatable. Validate each list against its exact expected ordered slice and require
+  complete coverage per fit. Use the same fold for paired and single paths, in part then fit order.
+  Add sufficient statistics and kernels in their current kinds. Copy warm rows into their exact
+  ranges. Reject interleaving, gaps, unexpected optional blocks and wrong ranks before the M-step.
+  Release views before solving. Preserve worker device release before DONE and master device admission.
+- Keep the probe-state inputs and embedding readers separate. Time the worker's fetch, pack and write
+  separately from the master's wait, validation and fold. Record the joint round separately from A/B.
+
+## 6. Implementation and validation
+
+| Phase | Change type | Depends on | Exit evidence |
+| --- | --- | --- | --- |
+| 0 | Measurement | M5 benchmark finished | Frozen A/A record for each application |
+| 1 | Common infrastructure, identical behaviour | 0 | Both carriers, real processes, failures, admission, unchanged unrelated jobs |
+| 2 | Identical 3D outputs | 1 | 3D matrix and measurements |
+| 3 | Identical 2D outputs | 1 | 2D matrix and measurements |
+| 4 | Identical FLEX outputs | 1 | FLEX matrix and measurements |
+| 5 | Measurement only | 2 | Timed 3D model reads and recommendation |
+| 6 | Integration and documentation | 2, 3, 4, 5 | Combined tree and three validation records |
+
+**Phase 0 — baseline.** Record the exact revision, changes since the reviewed base, compiler,
+hardware, filesystem paths and placement, thread and memory limits, fixture checksums and launch lines.
+Keep Release and Debug builds with tests and fast-gate results. Run each production case below twice
+with `SIMPLE_SEED=20261221`, `mlx=no nparts=2 nthr=1` on fresh identical copies. Record actual
+master and lane teams. Freeze the deterministic output list and any exclusions. Use section 7 for
+timings. Repeat the prepacked probe on Linux if available. Measure shared page accounting and file
+buffer peaks with representative allocations. Never change an expected answer to match a new build.
+**Exit:** each application has a reproducible baseline and timing spread. A missing fixture holds
+only its own qualification. Keep independent implementation work moving.
+
+**Phase 1 — common layer.** Add the foundation objects, transport, pool lifecycle and planner terms.
+Exercise both carriers through injected capacity and capability in tests. No production switch.
+Add `part exchange` to `unit_parallel` and its suite help. Extend `qsys_resident`, `resource_plan`
+and the existing `forked_process` process cases. Verify the same launch context through a generated
+script, resident file job and direct standalone call. Test a working directory containing spaces.
+
+- Test 1–5 parts, fewer lanes than parts, reversed finishes, zero payload, short arrays and 1/2/4
+  reduction threads. Plant overflow, bad alignment, overlap, missing or duplicate publication, wrong
+  version, pass, item, field, truncated input, stale temporary and late previous-generation writer.
+- Exercise exact fit, one byte short, no shared facility, idle footprint, resize, late and surplus
+  lanes, replacement, unrelated JOB after use, REST and child inheritance. Kill a worker before
+  publication and between publish and DONE. Kill the master. Inject missing and wrong descriptors.
+  Require bounded failure and no surviving mappings, handles or children. Verify fallback produces
+  a complete file set and never mixes carriers. Recheck timings and memory with BENCH disabled.
+
+**Exit:** `simple_exec test=unit_parallel`, `test=unit_ipc` and `test=forked_process` pass on
+macOS and Linux, including the planted faults. An unrelated job retains its command, result and
+completion behaviour. Record unsupported platform paths explicitly.
+
+**Phases 2, 3 and 4 — integrate each owner from section 5.** For each row exercise the existing
+file baseline, the new file carrier and resident memory at identical partitioning. Use a test-only
+injected allowance or a recorded scratch-build override for the forced file arm. Verify automatic
+selection separately, including `nparts=0`, fixed parts in waves and a script queue. Confirm the
+unchanged single-process behaviour against its own baseline. Give each row a separate result.
+
+| Phase | Existing `simple_exec test=` entries and production runs | Additional cases and required comparisons |
 | --- | --- | --- |
-| `solve3D`, bgal, 3 lanes, GPU | 2.0 s writing in each part, 2.1 s reading and 0.6 s adding in the master: 4.7 s | 94 s |
-| `solve2D`, 3 lanes, GPU | 0.33 s in the master; a part's writing has no timer | 66 s |
-| `flex_pca` | below 1 % of a round's wall time ([Phase 5 record](flex_distributed_gpu.md)) | |
+| 2 | `unit_reconstruction`, `lib_reconstruction suite=fractional_reconstruction`, `solve3D_addon`, `multistate_workflows suite=labels_lane_reset dir=<frozen-pass>`. Run bgal solve3D at one and two states, refine3D and native reconstruct3D. | Master and lane assembly, empty half/state, continuous follow-up, hard and weighted contributions, trailing blend and restart. Compare B, D, counts, masses, chains, manifest, FSC, half maps, maps and project rows. Require both halves in the lane-reset product list. |
+| 3 | `unit_reconstruction suite=class_average_carry_over`, `unit_pftc_align2D3D`, `simulated_workflow suite=6vxx`. Run solve2D on streptavidin and TRPV1 at 200 and 300 classes, distributed refine2D and make_cavgs. | Empty sample, crop change, restore off, fractional and forced full updates, continuation with changed part count, bad geometry, mode and offsets. Compare contributions, populations, offsets, carried bytes, FRCs, class stacks and particle/class rows. Verify the warning and part 1 offsets on disagreement. |
+| 4 | `unit_heterogeneity suite=flex_probe_fit`, `lib_heterogeneity`, `flex_pca_blobs nthr=4`. Replay the [10k and 100k FLEX controls](flex_distributed_gpu.md#reproduction) with four parts on two and four lanes. | Paired, selected single and joint fits, unequal shard lengths, changing rank, mixture warm-up on/off, local scratch and cached embedding. Plant swapped fits, reordered or missing rows and bad kernel shapes. Compare IDs, counts, likelihood, gamma, mixture buffers, warm rows, packed arrays, bases, assignments and state maps. |
 
-A stand-alone C probe on the M5 measured the routes: three lanes, two halves each, ten threads a lane and thirty in the
-master, publish and add in part order, medians of 12. The sums were bit-identical in all three.
+**Exit for each row:** planted faults are detected, deterministic output bytes match, the memory
+gate and [storage criteria](#7-measurement-and-acceptance) pass, and the application has a result
+for each tested route. On GPU run `test=gpu_route mlx=yes` and the production workloads, including
+`test=flex_pca_blobs nthr=4 mlx=yes`. Check the actual device records. Compare identical frozen
+inputs to the reducers byte for byte. For variable GPU trajectories retain the existing scientific
+gates, including matched FLEX basis cosines, coverage, separation, adjusted Rand index and
+overlap-matched state maps. List untested CUDA, cluster or real-data cases without claiming parity.
 
-| MB per slot | Files | Bytes through a socket | Shared memory | Shared memory, first use |
+**Phase 5 — model reads.** The M5 bgal record has 0.86 s of polar and 0.93 s of Cartesian model
+writes. Reuse `rt_cart_refs` and time the polar read within `read_reprojection_model`. Isolate
+reads inside the 7.6 s reference preparation interval under each storage condition.
+**Exit:** report bytes, exposed times and a separate recommendation. No model transport change.
+
+**Phase 6 — close.** Run `./recompile.sh --with-tests`, affected suites, high-level cases and
+`scripts/check_tree.sh` on the integrated tree. Recheck shared pool reuse by alternating the three
+families in a process test. Update the owning policies, test help and generated indexes through their
+generators. Propose any skill changes for approval. **Exit:** one report with the three outcomes,
+decisions, deviations, commands, comparisons, measured peaks, pending platforms and remaining risks.
+Move the note only when all three deliverables have been accounted for.
+
+## 7. Measurement and acceptance
+
+### Evidence before implementation
+
+| Case | What was measured | What remains to measure |
+| --- | --- | --- |
+| M5 bgal, 3 GPU lanes, one run | 2.0 s writing per part, 2.1 s read and 0.6 s add in a 94 s run. Count parallel writers once in this approximation. | Exclude one-offs and overlap. If half to all of 4.7 s is exposed and that portion halves, the saving is 1.18–2.35 s. Eliminating all 4.1 s of nominal I/O saves 4.4% at unchanged addition cost. |
+| M5 solve2D, 3 GPU lanes, one run | The 0.33 s master interval is 0.5% of 66 s and includes addition, blend and cleanup. | Time conversion, writes, barrier and reads separately. Worker time is unknown. |
+| M2 Ultra FLEX, four CPU parts | [Fold medians](flex_distributed_gpu.md#phase-0--m2-ultra--2026-12-22-to-23) were 1.46/254.44 s of rounds at 100k and 1.32/30.49 s at 10k, or 0.26% and 1.58% of process time. | The fold includes arithmetic and excludes worker writes. The [GPU table](flex_distributed_gpu.md#phase-4-timing-verdict) combines barriers and folds. Measure both sizes and both scratch placements. |
+
+M5 stand-alone C probe, prepacked data, three lanes, two halves each, ten threads per lane and
+thirty in the master. Medians of 12, identical sums. These timings exclude production packing.
+
+| MB per slot | Files | Socket payload | Shared, warm | Shared, first use |
 | ---: | ---: | ---: | ---: | ---: |
 | 26 | 25.5 ms | 6.5 ms | 1.5 ms | 20.8 ms |
 | 110 | 86.1 ms | 26.1 ms | 4.5 ms | 79.2 ms |
 | 720 | 523.7 ms | 170.4 ms | 31.5 ms | 458.6 ms |
 
-The probe's data was packed beforehand, its files used C and not Fortran I/O, and it ran on macOS only. So the reason in
-2D and FLEX is one codec in place of three, and the speed is 3D's: at most about 4 s of the bgal run (a hypothesis;
-Phase 2 measures it).
+### Protocol for every application
 
-## 2. Design
+1. Compare A (unchanged files), B (exchange files) and C (resident memory). Keep the same queue,
+   seed, part count, routes, cores, device, class count, rank, data and iteration budget. Record
+   actual work. If convergence changes the number of passes, report full runs and compare equal
+   work separately. B against A prices the refactoring. C against B isolates storage.
+2. Use idle local storage, a representative busy shared filesystem with **all workers on one node**,
+   and an isolated throttled scratch volume where available. Keep inputs and durable outputs placed
+   identically within each block. Record effective throughput and metadata latency. Use existing load
+   on shared systems. Confine induced contention to a private fixture. Do not flush system caches.
+   For FLEX compare against its existing local `cache_dir` option as well as the run directory.
+3. Proposed minimum per workload and storage condition is six A repeats before comparison and six
+   matched A/B/C blocks, one per permutation, to balance order. Freeze noise for each metric as
+   (maximum minus minimum) / median of the baseline repeats. Record first and subsequent uses,
+   median and range, slowest iteration, pack, publish, barrier, read, add, cleanup, wall and node peak.
+   Keep overlapping worker times out of the wall sum. Track logical payload bytes and file operations
+   separately from physical storage traffic. Inspect actual paths to catch stray temporary files.
+   For the exposed handoff, time the last-finishing producer's publication in each wave plus
+   the non-overlapping consumer validation and reduction wall intervals. Count simultaneous half
+   jobs once and exclude unrelated merge, solve, restoration and carry work. Report this proxy
+   beside dispatch-to-release wall time and whole-run time. Never add it to either.
+4. **Required per family.** C creates, opens, reads, writes, renames and deletes zero contribution
+   files on eligible passes. Include stale-file cleanup in this check. Verify expected slot coverage
+   and bytes. Fixed input science and lifecycle checks pass on B and C. No previously supported
+   layout is lost. Measured peaks stay within the owning planner's safety allowance.
+5. **Performance verdict per family.** On idle storage B and C must stay within baseline wall-time
+   noise or improve. On loaded storage require C to improve median exposed handoff over A beyond
+   its frozen spread and avoid a whole-run regression beyond noise. Report whole-run improvement
+   separately. Halving the handoff is a target. If the baseline is below timer resolution, improve
+   instrumentation or extend the repeated workload. If no representative loaded system is available,
+   leave that verdict open. A synthetic slowdown supplies a sensitivity result only.
 
-**A pass has slots.** A slot belongs to one part and one item, and holds a header and named arrays. The item is a state
-and half in 3D, the class sums in 2D and a fit in FLEX. A lane writes only its own slots. Nobody reads a slot before the
-part's `DONE`, which stays the only signal, so there are no locks.
+## 8. Working rules and stop conditions
 
-```fortran
-! both sides build the same layout from the same numbers
-call lay%new('rec3D', nparts, nitems)
-call lay%add_array('B', n_complex)            ! length and kind; every slot has the same arrays
-! the master, before the parts are sent
-call xch%begin_pass(lay, pass)                ! no slot is published now
-! a lane
-call xch%open_slot(part, item, slot)
-call slot%view('B', b)                        ! contiguous rank-1 pointer into the slot
-call slot%publish(header)                     ! the header is written last
-! the master, or the lane that assembles a state
-call xch%read_slot(part, item, slot, header)  ! stops on any mismatch
-call xch%sum_in_part_order(item, 'B', total)  ! threads share the array, each element is added in part order
-```
+Use the existing import tiers, error handling, size helpers, formatters and test processes. No numerical
+fork, new public parameter, relaxed assertion or extra CTest process. Prove retirements with the compiler.
+Keep experiments in scratch, cap disk use by retaining summaries and one replayable case per failure.
+No commit without the maintainer's request. Record any new file-table row before editing outside it.
 
-Three types, all in the foundation tier under `src/utils/comm`, none of which knows cryo-EM:
+Stop the affected integration on unexplained byte differences, lost coverage, protocol ambiguity,
+a hang, a leak, a memory refusal on a previously viable layout or a required weakening of a gate.
+Resolve common-layer defects before using that layer elsewhere. Continue independent work on the
+other families. Identity, failure injection and two-process checks are mandatory. A performance miss
+requires diagnosis and a recorded decision for that family before rollout.
 
-- `shared_memory`: memory without a name that two processes can map. It makes, adopts, maps and releases.
-- `part_layout`: what a slot holds, its byte size and its digest.
-- `part_exchange`: the slots of a pass on one of two carriers, shared memory or files. Callers do not see which.
+## 9. File table
 
-**The memory.** The pool of lanes owns one object, because it outlives the stages of a run and is the one place that
-knows every lane. It is sized for the project's native box, each pass is laid out inside it, and it is released where the
-pool rests its lanes. Pages are taken when first written, so a small box uses little and the next box (the bgal run has
-eight working boxes) reuses the pages there are. A layout that does not fit gets a new object. macOS allows one
-`ftruncate` per object, which this respects. On macOS it is `shm_open` followed at once by `shm_unlink`; on Linux
-`memfd_create`, so that `/dev/shm` and its container limits play no part. Neither has a name afterwards: the kernel
-frees it when the last process that holds it ends, however it ends.
+Paths within a row are relative to its directory. Braces denote the listed alternatives.
 
-**Handing it over.** A descriptor can only be passed over a Unix socket. Each lane gets one as its descriptor 5, beside
-the JOB and DONE pipes. The pool sends the memory's descriptor once to each lane, before the first JOB that names it,
-and again to a lane that was started later. The JOB carries the exchange as text, as it carries the allocation record.
-A part without that text uses files, so cluster queues need no new key.
-
-**What each program keeps.** Its layout function, its header and its checks. 2D and FLEX add with `sum_in_part_order`.
-3D keeps `add_raw_slice`, which adds into the unpacked half accumulator slice by slice; the slices become the parallel
-loop, with the parts in order inside each. The 3D rows are cut at the last nonzero entry today. The slot uses a row
-table from the geometry instead: the half ball of radius box + 2 predicts 110.9 and 431.6 MB a slot at boxes 162 and
-256, against 110.7 and 431.8 MB in the records.
-
-**Why not send the bytes through the socket.** It works and gives most of the gain. But the master then has to receive
-while the lanes send, and where lanes assemble the states every lane needs a connection to every other. Shared memory
-behaves like today's file: written once, readable by whoever needs it.
-
-## 3. Contract
-
-1. Every sum keeps its bytes: ascending part order for each element, whatever the thread count and the carrier.
-2. Every check the three codecs make today is still made: geometry, part, state and half, contributor count and mass,
-   weight-set identity, provenance, iteration and fit, particle order. A mismatch stops the run.
-3. A slot of an earlier pass can never be read: `begin_pass` clears the headers (shared memory) or deletes the files,
-   and each header carries its pass and the layout's digest.
-4. What outlives a pass stays a file with its present format: trailing chains, frozen sets, `rec_final` sets, carried
-   class sums, FLEX's delivered products.
-5. Workers never write the project; the layering policy's part-file rule then reads "part files or slots".
-6. A dead lane ends the run as today, and a dead master ends its lanes. Neither leaves memory behind.
-7. With the file carrier no line of `shared_memory` runs.
-
-## 4. Decisions
-
-From the discussion of 2026-12-25 with the maintainer: one exchange for all three programs (1), and elegance and
-readability judged before speed (2). Decision 8 is ruled; 3 to 7 are proposed here, for a veto before Phase 1:
-
-3. Shared memory on one machine, files elsewhere. No bytes over sockets and no third carrier.
-4. No new command-line key and no environment variable. One pure function chooses the carrier: shared memory if the
-   parts run on resident lanes, more than one pass is expected and the memory fits; files otherwise.
-5. A single reconstruction (`reconstruct3D`, the final at the native box, `make_cavgs`) uses files: the first use of
-   new memory is about as slow as files, and the final's ten slots were 4.3 GB.
-6. The memory is charged. A plan adds it to the demand of both the parts' pass and the assembly
-   (parts x states x 2 x slot in 3D). With a given `nparts` the free host memory decides between the carriers; it never
-   shrinks or refuses the layout.
-7. A stage-1 start that runs whole on one lane is one process, and keeps its files (0.2 s per start).
-8. (2026-12-25, ruled by the maintainer) 3D has one path: its parts use the exchange with files too. The file carrier
-   then holds a slot in private memory (about 430 MB at box 256) where 3D streams slice by slice today: one in a
-   part, two in the master, which reduces both halves at once. Phase 0 measures what that adds to their peaks, and the
-   memory is charged. `write_raw_accum` stays only for what outlives a pass (contract 4).
-
-Defaults taken without a question: the names above, descriptor 5, file names `<kind>_part<part>_<item>.bin`.
-
-## 5. Not in this plan
-
-- FLEX's `embedstats` parts: rows for each particle, read twice, not sums. A later user of the same slots.
-- Sigma2 records, orientation documents and readout records: small, and some are products.
-- Copying from the card's buffer straight into a slot. It would save the host's extra pass over the accumulators, but
-  it touches the device code; measure it after Phase 2.
-- A shared accumulator that the lanes add into in turn: one copy instead of one per part, but each lane then waits for
-  the one before.
-- `cls_expansion`, the stream's jobs, and lanes on several machines.
-
-## 6. Phases
-
-**Phase 0, baseline and premises.** Release and Debug builds and the fast gate on the base. Each entry of section 7
-twice at one thread, to find what is byte-identical on the base itself. Then six measurements:
-(a) every kept row of every 3D part lies within the geometry's row table; (b) what the file carrier's slots add to the
-peak memory of a part (one) and of the master (two), reported and not gated;
-(c) whether shared pages count in each process's footprint on macOS and resident size on Linux, since the planner and
-the `RESOURCES` records read those; (d) a timer for a 2D part's writing; (e) the probe repeated on Linux;
-(f) that the unwritten part of a large object takes no memory, on both systems.
-*Exit:* a table of deterministic outputs, and (a) to (f) written into Progress. If (a) fails, the row lengths travel in
-the slot and the table bounds the capacity. If (f) fails, the object is sized for each stage's box. The rest stands.
-
-**Phase 1, the exchange, no caller.** The three types, the C functions, descriptor 5, the JOB's text and the pool's
-hand-over. *Exit:* the tests of section 7 pass on macOS and Linux, each planted fault is caught, and `rg` finds no
-caller outside `src/utils`.
-
-**Phase 2, 3D.** The layout and header in `simple_reconstructor`, the worker's publish, the master's and the assembling
-lanes' reduction, `find_empty_states` on slot headers, the memory terms. *Exit:* identity (section 7); the hand-over
-time of the bgal run falls by at least half (guessed; the probe suggests far more) and the run is not slower beyond the
-base's A-A spread; estimated and measured memory agree within the planner's safety factor. If the time does not halve,
-stop and report before Phase 3.
-
-**Phase 3, 2D.** Contributions through the exchange; `CAVG_SUMS_CONTRIB` and `cavg_contrib_fname` go, the carried set
-stays. *Exit:* identity, and no occurrence of the two names.
-
-**Phase 4, FLEX.** `flex_probe_part` publishes and folds through views, one slot per fit; the unit-number codec goes.
-*Exit:* identity, including the refused interleaved parts, and no occurrence of `open_probe_part_write` or its
-companions.
-
-**Phase 5, the model handed down (measure, then ask).** The master also hands the reprojection model to every lane
-through files: 0.86 s of polar and 0.93 s of Cartesian writing in the bgal run, and each lane reads its own copy inside
-7.6 s of reference preparation, whose reading share has no timer. Time that share. *Exit:* a number and a
-recommendation. No code without a ruling.
-
-**Phase 6, close.** The policies in the file table, skill proposals for approval, the report, this note shrunk to its
-record. *Exit:* the static gate, and a report in the order of the plan guide.
-
-## 7. Checks
-
-Phases 2 to 4 are identical changes and Phase 1 is tests only. Nothing here may change a result.
-
-| Check | Where |
-| --- | --- |
-| Both carriers give the same bytes as a serial sum: 1 to 5 parts, 1, 2 and 4 threads, arrays shorter than the team, an empty part | new suite of `unit_parallel` |
-| Refused: wrong layout, pass, part or item; a slot opened but not published; a slot of the pass before; a truncated file | same |
-| Two real processes: the descriptor arrives, a lane started later gets it, a killed lane's published slot is still readable, and nothing remains after both end | `qsys_resident`'s process cases |
-| No room, or no `memfd_create`: files, with one line in the log | same, with a room of zero |
-| 3D sums from slots equal those of `add_raw_accum`, word for word, also with an empty half and a state without particles | `unit_reconstruction` |
-| 2D contributions and FLEX parts equal the serial accumulation | the existing testers of both |
-
-The runs, against the base build with a fixed seed, `mlx=no`, `nparts=2`, `nthr=1`: `solve3D` on bgal; the same with
-two states, assembled on the lanes; `solve2D`; `flex_pca` on the blobs fixture. Outputs that Phase 0 found
-deterministic must match byte for byte. No registered test runs the probabilistic refine3D master over several parts, so
-these are run by hand and recorded.
-
-With the GPU: bgal, `nparts=3`, `mlx=yes`, three runs each way in alternation, judged on time and memory. One-build
-repeats give the spread. Linux: the fast gate and the two-process cases on dell. NVIDIA is not covered here; the record
-says so until the maintainer has run it.
-
-**Stop and ask:** a check would have to be loosened; the bytes differ and the cause is not found; a file outside the
-table needs more than a call site changed; memory is left behind after a killed run. No ruling may waive the identity
-runs or the two-process cases.
-
-**Common rules:** no new parameter; nothing is committed without the maintainer's word; comments do not cite this note;
-formatters on touched files only; the ledger may only fall.
-
-## 8. File table
-
-| File | What | Phases |
+| Directory | Files and responsibility | Phase |
 | --- | --- | --- |
-| `src/utils/comm/simple_shared_memory.f90`, `simple_part_layout.f90`, `simple_part_exchange.f90` (new) | the three types | 1 |
-| `src/utils/comm/simple_part_exchange_tester.f90` (new) | their suite | 1 |
-| `src/fileio/simple_posix.c`, `simple_syslib.f90` | make, map and release memory; send and receive a descriptor; descriptor 5 in `simple_spawn_lane` | 1 |
-| `src/defs/simple_defs_qsys.f90` | descriptor 5, the text's largest length | 1 |
-| `src/utils/qsys/simple_qsys_resident{,_lane,_frame,_tester}.f90`, `simple_qsys_ctrl.f90`, `simple_qsys_env.f90` | the pool's memory and its hand-over, the JOB's text, the environment's exchange | 1 |
-| `src/main/commanders/test/simple_commanders_test_class.f90` | the suite's row | 1 |
-| `src/main/volume/simple_reconstructor{,_tester}.f90` | layout, header, publish and add; the parts' use of the raw file goes | 2 |
-| `src/main/strategies/parallelization/simple_rec3D_exec.f90`, `simple_rec3D_master_{assembly,halves}.f90`, `simple_refine3D_strategy.f90`, `simple_rec3D_service{,_tester}.f90` | worker, reduction, lanes' assembly, clean-up of part files | 2 |
-| `src/defs/simple_refine3D_fnames.f90`, `simple_flex_tree_strategy.f90` | the raw part name goes | 2 |
-| `src/main/resources/simple_{refine3D,refine2D,flex}_demand.f90`, `simple_resource_plan_tester.f90` | the memory term | 2, 3, 4 |
-| `src/main/class/simple_cavg_sums{,_tester}.f90`, `simple_classaverager{,_restore}.f90`; `simple_cavgassemble_strategy.f90`, `simple_refine2D_strategy.f90`, `simple_make_cavgs_strategy.f90` | contributions | 3 |
-| `src/main/flex/fit/simple_flex_probe_fit{,_engine,_tester}.f90`, `simple_flex_pca_fit_types.f90`, `src/main/flex/run/simple_flex_pca_rounds.f90`, `simple_flex_pca_strategy.f90` | the parts of a fit | 4 |
-| `AI_notes/policies/3D/reconstruct3D_policy.md`, `3D/refine3D_policy.md`, `2D/solve2D_policy.md`, `resources_policy.md`, `layering_and_project_ownership_policy.md` | the contract as built | 2 to 6 |
+| `src/utils/comm` | New `simple_{shared_memory,part_layout,part_exchange,part_exchange_tester}.f90` for storage, framing, views and in-process tests | 1 |
+| `src/fileio`, `src/defs` | `simple_posix.c`, `simple_syslib.f90`, `simple_defs_qsys.f90` for handles, synchronization, launch and frame bounds | 1 |
+| `src/utils/qsys` | `simple_qsys_{process_pool,resident,resident_lane,resident_frame,resident_tester,ctrl,ctrl_tester,env,env_tester}.f90` for lifetime, job metadata and process cases | 1 |
+| `src/main/exec` | `simple_private_exec_driver.f90` for private launch context and clearing it | 1 |
+| `src/main/resources` | `simple_{node,resource_plan,resource_plan_tester,resource_demand,resource_records}.f90` for admission and accounting. `simple_{refine3D,refine2D,flex}_demand.f90` for the corresponding roles | 1–4 |
+| `src/main/commanders/test`, `src/main/ui/simple_test` | `simple_commanders_test_class.f90`, `simple_test_ui_class.f90` for suite and help. `simple_commanders_test_highlevel_msworkflows.f90` for lane-reset coverage | 1, 2 |
+| `src/main/volume`, `src/defs` | `simple_reconstructor{,_tester}.f90`, `simple_refine3D_fnames.f90` for packed rows, validation and file paths | 2 |
+| `src/main/strategies/parallelization` | `simple_rec3D_{exec,exec_tester,master,master_assembly,master_halves,master_tester,service,service_tester}.f90`, `simple_refine3D_strategy.f90`, `simple_flex_tree_strategy.f90` for publication, assembly, replay and cleanup | 2 |
+| `src/main/strategies/search` | `simple_strategy3D_matcher{,_output,_setup}.f90`, `simple_strategy2D_matcher.f90` for worker access, empty parts and timing | 2, 3, 5 |
+| `src/main/strategies/search` | `simple_matcher_refvol_utils.f90` for the existing model reader's timing only | 5 |
+| `src/main/class`, `src/defs` | `simple_cavg_sums{,_tester}.f90`, `simple_classaverager{,_restore}.f90`, `simple_defs_fname.f90` for contribution layout, accumulation and filenames | 3 |
+| `src/main/strategies/parallelization` | `simple_{refine2D,cavgassemble,make_cavgs}_strategy.f90` for iterative and offline assembly | 3 |
+| `src/main/commanders/simple` | `simple_commanders_{rec,mkcavgs,refine2D,refine3D}.f90` only where existing worker calls or hooks need the context | 2, 3 |
+| `src/main/flex/fit` | `simple_flex_probe_fit{,_engine,_update,_tester}.f90`, `simple_flex_pca_fit_types.f90` for layout, borrowing, publication, fold and tests | 4 |
+| `src/main/flex/run` | `simple_flex_pca_{rounds,artifacts,stages}.f90` for round access, file paths and fit selection | 4 |
+| `src/main/strategies/parallelization` | `simple_flex_pca_strategy.f90` for partition sizes, admission, launch and cleanup | 4 |
+| `AI_notes/policies` | `layering_and_project_ownership_policy.md`, `resources_policy.md`, `3D/{reconstruct3D,refine3D}_policy.md`, `2D/solve2D_policy.md`, `mlx_flex_policy.md`, `test_environment_policy.md` as built | 1–6 |
+| `AI_notes/notes` | This plan, its report and index entry | 0–6 |
 
-## 9. Progress
+## 10. Progress
 
-(one entry per phase, written when it is done)
+No implementation phase has run. Record date, base, platform, files, exit evidence, command and log
+locations, deviations and remaining work per phase. Keep the outcomes of 2, 3 and 4 distinct.
