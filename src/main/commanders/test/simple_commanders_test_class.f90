@@ -80,13 +80,14 @@ use simple_quality_logistic,                  only: run_all_quality_logistic_tes
 use simple_sigma2_state,                      only: run_all_sigma2_state_tests
 use simple_sigma2_bootstrap_tester,           only: run_all_sigma2_bootstrap_tests
 use simple_sigma2_anchor_tester,              only: run_all_sigma2_anchor_tests
-use simple_eul_prob_tab2D_tester,             only: run_all_eul_prob_tab2D_tests
+use simple_eul_prob_tab2D_tester,             only: run_all_eul_prob_tab2D_tests, run_all_eul_prob_tab2D_match_tests, &
+    &run_all_eul_prob_tab2D_match_matrix_tests
 use simple_eul_prob_tab_tester,               only: run_all_eul_prob_tab_tests
 use simple_eul_prob_fill_tester,              only: run_all_eul_prob_fill_tests, run_all_eul_prob_fill_matrix_tests
 use simple_matcher_memory_tester,             only: run_all_matcher_memory_tests
 use simple_strategy3D_matcher,                only: run_all_strategy3D_matcher_tests
 use simple_cavg_sums,                         only: run_all_cavg_sums_tests
-use simple_classaverager,                     only: run_all_cavger_insert_tests
+use simple_classaverager,                     only: run_all_cavger_insert_tests, run_all_cavger_device_tests
 use simple_trail_chain_manifest,              only: run_all_trail_chain_manifest_tests
 use simple_rec_trail_store,                   only: run_all_rec_trail_store_tests
 use simple_rec3D_exec_tester,                 only: run_all_rec3D_exec_tests
@@ -131,6 +132,7 @@ use simple_ptcl_prep_device_tester,           only: run_all_ptcl_prep_tests, run
 use simple_flex_solve_device_tester,          only: run_flex_solve_tests
 use simple_flex_insert_device_tester,         only: run_flex_insert_tests
 use simple_rec_insert_device_tester,          only: run_all_rec_insert_device_tests, run_all_rec_insert_device_matrix_tests
+use simple_cavg_sum_device_tester,            only: run_all_cavg_sum_device_tests, run_all_cavg_sum_device_matrix_tests
 use simple_polarft_mlx_tester,                only: run_all_polarft_mlx_tests,&
     &run_all_polarft_match_device_tests, run_all_polarft_match_device_matrix_tests
 use simple_projector_device_tester,           only: run_all_projector_device_tests
@@ -601,6 +603,7 @@ contains
         call add_suite(s, n, '2D probability table',     run_all_eul_prob_tab2D_tests)
         call add_suite(s, n, '3D probability table',     run_all_eul_prob_tab_tests)
         call add_suite(s, n, 'fill flow',                run_all_eul_prob_fill_tests)
+        call add_suite(s, n, '2D table on the device',   run_all_eul_prob_tab2D_match_tests)
         call add_suite(s, n, 'matcher memory',           run_all_matcher_memory_tests)
         call add_suite(s, n, 'refine3D pass',            run_all_strategy3D_matcher_tests)
         call add_suite(s, n, 'sigma2 state',             run_all_sigma2_state_tests)
@@ -618,10 +621,12 @@ contains
         type(unit_suite), intent(inout) :: s(:)
         integer,          intent(inout) :: n
         call add_suite(s, n, 'fill flow matrix',       run_all_eul_prob_fill_matrix_tests)
+        call add_suite(s, n, '2D table on the device matrix', run_all_eul_prob_tab2D_match_matrix_tests)
         call add_suite(s, n, 'polar reference matrix', run_all_pftc_reference_matrix_tests)
         call add_suite(s, n, 'matching device matrix', run_all_polarft_match_device_matrix_tests)
         call add_suite(s, n, 'particle preparation matrix', run_all_ptcl_prep_matrix_tests)
         call add_suite(s, n, 'insertion device matrix', run_all_rec_insert_device_matrix_tests)
+        call add_suite(s, n, 'class sum device matrix', run_all_cavg_sum_device_matrix_tests)
         call add_suite(s, n, 'nearest direction table', run_all_strategy3D_inplane_lib_tests)
         call add_suite(s, n, 'search poses',            run_search_poses_lib_tests)
         call add_suite(s, n, 'HHCNN toy problem',       run_all_hhcnn_lib_tests)
@@ -1108,6 +1113,8 @@ contains
         call add_suite(s, n, 'FLEX solve device', with_arg=run_flex_solve_tests)
         call add_suite(s, n, 'FLEX estep device', with_arg=run_flex_estep_tests)
         call add_suite(s, n, 'insertion device', run_all_rec_insert_device_tests)
+        call add_suite(s, n, 'class sum device', run_all_cavg_sum_device_tests)
+        call add_suite(s, n, 'class sums against the host', run_all_cavger_device_tests)
         call add_suite(s, n, 'NU filter device', run_all_nu_filter_device_tests)
         call add_suite(s, n, 'continuous view', with_arg=run_gpu_view_tests)
         if( key /= 'auto' .and. key /= 'yes' ) THROW_HARD('mlx must be yes or auto; test=gpu_route')

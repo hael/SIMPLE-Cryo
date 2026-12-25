@@ -155,8 +155,8 @@ The master and its parts take turns, so the master uses every core it may run on
 done only when it reports that it finished: a part that ends without that report, even with exit status 0, or that
 its queue refuses, stops the run with the part's number and where its output is.
 
-On a single workstation, `nparts=0` lets `solve3D` plan its own layout, and `refine3D_auto` likewise. It counts the
-cores, the memory and the GPU, estimates what each `refine3D` stage needs, and runs as many
+On a single workstation, `nparts=0` lets `solve3D` plan its own layout, and `refine3D_auto`, `solve2D` and `refine2D` likewise. It counts the
+cores, the memory and the GPU, estimates what each stage needs, and runs as many
 parts with as many threads as fit, re-checking the free memory before every iteration.
 Its parts run on the CPU unless `mlx=yes` or `mlx=auto` asks for the GPU; `nthr`, when
 given, is the threads of each part; `ncpus` and `ngpus` cap what it may use; `ncunits`

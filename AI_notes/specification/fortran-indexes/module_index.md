@@ -2197,6 +2197,116 @@ Local symbols (enclosing procedure scope):
 - `test_rotated_copies::angdist` — function
 
 ---
+## Module: simple_cavg_sum_device
+
+Files:
+- `main/class/simple_cavg_sum_device.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_gpu_array_device`
+
+Public symbols:
+- `cavg_sum_batch_bytes` — function
+- `cavg_sum_device` — type
+- `cavg_sum_fit` — subroutine
+- `cavg_sum_grid_bytes` — function
+- `cavg_sum_plane_bytes` — function
+- `cavg_sum_resident_bytes` — function
+- `cavg_sum_setup` — type
+
+Private symbols:
+- `csum_add_held_port` — subroutine
+- `csum_add_port` — subroutine
+- `csum_describe_port` — function
+- `csum_fetch_port` — subroutine
+- `csum_kill_port` — subroutine
+- `csum_open_port` — subroutine
+
+---
+## Module: simple_cavg_sum_device_factory
+
+Files:
+- `main/class/simple_cavg_sum_device_factory.f90`
+
+Uses:
+- `simple_cavg_sum_device`
+- `simple_cavg_sum_device_mlx`
+- `simple_gpu_budget`
+- `simple_gpu_traffic`
+
+Public symbols:
+- `make_cavg_sum_device` — subroutine
+
+---
+## Module: simple_cavg_sum_device_mlx
+
+Files:
+- `main/class/mlx/simple_cavg_sum_device_mlx.f90`
+
+Uses:
+- `iso_fortran_env`
+- `mlxf`
+- `omp_lib`
+- `simple_cavg_sum_device`
+- `simple_gpu_array_device`
+- `simple_gpu_array_mlx`
+- `simple_gpu_budget`
+- `simple_gpu_kb_window`
+- `simple_gpu_kernel_text`
+- `simple_gpu_traffic`
+
+Public symbols:
+- `cavg_sum_device_mlx` — type
+
+Private symbols:
+- `add` — subroutine
+- `add_array` — subroutine
+- `add_held` — subroutine
+- `describe` — function
+- `drop` — subroutine
+- `edge_table` — subroutine
+- `failed` — function
+- `fetch` — subroutine
+- `kill` — subroutine
+- `new` — subroutine
+- `open` — subroutine
+
+---
+## Module: simple_cavg_sum_device_tester
+
+Files:
+- `main/class/simple_cavg_sum_device_tester.f90`
+
+Uses:
+- `simple_cavg_sum_device`
+- `simple_cavg_sum_device_factory`
+- `simple_compute_route`
+- `simple_defs`
+- `simple_gpu_array_device`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
+- `simple_ptcl_prep_device`
+- `simple_ptcl_prep_device_factory`
+- `simple_test_pftc_ref_fixture`
+- `simple_test_utils`
+
+Public symbols:
+- `run_all_cavg_sum_device_matrix_tests` — subroutine
+- `run_all_cavg_sum_device_tests` — subroutine
+
+Private symbols:
+- `edge_mean` — subroutine
+- `int2char` — function
+- `sample_value` — subroutine
+- `test_cavg_sum_device` — subroutine
+- `test_held_observations` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `test_held_observations::failed` — function
+
+---
 ## Module: simple_cavg_sums
 
 Files:
@@ -2788,13 +2898,18 @@ Local symbols (enclosing procedure scope):
 Files:
 - `main/class/simple_classaverager.f90`
 - `main/class/simple_classaverager_core.f90`
+- `main/class/simple_classaverager_device_tester.f90`
 - `main/class/simple_classaverager_insert_tester.f90`
 - `main/class/simple_classaverager_restore.f90`
 
 Uses:
 - `simple_bench_io`
 - `simple_builder`
+- `simple_cavg_sum_device`
+- `simple_cavg_sum_device_factory`
 - `simple_cavg_sums`
+- `simple_cmdline`
+- `simple_compute_route`
 - `simple_core_module_api`
 - `simple_ctf`
 - `simple_defs_consensus`
@@ -2802,6 +2917,10 @@ Uses:
 - `simple_fftw3`
 - `simple_fplane_grid`
 - `simple_ftiter`
+- `simple_gpu_array_device`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
 - `simple_gridding`
 - `simple_image`
 - `simple_imgarr_utils`
@@ -2810,6 +2929,8 @@ Uses:
 - `simple_memoize_ft_maps`
 - `simple_oris`
 - `simple_parameters`
+- `simple_ptcl_prep_device`
+- `simple_ptcl_prep_device_factory`
 - `simple_sp_project`
 - `simple_string_utils`
 - `simple_test_utils`
@@ -2823,6 +2944,10 @@ Public symbols:
 - `cavger_commit_carryover` — subroutine
 - `cavger_dealloc_online` — subroutine
 - `cavger_dealloc_online` — subroutine
+- `cavger_device_poses` — subroutine
+- `cavger_device_poses` — subroutine
+- `cavger_device_setup` — subroutine
+- `cavger_device_setup` — subroutine
 - `cavger_gen2Dclassdoc` — subroutine
 - `cavger_gen2Dclassdoc` — subroutine
 - `cavger_init_online` — subroutine
@@ -2841,6 +2966,8 @@ Public symbols:
 - `cavger_restore_cavgs` — subroutine
 - `cavger_set_center_offset` — subroutine
 - `cavger_set_center_offset` — subroutine
+- `cavger_take_device_sums` — subroutine
+- `cavger_take_device_sums` — subroutine
 - `cavger_transf_oridat` — subroutine
 - `cavger_transf_oridat` — subroutine
 - `cavger_update_sums` — subroutine
@@ -2854,6 +2981,8 @@ Public symbols:
 - `cavger_write_merged` — subroutine
 - `cavger_write_sums_load` — subroutine
 - `cavger_write_sums_load` — subroutine
+- `run_all_cavger_device_tests` — subroutine
+- `run_all_cavger_device_tests` — subroutine
 - `run_all_cavger_insert_tests` — subroutine
 - `run_all_cavger_insert_tests` — subroutine
 - `transform_ptcls` — subroutine
@@ -2907,6 +3036,7 @@ Private symbols:
 - `stack_accumulate_fplane` — subroutine
 - `stack_accumulate_fplane` — subroutine
 - `sums2cavgs` — subroutine
+- `test_sums_against_host` — subroutine
 - `test_weighted_accumulation` — subroutine
 - `write` — subroutine
 - `write` — subroutine
@@ -2923,8 +3053,10 @@ Private symbols:
 - `zero_slice` — subroutine
 
 Local symbols (enclosing procedure scope):
+- `cavger_device_poses::slot_of` — function
 - `cavger_update_sums::bucket_of` — function
 - `cavger_update_sums::order_tasks` — subroutine
+- `test_sums_against_host::failed` — function
 
 ---
 ## Module: simple_cls2D_selection
@@ -4193,6 +4325,7 @@ Uses:
 - `simple_procimgstk`
 - `simple_progress`
 - `simple_refine2d_strategy`
+- `simple_resource_plan`
 - `simple_sigma2_anchor`
 - `simple_strategy2d_matcher`
 
@@ -4520,7 +4653,10 @@ Uses:
 - `simple_gui_communicator`
 - `simple_procimgstk`
 - `simple_rec_list`
+- `simple_refine2d_demand`
 - `simple_refine2d_fnames`
+- `simple_refine3d_demand`
+- `simple_resource_plan`
 - `simple_sigma2_bootstrap`
 - `simple_solve2d_chunk`
 - `simple_solve2d_controller`
@@ -4546,6 +4682,7 @@ Local symbols (enclosing procedure scope):
 - `exec_solve2D_chunks::flag_converged_chunks` — subroutine
 - `exec_solve2D_chunks::generate_chunk_projects` — subroutine
 - `exec_solve2D_chunks::init_one_chunk` — subroutine
+- `exec_solve2D_chunks::share_gpu_among_chunks` — subroutine
 - `exec_solve2D_workflow::adopt_estimated_mskdiam` — subroutine
 - `exec_solve2D_workflow::ensure_resume_sigma_state` — subroutine
 - `exec_solve2D_workflow::ensure_seed_eo` — subroutine
@@ -4965,6 +5102,7 @@ Uses:
 - `simple_cavg_quality_relations`
 - `simple_cavg_quality_selection_tester`
 - `simple_cavg_registration_tester`
+- `simple_cavg_sum_device_tester`
 - `simple_cavg_sums`
 - `simple_cavgs_state_match`
 - `simple_cavgs_work_project_tester`
@@ -7576,8 +7714,10 @@ Uses:
 - `simple_class_candidates`
 - `simple_decay_funs`
 - `simple_defs_pftc`
+- `simple_eul_prob_fill_flow`
 - `simple_eul_prob_marginal`
 - `simple_eul_prob_tab_utils`
+- `simple_pftc_device`
 - `simple_pftc_shsrch_grad`
 - `simple_pftc_srch_api`
 - `simple_polarft_calc`
@@ -7599,6 +7739,7 @@ Private symbols:
 - `close_assignment` — subroutine
 - `dealloc_eval2D_sparse_ws` — subroutine
 - `eval2D_sparse_ws` — type
+- `fill_tab_match_range` — subroutine
 - `fill_tab_prob_neigh_range` — subroutine
 - `fill_tab_range` — subroutine
 - `finalize_candidate_assignment` — subroutine
@@ -7610,6 +7751,7 @@ Private symbols:
 - `initialize_storage` — subroutine
 - `keep_batch_rows` — subroutine
 - `kill` — subroutine
+- `load_match` — subroutine
 - `memoize_seed_bank2D` — subroutine
 - `new_common` — subroutine
 - `new_disk_objects2D` — subroutine
@@ -7625,6 +7767,7 @@ Private symbols:
 - `set_iteration_model` — subroutine
 - `set_model_from_field` — subroutine
 - `setup_shiftmap2D` — subroutine
+- `sparse_neighbourhood` — subroutine
 - `unassign` — subroutine
 
 Local symbols (enclosing procedure scope):
@@ -7647,31 +7790,45 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `simple_builder`
+- `simple_compute_route`
 - `simple_core_module_api`
 - `simple_eul_prob_tab2d`
 - `simple_eul_prob_tab_utils`
+- `simple_gpu_device`
+- `simple_matcher_gpu_pass`
 - `simple_parameters`
+- `simple_polar_matching_bench`
+- `simple_polarft_calc`
 - `simple_rnd`
+- `simple_strategy2d_alloc`
 - `simple_test_utils`
 - `simple_type_defs`
 
 Public symbols:
+- `run_all_eul_prob_tab2D_match_matrix_tests` — subroutine
+- `run_all_eul_prob_tab2D_match_tests` — subroutine
 - `run_all_eul_prob_tab2D_tests` — subroutine
 
 Private symbols:
 - `assert_assignment` — subroutine
 - `assert_shifts` — subroutine
 - `assign_batch_of` — subroutine
+- `gpu_usable` — function
 - `harmonic` — function
 - `harmonic_row` — function
 - `posterior_of` — subroutine
 - `set_candidate` — subroutine
+- `test_card_rows` — subroutine
 - `test_dense_batch` — subroutine
 - `test_dense_posterior_assignment` — subroutine
 - `test_dense_posterior_rows` — subroutine
 - `test_inpl_insert_channel` — subroutine
 - `test_inpl_phase` — subroutine
 - `test_inpl_quadrature` — subroutine
+- `test_match_gpu` — subroutine
+- `test_match_inactive_class` — subroutine
+- `test_match_refined_pose` — subroutine
+- `test_match_standin` — subroutine
 - `test_sparse_batch` — subroutine
 - `test_sparse_invalid_row` — subroutine
 - `test_sparse_posterior_assignment` — subroutine
@@ -11879,6 +12036,22 @@ Local symbols (enclosing procedure scope):
 - `gpu_usable::release` — subroutine
 
 ---
+## Module: simple_gpu_kb_window
+
+Files:
+- `main/mlx/mlx/simple_gpu_kb_window.f90`
+
+Uses:
+- `iso_fortran_env`
+
+Public symbols:
+- `kb_window_fit` — subroutine
+
+Private symbols:
+- `apod` — function
+- `w1` — function
+
+---
 ## Module: simple_gpu_kernel_text
 
 Files:
@@ -15827,14 +16000,17 @@ Uses:
 - `omp_lib`
 - `simple_allocation_record`
 - `simple_builder`
+- `simple_cavg_sum_device`
 - `simple_compute_route`
 - `simple_defs`
 - `simple_defs_pftc`
 - `simple_error`
 - `simple_eul_prob_fill_flow`
 - `simple_eul_prob_tab`
+- `simple_eul_prob_tab2d`
 - `simple_eul_prob_tab_neigh`
 - `simple_eul_prob_tab_utils`
+- `simple_gpu_array_device`
 - `simple_gpu_budget`
 - `simple_gpu_device`
 - `simple_gpu_open`
@@ -15847,6 +16023,7 @@ Uses:
 - `simple_pftc_view_device`
 - `simple_pftc_view_device_factory`
 - `simple_polarft_calc`
+- `simple_strategy2d_alloc`
 - `simple_strategy3d_alloc`
 
 Public symbols:
@@ -15857,15 +16034,23 @@ Private symbols:
 - `keep_poses` — subroutine
 - `kill` — subroutine
 - `load_match` — subroutine
+- `load_match2D` — subroutine
 - `load_particles` — subroutine
 - `load_rows` — subroutine
+- `load_rows2D` — subroutine
+- `match_loaded` — subroutine
+- `match_refused` — subroutine
 - `new` — subroutine
 - `note_resident` — subroutine
 - `on_gpu` — function
+- `open_class_sums` — subroutine
 - `release` — subroutine
 - `rows_batch` — type
 - `rows_gather` — subroutine
+- `score_inpl_rows2D` — subroutine
 - `score_rows` — subroutine
+- `score_rows2D` — subroutine
+- `score_start_poses2D` — subroutine
 
 ---
 ## Module: simple_matcher_gpu_ptcls
@@ -15877,6 +16062,8 @@ Uses:
 - `iso_fortran_env`
 - `simple_allocation_record`
 - `simple_builder`
+- `simple_cavg_sum_device`
+- `simple_cavg_sum_device_factory`
 - `simple_compute_route`
 - `simple_ctf`
 - `simple_defs`
@@ -15901,9 +16088,11 @@ Public symbols:
 - `gpu_ptcl_flow` — type
 
 Private symbols:
+- `add_sums` — subroutine
 - `batch_in_hand` — subroutine
 - `crop_batch` — subroutine
 - `drop_obs` — subroutine
+- `fetch_sums` — subroutine
 - `held_bytes` — function
 - `insert_half` — subroutine
 - `keep_obs` — subroutine
@@ -15915,9 +16104,11 @@ Private symbols:
 - `new` — subroutine
 - `new_alone` — subroutine
 - `numbers` — subroutine
+- `open_sums` — subroutine
 - `prepare_batch` — subroutine
 - `prepare_from` — subroutine
 - `raw_batch` — subroutine
+- `sums_line` — function
 - `write_bench` — subroutine
 
 ---
@@ -19871,6 +20062,7 @@ Public symbols:
 - `pftc_chunk_blocks` — function
 - `pftc_cuts_states` — function
 - `pftc_fold_rows` — function
+- `pftc_inpl_rows_bytes` — function
 - `pftc_match_alive_chunk_bytes` — function
 - `pftc_match_chunk_bytes` — function
 - `pftc_match_device` — type
@@ -19892,6 +20084,7 @@ Public symbols:
 Private symbols:
 - `match_describe_port` — function
 - `match_hold_none` — subroutine
+- `match_inplane_rows_none` — subroutine
 - `match_kill_port` — subroutine
 - `match_load_port` — subroutine
 - `match_port` — subroutine
@@ -20031,6 +20224,7 @@ Private symbols:
 - `failed` — function
 - `fold_table` — subroutine
 - `hold` — subroutine
+- `inplane_rows` — subroutine
 - `kill` — subroutine
 - `kill_screen` — subroutine
 - `load` — subroutine
@@ -20683,6 +20877,7 @@ Private symbols:
 - `get_shsrch_results` — subroutine
 - `get_sizes` — subroutine
 - `get_temps` — function
+- `get_toolbox` — subroutine
 - `get_vecs` — subroutine
 - `joint_inpl_screen_nper` — function
 - `joint_inpl_screen_outcome` — subroutine
@@ -20739,6 +20934,7 @@ Local symbols (enclosing procedure scope):
 - `run_fill::alloc_result` — subroutine
 - `run_fill::dense_projs_ns` — function
 - `run_fill::gather_buffers` — subroutine
+- `run_fill::gather_dense_batch2D` — subroutine
 - `run_fill::gather_dense_batch3D` — subroutine
 - `run_fill::gather_tab2D` — subroutine
 - `run_fill::gather_tab3D` — subroutine
@@ -20746,6 +20942,7 @@ Local symbols (enclosing procedure scope):
 - `run_fill::iteration_shift_prior` — function
 - `run_fill::load_flow_fill` — subroutine
 - `run_fill::load_neigh_match` — subroutine
+- `run_fill::load_tab2D_match` — subroutine
 - `run_fill::perturb_committed` — subroutine
 - `score_path::block_cells` — subroutine
 - `score_path::block_reps` — subroutine
@@ -21214,6 +21411,8 @@ Private symbols:
 - `match_held` — subroutine
 - `match_hold` — subroutine
 - `match_hold` — subroutine
+- `match_inplane_rows` — subroutine
+- `match_inplane_rows` — subroutine
 - `match_lattice` — function
 - `match_lattice` — function
 - `match_on_primary_thread` — function
@@ -21579,6 +21778,7 @@ Private symbols:
 - `run_scenario` — subroutine
 - `standin_calc` — subroutine
 - `test_factory_without_gpu_build` — subroutine
+- `test_gpu_inplane_rows` — subroutine
 - `test_gpu_match` — subroutine
 - `test_gpu_match_held` — subroutine
 - `test_gpu_match_plants` — subroutine
@@ -24904,6 +25104,7 @@ Uses:
 - `simple_gpu_array_device`
 - `simple_gpu_array_mlx`
 - `simple_gpu_budget`
+- `simple_gpu_kb_window`
 - `simple_gpu_kernel_text`
 - `simple_gpu_traffic`
 - `simple_rec_insert_device`
@@ -24915,7 +25116,6 @@ Private symbols:
 - `add` — subroutine
 - `add_array` — subroutine
 - `add_held` — subroutine
-- `apod` — function
 - `describe` — function
 - `drop` — subroutine
 - `failed` — function
@@ -24924,8 +25124,6 @@ Private symbols:
 - `new` — subroutine
 - `open` — subroutine
 - `split_group` — subroutine
-- `w1` — function
-- `window_fit` — subroutine
 
 ---
 ## Module: simple_rec_insert_device_tester
@@ -25504,6 +25702,49 @@ Local symbols (enclosing procedure scope):
 - `inmem_execute::prepimgbatch_local` — subroutine
 
 ---
+## Module: simple_refine2D_demand
+
+Files:
+- `main/resources/simple_refine2D_demand.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_cavg_sum_device`
+- `simple_defs`
+- `simple_defs_resources`
+- `simple_error`
+- `simple_eul_prob_tab_utils`
+- `simple_gpu_budget`
+- `simple_matcher_memory`
+- `simple_matcher_ptcl_batch`
+- `simple_math_ft`
+- `simple_node`
+- `simple_parameters`
+- `simple_pftc_device`
+- `simple_polarft_calc`
+- `simple_ptcl_prep_device`
+- `simple_refine3d_demand`
+- `simple_resource_demand`
+- `simple_resource_plan`
+- `simple_sigma2_state`
+- `simple_string_utils`
+
+Public symbols:
+- `admit_refine2D` — function
+- `adopt_refine2D_layout` — subroutine
+- `chunks_allowed` — subroutine
+- `chunks_side_by_side` — subroutine
+- `plan_refine2D` — subroutine
+- `plan_refine2D_allowed` — subroutine
+- `refine2D_master_demand` — subroutine
+- `refine2D_part_demand` — subroutine
+
+Private symbols:
+- `gpu_part_device` — subroutine
+- `lanes_sums_fit` — function
+- `planned_demands` — subroutine
+
+---
 ## Module: simple_refine2D_fnames
 
 Files:
@@ -25542,6 +25783,7 @@ Uses:
 - `simple_eo_partition`
 - `simple_euclid_sigma2`
 - `simple_eul_prob_tab_utils`
+- `simple_gpu_open`
 - `simple_gui_utils`
 - `simple_master_layout`
 - `simple_matcher_ptcl_io`
@@ -25551,7 +25793,12 @@ Uses:
 - `simple_progress`
 - `simple_qsys_env`
 - `simple_qsys_funs`
+- `simple_qsys_lanes`
+- `simple_refine2d_demand`
 - `simple_refine2d_fnames`
+- `simple_refine3d_demand`
+- `simple_resource_plan`
+- `simple_resource_records`
 - `simple_rnd`
 - `simple_sigma2_bootstrap`
 - `simple_starproject`
@@ -25567,6 +25814,8 @@ Public symbols:
 - `refine2D_strategy` — type
 
 Private symbols:
+- `admit_lanes` — subroutine
+- `apply_plan` — subroutine
 - `carryover_needs_full_update` — function
 - `check_refine2D_convergence` — subroutine
 - `cleanup_distributed_iteration_artifacts` — subroutine
@@ -26331,6 +26580,7 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `simple_allocation_record`
+- `simple_cavg_sum_device`
 - `simple_cmdline`
 - `simple_compute_route`
 - `simple_core_module_api`
@@ -26351,6 +26601,7 @@ Uses:
 - `simple_nu_filter_device`
 - `simple_parameters`
 - `simple_pcg_solver`
+- `simple_pftc_device`
 - `simple_polarft_calc`
 - `simple_projector_device`
 - `simple_qsys_lanes`
@@ -26358,6 +26609,7 @@ Uses:
 - `simple_rec_device`
 - `simple_rec_device_factory`
 - `simple_rec_insert_device`
+- `simple_refine2d_demand`
 - `simple_refine3d_demand`
 - `simple_resource_demand`
 - `simple_sigma2_state`
@@ -26400,6 +26652,7 @@ Private symbols:
 - `on_gpu` — function
 - `parts` — function
 - `plan_most` — subroutine
+- `refine2D_case` — subroutine
 - `refuse` — subroutine
 - `term_bytes` — function
 - `test_admission` — subroutine
@@ -26410,6 +26663,7 @@ Private symbols:
 - `test_children_insert_band` — subroutine
 - `test_children_layout` — subroutine
 - `test_children_pcg_card` — subroutine
+- `test_chunks_side_by_side` — subroutine
 - `test_demand` — subroutine
 - `test_flex_cpu_plan` — subroutine
 - `test_flex_rounds` — subroutine
@@ -26425,8 +26679,11 @@ Private symbols:
 - `test_plan_table` — subroutine
 - `test_planned_children` — subroutine
 - `test_planned_iteration` — subroutine
+- `test_planned_refine2D` — subroutine
 - `test_planned_starts` — subroutine
 - `test_planned_states` — subroutine
+- `test_refine2D_sizes` — subroutine
+- `test_refine2D_terms` — subroutine
 - `test_sharers` — subroutine
 - `test_sizes` — subroutine
 - `test_state_demand` — subroutine
@@ -29079,10 +29336,12 @@ Files:
 Uses:
 - `simple_eul_prob_tab_utils`
 - `simple_pftc_srch_api`
+- `simple_rnd`
 
 Public symbols:
 - `clean_strategy2D` — subroutine
 - `is_fresh_2D_start` — function
+- `keyed_populated_class` — function
 - `prep_strategy2D_batch` — subroutine
 - `prep_strategy2D_glob` — subroutine
 - `prep_strategy2D_inpl_bank` — subroutine
@@ -29189,24 +29448,34 @@ Files:
 
 Uses:
 - `iso_fortran_env`
+- `simple_allocation_record`
 - `simple_bench_io`
 - `simple_binoris_io`
 - `simple_builder`
+- `simple_cavg_sum_device`
 - `simple_classaverager`
 - `simple_decay_funs`
+- `simple_defs_resources`
 - `simple_eo_partition`
 - `simple_eul_prob_tab2d`
 - `simple_eul_prob_tab_utils`
+- `simple_gpu_array_device`
+- `simple_gpu_device`
 - `simple_imgarr_utils`
 - `simple_master_layout`
 - `simple_matcher_2dprep`
+- `simple_matcher_gpu_pass`
 - `simple_matcher_memory`
 - `simple_matcher_pftc_prep`
 - `simple_matcher_ptcl_batch`
 - `simple_matcher_ptcl_io`
 - `simple_matcher_smpl_and_lplims`
+- `simple_memory_monitor`
 - `simple_pftc_srch_api`
 - `simple_qsys_funs`
+- `simple_refine2d_demand`
+- `simple_resource_demand`
+- `simple_resource_records`
 - `simple_shiftmap_srch`
 - `simple_strategy2d`
 - `simple_strategy2d_alloc`
@@ -29230,6 +29499,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `refine2D_exec::allocate_strategy_for_particle` — subroutine
+- `refine2D_exec::batch_residuals_on_card` — subroutine
 - `refine2D_exec::begin_pipeline` — subroutine
 - `refine2D_exec::build_batch_particles_local` — subroutine
 - `refine2D_exec::cleanup_search_state` — subroutine
@@ -29237,6 +29507,7 @@ Local symbols (enclosing procedure scope):
 - `refine2D_exec::ensure_even_odd_partition` — subroutine
 - `refine2D_exec::init_ctrl` — subroutine
 - `refine2D_exec::maybe_write_bench` — subroutine
+- `refine2D_exec::open_gpu_pass` — subroutine
 - `refine2D_exec::pipeline_batch` — subroutine
 - `refine2D_exec::prepare_alignment_references` — subroutine
 - `refine2D_exec::prepare_batches` — subroutine
@@ -29245,8 +29516,10 @@ Local symbols (enclosing procedure scope):
 - `refine2D_exec::restore_class_averages_for_batch` — subroutine
 - `refine2D_exec::sample_particles_for_update` — subroutine
 - `refine2D_exec::setup_inpl_insertion` — subroutine
+- `refine2D_exec::take_class_sums_from_card` — subroutine
 - `refine2D_exec::write_empty_readout` — subroutine
 - `refine2D_exec::write_orientations` — subroutine
+- `refine2D_exec::write_part_resources` — subroutine
 
 ---
 ## Module: simple_strategy2D_prob
@@ -29353,7 +29626,6 @@ Uses:
 - `simple_eul_prob_tab_utils`
 - `simple_pftc_shsrch_grad`
 - `simple_pftc_srch_api`
-- `simple_rnd`
 - `simple_shiftmap_srch`
 - `simple_strategy2d_alloc`
 
@@ -29363,6 +29635,7 @@ Public symbols:
 
 Private symbols:
 - `assign_ori` — subroutine
+- `card_row` — function
 - `inpl_srch` — subroutine
 - `inpl_srch_first` — subroutine
 - `inpl_srch_peaks` — subroutine
@@ -33008,6 +33281,7 @@ Public symbols:
 - `pftc_planted` — type
 - `pftc_planted_spec` — type
 - `pftc_reference` — type
+- `reference_class_sum` — subroutine
 - `reference_draw` — subroutine
 - `reference_insert` — subroutine
 - `reference_polarize` — subroutine

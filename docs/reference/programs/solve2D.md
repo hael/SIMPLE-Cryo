@@ -9,8 +9,7 @@ It works on a SIMPLE project. Run it in the folder that holds the project file, 
 ```text
 simple_exec prg=solve2D \
   ncls=<number> \
-  mskdiam=<number> \
-  nthr=<number>
+  mskdiam=<number>
 ```
 
 ## Required inputs
@@ -19,7 +18,6 @@ simple_exec prg=solve2D \
 | --- | --- |
 | `ncls` | Number of 2D clusters. Number of groups to sort the particles into prior to averaging to create 2D class averages with improved SNR. |
 | `mskdiam` | Mask diameter (in A) for application of a soft-edged circular mask to remove background noise. |
-| `nthr` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
 
 ## Common options
 
@@ -27,6 +25,7 @@ simple_exec prg=solve2D \
 | --- | --- | --- |
 | `nsample` | `200000` | Number of particles to sample each iteration; every active particle when there are fewer. |
 | `nparts` | `1` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
+| `nthr` | `1` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
 
 ## Advanced options
 
@@ -62,3 +61,4 @@ simple_exec prg=solve2D \
 | `extr_lim` | `15` | Extreme-particle iteration limit. Iteration limit used to identify and exclude extreme particles during solve2D. |
 | `nits_per_stage` | `5` | Iterations per stage. Number of solve2D iterations added at each frequency-marching stage. |
 | `eo_stage` | `yes` | Add final FRC stage. Add the final solve2D stage driven by class FRCs when lp is unset. `yes` or `no`. |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

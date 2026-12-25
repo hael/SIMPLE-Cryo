@@ -52,10 +52,15 @@ contains
                 else
                     shift_eval = [0.,0.]
                 endif
-                call self%s%b_ptr%pftc%gen_objfun_vals(iref, self%s%iptcl, shift_eval, corrs)
-                call self%s%note_origin_best(iref, shift_eval, corrs)
-                inpl_ind  = maxloc(corrs, dim=1)
-                inpl_corr = corrs(inpl_ind)
+                ! the class's best rotation from the matching device's row where the batch was scored there
+                if( .not. self%s%card_row(iref, inpl_corr, inpl_ind) )then
+                    ! a particle on the device has no score but its rows'
+                    if( self%s%b_ptr%pftc%ptcls_held() ) cycle
+                    call self%s%b_ptr%pftc%gen_objfun_vals(iref, self%s%iptcl, shift_eval, corrs)
+                    call self%s%note_origin_best(iref, shift_eval, corrs)
+                    inpl_ind  = maxloc(corrs, dim=1)
+                    inpl_corr = corrs(inpl_ind)
+                endif
                 ! under the key every class's stored-shift score: the disk's joint in-plane screen picks its candidate pool from them
                 if( self%s%l_map ) call self%s%store_solution(iref, inpl_ind, inpl_corr)
                 ! updates global best

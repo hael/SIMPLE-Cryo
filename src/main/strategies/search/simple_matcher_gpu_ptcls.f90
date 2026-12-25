@@ -8,6 +8,8 @@ use, intrinsic :: iso_fortran_env,    only: int64
 use simple_defs,                      only: PI, COSMSKHALFWIDTH, MAXIMGBATCHSZ
 use simple_error,                     only: simple_exception
 use simple_builder,                   only: builder
+use simple_cavg_sum_device,           only: cavg_sum_device, cavg_sum_setup, cavg_sum_grid_bytes
+use simple_cavg_sum_device_factory,   only: make_cavg_sum_device
 use simple_ctf,                       only: ctf
 use simple_gpu_array_device,          only: gpu_array
 use simple_allocation_record,         only: allocation_record
@@ -53,7 +55,9 @@ type :: gpu_ptcl_flow
     type(gpu_session),        allocatable :: own_session       ! of a reconstruction outside a matcher pass
     class(ptcl_prep_device),  allocatable :: prep
     class(rec_insert_device), allocatable :: insert
+    class(cavg_sum_device),   allocatable :: sums              ! a 2D pass's class sums, in place of the insertion
     class(gpu_array),         allocatable :: pft, ctf          ! the batch in hand
+    class(gpu_array),         allocatable :: obs               ! its observations, for a 2D pass's class sums
     type(kept_obs),           allocatable :: kept(:)           ! the pass's batches whose observations stay
     integer,                  allocatable :: kept_batch(:)     ! by particle: its batch in kept (0: none)
     integer,                  allocatable :: kept_slot(:)      ! by particle: its place in that batch, from 1
@@ -62,6 +66,7 @@ type :: gpu_ptcl_flow
     integer                               :: box = 0, box_crop = 0, pftsz = 0, nk = 0, kfrom = 0, nheld = 0
     logical                               :: exists = .false., loaded = .false.
     logical                               :: l_keep = .false.  ! the pass inserts: a batch's observations are kept
+    logical                               :: l_sums = .false.  ! a 2D pass: each batch's observations go into the class sums
   contains
     procedure          :: new
     procedure          :: new_alone
@@ -73,6 +78,10 @@ type :: gpu_ptcl_flow
     procedure          :: prepare_batch
     procedure          :: batch_in_hand
     procedure          :: insert_half
+    procedure          :: open_sums
+    procedure          :: add_sums
+    procedure          :: fetch_sums
+    procedure          :: sums_line
     procedure          :: drop_obs
     procedure          :: kept_count
     procedure          :: write_bench
@@ -86,19 +95,25 @@ contains
 
     ! the two devices within budget's share, counting on traffic, inside the pass's session (which holds the GPU and
     ! outlives them); status 0, or message says why not
-    subroutine new( self, session, budget, traffic, status, message )
+    subroutine new( self, session, budget, traffic, status, message, l_class_sums )
         class(gpu_ptcl_flow),           intent(inout) :: self
         type(gpu_session), target,      intent(inout) :: session
         type(gpu_budget),  target,      intent(inout) :: budget
         type(gpu_traffic), target,      intent(inout) :: traffic
         integer,                        intent(out)   :: status
         character(len=:),  allocatable, intent(out)   :: message
+        logical,           optional,    intent(in)    :: l_class_sums ! a 2D pass: the class sums' device, no insertion
         call self%kill
         self%session => session
         self%budget  => budget
         self%traffic => traffic
+        if( present(l_class_sums) ) self%l_sums = l_class_sums
         call make_ptcl_prep_device(budget, traffic, self%prep, status, message)
-        if( status == 0 ) call make_rec_insert_device(budget, traffic, self%insert, status, message)
+        if( self%l_sums )then
+            if( status == 0 ) call make_cavg_sum_device(budget, traffic, self%sums, status, message)
+        else
+            if( status == 0 ) call make_rec_insert_device(budget, traffic, self%insert, status, message)
+        endif
         if( status /= 0 )then
             call self%kill
             return
@@ -364,12 +379,22 @@ contains
         integer        :: status, i
         if( .not. self%loaded ) THROW_HARD('no pass is loaded on the particles'' devices; gpu_ptcl_flow%prepare_batch')
         ! an absent imgs stays absent in the call
-        call self%prepare_from(params, build, n, pinds, .true., l_keep, self%pft, self%ctf, obs, powers, status, message, imgs)
+        call self%prepare_from(params, build, n, pinds, .true., l_keep .or. self%l_sums, self%pft, self%ctf, obs, powers, status,&
+            &message, imgs)
         if( status /= 0 )then
             message = 'the preparation''s device refused a batch: '//message
             THROW_HARD(message)
         endif
         self%nheld = n
+        if( self%l_sums )then
+            ! the batch's observations stay until its poses have gone into the class sums
+            if( allocated(self%obs) )then
+                call self%obs%kill
+                deallocate(self%obs)
+            endif
+            call move_alloc(obs, self%obs)
+            return
+        endif
         if( .not. l_keep ) return
         ! kept while the share holds it beside what is resident and the work in flight
         room = self%budget%share_bytes() - self%budget%resident_bytes() - self%budget%work_bytes()
@@ -516,6 +541,62 @@ contains
         call recop%add_device_accum(half)
     end subroutine insert_half
 
+    ! a 2D pass's class sums opened on their device with the pass's numbers; status 0, or message says why not
+    subroutine open_sums( self, setup, status, message )
+        class(gpu_ptcl_flow),          intent(inout) :: self
+        type(cavg_sum_setup),          intent(in)    :: setup
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        status  = 1
+        message = 'the flow holds no class sums'' device'
+        if( .not. allocated(self%sums) ) return
+        call self%sums%open(setup, status, message)
+        ! the sums stay on the device for the pass: the cache takes what the share leaves beside them
+        if( status == 0 ) call self%session%set_cache_limit(self%budget%cache_bytes(), &
+            &cavg_sum_grid_bytes(setup%ncls, setup%box), self%traffic)
+    end subroutine open_sums
+
+    ! The poses ps of the batch in hand's nplanes observations, with the planes' numbers pl, into the open class sums.
+    ! A refusal stops
+    subroutine add_sums( self, nplanes, pl, np, ps )
+        class(gpu_ptcl_flow), intent(inout) :: self
+        integer,              intent(in)    :: nplanes, np
+        real,                 intent(in)    :: pl(:,:), ps(:,:)
+        character(len=:), allocatable :: message
+        integer :: status
+        if( np < 1 ) return
+        if( .not. allocated(self%sums) .or. .not. allocated(self%obs) .or. nplanes /= self%nheld )then
+            THROW_HARD('the batch in hand has no observations for these poses; gpu_ptcl_flow%add_sums')
+        endif
+        call self%sums%add_held(self%obs, self%box_crop, nplanes, pl, np, ps, status, message)
+        if( status /= 0 )then
+            message = 'the class sums'' device refused a batch: '//message
+            THROW_HARD(message)
+        endif
+    end subroutine add_sums
+
+    ! the pass's class sums (3, box/2+1, box, 2, classes) back on the host; the device's sums are closed. A refusal stops
+    subroutine fetch_sums( self, sums )
+        class(gpu_ptcl_flow), intent(inout) :: self
+        real,                 intent(out)   :: sums(:,:,:,:,:)
+        character(len=:), allocatable :: message
+        integer :: status
+        if( .not. allocated(self%sums) ) THROW_HARD('the flow holds no class sums'' device; gpu_ptcl_flow%fetch_sums')
+        call self%sums%fetch(sums, status, message)
+        if( status /= 0 )then
+            message = 'the class sums'' device refused the fetch: '//message
+            THROW_HARD(message)
+        endif
+    end subroutine fetch_sums
+
+    ! one line for the log: what the class sums' device holds
+    function sums_line( self ) result( line )
+        class(gpu_ptcl_flow), intent(in) :: self
+        character(len=:), allocatable :: line
+        line = 'no class sums'' device'
+        if( allocated(self%sums) ) line = self%sums%describe()
+    end function sums_line
+
     ! the kept observations released: the pass's insertion is done, or another pass begins
     subroutine drop_obs( self )
         class(gpu_ptcl_flow), intent(inout) :: self
@@ -578,6 +659,14 @@ contains
             call self%insert%kill
             deallocate(self%insert)
         endif
+        if( allocated(self%sums) )then
+            call self%sums%kill
+            deallocate(self%sums)
+        endif
+        if( allocated(self%obs) )then
+            call self%obs%kill
+            deallocate(self%obs)
+        endif
         self%session => null()
         self%budget  => null()
         self%traffic => null()
@@ -598,6 +687,7 @@ contains
         self%exists  = .false.
         self%loaded  = .false.
         self%l_keep  = .false.
+        self%l_sums  = .false.
     end subroutine kill
 
 end module simple_matcher_gpu_ptcls

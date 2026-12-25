@@ -13,6 +13,7 @@ implicit none
 public :: pftc_shift_lattice, pftc_match_setup, pftc_match_source, pftc_match_device
 public :: pftc_round_up, pftc_match_rim, pftc_match_domain, pftc_fold_rows, pftc_chunk_blocks, pftc_probe_blocks, pftc_rest_blocks, pftc_match_rows_bytes,&
     &pftc_match_chunk_bytes, pftc_match_flight_bytes, pftc_match_alive_chunk_bytes, pftc_match_work_bytes,&
+    &pftc_inpl_rows_bytes,&
     &pftc_match_resident_bytes, pftc_state_probe, pftc_states_behind, pftc_cuts_states
 public :: PFTC_POOL_STATE_CAP
 private
@@ -40,20 +41,23 @@ end type pftc_shift_lattice
 ! the pairs refined a particle and state (none: a pass of rows alone, whose tiles name no lattice and whose rows
 ! come with their least losses), the pairs refined a particle over all states, the lattices, the largest batch
 ! the pass holds on the device (nheld particles in held_bytes; none: the terms come by gather), and the margin in
-! nats behind which a state is screened no further than its probe (0: every state's whole pool is screened)
+! nats behind which a state is screened no further than its probe (0: every state's whole pool is screened).
+! window_pool, with one state: a particle on the window is screened at that many references, its best by the drawn
+! loss (0: at its pool, as the particles on the disk always are)
 type :: pftc_match_setup
     type(pftc_shift_lattice), allocatable :: maps(:)
-    integer(int64)                        :: held_bytes = 0_int64
-    integer                               :: pftsz      = 0
-    integer                               :: kfromto(2) = 0
-    integer                               :: box        = 0
-    integer                               :: nspace     = 0
-    integer                               :: nstates    = 1
-    integer                               :: nper       = 0
-    integer                               :: projs_ns   = 0
-    integer                               :: nheld      = 0
-    real                                  :: rim        = 0.
-    real                                  :: state_cut  = 0.
+    integer(int64)                        :: held_bytes  = 0_int64
+    integer                               :: pftsz       = 0
+    integer                               :: kfromto(2)  = 0
+    integer                               :: box         = 0
+    integer                               :: nspace      = 0
+    integer                               :: nstates     = 1
+    integer                               :: nper        = 0
+    integer                               :: projs_ns    = 0
+    integer                               :: nheld       = 0
+    integer                               :: window_pool = 0
+    real                                  :: rim         = 0.
+    real                                  :: state_cut   = 0.
 end type pftc_match_setup
 
 ! The host's side of a match: the device asks it for a tile's particles and hands it the tile's results, each
@@ -77,6 +81,7 @@ type, abstract :: pftc_match_device
     procedure(match_kill_port),     deferred :: kill
     procedure                                :: hold      => match_hold_none
     procedure                                :: residuals => match_residuals_none
+    procedure                                :: inplane_rows => match_inplane_rows_none
 end type pftc_match_device
 
 abstract interface
@@ -206,6 +211,23 @@ contains
         resid   = 0.
     end subroutine match_residuals_none
 
+    ! The losses at every grid rotation of n pairs of particles held on the device (pft and ctf, of nkh shells from
+    ! the band's first): pair i is the particle in place slots(i) (from 1) of half halves(i) against the loaded
+    ! reference irefs(i), the particle shifted by shifts(:,i) in its own axes. weights (nk, 2) a shell's weight in
+    ! either half: rows (nrots, n) = norms(i) sum_k w_k sum_p |CTF Rot(A) - S X|^2. A device without that form refuses
+    subroutine match_inplane_rows_none( self, pft, ctf, nkh, n, slots, halves, irefs, shifts, norms, weights, rows, status, message )
+        class(pftc_match_device),      intent(inout) :: self
+        class(gpu_array),              intent(in)    :: pft, ctf
+        integer,                       intent(in)    :: nkh, n, slots(n), halves(n), irefs(n)
+        real,                          intent(in)    :: shifts(2,n), norms(n), weights(:,:)
+        real,                          intent(out)   :: rows(:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        status  = 1
+        message = 'this device takes no in-plane rows'
+        rows    = 0.
+    end subroutine match_inplane_rows_none
+
     ! n rounded up to a multiple of m
     pure integer function pftc_round_up( n, m )
         integer, intent(in) :: n, m
@@ -331,6 +353,13 @@ contains
             &32_int64 * int(max(1, npair), int64) * int(PFTC_MATCH_QCAP, int64)
         if( nprobe > 0 ) pftc_match_chunk_bytes = pftc_match_chunk_bytes + 32_int64 * nslots
     end function pftc_match_chunk_bytes
+
+    ! the bytes the in-plane rows of n pairs take on the device: a pair's shifted particle on nk shells of rings of
+    ! pftsz, its losses at the 2 pftsz rotations and its eight numbers
+    pure integer(int64) function pftc_inpl_rows_bytes( pftsz, nk, n )
+        integer, intent(in) :: pftsz, nk, n
+        pftc_inpl_rows_bytes = int(n, int64) * (8_int64 * int(pftsz, int64) * int(nk, int64) + 8_int64 * int(pftsz, int64) + 32_int64)
+    end function pftc_inpl_rows_bytes
 
     ! the work in flight beside a batch of held bytes the device holds for the match: the batch, the rows of the
     ! tiles alive at once (each takes the batch's bytes once more for its terms) and nflight chunks of the screen

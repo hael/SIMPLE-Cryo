@@ -19,7 +19,7 @@ use simple_test_utils,         only: set_fixed_seed
 implicit none
 
 public :: pftc_reference, pftc_planted, pftc_planted_spec, reference_draw, reference_pool
-public :: reference_polarize, reference_insert, scatterer_rings
+public :: reference_polarize, reference_insert, reference_class_sum, scatterer_rings
 public :: reference_prepare
 public :: PFTC_REF_PLANT_NONE, PFTC_REF_PLANT_OTHER_HALF_WEIGHTS, PFTC_REF_PLANT_ROTATION_OFF, PFTC_REF_PLANT_SCREEN_ROTATIONS
 private
@@ -977,6 +977,52 @@ contains
             enddo
         enddo
     end subroutine reference_insert
+
+    ! One pose's plane into a class's stored sums on the lattice of n points a side, as the class averager spreads
+    ! it: sample (h,k), h from 0 and k below n/2, lies at its turn by the rotation of cosine cs and sine sn and goes
+    ! to the nine points about it with the kernel's weights. A point with negative h takes the conjugate; then the
+    ! box's period folds it, and a negative h is stored at its mate. b and d (0:n/2, 0:n-1) are added to
+    subroutine reference_class_sum( n, cs, sn, bvals, dvals, b, d )
+        integer,     intent(in)    :: n
+        real(dp),    intent(in)    :: cs, sn, dvals(0:n/2,-n/2:n/2)
+        complex(dp), intent(in)    :: bvals(0:n/2,-n/2:n/2)
+        complex(dp), intent(inout) :: b(0:n/2,0:n-1)
+        real(dp),    intent(inout) :: d(0:n/2,0:n-1)
+        complex(dp) :: v
+        real(dp)    :: loc(2), w(3,2)
+        integer     :: h, k, j, i0(2), di, dj, hh, kk, r
+        r = n / 2
+        do h = 0, r
+            do k = -r, r - 1
+                if( bvals(h,k) == cmplx(0._dp, 0._dp, kind=dp) .and. dvals(h,k) == 0._dp ) cycle
+                loc(1) = real(h, dp) * cs - real(k, dp) * sn
+                loc(2) = real(h, dp) * sn + real(k, dp) * cs
+                do j = 1, 2
+                    i0(j)  = nint(loc(j)) - 1
+                    w(:,j) = window_weights(i0(j), loc(j))
+                enddo
+                do di = 1, 3
+                    hh = i0(1) + di - 1
+                    v  = bvals(h,k)
+                    if( hh < 0 ) v = conjg(v)
+                    if( hh > r )  hh = hh - (n + 1)
+                    if( hh < -r ) hh = hh + (n + 1)
+                    do dj = 1, 3
+                        kk = i0(2) + dj - 1
+                        if( kk > r - 1 ) kk = kk - n
+                        if( kk < -r )    kk = kk + n
+                        if( hh >= 0 )then
+                            b(hh,modulo(kk, n)) = b(hh,modulo(kk, n)) + w(di,1) * w(dj,2) * v
+                            d(hh,modulo(kk, n)) = d(hh,modulo(kk, n)) + w(di,1) * w(dj,2) * dvals(h,k)
+                        else
+                            b(-hh,modulo(-kk, n)) = b(-hh,modulo(-kk, n)) + w(di,1) * w(dj,2) * v
+                            d(-hh,modulo(-kk, n)) = d(-hh,modulo(-kk, n)) + w(di,1) * w(dj,2) * dvals(h,k)
+                        endif
+                    enddo
+                enddo
+            enddo
+        enddo
+    end subroutine reference_class_sum
 
     ! ===== the planted calculators =====
 

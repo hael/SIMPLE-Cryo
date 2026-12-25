@@ -38,6 +38,7 @@ character(len=*), parameter :: GPU_KERNEL_PLAIN = &
     &'#define K_CEIL(a) metal::ceil(a)'//NL// &
     &'#define K_ROUND(a) metal::round(a)'//NL// &
     &'#define K_ABS(a) metal::fabs(a)'//NL// &
+    &'#define K_FMA(a, b, c) metal::fma(a, b, c)'//NL// &
     &'#else'//NL// &
     &GPU_KERNEL_CUDA_PLAIN// &
     &'inline uint simd_or(uint v) {'//NL// &
@@ -52,6 +53,7 @@ character(len=*), parameter :: GPU_KERNEL_PLAIN = &
     &'#define K_CEIL(a) ceilf(a)'//NL// &
     &'#define K_ROUND(a) roundf(a)'//NL// &
     &'#define K_ABS(a) fabsf(a)'//NL// &
+    &'#define K_FMA(a, b, c) fmaf(a, b, c)'//NL// &
     &'#endif'//NL
 
 end module simple_gpu_kernel_text

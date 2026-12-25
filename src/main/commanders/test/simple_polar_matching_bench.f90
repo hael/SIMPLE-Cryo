@@ -29,6 +29,7 @@ public :: PMB_PER_PAIR, PMB_REPLICA, PMB_BLOCKED, PMB_STATES_INNER, PMB_MATRIX, 
 public :: PMB_SHSRCH, PMB_SHSRCH_NREC, PMB_JOINT_INPL_SCREEN_MAP, PMB_JOINT_INPL_SCREEN_ROWS, PMB_JOINT_INPL_SCREEN_NREC
 public :: PMB_NKINDS
 public :: pmb_fill_result, PMB_ROUTE_3D_DENSE, PMB_ROUTE_3D_NEIGH, PMB_ROUTE_2D_DENSE, PMB_ROUTE_2D_SPARSE, PMB_NROUTES
+public :: PMB_ROUTE_2D_DENSE_CARD, PMB_ROUTE_2D_SPARSE_CARD
 public :: PMB_ROUTE_3D_SEEDED, PMB_ROUTE_3D_NOSHIFT, PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM
 public :: PMB_NDIFF, PMB_DIFF_NAMES, pmb_route_name, kill_fill_result, compare_fill_results
 public :: pmb_fill_closeness, fill_results_closeness
@@ -58,20 +59,22 @@ real,             parameter :: PMB_MSKDIAM                = 270.        ! A
 real,             parameter :: PMB_LP                     = 6.          ! matching limit (A)
 real,             parameter :: PMB_FALLOFF                = 40.         ! e-fold of the synthetic spectra's radial amplitude (shells)
 real,             parameter :: PMB_KV           = 300., PMB_CS = 2.7, PMB_FRACA = 0.1
-integer,          parameter :: PMB_SEED             = 20261021
+integer,          parameter :: PMB_SEED                 = 20261021
 ! the fill harness (suite=fills of polar_matching_bench): each
 ! probabilistic route's batch pipeline (the fill, the selection and the extras of the matchers) on the synthetic
 ! data, in parts as the distributed parts run it, compared by particle and reference identity between thread
 ! counts, batch sizes and part counts
-integer,          parameter :: PMB_ROUTE_3D_DENSE   = 1 ! refine=prob on ptcl3D: the dense table (eul_prob_tab)
-integer,          parameter :: PMB_ROUTE_3D_NEIGH   = 2 ! refine=prob_neigh prob_neigh_mode=snhc on ptcl3D (eul_prob_tab_neigh)
-integer,          parameter :: PMB_ROUTE_2D_DENSE   = 3 ! refine=prob on ptcl2D: the dense rows (eul_prob_tab2D)
-integer,          parameter :: PMB_ROUTE_2D_SPARSE  = 4 ! refine=prob_neigh on ptcl2D: the candidate stream (eul_prob_tab2D)
-integer,          parameter :: PMB_ROUTE_3D_SEEDED  = 5 ! the dense table without the polar shift map (shift_sigma=0): the seed and its bank
-integer,          parameter :: PMB_ROUTE_3D_NOSHIFT = 6 ! the dense table without shifts (trs=0)
-integer,          parameter :: PMB_ROUTE_3D_STATE   = 7 ! refine=prob_neigh prob_neigh_mode=state: representatives, peaks, pooled cells
-integer,          parameter :: PMB_ROUTE_3D_GEOM    = 8 ! refine=prob_neigh prob_neigh_mode=geom: the cones about the previous direction
-integer,          parameter :: PMB_NROUTES          = 8
+integer,          parameter :: PMB_ROUTE_3D_DENSE       = 1  ! refine=prob on ptcl3D: the dense table (eul_prob_tab)
+integer,          parameter :: PMB_ROUTE_3D_NEIGH       = 2  ! refine=prob_neigh prob_neigh_mode=snhc on ptcl3D (eul_prob_tab_neigh)
+integer,          parameter :: PMB_ROUTE_2D_DENSE       = 3  ! refine=prob on ptcl2D: the dense rows (eul_prob_tab2D)
+integer,          parameter :: PMB_ROUTE_2D_SPARSE      = 4  ! refine=prob_neigh on ptcl2D: the candidate stream (eul_prob_tab2D)
+integer,          parameter :: PMB_ROUTE_3D_SEEDED      = 5  ! the dense table without the polar shift map (shift_sigma=0): the seed and its bank
+integer,          parameter :: PMB_ROUTE_3D_NOSHIFT     = 6  ! the dense table without shifts (trs=0)
+integer,          parameter :: PMB_ROUTE_3D_STATE       = 7  ! refine=prob_neigh prob_neigh_mode=state: representatives, peaks, pooled cells
+integer,          parameter :: PMB_ROUTE_3D_GEOM        = 8  ! refine=prob_neigh prob_neigh_mode=geom: the cones about the previous direction
+integer,          parameter :: PMB_ROUTE_2D_DENSE_CARD  = 9  ! the dense 2D table filled on the matching device (its stand-in unless a device is given)
+integer,          parameter :: PMB_ROUTE_2D_SPARSE_CARD = 10 ! the sparse 2D table filled on the matching device
+integer,          parameter :: PMB_NROUTES              = 10
 ! the matching device of the harness's calculator: none (the CPU route), its stand-in on the host, or the GPU's
 integer,          parameter :: PMB_DEVICE_NONE = 0, PMB_DEVICE_MATCH_HOST = 3, PMB_DEVICE_MATCH_GPU = 4
 ! the small harness: the same molecule and box in Angstrom on a coarse grid, matched to a low resolution
@@ -80,24 +83,24 @@ real,             parameter :: PMB_SMALL_LP     = 30.
 ! the planted particles' noise power over the harness's spectra: the planted pose stays the likeliest for most
 ! particles while a particle's posterior spreads over several references
 real,             parameter :: PMB_PLANT_NOISE  = 2.
-real,             parameter :: PMB_PLANT_ATHRES = 40.   ! the planted harness's angular threshold of the refined budget and mean previous pose change (degrees)
-real,             parameter :: PMB_TRS          = 3.    ! the fills' shift window (pixels); the polar shift map is on, as in production
-real,             parameter :: PMB_RES05        = 300.  ! every state's FSC=0.5 resolution (A): above the mask diameter, so every refined entry is an eligible extra
-integer,          parameter :: PMB_NDIFF        = 7     ! the categories compare_fill_results counts
+real,             parameter :: PMB_PLANT_ATHRES = 40.        ! the planted harness's angular threshold of the refined budget and mean previous pose change (degrees)
+real,             parameter :: PMB_TRS          = 3.         ! the fills' shift window (pixels); the polar shift map is on, as in production
+real,             parameter :: PMB_RES05        = 300.       ! every state's FSC=0.5 resolution (A): above the mask diameter, so every refined entry is an eligible extra
+integer,          parameter :: PMB_NDIFF        = 7          ! the categories compare_fill_results counts
 ! the neighbourhood route: bgal's late stages (stage 8 of solve3D: box 256 at 1.275 A cropped to 162,
 ! mask 180 A, lp 4.03 A, shells 2-81)
-integer,          parameter :: PNB_PATH_REPS    = 1     ! (a) state's coarse pass: a block against every state's representatives
-integer,          parameter :: PNB_PATH_MEMBERS = 2     ! (b) state's member pass: a pooled cell's members against its sub-block
-integer,          parameter :: PNB_PATH_CONE    = 3     ! (c) geom's cones: a reachable cell's members against its sub-block
+integer,          parameter :: PNB_PATH_REPS    = 1          ! (a) state's coarse pass: a block against every state's representatives
+integer,          parameter :: PNB_PATH_MEMBERS = 2          ! (b) state's member pass: a pooled cell's members against its sub-block
+integer,          parameter :: PNB_PATH_CONE    = 3          ! (c) geom's cones: a reachable cell's members against its sub-block
 integer,          parameter :: PNB_NPATHS       = 3
 integer,          parameter :: PNB_BOX          = 256
 integer,          parameter :: PNB_BOX_CROP     = 162
 real,             parameter :: PNB_SMPD         = 1.275
 real,             parameter :: PNB_MSKDIAM      = 180.
 real,             parameter :: PNB_LP           = 4.03
-real,             parameter :: PNB_SMOOTH_CUT   = 2.5   ! the references' smoothing reaches this many cell spacings
-real,             parameter :: PNB_STATE_CORR   = 0.9   ! a second state's anchors: this share of the first's
-real,             parameter :: PNB_NOISE        = 1.    ! the particles' noise amplitude relative to the references' (per shell)
+real,             parameter :: PNB_SMOOTH_CUT   = 2.5        ! the references' smoothing reaches this many cell spacings
+real,             parameter :: PNB_STATE_CORR   = 0.9        ! a second state's anchors: this share of the first's
+real,             parameter :: PNB_NOISE        = 1.         ! the particles' noise amplitude relative to the references' (per shell)
 character(len=*), parameter :: PMB_DIFF_NAMES(PMB_NDIFF) = [character(len=10) :: 'dists', 'inpls', 'shifts', 'temps',&
     &'seeds', 'assignment', 'extras']
 
@@ -202,6 +205,7 @@ type :: polar_matching_bench
   contains
     procedure          :: new
     procedure          :: run_fill
+    procedure          :: get_toolbox
     procedure          :: kill
     procedure          :: score
     procedure          :: score_maps
@@ -322,7 +326,7 @@ contains
         type(c_ptr) :: p_cmat, p_crmat, plan_fwd, plan_r2c
         real(dp)    :: t0
         integer     :: pdim(3), iref, ieo, i, k
-        logical     :: l_scatter
+        logical     :: l_scatter, l_small
         call self%kill
         if( nspace < 1 .or. nstates < 1 .or. nptcls < 1 .or. nthr_max < 1 ) THROW_HARD('invalid benchmark case')
         if( nkeep < 0 .or. nkeep > nptcls ) THROW_HARD('invalid number of kept particles')
@@ -341,6 +345,9 @@ contains
         if( present(fills_route) ) self%fill_route = fills_route
         self%device_kind = PMB_DEVICE_NONE
         if( present(device) ) self%device_kind = device
+        ! a card route of the 2D tables runs on the matching device's stand-in where no device is asked for
+        if( any(self%fill_route == [PMB_ROUTE_2D_DENSE_CARD, PMB_ROUTE_2D_SPARSE_CARD]) .and. self%device_kind == PMB_DEVICE_NONE )&
+            &self%device_kind = PMB_DEVICE_MATCH_HOST
         if( self%device_kind /= PMB_DEVICE_NONE .and. self%fill_route < 1 ) THROW_HARD('a device goes with the fill harness')
         if( self%fill_route < 0 .or. self%fill_route > PMB_NROUTES ) THROW_HARD('invalid fill route')
         if( self%fill_route > 0 .and. (self%l_cc .or. .not. prod_refs) )&
@@ -349,13 +356,16 @@ contains
         self%box_crop = PMB_BOX_CROP
         self%smpd     = PMB_SMPD
         self%lp       = PMB_LP
-        if( present(small) )then
-            if( small )then
-                self%box      = PMB_SMALL_BOX
-                self%box_crop = PMB_SMALL_BOX_CROP
-                self%smpd     = PMB_SMPD * real(PMB_BOX) / real(PMB_SMALL_BOX)
-                self%lp       = PMB_SMALL_LP
-            endif
+        l_small = .false.
+        if( present(small) ) l_small = small
+        ! the device's stand-in is the reference in double precision, one thread: a card route on it takes the small harness
+        if( any(self%fill_route == [PMB_ROUTE_2D_DENSE_CARD, PMB_ROUTE_2D_SPARSE_CARD]) .and.&
+            &self%device_kind == PMB_DEVICE_MATCH_HOST ) l_small = .true.
+        if( l_small )then
+            self%box      = PMB_SMALL_BOX
+            self%box_crop = PMB_SMALL_BOX_CROP
+            self%smpd     = PMB_SMPD * real(PMB_BOX) / real(PMB_SMALL_BOX)
+            self%lp       = PMB_SMALL_LP
         endif
         allocate(cline, self%params, self%pftc, spproj)
         call cline%set('box',      real(self%box))
@@ -413,11 +423,11 @@ contains
                     else
                         call cline%set('prob_neigh_mode', 'geom')
                     endif
-                case(PMB_ROUTE_2D_DENSE)
+                case(PMB_ROUTE_2D_DENSE, PMB_ROUTE_2D_DENSE_CARD)
                     call cline%set('oritype', 'ptcl2D')
                     call cline%set('refine',  'prob')
                     call cline%set('ncls',    real(self%nrefs))
-                case(PMB_ROUTE_2D_SPARSE)
+                case(PMB_ROUTE_2D_SPARSE, PMB_ROUTE_2D_SPARSE_CARD)
                     call cline%set('oritype', 'ptcl2D')
                     call cline%set('refine',  'prob_neigh')
                     call cline%set('ncls',    real(self%nrefs))
@@ -1966,7 +1976,7 @@ contains
     ! is changed as a commit would change it (their distances, states, classes and shift increments), so that the
     ! later parts' rows show whether a fill reads other particles' outputs (the input-boundary regression of the
     ! iteration's model); the field is restored afterwards.
-    subroutine run_fill( self, nthr, batchsz, nparts, res, l_perturb, l_flow, state_cut )
+    subroutine run_fill( self, nthr, batchsz, nparts, res, l_perturb, l_flow, state_cut, inactive )
         use simple_eul_prob_tab,       only: eul_prob_tab
         use simple_eul_prob_tab_neigh, only: eul_prob_tab_neigh
         use simple_eul_prob_tab2D,     only: eul_prob_tab2D
@@ -1981,6 +1991,7 @@ contains
         logical,                     optional, intent(in)    :: l_perturb
         logical,                     optional, intent(in)    :: l_flow
         real,                        optional, intent(in)    :: state_cut ! the dense table's margin on the states (nats)
+        integer,                     optional, intent(in)    :: inactive  ! a class the 2D tables leave out
         type(eul_prob_tab),       allocatable :: tab3D
         type(eul_prob_tab_neigh), allocatable :: tabnb
         type(eul_prob_tab2D),     allocatable :: tab2D
@@ -2075,12 +2086,19 @@ contains
                     allocate(tab2D)
                     call tab2D%new_pipeline(self%params, self%build, pinds)
                     call tab2D%set_iteration_model(sigma2_model)
+                    if( present(inactive) ) tab2D%class_exists(inactive) = .false.
+                    call load_tab2D_match(tab2D)
                     call tab2D%open_assignment(nglob=self%nptcls, rank0=ioff)
                     first = 1
                     do while( first <= nloc )
                         last = min(nloc, first + batchsz - 1)
                         call tab2D%fill_tab_range(first, last)
-                        call gather_buffers(tab2D%candidate_buffers, self%fill_route == PMB_ROUTE_2D_SPARSE)
+                        ! the matching device's dense fill leaves the batch's rows, every other fill its thread buffers
+                        if( allocated(tab2D%batch_rows) )then
+                            call gather_dense_batch2D(tab2D, first, last)
+                        else
+                            call gather_buffers(tab2D%candidate_buffers, any(self%fill_route == [PMB_ROUTE_2D_SPARSE, PMB_ROUTE_2D_SPARSE_CARD]))
+                        endif
                         call tab2D%assign_batch(first, last)
                         first = last + 1
                     enddo
@@ -2110,6 +2128,37 @@ contains
             allocate(eul_prob_fill_flow :: fill)
             call tab%set_fill(fill)
         end subroutine give_flow_fill
+
+        ! with l_flow, and on a card route, the 2D table fills on the matching device the harness's calculator holds
+        subroutine load_tab2D_match( tab )
+            type(eul_prob_tab2D), intent(inout) :: tab
+            character(len=:), allocatable :: message
+            integer :: status
+            logical :: l_card
+            l_card = any(self%fill_route == [PMB_ROUTE_2D_DENSE_CARD, PMB_ROUTE_2D_SPARSE_CARD])
+            if( present(l_flow) ) l_card = l_card .or. l_flow
+            if( .not. l_card ) return
+            call tab%load_match(status, message)
+            if( status /= 0 ) THROW_HARD(message)
+        end subroutine load_tab2D_match
+
+        ! the batch's dense 2D rows and refined shifts, from the rows the matching device's fill left
+        subroutine gather_dense_batch2D( tab, ifirst, ilast )
+            type(eul_prob_tab2D), intent(in) :: tab
+            integer,              intent(in) :: ifirst, ilast
+            integer :: icls, k
+            do i = ifirst,ilast
+                ! every class as the table holds it, the classes it left out too
+                do icls = 1,tab%nclasses
+                    res%dists(icls,ioff+i) = tab%batch_rows(icls,i)%dist
+                    res%inpls(icls,ioff+i) = tab%batch_rows(icls,i)%inpl
+                enddo
+                res%nentries = res%nentries + tab%nclasses
+                do k = 1,tab%batch_nrefined(i)
+                    res%shifts(:,tab%batch_refined(k,i)%ri,ioff+i) = [tab%batch_refined(k,i)%x, tab%batch_refined(k,i)%y]
+                enddo
+            enddo
+        end subroutine gather_dense_batch2D
 
         ! with l_flow the neighbourhood table fills on the matching device the harness's calculator holds
         subroutine load_neigh_match( tab )
@@ -2269,6 +2318,16 @@ contains
 
     end subroutine run_fill
 
+    ! the fill harness's parameters and toolbox, for a test that runs a step of the pipeline on them itself
+    subroutine get_toolbox( self, params, build )
+        class(polar_matching_bench), target,  intent(inout) :: self
+        class(parameters),           pointer, intent(out)   :: params
+        class(builder),              pointer, intent(out)   :: build
+        if( self%fill_route < 1 ) THROW_HARD('polar_matching_bench: no fill harness (new with fills_route)')
+        params => self%params
+        build  => self%build
+    end subroutine get_toolbox
+
     subroutine kill_fill_result( res )
         type(pmb_fill_result), intent(inout) :: res
         if( allocated(res%dists) )then
@@ -2383,6 +2442,10 @@ contains
                 name = '2D_dense'
             case(PMB_ROUTE_2D_SPARSE)
                 name = '2D_sparse'
+            case(PMB_ROUTE_2D_DENSE_CARD)
+                name = '2D_dense_card'
+            case(PMB_ROUTE_2D_SPARSE_CARD)
+                name = '2D_sparse_card'
             case DEFAULT
                 name = 'unknown'
         end select

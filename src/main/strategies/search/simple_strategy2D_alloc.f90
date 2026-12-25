@@ -5,6 +5,7 @@ implicit none
 
 public :: s2D, clean_strategy2D, prep_strategy2D_batch, prep_strategy2D_glob
 public :: prep_strategy2D_thread, set_strategy2D_stoch_bound, is_fresh_2D_start, prep_strategy2D_inpl_bank
+public :: keyed_populated_class
 private
 #include "simple_local_flags.inc"
 
@@ -21,6 +22,19 @@ type strategy2D_alloc
     ! per particle
     integer, allocatable :: srch_order(:,:)
     logical, allocatable :: do_inplsrch(:)
+    ! per class and particle of a batch whose scores the matching device made: a class's best score over the
+    ! rotations at the stored shift and the rotation that has it, for the first row_n particles of the batch
+    real,    allocatable :: row_corrs(:,:)
+    integer, allocatable :: row_inpls(:,:)
+    integer              :: row_n = 0
+    ! where a table's pass holds its particles on the matching device: the committed class's losses over the
+    ! rotations at the particle's refined shift (rotations, batch), and whether a batch particle has them
+    real,    allocatable :: inpl_rows(:,:)
+    logical, allocatable :: inpl_rows_ok(:)
+    ! where a pass holds its particles there: the class a batch particle's search starts from, as the device
+    ! scored it, and its score at the rotation it starts from (below zero: not scored)
+    real,    allocatable :: prev_corrs(:)
+    integer, allocatable :: prev_classes(:)
     ! per thread
     real,    allocatable :: class_space_corrs(:,:)        ! class vs. particle correlations
     real,    allocatable :: class_space_best0(:,:)        ! the stored shift's best over the rotations (the map's origin)
@@ -47,12 +61,32 @@ contains
         endif
     end function is_fresh_2D_start
 
+    ! A populated class of nrefs drawn uniformly until one is found, keyed on the particle and the iteration (family
+    ! ASSIGN with the pick's ordinal from 1; the assignment draw is ordinal 0): the probabilistic routes' class for a
+    ! particle whose own is none or emptied
+    integer function keyed_populated_class( which_iter, iptcl, nrefs ) result( icls )
+        use simple_eul_prob_tab_utils, only: prob_rnd_scope
+        use simple_rnd,                only: rnd_keyed_int, rnd_draw_key, RND_FAM_ASSIGN
+        integer, intent(in) :: which_iter, iptcl, nrefs
+        integer :: ipick
+        ipick = 0
+        do
+            ipick = ipick + 1
+            icls  = rnd_keyed_int(rnd_draw_key(prob_rnd_scope(which_iter, .true.), iptcl, RND_FAM_ASSIGN, ordinal=ipick), nrefs)
+            if( s2D%cls_pops(icls) > 0 ) exit
+        enddo
+    end function keyed_populated_class
+
     subroutine clean_strategy2D
         ! per class
         if( allocated(s2D%cls_pops)            ) deallocate(s2D%cls_pops)
         ! per particle
         if( allocated(s2D%srch_order)          ) deallocate(s2D%srch_order)
         if( allocated(s2D%do_inplsrch)         ) deallocate(s2D%do_inplsrch)
+        if( allocated(s2D%row_corrs)           ) deallocate(s2D%row_corrs, s2D%row_inpls)
+        s2D%row_n = 0
+        if( allocated(s2D%inpl_rows)           ) deallocate(s2D%inpl_rows, s2D%inpl_rows_ok)
+        if( allocated(s2D%prev_corrs)          ) deallocate(s2D%prev_corrs, s2D%prev_classes)
         ! per thread
         if( allocated(s2D%class_space_corrs)   ) deallocate(s2D%class_space_corrs)
         if( allocated(s2D%class_space_best0)   ) deallocate(s2D%class_space_best0)

@@ -11,11 +11,14 @@ use simple_defs_pftc,                only: PFTC_SC_TEMP, PFTC_MAP_WINDOW, PFTC_M
 use simple_error,                    only: simple_exception
 use simple_allocation_record,        only: allocation_record
 use simple_builder,                  only: builder
+use simple_cavg_sum_device,          only: cavg_sum_setup
 use simple_compute_route,            only: compute_route
 use simple_eul_prob_fill_flow,       only: eul_prob_fill_flow, flow_batch
 use simple_eul_prob_tab,             only: eul_prob_tab, eul_prob_fill_base
 use simple_eul_prob_tab_neigh,       only: eul_prob_tab_neigh
+use simple_eul_prob_tab2D,           only: eul_prob_tab2D
 use simple_eul_prob_tab_utils,       only: disk_radius_px, map_prior_weight, shift_needs_disk
+use simple_gpu_array_device,         only: gpu_array
 use simple_gpu_budget,               only: gpu_budget, gpu_share_count
 use simple_gpu_device,               only: gpu_session
 use simple_gpu_open,                 only: open_gpu_route
@@ -28,6 +31,7 @@ use simple_pftc_device_factory,      only: make_pftc_match_device
 use simple_pftc_view_device,         only: pftc_view_device
 use simple_pftc_view_device_factory, only: make_pftc_view_device
 use simple_polarft_calc,             only: polarft_calc
+use simple_strategy2D_alloc,         only: s2D, is_fresh_2D_start, keyed_populated_class
 use simple_strategy3D_alloc,         only: s3D
 implicit none
 
@@ -69,8 +73,16 @@ type :: matcher_gpu_pass
   contains
     procedure :: new
     procedure :: load_match
+    procedure :: load_match2D
+    procedure, private :: match_loaded
+    procedure, private :: match_refused
     procedure :: load_rows
     procedure :: score_rows
+    procedure :: load_rows2D
+    procedure :: score_rows2D
+    procedure :: open_class_sums
+    procedure :: score_inpl_rows2D
+    procedure :: score_start_poses2D
     procedure, private :: keep_poses
     procedure :: load_particles
     procedure :: drop_particles
@@ -162,9 +174,17 @@ contains
         character(len=:), allocatable :: message
         real,             allocatable :: rings(:,:,:)
         integer :: status, pdim(3), k, p
-        if( trim(params%oritype) /= 'ptcl3D' .or. params%l_cart_refine ) return
+        logical :: l_2D
+        l_2D = trim(params%oritype) == 'ptcl2D'
+        if( params%l_cart_refine ) return
+        if( trim(params%oritype) /= 'ptcl3D' .and. .not. l_2D ) return
         allocate(gpu_ptcl_flow :: self%ptcls)
-        call self%ptcls%new(self%session, self%budget, self%traffic, status, message)
+        if( l_2D )then
+            ! a 2D pass sums its classes where the 3D pass inserts
+            call self%ptcls%new(self%session, self%budget, self%traffic, status, message, l_class_sums=.true.)
+        else
+            call self%ptcls%new(self%session, self%budget, self%traffic, status, message)
+        endif
         if( status == 0 )then
             pdim = build%pftc%get_pdim_interp()
             allocate(rings(2,pdim(1),pdim(3)-pdim(2)+1))
@@ -227,18 +247,214 @@ contains
                 endif
         end select
         if( status == 0 )then
-            write(logfhandle,'(A)') '>>> GPU DEVICE       '//build%pftc%describe_matcher()
-            write(logfhandle,'(A)') '>>> FILL ROUTE       '//route
-            call self%note_resident
-            return
+            call self%match_loaded(build, route)
+        else
+            call self%match_refused(build, message)
         endif
-        message = 'the matching device refused the pass: '//message
+    end subroutine load_match
+
+    ! The 2D table's pass loaded on the matching device, once the iteration's model is set: its classes as the
+    ! directions of one state, and the table told to fill there. A refused load stops where the key requires the
+    ! GPU; otherwise the calculator drops its device and the table keeps the host's fill
+    subroutine load_match2D( self, build, tab )
+        class(matcher_gpu_pass), intent(inout) :: self
+        class(builder),          intent(inout) :: build
+        class(eul_prob_tab2D),   intent(inout) :: tab
+        character(len=:), allocatable :: message
+        integer :: status
+        if( .not. self%l_match ) return
+        call tab%load_match(status, message)
+        if( status == 0 )then
+            call self%match_loaded(build, 'the 2D table on the matching device (rows, pools, screens and fits on the GPU)')
+        else
+            call self%match_refused(build, message)
+            ! a table the host fills takes the host's particles and sums
+            call self%drop_particles
+        endif
+    end subroutine load_match2D
+
+    ! A 2D pass's class sums opened on the particles' flow, once the class averager has its numbers (setup). A pass
+    ! whose particles are not on the GPU, or whose sums are refused, runs whole on the host: a stop where the key
+    ! requires the GPU, otherwise the devices are dropped and the log says why
+    subroutine open_class_sums( self, build, setup )
+        class(matcher_gpu_pass), intent(inout) :: self
+        class(builder),          intent(inout) :: build
+        type(cavg_sum_setup),    intent(in)    :: setup
+        character(len=:), allocatable :: message
+        integer :: status
+        if( .not. (self%l_match .or. self%l_rows) ) return
+        if( allocated(self%ptcls) )then
+            call self%ptcls%open_sums(setup, status, message)
+            if( status == 0 )then
+                write(logfhandle,'(A)') '>>> GPU DEVICE       '//self%ptcls%sums_line()
+                call self%note_resident
+                return
+            endif
+            message = 'the class sums'' device refused the pass: '//message
+        else
+            message = 'the particles are not on the GPU, so the pass is the host''s'
+        endif
+        if( self%route%required() ) THROW_HARD(message)
+        call self%drop_particles
+        call build%pftc%drop_matcher
+        self%l_match = .false.
+        self%l_rows  = .false.
+        call self%route%fall_back(message)
+        write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
+    end subroutine open_class_sums
+
+    ! The in-plane rows of a matched 2D batch whose particles are held on the GPU, after its assignment: for each
+    ! of the batch's particles pinds (the table's i_first on) with a committed class, that class's losses over the
+    ! rotations at the committed shift, into the search's state; for one the table gave no populated class, the
+    ! score of the pose its search starts from, which it falls back to. From the primary thread
+    subroutine score_inpl_rows2D( self, params, build, tab, pinds, i_first )
+        class(matcher_gpu_pass), intent(inout) :: self
+        class(parameters),       intent(in)    :: params
+        class(builder),          intent(inout) :: build
+        class(eul_prob_tab2D),   intent(in)    :: tab
+        integer,                 intent(in)    :: pinds(:), i_first
+        class(gpu_array), pointer     :: hpft, hctf
+        integer,          allocatable :: slots(:), iptcls(:), irefs(:)
+        real,             allocatable :: shifts(:,:), rows(:,:)
+        logical,          allocatable :: l_start(:)
+        integer :: np, ib, n, nheld, nkh, icls, nrots, j
+        if( .not. self%l_match .or. .not. allocated(self%ptcls) ) return
+        associate( pftc => build%pftc )
+        np    = size(pinds)
+        nrots = pftc%get_nrots()
+        if( allocated(s2D%inpl_rows) )then
+            if( size(s2D%inpl_rows,1) /= nrots .or. size(s2D%inpl_rows,2) < np ) deallocate(s2D%inpl_rows, s2D%inpl_rows_ok)
+        endif
+        if( .not. allocated(s2D%inpl_rows) ) allocate(s2D%inpl_rows(nrots,np), s2D%inpl_rows_ok(np))
+        s2D%inpl_rows_ok = .false.
+        call self%ptcls%batch_in_hand(hpft, hctf, nheld, nkh)
+        if( nheld /= np ) THROW_HARD('the GPU holds another batch; score_inpl_rows2D')
+        allocate(slots(np), iptcls(np), irefs(np), shifts(2,np))
+        n = 0
+        do ib = 1, np
+            icls = tab%assgn_map(i_first+ib-1)%icls
+            if( icls < 1 ) cycle
+            if( .not. pftc%match_has_ref(icls) ) cycle
+            n           = n + 1
+            slots(n)    = ib
+            iptcls(n)   = pinds(ib)
+            irefs(n)    = icls
+            shifts(:,n) = 0.
+            if( params%l_doshift .and. tab%assgn_map(i_first+ib-1)%has_sh )then
+                shifts(:,n) = [tab%assgn_map(i_first+ib-1)%x, tab%assgn_map(i_first+ib-1)%y]
+            endif
+        enddo
+        if( n > 0 )then
+            allocate(rows(nrots,n))
+            call pftc%match_inplane_rows(hpft, hctf, nkh, n, slots(1:n), iptcls(1:n), irefs(1:n), shifts(:,1:n), rows)
+            do j = 1, n
+                s2D%inpl_rows(:,slots(j))  = rows(:,j)
+                s2D%inpl_rows_ok(slots(j)) = .true.
+            enddo
+            deallocate(rows)
+        endif
+        ! the particles the table gave no populated class
+        allocate(l_start(np))
+        do ib = 1, np
+            icls        = tab%assgn_map(i_first+ib-1)%icls
+            l_start(ib) = icls < 1
+            if( .not. l_start(ib) ) l_start(ib) = s2D%cls_pops(icls) <= 0
+        enddo
+        end associate
+        call self%score_start_poses2D(params, build, pinds, l_start)
+    end subroutine score_inpl_rows2D
+
+    ! The scores of a batch's held particles pinds at the poses their searches start from, of every particle or of
+    ! those of l_which: the stored class and rotation, or, where the class is none or emptied, the populated class
+    ! the probabilistic routes pick by key; the classic routes' pick is their stream's and is not scored here.
+    ! Each class's unshifted losses over the rotations from the device, the score at the rotation into the search's
+    ! state. From the primary thread
+    subroutine score_start_poses2D( self, params, build, pinds, l_which )
+        class(matcher_gpu_pass), intent(inout) :: self
+        class(parameters),       intent(in)    :: params
+        class(builder),          intent(inout) :: build
+        integer,                 intent(in)    :: pinds(:)
+        logical, optional,       intent(in)    :: l_which(:)
+        class(gpu_array), pointer     :: hpft, hctf
+        integer,          allocatable :: slots(:), iptcls(:), irefs(:), irots(:)
+        real,             allocatable :: shifts(:,:), rows(:,:)
+        integer :: np, ib, n, nheld, nkh, icls, irot, nrots, j
+        logical :: l_pick
+        if( .not. (self%l_match .or. self%l_rows) .or. .not. allocated(self%ptcls) ) return
+        associate( pftc => build%pftc, os => build%spproj_field )
+        np    = size(pinds)
+        nrots = pftc%get_nrots()
+        if( allocated(s2D%prev_corrs) )then
+            if( size(s2D%prev_corrs) < np ) deallocate(s2D%prev_corrs, s2D%prev_classes)
+        endif
+        if( .not. allocated(s2D%prev_corrs) ) allocate(s2D%prev_corrs(np), s2D%prev_classes(np))
+        s2D%prev_corrs   = -1.
+        s2D%prev_classes = 0
+        call self%ptcls%batch_in_hand(hpft, hctf, nheld, nkh)
+        if( nheld /= np ) THROW_HARD('the GPU holds another batch; score_start_poses2D')
+        allocate(slots(np), iptcls(np), irefs(np), irots(np))
+        n = 0
+        do ib = 1, np
+            if( present(l_which) )then
+                if( .not. l_which(ib) ) cycle
+            endif
+            if( os%get_state(pinds(ib)) < 1 ) cycle
+            icls = 0
+            irot = 1
+            if( .not. is_fresh_2D_start(params, params%which_iter, os%isthere(pinds(ib), 'class')) )then
+                icls = nint(os%get(pinds(ib), 'class'))
+                irot = pftc%get_roind(360. - os%e3get(pinds(ib)))
+            endif
+            if( icls > params%ncls .or. irot < 1 .or. irot > nrots ) cycle
+            l_pick = icls < 1
+            if( .not. l_pick ) l_pick = s2D%cls_pops(icls) <= 0
+            if( l_pick )then
+                if( .not. params%l_prob_align_mode ) cycle
+                icls = keyed_populated_class(params%which_iter, pinds(ib), params%ncls)
+            endif
+            if( .not. pftc%match_has_ref(icls) ) cycle
+            n         = n + 1
+            slots(n)  = ib
+            iptcls(n) = pinds(ib)
+            irefs(n)  = icls
+            irots(n)  = irot
+        enddo
+        if( n > 0 )then
+            allocate(rows(nrots,n), shifts(2,n))
+            shifts = 0.
+            call pftc%match_inplane_rows(hpft, hctf, nkh, n, slots(1:n), iptcls(1:n), irefs(1:n), shifts, rows)
+            do j = 1, n
+                s2D%prev_corrs(slots(j))   = exp(-max(0., rows(irots(j),j)))
+                s2D%prev_classes(slots(j)) = irefs(j)
+            enddo
+        endif
+        end associate
+    end subroutine score_start_poses2D
+
+    ! a table's pass is on the matching device: said in the log, its resident bytes noted
+    subroutine match_loaded( self, build, route )
+        class(matcher_gpu_pass), intent(inout) :: self
+        class(builder),          intent(in)    :: build
+        character(len=*),        intent(in)    :: route
+        write(logfhandle,'(A)') '>>> GPU DEVICE       '//build%pftc%describe_matcher()
+        write(logfhandle,'(A)') '>>> FILL ROUTE       '//route
+        call self%note_resident
+    end subroutine match_loaded
+
+    ! the matching device refused a table's pass (why): a stop where the key requires the GPU; otherwise the
+    ! calculator drops its device and the pass's route is the host's, said in the log
+    subroutine match_refused( self, build, why )
+        class(matcher_gpu_pass), intent(inout) :: self
+        class(builder),          intent(inout) :: build
+        character(len=*),        intent(in)    :: why
+        character(len=:), allocatable :: message
+        message = 'the matching device refused the pass: '//why
         if( self%route%required() ) THROW_HARD(message)
         call build%pftc%drop_matcher
         self%l_match = .false.
         if( .not. self%l_view ) call self%route%fall_back(message)
         write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
-    end subroutine load_match
+    end subroutine match_refused
 
     ! A classic search's references loaded on the calculator's matching device, once they are memoised and the search
     ! knows which states exist: those states' references, as a pass of rows alone or, for the poses, with the lattices
@@ -368,6 +584,82 @@ contains
         self%rows_secs   = self%rows_secs + (omp_get_wtime() - t0)
         deallocate(batch, kinds, priors)
     end subroutine score_rows
+
+    ! The classes of a classic 2D search without shifts loaded on the calculator's matching device as a pass of rows
+    ! alone, once they are memoised, with room in the search's state for a batch of nbatch particles. A refusal stops
+    ! where the key requires the GPU; otherwise the host scores
+    subroutine load_rows2D( self, params, pftc, nbatch )
+        class(matcher_gpu_pass), intent(inout) :: self
+        class(parameters),       intent(in)    :: params
+        class(polarft_calc),     intent(inout) :: pftc
+        integer,                 intent(in)    :: nbatch
+        character(len=:), allocatable :: message
+        integer :: status, icls
+        if( .not. self%l_rows ) return
+        if( allocated(self%row_irefs) ) deallocate(self%row_irefs)
+        if( allocated(s2D%row_corrs)  ) deallocate(s2D%row_corrs, s2D%row_inpls)
+        s2D%row_n = 0
+        allocate(self%row_irefs(params%ncls))
+        do icls = 1, params%ncls
+            self%row_irefs(icls) = icls
+        enddo
+        call pftc%load_matcher(params%ncls, self%row_irefs, params%ncls, 1, 0, 0, 0., 0., status, message)
+        if( status == 0 )then
+            write(logfhandle,'(A)') '>>> GPU DEVICE       '//pftc%describe_matcher()
+            write(logfhandle,'(A)') '>>> SEARCH SCORES    every class of a batch on the GPU, the class search on the host'
+            allocate(s2D%row_corrs(params%ncls,nbatch), source=0.)
+            allocate(s2D%row_inpls(params%ncls,nbatch), source=0)
+            call self%note_resident
+            return
+        endif
+        message = 'the matching device refused the search''s classes: '//message
+        if( self%route%required() ) THROW_HARD(message)
+        call pftc%drop_matcher
+        call self%drop_particles
+        self%l_rows = .false.
+        deallocate(self%row_irefs)
+        call self%route%fall_back(message)
+        write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
+    end subroutine load_rows2D
+
+    ! The rows of a batch of a classic 2D search from the card, before the batch's search loop: every class's best
+    ! score over the rotations at the stored shift, exp(-loss) as the host gives a score, and the rotation that has
+    ! it, for particles pinds in the batch's order. Called from the primary thread, outside every parallel region
+    subroutine score_rows2D( self, pftc, pinds )
+        class(matcher_gpu_pass),     intent(inout) :: self
+        class(polarft_calc), target, intent(inout) :: pftc
+        integer,                     intent(in)    :: pinds(:)
+        class(rows_batch), allocatable :: batch
+        integer,           allocatable :: kinds(:)
+        real(dp),          allocatable :: priors(:)
+        real(real64) :: t0
+        integer      :: np, j, r, i
+        if( .not. self%l_rows ) return
+        t0        = omp_get_wtime()
+        s2D%row_n = 0
+        np        = size(pinds)
+        if( np > size(s2D%row_corrs,2) ) THROW_HARD('a batch larger than the rows'' room; score_rows2D')
+        allocate(batch)
+        batch%irefs = self%row_irefs
+        allocate(kinds(np), source=0)
+        allocate(priors(np), source=0._dp)
+        call batch%cut(pftc, pinds, kinds, priors, 0)
+        call pftc%match(batch%ntiles, batch%tiles(:,1:batch%ntiles), batch)
+        ! the tiles hold the particles by half: order gives each its place in the batch
+        !$omp parallel do default(shared) private(j,i,r) proc_bind(close) schedule(static)
+        do j = 1, np
+            i = batch%order(j)
+            do r = 1, size(self%row_irefs)
+                s2D%row_corrs(self%row_irefs(r),i) = exp(-max(0., batch%lows(r,j)))
+                s2D%row_inpls(self%row_irefs(r),i) = batch%irots(r,j)
+            enddo
+        enddo
+        !$omp end parallel do
+        s2D%row_n        = np
+        self%rows_scored = self%rows_scored + int(np, int64) * int(size(self%row_irefs), int64)
+        self%rows_secs   = self%rows_secs + (omp_get_wtime() - t0)
+        deallocate(batch, kinds, priors)
+    end subroutine score_rows2D
 
     ! Each particle's best pose of a matched batch: the least loss of its references at the stored shift and of its
     ! refined pairs, the stored shift where they are equal

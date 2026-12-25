@@ -53,3 +53,9 @@ simple_exec prg=refine2D \
 | `hp` | `100` Å | High-pass limit. High-pass resolution limit. |
 | `lp` | `20` Å | Low-pass limit. Low-pass resolution limit. |
 | `ml_reg` | `yes` | ML regularization. Regularization (ML-style) based on the signal power. `yes` or `no`. |
+
+## Developer options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

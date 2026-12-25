@@ -5,7 +5,7 @@
 module simple_test_pftc_match_fixture
 use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_positive_inf, ieee_is_finite
 use simple_defs,                   only: sp, dp
-use simple_defs_pftc,              only: PFTC_NTILE, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, PFTC_MATCH_TILE, PFTC_TILE_HALF, PFTC_TILE_MAP, PFTC_TILE_CENTRING, PFTC_TILE_COUNT,&
+use simple_defs_pftc,              only: PFTC_MAP_WINDOW, PFTC_NTILE, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, PFTC_MATCH_TILE, PFTC_TILE_HALF, PFTC_TILE_MAP, PFTC_TILE_CENTRING, PFTC_TILE_COUNT,&
     &PFTC_NSCALARS, PFTC_SC_TEMP, PFTC_SC_BAND, PFTC_SC_CENTRING, PFTC_NPAIR, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X,&
     &PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH, PFTC_PAIR_NODE, PFTC_PAIR_SCREEN, PFTC_PAIR_NODE_BASE,&
     &PFTC_STATE_PROBE_MIN, PFTC_MATCH_RN
@@ -469,6 +469,10 @@ contains
                 ! the pool, a block a state
                 call reference_pool(self%setup%nspace, self%setup%nstates, drawn, real(scalars(PFTC_SC_TEMP,q), dp),&
                     &self%setup%projs_ns, pool)
+                ! the window's own count of the best, in place of the pool
+                if( self%setup%window_pool > 0 .and. tiles(PFTC_TILE_MAP,it) == PFTC_MAP_WINDOW )then
+                    pool = pool(1:min(size(pool), self%setup%window_pool))
+                endif
                 nblk       = size(pool) / self%setup%nstates
                 npool(:,q) = nblk
                 ip(q)      = q

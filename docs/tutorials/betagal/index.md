@@ -97,7 +97,7 @@ specifies the number of partitions; `nthr` specifies OpenMP threads per process.
 The preprocessing, picking, and extraction examples use eight partitions with
 one thread each. The 2D and 3D examples use shared memory with `nthr=8`.
 Adjust these settings to the CPUs and memory available on your workstation.
-On a single workstation, `solve3D`, `refine3D` and `refine3D_auto` can also choose them: `nparts=0`
+On a single workstation, `solve2D`, `refine2D`, `solve3D`, `refine3D` and `refine3D_auto` can also choose them: `nparts=0`
 plans the parts and their threads from the node's cores and free memory
 (`ncpus` and `ngpus` cap it; `mlx` names the route of every part and `nthr`, when
 given, the threads of each).

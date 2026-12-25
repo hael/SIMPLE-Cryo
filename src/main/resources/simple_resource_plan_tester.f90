@@ -304,7 +304,280 @@ contains
         call test_admission_sequence
         call test_allocation_records
         call test_master_layout
+        call test_refine2D_sizes
+        call test_refine2D_terms
+        call test_planned_refine2D
+        call test_chunks_side_by_side
     end subroutine run_all_resource_plan_tests
+
+    ! the parameters of a 2D pass of 35,504 particles in 300 classes, cropped from 256 to 120 pixels, a dense table
+    subroutine refine2D_case( params )
+        use simple_parameters, only: parameters
+        class(parameters), intent(inout) :: params
+        params%nptcls      = 35504
+        params%ncls        = 300
+        params%box         = 256
+        params%smpd        = 1.2156
+        params%box_crop    = 120
+        params%box_croppd  = 240
+        params%smpd_crop   = 2.59328
+        params%pftsz       = 100
+        params%kfromto     = [2,40]
+        params%msk_crop    = 33.7
+        params%trs         = 5.
+        params%shift_sigma = 10.
+        params%fromp       = 1
+        params%top         = params%nptcls
+        params%oritype     = 'ptcl2D'
+        params%stream2d    = 'no'
+        params%refine      = 'prob'
+        params%l_prob_align_mode = .true.
+        params%l_centring  = .true.
+        params%l_nthr_absent = .true.
+    end subroutine refine2D_case
+
+    ! the sizes the 2D demand adds on the device, each at two sizes against its arrays' counts
+    subroutine test_refine2D_sizes()
+        use simple_cavg_sum_device, only: cavg_sum_grid_bytes, cavg_sum_plane_bytes, cavg_sum_resident_bytes, cavg_sum_batch_bytes
+        use simple_pftc_device,     only: pftc_inpl_rows_bytes
+        write(*,'(A)') 'test_refine2D_sizes'
+        ! three real32 a point of (box/2+1, box), two halves a class
+        call assert_true(cavg_sum_grid_bytes(3, 16) == 12_int64*9*16*2*3, 'the class sums of 3 classes of 16 pixels')
+        call assert_true(cavg_sum_grid_bytes(5, 32) == 12_int64*17*32*2*5, 'the class sums of 5 classes of 32 pixels')
+        ! a plane's three values a sample of (box+1, box/2+1) and its observation, a complex a point of (box/2+1, box)
+        call assert_true(cavg_sum_plane_bytes(16) == 12_int64*17*9 + 8_int64*9*16, 'a plane of 16 pixels and its observation')
+        call assert_true(cavg_sum_plane_bytes(32) == 12_int64*33*17 + 8_int64*17*32, 'a plane of 32 pixels and its observation')
+        ! the sums and the samples' table of four real32 a sample and half
+        call assert_true(cavg_sum_resident_bytes(3, 16) == cavg_sum_grid_bytes(3, 16) + 16_int64*17*9*2, &
+            &'the resident sums hold the samples'' table too')
+        call assert_true(cavg_sum_batch_bytes(3, 16, 4) == cavg_sum_grid_bytes(3, 16) + 4_int64 * cavg_sum_plane_bytes(16), &
+            &'a batch is the sums once more and its planes')
+        call assert_true(cavg_sum_batch_bytes(5, 32, 0) == cavg_sum_grid_bytes(5, 32) + cavg_sum_plane_bytes(32), &
+            &'a batch counts a plane at least')
+        ! a pair's shifted particle (complex, pftsz by nk), its losses at 2 pftsz rotations and eight numbers
+        call assert_true(pftc_inpl_rows_bytes(10, 5, 3) == 3_int64*(8*10*5 + 4*20 + 32), 'the in-plane rows of 3 pairs')
+        call assert_true(pftc_inpl_rows_bytes(20, 7, 2) == 2_int64*(8*20*7 + 4*40 + 32), 'the in-plane rows of 2 pairs')
+    end subroutine test_refine2D_sizes
+
+    ! A GPU part's 2D terms against numbers worked out by hand for 300 classes of 120 pixels, a particle on a
+    ! band of 59 shells and rings of 100: the sums are 3 real32 a point of 61 by 120 in two halves a class
+    ! (52,704,000 bytes, what a pass of that size fetches), resident, once more for a batch, and twice on the host
+    ! when they come back; the samples' table is 4 real32 a sample of 121 by 61 in two halves; a plane is 3 real32
+    ! a sample of 121 by 61 and a complex observation of 61 by 120; a pair's row is a complex particle of 100 by 59,
+    ! 200 losses and eight numbers. The device demand at a batch of 500 holds the largest allocator peak measured in
+    ! such a pass (920,846,300 bytes)
+    subroutine test_refine2D_terms()
+        use simple_parameters,      only: parameters
+        use simple_refine2D_demand, only: refine2D_part_demand
+        integer(int64),    parameter   :: SUMS = 52704000_int64, TABLE = 236192_int64, PLANE = 147132_int64, ROW = 48032_int64
+        integer(int64),    parameter   :: MEASURED_PEAK = 920846300_int64
+        class(parameters), allocatable :: params
+        type(demand) :: part
+        write(*,'(A)') 'test_refine2D_terms'
+        allocate(params)
+        call refine2D_case(params)
+        call refine2D_part_demand(params, 5918, 5, .true., 0_int64, 0_int64, part)
+        call assert_true(term_bytes(part, 'GPU class sums') == 2_int64 * SUMS + TABLE, &
+            &'the class sums resident and once more for a batch, with the samples'' table')
+        call assert_true(term_bytes(part, 'GPU class sums'' batch') == PLANE, 'a particle''s plane and observation')
+        call assert_true(term_bytes(part, 'GPU in-plane rows') == ROW, 'a particle''s in-plane row')
+        call assert_true(term_bytes(part, 'class sums from the GPU') == 2_int64 * SUMS, 'the fetched sums twice on the host')
+        call assert_true(term_bytes(part, 'GPU references') > 0_int64, 'the references are resident on the device')
+        call assert_true(term_bytes(part, 'GPU work') > 0_int64, 'the match has work in flight')
+        call assert_true(term_bytes(part, 'GPU held batch') >= 12_int64 * 100_int64 * 59_int64, &
+            &'a held particle is at least its transform and transfer magnitudes')
+        call assert_true(part%device_bytes(500) >= MEASURED_PEAK, 'the device demand holds the measured allocator peak')
+        call assert_true(part%device_bytes(500) <= 8_int64 * MEASURED_PEAK, 'and is no more than eight times it')
+        call part%kill
+        ! a CPU part has none of them
+        call refine2D_part_demand(params, 5918, 5, .false., 0_int64, 0_int64, part)
+        call assert_true(term_bytes(part, 'GPU class sums') == 0_int64, 'a CPU part has no class sums on the device')
+        call assert_true(part%device_bytes(250) == 0_int64, 'nor any device demand')
+        call part%kill
+    end subroutine test_refine2D_terms
+
+    ! The planned layout of a 2D run on described nodes under each value of mlx: as many lanes as the cores give at
+    ! five threads where the memory holds them, every lane on the GPU or none; mlx=yes refuses where no card holds a
+    ! part, mlx=auto takes the host there; a given nthr is every lane's team; less memory gives fewer lanes; an
+    ! admission against less headroom admits fewer
+    subroutine test_planned_refine2D()
+        use simple_parameters,      only: parameters
+        use simple_refine2D_demand, only: plan_refine2D_allowed, refine2D_part_demand, refine2D_master_demand
+        use simple_defs_resources,  only: RES_SAFETY_PART, RES_SAFETY_MASTER
+        integer(int64),    parameter   :: M5_MEM = 103079215104_int64, M5_GPU = 77800000000_int64, SMALL_CARD = 1200000000_int64
+        class(parameters), allocatable :: params
+        type(node)          :: described
+        type(allowance)     :: allowed
+        type(resource_plan) :: plan
+        type(demand)        :: part_cpu, part_gpu, master
+        integer(int64)      :: cards(3), tight
+        character(len=4)    :: keys(3)
+        logical             :: unified(3)
+        integer             :: icard, ikey, nadmitted
+        write(*,'(A)') 'test_planned_refine2D'
+        allocate(params)
+        call refine2D_case(params)
+        cards   = [M5_GPU, SMALL_CARD, 0_int64]
+        unified = [.true., .false., .false.]
+        keys    = [character(len=4) :: 'no', 'auto', 'yes']
+        do ikey = 1, 3
+            params%mlx = keys(ikey)
+            do icard = 1, 3
+                call described%new_described(30, M5_MEM, 0_int64, merge(1, 0, cards(icard) > 0_int64), cards(icard), unified(icard))
+                call allowed%new(described, 0, -1)
+                call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan, described%gpu_why_not())
+                if( plan%fits() )then
+                    write(*,'(A)') 'mlx='//trim(keys(ikey))//' '//plan%describe()
+                else
+                    write(*,'(A)') 'mlx='//trim(keys(ikey))//' no plan: '//plan%why_not()
+                endif
+                if( trim(keys(ikey)) == 'no' .or. (trim(keys(ikey)) == 'auto' .and. icard > 1) )then
+                    call assert_true(plan%fits(), '2D mlx='//trim(keys(ikey))//': the node holds the pass')
+                    call assert_int(0, plan%gpu_lanes(), '2D mlx='//trim(keys(ikey))//': no lane on the GPU')
+                    call assert_int(6, plan%lanes(), '2D mlx='//trim(keys(ikey))//': CPU lanes are one per five processors')
+                    call assert_int(5, plan%lane_threads(), '2D mlx='//trim(keys(ikey))//': of five threads each')
+                    call assert_shares_fit(plan, allowed, '2D mlx='//trim(keys(ikey)))
+                else if( icard == 1 )then
+                    call assert_true(plan%fits(), '2D mlx='//trim(keys(ikey))//': the GPU holds the pass')
+                    call assert_int(6, plan%lanes(), '2D mlx='//trim(keys(ikey))//': six lanes on thirty processors')
+                    call assert_int(6, plan%gpu_lanes(), '2D mlx='//trim(keys(ikey))//': every lane is on the GPU')
+                    call assert_int(5, plan%lane_threads(), '2D mlx='//trim(keys(ikey))//': of five threads each')
+                    call assert_int(30, plan%master_threads(), '2D mlx='//trim(keys(ikey))//': the master has every processor')
+                    call assert_int(250, plan%batch_size(), '2D mlx='//trim(keys(ikey))//': a batch of fifty a thread')
+                    call assert_shares_fit(plan, allowed, '2D mlx='//trim(keys(ikey)))
+                else
+                    call assert_false(plan%fits(), '2D mlx=yes without a card that holds a part: no plan')
+                    call assert_true(index(plan%why_not(), 'GPU') > 0, 'and the reason names the GPU: '//plan%why_not())
+                endif
+                call plan%kill
+                call allowed%kill
+                call described%kill
+            end do
+        end do
+        ! A card of its own memory whose share at six lanes (300 MB beside the reserve of 1 GiB) is below what the class
+        ! sums alone charge a lane by hand (1.1 times 154.4 MB and a cache of at least 0.25 GiB): fewer than six lanes
+        params%mlx = 'yes'
+        call described%new_described(30, M5_MEM, 0_int64, 1, 6_int64 * (1073741824_int64 + 300000000_int64), .false.)
+        call allowed%new(described, 0, -1)
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan)
+        write(*,'(A)') 'tight card '//plan%describe()//' '//plan%why_not()
+        call assert_true(plan%gpu_lanes() < 6, '2D: a card whose sixth share is below the class sums'' charge has fewer than six lanes')
+        call plan%kill
+        call allowed%kill
+        call described%kill
+        ! nthr on the command line is every lane's team: three lanes of ten
+        params%mlx           = 'yes'
+        params%nthr          = 10
+        params%l_nthr_absent = .false.
+        call described%new_described(30, M5_MEM, 0_int64, 1, M5_GPU, .true.)
+        call allowed%new(described, 0, -1)
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan)
+        write(*,'(A)') 'nthr=10 '//plan%describe()
+        call assert_true(plan%fits(), '2D nthr=10: the node holds the pass')
+        call assert_int(3, plan%lanes(), '2D nthr=10: three lanes')
+        call assert_int(10, plan%lane_threads(), '2D nthr=10: of the ten threads given')
+        call assert_int(3, plan%gpu_lanes(), '2D nthr=10: on the GPU')
+        ! an iteration against a headroom that holds the master and two parts admits two lanes, never more than three
+        call refine2D_part_demand(params, (params%nptcls + 2) / 3, 10, .false., 0_int64, 0_int64, part_cpu)
+        call refine2D_part_demand(params, (params%nptcls + 2) / 3, 10, .true., 0_int64, 0_int64, part_gpu)
+        call refine2D_master_demand(params, 30, 2_int64 * GB, master)
+        nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER)
+        call assert_int(3, nadmitted, '2D: the whole headroom admits the three lanes')
+        tight = master%host_bytes(0, 30) + 2_int64 * plan%charged + plan%charged / 2_int64
+        nadmitted = plan%admit(tight, part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER)
+        call assert_int(2, nadmitted, '2D: a headroom of the master and two and a half parts admits two lanes')
+        call assert_true(part_gpu%device_bytes(500) > part_gpu%device_bytes(250), 'a GPU part''s device demand grows with its batch')
+        call assert_true(part_cpu%device_bytes(500) == 0_int64, 'a CPU part has no device demand')
+        call assert_true(part_gpu%host_bytes(500, 10) > part_cpu%host_bytes(500, 10), 'a GPU part holds the fetched sums on the host')
+        call plan%kill
+        call allowed%kill
+        call described%kill
+        ! a node whose headroom holds the master and two and a half CPU parts of ten threads: two lanes where the
+        ! cores give three (the headroom is the memory less a tenth of it)
+        params%mlx = 'no'
+        tight = master%host_bytes(0, 30) + 5_int64 * byte_charge(RES_SAFETY_PART, part_cpu%host_bytes(500, 10)) / 2_int64
+        call described%new_described(30, 10_int64 * tight / 9_int64, 0_int64, 0, 0_int64, .false.)
+        call allowed%new(described, 0, -1)
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan)
+        write(*,'(A)') 'small memory '//plan%describe()
+        call assert_true(plan%fits(), '2D: a small node holds a pass')
+        call assert_int(2, plan%lanes(), '2D: the memory holds two lanes where the cores give three')
+        call assert_int(10, plan%lane_threads(), '2D: of the ten threads given')
+        call assert_shares_fit(plan, allowed, '2D small memory')
+        call plan%kill
+        call allowed%kill
+        call described%kill
+        call part_cpu%kill
+        call part_gpu%kill
+        call master%kill
+    end subroutine test_planned_refine2D
+
+    ! Chunks side by side on the GPU: as many of those asked for as have a share that holds a part's charge; chunks of
+    ! several parts one at a time; none on a card that holds no part, with the reason
+    subroutine test_chunks_side_by_side()
+        use simple_parameters,      only: parameters
+        use simple_refine2D_demand, only: chunks_allowed, refine2D_part_demand
+        use simple_gpu_budget,      only: gpu_cache_cap, gpu_runtime_reserve
+        use simple_resource_demand, only: byte_charge, byte_sum
+        use simple_defs_resources,  only: RES_SAFETY_PART
+        integer(int64),    parameter   :: M5_MEM = 103079215104_int64, M5_GPU = 77800000000_int64
+        class(parameters), allocatable :: params
+        type(node)      :: described
+        type(allowance) :: allowed
+        type(demand)    :: part
+        integer(int64)  :: need, reserve
+        integer         :: nruns
+        character(len=:), allocatable :: why
+        write(*,'(A)') 'test_chunks_side_by_side'
+        allocate(params)
+        call refine2D_case(params)
+        params%mlx           = 'yes'
+        params%nthr          = 10
+        params%l_nthr_absent = .false.
+        ! the unified node holds four chunks at once; chunks of three parts take it one at a time
+        call described%new_described(30, M5_MEM, 0_int64, 1, M5_GPU, .true.)
+        call allowed%new(described, 0, -1)
+        call chunks_allowed(params, allowed, 10000, 10, 4, 1, nruns, why)
+        call assert_int(4, nruns, 'four chunks without parts share the unified GPU')
+        call chunks_allowed(params, allowed, 10000, 10, 4, 3, nruns, why)
+        call assert_int(1, nruns, 'chunks of three parts take the GPU one at a time')
+        call allowed%kill
+        call described%kill
+        ! a card of its own memory that holds two shares of a chunk's charge beside the reserves, and not three
+        call refine2D_part_demand(params, 10000, 10, .true., 0_int64, 0_int64, part)
+        need    = byte_sum(byte_charge(RES_SAFETY_PART, part%device_bytes(500)), gpu_cache_cap(part%device_bytes(500)))
+        reserve = gpu_runtime_reserve(.false.)
+        call described%new_described(30, M5_MEM, 0_int64, 1, 2_int64 * (need + reserve) + 1000_int64, .false.)
+        call allowed%new(described, 0, -1)
+        call chunks_allowed(params, allowed, 10000, 10, 4, 1, nruns, why)
+        call assert_int(2, nruns, 'a card that holds two shares runs two of four chunks at once')
+        call allowed%kill
+        call described%kill
+        ! a card whose share at four chunks (300 MB beside the reserve) is below the class sums' charge worked out by
+        ! hand (as in test_planned_refine2D): fewer than four at once
+        call described%new_described(30, M5_MEM, 0_int64, 1, 4_int64 * (1073741824_int64 + 300000000_int64), .false.)
+        call allowed%new(described, 0, -1)
+        call chunks_allowed(params, allowed, 10000, 5, 4, 1, nruns, why)
+        call assert_true(nruns < 4, 'a card whose fourth share is below the class sums'' charge runs fewer than four chunks at once')
+        call allowed%kill
+        call described%kill
+        ! a device that does not report its memory refuses nothing
+        call described%new_described(30, M5_MEM, 0_int64, 1, 0_int64, .false.)
+        call allowed%new(described, 0, -1)
+        call chunks_allowed(params, allowed, 10000, 10, 4, 1, nruns, why)
+        call assert_int(4, nruns, 'a device of unknown memory refuses no chunk')
+        call allowed%kill
+        call described%kill
+        ! a card below one share: none, and the reason has the bytes
+        call described%new_described(30, M5_MEM, 0_int64, 1, need + reserve - 1000000_int64, .false.)
+        call allowed%new(described, 0, -1)
+        call chunks_allowed(params, allowed, 10000, 10, 4, 1, nruns, why)
+        call assert_int(0, nruns, 'a card below a chunk''s charge holds none')
+        call assert_true(index(why, 'GPU') > 0, 'and the reason names the GPU: '//why)
+        call allowed%kill
+        call described%kill
+        call part%kill
+    end subroutine test_chunks_side_by_side
 
     ! the master's team is every core of the allowance under ncpus; a process's particle buffer is its lane's host
     ! share under a plan, half the task memory a cluster queue grants, or the node's memory over twice its processes

@@ -21,6 +21,9 @@ use simple_strategy_sigma2,         only: prepare_canonical_sigma_update, prepar
     &report_sigma2_anchor, read_sigma2_bench_counts, commit_sigma2_exec
 use simple_refine2D_fnames,         only: refine2D_cavgs_fname, refine2D_cavgs_half_fname
 use simple_string_utils,            only: fmt_dec, log_item
+use simple_gpu_open,                only: parts_mlx_key
+use simple_qsys_lanes,              only: qsys_lanes
+use simple_resource_plan,           only: resource_plan
 implicit none
 
 public :: refine2D_strategy, refine2D_inmem_strategy, refine2D_distr_strategy, create_refine2D_strategy
@@ -76,11 +79,13 @@ type, extends(refine2D_strategy) :: refine2D_inmem_strategy
 end type refine2D_inmem_strategy
 
 type, extends(refine2D_strategy) :: refine2D_distr_strategy
-    type(qsys_env)                      :: qenv
-    type(chash)                         :: job_descr
-    type(convergence)                   :: conv
-    integer                             :: nthr_master
-    type(refine2D_bench_state), private :: bench
+    type(qsys_env)                          :: qenv
+    type(chash)                             :: job_descr
+    type(convergence)                       :: conv
+    integer                                 :: nthr_master
+    type(resource_plan),        allocatable :: plan            ! a planned layout's plan (nparts=0)
+    type(qsys_lanes),           pointer     :: lanes => null() ! its lane table, which the controller submits to
+    type(refine2D_bench_state), private     :: bench
   contains
     procedure :: initialize         => distr_initialize
     procedure :: execute_iteration  => distr_execute_iteration
@@ -316,6 +321,8 @@ contains
         type(cmdline),                  intent(inout) :: cline
         call params%new(cline)
         call build%build_spproj(params, cline, wthreads=.true.)
+        ! a planned layout resolves the run's parts, units, threads and route before anything reads them
+        if( params%nparts == 0 ) call apply_plan(self, params, cline)
         call build%build_general_tbox(params, cline, do3d=.false.)
         call build%build_strategy2D_tbox(params)
         if( build%spproj%get_nptcls() == 0 ) THROW_HARD('no particles found!')
@@ -336,11 +343,79 @@ contains
             call build%spproj_field%set_all2single('shincr',  0.)
             call build%spproj%write_segment_inside(params%oritype, params%projfile)
         endif
+        ! the references and the sigma2 bootstrap ran at the command line's team, a lane's under a plan: the master
+        ! has every core of the allowance from here
         call set_master_threads(cline, 'REFINE2D', self%nthr_master)
+        if( allocated(self%plan) ) nthr_glob = self%nthr_master
         ! partitions balance the particles with state > 0, as in 3D
         call self%qenv%new(params, params%nparts, l_active=build%spproj_field%included())
+        ! a planned layout's lanes take the parts
+        if( allocated(self%plan) ) call self%qenv%qscripts%set_lanes(self%lanes)
         call cline%gen_job_descr(self%job_descr)
+        ! one route for every part, decided here where the key is given: a part receives yes or no, never auto
+        if( allocated(self%plan) )then
+            call self%job_descr%set('mlx', parts_mlx_key(params%mlx, planned_gpu=self%plan%on_gpu()))
+        else if( cline%defined('mlx') )then
+            call self%job_descr%set('mlx', parts_mlx_key(params%mlx))
+        endif
     end subroutine distr_initialize
+
+    ! A planned layout (nparts=0): the plan on this node under the caps sets the run's parts, units (one per lane),
+    ! the lanes' threads (nthr where given) and the route of its mlx key on params and on the command line the parts
+    ! and the sigma2 bootstrap inherit; the master takes every core of the allowance, as it computes while no lane does
+    subroutine apply_plan( self, params, cline )
+        use simple_refine2D_demand,  only: plan_refine2D
+        use simple_refine3D_demand,  only: looks_at_gpu
+        use simple_resource_records, only: write_resources_plan, write_resources_survey
+        !$ use omp_lib,              only: omp_set_num_threads
+        class(refine2D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(inout) :: params
+        class(cmdline),                 intent(inout) :: cline
+        character(len=:), allocatable :: why
+        allocate(self%plan)
+        call plan_refine2D(params, self%plan)
+        if( .not. self%plan%fits() )then
+            why = self%plan%why_not()
+            THROW_HARD(why)
+        endif
+        call write_resources_survey(params%ncpus, params%ngpus, looks_at_gpu(params))
+        params%nparts  = self%plan%parts()
+        params%ncunits = self%plan%lanes()
+        params%numlen  = len(int2str(params%nparts))
+        params%nthr    = self%plan%lane_threads()
+        ! the team decided here is the thread count from now on
+        params%l_nthr_absent = .false.
+        ! a plan without a GPU lane is the CPU route; the parts' key is set with their job description
+        if( .not. self%plan%on_gpu() ) params%mlx = 'no'
+        call cline%set('nparts',  params%nparts)
+        call cline%set('ncunits', params%ncunits)
+        call cline%set('nthr',    params%nthr)
+        call cline%set('mlx',     trim(params%mlx))
+        self%nthr_master = self%plan%master_threads()
+        !$ call omp_set_num_threads(self%nthr_master)
+        nthr_glob = self%nthr_master
+        allocate(self%lanes)
+        call self%plan%fill_lanes(self%lanes)
+        write(logfhandle,'(A)') log_item('RESOURCES', self%plan%describe())
+        call write_resources_plan(params%startit, self%plan%describe(), self%plan%master_threads())
+    end subroutine apply_plan
+
+    ! the lanes of iteration iter: as many as its demands fit in the node's headroom now, never more than at the
+    ! start; none stops the run with the estimates, the headroom and the largest term
+    subroutine admit_lanes( self, params, iter )
+        use simple_refine2D_demand,  only: admit_refine2D
+        use simple_resource_records, only: write_resources_plan
+        class(refine2D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(in)    :: params
+        integer,                        intent(in)    :: iter
+        character(len=:), allocatable :: why
+        if( admit_refine2D(params, self%plan, why) < 1 )then
+            THROW_HARD(why)
+        endif
+        call self%plan%fill_lanes(self%lanes)
+        write(logfhandle,'(A)') log_item('RESOURCES', self%plan%describe())
+        call write_resources_plan(iter, self%plan%describe(), self%plan%master_threads())
+    end subroutine admit_lanes
 
     subroutine distr_execute_iteration( self, params, build, cline, converged )
         use simple_stream_utils, only: terminate_stream
@@ -361,6 +436,8 @@ contains
             self%bench%t_tot = tic()
         endif
         call self%conv%print_iteration(params%which_iter)
+        ! a planned layout admits the lanes this iteration's demands fit in the headroom now
+        if( allocated(self%plan) ) call admit_lanes(self, params, params%which_iter)
         ! Update job description
         call cline%set('nparts',     params%nparts)
         call cline%set('startit',    params%startit)
@@ -498,9 +575,20 @@ contains
         use simple_qsys_funs, only: qsys_cleanup
         class(refine2D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
+        type(qsys_lanes), pointer :: lanes_none
         call self%qenv%kill()
         call qsys_cleanup(params)
         call self%job_descr%kill
+        if( associated(self%lanes) )then
+            nullify(lanes_none)
+            call self%qenv%qscripts%set_lanes(lanes_none)
+            call self%lanes%kill
+            deallocate(self%lanes)
+        endif
+        if( allocated(self%plan) )then
+            call self%plan%kill
+            deallocate(self%plan)
+        endif
     end subroutine distr_cleanup
 
     subroutine distr_finalize_run( self, params, build, cline )

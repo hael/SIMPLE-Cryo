@@ -216,6 +216,40 @@ E/O`) without separate entry/return messages. Each iteration prints one `>>> CON
 yes|no`, the decision after `minits`, `maxits` and the full-assignment
 coverage, as 3D does.
 
+#### The GPU route (`mlx`)
+
+`mlx` (`no` by default, `yes`, `auto`) is an input of `solve2D`, `refine2D` and `solve2D_chunks`. A stage's command
+line is a copy of the run's and carries it; `solve2D_chunks` sets it on its chunks' command line; the `refine2D`
+master hands every part `yes` or `no`, never `auto` (`parts_mlx_key`). With the key off no GPU call is made and
+every output is the CPU route's byte for byte.
+
+On the GPU route the steps of a pass that have a form there run on the calculator's matching device
+([MLX backend policy](../mlx_backend_policy.md), section 1): the class scores of a `snhc_smpl` stage without shifts
+(a class's best rotation, where the host draws one among the best few) and the fill of the `prob` and `prob_neigh`
+tables on the map path. The shift search there is the device's (a screen on a lattice and a quadratic fit of the
+best pairs), so the route changes results; it is judged by rule, not by identity. Such a pass keeps its particles
+on the device: a batch goes up once as its raw images, and its preparation, its sigma2 residuals, the committed
+classes' in-plane rows and the class sums are made there; the sums come down once a pass and the class averager
+writes the part's contribution as on the host route (MLX backend policy, section 11). A pass is whole on one
+route: where its particles or its sums cannot be on the device, `mlx=yes` stops and `mlx=auto` runs the pass on the
+host. The seeds, the temperatures, the keyed draws, the tables' keep rule, the assignment, the in-plane entries'
+quadrature and the master's steps stay the host's. A pass without a form (`objfun=cc`, a table with `shift_sigma=0`, a classic mode with
+shifts, plain `snhc`, the stream's pool, `tseries`) runs on the host under any key and says so in its log.
+
+A part's share of the device is the device over the parts of its own run. `solve2D_chunks` with
+`nchunks_in_parallel` above 1 (the default is one chunk at a time) runs several runs at once: on the GPU route as
+many as have a share of the device that holds a chunk, each counting the others in its share (`ncunits` on a
+chunk's command line); chunks of several parts take the device one at a time; where it holds none, `mlx=yes` stops
+and `mlx=auto` runs the chunks on the host ([resources policy](../resources_policy.md), the planned layout).
+
+#### The planned layout (`nparts=0`)
+
+`solve2D` and `refine2D` take `nparts=0` as `solve3D` and `refine3D` do: on the local queue the program chooses
+the parts, one a lane, their threads (`nthr` where given, otherwise the cores divided evenly) and their route from
+`mlx`, and `ncunits` is refused. `nthr` is optional on `solve2D`. Every stage plans at its own box and admits its
+lanes before each iteration; the sigma2 bootstrap and the final class averages take one layout made at the start.
+With `nparts` above zero or left out nothing is planned and every output is as before.
+
 #### The polar shift map's dynamic centring (`shift_sigma` > 0)
 
 `shift_sigma` (the width in A of the Gaussian prior on a particle's displacement
@@ -476,7 +510,8 @@ This layer should stay thin enough that stage rules are readable elsewhere.
 - reproduction of the master's sampled subset
 - strategy-object selection
 - sigma updates during Euclidean search
-- accumulating the class sums from the batch images
+- accumulating the class sums from the batch images (on a pass of the GPU route, on the device: "The GPU
+  route" below)
 - writing orientation updates
 - writing distributed partial class-average sums when running as a worker;
   in shared memory it returns with the sums in the class averager and tells
@@ -486,7 +521,9 @@ The 2D matcher must preserve a single particle-stack read per batch in the
 online alignment/restoration path. Batch construction should keep the
 already-read particle images (or the Fourier-cropped images made from them,
 below) for class-average restoration, and restoration should consume those
-in-memory images after assignment in the same batch.
+in-memory images after assignment in the same batch. A pass of the GPU route
+reads a batch once too: its raw images go to the device, which keeps the
+batch's observations for the class sums.
 
 Do not split online class-average restoration into a second full particle pass
 that re-reads image stacks to lower peak memory. Offline or terminal
@@ -625,7 +662,7 @@ Project segments, below) own:
 - class-document generation
 - class FRC output and project output metadata
 
-The class sums of a batch (`cavger_update_sums`, the matcher's online sums and
+On the host route the class sums of a batch (`cavger_update_sums`, the matcher's online sums and
 the offline `make_cavgs` sums) are bucketed by class and half; the buckets run
 under a dynamic schedule, the largest first, and each adds its particles in
 batch order. The sums are therefore the same at any thread count. The work
@@ -638,7 +675,7 @@ particle, made in memory from the full-size read of the batch: noise-normalized
 at the full box, cropped, then tapered, padded and transformed at `box_crop`.
 That replaces a transform of the padded full box of which only the
 `box_crop` region was used. The alignment then prepares the cropped particle
-(`prepimg4align_cropped`), the table fill's and the search's one preparation.
+(`prepimg4align_cropped`), the table fill's and the search's one preparation on the host route.
 It differs from the old uncached full-box preparation by rounding: the cropped
 particle goes back to real space and is transformed again, which is not
 bitwise exact (statistical parity, not bit equality). The final class averages
@@ -758,7 +795,8 @@ key, shared by every probabilistic 2D caller. Its 3D counterpart was removed on
 - **What it does.** After the search has committed and refined a particle's
   class, rotation and shift (`strategy2D_prob`), the row of that class over
   every rotation is evaluated at the committed shift in the particle's frame
-  (the shifted-particle bank, `gen_euclid_dists_bank`) and the posterior
+  (the shifted-particle bank, `gen_euclid_dists_bank`; on a pass of the GPU route the matching device's row,
+  `s2D%inpl_rows`) and the posterior
   `exp(-T (L_r - L_min))` is formed at the particle's own temperature `T`,
   untempered: the draw of the search runs at `prob_beta` times it, as the 3D
   weighted insertion's extras are weighed at the particle's own temperature
@@ -769,7 +807,8 @@ key, shared by every probabilistic 2D caller. Its 3D counterpart was removed on
   phase; no cone, no shift or class extras: the angle only, over the whole row.
   The particle's plane is gridded once per entry with its weight on the data and
   the CTF-squared terms alike (`cavger_update_sums`, entries `ent_n`, `ent_e3`,
-  `ent_w`), so its mass and the class populations are unchanged.
+  `ent_w`; on a pass of the GPU route `cavger_device_poses` hands the same entries to the device), so its mass and
+  the class populations are unchanged.
 - **The committed pose is untouched.** The class, `e3`, shift, the sigma2 residual
   at the committed pose, the convergence statistics and the readouts of the
   search match single-pose insertion for the same incoming references. The

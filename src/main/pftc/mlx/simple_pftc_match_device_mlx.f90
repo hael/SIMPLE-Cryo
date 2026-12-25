@@ -11,7 +11,7 @@ use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custo
     &mlx_async_eval, mlx_last_error, mlx_default_device, mlx_peak_memory,&
     &mlx_concatenate, mlx_active_memory, mlx_cache_memory, mlx_reset_peak_memory, mlx_synchronize, MLX_DTYPES, MLX_DEVICES
 use simple_defs_pftc,              only: PFTC_MATCH_TILE, PFTC_TILE_HALF, PFTC_TILE_MAP, PFTC_TILE_CENTRING, PFTC_TILE_COUNT,&
-    &PFTC_NSCALARS, PFTC_NPAIR, PFTC_PAIR_NODE_BASE, PFTC_NMAPS, PFTC_SCREEN_ROT_STRIDE, PFTC_FIT_NODE_STEP, PFTC_FIT_QUAD_REACH,&
+    &PFTC_NSCALARS, PFTC_NPAIR, PFTC_PAIR_NODE_BASE, PFTC_NMAPS, PFTC_MAP_WINDOW, PFTC_SCREEN_ROT_STRIDE, PFTC_FIT_NODE_STEP, PFTC_FIT_QUAD_REACH,&
     &PFTC_FIT_STEP_REACH, PFTC_FIT_NPASS, NPB => PFTC_MATCH_NPB, QCAP => PFTC_MATCH_QCAP, RN => PFTC_MATCH_RN,&
     &NFLIGHT_MAX => PFTC_MATCH_NFLIGHT
 use simple_gpu_array_device,       only: gpu_array
@@ -21,7 +21,7 @@ use simple_gpu_budget,             only: gpu_budget
 use simple_gpu_device,             only: gpu_session
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_REFS, GPU_SENT_PTCLS, GPU_SENT_PAIRS, GPU_SENT_VARIATES,&
     &GPU_FETCHED_DENSE, GPU_FETCHED_JOINT_INPL_SCREEN, GPU_START_DEVICE, GPU_START_REFS, GPU_SENT_POSES,&
-    &GPU_FETCHED_RESIDUALS
+    &GPU_FETCHED_RESIDUALS, GPU_FETCHED_INPL_ROWS
 use simple_pftc_device,            only: pftc_match_device, pftc_match_setup, pftc_match_source, pftc_shift_lattice,&
     &PFTC_POOL_STATE_CAP, pad => pftc_round_up, pftc_match_domain, pftc_fold_rows, pftc_chunk_blocks, pftc_state_probe, pftc_probe_blocks, pftc_cuts_states,&
     &pftc_rest_blocks, pftc_match_rows_bytes,&
@@ -873,6 +873,46 @@ character(len=*), parameter :: RESID_SRC = &
     &'}'//NL// &
     &'res[i] = sum / float(NROT);'//NL
 
+! ---------------------------------------------------------------- in-plane rows of pairs at a shift
+! a pair, shell and ring position: pz (8, pairs) the particle's place, its reference, 0, the particle's shift in its
+! own axes, the row's norm; x (2, PF, NKH, :) the held particles, ang (2, PF, NK): xs (2, PF, NK, pairs) = x shifted
+character(len=*), parameter :: INPL_SHIFT_SRC = &
+    &'const int PF = dims[0], NK = dims[1], NKH = dims[2], NE = dims[3];'//NL// &
+    &'const int i = int(thread_position_in_grid.x), p = i % PF, k = (i / PF) % NK, e = i / (PF*NK);'//NL// &
+    &'if (e >= NE) return;'//NL// &
+    &'const device float* z = pz + 8*e;'//NL// &
+    &'const int slot = int(z[0]);'//NL// &
+    &'const device float* X = (const device float*)x + 2*(size_t(p) + size_t(PF)*(size_t(k) + size_t(NKH)*size_t(slot)));'//NL// &
+    &'const device float* A = (const device float*)ang + 2*(size_t(p) + size_t(PF)*size_t(k));'//NL// &
+    &'const float arg = A[0]*z[3] + A[1]*z[4];'//NL// &
+    &'float cs, sn = metal::sincos(arg, cs);'//NL// &
+    &'xs[2*size_t(i)] = X[0]*cs + X[1]*sn; xs[2*size_t(i) + 1] = X[1]*cs - X[0]*sn;'//NL
+! a pair and rotation: xs as above, c (PF, NKH, :) the held transfer magnitudes, ref (2, PF, NK, R), wk the shells'
+! weights of the pairs' half; rows (2 PF, pairs) = norm sum_k wk sum over the ring of |c Rot(a) - xs|^2
+character(len=*), parameter :: INPL_ROWS_SRC = &
+    &'const int PF = dims[0], NK = dims[1], NKH = dims[2], NE = dims[3], NROT = 2*PF;'//NL// &
+    &'const int i = int(thread_position_in_grid.x), irot = i % NROT, e = i / NROT;'//NL// &
+    &'if (e >= NE) return;'//NL// &
+    &'const device float* z = pz + 8*e;'//NL// &
+    &'const int slot = int(z[0]), r = int(z[1]);'//NL// &
+    &'float sum = 0.0f;'//NL// &
+    &'for (int k = 0; k < NK; ++k) {'//NL// &
+    &'  const device float* XS = xs + 2*size_t(PF)*(size_t(k) + size_t(NK)*size_t(e));'//NL// &
+    &'  const device float* C = c + size_t(PF)*(size_t(k) + size_t(NKH)*size_t(slot));'//NL// &
+    &'  const device float* G = (const device float*)ref + 2*size_t(PF)*(size_t(k) + size_t(NK)*size_t(r));'//NL// &
+    &'  float sk = 0.0f;'//NL// &
+    &'  for (int p = 0; p < PF; ++p) {'//NL// &
+    &'    const int t = (p - irot + 2*NROT) % NROT;'//NL// &
+    &'    const bool f = t >= PF;'//NL// &
+    &'    const int q = f ? t - PF : t;'//NL// &
+    &'    const float ar = G[2*q], ai = f ? -G[2*q+1] : G[2*q+1];'//NL// &
+    &'    const float dr = C[p]*ar - XS[2*p], di = C[p]*ai - XS[2*p+1];'//NL// &
+    &'    sk += dr*dr + di*di;'//NL// &
+    &'  }'//NL// &
+    &'  sum += wk[k]*sk;'//NL// &
+    &'}'//NL// &
+    &'rows[i] = sum*z[5];'//NL
+
 ! ---------------------------------------------------------------- the fit of a pair at full band by direct sums
 ! One: nine nodes of step h at five rotations NG times over, the best node's rotation, a least-squares quadratic over the nine. Two, NPASS times:
 ! value, slope and curvature at three rotations, one bounded step from the best. Then the value at the end. The shift stays within rad.
@@ -1041,7 +1081,7 @@ type, extends(pftc_match_device) :: pftc_match_device_mlx
     integer(int64)                   :: rows_bytes = 0_int64, chunk_bytes = 0_int64
     integer(int64)                   :: map_chunk_bytes(PFTC_NMAPS) = 0_int64 ! a chunk of each lattice's screen
     integer                          :: pftsz = 0, nrots = 0, nk = 0, kfrom = 0, nrefs = 0, r = 0, nb = 0, ne = 0, nm = 0, nmc = 0
-    integer                          :: nkh = 0, eh1 = 0, eh = 0, ns = 0, nch = 1, nper = 0, npair = 0, minp = 0, nspace = 0, nstates = 1
+    integer                          :: nkh = 0, eh1 = 0, eh = 0, ns = 0, nch = 1, nper = 0, npair = 0, minp = 0, wpool = 0, nspace = 0, nstates = 1
     integer                          :: np = 0, npblk = 0  ! under a margin: a state's probe and a particle's blocks of probes
     real                             :: state_cut = 0.     ! the margin, in nats
     integer                          :: nflight   = NFLIGHT_MAX
@@ -1057,6 +1097,7 @@ type, extends(pftc_match_device) :: pftc_match_device_mlx
     procedure          :: kill
     procedure          :: hold
     procedure          :: residuals
+    procedure          :: inplane_rows
     procedure, private :: drop
     procedure, private :: new_kernels
     procedure, private :: load_refs
@@ -1143,6 +1184,7 @@ contains
         self%nper    = setup%nper
         self%npair   = setup%nper * setup%nstates
         self%minp    = min(self%nrefs, 2 * setup%projs_ns)
+        self%wpool   = max(0, min(self%nrefs, setup%window_pool))
         self%state_cut = setup%state_cut
         self%np        = 0
         self%npblk     = 0
@@ -1853,8 +1895,8 @@ contains
             integer,              intent(in)    :: jt
             type(match_tile_mlx), intent(inout) :: t
             type(mlx_array), allocatable :: a(:), b(:), c(:), d(:), e(:), f(:)
-            type(mlx_array) :: mu, ds, dr
-            integer         :: st2
+            type(mlx_array) :: mu, ds, dr, dp
+            integer         :: st2, nmax, nmin
             t%jt   = jt
             t%ih   = tiles(PFTC_TILE_HALF,jt)
             t%imap = tiles(PFTC_TILE_MAP,jt)
@@ -1915,6 +1957,15 @@ contains
             ds   = mlx_from([TILE, self%pftsz, self%nk, self%nb, self%nmc, 0, 0, 0])
             dr   = mlx_from([TILE, self%r, self%nk, t%n, self%nrots/4 + 1, self%nm, self%nrots, self%nrefs, self%minp, self%nspace,&
                 &self%nstates, self%np])
+            ! a pool's bounds, the most and the least references: one count for both where the window has its own
+            nmax = self%nrefs
+            nmin = self%minp
+            if( self%wpool > 0 .and. t%imap == PFTC_MAP_WINDOW )then
+                nmax = self%wpool
+                nmin = self%wpool
+            endif
+            dp   = mlx_from([TILE, self%r, self%nk, t%n, self%nrots/4 + 1, self%nm, self%nrots, nmax, nmin, self%nspace,&
+                &self%nstates, self%np])
             call self%traffic%add_sent(GPU_SENT_PTCLS, int(TILE, int64) * int(4 * NQ, int64))
             call self%traffic%add_sent(GPU_SENT_VARIATES, int(TILE, int64) * int(4 * self%r, int64))
             call self%kspec_t%apply([t%x, self%tabc, self%mkmin, self%mkoff, self%plus, ds], a, st2)
@@ -1927,7 +1978,7 @@ contains
             if( failed(st2, 'the rows'' draws', status, message) ) return
             call self%kpoolsort%apply([d(1), t%pq, dr], e, st2)
             if( failed(st2, 'the pools'' sorts', status, message) ) return
-            call self%kpoolcount%apply([d(1), e(1), e(2), t%pq, dr], f, st2)
+            call self%kpoolcount%apply([d(1), e(1), e(2), t%pq, dp], f, st2)
             if( failed(st2, 'the pools'' counts', status, message) ) return
             t%pp    = b(1)
             t%dist  = d(1)
@@ -1954,7 +2005,8 @@ contains
             call mu%kill()
             call ds%kill()
             call dr%kill()
-            call self%traffic%called(27)
+            call dp%kill()
+            call self%traffic%called(28)
         end subroutine submit_rows
 
         ! The tile's particles in chunks: as many as a chunk's blocks and slots hold, their pools in whole blocks. Under a
@@ -2456,5 +2508,114 @@ contains
         call ax%kill()
         call ac%kill()
     end subroutine residuals
+
+    subroutine inplane_rows( self, pft, ctf, nkh, n, slots, halves, irefs, shifts, norms, weights, rows, status, message )
+        class(pftc_match_device_mlx),  intent(inout) :: self
+        class(gpu_array),              intent(in)    :: pft, ctf
+        integer,                       intent(in)    :: nkh, n, slots(n), halves(n), irefs(n)
+        real,                          intent(in)    :: shifts(2,n), norms(n), weights(:,:)
+        real,                          intent(out)   :: rows(:,:)
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        type(mlx_custom_kernel)      :: kshift, krows
+        type(mlx_custom_kernel_spec) :: s
+        type(mlx_array), allocatable :: a(:), b(:)
+        type(mlx_array) :: ax, ac, mz, mw, d
+        real(real32), allocatable :: pz(:,:), out(:,:), wk(:)
+        integer,      allocatable :: which(:)
+        real(real64) :: t0
+        integer      :: st, ih, i, m, ne
+        logical      :: ok
+        status  = 0
+        message = ''
+        rows    = 0.
+        if( n < 1 ) return
+        call held_array(pft, ax, ok)
+        if( ok ) call held_array(ctf, ac, ok)
+        if( .not. ok .or. .not. self%loaded .or. nkh < self%nk .or. size(rows,1) /= self%nrots .or. size(rows,2) < n .or.&
+            &size(weights,1) /= self%nk .or. size(weights,2) /= 2 )then
+            status  = 1
+            message = 'in-plane rows need a loaded pass and particles held on this device on its band'
+            return
+        endif
+        if( any(slots < 1) .or. any(slots > pft%count) .or. any(irefs < 1) .or. any(irefs > self%nrefs) .or. any(halves < 1) .or.&
+            &any(halves > 2) )then
+            status  = 1
+            message = 'a row''s pair names no held particle or no loaded reference'
+            return
+        endif
+        ! a half at a time: the pairs of one half read that half's references and weights
+        do ih = 1, 2
+            which = pack([(i, i=1,n)], halves == ih)
+            m     = size(which)
+            if( m < 1 ) cycle
+            ne = max(2, m)
+            allocate(pz(8,ne), source=0.)
+            allocate(wk(max(8,self%nk)), source=0.)
+            wk(1:self%nk) = weights(:,ih)
+            do i = 1, m
+                pz(1,i)   = real(slots(which(i)) - 1)
+                pz(2,i)   = real(irefs(which(i)) - 1)
+                pz(4:5,i) = shifts(:,which(i))
+                pz(6,i)   = norms(which(i))
+            enddo
+            mz = mlx_from(pz)
+            mw = mlx_from(wk)
+            d  = mlx_from([self%pftsz, self%nk, nkh, m, 0, 0, 0, 0])
+            s  = mlx_custom_kernel_spec()
+            s%name          = 'simple_match_inpl_shift'
+            s%source        = INPL_SHIFT_SRC
+            s%cuda_source   = INPL_SHIFT_SRC
+            s%header        = HDR
+            s%input_names   = [character(len=4) :: 'x', 'ang', 'pz', 'dims']
+            s%output_names  = [character(len=2) :: 'xs']
+            s%grid          = [256 * ((self%pftsz * self%nk * ne + 255) / 256), 1, 1]
+            s%threadgroup   = [256, 1, 1]
+            s%output_shapes = [2, self%pftsz, self%nk, ne]
+            s%output_ranks  = [4]
+            s%output_dtypes = [MLX_DTYPES%float32]
+            call kshift%new(s, status=st)
+            if( failed(st, 'the rows'' shift kernel', status, message) ) return
+            call kshift%apply([ax, self%ang, mz, d], a, st)
+            if( failed(st, 'the rows'' shifted particles', status, message) ) return
+            s = mlx_custom_kernel_spec()
+            s%name          = 'simple_match_inpl_rows'
+            s%source        = INPL_ROWS_SRC
+            s%cuda_source   = INPL_ROWS_SRC
+            s%header        = HDR
+            s%input_names   = [character(len=4) :: 'xs', 'c', 'ref', 'wk', 'pz', 'dims']
+            s%output_names  = [character(len=4) :: 'rows']
+            s%grid          = [256 * ((self%nrots * ne + 255) / 256), 1, 1]
+            s%threadgroup   = [256, 1, 1]
+            s%output_shapes = [self%nrots, ne]
+            s%output_ranks  = [2]
+            s%output_dtypes = [MLX_DTYPES%float32]
+            call krows%new(s, status=st)
+            if( failed(st, 'the rows'' kernel', status, message) ) return
+            call krows%apply([a(1), ac, self%ref(ih), mw, mz, d], b, st)
+            if( failed(st, 'the in-plane rows', status, message) ) return
+            allocate(out(self%nrots,ne))
+            t0 = omp_get_wtime()
+            call mlx_to(out, b(1), status=st)
+            if( failed(st, 'the rows'' fetch', status, message) ) return
+            call self%traffic%add_wait(omp_get_wtime() - t0)
+            call self%traffic%called(8)
+            call self%traffic%add_sent(GPU_SENT_POSES, int(m, int64) * 32_int64 + 4_int64 * int(self%nk, int64))
+            call self%traffic%add_fetched(GPU_FETCHED_INPL_ROWS, int(m, int64) * 4_int64 * int(self%nrots, int64))
+            do i = 1, m
+                rows(:,which(i)) = out(:,i)
+            enddo
+            call a(1)%kill()
+            call b(1)%kill()
+            call mz%kill()
+            call mw%kill()
+            call d%kill()
+            call kshift%kill()
+            call krows%kill()
+            deallocate(pz, wk, out)
+        enddo
+        call ax%kill()
+        call ac%kill()
+    end subroutine inplane_rows
 
 end module simple_pftc_match_device_mlx

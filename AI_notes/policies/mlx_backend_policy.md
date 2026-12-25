@@ -1,8 +1,9 @@
 # MLX backend policy: the GPU route of the polar calculator and of the particle
 
 Scope: the GPU route that SIMPLE's polar Fourier calculator (`polarft_calc`, `src/main/pftc`) takes through
-mlx-fortran for the probability tables of `refine=prob` and `prob_neigh`, and the route a particle takes with it
-(its preparation, its residual and its insertion, section 11); the build option that brings the library in, the
+mlx-fortran for the probability tables of `refine=prob` and `prob_neigh` in 3D and in 2D, and the route a particle
+takes with it (its preparation, its residual, its insertion in 3D, its in-plane row and class sums in 2D, section
+11); the build option that brings the library in, the
 run-time key that chooses the route, the seam between host and device code, the budget, and the tests. Status:
 workflow timings on Apple silicon (the M5 Ultra). Section 9 records the scope of the Blackwell run.
 The plans and their records are `AI_notes/notes/completed/mlx_backend_polar_matching.md`
@@ -65,9 +66,21 @@ section 10); and the reference scores of the classic climb over several states (
 its particles are prepared on the device, section 11); and the whole of an exhaustive classic search with shifts
 (`refine=greedy`, `shift_sigma > 0`, `objfun=euclid`, a particle pass, any number of states: `l_poses`, the table's
 rows, screens and fits with nothing drawn, each particle's best pose back). The [refine3D policy](3D/refine3D_policy.md), section 8, has the table of what each route scores.
+In 2D (`refine2D_exec`, the same pass object): the map path of both tables (`prob` and `prob_neigh`, shifts on,
+`shift_sigma > 0`, `objfun=euclid`; not the stream's pool, `tseries` or the students' teacher rows), the active
+classes loaded as the directions of one state and the pairs fitted a particle those the host's fill refines
+(`eul_prob_tab2D%load_match`, `fill_tab_match_range`). The dense table takes every active class's row; the sparse
+table marks the classes its rule leaves out of a particle's neighbourhood as unscored pairs, so the pool and the
+fits stay inside it. *In the sparse table a particle on the window is screened at its best classes by the drawn loss
+alone, as many as are fitted* (`load_matcher`'s `window_pool`), which is the host's rule: chosen after a screen of the
+wider pool, the fitted classes sharpen the particle's posterior and the small classes empty. And the class scores of a `snhc_smpl` stage without shifts, its greedy first iteration
+included (`load_rows2D`, `score_rows2D`: a pass of rows alone, the class search on the host): a class's row gives
+its best rotation, where the host draws one among the best few. A 2D pass that takes the route keeps its particles
+on the device and makes their residuals, the committed classes' in-plane rows and the class sums there (section 11).
+The [solve2D policy](2D/solve2D_policy.md) has the key's chain.
 Other matching paths stay on the CPU route under any key: the seeded path (`shift_sigma = 0`), `shc` and `snhc`
-with shifts, the 2D tables, `prob_post_diag`, `objfun=cc` and the other classic strategies (`refine=shc` over one
-state among them). Several states, cropped and uncropped passes and rings of up to
+with shifts, the 2D tables off the map path, `prob_post_diag`, `objfun=cc` and the other classic strategies
+(`refine=shc` over one state among them). Several states, cropped and uncropped passes and rings of up to
 2,040 rotations run on the device; a larger ring is refused at the load by a status and the pass takes the CPU
 route under `mlx=auto`.
 The separate [MLX reconstruction policy](mlx_reconstruction_policy.md) describes the GPU route of the PCG master.
@@ -96,8 +109,8 @@ The [MLX reprojection policy](mlx_reprojection_policy.md) describes the GPU rout
 
 ## 3. The key `mlx`
 
-An input of `refine3D`, `solve3D` and `reconstruct3D` (and of the programs that run them), read once by the pass's
-route (`compute_route`):
+An input of `refine3D`, `solve3D`, `reconstruct3D`, `refine2D`, `solve2D` and `solve2D_chunks` (and of the programs
+that run them), read once by the pass's route (`compute_route`):
 
 | `mlx=` | Build without MLX | Node without a usable GPU, or without custom kernels | GPU usable, device refused at its construction or load | GPU usable, device loaded |
 | --- | --- | --- | --- | --- |
@@ -108,8 +121,8 @@ route (`compute_route`):
 *One route a run.* A distributed master decides the route of all its parts and hands each part `yes` or `no`,
 never `auto` (`parts_mlx_key`, `src/main/mlx/simple_gpu_open.f90`): `yes` and `no` as given; under `auto` the
 plan's choice where there is a plan (a plan without a GPU lane is `no` for the master too), otherwise one look of
-the master's own at its node. The refine3D master and the PCG service's queue dispatch set the key on the parts'
-job description; the master's own steps keep the key the user gave. A part that receives `yes` and cannot take
+the master's own at its node. The refine3D master, the refine2D master (where the key is given) and the PCG
+service's queue dispatch set the key on the parts' job description; the master's own steps keep the key the user gave. A part that receives `yes` and cannot take
 the GPU route stops. A shared-memory run decides in its process, as a part does.
 
 Every route of a process is opened by one routine (`open_gpu_route`, beside `compute_route`): the route from the
@@ -167,8 +180,9 @@ and its tiles' copies as copies and its kernel's evaluations as the wait; the in
 evaluates what the insertion left queued, is a wait. The assembly reads the pass's record at each step of a state
 (`master_gpu_pass%tally`, `gpu_traffic%since`) and writes the steps' parts beside the totals; the model's part goes
 to the strategy's record ([refine3D policy](3D/refine3D_policy.md), section 11.1). Under `mlx=no` the pass writes no line. The devices that change the cache limit (matching,
-view, PCG) borrow the session through their factories and change it only through it; the preparation, insertion
-and projector devices set nothing, and every device refuses to be made when no session holds the GPU. No device
+view, PCG) borrow the session through their factories and change it only through it; the preparation, insertion,
+class-sum and projector devices set nothing (the particles' flow lowers the limit as observations are kept and as
+the class sums open), and every device refuses to be made when no session holds the GPU. No device
 selects the default device, restores one, or sets the cache limit itself. The release points stay: a resident lane
 gives the library's cache back before DONE when its job held a session (a CPU job after a GPU job gives nothing
 back and reports -1), a pass that no lane runs gives it back itself, and the projector's kill gives back the buffers
@@ -235,7 +249,7 @@ The MLX code is apart from the CPU code, by objects:
   general GPU classes, its class's constants and mlx-fortran, never a host class.
 - *The general GPU classes* (`src/main/mlx/`): the route, the budget and the traffic compute and record and name no
   library; the look is the one that speaks to it.
-- *The construction site*: the matcher's pass (`refine3D_exec`) makes one `matcher_gpu_pass`
+- *The construction site*: the matcher's pass (`refine3D_exec`, and `refine2D_exec` in 2D) makes one `matcher_gpu_pass`
   (`simple_matcher_gpu_pass.f90`), which asks the route once and holds what carries it: the budget, the traffic,
   the calculator's matching device and, for the view solves, the view calculator's. Its `load_match` loads the
   pass and gives the table its fill (`set_fill`); a refused load leaves the block fill under `mlx=auto` and stops
@@ -321,7 +335,8 @@ pass (`gpu_budget%resident_top_bytes`), the kept observations included. These si
 `pftc_match_resident_bytes`, in `simple_pftc_device.f90`; a held batch's bytes are `ptcl_prep_held_bytes` in
 `simple_ptcl_prep_device.f90`, beside the holders the preparation makes): the device sizes itself by them, and the
 resource plan charges a GPU part from the parameters through the same functions (`gpu_part_device` in
-`simple_refine3D_demand.f90`, by `match_resident_bytes` and `match_work_bytes` of the calculator): the references
+`simple_refine3D_demand.f90` and, for a 2D part, in `simple_refine2D_demand.f90`, by `match_resident_bytes` and
+`match_work_bytes` of the calculator): the references
 resident, the work at three chunks in flight, and with the particles on the device a held batch per particle. A
 part's RESOURCES record calls the same routine, so the plan's charge stands beside the part's measurement. The
 pass tells the calculator the largest batch it will hold (`expect_held`, its bytes the preparation device's
@@ -340,8 +355,9 @@ their strips (`SPS`) until every simdgroup has read. A new kernel sized by the r
 
 A part logs `>>> COMPUTE ROUTE <route and reason>` and, on the GPU route, `>>> GPU BUDGET <share, tile, resident,
 cache cap>` and, on CUDA, `>>> GPU KERNEL CACHE <directory>` (`none:` and the reason where no directory is in
-effect). Its BENCH record (`BENCH/REFINE3D_BENCH_PART<n>.txt`) holds the route, the budget, the tile, the work
-share (`match3D GPU work share (bytes)`) and the resident bytes, the library calls (zero on the CPU route), the
+effect). Its BENCH record (`BENCH/REFINE3D_BENCH_PART<n>.txt`; a 2D part's is `REFINE2D_BENCH_PART<n>.txt`, its
+lines under `match2D`, with `match2D particles and class sums on the GPU`) holds the route, the budget, the tile,
+the work share (`match3D GPU work share (bytes)`) and the resident bytes, the library calls (zero on the CPU route), the
 GPU's start-up (the look, the device, the references), the bytes sent (reference terms, particle terms,
 variates, candidate pairs; with the particles on the device also raw images, particle numbers, poses) and fetched
 (`dense results`, `joint screen results`, `view cost sums`; particle powers, residuals, accumulators; `particle transforms` and `observations` are the tests'), the observations kept for the insertion (`match3D GPU kept observations (bytes)`, the batches that
@@ -359,9 +375,11 @@ cache, and `info_machine` the directory.
 | --- | --- | --- |
 | `unit_pftc_align2D3D`, suites `polar match`, `polar device`, `polar reference` and `fill flow` | fast gate, every build | the lattices' rules; the device's contract on the stand-in (its lifecycle, a refusal by status, and the stops of a second device, a match before a load, on other references and after a refusal, each a process of its own); the reference against the host; one case of the fill on the stand-in against the block fill |
 | `unit_pftc_align2D3D`, suite `refine3D in-plane state`; its device cases in `test=gpu_route`, suite `search device` | fast gate, every build, on the stand-in; the device by the platform entry `mlx`, since the fast gate compiles no kernel | the classic climb on a batch's rows: the walk against what the rows and the order say (improvements, ties, no improvement, an empty state), the climb on rows that hold the host's scores against the host's climb bit for bit with the shift search on, and a batch's rows through the pass from the stand-in and from the device (two tiles a half, a batch order that is not the tiles', an empty state) against the host's scores; the exhaustive search over all three shift ranges on six particles through the stand-in and 137 on the GPU: each at the host's score of that pose, the planted reference and, in the window, the planted shift found |
+| `unit_pftc_align2D3D`, suite `2D table on the device`; `lib_polar_matching`, suite `2D table on the device matrix` (its GPU cases with a usable GPU); `polar_matching_bench suite=fills`, routes `2D_dense_card` and `2D_sparse_card` | fast gate and nightly, every build | the 2D tables' fill on the stand-in against the host's fill (the same classes a particle, an entry no search touched the host's), a class left out, a refined entry's loss against the host's kernel at its pose, the GPU's table against the stand-in's and the same bytes at one thread, again and at a team, a `snhc_smpl` stage's rows against the host's scores from the stand-in and the GPU; the same entries in every configuration of threads, batches and parts |
 | `mlx_seam` check; the checker of handle lifetimes | fast gate (the checker in builds with MLX) | section 4's rules |
 | `test=gpu_route mlx=auto` or `mlx=yes` | CTest platform entry `mlx`, registered only with `USE_MLX=ON` | route selection, traffic, the matching device's stages against the reference with their planted errors, projector, continuous view, PCG reconstruction and node capability |
 | `test=gpu_route`, suites `particle preparation`, `insertion device`, `NU filter device`, `polar matching device` (residuals, held particles), `continuous view` (residuals) and `PCG reconstruction` (the pass without room) | as the row above | section 11's devices and the nonuniform filter's against the reference in double precision and against the host, with planted errors |
+| `test=gpu_route`, suites `class sum device`, `class sums against the host` and `polar matching device` (in-plane rows); `test=lib_polar_matching`, suite `class sum device matrix` | as the row above; the matrix nightly | the class sums against the reference in double precision (a plane off by one, a shift's sign, the halves' weights swapped and a weight ignored planted), held observations against handed planes; one batch through `cavger_update_sums` and through the device's hand-over from the same records, cropped and not (the halves swapped, an entry's weight ignored and a shift's sign planted); the in-plane rows against the host's row with a wrong sign planted; a batch past the work share and one past the open's refused. The hand-over under `ml_reg` is held by no suite: the real-data comparison of section 11's bound is its check |
 | `test=lib_polar_matching` | nightly library entry, every build | `suite=search_poses` checks all 137 shifted poses on the stand-in and on a usable GPU. The fill on the stand-in against the block fill at one to three states; the reference's matrix against the host; with a usable GPU the device's stages against the reference (cropped and not; one to three states; the three transfer-function modes; 224, 300, 324, 676, 704, 1,068 and 2,040 rotations; the refusal above), and the fill on the device against the fill on the stand-in: repeatable, the same at one thread and a team |
 | `scripts/mlx_cuda_text.py check` and `run` (steps `cuda-texts*` of `scripts/run_mlx_qualification.sh`) | by hand, where a clang is found | every kernel's text through clang's CUDA front end; the unit cases of the matching kernels on the host, a block's threads meeting at barriers and shuffles, the CUDA reading against the Metal reading on the same inputs; each with planted errors that must fail |
 | `scripts/run_mlx_qualification.sh cuda`, steps `kernel-cache-*` | by hand, CUDA | `test=gpu_route mlx=yes` on an empty cache named by MLX's variable and again on the cache it left: entries written, the same counts, nothing written by the second; the look's directory under the environment's `SIMPLE_PATH`, under the installation compiled in when it is unset or relative, and `none` with the reason where `mlx_kernels` is a file |
@@ -452,6 +470,15 @@ roughly. One run a column: no spread, and the resolutions judge nothing (section
 - Under `mlx=auto` a distributed master that chose the GPU route hands its parts `yes`: a part whose device is
   refused at its node stops, and nothing reruns its particles on the CPU. On a queue whose parts run on other nodes
   than the master's, the master's look judges their nodes by its own.
+- The class sums' window on a tie follows a host whose compiled accumulation fuses the second product (the M5's
+  and any build with FMA). On a host that does not, the two routes take different windows for such samples: the
+  bound of section 11 was not run there.
+- A 2D batch's transforms and observations in hand and the in-plane rows' work (eight bytes a polar sample of a
+  half-batch) are work, in no resident count: a planned 2D layout charges them to each lane
+  ([resources policy](resources_policy.md), the planned layout), a layout of the command line does not look. The
+  class sums hold their resident bytes without a call that lowers the cache's cap.
+- Chunks of `solve2D_chunks` that have several parts take the device one chunk at a time: a part cannot be told
+  of another chunk's parts.
 - A device that borrows the session holds a pointer to its owner's; the order of the kills (the devices first, the
   session last) is the owners', not enforced: no counter of borrowers is kept.
 
@@ -549,8 +576,8 @@ table the host fills (a mode the matching device does not take, or a load refuse
 inserts its particles on the host: a host table fed from transforms fetched back ended two FSC shells lower on
 streptavidin in nine runs of nine, with the cause not found (`gpu_particle_flow.md`, Progress of Phase 3), so no
 path fetches them. The pass's object holds the flow (`gpu_ptcl_flow`,
-`src/main/strategies/search/simple_matcher_gpu_ptcls.f90`), which owns two devices behind ports and the arrays they
-leave on the device.
+`src/main/strategies/search/simple_matcher_gpu_ptcls.f90`), which owns its devices behind ports (the preparation,
+the insertion and, in a 2D pass, the class sums) and the arrays they leave on the device.
 
 - *The preparation* (port `src/main/image/simple_ptcl_prep_device.f90`, device
   `src/main/image/mlx/simple_ptcl_prep_device_mlx.f90`). A pass loads the boxes, the two masks' noise regions and
@@ -584,6 +611,43 @@ leave on the device.
   no thread adds to another's sum and a half is the same bytes in a second run. Of the point group the
   operators that map the lattice onto itself are applied to the finished half (`simple_rec_fold`), the others
   (the cosets' representatives) to the planes. The half comes down once (`reconstructor%add_device_accum`).
+- *The 2D pass* (`refine2D_exec`, `ptcl2D`; `load_particles`, `open_class_sums`). A pass whose table or rows are the
+  device's sends each batch's raw images, prepares them with the same preparation and keeps the batch's
+  observations in hand for the class sums. The pass is whole on one route: where the particles cannot be on the
+  device, or the class sums' device refuses the pass, `mlx=yes` stops and `mlx=auto` drops the particles and the
+  matcher and the pass is the host's from its first batch. No pass pairs a preparation on one route with sums on
+  the other. The host's residual pass (`calc_sigma2`) and its accumulation (`cavger_update_sums`) do not run on a
+  pass of the device.
+- *The in-plane row* (`polarft_calc%match_inplane_rows`, the matching device's `inplane_rows`). After a batch's
+  assignment, each committed class's loss at every rotation at the committed shift, from the batch's held
+  transforms in one call (`score_inpl_rows2D`). The weighted insertion reads it (`s2D%inpl_rows`,
+  `strategy2D_prob%insert_inplane`) where the host route computes it from the particle's transform. The score of
+  the pose a search starts from and may fall back to (the stored class at the stored rotation, or the populated
+  class the probabilistic routes pick by key, `keyed_populated_class`) comes from the same call at no shift
+  (`score_start_poses2D`, `s2D%prev_corrs`): for the particles the table gave no populated class, and for every
+  particle of a pass of rows. A class the classic routes' stream picks (a fresh start, an emptied class) has its
+  row's best score instead. The greedy and `snhc_smpl` searches score a class from its row and skip a class
+  without one.
+- *The class sums* (port `src/main/class/simple_cavg_sum_device.f90`, device
+  `src/main/class/mlx/simple_cavg_sum_device_mlx.f90`). A pass opens them with the classes, the sums' box and a
+  table a sample and half: its squared frequency, its angle and its two weights, on the value and on the squared
+  transfer, which hold the band's limit and, under `ml_reg`, the half's sigma2 (`cavger_device_setup`). A batch
+  hands twelve numbers a particle and eight a pose (`cavger_device_poses`: the particle's plane, its class and
+  half, the rotation's cosine and sine, the weight; a particle at several in-plane entries is several poses). The
+  device makes each plane as the host does (the transfer function or its magnitude, the shift's phase, three
+  times the edge's mean in the sample at the origin, the mean taken from the transform itself) and gathers, point
+  by point of a class's half, the samples whose 3-tap Kaiser-Bessel window reaches the point, its Friedel mate or
+  one of its aliases under the host's periods: no thread adds to another's sum, and a pass's sums are the same
+  bytes in a second run. The window's fit is the insertion's (`simple_gpu_kb_window`). The sums come down once a
+  pass (`cavger_take_device_sums`); the averager counts the populations and writes the part's contribution as on
+  the host route. The open judges one batch's work against the work share (`cavg_sum_fit`: the sums once more,
+  twelve bytes a sample of every plane and the batch's observations, for the most planes a batch hands) and lets as
+  many batches wait as fit there, three at most; a batch of more planes than the open's is refused.
+- *A sample on a tie.* The window's centre is the nearest lattice point of a sample's turned coordinate. The
+  host's compiled accumulation fuses the second product into the sum; the gather does the same (`K_FMA` of the
+  kernels' shared text). Without it a sample within rounding of a half-integer takes a window one point over on
+  one route, for every particle at that rotation: on a grid of 200 rotations and 60 shells 24 rotations have such
+  a sample, on one of 176 and 44 none.
 - *Kept observations.* A pass that reconstructs keeps each batch's observations on the device while the share has
   room beside the resident references and the work share (`prepare_batch`); they count as resident. The insertion
   takes kept observations where they are and prepares the others again from their images. What a pass kept is
@@ -609,4 +673,9 @@ observations against handed ones 1e-6; the residual at a grid pose 6e-7 and at a
 cost in double precision at the same pose (the host's nearest-rotation residual is off by up to 1.4e-2 between
 grid rotations: the CPU route's own error, not the device's); a tile matched from held particles against the same
 tile handed over 6.5e-5 nats in the drawn losses with the same draws, pools and pairs; the maps of a pass that
-kept one batch of four against one that kept all 2.2e-6.
+kept one batch of four against one that kept all 2.2e-6. In 2D: an in-plane row against the host's row of the
+shifted particle 2e-6; the class sums against the reference in double precision within the insertion's two bounds
+(measured 6.3e-6 and 1.8e-6), held observations against handed planes 1e-6; the device's sums against
+`cavger_update_sums` from the same records, as a relative root mean square over a part's classes, 6e-6 for the
+weighted values and 2e-6 for the squared transfer's sums (a single class 1e-5 and 3e-6), frozen from one `prob`
+pass of streptavidin (1.9e-6 and 6.1e-7) before it judged the other stages and sets.

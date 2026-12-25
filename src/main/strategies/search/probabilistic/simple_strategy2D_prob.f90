@@ -102,7 +102,12 @@ contains
         e3c   = os%e3get(iptcl)
         shvec = self%s%best_shvec
         ithr  = self%s%ithr
-        if( sum(shvec**2) > SHERRSQ )then
+        if( self%s%b_ptr%pftc%ptcls_held() )then
+            ! the particle is on the matching device, which made the row after the batch's assignment
+            if( .not. allocated(s2D%inpl_rows_ok) ) return
+            if( .not. s2D%inpl_rows_ok(self%spec%iptcl_batch) ) return
+            dists = s2D%inpl_rows(:,self%spec%iptcl_batch)
+        else if( sum(shvec**2) > SHERRSQ )then
             call self%s%b_ptr%pftc%memoize_shifted_ptcl(iptcl, shvec, s2D%inpl_bank(:,:,ithr))
             call self%s%b_ptr%pftc%gen_euclid_dists_bank(icls, iptcl, s2D%inpl_bank(:,:,ithr), dists)
         else

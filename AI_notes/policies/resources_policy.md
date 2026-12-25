@@ -4,7 +4,8 @@
 
 `src/main/resources/` owns cores, teams, memory shares and GPU allowances for one node.
 Distributed `refine3D` and the refinement stages of `solve3D` are the template. Add a new client's
-estimator beside `simple_refine3D_demand`. Programs without one use the queue's route and team rules.
+estimator beside `simple_refine3D_demand`: `refine2D`, `solve2D` and the chunks of `solve2D_chunks` have theirs in
+`simple_refine2D_demand`. Programs without one use the queue's route and team rules.
 The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers worker and master GPU admission, teams and CPU state delivery.
 
 ## The keys
@@ -14,8 +15,8 @@ The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers worker and m
   or its own probe. Every part gets the same `yes` or `no`. A part handed `yes` stops on refusal
   with the reason, including under a parent `auto`. A barrier waits for the slowest part.
 - Omit `nparts` for shared memory. A positive count fixes the partition. Explicit zero requests a plan
-  on the local resident backend where supported (`refine3D`, `refine3D_auto`, `solve3D`, and where a
-  program's own policy says so). Reject `ncunits` with zero before pickup (`check_plan_keys`).
+  on the local resident backend where supported (`refine3D`, `refine3D_auto`, `solve3D`, `refine2D`, `solve2D`,
+  and where a program's own policy says so). Reject `ncunits` with zero before pickup (`check_plan_keys`).
   For a fixed layout `ncunits` limits concurrency, otherwise all parts can run together.
 - Positive `nthr` fixes each part's team. Omitted or zero on local divides cores evenly among concurrent
   parts, leaving the remainder unused. A cluster scheduler needs the requested team per task.
@@ -44,6 +45,7 @@ between parts. Only the whole-run caps of `flex_tree`
 | `allowance` | Apply caps. Take free memory limited by cgroup headroom, add reusable process and waiting lane footprints, subtract 10% of physical memory. |
 | `demand` | Name host and device terms per process and role, fixed, per batch particle or per thread. |
 | `simple_refine3D_demand` | Size part, master and native final for `plan_refine3D`, `admit_refine3D` and `plan_children`. Size concurrent starts for `plan_refine3D_starts`. |
+| `simple_refine2D_demand` | Size a 2D part and its master for `plan_refine2D`, `admit_refine2D` and `adopt_refine2D_layout`. Count the chunks that share the GPU for `chunks_side_by_side`. |
 | `resource_plan` | Decide the layout and admission from the allowance and demands with pure methods. |
 | `allocation_record` | Carry the allocation as text in the resident lane's JOB. |
 | `simple_resource_records` | Write the `RESOURCES` bench records. |
@@ -121,6 +123,7 @@ solves on the host and has no device terms. Its plan charges the whole footprint
 | --- | --- |
 | Match | `gpu_part_device` charges resident references, work in flight and held batches (`ptcl_prep_held_bytes` through `pftc_match_flight_bytes`). `gpu_work_charge` caps work at the maximum the matcher accepts. It reduces concurrent chunks to fit. Use the same charge in part records. |
 | Insertion | `rec_insert_fit` tests the plane lattice against each lane's work share, using the full band in the plan and actual radius on the device. |
+| Class sums (2D) | `cavg_sum_fit` tests one batch's work (the sums once more, a plane's values and its observation a particle) against each lane's work share, in the plan and where the sums open. Charge the sums resident and once more, a batch's planes, the held batch and its in-plane rows (`pftc_inpl_rows_bytes`) on the device, and the fetched sums twice on the host. |
 | PCG | `rec_device_fit` checks counter overflow, one complex padded volume against the buffer limit and peak plus resident vectors against the share. Negative limits are unknown. At an exact fit leave zero cache. `plan_rec_fft` uses this predicate. Charge peak, vectors, held state operators and cache from `rec_device` size functions. |
 | Reprojection | `projector_volume_fit` checks one cube and working storage beside live PCG vectors. Keep the cache and charge only the excess above the sequential PCG peak. |
 | Nonuniform filter | `nu_filter_device_fit` checks one complex half spectrum and four volumes per label plus fourteen work volumes beside PCG vectors. Charge the excess above the PCG peak. |
@@ -151,6 +154,26 @@ half lattice and insertion work on GPU, plus the native final's assembly for the
 refinement plan themselves. Its startup sigma2, reconstructions and final take the children's
 layout (`adopt_children_layout`, `hand_children_layout`).
 
+`refine2D` with `nparts=0` plans as `refine3D` does (`plan_refine2D`, `apply_plan` in its distributed master,
+before the sigma2 bootstrap, which takes the layout) and admits its lanes before every iteration
+(`admit_refine2D`). A part is charged a pass over its share of all particles: the matcher's context with the
+classes' sums, its batch, the block kernel and the shift maps of a table, and on the GPU the device terms of the
+table above. The master has no step on the device. The batch on both routes is fifty particles a thread within the
+buffer's budget. Each `solve2D` stage gets `nparts=0` with the team, route and caps as given and replans at its
+box; the sigma2 bootstrap and the final class averages, which have no step on the GPU, take one layout on the host
+under any key, charged a pass at the particles' box (`adopt_refine2D_layout`, `hand_children_layout`). A part of a
+planned 2D run reads its buffer's budget and its share of the device from its JOB as a 3D part does, and writes its
+`RESOURCES` record. The master's team is every core of the allowance once the references and the bootstrap are made.
+
+`solve2D_chunks` runs whole `solve2D` jobs side by side. On the GPU route (`chunks_side_by_side`) it runs as many
+at once, of those `nchunks_in_parallel` asks for, as have a share of the device (the device over them, less the
+reserve) that holds a chunk's charge with its cache and a work share that holds a batch of its class sums, and says
+so where that is fewer. Each such chunk gets `ncunits`, the chunks at once, so that its share of the device and of
+the host's memory count the others (`runs_side_by_side`). Chunks of several parts cannot be told of each other:
+they take the GPU one at a time. Where the device holds no chunk, or `ngpus=0` or the build leaves none,
+`mlx=yes` stops before a chunk starts and `mlx=auto` runs the chunks on the host. A device that does not report
+its memory refuses no chunk. With `mlx=no` nothing is looked at and nothing changes.
+
 For stage one of `solve3D` with `nstarts>1`, `plan_refine3D_starts` puts a whole run on each lane.
 Share the stage's concurrent cores under `ncpus`, using all allowed cores for `nparts=0`. Choose
 the fewest lanes that finish in the fewest rounds. Divide cores evenly with at least five threads
@@ -162,7 +185,9 @@ device and particle buffer shares (`runs_side_by_side`).
 ## Tests
 
 - `simple_exec test=unit_parallel suite=resource_plan` covers synthetic unified and discrete
-  nodes, CPU-only nodes, caps, pressure, teams, routes, admission, allocation records and master layout.
+  nodes, CPU-only nodes, caps, pressure, teams, routes, admission, allocation records and master layout, and
+  for 2D the device sizes, the planned layout under each key, a given team, memory pressure, admission and the
+  chunks side by side.
   Run `qsys_environment` for team selection, `gpu_traffic` for device shares and cache thresholds,
   `qsys_resident` for JOB transport and `test=forked_process` for live lanes.
 - Check `suite=particle_memory`, exact sizes in `unit_reconstruction` and `unit_pftc_align2D3D`,

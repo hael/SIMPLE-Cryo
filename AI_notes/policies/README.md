@@ -27,7 +27,7 @@ validation, says so in its first lines.
 
 | Area | Policy | Read before changing |
 |---|---|---|
-| 2D | [2D/solve2D_policy.md](2D/solve2D_policy.md) | `solve2D`, `refine2D`, the 2D matcher and strategy, class-average assembly |
+| 2D | [2D/solve2D_policy.md](2D/solve2D_policy.md) | `solve2D`, `refine2D`, the 2D matcher and strategy, class-average assembly, the 2D GPU route (`mlx`) and planned layout (`nparts=0`), the chunks of `solve2D_chunks` on the GPU |
 | 2D | [2D/particle_cache_policy.md](2D/particle_cache_policy.md) | nothing: the downscaled particle disk cache was retired 2026-11-02, the page is its record |
 | 3D | [3D/refine3D_policy.md](3D/refine3D_policy.md) | `refine3D`: the strategy, the matcher, the master's project, assembly, finalization |
 | 3D | [3D/refine3D_auto_policy.md](3D/refine3D_auto_policy.md) | the automated wrapper around `refine3D` |
@@ -70,11 +70,11 @@ validation, says so in its first lines.
 | [even_working_grid_policy.md](even_working_grid_policy.md) | the dimensions of a transformed grid, or its real-space origin |
 | [KB_Interpolation_Policy.md](KB_Interpolation_Policy.md) | Kaiser-Bessel interpolation on oversampled Fourier grids |
 | [fsc_area_score_policy.md](fsc_area_score_policy.md) | the `fsc_area_score` diagnostic |
-| [mlx_backend_policy.md](mlx_backend_policy.md) | the GPU route (`mlx=`, `USE_MLX`), device code under `src/main/<class>/mlx/`, the polar calculator's port, its budget and tests |
+| [mlx_backend_policy.md](mlx_backend_policy.md) | the GPU route (`mlx=`, `USE_MLX`) in 3D and 2D, device code under `src/main/<class>/mlx/`, the polar calculator's port, the particle's devices (preparation, insertion, class sums), the budget and tests |
 | [mlx_flex_policy.md](mlx_flex_policy.md) | shared-memory `flex_pca` fitting, stage fallback, resident residuals, precision and verification |
 | [mlx_reconstruction_policy.md](mlx_reconstruction_policy.md) | the GPU route of the PCG reconstruction in the master |
 | [mlx_reprojection_policy.md](mlx_reprojection_policy.md) | the GPU route of the polar projection in the reprojection model |
-| [resources_policy.md](resources_policy.md) | the layout keys `mlx`, `nparts` and `nthr`, given or estimated, the node survey, the caps `ncpus` and `ngpus`, memory estimates beside their allocations, the `RESOURCES` records and the planned layout of `refine3D` and `solve3D` (`nparts=0`) |
+| [resources_policy.md](resources_policy.md) | the layout keys `mlx`, `nparts` and `nthr`, given or estimated, the node survey, the caps `ncpus` and `ngpus`, memory estimates beside their allocations, the `RESOURCES` records and the planned layout of `refine3D`, `solve3D`, `refine2D` and `solve2D` (`nparts=0`), the chunks of `solve2D_chunks` that share the GPU |
 
 ## Gaps
 

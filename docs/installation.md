@@ -526,12 +526,13 @@ route needs.
 
     SIMPLE builds MLX and mlx-c once and reuses them from `.deps/mlx/`.
 
-The route is chosen at run time by the key `mlx` of `refine3D` and `solve3D`, for every part of a run alike:
+The route is chosen at run time by the key `mlx` of `refine3D`, `solve3D`, `refine2D`, `solve2D` and `solve2D_chunks`, for every part
+of a run alike:
 
 | `mlx=` | What a part does |
 | --- | --- |
 | `no` (default) | the CPU route |
-| `yes` | the GPU route for the dense probability table of `refine=prob` (its rows and its joint in-plane screen); a part that cannot use the GPU stops with the reason; refused in a build without MLX |
+| `yes` | the GPU route for the steps that have one: in 3D the probability tables and the particle's preparation and insertion, in 2D the class search of the probabilistic stages with the particle's preparation and class sums; a part that cannot use the GPU stops with the reason; refused in a build without MLX |
 | `auto` | the GPU route where the part's node has a usable GPU with custom kernels, the CPU route otherwise, and says which in its log |
 
 On an NVIDIA card every process compiles the GPU route's kernels before it uses them, a second or more for each.
@@ -544,14 +545,16 @@ example to a node's local disk. Deleting the folder is safe: the next run fills 
 cache.
 
 The number of parts and the threads of each part are used as you give them (`nparts`, `nthr`), or estimated. With
-`nparts=0`, `refine3D`, `refine3D_auto` and `solve3D` estimate the number of parts from the node's memory, on the route `mlx` names: as
+`nparts=0`, `refine3D`, `refine3D_auto`, `solve3D`, `refine2D` and `solve2D` estimate the number of parts from the node's memory, on the
+route `mlx` names: as
 many parts as the host's memory holds, and under `mlx=yes` or `mlx=auto` as the GPU's memory holds too. All parts of
 a run take one route: under `mlx=auto` it is decided once for the run, and a part that then cannot use the GPU stops
 the run with the reason. The reconstruction of the map is the exception, also under `mlx=yes`: when the card's memory
 cannot hold it, as for the final map at a large box on a smaller card, it runs on the CPU while the parts keep the GPU,
 and the log gives the memory it needed and the memory the card had. Leave `nthr`
 out and the cores are divided evenly over the parts; cores the division leaves over stay unused, so that every part
-runs at the same speed. `ncpus` caps the CPU threads of the whole run and `ngpus` the GPUs;
+runs at the same speed. `solve2D_chunks` runs no more chunks at once on the GPU than its memory holds, whatever
+`nchunks_in_parallel` asks for. `ncpus` caps the CPU threads of the whole run and `ngpus` the GPUs;
 `simple_exec prg=info_machine ncpus=8 ngpus=0` prints what a run would be allowed.
 
 The GPU route has been measured on Apple silicon only; it is not validated on NVIDIA cards, where `mlx=auto` is not

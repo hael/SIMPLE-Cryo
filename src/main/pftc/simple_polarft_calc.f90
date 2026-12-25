@@ -267,6 +267,7 @@ type :: polarft_calc
     procedure          :: match
     procedure          :: match_hold
     procedure          :: match_residuals
+    procedure          :: match_inplane_rows
     procedure          :: expect_held
     procedure          :: match_has_ref
     procedure          :: set_ptcls_held
@@ -1348,13 +1349,14 @@ interface
     end function describe_matcher
 
     module subroutine load_matcher( self, nrefs, irefs, nspace, nstates, nper, projs_ns, sigma_px, radius_disk, status, message,&
-        &state_cut )
+        &state_cut, window_pool )
         class(polarft_calc),           intent(inout) :: self
         integer,                       intent(in)    :: nrefs, irefs(nrefs), nspace, nstates, nper, projs_ns
         real,                          intent(in)    :: sigma_px, radius_disk
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
         real,             optional,    intent(in)    :: state_cut
+        integer,          optional,    intent(in)    :: window_pool
     end subroutine load_matcher
 
     module function match_lattice( self, imap ) result( lattice )
@@ -1381,6 +1383,14 @@ interface
         integer,                       intent(in)    :: n, iptcls(n)
         class(gpu_array), allocatable, intent(inout) :: pft, ctf
     end subroutine match_hold
+
+    module subroutine match_inplane_rows( self, pft, ctf, nkh, n, slots, iptcls, irefs, shifts, rows )
+        class(polarft_calc), intent(inout) :: self
+        class(gpu_array),    intent(in)    :: pft, ctf
+        integer,             intent(in)    :: nkh, n, slots(n), iptcls(n), irefs(n)
+        real(sp),            intent(in)    :: shifts(2,n)
+        real(sp),            intent(out)   :: rows(self%nrots,n)
+    end subroutine match_inplane_rows
 
     module subroutine expect_held( self, nheld, held_bytes )
         class(polarft_calc), intent(inout) :: self

@@ -57,7 +57,13 @@ contains
                 ! neighbourhood size
                 if(nrefs_coarse_eval > s2D%snhc_nrefs_bound) exit
                 if( s2D%cls_pops(iref) == 0 )cycle
-                ! In-plane sampling
+                ! In-plane sampling; where the matching device scored the batch, the class's best rotation from its row
+                if( self%s%card_row(iref, inpl_corr, inpl_ind) )then
+                    call self%s%store_solution(iref, inpl_ind, inpl_corr)
+                    cycle
+                endif
+                ! a particle on the device has no score but its rows'
+                if( self%s%b_ptr%pftc%ptcls_held() ) cycle
                 if( l_prob_objfun )then
                     if( self%s%l_sh_first )then
                         call self%s%b_ptr%pftc%gen_prob_power_objfun_val(iref, self%s%iptcl, self%s%xy_first,&

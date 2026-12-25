@@ -427,6 +427,7 @@ contains
         call cline_solve2D%set('ncls',                          ncls)
         if( system_name == '6vxx' ) call cline_solve2D%set('gold_std_stage', GOLD_STD_2D_6VXX)
         call cline_solve2D%set('nthr',                          NTHR)
+        call cline_solve2D%copy_arg(cline, 'mlx')
         call xsolve2D%execute(cline_solve2D)
         call cline_solve2D%kill()
         call update_project_path

@@ -2,10 +2,9 @@
 module simple_strategy2D_srch
 use simple_core_module_api, only: dp
 use simple_pftc_srch_api
-use simple_strategy2D_alloc,   only: prep_strategy2D_thread, s2D, is_fresh_2D_start
+use simple_strategy2D_alloc,   only: prep_strategy2D_thread, s2D, is_fresh_2D_start, keyed_populated_class
 use simple_eul_prob_tab2D,     only: eul_prob_tab2D
-use simple_eul_prob_tab_utils, only: record_shift_state, prob_rnd_scope, prob_insert_inpl
-use simple_rnd,                only: rnd_keyed_int, rnd_draw_key, RND_FAM_ASSIGN
+use simple_eul_prob_tab_utils, only: record_shift_state, prob_insert_inpl
 use simple_pftc_shsrch_grad,   only: pftc_shsrch_grad
 use simple_shiftmap_srch,      only: shiftmap_srch
 use simple_builder,            only: builder
@@ -64,6 +63,7 @@ type strategy2D_srch
     procedure          :: inpl_srch_peaks
     procedure, private :: map_srch
     procedure          :: store_solution
+    procedure          :: card_row
     procedure          :: note_origin_best
     procedure          :: assign_ori
     procedure          :: kill
@@ -123,8 +123,9 @@ contains
     subroutine prep4srch( self, os )
         class(strategy2D_srch), intent(inout) :: self
         class(oris),            intent(inout) :: os
-        real    :: corrs(self%nrots)
-        logical :: has_been_searched
+        real    :: corrs(self%nrots), held_corr
+        integer :: held_rot
+        logical :: has_been_searched, l_scored
         self%nrefs_eval = 0
         self%nsolns     = 0
         self%ithr       = omp_get_thread_num() + 1
@@ -159,11 +160,29 @@ contains
         self%best_class = self%prev_class
         self%best_rot   = self%prev_rot
         ! calculate previous best corr (treshold for better)
-        call self%b_ptr%pftc%gen_objfun_vals(self%prev_class, self%iptcl, [0.,0.], corrs)
-        if( self%p_ptr%cc_objfun == OBJFUN_CC )then
-            self%prev_corr  = max(0., corrs(self%prev_rot))
+        if( self%b_ptr%pftc%ptcls_held() )then
+            ! the particle is on the matching device, which scored the pose the search starts from; a class the
+            ! classic routes' stream picked here has its row's best score instead
+            corrs          = 0.
+            self%prev_corr = 0.
+            l_scored       = .false.
+            if( allocated(s2D%prev_corrs) )then
+                if( self%iptcl_batch >= 1 .and. self%iptcl_batch <= size(s2D%prev_corrs) )then
+                    l_scored = s2D%prev_corrs(self%iptcl_batch) >= 0. .and. self%prev_class == s2D%prev_classes(self%iptcl_batch)
+                endif
+            endif
+            if( l_scored )then
+                self%prev_corr = s2D%prev_corrs(self%iptcl_batch)
+            else if( self%card_row(self%prev_class, held_corr, held_rot) )then
+                self%prev_corr = held_corr
+            endif
         else
-            self%prev_corr  = corrs(self%prev_rot)
+            call self%b_ptr%pftc%gen_objfun_vals(self%prev_class, self%iptcl, [0.,0.], corrs)
+            if( self%p_ptr%cc_objfun == OBJFUN_CC )then
+                self%prev_corr  = max(0., corrs(self%prev_rot))
+            else
+                self%prev_corr  = corrs(self%prev_rot)
+            endif
         endif
         self%best_corr = self%prev_corr
         ! whether to search shifts first
@@ -189,20 +208,15 @@ contains
         endif
     contains
 
-        ! a populated class drawn uniformly until one is found: on the probabilistic routes keyed on the particle
-        ! (family ASSIGN with the pick's ordinal from 1; the assignment draw is ordinal 0), so the pick depends on
-        ! the particle and the iteration alone; on the classic routes the intrinsic stream, as before
+        ! a populated class drawn uniformly until one is found: on the probabilistic routes keyed on the particle,
+        ! so the pick depends on the particle and the iteration alone; on the classic routes the intrinsic stream
         subroutine pick_populated_class
-            integer :: ipick
-            ipick = 0
+            if( self%p_ptr%l_prob_align_mode )then
+                self%prev_class = keyed_populated_class(self%p_ptr%which_iter, self%iptcl, self%nrefs)
+                return
+            endif
             do
-                ipick = ipick + 1
-                if( self%p_ptr%l_prob_align_mode )then
-                    self%prev_class = rnd_keyed_int(rnd_draw_key(prob_rnd_scope(self%p_ptr%which_iter, .true.), &
-                        &self%iptcl, RND_FAM_ASSIGN, ordinal=ipick), self%nrefs)
-                else
-                    self%prev_class = irnd_uni(self%nrefs)
-                endif
+                self%prev_class = irnd_uni(self%nrefs)
                 if( s2D%cls_pops(self%prev_class) > 0 ) exit
             enddo
         end subroutine pick_populated_class
@@ -400,6 +414,23 @@ contains
         s2D%class_space_inplinds(ref,self%ithr) = inpl_ind
         s2D%class_space_corrs(   ref,self%ithr) = corr
     end subroutine store_solution
+
+    ! Class ref's best score over the rotations at the stored shift and the rotation that has it, from the rows the
+    ! matching device made of the particle's batch; false where the pass scored no batch there or the pair has no
+    ! valid row, and the caller scores the pair itself
+    logical function card_row( self, ref, corr, inpl_ind )
+        class(strategy2D_srch), intent(in)  :: self
+        integer,                intent(in)  :: ref
+        real,                   intent(out) :: corr
+        integer,                intent(out) :: inpl_ind
+        card_row = .false.
+        corr     = -1.
+        inpl_ind = 0
+        if( self%iptcl_batch < 1 .or. self%iptcl_batch > s2D%row_n ) return
+        corr     = s2D%row_corrs(ref, self%iptcl_batch)
+        inpl_ind = s2D%row_inpls(ref, self%iptcl_batch)
+        card_row = inpl_ind >= 1 .and. inpl_ind <= self%nrots .and. corr > 0.
+    end function card_row
 
     ! under the map, the stored shift's best over the rotations of class ref from a row the strategy scored
     ! (row at shift: kept only at the stored shift, the origin the map's cell refinement compares with, which

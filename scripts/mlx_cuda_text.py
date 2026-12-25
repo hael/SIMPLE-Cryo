@@ -28,7 +28,7 @@ import sys
 import tempfile
 
 DEVICE_GLOBS = ('src/main/mlx', 'src/main/pftc/mlx', 'src/main/image/mlx', 'src/main/volume/mlx', 'src/main/nu_filt/mlx',
-                'src/main/flex/mlx')
+                'src/main/flex/mlx', 'src/main/class/mlx')
 SHARED_DIR = 'src/main/mlx/mlx'
 CUDA_TYPES = {'float32': 'float', 'int32': 'int32_t', 'uint32': 'uint32_t', 'complex64': 'complex64_t',
               'int64': 'int64_t', 'bool': 'bool'}
@@ -49,7 +49,8 @@ INPUT_DTYPES = {
 }
 # and by name in the kernels of a family
 FAMILY_INT_INPUTS = {'simple_match_': ('dims', 'kmin', 'koff', 'map', 'ord', 'part', 'blk', 'gs', 'lst', 'sel'),
-                     'simple_prep_': ('dims',), 'simple_rec_': ('dims', 'bl', 'look', 'lat'), 'simple_nu_': ('dims',)}
+                     'simple_prep_': ('dims',), 'simple_rec_': ('dims', 'bl', 'look', 'lat'), 'simple_nu_': ('dims',),
+                     'simple_cavg_': ('dims', 'first')}
 
 
 def input_dtype(kernel, name):
@@ -655,6 +656,26 @@ def case_resid():
             'outputs': {'res': [NE, NK]}, 'grid': 64, 'group': 64}
 
 
+def case_inpl_shift():
+    PF, NK, NKH, T, NE = 6, 3, 4, 3, 5
+    pz = []
+    for e in range(NE):
+        pz += [float(e % T), 0., 0., 0.3 * e - 0.5, 0.2 - 0.1 * e, 1.5, 0., 0.]
+    return {'inputs': {'x': rnd([T, NKH, PF, 2], -1., 1., 75), 'ang': rnd([NK, PF, 2], -0.5, 0.5, 76), 'pz': ([NE, 8], pz),
+                       'dims': ints([PF, NK, NKH, NE, 0, 0, 0, 0])},
+            'outputs': {'xs': [NE, NK, PF, 2]}, 'grid': 128, 'group': 64}
+
+
+def case_inpl_rows():
+    PF, NK, NKH, T, R, NE = 6, 3, 4, 3, 4, 5
+    pz = []
+    for e in range(NE):
+        pz += [float(e % T), float((3 * e) % R), 0., 0., 0., 0.5 + 0.25 * e, 0., 0.]
+    return {'inputs': {'xs': rnd([NE, NK, PF, 2], -1., 1., 77), 'c': rnd([T, NKH, PF], 0., 1., 78), 'ref': rnd([R, NK, PF, 2], -1., 1., 79),
+                       'wk': ([8], [1., 0.7, 1.3, 0., 0., 0., 0., 0.]), 'pz': ([NE, 8], pz), 'dims': ints([PF, NK, NKH, NE, 0, 0, 0, 0])},
+            'outputs': {'rows': [NE, 2 * PF]}, 'grid': 64, 'group': 64}
+
+
 # ----- the preparation's and the insertion's kernels. A transform a kernel reads through a cast to floats is given
 # as floats, its last index the real and the imaginary part
 
@@ -803,6 +824,60 @@ def rec_window():
     return ([16], [0.27, -0.9, 1.1, -0.6, 0.2, -0.03, 0., 0., 0.43, -0.2, 0.05, -0.01, 0.002, -0.0003, 0., 0.])
 
 
+CSUM_N = 8
+
+
+def csum_planes(B):
+    """B planes' numbers: shift phases, a transfer function, the half."""
+    pl = []
+    for b in range(B):
+        pl += [0.2 * (b + 1), -0.15, 0.02, 0.9, 3.0e4, 400., 0.6, 0., 0.1, float(b % 3), float(b % 2), 0.]
+    return ([B, 12], pl)
+
+
+def csum_lut(R):
+    """A sample's table for both halves: frequency, angle and two weights, none in the last column."""
+    N = 2 * R
+    lut = []
+    for ih in range(2):
+        for h in range(R + 1):
+            for k in range(-R, R + 1):
+                inside = k < R and 4 * (h * h + k * k) <= 4 * R * R + 2 * R
+                lut += [(h * h + k * k) / float(N * N), math.atan2(k, h), (1. + 0.1 * ih) if inside else 0.,
+                        (0.5 + 0.2 * ih) if inside else 0.]
+    return ([2, R + 1, 2 * R + 1, 4], lut)
+
+
+def case_cavg_edge():
+    N, B = CSUM_N, 3
+    return {'inputs': {'y': rnd([B, N, N // 2 + 1, 2], -1., 1., 81), 'tab': rnd([N, N // 2 + 1, 2], -0.2, 0.2, 82),
+                       'dims': ints([N, B, 0, 0, 0, 0, 0, 0])},
+            'outputs': {'out': [64]}, 'grid': 64, 'group': 64}
+
+
+def case_cavg_planes():
+    N, B = CSUM_N, 3
+    R = N // 2
+    return {'inputs': {'y': rnd([B, N, R + 1, 2], -1., 1., 83), 'lut': csum_lut(R), 'pl': csum_planes(B),
+                       'edge': ([8], [0.03, -0.02, 0.01, 0., 0., 0., 0., 0.]), 'dims': ints([R, B, 0, 0, 0, 0, 0, 0])},
+            'outputs': {'out': [B, R + 1, 2 * R + 1, 3]}, 'grid': 64 * ((B * (2 * R + 1) * (R + 1) + 63) // 64), 'group': 64,
+            'ints': {'NPL': 12}}
+
+
+def case_cavg_gather():
+    N, B, NS = CSUM_N, 3, 4
+    R = N // 2
+    NPT = (R + 1) * N
+    # six poses in slot order: the plane, the slot, the rotation's cosine and sine, the weight
+    ps, first = [], [0, 2, 3, 3, 6, 0, 0, 0]
+    for q, (ip, c, ang, w) in enumerate([(0, 0, 0.3, 1.), (2, 0, 2.1, 0.5), (1, 1, 4.0, 0.7), (0, 3, 1.0, 1.),
+                                         (1, 3, 5.5, 0.25), (2, 3, 0., 0.75)]):
+        ps += [float(ip), float(c), math.cos(ang), math.sin(ang), w, 0., 0., 0.]
+    return {'inputs': {'acc': rnd([NS, NPT, 3], -0.1, 0.1, 84), 'pv': rnd([B, R + 1, 2 * R + 1, 3], -1., 1., 85),
+                       'ps': ([6, 8], ps), 'first': ints(first), 'w3': rec_window(), 'dims': ints([N, NS, 0, 0, 0, 0, 0, 0])},
+            'outputs': {'out': [NS, NPT, 3]}, 'grid': 64 * ((NPT * NS + 63) // 64), 'group': 64, 'ints': {'NPS': 8}}
+
+
 def case_rec_insert():
     R, n = REC_R, 2
     # two blocks of 8 by 8 by 4 voxels about the origin; a plane across the axes and a tilted one
@@ -922,6 +997,8 @@ CASES = {
     'simple_match_centre': [case_centre],
     'simple_match_fit': [lambda: case_fit(1), lambda: case_fit(3)],
     'simple_match_resid': [case_resid],
+    'simple_match_inpl_shift': [case_inpl_shift],
+    'simple_match_inpl_rows': [case_inpl_rows],
     'simple_match_terms': [case_terms],
     'simple_prep_norm': [case_prep_norm],
     'simple_prep_clip': [case_prep_clip],
@@ -941,6 +1018,9 @@ CASES = {
     'simple_rec_planes': [case_rec_planes],
     'simple_rec_insert': [case_rec_insert],
     'simple_rec_fold': [case_rec_fold],
+    'simple_cavg_edge': [case_cavg_edge],
+    'simple_cavg_planes': [case_cavg_planes],
+    'simple_cavg_gather': [case_cavg_gather],
     'simple_view_solve': [case_view_solve],
     'simple_nu_box': [lambda: case_nu_box(0, 1, 2), lambda: case_nu_box(1, 3, 2), lambda: case_nu_box(2, 4, 4)],
     'simple_nu_near': [lambda: case_nu_near(0, 2, 1), lambda: case_nu_near(1, 8, 1), lambda: case_nu_near(2, 1, 0)],
@@ -1011,7 +1091,7 @@ def compare(a, b):
 
 RUN_TOL = 1.e-5
 # the kernels whose guard the run's plant removes: their cases' grids are no multiples of their threadgroups
-GUARD_PLANTS = ('simple_match_half', 'simple_match_psum')
+GUARD_PLANTS = ('simple_match_half', 'simple_match_psum', 'simple_match_inpl_rows', 'simple_cavg_gather')
 # the kernel whose CUDA reading the run's plants change
 READING_PLANT = 'simple_match_spec'
 
@@ -1106,7 +1186,7 @@ def main(argv):
         # a case's CUDA text without the guard of its index: its last block runs past the grid
         for name in GUARD_PLANTS:
             k = next(k for k in kernels if k['name'] == name)
-            text = re.sub(r'if \((e(lem)?|r|bl) >= [^\n]*\) return;\n', '', k['cuda'], count=1)
+            text = re.sub(r'if \((e(lem)?|r|bl|c) >= [^\n]*\) return;\n', '', k['cuda'], count=1)
             st, _, log = run_text(dict(k, name=name + '_plant'), text, CASES[name][0](), cxx, work, 'cuda', False)
             print('%-40s %s' % (name + '_plant', 'THE PLANT RUNS' if text == k['cuda'] or st == 'ran'
                                 else 'stops, as planted: ' + log.strip()[:100]))

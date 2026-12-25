@@ -1,10 +1,9 @@
 !@descr: unit tests for the 2D probability tables: the pipeline's dense and sparse selection (simple_eul_prob_tab2D)
-! A batch of candidates for three particles and two classes goes through the pipeline's table (the thread buffers
-! the fill appends to, the batch's rows or candidate store, the per-particle draw from the tempered posterior at a
-! sharp temperature); the assignment must give each particle its best class, distance, in-plane index, peak count
-! and fraction: dense (refine=prob) and sparse (refine=prob_neigh). The draw on synthetic tables with ties, flat
-! and invalid rows at several temperatures and seeds. The posterior rows a student's teacher reads from a kept dense
-! batch, and the assignment from those rows.
+! Three particles and two classes through the pipeline's table (thread buffers, the batch's rows or candidate store,
+! the draw at a sharp temperature): each particle gets its best class, distance, in-plane index, peak count and
+! fraction, dense and sparse. The draw on synthetic tables with ties, flat and invalid rows. A student's teacher rows.
+! The fill on the matching device (the benchmark's fill harness): its stand-in against the host's fill, the GPU
+! against the stand-in, a class left out, refined poses against the host's kernel, a classic stage's score rows.
 module simple_eul_prob_tab2D_tester
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_core_module_api
@@ -17,9 +16,17 @@ use simple_type_defs,          only: ptcl_ref
 use simple_rnd,                only: seed_rnd_fixed, rnd_scope_key, rnd_draw_key, rnd_keyed, rnd_key, &
     &RND_PROG_REFINE2D, RND_PASS_ALIGN, RND_FAM_INPLQ, RND_FAM_ASSIGN
 use simple_test_utils
+use simple_compute_route,        only: gpu_route_built
+use simple_gpu_device,           only: gpu_device
+use simple_matcher_gpu_pass,     only: matcher_gpu_pass
+use simple_polar_matching_bench, only: polar_matching_bench, pmb_fill_result, compare_fill_results, kill_fill_result, &
+    &pmb_fill_closeness, fill_results_closeness, PMB_NDIFF, PMB_DEVICE_MATCH_HOST, PMB_DEVICE_MATCH_GPU, PMB_ROUTE_2D_DENSE,&
+    &PMB_ROUTE_2D_SPARSE
+use simple_polarft_calc,         only: shift_ptcl2ref
+use simple_strategy2D_alloc,     only: s2D, clean_strategy2D
 implicit none
 private
-public :: run_all_eul_prob_tab2D_tests
+public :: run_all_eul_prob_tab2D_tests, run_all_eul_prob_tab2D_match_tests, run_all_eul_prob_tab2D_match_matrix_tests
 #include "simple_local_flags.inc"
 
 type(parameters), target :: params
@@ -27,6 +34,17 @@ type(builder),    target :: build
 type(eul_prob_tab2D) :: table
 integer, parameter :: NPTCLS        = 3, NCLASSES = 2
 integer :: pinds(NPTCLS) = [10,20,30] ! project indices of the three particles
+! the matching device's harness: classes enough for several refined pairs a particle; the GPU's particles and team
+integer,          parameter :: NCLS_MATCH = 90, NCLS_MATCH_FAST = 40, NPTCLS_MATCH = 48, NTHR_MATCH = 4
+! the changed-draw rule's cap a table
+integer,          parameter :: CHANGED_PER_10000 = 10, CHANGED_SMALL = 2
+! float32 against double: the bound of a row no search touched against the host's, and of a refined pair's loss
+! against the host's kernel at the pair's pose
+double precision, parameter :: CLOSE_TOL = 2.d-6
+! the GPU's fill against the stand-in's: a refined shift and a shift width in pixels
+double precision, parameter :: SHIFT_TOL = 2.d-5, WIDTH_TOL = 3.d-3
+! a class's least loss from the device's row against the host's best score, in nats
+double precision, parameter :: ROW_TOL_NATS = 4.d-4
 
 contains
 
@@ -50,6 +68,319 @@ contains
         call table%kill
         call fix_test_seed()
     end subroutine run_all_eul_prob_tab2D_tests
+
+    ! the fast gate's cases of the tables on the matching device: its stand-in
+    subroutine run_all_eul_prob_tab2D_match_tests()
+        write(*,'(A)') '**** running all 2D table tests on the matching device ****'
+        call test_match_standin(PMB_ROUTE_2D_DENSE,  NCLS_MATCH_FAST, 6, .false.)
+        call test_match_standin(PMB_ROUTE_2D_SPARSE, NCLS_MATCH_FAST, 6, .false.)
+        call test_match_inactive_class(PMB_ROUTE_2D_DENSE)
+        call test_match_inactive_class(PMB_ROUTE_2D_SPARSE)
+        call test_match_refined_pose(PMB_ROUTE_2D_DENSE)
+        call test_match_refined_pose(PMB_ROUTE_2D_SPARSE)
+        call test_card_rows(PMB_DEVICE_MATCH_HOST, NCLS_MATCH_FAST, 12)
+        call fix_test_seed()
+    end subroutine run_all_eul_prob_tab2D_match_tests
+
+    ! the nightly matrix: the stand-in at the size the counts are judged at, and the GPU where this process can use one
+    subroutine run_all_eul_prob_tab2D_match_matrix_tests()
+        write(*,'(A)') '**** running all 2D table matrix tests on the matching device ****'
+        call test_match_standin(PMB_ROUTE_2D_DENSE,  NCLS_MATCH, NPTCLS_MATCH, .true.)
+        call test_match_standin(PMB_ROUTE_2D_SPARSE, NCLS_MATCH, NPTCLS_MATCH, .true.)
+        call test_match_gpu(PMB_ROUTE_2D_DENSE)
+        call test_match_gpu(PMB_ROUTE_2D_SPARSE)
+        call test_card_rows(PMB_DEVICE_MATCH_HOST, NCLS_MATCH, NPTCLS_MATCH)
+        if( gpu_usable() ) call test_card_rows(PMB_DEVICE_MATCH_GPU, NCLS_MATCH, NPTCLS_MATCH)
+        call fix_test_seed()
+    end subroutine run_all_eul_prob_tab2D_match_matrix_tests
+
+    ! whether this process can use a GPU with this build
+    logical function gpu_usable()
+        type(gpu_device) :: gpu
+        gpu_usable = .false.
+        if( .not. gpu_route_built() ) return
+        call gpu%new
+        gpu_usable = gpu%is_usable()
+        call gpu%kill
+    end function gpu_usable
+
+    ! A 2D table's fill on the matching device's stand-in against the host's fill, planted particles: the same classes
+    ! for every particle, an entry no search touched the host's. The searches differ by design: with particles enough
+    ! (l_judge) the device finds the planted class no less often and is worse by a nat on the window no more often
+    subroutine test_match_standin( route, ncls, nptcls, l_judge )
+        integer, intent(in) :: route, ncls, nptcls
+        logical, intent(in) :: l_judge
+        class(polar_matching_bench), allocatable, target :: bench
+        type(pmb_fill_result) :: cpu, card
+        character(len=48)     :: label
+        real                  :: best_cpu, best_card, dnats, worst
+        integer               :: i, icls, nboth, nonly_cpu, nonly_card, nrows, nchanged, nrefined, nworse(2), nbetter(2), nkind(2)
+        integer               :: ntrue(2), ik, itrue, nother
+        logical               :: l_cpu, l_card, l_sparse
+        l_sparse = route == PMB_ROUTE_2D_SPARSE
+        write(label,'(A,I0,A,I0,A)') trim(merge('sparse', 'dense ', l_sparse))//', ', ncls, ' classes, ', nptcls, ' particles'
+        write(*,'(A)') 'test_match_standin: '//trim(label)
+        allocate(bench)
+        call bench%new(ncls, 1, nptcls, 1, .true., .false., .false., 0, fills_route=route, device=PMB_DEVICE_MATCH_HOST,&
+            &small=.true., planted=.true.)
+        call bench%run_fill(1, nptcls, 1, cpu)
+        call bench%run_fill(1, nptcls, 1, card, l_flow=.true.)
+        nboth = 0; nonly_cpu = 0; nonly_card = 0; nrows = 0; nchanged = 0; nrefined = 0; nworse = 0; nbetter = 0; nkind = 0
+        ntrue = 0; worst = 0.; nother = 0
+        do i = 1, cpu%nptcls
+            best_cpu  = huge(best_cpu)
+            best_card = huge(best_card)
+            do icls = 1, cpu%nrefs
+                if( cpu%inpls(icls,i) > 0 .and. card%inpls(icls,i) > 0 )then
+                    nboth     = nboth + 1
+                    best_cpu  = min(best_cpu,  cpu%dists(icls,i))
+                    best_card = min(best_card, card%dists(icls,i))
+                    ! an entry with a shift is a refined one: the sparse harness gathers zero for the others
+                    if( l_sparse )then
+                        l_cpu  = any(cpu%shifts(:,icls,i)  /= 0.)
+                        l_card = any(card%shifts(:,icls,i) /= 0.)
+                    else
+                        l_cpu  = all(cpu%shifts(:,icls,i)  < huge(1.))
+                        l_card = all(card%shifts(:,icls,i) < huge(1.))
+                    endif
+                    if( l_card ) nrefined = nrefined + 1
+                    if( mod(i,2) == 0 .and. l_cpu .and. .not. l_card ) nother = nother + 1
+                    if( l_cpu .or. l_card ) cycle
+                    nrows = nrows + 1
+                    if( cpu%inpls(icls,i) /= card%inpls(icls,i) )then
+                        nchanged = nchanged + 1
+                    else
+                        worst = max(worst, abs(cpu%dists(icls,i) - card%dists(icls,i)) / max(1., cpu%dists(icls,i)))
+                    endif
+                else if( cpu%inpls(icls,i) > 0 )then
+                    nonly_cpu = nonly_cpu + 1
+                else if( card%inpls(icls,i) > 0 )then
+                    nonly_card = nonly_card + 1
+                endif
+            enddo
+            ! the harness's even particles search the window, its odd ones, not yet centred, the disk
+            ik        = merge(1, 2, mod(i,2) == 0)
+            nkind(ik) = nkind(ik) + 1
+            dnats     = (best_card - best_cpu) * cpu%temps(i)
+            if( dnats >  1. ) nworse(ik)  = nworse(ik)  + 1
+            if( dnats < -1. ) nbetter(ik) = nbetter(ik) + 1
+            ! the planted class, as the harness plants it
+            itrue = 1 + mod(7 * i, cpu%nrefs)
+            if( minloc(cpu%dists(:,i),  dim=1) == itrue ) ntrue(1) = ntrue(1) + 1
+            if( minloc(card%dists(:,i), dim=1) == itrue ) ntrue(2) = ntrue(2) + 1
+        enddo
+        write(*,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,I0)') '    entries of both ', nboth, ', of the host''s fill alone ', nonly_cpu,&
+            &', of the device''s alone ', nonly_card, '; no search touched ', nrows, ', other draws ', nchanged,&
+            &', largest loss difference ', worst, '; refined on the device ', nrefined
+        write(*,'(A,2(I0,A,I0,A,I0,A),I0,A,I0)') '    best entry worse, better by a nat: window ', nworse(1), ', ', nbetter(1), ' of ',&
+            &nkind(1), '; disk ', nworse(2), ', ', nbetter(2), ' of ', nkind(2), '; best entry is the planted class: host ',&
+            &ntrue(1), ', device ', ntrue(2)
+        write(*,'(A,I0)') '    window particles'' entries the host refined and the device did not ', nother
+        call assert_true(all(cpu%temps == card%temps), 'the temperatures are the host''s; '//trim(label))
+        call assert_true(nboth > 0 .and. nrows > 0, 'entries were drawn; '//trim(label))
+        call assert_true(nrefined > cpu%nptcls, 'every fitted pair that beats its entry is taken, more than one a particle; '//trim(label))
+        call assert_int(0, nonly_cpu + nonly_card, 'both fills hold the same classes for every particle; '//trim(label))
+        call assert_true(10000 * (nchanged - CHANGED_SMALL) <= CHANGED_PER_10000 * nrows,&
+            &'an entry no search touched has the host''s drawn rotation but for the changed-draw rule; '//trim(label))
+        call assert_true(dble(worst) <= CLOSE_TOL, 'and its loss within float32; '//trim(label))
+        ! the device writes every search that beats the drawn loss, the host those that beat the origin's best as well
+        if( l_sparse ) call assert_true(nother <= CHANGED_SMALL,&
+            &'a window particle''s shifts are searched at the host''s classes, its best by the drawn loss; '//trim(label))
+        if( l_judge )then
+            call assert_true(nworse(1) <= nbetter(1), 'on the window the best entry is worse by a nat for no more particles than better; '//trim(label))
+            ! the sparse fills search the same classes: their finds differ by the searches alone
+            call assert_true(ntrue(2) + merge(CHANGED_SMALL, 0, l_sparse) >= ntrue(1),&
+                &'the best entry is the planted class for no fewer particles than the host''s; '//trim(label))
+        endif
+        call kill_fill_result(cpu)
+        call kill_fill_result(card)
+        call bench%kill
+        deallocate(bench)
+    end subroutine test_match_standin
+
+    ! A 2D table's fill on the GPU's matching device (skipped without a usable one): the same bytes at one thread,
+    ! again and at a team. Against the stand-in's table: the host's temperatures and seeds, draws within the
+    ! changed-draw rule, the same refined entries and classes but for CHANGED_SMALL, numbers within the 3D fill's bounds
+    subroutine test_match_gpu( route )
+        integer, intent(in) :: route
+        class(polar_matching_bench), allocatable, target :: bench
+        type(pmb_fill_result)    :: host, one, again, team
+        type(pmb_fill_closeness) :: close
+        character(len=16)        :: label
+        integer                  :: ndiff(PMB_NDIFF)
+        label = merge('sparse', 'dense ', route == PMB_ROUTE_2D_SPARSE)
+        if( .not. gpu_usable() )then
+            write(*,'(A)') 'test_match_gpu, '//trim(label)//': skipped, no usable GPU in this build'
+            return
+        endif
+        write(*,'(A)') 'test_match_gpu, '//trim(label)
+        allocate(bench)
+        call bench%new(NCLS_MATCH, 1, NPTCLS_MATCH, NTHR_MATCH, .true., .false., .false., 0, fills_route=route,&
+            &device=PMB_DEVICE_MATCH_HOST, small=.true., planted=.true.)
+        call bench%run_fill(1, NPTCLS_MATCH, 1, host, l_flow=.true.)
+        call bench%kill
+        call bench%new(NCLS_MATCH, 1, NPTCLS_MATCH, NTHR_MATCH, .true., .false., .false., 0, fills_route=route,&
+            &device=PMB_DEVICE_MATCH_GPU, small=.true., planted=.true.)
+        call bench%run_fill(1, NPTCLS_MATCH, 1, one, l_flow=.true.)
+        call bench%run_fill(1, NPTCLS_MATCH, 1, again, l_flow=.true.)
+        call bench%run_fill(NTHR_MATCH, NPTCLS_MATCH, 1, team, l_flow=.true.)
+        call compare_fill_results(one, again, ndiff)
+        call assert_true(all(ndiff == 0), 'the GPU''s table is the same bytes when run again; '//trim(label))
+        call compare_fill_results(one, team, ndiff)
+        call assert_true(all(ndiff == 0), 'the GPU''s table is the same bytes at one thread and at a team; '//trim(label))
+        call compare_fill_results(host, one, ndiff)
+        call fill_results_closeness(host, one, close)
+        write(*,'(A,7(1X,I0),A,I0)') '    GPU against stand-in, entries differing (dists inpls shifts temps seeds assignment extras):',&
+            &ndiff, ' of ', host%nentries
+        write(*,'(A,4(1X,ES9.2),A,3(1X,I0))') '    largest differences (distance, refined shift, assignment, width):', close%dist, close%shift,&
+            &close%assign, close%width, '; refined in one only, other class, other rotation assigned', close%nrows_refine,&
+            &close%nassign_ref, close%nassign_inpl
+        call assert_true(ndiff(4) == 0 .and. ndiff(5) == 0, 'temperatures and seeds are the host''s on either device; '//trim(label))
+        call assert_true(close%nrows_inpl <= CHANGED_SMALL + (CHANGED_PER_10000 * host%nentries) / 10000,&
+            &'the entries that differ between the devices are within the changed-draw rule''s cap; '//trim(label))
+        call assert_true(close%nrows_refine <= CHANGED_SMALL, 'the devices refine the same pairs; '//trim(label))
+        call assert_true(close%nassign_ref + close%nassign_inpl <= CHANGED_SMALL, 'the devices assign the same classes; '//trim(label))
+        call assert_true(max(close%dist, close%assign) <= CLOSE_TOL, 'distances and assignments agree within 2e-6; '//trim(label))
+        call assert_true(close%shift <= SHIFT_TOL .and. close%width <= WIDTH_TOL,&
+            &'refined shifts within 2e-5 pixels and widths within 3e-3; '//trim(label))
+        call kill_fill_result(host)
+        call kill_fill_result(one)
+        call kill_fill_result(again)
+        call kill_fill_result(team)
+        call bench%kill
+        deallocate(bench)
+    end subroutine test_match_gpu
+
+    ! A class the table leaves out is not scored on the matching device: no particle holds an entry of it and none is
+    ! assigned to it, while every other class keeps its entries
+    subroutine test_match_inactive_class( route )
+        integer, intent(in) :: route
+        integer,                     parameter           :: NP = 6, KOUT = 7
+        class(polar_matching_bench), allocatable, target :: bench
+        type(pmb_fill_result) :: whole, cut
+        character(len=16)     :: label
+        integer               :: i, nkept
+        label = merge('sparse', 'dense ', route == PMB_ROUTE_2D_SPARSE)
+        write(*,'(A)') 'test_match_inactive_class, '//trim(label)
+        allocate(bench)
+        call bench%new(NCLS_MATCH_FAST, 1, NP, 1, .true., .false., .false., 0, fills_route=route, device=PMB_DEVICE_MATCH_HOST,&
+            &small=.true., planted=.true.)
+        call bench%run_fill(1, NP, 1, whole, l_flow=.true.)
+        call bench%run_fill(1, NP, 1, cut,   l_flow=.true., inactive=KOUT)
+        nkept = 0
+        do i = 1, NP
+            nkept = nkept + count(cut%inpls(:,i) > 0)
+        enddo
+        call assert_true(any(whole%inpls(KOUT,:) > 0), 'the class has entries while the table holds it; '//trim(label))
+        call assert_int(0, count(cut%inpls(KOUT,:) > 0), 'a class left out has no entry; '//trim(label))
+        call assert_int(0, count(cut%assign_ref == KOUT), 'and no particle is assigned to it; '//trim(label))
+        call assert_true(nkept > 0 .and. all(cut%assign_ref >= 1), 'the other classes keep their entries and every particle a class; '//trim(label))
+        call kill_fill_result(whole)
+        call kill_fill_result(cut)
+        call bench%kill
+        deallocate(bench)
+    end subroutine test_match_inactive_class
+
+    ! The poses a table takes from the matching device are the host's: the host's kernel at a refined entry's class,
+    ! rotation and shift (the shift in the particle's axes, turned to the class's at the rotation) gives the entry's
+    ! loss
+    subroutine test_match_refined_pose( route )
+        integer, intent(in) :: route
+        integer,                     parameter           :: NP = 12
+        class(polar_matching_bench), allocatable, target :: bench
+        class(parameters),           pointer             :: p
+        class(builder),              pointer             :: b
+        type(pmb_fill_result) :: card
+        character(len=16)     :: label
+        real                  :: sh_kernel(2), dist_at, worst
+        integer               :: i, icls, npose
+        logical               :: l_refined
+        label = merge('sparse', 'dense ', route == PMB_ROUTE_2D_SPARSE)
+        write(*,'(A)') 'test_match_refined_pose, '//trim(label)
+        allocate(bench)
+        call bench%new(NCLS_MATCH_FAST, 1, NP, 1, .true., .false., .false., 0, fills_route=route,&
+            &device=PMB_DEVICE_MATCH_HOST, small=.true., planted=.true.)
+        call bench%run_fill(1, NP, 1, card, l_flow=.true.)
+        call bench%get_toolbox(p, b)
+        npose = 0
+        worst = 0.
+        do i = 1, NP
+            do icls = 1, card%nrefs
+                ! an entry with a shift is a refined one: the sparse harness gathers zero for the others
+                if( card%inpls(icls,i) < 1 ) cycle
+                if( route == PMB_ROUTE_2D_SPARSE )then
+                    l_refined = any(card%shifts(:,icls,i) /= 0.)
+                else
+                    l_refined = all(card%shifts(:,icls,i) < huge(1.))
+                endif
+                if( .not. l_refined ) cycle
+                sh_kernel = shift_ptcl2ref(card%shifts(:,icls,i), b%pftc%get_rot(card%inpls(icls,i)))
+                call b%pftc%gen_euclid_val_at(icls, i, sh_kernel, card%inpls(icls,i), dist_at)
+                npose = npose + 1
+                worst = max(worst, abs(dist_at - card%dists(icls,i)) / max(1., dist_at))
+            enddo
+        enddo
+        write(*,'(A,I0,A,ES9.2)') '    refined entries ', npose, ', largest difference from the host''s kernel at the entry''s pose ', worst
+        call assert_true(npose > 0, 'the device refined pairs; '//trim(label))
+        call assert_true(dble(worst) <= CLOSE_TOL, 'a refined entry''s loss is the host''s at its class, rotation and shift; '//trim(label))
+        call kill_fill_result(card)
+        call bench%kill
+        deallocate(bench)
+    end subroutine test_match_refined_pose
+
+    ! The rows a classic stage without shifts reads its classes' scores from, through the pass from the device of
+    ! kind device, for a batch whose halves are interleaved: against the host's row of the pair, the score and the
+    ! host's score at the row's rotation within the bound of a least loss in nats
+    subroutine test_card_rows( device, ncls, nptcls )
+        use simple_eul_prob_tab_utils, only: posterior_temperature
+        integer, intent(in) :: device, ncls, nptcls
+        class(polar_matching_bench), allocatable, target :: bench
+        class(matcher_gpu_pass),     allocatable         :: pass
+        class(parameters),           pointer             :: p
+        class(builder),              pointer             :: b
+        real,                        allocatable         :: corrs(:)
+        integer,                     allocatable         :: pinds_b(:)
+        character(len=16) :: label
+        real(dp)          :: worst_score, worst_rot, temp
+        integer           :: i, icls, nbad
+        label = merge('GPU     ', 'stand-in', device == PMB_DEVICE_MATCH_GPU)
+        write(*,'(A,I0,A,I0,A)') 'test_card_rows, '//trim(label)//', ', ncls, ' classes, ', nptcls, ' particles'
+        allocate(bench, pass)
+        call bench%new(ncls, 1, nptcls, 1, .true., .false., .false., 0, fills_route=PMB_ROUTE_2D_DENSE, device=device,&
+            &small=.true., planted=.true.)
+        call bench%get_toolbox(p, b)
+        pinds_b = [(i, i = 1, nptcls)]
+        allocate(corrs(b%pftc%get_nrots()))
+        pass%l_rows = .true.
+        call pass%load_rows2D(p, b%pftc, nptcls)
+        call assert_true(pass%l_rows, 'the device takes the search''s classes; '//trim(label))
+        call pass%score_rows2D(b%pftc, pinds_b)
+        call assert_int(nptcls, s2D%row_n, 'the batch''s rows are in the search''s state; '//trim(label))
+        worst_score = 0.d0
+        worst_rot   = 0.d0
+        nbad        = 0
+        do i = 1, nptcls
+            temp = real(posterior_temperature(b%pftc%wsqsum_ptcl_now(i), b%pftc%get_pftsz()), dp)
+            do icls = 1, ncls
+                call b%pftc%gen_objfun_vals(icls, i, [0.,0.], corrs)
+                if( s2D%row_inpls(icls,i) < 1 .or. s2D%row_inpls(icls,i) > size(corrs) .or. .not. (s2D%row_corrs(icls,i) > 0.) )then
+                    nbad = nbad + 1
+                    cycle
+                endif
+                worst_score = max(worst_score, temp * abs(log(real(maxval(corrs), dp)) - log(real(s2D%row_corrs(icls,i), dp))))
+                worst_rot   = max(worst_rot,   temp * (log(real(maxval(corrs), dp)) - log(real(corrs(s2D%row_inpls(icls,i)), dp))))
+            enddo
+        enddo
+        write(*,'(A,2(1X,ES9.2),A,I0)') '    largest differences in nats (the score from the host''s best, the host''s score at the row''s&
+            & rotation from its best):', worst_score, worst_rot, '; pairs without a row ', nbad
+        call assert_int(0, nbad, 'every pair has a row; '//trim(label))
+        call assert_true(worst_score <= ROW_TOL_NATS, 'a class''s score from the device is the host''s best over the rotations; '//trim(label))
+        call assert_true(worst_rot <= ROW_TOL_NATS, 'and its rotation has the host''s best score; '//trim(label))
+        call pass%kill
+        call clean_strategy2D
+        call bench%kill
+        deallocate(bench, pass, corrs, pinds_b)
+    end subroutine test_card_rows
 
     ! the dense posterior draw on a synthetic table of 150 particles and 20 classes with ties (a flat particle,
     ! identical particles, a class tie at the minimum, invalid distances): at a huge temperature every particle with a unique finite minimum takes its

@@ -444,20 +444,28 @@ contains
     !  averages need; omit it to skip both the buffer and the copy. They are the full-size originals, or the
     !  Fourier-cropped particles when crop_sums asks for them (sized box_crop by the caller).
     subroutine build_batch_particles2D( params, build, nptcls_here, pinds, reads, ptcl_match_imgs, &
-        &ptcl_match_imgs_pad, ptcl_imgs, crop_sums )
+        &ptcl_match_imgs_pad, ptcl_imgs, crop_sums, ptcls )
         use simple_imgarr_utils, only: alloc_imgarr, dealloc_imgarr
-        class(parameters),        intent(in)    :: params
-        class(builder),           intent(inout) :: build
-        integer,                  intent(in)    :: nptcls_here
-        integer,                  intent(in)    :: pinds(nptcls_here)
-        class(ptcl_read_session), intent(inout) :: reads     ! the read session of the pass
-        class(image),             intent(inout) :: ptcl_match_imgs(:)
-        class(image),             intent(inout) :: ptcl_match_imgs_pad(:)
-        class(image), optional,   intent(inout) :: ptcl_imgs(nptcls_here)
-        logical,      optional,   intent(in)    :: crop_sums ! cropped particles, made in memory (crop_particles2D)
+        class(parameters),              intent(in)    :: params
+        class(builder),                 intent(inout) :: build
+        integer,                        intent(in)    :: nptcls_here
+        integer,                        intent(in)    :: pinds(nptcls_here)
+        class(ptcl_read_session),       intent(inout) :: reads     ! the read session of the pass
+        class(image),                   intent(inout) :: ptcl_match_imgs(:)
+        class(image),                   intent(inout) :: ptcl_match_imgs_pad(:)
+        class(image),         optional, intent(inout) :: ptcl_imgs(nptcls_here)
+        logical,              optional, intent(in)    :: crop_sums ! cropped particles, made in memory (crop_particles2D)
+        class(gpu_ptcl_flow), optional, intent(inout) :: ptcls     ! present: the particles are prepared on the card and stay there
         type(image), allocatable :: crop_work(:)
         integer :: iptcl_batch, iptcl, ithr, pdim_interp(3), nthr_team, ihalf
         logical :: l_keep_raw, l_crop_mem
+        if( present(ptcls) )then
+            ! the raw images go up once: the polar transforms and the observations stay on the card
+            call reads%read(params, build, nptcls_here, pinds, [1,nptcls_here])
+            call build%pftc%reallocate_ptcls(nptcls_here, pinds)
+            call polarize_batch_on_card(params, build, nptcls_here, pinds, .false., build%imgbatch(:nptcls_here), ptcls)
+            return
+        endif
         l_keep_raw = present(ptcl_imgs)
         ! With crop_sums ptcl_imgs receives the Fourier-cropped particle rather than the
         ! full-size original, so callers that pass it must have sized it at box_crop and

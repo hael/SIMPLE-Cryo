@@ -9,10 +9,12 @@ use simple_strategy2D_alloc,          only: clean_strategy2D, prep_strategy2D_ba
     s2D, set_strategy2D_stoch_bound, is_fresh_2D_start, prep_strategy2D_inpl_bank
 use simple_builder,                   only: builder
 use simple_qsys_funs,                 only: qsys_declare_part_finished
-use simple_syslib,                    only: get_peak_rss_bytes, get_node_mem_in_use_bytes
+use simple_syslib,                    only: get_peak_rss_bytes, get_node_mem_in_use_bytes, memory_sample, get_current_footprint_bytes
+use simple_memory_monitor,            only: mem_span_begin, mem_span_end
 use simple_matcher_ptcl_io,           only: ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since, &
     &write_ptcl_read_bench_context, ptcl_read_session
 use simple_master_layout,             only: ptcl_buffer_budget
+use simple_allocation_record,         only: allocation_record
 use simple_eul_prob_tab_utils,        only: prob_readout, prob_readout_fname, write_prob_readout, PROB_READOUT_2D_DENSE, &
     &prob_fill_profile, write_fill_profile_bench, &
     &PROB_READOUT_2D_SPARSE, prob_insert_inpl
@@ -37,6 +39,10 @@ use simple_strategy2D_tseries,        only: strategy2D_tseries
 use simple_eul_prob_tab2D,            only: eul_prob_tab2D
 use simple_shiftmap_srch,             only: setup_shiftmap_srch
 use simple_matcher_2Dprep,            only: ptcl_on_disk
+use simple_matcher_gpu_pass,          only: matcher_gpu_pass
+use simple_gpu_array_device,          only: gpu_array
+use simple_cavg_sum_device,           only: cavg_sum_setup
+use simple_gpu_device,                only: release_gpu_cache
 implicit none
 
 public :: refine2D_exec
@@ -77,6 +83,7 @@ contains
         integer,                   allocatable :: pinds(:), batches(:,:)
         type(eul_prob_tab2D),      target      :: eulprob_obj_part
         type(prob_insert_inpl),    target      :: inpl_ins
+        class(matcher_gpu_pass),   allocatable :: gpu_pass
         integer,                   allocatable :: pinds_glob(:)
         real(dp),                  allocatable :: ts_thr(:)
         type(image),               allocatable :: ptcl_imgs(:), ptcl_match_imgs(:), ptcl_match_imgs_pad(:)
@@ -87,6 +94,11 @@ contains
         type(strategy2D_spec)   :: strategy2Dspec
         real                    :: frac_srch_space, neigh_frac
         logical                 :: l_map_classic
+        logical                 :: l_card      ! the pass's particles are prepared, scored and summed on the GPU
+        type(allocation_record) :: alloc       ! a planned part's allocation
+        logical                 :: l_alloc
+        type(memory_sample)     :: pass_sample ! a part's resident-set peak over its pass
+        integer(int64)          :: held_start  ! what the process holds when its pass starts
         integer                 :: iptcl, fnr, iptcl_map, iptcl_batch, ibatch, nptcls2update, inpl_mmax
         integer                 :: neff_nglob, neff_rank0
         integer                 :: batchsz_max, batchsz, nbatches, batch_start, batch_end, ithr, nthr_team
@@ -94,6 +106,7 @@ contains
         type(ptcl_read_counts)  :: reads0, reads_srch
         type(ptcl_read_session) :: reads
         integer(int64)          :: pipeline_bytes, pipeline_budget, fixed_bytes, particle_bytes
+        integer(int64)          :: gpu_cache_active, gpu_cache_left
         real(dp)                :: rt_startup, rt_alloc_ptcl_imgs2D, rt_prep_pftc_refs2D
         real(dp)                :: rt_build_batch_particles2D, rt_align, rt_cavg, rt_tot
         real(dp)                :: rt_cavg_interp_splat, rt_sigma2_write, rt_fill_tab, rt_assign
@@ -105,6 +118,9 @@ contains
         b_ptr => build
         call check_pass_team('refine2D_exec')
         call init_ctrl()
+        ! a resident lane runs many passes: its part's peak is the pass's, not the process's
+        held_start = max(0_int64, get_current_footprint_bytes())
+        if( p_ptr%l_distr_worker ) call mem_span_begin
         if( ctrl%do_bench )then
             t_startup = tic()
             t_tot     = t_startup
@@ -138,8 +154,11 @@ contains
         endif
         call set_strategy2D_stoch_bound(params%ncls, neigh_frac)
         call prepare_alignment_references(batchsz_max)
+        call open_gpu_pass()
         if( ctrl%do_bench ) rt_prep_pftc_refs2D = toc(t_prep_pftc_refs2D)
         call prep_strategy2D_glob(p_ptr, b_ptr%spproj, b_ptr%pftc%get_nrots(), neigh_frac)
+        ! a classic stage without shifts reads its classes' scores from the card, loaded once the classes are known
+        call gpu_pass%load_rows2D(p_ptr, b_ptr%pftc, batchsz_max)
         if( ctrl%l_pipeline ) call setup_inpl_insertion()
         ! the polar shift map of the classic modes under the key
         l_map_classic = p_ptr%l_centring .and. (.not. p_ptr%l_prob_align_mode) .and. trim(p_ptr%tseries) /= 'yes'
@@ -154,6 +173,8 @@ contains
                 call write_empty_readout()
             endif
         endif
+        ! after the loads: a pass whose search is on the GPU holds its particles and its class sums there
+        l_card = allocated(gpu_pass%ptcls)
         allocate(strategy2Dsrch(batchsz_max))
         if( ctrl%do_bench ) reads0 = ptcl_read_counts_now()
         call reads%new(p_ptr)
@@ -178,9 +199,15 @@ contains
             call build_batch_particles_local()
             if( ctrl%l_pipeline ) call pipeline_batch()
             if( ctrl%l_pipeline ) call inpl_ins%begin_batch()
+            ! the committed classes' in-plane rows of particles held on the GPU, for the in-plane insertion
+            if( ctrl%l_pipeline ) call gpu_pass%score_inpl_rows2D(p_ptr, b_ptr, eulprob_obj_part,&
+                &pinds(batch_start:batch_end), batch_start)
             call prep_strategy2D_batch( p_ptr, b_ptr%spproj, which_iter, batchsz, pinds(batch_start:batch_end), &
                 &l_order=.not. ctrl%l_prob_align )
             if( ctrl%do_bench ) t_align = tic()
+            call gpu_pass%score_rows2D(b_ptr%pftc, pinds(batch_start:batch_end))
+            ! on a pass of rows with its particles held on the GPU, the score each search starts from
+            if( .not. ctrl%l_pipeline ) call gpu_pass%score_start_poses2D(p_ptr, b_ptr, pinds(batch_start:batch_end))
             t_region = omp_get_wtime()
             ! Preserve initialized lifecycle flags and pointers in each thread's working objects. A particle's cost
             ! varies, so the schedule is dynamic: a particle is searched whole by one thread, so the order changes
@@ -202,7 +229,7 @@ contains
                 call strategy2Dsrch(iptcl_batch)%ptr%new(p_ptr, strategy2Dspec, b_ptr)
                 call strategy2Dsrch(iptcl_batch)%ptr%srch(b_ptr%spproj_field)
                 incr_shifts(:,iptcl_batch) = strategy2Dsrch(iptcl_batch)%ptr%s%best_shvec
-                if ( p_ptr%cc_objfun == OBJFUN_EUCLID ) then
+                if( p_ptr%cc_objfun == OBJFUN_EUCLID .and. .not. l_card )then
                     call b_ptr%spproj_field%get_ori(iptcl, orientation)
                     call orientation%set_shift(incr_shifts(:,iptcl_batch))
                     call b_ptr%esig%calc_sigma2(b_ptr%pftc, iptcl, orientation, 'class')
@@ -214,6 +241,8 @@ contains
             enddo
             !$omp end parallel do
             if( ctrl%l_pipeline ) call inpl_ins%end_batch(batchsz)
+            ! particles held on the GPU: the residuals at the committed poses are taken there
+            if( l_card .and. p_ptr%cc_objfun == OBJFUN_EUCLID ) call batch_residuals_on_card()
             wall_search = wall_search + (omp_get_wtime() - t_region)
             if( ctrl%do_bench )then
                 rt_align = rt_align + toc(t_align)
@@ -222,6 +251,11 @@ contains
             call restore_class_averages_for_batch()
             if( ctrl%do_bench ) rt_cavg = rt_cavg + toc(t_cavg)
         enddo
+        if( l_card )then
+            if( ctrl%do_bench ) t_cavg = tic()
+            call take_class_sums_from_card()
+            if( ctrl%do_bench ) rt_cavg = rt_cavg + toc(t_cavg)
+        endif
         if( ctrl%l_pipeline .and. nptcls2update > 0 )then
             if( ctrl%l_pipeline ) call report_inpl_counts()
             call eulprob_obj_part%close_assignment
@@ -247,8 +281,17 @@ contains
         l_frac = ctrl%l_frac_restore
         call b_ptr%esig%kill
         call b_ptr%pftc%kill
+        ! the pass's last use of the card is over: its session is closed; a resident lane returns the library's cache
+        ! when its part is done, a pass no lane runs returns it here
+        call gpu_pass%release
+        gpu_cache_active = -1_int64
+        gpu_cache_left   = -1_int64
+        if( .not. p_ptr%l_distr_worker .and. gpu_pass%on_gpu() ) call release_gpu_cache(gpu_cache_active, gpu_cache_left)
         call qsys_declare_part_finished(p_ptr, string('simple_strategy2D_matcher :: refine2D_exec'))
+        if( p_ptr%l_distr_worker ) pass_sample = mem_span_end()
         call maybe_write_bench(which_iter)
+        call gpu_pass%kill
+        deallocate(gpu_pass)
 
     contains
 
@@ -347,9 +390,19 @@ contains
         ! batches of the particles to update; a partition without any still runs the pass (no batch), which writes
         ! its orientations, sigma2 range and empty class sums with the references' centering offsets
         subroutine prepare_batches()
-            integer :: nthreads, preferred
+            integer :: nthreads, preferred, alloc_status
             pipeline_bytes = 0_int64
-            pipeline_budget = ptcl_buffer_budget(p_ptr, b_ptr%spproj)
+            ! a part of a planned layout takes its buffer's budget and its share of the GPU from its allocation record
+            l_alloc = .false.
+            if( p_ptr%l_distr_worker )then
+                call alloc%read_part(alloc_status)
+                l_alloc = alloc_status == 0
+            endif
+            if( l_alloc )then
+                pipeline_budget = ptcl_buffer_budget(p_ptr, b_ptr%spproj, alloc)
+            else
+                pipeline_budget = ptcl_buffer_budget(p_ptr, b_ptr%spproj)
+            endif
             if( nptcls2update < 1 )then
                 batchsz_max = 1
                 nbatches    = 0
@@ -399,11 +452,41 @@ contains
             endif
         end subroutine prepare_alignment_references
 
+        ! The pass's route and, on the GPU route, the matching device of its steps that have a form there: the
+        ! tables' fill on the map path, and the class scores of a classic stage without shifts, whose strategies
+        ! read a class's best rotation. Any other pass runs on the host and says so where the key asks for the card
+        subroutine open_gpu_pass()
+            type(cavg_sum_setup) :: csetup
+            logical              :: l_match_step, l_rows_step
+            l_match_step = .false.
+            l_rows_step  = .false.
+            if( p_ptr%cc_objfun == OBJFUN_EUCLID .and. .not. ctrl%l_stream .and. trim(p_ptr%tseries) /= 'yes' )then
+                l_match_step = ctrl%l_pipeline .and. p_ptr%l_doshift .and. p_ptr%l_centring
+                l_rows_step  = .not. ctrl%l_prob_align .and. .not. p_ptr%l_doshift .and. trim(ctrl%refine_flag) == 'snhc_smpl'
+            endif
+            allocate(gpu_pass)
+            if( l_alloc )then
+                call gpu_pass%new(p_ptr, b_ptr, l_match_step, .false., l_rows_step, .false., alloc)
+            else
+                call gpu_pass%new(p_ptr, b_ptr, l_match_step, .false., l_rows_step, .false.)
+            endif
+            ! a pass on the GPU keeps its particles there and sums its classes there: no mixed pairing
+            if( gpu_pass%l_match .or. gpu_pass%l_rows )then
+                call cavger_device_setup(csetup)
+                call gpu_pass%open_class_sums(b_ptr, csetup)
+            endif
+            if( trim(p_ptr%mlx) /= 'no' .and. .not. (l_match_step .or. l_rows_step) )then
+                write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//gpu_pass%route%describe()
+            endif
+        end subroutine open_gpu_pass
+
         ! the alignment context of the probabilistic pipeline: the part's table, the iteration's model from the
         ! complete incoming field, the assignment opened; the context's memory against the budget (bench file)
         subroutine begin_pipeline()
             call eulprob_obj_part%new_pipeline(p_ptr, b_ptr, pinds)
             call eulprob_obj_part%set_model_from_field
+            ! the GPU route of the table: the pass loaded on the calculator's matching device, the fill the device's
+            call gpu_pass%load_match2D(b_ptr, eulprob_obj_part)
             call eulprob_obj_part%open_assignment(nglob=neff_nglob, rank0=neff_rank0)
             if( pipeline_bytes > pipeline_budget )then
                 write(logfhandle,'(A,I0,A,I0,A)') 'WARNING: the alignment context (', pipeline_bytes, &
@@ -425,8 +508,9 @@ contains
 
         subroutine build_batch_particles_local()
             if( ctrl%do_bench ) t_build_batch_particles2D = tic()
+            ! particles of a pass on the GPU go there once (an unallocated flow is an absent argument)
             call build_batch_particles2D(p_ptr, b_ptr, batchsz, pinds(batch_start:batch_end), reads,&
-                &ptcl_match_imgs, ptcl_match_imgs_pad, ptcl_imgs, crop_sums=ctrl%l_crop_sums)
+                &ptcl_match_imgs, ptcl_match_imgs_pad, ptcl_imgs, crop_sums=ctrl%l_crop_sums, ptcls=gpu_pass%ptcls)
             if( ctrl%do_bench ) rt_build_batch_particles2D = rt_build_batch_particles2D + toc(t_build_batch_particles2D)
         end subroutine build_batch_particles_local
 
@@ -518,9 +602,20 @@ contains
             integer, pointer :: ent_n(:)
             real,    pointer :: ent_e3(:,:), ent_w(:,:)
             integer(timer_int_kind) :: t_update
+            real, allocatable :: pl(:,:), ps(:,:)
+            integer :: npose
             call cavger_transf_oridat(batchsz, pinds(batch_start:batch_end), updated_only=.true.)
             if( ctrl%do_bench ) t_update = tic()
-            if( ctrl%l_pipeline )then
+            if( l_card )then
+                ! the batch's observations are on the GPU: their poses go into the sums there
+                if( ctrl%l_pipeline )then
+                    call inpl_ins%get_view(ent_n, ent_e3, ent_w)
+                    call cavger_device_poses(batchsz, pl, npose, ps, ent_n, ent_e3, ent_w)
+                else
+                    call cavger_device_poses(batchsz, pl, npose, ps)
+                endif
+                call gpu_pass%ptcls%add_sums(batchsz, pl, npose, ps)
+            else if( ctrl%l_pipeline )then
                 call inpl_ins%get_view(ent_n, ent_e3, ent_w)
                 call cavger_update_sums(batchsz, ptcl_imgs(1:batchsz), ts_sums, wall_sums, ent_n, ent_e3, ent_w)
             else
@@ -528,6 +623,52 @@ contains
             endif
             if( ctrl%do_bench ) rt_cavg_interp_splat = rt_cavg_interp_splat + toc(t_update)
         end subroutine restore_class_averages_for_batch
+
+        ! the residuals of the batch's committed poses from the matching device, where its particles are held:
+        ! each particle's class at its grid rotation, the reference shifted by the search's increment
+        subroutine batch_residuals_on_card()
+            class(gpu_array), pointer     :: hpft, hctf
+            integer,          allocatable :: slots(:), ips(:), irefs(:), irots(:)
+            real,             allocatable :: shifts(:,:), resid(:,:)
+            type(ori) :: o
+            real      :: shvec(2)
+            integer   :: ib, ip, n, nheld, nkh, iref, irot, kf(2)
+            call gpu_pass%ptcls%batch_in_hand(hpft, hctf, nheld, nkh)
+            if( nheld /= batchsz ) THROW_HARD('the GPU holds another batch; refine2D_exec')
+            allocate(slots(batchsz), ips(batchsz), irefs(batchsz), irots(batchsz), shifts(2,batchsz))
+            n = 0
+            do ib = 1, batchsz
+                ip = pinds(batch_start + ib - 1)
+                if( b_ptr%spproj_field%get_state(ip) == 0 ) cycle
+                call b_ptr%spproj_field%get_ori(ip, o)
+                call o%set_shift(incr_shifts(:,ib))
+                call b_ptr%esig%residual_pose(b_ptr%pftc, o, 'class', iref, irot, shvec)
+                if( .not. b_ptr%pftc%match_has_ref(iref) ) THROW_HARD('a committed class is not on the matching device; refine2D_exec')
+                n           = n + 1
+                slots(n)    = ib
+                ips(n)      = ip
+                irefs(n)    = iref
+                irots(n)    = irot
+                shifts(:,n) = shvec
+            enddo
+            if( n > 0 )then
+                kf = b_ptr%pftc%get_kfromto()
+                allocate(resid(kf(1):kf(2),n))
+                call b_ptr%pftc%match_residuals(hpft, hctf, nkh, n, slots(1:n), ips(1:n), irefs(1:n), irots(1:n), shifts(:,1:n), resid)
+                do ib = 1, n
+                    call b_ptr%esig%take_residual(ips(ib), resid(:,ib))
+                enddo
+            endif
+            call o%kill
+        end subroutine batch_residuals_on_card
+
+        ! the pass's class sums come down from the GPU once and go into the class averager's
+        subroutine take_class_sums_from_card()
+            real, allocatable :: sums(:,:,:,:,:)
+            allocate(sums(3,p_ptr%box_crop/2+1,p_ptr%box_crop,2,p_ptr%ncls))
+            call gpu_pass%ptcls%fetch_sums(sums)
+            call cavger_take_device_sums(sums)
+        end subroutine take_class_sums_from_card
 
         subroutine cleanup_search_state(strategy2Dsrch, pinds, batches, eulprob_obj_part, orientation)
             type(strategy2D_per_ptcl), allocatable, intent(inout) :: strategy2Dsrch(:)
@@ -579,6 +720,21 @@ contains
             write(fnr,'(a,f0.3)') 'match2D peak RSS (GiB)              : ', peak_rss_gib
             write(fnr,'(a,i0)') 'match2D node memory in use (bytes)  : ', get_node_mem_in_use_bytes()
             write(fnr,'(a,l1)') 'match2D class sums from cropped particles : ', ctrl%l_crop_sums
+            write(fnr,'(a,a)')  'match2D compute route               : ', gpu_pass%route%describe()
+            write(fnr,'(a,l1)') 'match2D particles and class sums on the GPU : ', l_card
+            if( gpu_pass%on_gpu() )then
+                write(fnr,'(a,a)')  'match2D GPU budget                  : ', gpu_pass%budget%describe()
+                write(fnr,'(a,i0)') 'match2D GPU share (bytes)           : ', gpu_pass%budget%share_bytes()
+                write(fnr,'(a,i0)') 'match2D GPU tile (bytes)            : ', gpu_pass%budget%tile_bytes()
+                write(fnr,'(a,i0)') 'match2D GPU work share (bytes)      : ', gpu_pass%budget%work_bytes()
+                write(fnr,'(a,i0)') 'match2D GPU resident (bytes)        : ', gpu_pass%resident
+                write(fnr,'(a,i0)') 'match2D GPU cache after the pass (bytes): ', gpu_cache_left
+            endif
+            if( gpu_pass%l_rows )then
+                write(fnr,'(a,i0)')   'match2D class scores from the GPU   : ', gpu_pass%rows_scored
+                write(fnr,'(a,f0.3)') 'match2D GPU scoring wall (s)        : ', gpu_pass%rows_secs
+            endif
+            call gpu_pass%traffic%write_bench(fnr, 'match2D', wall=real(rt_tot, real64))
             call write_sigma2_bench_context(fnr, 'match2D', nptcls2update)
             call write_ptcl_read_bench_context(fnr, 'match2D search', reads_srch)
             write(fnr,'(a)') ''
@@ -615,7 +771,31 @@ contains
             if( ctrl%l_restore_cavgs ) call cavger_write_sums_load(fnr, 'match2D', ts_sums, wall_sums)
 
             call fclose(fnr)
+            if( p_ptr%l_distr_worker ) call write_part_resources(which_iter)
         end subroutine maybe_write_bench
+
+        ! A part's RESOURCES record: the demand of its pass beside the pass's measured peak and MLX's, with the
+        ! allocation a planned part read
+        subroutine write_part_resources( which_iter )
+            use simple_refine2D_demand,  only: refine2D_part_demand
+            use simple_resource_demand,  only: demand
+            use simple_resource_records, only: write_resources_record, measured_kind
+            use simple_defs_resources,   only: RES_SAFETY_PART
+            integer, intent(in) :: which_iter
+            type(demand) :: d
+            call refine2D_part_demand(p_ptr, nptcls2update, p_ptr%nthr, l_card, 0_int64, held_start, d)
+            if( l_alloc )then
+                call write_resources_record(d, which_iter, batchsz_max, p_ptr%nthr, trim(ctrl%refine_flag)//'/'//&
+                    &int2str(p_ptr%box_crop), pass_sample%interval, measured_kind(pass_sample, .false.), RES_SAFETY_PART,&
+                    &gpu_pass%traffic%peak_bytes(), gpu_pass%traffic%cache_bytes(), part=p_ptr%part, numlen=p_ptr%numlen,&
+                    &allocation=alloc%to_text())
+            else
+                call write_resources_record(d, which_iter, batchsz_max, p_ptr%nthr, trim(ctrl%refine_flag)//'/'//&
+                    &int2str(p_ptr%box_crop), pass_sample%interval, measured_kind(pass_sample, .false.), RES_SAFETY_PART,&
+                    &gpu_pass%traffic%peak_bytes(), gpu_pass%traffic%cache_bytes(), part=p_ptr%part, numlen=p_ptr%numlen)
+            endif
+            call d%kill
+        end subroutine write_part_resources
 
     end subroutine refine2D_exec
 

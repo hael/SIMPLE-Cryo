@@ -7,7 +7,10 @@ use simple_builder,            only: builder
 use simple_pftc_shsrch_grad,   only: pftc_shsrch_grad
 use simple_polarft_calc,       only: SHERRSQ, SHIFTMAP_JOINT_INPL_SCREEN, SHIFTMAP_WINDOW, NSHIFTMAPS, shift_ptcl2ref, shift_ref2ptcl
 use simple_type_defs,          only: OBJFUN_EUCLID
-use simple_defs_pftc,          only: PFTC_DIST_VALID_BELOW
+use simple_defs_pftc,          only: PFTC_DIST_VALID_BELOW, PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING,&
+    &PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH
+use simple_pftc_device,        only: pftc_shift_lattice
+use simple_eul_prob_fill_flow, only: flow_batch
 use simple_srch_sort_loc,      only: minnloc
 use simple_decay_funs,         only: extremal_decay2D
 use simple_eul_prob_tab_utils, only: update_joint_inpl_screen_best, eulprob_dist_switch, eulprob_corr_switch, record_seed_shift,&
@@ -16,7 +19,7 @@ use simple_eul_prob_tab_utils, only: update_joint_inpl_screen_best, eulprob_dist
     &posterior_temperature, draw_posterior_row, prob_neff_readout, PROB_NEFF_ROWS, PROB_NEFF_NMIN,&
     &candidate_pool_size, shift_needs_disk, disk_radius_px, prob_rnd_scope, keyed_candidate_order, shift_prior_sigma2,&
     &prob_readout, prob_readout_fname, write_prob_readout, report_prob_readout, PROB_READOUT_2D_DENSE, PROB_READOUT_2D_SPARSE, &
-    &posterior_row_stats, temperature_or_argmin, prob_row_record, prob_row_marginal, marginal_dist
+    &posterior_row_stats, temperature_or_argmin, prob_row_record, prob_row_marginal, marginal_dist, map_prior_weight
 use simple_eul_prob_marginal,  only: eul_prob_marginal
 use simple_rnd,                only: rnd_key, rnd_keyed, rnd_draw_key, RND_FAM_ASSIGN
 use simple_class_candidates,   only: class_candidates, CANDS_OK, CANDS_NONE
@@ -68,6 +71,11 @@ type :: eul_prob_tab2D
     logical                                  :: l_marg        = .false.
     integer                                  :: marg_kin      = 0            ! the heaviest classes whose in-plane rows are kept
     type(eul_prob_marginal),     allocatable :: marg
+    ! the pass on the calculator's matching device (load_match): its classes in the device's order and the pairs
+    ! fitted a particle; not loaded, the fills are the host's
+    logical                                  :: l_match = .false.
+    integer,                     allocatable :: match_cls(:)
+    integer                                  :: match_nper = 0
   contains
     ! CONSTRUCTOR
     procedure :: new_pipeline
@@ -75,6 +83,7 @@ type :: eul_prob_tab2D
     procedure          :: set_iteration_model
     procedure          :: set_model_from_field
     procedure          :: fill_tab_range
+    procedure          :: load_match
     procedure          :: get_fill_profile
     procedure          :: open_assignment
     procedure          :: keep_batch_rows
@@ -94,6 +103,8 @@ type :: eul_prob_tab2D
     procedure :: kill
     ! PRIVATE
     procedure, private :: fill_tab_prob_neigh_range
+    procedure, private :: fill_tab_match_range
+    procedure, private :: sparse_neighbourhood
     procedure, private :: record_sparse_eval
     procedure, private :: new_common
     procedure, private :: initialize_storage
@@ -247,6 +258,10 @@ contains
         real           :: loss_cell, scr_xy(2,self%nclasses), scr_sdev(self%nclasses), width_best(self%nclasses)
         integer        :: irho, ialpha, k_joint_inpl_screen, scr_irot(self%nclasses)
         logical        :: l_bank, l_map, l_disk, l_cont_refined
+        if( self%l_match )then
+            call self%fill_tab_match_range(i_first, i_last)
+            return
+        endif
         if( self%l_sparse_snhc )then
             call self%fill_tab_prob_neigh_range(i_first, i_last)
             return
@@ -506,7 +521,7 @@ contains
         type(eval2D_sparse_ws) :: eval_work
         integer                :: ithr, i, iptcl, nrefs_bound, smpl_ncls, nrots
         integer                :: i_from, i_to
-        real                   :: lims(2,2), lims_init(2,2), neigh_frac, cxy(3), sigma2_prior
+        real                   :: lims(2,2), lims_init(2,2), cxy(3), sigma2_prior
         real(dp)               :: ts_seed(nthr_glob), ts_score(nthr_glob), ts_refine(nthr_glob), t_region
         integer(int64)         :: nscored(nthr_glob), nbank(nthr_glob), nrefined(nthr_glob), ndisk(nthr_glob), n_joint_inpl_screens(nthr_glob)
         logical                :: l_bank(nthr_glob), l_map
@@ -535,11 +550,7 @@ contains
         call self%b_ptr%pftc%set_rnd_scope(self%rnd_scope)
         nrots = self%b_ptr%pftc%get_nrots()
         self%seed_nrots = nrots
-        neigh_frac  = extremal_decay2D(self%p_ptr%extr_iter, self%p_ptr%extr_lim)
-        nrefs_bound = max(2, min(self%nclasses, nint(real(self%nclasses) * (1. - neigh_frac))))
-        nrefs_bound = max(1, min(nrefs_bound, self%nclasses))
-        smpl_ncls   = neighfrac2nsmpl(neigh_frac, self%nclasses)
-        smpl_ncls   = max(1, min(smpl_ncls, self%nclasses))
+        call self%sparse_neighbourhood(nrefs_bound, smpl_ncls)
         call eval_work%init_eval2D_sparse_ws(self%nclasses, smpl_ncls, nthr_glob)
         l_bank   = .false.
         call alloc_seed_bank2D(self, seed_bank)
@@ -812,6 +823,219 @@ contains
         end function origin_best
 
     end subroutine fill_tab_prob_neigh_range
+
+    ! the sparse fill's neighbourhood of the iteration: the classes of the keyed order a particle scores and the best
+    ! of them whose shifts it refines
+    subroutine sparse_neighbourhood( self, nrefs_bound, smpl_ncls )
+        class(eul_prob_tab2D), intent(in)  :: self
+        integer,               intent(out) :: nrefs_bound, smpl_ncls
+        real :: neigh_frac
+        neigh_frac  = extremal_decay2D(self%p_ptr%extr_iter, self%p_ptr%extr_lim)
+        nrefs_bound = max(2, min(self%nclasses, nint(real(self%nclasses) * (1. - neigh_frac))))
+        nrefs_bound = max(1, min(nrefs_bound, self%nclasses))
+        smpl_ncls   = neighfrac2nsmpl(neigh_frac, self%nclasses)
+        smpl_ncls   = max(1, min(smpl_ncls, self%nclasses))
+    end subroutine sparse_neighbourhood
+
+    ! Loads the table's pass on the calculator's matching device, once the iteration's model is set: the active classes
+    ! as the directions of one state, the shift lattices and the pairs fitted a particle (the classes the host's fill
+    ! refines). A sparse fill's particle on the window has its shifts searched at its best classes by the drawn loss
+    ! alone, as on the host: searched at a wider pool and cut to the best afterwards its posterior is sharper and the
+    ! small classes empty. status 0: the fills match there; otherwise message says why they stay the host's
+    subroutine load_match( self, status, message )
+        class(eul_prob_tab2D),         intent(inout) :: self
+        integer,                       intent(out)   :: status
+        character(len=:), allocatable, intent(out)   :: message
+        integer :: icls, nact, nper, nrefs_bound, nwindow
+        self%l_match    = .false.
+        self%match_nper = 0
+        if( allocated(self%match_cls) ) deallocate(self%match_cls)
+        if( .not. self%l_model_set ) THROW_HARD('the iteration model is set before the load; eul_prob_tab2D%load_match')
+        nact = count(self%class_exists)
+        if( .not. self%p_ptr%l_doshift .or. .not. self%p_ptr%l_centring .or. self%l_marg .or. nact < 1 )then
+            status  = 1
+            message = 'this pass of the 2D table has no form on the matching device'
+            return
+        endif
+        self%match_cls = pack([(icls, icls = 1, self%nclasses)], self%class_exists)
+        if( self%l_sparse_snhc )then
+            call self%sparse_neighbourhood(nrefs_bound, nper)
+        else
+            nper = self%nhood_sz
+        endif
+        nper    = max(1, min(nper, nact))
+        nwindow = merge(nper, 0, self%l_sparse_snhc)
+        call self%b_ptr%pftc%load_matcher(nact, self%match_cls, nact, 1, nper, nper, self%p_ptr%shift_sigma / self%p_ptr%smpd,&
+            &disk_radius_px(self%p_ptr%shift_sigma, self%p_ptr%smpd, self%p_ptr%box), status, message, window_pool=nwindow)
+        if( status /= 0 )then
+            deallocate(self%match_cls)
+            return
+        endif
+        self%l_match    = .true.
+        self%match_nper = nper
+    end subroutine load_match
+
+    ! The fill of particles i_first:i_last on the matching device: every class the table admits for a particle scored
+    ! at every rotation with its keyed draw, its likely pairs screened on the particle's lattice of shifts and the
+    ! best fitted; a fitted pair replaces its class's entry where its loss is below the drawn one
+    subroutine fill_tab_match_range( self, i_first, i_last )
+        class(eul_prob_tab2D), intent(inout) :: self
+        integer,               intent(in)    :: i_first, i_last
+        class(flow_batch), allocatable :: batch
+        integer,           allocatable :: kinds(:), order(:,:), slot_of(:)
+        real(dp),          allocatable :: priors(:)
+        type(pftc_shift_lattice) :: centring
+        real(dp)                 :: t0, t_match, prior_w
+        real                     :: shsig
+        integer                  :: i, j, k, l, icls, ithr, np, nact, nteam, i_from, i_to, nrefs_bound, smpl_ncls, nbound, ncand, icls_prev
+        integer(int64)           :: nfitted, nscored, ndisk
+        logical                  :: l_disk, l_prior, l_seed, l_centring
+        i_from = max(1, i_first)
+        i_to   = min(self%nptcls, i_last)
+        if( i_to < i_from ) return
+        if( .not. self%l_model_set ) THROW_HARD('the iteration model is set by the caller before the fill (set_iteration_model); eul_prob_tab2D%fill_tab_match_range')
+        t0 = omp_get_wtime()
+        ! the keyed draws of this fill: the candidate order per particle and the in-plane draw of every scored class
+        self%rnd_scope = prob_rnd_scope(self%p_ptr%which_iter, .true.)
+        call self%b_ptr%pftc%set_rnd_scope(self%rnd_scope)
+        self%seed_nrots = self%b_ptr%pftc%get_nrots()
+        np         = i_to - i_from + 1
+        nact       = size(self%match_cls)
+        nteam      = omp_get_max_threads()
+        prior_w    = map_prior_weight(self%p_ptr%shift_sigma, self%p_ptr%smpd)
+        centring   = self%b_ptr%pftc%match_lattice(PFTC_MAP_CENTRING)
+        l_centring = centring%nsh > 0
+        allocate(batch)
+        batch%irefs = self%match_cls
+        allocate(kinds(i_from:i_to), priors(i_from:i_to))
+        if( self%l_sparse_snhc )then
+            call self%sparse_neighbourhood(nrefs_bound, smpl_ncls)
+            allocate(batch%norow(nact,np), source=.true.)
+            allocate(order(self%nclasses,nteam), slot_of(self%nclasses), source=0)
+            do k = 1, nact
+                slot_of(self%match_cls(k)) = k
+            enddo
+        endif
+        ! each particle's temperature, its lattice and prior as the host's fill chooses its map, and the classes the
+        ! sparse table admits
+        !$omp parallel do default(shared) private(i,ithr,shsig,l_disk,l_prior,l_seed,icls_prev,ncand,nbound,k,icls)&
+        !$omp proc_bind(close) schedule(static)
+        do i = i_from, i_to
+            ithr = omp_get_thread_num() + 1
+            self%temps(i) = posterior_temperature(self%b_ptr%pftc%wsqsum_ptcl_now(self%pinds(i)), self%b_ptr%pftc%get_pftsz())
+            self%seed_shifts(:,i) = 0.
+            self%seed_has_sh(i)   = .true.
+            shsig   = self%b_ptr%spproj_field%get(self%pinds(i), 'shsig')
+            l_disk  = shift_needs_disk(shsig, self%p_ptr%trs)
+            l_prior = shsig < 0.
+            if( self%l_sparse_snhc )then
+                icls_prev = nint(self%b_ptr%spproj_field%get(self%pinds(i), 'class'))
+                call keyed_candidate_order(self%rnd_scope, self%pinds(i), self%nclasses, icls_prev, order(:,ithr))
+                l_seed = .false.
+                ncand  = 0
+                if( self%l_cands )then
+                    if( self%cands%is_seeded(self%pinds(i)) )then
+                        call self%cands%get_cands(self%pinds(i), ncand, order(:,ithr))
+                        l_seed = ncand > 0
+                    endif
+                endif
+                ! the sparse table admits the first classes of the keyed order (the previous class last) up to the
+                ! iteration's neighbourhood, every class for a particle on the disk, a seeded particle's candidates alone
+                nbound = nrefs_bound
+                if( l_disk ) nbound = self%nclasses
+                if( l_seed )then
+                    ! a seeded particle's shift was registered against its predicted class: the window, not the disk
+                    l_disk  = .false.
+                    l_prior = .false.
+                    nbound  = ncand
+                endif
+                do k = 1, min(nbound, self%nclasses)
+                    icls = order(k,ithr)
+                    if( icls < 1 .or. icls > self%nclasses ) cycle
+                    if( slot_of(icls) > 0 ) batch%norow(slot_of(icls),i-i_from+1) = .false.
+                enddo
+            endif
+            kinds(i)  = PFTC_MAP_WINDOW
+            priors(i) = 0.d0
+            if( l_disk )then
+                kinds(i) = PFTC_MAP_DISK
+                if( l_prior )then
+                    priors(i) = prior_w
+                    if( l_centring ) kinds(i) = PFTC_MAP_CENTRED
+                endif
+            endif
+        enddo
+        !$omp end parallel do
+        call batch%cut(self%b_ptr%pftc, self%pinds(i_from:i_to), kinds, priors, self%match_nper)
+        t_match = omp_get_wtime()
+        call self%b_ptr%pftc%match(batch%ntiles, batch%tiles(:,1:batch%ntiles), batch)
+        self%fill_profile%match_time  = self%fill_profile%match_time + (omp_get_wtime() - t_match)
+        self%fill_profile%match_tiles = self%fill_profile%match_tiles + int(batch%ntiles, int64)
+        nfitted = 0_int64
+        nscored = 0_int64
+        if( self%l_sparse_snhc )then
+            ! the batch's candidates in the thread buffers, a particle whole in one thread's: every admitted class's
+            ! drawn entry, then the fitted pairs that beat theirs
+            !$omp parallel do default(shared) private(j,i,k,l,ithr) proc_bind(close) schedule(static)&
+            !$omp reduction(+:nfitted,nscored)
+            do j = 1, np
+                ithr = omp_get_thread_num() + 1
+                i    = i_from + batch%order(j) - 1
+                do k = 1, nact
+                    if( batch%norow(k,batch%order(j)) ) cycle
+                    nscored = nscored + 1_int64
+                    call self%record_sparse_eval(i, ithr, self%match_cls(k), batch%dists(k,j), batch%irots(k,j), 0., 0., .false.)
+                enddo
+                do l = 1, self%match_nper
+                    k = nint(batch%pairs(PFTC_PAIR_REF,l,j))
+                    if( k < 1 .or. k > nact ) cycle
+                    nfitted = nfitted + 1_int64
+                    if( batch%norow(k,batch%order(j)) ) cycle
+                    if( .not. (batch%pairs(PFTC_PAIR_LOSS,l,j) < batch%dists(k,j)) ) cycle
+                    call self%record_sparse_eval(i, ithr, self%match_cls(k), batch%pairs(PFTC_PAIR_LOSS,l,j),&
+                        &nint(batch%pairs(PFTC_PAIR_ROT,l,j)), batch%pairs(PFTC_PAIR_X,l,j), batch%pairs(PFTC_PAIR_Y,l,j), .true.,&
+                        &batch%pairs(PFTC_PAIR_WIDTH,l,j))
+                enddo
+            enddo
+            !$omp end parallel do
+            self%fill_profile%nscored = self%fill_profile%nscored + nscored
+        else
+            ! the batch's dense rows and refined entries, as the assignment reads them
+            if( allocated(self%batch_rows) ) THROW_HARD('the previous batch is not assigned yet; eul_prob_tab2D%fill_tab_match_range')
+            allocate(self%batch_rows(self%nclasses,i_from:i_to), self%batch_refined(self%match_nper,i_from:i_to))
+            allocate(self%batch_nrefined(i_from:i_to), source=0)
+            !$omp parallel do default(shared) private(j,i,k,l,icls) proc_bind(close) schedule(static) reduction(+:nfitted)
+            do j = 1, np
+                i = i_from + batch%order(j) - 1
+                self%batch_rows(:,i) = prob_dense_entry(huge(1.), 0)
+                do k = 1, nact
+                    self%batch_rows(self%match_cls(k),i) = prob_dense_entry(batch%dists(k,j), batch%irots(k,j))
+                enddo
+                do l = 1, self%match_nper
+                    k = nint(batch%pairs(PFTC_PAIR_REF,l,j))
+                    if( k < 1 .or. k > nact ) cycle
+                    nfitted = nfitted + 1_int64
+                    icls    = self%match_cls(k)
+                    if( .not. (batch%pairs(PFTC_PAIR_LOSS,l,j) < self%batch_rows(icls,i)%dist) ) cycle
+                    self%batch_rows(icls,i) = prob_dense_entry(batch%pairs(PFTC_PAIR_LOSS,l,j), nint(batch%pairs(PFTC_PAIR_ROT,l,j)))
+                    self%batch_nrefined(i)  = self%batch_nrefined(i) + 1
+                    self%batch_refined(self%batch_nrefined(i),i) = prob_refined_entry(i, icls, batch%pairs(PFTC_PAIR_X,l,j),&
+                        &batch%pairs(PFTC_PAIR_Y,l,j), batch%pairs(PFTC_PAIR_LOSS,l,j), batch%pairs(PFTC_PAIR_WIDTH,l,j))
+                enddo
+            enddo
+            !$omp end parallel do
+            self%fill_profile%nrefs = nact
+        endif
+        ndisk = int(count(kinds /= PFTC_MAP_WINDOW), int64)
+        self%fill_profile%wall_region = self%fill_profile%wall_region + (omp_get_wtime() - t0)
+        self%fill_profile%nthr        = nthr_glob
+        self%fill_profile%nrots       = self%seed_nrots
+        self%fill_profile%nptcls      = self%fill_profile%nptcls + int(np, int64)
+        self%fill_profile%projs_ns    = max(self%fill_profile%projs_ns, self%match_nper)
+        self%fill_profile%nrefined    = self%fill_profile%nrefined + nfitted
+        self%fill_profile%disk_ptcls  = self%fill_profile%disk_ptcls + ndisk
+        deallocate(batch, kinds, priors)
+    end subroutine fill_tab_match_range
 
     ! The polar shift maps of a fill (shift_sigma > 0, the centring stage), built on the calculator before the fill's
     ! parallel region: the disk of three sigma about the stored shift bounded by the search range trs, in the pixels
@@ -1190,6 +1414,7 @@ contains
         integer,               intent(in)    :: kin
         if( kin < 1 ) THROW_HARD('kin must be positive; eul_prob_tab2D%set_inpl_marginal')
         if( self%l_sparse_snhc ) THROW_HARD('the sparse table keeps no rows; eul_prob_tab2D%set_inpl_marginal')
+        if( self%l_match ) THROW_HARD('the matching device''s fill makes no marginals; eul_prob_tab2D%set_inpl_marginal')
         self%l_marg   = .true.
         self%marg_kin = kin
     end subroutine set_inpl_marginal
@@ -1571,6 +1796,9 @@ contains
         endif
         self%l_marg   = .false.
         self%marg_kin = 0
+        self%l_match    = .false.
+        self%match_nper = 0
+        if( allocated(self%match_cls) ) deallocate(self%match_cls)
         if( allocated(self%candidate_buffers) )then
             do ithr = 1,size(self%candidate_buffers)
                 call self%candidate_buffers(ithr)%kill

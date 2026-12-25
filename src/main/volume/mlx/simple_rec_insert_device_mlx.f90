@@ -12,6 +12,7 @@ use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custo
 use simple_gpu_array_device,       only: gpu_array
 use simple_gpu_array_mlx,          only: held_array
 use simple_gpu_kernel_text,        only: GPU_KERNEL_PLAIN
+use simple_gpu_kb_window,          only: kb_window_fit, GPU_KB_TAP
 use simple_gpu_budget,             only: gpu_budget
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_POSES, GPU_SENT_PLANES, GPU_FETCHED_ACCUMS
 use simple_rec_insert_device,      only: rec_insert_device, rec_insert_setup, rec_insert_blocks, rec_insert_fit,&
@@ -60,8 +61,7 @@ character(len=*), parameter :: PLANES_SRC = &
 ! acc, out (3, 256, blocks); bl (4, blocks) the blocks' origins; a pose and coset c has r1 (4, c) the plane's first
 ! axis and 0.751 of its 1-norm, r2 its second axis, rn its normal and 1.501 of the normal's 1-norm, i2 half the
 ! reciprocal of the second axis; pv the planes' values. A group of 32 threads holds 4 by 4 by 2 voxels and looks
-! only at the poses whose plane passes within a window of them. w3 is the window: the outer tap's normalised
-! weight at offset t of a sample from its lattice point is E(t^2) + t O(t^2), the centre's what is left of one
+! only at the poses whose plane passes within a window of them. w3 is the window's fit
 character(len=*), parameter :: INSERT_SRC = &
     &'const uint tg = threadgroup_position_in_grid.x, lt = thread_index_in_threadgroup;'//NL// &
     &'const uint l = lt & 31u, s = lt >> 5;'//NL// &
@@ -106,7 +106,7 @@ character(len=*), parameter :: INSERT_SRC = &
     &'        const float ix = K_ROUND(lx), iy = K_ROUND(ly), iz = K_ROUND(lz);'//NL// &
     &'        const float jx = vx - ix, jy = vy - iy, jz = vz - iz;'//NL// &
     &'        if (K_ABS(jx) > 1.5f || K_ABS(jy) > 1.5f || K_ABS(jz) > 1.5f) continue;'//NL// &
-    &'        const float g = insert_tap(w3, jx, lx - ix)*insert_tap(w3, jy, ly - iy)*insert_tap(w3, jz, lz - iz);'//NL// &
+    &'        const float g = kb_tap(w3, jx, lx - ix)*kb_tap(w3, jy, ly - iy)*kb_tap(w3, jz, lz - iz);'//NL// &
     &'        const int sg = h < 0 ? -1 : 1;'//NL// &
     &'        const device float* P = pv + 3*(size_t(sg*k + R) + size_t(NK)*(size_t(sg*h) + size_t(NH)*size_t(ip)));'//NL// &
     &'        sumx += g*P[0]; sumy += g*float(sg)*P[1]; sumz += g*P[2];'//NL// &
@@ -117,13 +117,7 @@ character(len=*), parameter :: INSERT_SRC = &
     &'const size_t at = 3*(size_t(tg)*256 + lt);'//NL// &
     &'out[at] = acc[at] + sumx; out[at+1] = acc[at+1] + sumy; out[at+2] = acc[at+2] + sumz;'//NL
 
-character(len=*), parameter :: INSERT_HELP = GPU_KERNEL_PLAIN// &
-    &'inline float insert_tap(const device float* w3, float j, float t) {'//NL// &
-    &'  const float u = t*t;'//NL// &
-    &'  const float E = ((((w3[5]*u + w3[4])*u + w3[3])*u + w3[2])*u + w3[1])*u + w3[0];'//NL// &
-    &'  const float O = ((((w3[13]*u + w3[12])*u + w3[11])*u + w3[10])*u + w3[9])*u + w3[8];'//NL// &
-    &'  return j == 0.0f ? 1.0f - 2.0f*E : E + j*t*O;'//NL// &
-    &'}'//NL
+character(len=*), parameter :: INSERT_HELP = GPU_KERNEL_PLAIN//GPU_KB_TAP
 
 ! the finished grid wrapped into the period box and summed over the lattice's own operators lat (9, operators):
 ! out (3, H+1, N, N), rows h = 0 to H (the last the Nyquist mate's), the other two indices from -N/2
@@ -272,7 +266,7 @@ contains
         do i = 1, nb
             look(bl(1,i)/8,(bl(2,i) + self%oy)/8,(bl(3,i) + self%oz)/4) = i - 1
         enddo
-        call window_fit(w3)
+        call kb_window_fit(w3)
         allocate(zero(3,256,nb), source=0._real32)
         self%grid  = mlx_from(zero)
         self%mbl   = mlx_from(bl)
@@ -577,59 +571,5 @@ contains
         cosets = cosets(:,:,1:nc)
         if( nl < 1 .or. nc * nl /= n ) status = 1
     end subroutine split_group
-
-    ! the window as the host evaluates it (three taps, oversampling 2)
-    pure real(real64) function apod( x )
-        real(real64), intent(in) :: x
-        real(real64), parameter :: c(0:14) = [1.0000000d0, 1.0517297d1, 2.7653385d1, 3.2315430d1, 2.1241936d1, 8.9363103d0,&
-            &2.6107175d0, 5.6036106d-1, 9.2085685d-2, 1.1956698d-2, 1.2575214d-3, 1.0930353d-4, 7.9831782d-6, 4.9681336d-7, 2.6658846d-8]
-        real(real64) :: u
-        integer      :: i
-        apod = 0.d0
-        if( abs(x) > 1.5d0 ) return
-        u    = max(0.d0, 1.d0 - (x/1.5d0)**2)
-        apod = c(14)
-        do i = 13, 0, -1
-            apod = apod*u + c(i)
-        enddo
-        apod = apod/3.d0
-    end function apod
-
-    pure real(real64) function w1( t )
-        real(real64), intent(in) :: t
-        w1 = apod(1.d0 - t)/(apod(1.d0 - t) + apod(-t) + apod(-1.d0 - t))
-    end function w1
-
-    ! the outer tap's normalised weight at offset t of the sample from its lattice point, E(t^2) + t O(t^2): six
-    ! numbers of E from the first place, six of O from the ninth
-    subroutine window_fit( w3 )
-        real(real32), intent(out) :: w3(16)
-        real(real64) :: a(6,6), b(6,2), t, u, e
-        integer      :: i, j, k
-        do i = 1, 6
-            u = 0.125d0*(1.d0 + cos(acos(-1.d0)*(2*i - 1)/12.d0))
-            t = sqrt(u)
-            do j = 1, 6
-                a(i,j) = u**(j-1)
-            enddo
-            b(i,1) = 0.5d0*(w1(t) + w1(-t))
-            b(i,2) = (w1(t) - w1(-t))/(2.d0*t)
-        enddo
-        do k = 1, 6
-            do i = k + 1, 6
-                e      = a(i,k)/a(k,k)
-                a(i,:) = a(i,:) - e*a(k,:)
-                b(i,:) = b(i,:) - e*b(k,:)
-            enddo
-        enddo
-        do k = 6, 1, -1
-            do i = 1, 2
-                b(k,i) = (b(k,i) - dot_product(a(k,k+1:), b(k+1:,i)))/a(k,k)
-            enddo
-        enddo
-        w3       = 0.
-        w3(1:6)  = real(b(:,1), real32)
-        w3(9:14) = real(b(:,2), real32)
-    end subroutine window_fit
 
 end module simple_rec_insert_device_mlx

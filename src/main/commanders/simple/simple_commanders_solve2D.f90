@@ -58,6 +58,9 @@ contains
         use simple_classaverager
         use simple_timer,             only: timer_int_kind, tic, toc
         use simple_commanders_euclid, only: commander_calc_pspec
+        use simple_resource_plan,     only: check_plan_keys
+        use simple_refine2D_demand,   only: adopt_refine2D_layout
+        use simple_refine3D_demand,   only: hand_children_layout
         class(cmdline), intent(inout) :: cline
         integer,        intent(in)    :: start_stage_requested, stop_stage_requested, checkpoint_last_iter
         logical,        intent(in)    :: l_checkpoint
@@ -78,7 +81,7 @@ contains
         integer                 :: start_stage, stop_stage, it_pass, nhist
         integer(timer_int_kind) :: t_tot, t_phase
         real(dp)                :: rt_setup, rt_calc_pspec, rt_refine2D, rt_final_cavgs, rt_tot
-        logical                 :: l_shmem, l_seeded, l_mskdiam_auto, l_key
+        logical                 :: l_shmem, l_seeded, l_mskdiam_auto, l_key, l_planned
         if( L_BENCH_GLOB )then
             rt_setup       = 0.
             rt_calc_pspec  = 0.
@@ -115,10 +118,16 @@ contains
                 l_mskdiam_auto = .true.
             endif
         endif
+        ! a planned layout (nparts=0) takes no ncunits
+        call check_plan_keys(cline)
+        l_planned = .false.
+        if( cline%defined('nparts') ) l_planned = cline%get_iarg('nparts') == 0
         ! shared memory execution
         l_shmem = set_shmem_flag(cline)
         ! master parameters
         call params%new(cline)
+        ! a planned run: one layout for the children that do not plan themselves; the stages plan their own
+        if( l_planned ) call adopt_refine2D_layout(params, 'SOLVE2D')
         call gui_comm%new(params)
         if( params%l_nonuniform ) THROW_HARD('nonuniform filtering is not available in 2D; exec_solve2D')
         if( params%l_shift_map .and. l_checkpoint ) THROW_HARD('shift_sigma is not supported with stream checkpointing; exec_solve2D')
@@ -534,6 +543,7 @@ contains
             params%refs_even = 'start2Drefs_even'//params%ext%to_char()
             params%refs_odd  = 'start2Drefs_odd'//params%ext%to_char()
             cline_make_cavgs = cline
+            if( l_planned ) call hand_children_layout(params, cline_make_cavgs)
             call cline_make_cavgs%delete('autoscale')
             call cline_make_cavgs%delete('balance')
             call cline_make_cavgs%set('prg',       'make_cavgs')
@@ -698,6 +708,7 @@ contains
             class(cmdline), intent(in) :: cline
             cline_refine2D   = cline
             cline_calc_pspec = cline
+            if( l_planned ) call hand_children_layout(params, cline_calc_pspec)
             ! initial sigma2
             call cline_calc_pspec%set('prg',      'calc_pspec')
             ! refine2D
@@ -806,6 +817,7 @@ contains
             finalcavgs = refine2D_cavgs_fname(iter, params%ext%to_char())
             ! classes generation
             cline_make_cavgs = cline ! ncls is transferred here
+            if( l_planned ) call hand_children_layout(params, cline_make_cavgs)
             call cline_make_cavgs%delete('autoscale')
             call cline_make_cavgs%delete('balance')
             call cline_make_cavgs%delete('smpd_crop')
@@ -949,15 +961,17 @@ contains
         call cline_refine2D_chunk%delete('extr_iter')
         call cline_refine2D_chunk%delete('extr_lim')
         call cline_refine2D_chunk%set('rank_cavgs', params%rank_cavgs)
+        ! Cap on the number of chunks running at the same time (0 = all at once)
+        nchunks_in_parallel = ntot_chunks
+        if( params%nchunks_in_parallel > 0 ) nchunks_in_parallel = min(params%nchunks_in_parallel, ntot_chunks)
+        ! on the GPU route, as many at once as the device holds
+        if( trim(params%mlx) /= 'no' ) call share_gpu_among_chunks
         ! Reinitialize each chunk with a class count derived from its own active-particle count.
         do ichunk = 1,ntot_chunks
             ncls_chunk = max(1, floor(real(nptcls_per_chunk_vec(ichunk)) / real(params%nptcls_per_cls)))
             call init_one_chunk(ichunk, ncls_chunk)
         enddo
         params%nthr2D = params%nthr ! ?? cf. Joe
-        ! Cap on the number of chunks running at the same time (0 = all at once)
-        nchunks_in_parallel = ntot_chunks
-        if( params%nchunks_in_parallel > 0 ) nchunks_in_parallel = min(params%nchunks_in_parallel, ntot_chunks)
         if( nchunks_in_parallel < ntot_chunks )then
             write(logfhandle,'(A,I8)')'>>> MAX PARALLEL CHUNKS    : ', nchunks_in_parallel
         endif
@@ -990,6 +1004,33 @@ contains
         call simple_end('**** SIMPLE_SOLVE2D_CHUNKS NORMAL STOP ****')
 
     contains
+
+        ! The chunks that run at once on the GPU: as many of those asked for as have a share of the device that holds
+        ! a chunk's run, each of them counting the others in its share; chunks of several parts take the device one
+        ! at a time. Where the device holds none, mlx=yes stops and mlx=auto runs the chunks on the host
+        subroutine share_gpu_among_chunks
+            use simple_refine2D_demand, only: chunks_side_by_side
+            character(len=:), allocatable :: why
+            integer :: nruns
+            call chunks_side_by_side(params, maxval(nptcls_per_chunk_vec), cline_refine2D_chunk%get_iarg('nthr'), nchunks_in_parallel,&
+                &params%nparts, nruns, why)
+            if( nruns < 1 )then
+                why = 'the GPU holds no chunk: '//why
+                if( trim(params%mlx) == 'yes' ) THROW_HARD(why)
+                write(logfhandle,'(A)') '>>> CHUNKS ON THE HOST     : '//why
+                call cline_refine2D_chunk%set('mlx', 'no')
+                return
+            endif
+            if( nruns < nchunks_in_parallel )then
+                why = ' (the most whose shares of the GPU hold a chunk)'
+                if( params%nparts > 1 ) why = ' (chunks of several parts take the GPU in turn)'
+                write(logfhandle,'(A,I0,A,I0,A)') '>>> CHUNKS ON THE GPU      : ', nruns, ' at once instead of ',&
+                    &nchunks_in_parallel, why
+                nchunks_in_parallel = nruns
+            endif
+            ! a chunk without parts counts the chunks beside it in its share of the device and of the host's memory
+            if( nchunks_in_parallel > 1 ) call cline_refine2D_chunk%set('ncunits', nchunks_in_parallel)
+        end subroutine share_gpu_among_chunks
 
         subroutine init_one_chunk( ichunk, ncls_chunk )
             integer, intent(in) :: ichunk, ncls_chunk
@@ -1252,6 +1293,8 @@ contains
                 THROW_HARD('UNSUPPORTED REFINE PARAMETER!')
         end select
         if( cline%defined('sigma2_anneal') ) call cline_refine2D_chunk%set('sigma2_anneal', params%sigma2_anneal)
+        ! the chunks' solve2D jobs take the route their program was given
+        if( cline%defined('mlx') ) call cline_refine2D_chunk%set('mlx', trim(params%mlx))
         ! Determines dimensions for downscaling
         call set_chunk_dimensions( params )
         ! updates command-line with resolution limits, defaults are handled by solve2D

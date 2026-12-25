@@ -1,11 +1,12 @@
 !@descr: Types and interfaces for production of Cartesian class averages
 module simple_classaverager
 use simple_core_module_api
-use simple_builder,       only: builder
-use simple_ctf,           only: ctf
-use simple_euclid_sigma2, only: euclid_sigma2
-use simple_image,         only: image
-use simple_parameters,    only: parameters
+use simple_builder,         only: builder
+use simple_cavg_sum_device, only: cavg_sum_setup
+use simple_ctf,             only: ctf
+use simple_euclid_sigma2,   only: euclid_sigma2
+use simple_image,           only: image
+use simple_parameters,      only: parameters
 use simple_memoize_ft_maps
 use simple_fftw3
 use simple_ftiter
@@ -19,6 +20,7 @@ public :: cavger_read_euclid_sigma2, cavger_kill
 ! Interpolation & restoration
 public :: cavger_init_online, cavger_update_sums, cavger_dealloc_online, cavger_write_sums_load
 public :: cavger_assemble_sums, cavger_restore_cavgs
+public :: cavger_device_setup, cavger_device_poses, cavger_take_device_sums
 ! I/O & handling of distributed sums and of the carried (fractional-update) sums
 public :: cavger_write_eo, cavger_write_all, cavger_write_merged, cavger_read_all
 public :: cavger_write_contribution, cavger_commit_carryover, cavger_assemble_sums_from_parts
@@ -27,7 +29,7 @@ public :: cavger_pad_carried_sums, cavger_set_center_offset
 ! Stacks used for alignment
 public :: cavgs_even, cavgs_odd, cavgs_merged
 ! Separate public utility to rotate particles
-public :: transform_ptcls, run_all_cavger_insert_tests
+public :: transform_ptcls, run_all_cavger_insert_tests, run_all_cavger_device_tests
 private
 #include "simple_local_flags.inc"
 
@@ -295,8 +297,27 @@ interface
         real,     optional, intent(in)    :: ent_w(:,:)  ! (entry, batch particle) their weights, summing to 1 per particle
     end subroutine cavger_update_sums
 
+    module subroutine cavger_device_setup( setup )
+        type(cavg_sum_setup), intent(out) :: setup
+    end subroutine cavger_device_setup
+
+    module subroutine cavger_device_poses( nptcls, pl, np, ps, ent_n, ent_e3, ent_w )
+        integer,              intent(in)  :: nptcls
+        real,    allocatable, intent(out) :: pl(:,:), ps(:,:)
+        integer,              intent(out) :: np
+        integer, optional,    intent(in)  :: ent_n(:)
+        real,    optional,    intent(in)  :: ent_e3(:,:), ent_w(:,:)
+    end subroutine cavger_device_poses
+
+    module subroutine cavger_take_device_sums( sums )
+        real, intent(in) :: sums(:,:,:,:,:)
+    end subroutine cavger_take_device_sums
+
     module subroutine run_all_cavger_insert_tests()
     end subroutine run_all_cavger_insert_tests
+
+    module subroutine run_all_cavger_device_tests()
+    end subroutine run_all_cavger_device_tests
 
     module subroutine cavger_assemble_sums()
     end subroutine cavger_assemble_sums

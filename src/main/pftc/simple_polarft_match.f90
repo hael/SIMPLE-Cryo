@@ -3,7 +3,7 @@
 ! the band, the box the shifts are measured in, the pass's shift range and the radius of the prior's disk.
 submodule (simple_polarft_calc) simple_polarft_match
 use omp_lib,                   only: omp_get_level, omp_get_ancestor_thread_num
-use simple_defs_pftc,          only: PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, PFTC_SCREEN_SPACING,&
+use simple_defs_pftc,          only: PFTC_DIST_CEILING, PFTC_DIST_INVALID, PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, PFTC_SCREEN_SPACING,&
     &PFTC_SCREEN_MAX_SHIFTS, PFTC_SCREEN_MIN_SHIFTS, PFTC_FIT_MAX_FIVES, PFTC_NSCALARS, PFTC_SC_ROWS_NORM, PFTC_SC_TEMP,&
     &PFTC_SC_FIT_NORM, PFTC_SC_BAND, PFTC_SC_CENTRING, PFTC_STATE_CUT_NATS
 use simple_eul_prob_tab_utils, only: posterior_temperature
@@ -60,16 +60,18 @@ contains
     ! irefs, nspace directions by nstates states) of both halves, the lattices of the pass's shift range and of the
     ! disk of radius_disk under a prior sigma_px wide, and nper refined pairs a particle and state of projs_ns in all
     ! (nper 0: a pass of rows alone, without lattices); state_cut the margin in nats behind which a state is
-    ! screened no further than its probe (absent: none is). status 0: loaded, and the device answers for the references
+    ! screened no further than its probe (absent: none is); window_pool the references, a particle's best by the drawn
+    ! loss, a particle on the window is screened at in place of its pool (absent: its pool; one state). status 0: loaded, and the device answers for the references
     ! as memoised now; otherwise message says what the device refused
     module subroutine load_matcher( self, nrefs, irefs, nspace, nstates, nper, projs_ns, sigma_px, radius_disk, status, message,&
-        &state_cut )
+        &state_cut, window_pool )
         class(polarft_calc),           intent(inout) :: self
         integer,                       intent(in)    :: nrefs, irefs(nrefs), nspace, nstates, nper, projs_ns
         real,                          intent(in)    :: sigma_px, radius_disk
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
         real,             optional,    intent(in)    :: state_cut
+        integer,          optional,    intent(in)    :: window_pool
         type(pftc_match_setup) :: setup
         complex(sp), allocatable :: refs(:,:,:,:)
         real(sp),    allocatable :: ang(:,:,:)
@@ -110,6 +112,10 @@ contains
         setup%nper     = nper
         setup%projs_ns = projs_ns
         if( present(state_cut) ) setup%state_cut = state_cut
+        if( present(window_pool) )then
+            if( nstates > 1 ) THROW_HARD('the window''s own pool is of a pass of one state; polarft_calc%load_matcher')
+            setup%window_pool = window_pool
+        endif
         setup%rim = pftc_match_rim(self%p_ptr%msk_crop, self%p_ptr%box_crop, self%ldim(1))
         setup%nheld      = self%match_nheld
         setup%held_bytes = self%match_held_bytes
@@ -377,6 +383,40 @@ contains
             THROW_HARD(message)
         endif
     end subroutine match_residuals
+
+    ! The Euclidean losses at every grid rotation of n pairs of particles held on the matching device (their places
+    ! slots, their labels iptcls): against the calculator's reference irefs, the particle shifted by shifts in its
+    ! own axes, as gen_euclid_dists_bank gives a shifted particle's row. A refusal stops
+    module subroutine match_inplane_rows( self, pft, ctf, nkh, n, slots, iptcls, irefs, shifts, rows )
+        class(polarft_calc), intent(inout) :: self
+        class(gpu_array),    intent(in)    :: pft, ctf
+        integer,             intent(in)    :: nkh, n, slots(n), iptcls(n), irefs(n)
+        real(sp),            intent(in)    :: shifts(2,n)
+        real(sp),            intent(out)   :: rows(self%nrots,n)
+        character(len=:), allocatable :: message
+        real(sp) :: norms(n), vmax
+        integer  :: status, b, halves(n), places(n)
+        if( .not. allocated(self%matcher) .or. .not. allocated(self%match_slot) )then
+            THROW_HARD('no pass is loaded on the matching device; polarft_calc%match_inplane_rows')
+        endif
+        if( self%matcher_life /= self%ref_life ) THROW_HARD('the matching device holds other references: load_matcher first')
+        if( .not. match_on_primary_thread() ) THROW_HARD('in-plane rows are taken from the primary thread')
+        call self%check_euclid_weights
+        do b = 1, n
+            halves(b) = merge(1, 2, self%iseven(self%pinds(iptcls(b))))
+            places(b) = self%match_slot(irefs(b))
+            norms(b)  = real(1.d0 / self%wsqsum_ptcl_now(iptcls(b)), sp)
+        enddo
+        if( any(places < 1) ) THROW_HARD('a row''s reference is not of the loaded table; polarft_calc%match_inplane_rows')
+        call self%matcher%inplane_rows(pft, ctf, nkh, n, slots, halves, places, shifts, norms, self%sigma2_wk, rows, status, message)
+        if( status /= 0 )then
+            message = 'the matching device refused the in-plane rows: '//message
+            THROW_HARD(message)
+        endif
+        ! a loss past the ceiling is no loss, as on the host
+        vmax = real(PFTC_DIST_CEILING, sp)
+        where( rows > vmax ) rows = PFTC_DIST_INVALID
+    end subroutine match_inplane_rows
 
     ! The last shell of a window's screen: the highest up to the band's last at which the lattice of a window of
     ! radius holds at most the largest count of shifts, never below half the band

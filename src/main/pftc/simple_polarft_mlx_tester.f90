@@ -44,6 +44,8 @@ integer,          parameter :: SCENARIO_REFUSED   = 5     ! matches after the de
 double precision, parameter :: ROWS_RMS_NATS      = 6.d-4
 ! a particle's residual a shell on the device against the reference at the same pose, relative rms
 double precision, parameter :: RESID_TOL          = 6.d-7
+! a held particle's losses at every rotation on the device against the host's row of the particle shifted, largest difference
+double precision, parameter :: INPL_ROW_TOL       = 2.d-6
 ! held particles against the same handed over: the drawn losses, rms in nats
 double precision, parameter :: HELD_ROWS_NATS     = 6.5d-5
 double precision, parameter :: LOWS_MAX_NATS      = 4.d-4 ! a pair's least loss over the rotations, largest difference in nats
@@ -259,6 +261,8 @@ contains
         call test_gpu_match_plants()
         call test_gpu_residuals(match_spec(36., 80, 96, 2, 'yes '), 'cropped, two states')
         call test_gpu_residuals(match_spec(36., 80, 80, 1, 'flip'), 'uncropped, one state')
+        call test_gpu_inplane_rows(match_spec(36., 80, 96, 2, 'yes '), 'cropped, two states')
+        call test_gpu_inplane_rows(match_spec(36., 80, 80, 1, 'flip'), 'uncropped, one state')
         call test_gpu_match_held(match_spec(36., 80, 96, 2, 'yes '), 'cropped, two states')
         call test_gpu_match_work(match_spec(36., 80, 96, 1, 'yes '), 'box 96 cropped to 80, one state')
         spec = match_spec(52., 112, 128, 2, 'yes ')
@@ -872,6 +876,83 @@ contains
         call fx%kill
         call session%kill
     end subroutine test_gpu_residuals
+
+    ! The losses at every grid rotation of pairs of particles held on the device, each particle shifted in its own
+    ! axes: against the host's row of the shifted particle. Planted: shifts of the wrong sign must show
+    subroutine test_gpu_inplane_rows( spec, label )
+        type(pftc_planted_spec), intent(in) :: spec
+        character(len=*),        intent(in) :: label
+        class(pftc_planted),      allocatable, target :: fx
+        class(pftc_match_device), allocatable         :: device
+        class(gpu_array),         allocatable         :: hpft, hctf
+        type(gpu_device) :: gpu
+        type(gpu_budget),  target :: budget
+        type(gpu_traffic), target :: traffic
+        type(gpu_session), target :: session
+        type(rnd_key) :: scope
+        character(len=:), allocatable :: message
+        integer,          allocatable :: irefs(:), slots(:), iptcls(:), prefs(:)
+        real,             allocatable :: shifts(:,:), rows(:,:), rows_plant(:,:), host(:)
+        complex,          allocatable :: bank(:,:)
+        real(dp) :: worst, worst_plant
+        real     :: sigma_px, radius_disk
+        integer  :: status, i, nrefs, n, kf(2), nrots, nk
+        write(*,'(A)') 'test_gpu_inplane_rows: '//label
+        call traffic%new
+        if( .not. gpu_here(gpu, 'the in-plane rows on the device') ) return
+        allocate(fx)
+        call fx%new(spec, 1)
+        scope = rnd_scope_key(20261224_int64, RND_PROG_REFINE3D, RND_PASS_ALIGN, 1)
+        call fx%calc%set_rnd_scope(scope)
+        nrefs       = spec%nspace * spec%nstates
+        n           = spec%nptcls
+        irefs       = [(i, i=1,nrefs)]
+        sigma_px    = fx%p%shift_sigma / fx%p%smpd
+        radius_disk = min(3. * sigma_px, 0.5 * real(spec%box) - 1.)
+        kf          = fx%calc%get_kfromto()
+        nk          = kf(2) - kf(1) + 1
+        nrots       = fx%calc%get_nrots()
+        call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
+        if( .not. session%is_open() ) call session%new(status, message)
+        call make_pftc_match_device(session, budget, traffic, device, status, message)
+        call assert_int(0, status, 'the matching device is made; '//label)
+        if( status /= 0 ) return
+        call fx%calc%adopt_matcher(device)
+        call fx%calc%load_matcher(nrefs, irefs, spec%nspace, spec%nstates, 0, 0, sigma_px, radius_disk, status, message)
+        call assert_int(0, status, 'the matching device takes the pass; '//label)
+        if( status /= 0 ) return
+        ! every particle held, each against a reference of its own at a shift of its own, one of them unshifted
+        allocate(slots(n), iptcls(n), prefs(n), shifts(2,n), rows(nrots,n), rows_plant(nrots,n), host(nrots),&
+            &bank(2*nk,fx%calc%get_pftsz()+1))
+        do i = 1, n
+            slots(i)    = i
+            iptcls(i)   = i
+            prefs(i)    = 1 + modulo(7 * i, nrefs)
+            shifts(:,i) = [0.37 * real(modulo(i, 5) - 2), -0.21 * real(modulo(i, 7) - 3)]
+        enddo
+        call fx%calc%match_hold(n, iptcls, hpft, hctf)
+        call fx%calc%match_inplane_rows(hpft, hctf, nk, n, slots, iptcls, prefs, shifts, rows)
+        call fx%calc%match_inplane_rows(hpft, hctf, nk, n, slots, iptcls, prefs, -shifts, rows_plant)
+        worst       = 0._dp
+        worst_plant = huge(worst_plant)
+        do i = 1, n
+            call fx%calc%memoize_shifted_ptcl(i, shifts(:,i), bank)
+            call fx%calc%gen_euclid_dists_bank(prefs(i), i, bank, host)
+            worst = max(worst, real(maxval(abs(rows(:,i) - host)), dp))
+            if( sum(shifts(:,i)**2) > 0. ) worst_plant = min(worst_plant, real(maxval(abs(rows_plant(:,i) - host)), dp))
+        enddo
+        write(*,'(A,2(1X,ES9.2))') '    a pair''s losses over the rotations, largest difference from the host''s row; least with the shifts'' sign wrong:',&
+            &worst, worst_plant
+        call assert_true(worst <= INPL_ROW_TOL, 'the device''s in-plane rows are the host''s of the shifted particle; '//label)
+        call assert_true(worst_plant > 30._dp * INPL_ROW_TOL, 'a shift of the wrong sign is seen; '//label)
+        call hpft%kill
+        call hctf%kill
+        call fx%calc%drop_matcher
+        call budget%kill
+        call traffic%kill
+        call fx%kill
+        call session%kill
+    end subroutine test_gpu_inplane_rows
 
     ! whether the GPU's tests run here: a build with MLX on a node whose GPU this process can use
     logical function gpu_here( gpu, what )

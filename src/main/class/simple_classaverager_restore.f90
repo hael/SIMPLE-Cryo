@@ -1,15 +1,18 @@
 !@descr: Routines to perform the classes restoration and processing
 submodule (simple_classaverager) simple_classaverager_restore
-use simple_defs_consensus, only: COVERAGE_2D
-use simple_imgarr_utils,   only: alloc_imgarr, dealloc_imgarr
-use simple_gridding,       only: prep2D_inv_instrfun4mul
-use simple_oris,           only: population_blend_weights
-use simple_cavg_sums,      only: cavg_sums, CAVG_SUMS_STATE, CAVG_SUMS_CONTRIB, CAVG_SUMS_OK,&
+use simple_defs_consensus,  only: COVERAGE_2D
+use simple_imgarr_utils,    only: alloc_imgarr, dealloc_imgarr
+use simple_gridding,        only: prep2D_inv_instrfun4mul
+use simple_oris,            only: population_blend_weights
+use simple_cavg_sums,       only: cavg_sums, CAVG_SUMS_STATE, CAVG_SUMS_CONTRIB, CAVG_SUMS_OK,&
     &cavg_contrib_fname
-use simple_euclid_sigma2,  only: sigma2_half
-use simple_fplane_grid,    only: fplane_grid
-use simple_bench_io,       only: open_bench_report
-use simple_string_utils,   only: fmt_dec, log_item
+use simple_euclid_sigma2,   only: sigma2_half
+use simple_fplane_grid,     only: fplane_grid
+use simple_cavg_sum_device, only: CSUM_NPLANE, CSUM_PL_SHX, CSUM_PL_SHY, CSUM_PL_WL, CSUM_PL_CS, CSUM_PL_DFSUM, CSUM_PL_DFDIFF,&
+    &CSUM_PL_ANGAST, CSUM_PL_PHSHIFT, CSUM_PL_AMP, CSUM_PL_CTF, CSUM_PL_HALF, CSUM_NPOSE, CSUM_PS_PLANE, CSUM_PS_SLOT,&
+    &CSUM_PS_COS, CSUM_PS_SIN, CSUM_PS_WEIGHT, CSUM_CTF_NONE, CSUM_CTF_SIGNED, CSUM_CTF_ABS
+use simple_bench_io,        only: open_bench_report
+use simple_string_utils,    only: fmt_dec, log_item
 implicit none
 #include "simple_local_flags.inc"
 
@@ -422,6 +425,159 @@ contains
         end subroutine order_tasks
 
     end subroutine cavger_update_sums
+
+    ! The pass's numbers for the class sums on a device, after cavger_init_online: the classes, their box, and every
+    ! sample's table as gen_fplane4rec and the accumulation take it (the same shells counted, the halves' inverse
+    ! spectra with ML regularization)
+    module subroutine cavger_device_setup( setup )
+        type(cavg_sum_setup), intent(out) :: setup
+        type(fplane_grid) :: grid
+        integer           :: n, r, box_pd, h, k, shell, ih, nyq_pd
+        real              :: w
+        n = ldim_crop(1)
+        r = n / 2
+        if( .not. l_cropped_ptcls .and. ldim(1) /= n ) THROW_HARD('the device''s observations are at the classes'' box; cavger_device_setup')
+        if( .not. allocated(precs) ) THROW_HARD('the online sums are not initialised; cavger_device_setup')
+        box_pd = merge(ldim_croppd(1), ldim_pd(1), l_cropped_ptcls)
+        if( p_ptr%l_ml_reg )then
+            call b_ptr%esig%prep_fplane_grid(box_pd, lbound(b_ptr%esig%sigma2_noise,1))
+        else
+            call grid%new(box_pd)
+        endif
+        nyq_pd       = box_pd / 2
+        setup%ncls   = ncls
+        setup%box    = n
+        setup%nbatch = size(precs)
+        setup%l_fill = .true.
+        allocate(setup%lut(4,-r:r,0:r,2), source=0.)
+        do ih = 1, 2
+            do h = 0, r
+                do k = -r, r - 1
+                    if( h*h + k*k > r * (r + 1) ) cycle
+                    if( p_ptr%l_ml_reg )then
+                        shell = b_ptr%esig%fplane%shell_lut(4 * (h*h + k*k))
+                    else
+                        shell = grid%shell_lut(4 * (h*h + k*k))
+                    endif
+                    if( shell > nyq_pd ) cycle
+                    w = 1.
+                    if( p_ptr%l_ml_reg ) w = b_ptr%esig%fplane%inv_sig2(shell,ih)
+                    setup%lut(1,k,h,ih) = (real(h) / real(n))**2 + (real(k) / real(n))**2
+                    setup%lut(2,k,h,ih) = atan2(real(k), real(h))
+                    setup%lut(3,k,h,ih) = w
+                    setup%lut(4,k,h,ih) = w
+                enddo
+            enddo
+        enddo
+        call grid%kill
+    end subroutine cavger_device_setup
+
+    ! The batch's planes and poses as the class sums' device takes them, after cavger_transf_oridat: plane i is
+    ! batch particle i's observation, with its shift and transfer function; its poses are its in-plane entries at
+    ! their weights, or its committed rotation. The populations are counted as cavger_update_sums counts them
+    module subroutine cavger_device_poses( nptcls, pl, np, ps, ent_n, ent_e3, ent_w )
+        integer,              intent(in)  :: nptcls
+        real,    allocatable, intent(out) :: pl(:,:), ps(:,:)
+        integer,              intent(out) :: np
+        integer, optional,    intent(in)  :: ent_n(:)
+        real,    optional,    intent(in)  :: ent_e3(:,:), ent_w(:,:)
+        type(ctf)       :: tfun
+        type(ctfparams) :: ctfparms_here
+        type(ctfvars)   :: cv
+        real            :: crop_factor, shift_here(2), mat(2,2)
+        integer         :: i, k, icls, ihalf, nent_i, n
+        logical         :: l_ent
+        l_ent = present(ent_n)
+        if( (l_ent .neqv. present(ent_e3)) .or. (l_ent .neqv. present(ent_w)) ) &
+            &THROW_HARD('the in-plane entries come together: ent_n, ent_e3 and ent_w; cavger_device_poses')
+        n           = ldim_crop(1)
+        crop_factor = real(p_ptr%box_crop) / real(p_ptr%box)
+        np          = 0
+        do i = 1, nptcls
+            if( slot_of(i) < 0 ) cycle
+            nent_i = 0
+            if( l_ent ) nent_i = ent_n(i)
+            np = np + max(1, nent_i)
+        enddo
+        allocate(pl(CSUM_NPLANE,nptcls), ps(CSUM_NPOSE,max(1,np)), source=0.)
+        np = 0
+        do i = 1, nptcls
+            if( slot_of(i) < 0 ) cycle
+            icls  = precs(i)%class
+            ihalf = precs(i)%eo + 1
+            ! the shift and the transfer function on the grid of the observation
+            ctfparms_here = precs(i)%ctfparams
+            shift_here    = precs(i)%shift
+            if( l_cropped_ptcls )then
+                ctfparms_here%smpd = ctfparms_here%smpd / crop_factor
+                shift_here         = shift_here * crop_factor
+            endif
+            pl(CSUM_PL_SHX,i)  = 2. * PI * shift_here(1) / real(n)
+            pl(CSUM_PL_SHY,i)  = 2. * PI * shift_here(2) / real(n)
+            pl(CSUM_PL_HALF,i) = real(precs(i)%eo)
+            pl(CSUM_PL_CTF,i)  = CSUM_CTF_NONE
+            if( ctfparms_here%ctfflag /= CTFFLAG_NO )then
+                tfun = ctf(ctfparms_here%smpd, ctfparms_here%kv, ctfparms_here%cs, ctfparms_here%fraca)
+                call tfun%init(ctfparms_here%dfx, ctfparms_here%dfy, ctfparms_here%angast)
+                cv = tfun%get_ctfvars(ctfparms_here%phshift)
+                pl(CSUM_PL_WL,i)      = cv%wl
+                pl(CSUM_PL_CS,i)      = 0.5 * cv%wl * cv%wl * cv%cs
+                pl(CSUM_PL_DFSUM,i)   = cv%dfx + cv%dfy
+                pl(CSUM_PL_DFDIFF,i)  = cv%dfx - cv%dfy
+                pl(CSUM_PL_ANGAST,i)  = cv%angast
+                pl(CSUM_PL_PHSHIFT,i) = cv%phshift
+                pl(CSUM_PL_AMP,i)     = cv%amp_contr_const
+                pl(CSUM_PL_CTF,i)     = merge(CSUM_CTF_ABS, CSUM_CTF_SIGNED, ctfparms_here%ctfflag == CTFFLAG_FLIP)
+            endif
+            eo_pops(ihalf,icls) = eo_pops(ihalf,icls) + 1
+            nent_i = 0
+            if( l_ent ) nent_i = ent_n(i)
+            do k = 1, max(1, nent_i)
+                np = np + 1
+                if( nent_i > 0 )then
+                    call rotmat2d(ent_e3(k,i), mat)
+                    ps(CSUM_PS_WEIGHT,np) = ent_w(k,i)
+                else
+                    call rotmat2d(precs(i)%e3, mat)
+                    ps(CSUM_PS_WEIGHT,np) = 1.
+                endif
+                ps(CSUM_PS_PLANE,np) = real(i - 1)
+                ps(CSUM_PS_SLOT,np)  = real(slot_of(i))
+                ps(CSUM_PS_COS,np)   = mat(1,1)
+                ps(CSUM_PS_SIN,np)   = mat(1,2)
+            enddo
+        enddo
+
+    contains
+
+        ! the slot of batch particle i's sums, from 0: twice its class from 0, plus its half; -1 when it is in no sum
+        integer function slot_of( i )
+            integer, intent(in) :: i
+            slot_of = -1
+            if( precs(i)%pind == 0 ) return
+            if( precs(i)%class < 1 .or. precs(i)%class > ncls ) return
+            if( precs(i)%eo /= 0 .and. precs(i)%eo /= 1 ) return
+            slot_of = 2 * (precs(i)%class - 1) + precs(i)%eo
+        end function slot_of
+
+    end subroutine cavger_device_poses
+
+    ! a device's sums of the pass (3, box/2+1, box, 2, classes) added to the classes' sums: the weighted values and
+    ! the squared transfer, of the even and the odd half
+    module subroutine cavger_take_device_sums( sums )
+        real, intent(in) :: sums(:,:,:,:,:)
+        integer :: icls
+        if( size(sums,1) /= 3 .or. size(sums,2) /= cavgs%even%cshape(1) .or. size(sums,3) /= cavgs%even%cshape(2) .or.&
+            &size(sums,4) /= 2 .or. size(sums,5) /= ncls ) THROW_HARD('the device''s sums are not the classes''; cavger_take_device_sums')
+        !$omp parallel do default(shared) private(icls) schedule(static) proc_bind(close)
+        do icls = 1, ncls
+            cavgs%even%cmat(:,:,icls)  = cavgs%even%cmat(:,:,icls)  + cmplx(sums(1,:,:,1,icls), sums(2,:,:,1,icls))
+            cavgs%even%ctfsq(:,:,icls) = cavgs%even%ctfsq(:,:,icls) + sums(3,:,:,1,icls)
+            cavgs%odd%cmat(:,:,icls)   = cavgs%odd%cmat(:,:,icls)   + cmplx(sums(1,:,:,2,icls), sums(2,:,:,2,icls))
+            cavgs%odd%ctfsq(:,:,icls)  = cavgs%odd%ctfsq(:,:,icls)  + sums(3,:,:,2,icls)
+        enddo
+        !$omp end parallel do
+    end subroutine cavger_take_device_sums
 
     ! is for generating class averages offline
     module subroutine cavger_assemble_sums()

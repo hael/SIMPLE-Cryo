@@ -31,14 +31,25 @@ contains
         use simple_eul_prob_tab_utils, only: prob_beta_at
         use simple_defs,               only: PROB_BETA_TAIL
         use simple_sigma2_anchor,      only: sigma2_stage_weight
+        use simple_resource_plan,      only: check_plan_keys
         class(commander_refine2D), intent(inout) :: self
         class(cmdline),            intent(inout) :: cline
         class(refine2D_strategy), allocatable :: strategy
         type(parameters) :: params
         type(builder)    :: build
-        logical          :: converged, l_anneal
-        integer          :: niters, it_tail
+        type(string)     :: mlx_given
+        logical          :: converged, l_anneal, l_planned, l_nthr_given, l_mlx_given
+        integer          :: niters, it_tail, nthr_given
         real             :: beta_start
+        call check_plan_keys(cline)
+        l_planned = .false.
+        if( cline%defined('nparts') .and. .not. cline%defined('part') ) l_planned = cline%get_iarg('nparts') == 0
+        ! the layout keys as the caller gave them: a planned run resolves them on this command line
+        l_nthr_given = cline%defined('nthr')
+        l_mlx_given  = cline%defined('mlx')
+        nthr_given   = 0
+        if( l_nthr_given ) nthr_given = cline%get_iarg('nthr')
+        if( l_mlx_given )  mlx_given  = cline%get_carg('mlx')
         ! local defaults (kept consistent with previous distributed master)
         call cline%set('prg', 'refine2D')
         call set_refine2D_defaults(cline)
@@ -97,6 +108,15 @@ contains
         call strategy%cleanup(params)
         call qsys_cleanup(params)
         if( allocated(strategy) ) deallocate(strategy)
+        ! a planned run leaves its caller's command line as it was given: the next run, a solve2D stage, plans again
+        if( l_planned )then
+            call cline%set('nparts', 0)
+            call cline%delete('ncunits')
+            call cline%delete('nthr')
+            call cline%delete('mlx')
+            if( l_nthr_given ) call cline%set('nthr', nthr_given)
+            if( l_mlx_given )  call cline%set('mlx',  mlx_given%to_char())
+        endif
         ! Global teardown (strategies may have built different toolboxes)
         call build%kill_general_tbox()
         call build%kill_strategy2D_tbox()
