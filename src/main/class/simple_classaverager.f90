@@ -302,11 +302,11 @@ interface
     end subroutine cavger_device_setup
 
     module subroutine cavger_device_poses( nptcls, pl, np, ps, ent_n, ent_e3, ent_w )
-        integer,              intent(in)  :: nptcls
-        real,    allocatable, intent(out) :: pl(:,:), ps(:,:)
-        integer,              intent(out) :: np
-        integer, optional,    intent(in)  :: ent_n(:)
-        real,    optional,    intent(in)  :: ent_e3(:,:), ent_w(:,:)
+        integer,              intent(in)    :: nptcls
+        real,    allocatable, intent(inout) :: pl(:,:), ps(:,:)
+        integer,              intent(out)   :: np
+        integer, optional,    intent(in)    :: ent_n(:)
+        real,    optional,    intent(in)    :: ent_e3(:,:), ent_w(:,:)
     end subroutine cavger_device_poses
 
     module subroutine cavger_take_device_sums( sums )

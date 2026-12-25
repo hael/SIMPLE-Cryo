@@ -474,13 +474,15 @@ contains
 
     ! The batch's planes and poses as the class sums' device takes them, after cavger_transf_oridat: plane i is
     ! batch particle i's observation, with its shift and transfer function; its poses are its in-plane entries at
-    ! their weights, or its committed rotation. The populations are counted as cavger_update_sums counts them
+    ! their weights, or its committed rotation. The populations are counted as cavger_update_sums counts them.
+    ! pl and ps are made anew here; they are not intent(out), at which gfortran 15 crashes on a call from a submodule
+    ! of this one
     module subroutine cavger_device_poses( nptcls, pl, np, ps, ent_n, ent_e3, ent_w )
-        integer,              intent(in)  :: nptcls
-        real,    allocatable, intent(out) :: pl(:,:), ps(:,:)
-        integer,              intent(out) :: np
-        integer, optional,    intent(in)  :: ent_n(:)
-        real,    optional,    intent(in)  :: ent_e3(:,:), ent_w(:,:)
+        integer,              intent(in)    :: nptcls
+        real,    allocatable, intent(inout) :: pl(:,:), ps(:,:)
+        integer,              intent(out)   :: np
+        integer, optional,    intent(in)    :: ent_n(:)
+        real,    optional,    intent(in)    :: ent_e3(:,:), ent_w(:,:)
         type(ctf)       :: tfun
         type(ctfparams) :: ctfparms_here
         type(ctfvars)   :: cv
@@ -499,6 +501,8 @@ contains
             if( l_ent ) nent_i = ent_n(i)
             np = np + max(1, nent_i)
         enddo
+        if( allocated(pl) ) deallocate(pl)
+        if( allocated(ps) ) deallocate(ps)
         allocate(pl(CSUM_NPLANE,nptcls), ps(CSUM_NPOSE,max(1,np)), source=0.)
         np = 0
         do i = 1, nptcls
