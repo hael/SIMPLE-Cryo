@@ -956,11 +956,6 @@ contains
             t_tot       = tic()
             t_phase     = t_tot
         endif
-        ! the pose student's shortlists are a neighbourhood of refine3D and refine3D_auto alone: the stages here set
-        ! their own modes, and the add-on's particles carry no prediction
-        if( cline%defined('prob_neigh_mode') )then
-            if( cline%get_carg('prob_neigh_mode') == 'hhcnn' ) THROW_HARD('solve3D does not take prob_neigh_mode=hhcnn; use refine3D or refine3D_auto')
-        endif
         if( cline%defined('cont_view') )then
             if( cline%get_carg('cont_view') /= 'no' )then
                 if( cline%defined('objfun') )then

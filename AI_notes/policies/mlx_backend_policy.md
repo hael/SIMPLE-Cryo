@@ -132,9 +132,7 @@ alignments after prediction run on the matching device (the class teacher's rows
 in-plane marginals the 2D device fill does not return), and both students train on the network's device
 (`hhcnn_device`, `src/main/learn/`), whose route the learner opens once its matching pass is closed and which needs
 no custom kernel. The prediction's forward pass stays on the host: on the card it gained 20 to 22 % for the pose
-student and lost on the class student's small sets, below the rule for a second code path. The mode
-`prob_neigh_mode=hhcnn` of `refine3D` and `refine3D_auto` searches each particle over the shortlist `predict_poses`
-published, on either route.
+student and lost on the class student's small sets, below the rule for a second code path.
 
 Every route of a process is opened by one routine (`open_gpu_route`, beside `compute_route`): the route from the
 key, the look at the node (`gpu_device`: four checked calls of the library, and whether custom kernels compile and

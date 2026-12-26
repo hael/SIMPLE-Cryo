@@ -80,7 +80,7 @@ the resolution at 0.8 so the two can be compared on both teachers).
 
 Tapers and gains. The neighbour-contrast curve of the full plan, its 95% rule, null curves and sector checks: the FSC
 replaces them. The held-out particle margin and opposite-half teacher rows. Radial attention (rebase before Phase 1 if
-it lands first). Alignment pruning (`student_align_pruning.md`). Changing `STUDENT_LP_VALIDATE`. A teacher for a larger
+it lands first). Alignment pruning (given up 2026-12-26, `rejected/student_align_pruning.md`). Changing `STUDENT_LP_VALIDATE`. A teacher for a larger
 particle (decision 8).
 
 ## 5. Phases

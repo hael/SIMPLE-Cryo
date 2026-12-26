@@ -2628,23 +2628,15 @@ Public symbols:
 Private symbols:
 - `fill_rows` — subroutine
 - `get_cands` — subroutine
-- `get_cap` — function
 - `get_nseeded` — function
-- `grid_of` — subroutine
 - `is_seeded` — function
 - `kill` — subroutine
 - `make_project` — subroutine
 - `new` — subroutine
-- `open_registered` — subroutine
-- `pose_prediction_table` — subroutine
 - `prediction_table` — subroutine
 - `publish` — subroutine
 - `publish_parts` — subroutine
-- `set_kind` — subroutine
 - `test_parts` — subroutine
-- `test_pose_parts` — subroutine
-- `test_pose_refusals` — subroutine
-- `test_pose_round_trip` — subroutine
 - `test_refusals` — subroutine
 - `test_round_trip` — subroutine
 - `write_and_register` — subroutine
@@ -4363,7 +4355,6 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `simple_cavgs_work_project`
-- `simple_class_candidates`
 - `simple_cmdline`
 - `simple_commander_base`
 - `simple_commanders_api`
@@ -4437,7 +4428,6 @@ Public symbols:
 - `run_refine3D_registration_pass` — subroutine
 
 Private symbols:
-- `adopt_shortlist_grid` — subroutine
 - `configure_refine3D_grid` — subroutine
 - `configure_refine3D_sampling` — subroutine
 - `exec_refine3D_workflow` — subroutine
@@ -5455,7 +5445,6 @@ Uses:
 - `simple_builder`
 - `simple_cartesian_fourier`
 - `simple_cartft_pose_opt`
-- `simple_class_candidates`
 - `simple_class_frcs`
 - `simple_class_student`
 - `simple_cluster_seed`
@@ -5890,7 +5879,6 @@ Local symbols (enclosing procedure scope):
 - `run_polar_refinement_loop::measure` — subroutine
 - `run_pose_student_gate::check_card_alignment` — subroutine
 - `run_pose_student_gate::check_posed_project_validation` — subroutine
-- `run_pose_student_gate::check_shortlist_search` — subroutine
 - `run_pose_student_gate::enter_stage` — subroutine
 - `run_pose_student_gate::learn_bench_names_the_card` — function
 - `run_pose_student_gate::master_as_shared_memory` — subroutine
@@ -7876,7 +7864,6 @@ Uses:
 - `iso_fortran_env`
 - `omp_lib`
 - `simple_builder`
-- `simple_class_candidates`
 - `simple_decay_funs`
 - `simple_defs`
 - `simple_defs_pftc`
@@ -7928,7 +7915,6 @@ Private symbols:
 - `memoize_seed_bank` — subroutine
 - `new_neigh_pipeline` — subroutine
 - `open_assignment_neigh` — subroutine
-- `open_shortlist` — subroutine
 - `record_neigh_fill_profile` — subroutine
 - `record_sparse_eval` — subroutine
 - `refine_best_neighbors` — subroutine
@@ -7937,7 +7923,6 @@ Private symbols:
 - `set_cell_radii` — subroutine
 - `set_model_from_field_neigh` — subroutine
 - `setup_shiftmap_neigh` — subroutine
-- `shortlist_dirs` — subroutine
 - `solve_view_lanes` — subroutine
 - `validate_neigh_mode` — subroutine
 
@@ -21923,13 +21908,11 @@ Uses:
 - `iso_fortran_env`
 - `simple_builder`
 - `simple_cartft_calc`
-- `simple_class_candidates`
 - `simple_cmdline`
 - `simple_compute_route`
 - `simple_core_module_api`
 - `simple_eul_prob_tab_neigh`
 - `simple_eul_prob_tab_utils`
-- `simple_forked_process`
 - `simple_gpu_array_device`
 - `simple_gpu_budget`
 - `simple_gpu_device`
@@ -21983,12 +21966,10 @@ Private symbols:
 - `load_device_ptcls` — subroutine
 - `new` — subroutine
 - `on_device` — function
-- `open_shortlist_table` — subroutine
 - `residuals_many` — subroutine
 - `section` — subroutine
 - `set_truth_particle` — subroutine
 - `set_view_ref` — subroutine
-- `shortlist_table_opener` — type
 - `sigma_contrib` — subroutine
 - `solve_many` — subroutine
 - `test_fractional_view_seed` — subroutine
@@ -21999,7 +21980,6 @@ Private symbols:
 - `test_view_lane_identity` — subroutine
 - `test_view_pipeline` — subroutine
 - `test_view_ref_refusal` — subroutine
-- `test_view_shortlist` — subroutine
 - `thread_cache` — function
 - `view_device_built` — function
 - `view_frame` — function
@@ -22014,7 +21994,6 @@ Local symbols (enclosing procedure scope):
 - `test_view_pipeline::check_nonmodal_commit` — subroutine
 - `test_view_pipeline::reset_particles` — subroutine
 - `test_view_pipeline::run_pipeline` — subroutine
-- `test_view_shortlist::run_fill` — subroutine
 
 ---
 ## Module: simple_polarft_corr_tester
@@ -30991,7 +30970,6 @@ Uses:
 - `simple_bench_io`
 - `simple_binoris_io`
 - `simple_builder`
-- `simple_class_candidates`
 - `simple_cmdline`
 - `simple_core_module_api`
 - `simple_defs_hhcnn`

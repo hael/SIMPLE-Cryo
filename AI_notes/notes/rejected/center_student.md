@@ -367,7 +367,7 @@ Defaults taken without a question:
   solve3D's own centring, the stream, the picker, re-extraction (Joe's item) and `center_ptcls` itself. Replacing any
   of them is a later plan, once verdict 13 (f) is in.
 - A general model across data sets, simulated pre-training, and continuous rotation augmentation (R2's later plan).
-- Using the heatmap's entropy as a junk score for `planned/selection_student.md`: reported only, not wired.
+- Using the heatmap's entropy as a junk score for `rejected/selection_student.md`: reported only, not wired.
 
 ## 5. Change types and gates
 

@@ -153,7 +153,7 @@ contains
         integer                            :: n6(0:1), n12(0:1), nroute(0:1), nk12, n6d(0:1), n12d(0:1)
         logical                            :: l_route_ok, l_cone_ok, l_dense_ok, l_fold_ok, l_fallback_same, l_seeded_changed, l_finite, l_sel(NPTCLS)
         logical                            :: l_reloc_same, l_parts_range, l_parts_same, l_parts_docs, l_master_table, l_master_records, l_master_clean
-        logical                            :: l_master_cands, l_card_trained
+        logical                            :: l_card_trained
         integer                            :: ipart, ncover(NPTCLS), junk_unit
         integer(timer_int_kind)            :: t0
         allocate(cl, proj, pred, searched, control, dense)
@@ -372,11 +372,10 @@ contains
                 if( l_sel(i) ) call proj%os_ptcl3D%set_euler(i,truth%get_euler(i))
             enddo
         endif
-        call master_as_shared_memory(l_master_table, l_master_records, l_master_clean, l_master_cands)
+        call master_as_shared_memory(l_master_table, l_master_records, l_master_clean)
         call gate%check('master_table_as_shared_memory',   l_master_table)
         call gate%check('master_records_as_shared_memory', l_master_records)
         call gate%check('master_leaves_no_part_file',      l_master_clean)
-        call gate%check('master_shortlists_as_shared_memory', l_master_cands)
         call check_card_alignment
         call simple_chdir(gate_root, status)
         ! ---- the neighbourhood search on every test row: the cone where there is one, the cell where not ----
@@ -493,8 +492,6 @@ contains
         call gate%report('dense_map_fsc_05_vs_truth_A',   fsc05_d)
         call gate%report('dense_map_fsc_at_12A_vs_truth', d1)
         call simple_chdir(gate_root, status)
-        call check_shortlist_search
-        call simple_chdir(gate_root, status)
         call check_posed_project_validation
         all_ok = all_ok .and. gate%passed()
         call gate%kill
@@ -511,85 +508,6 @@ contains
         deallocate(cl, proj, pred, searched, control, dense, corrs, res)
 
     contains
-
-        ! The published shortlists as the neighbourhood of the search under the continuous view solve: one iteration
-        ! with prob_neigh_mode=hhcnn beside one with state, from the same records. A row without a shortlist is searched
-        ! as state searches it, bit for bit; a seeded row ends within the view solve's reach of a direction of its
-        ! shortlist (two tilts of at most two grid spacings each). The agreement with the truth is reported
-        subroutine check_shortlist_search
-            use simple_class_candidates, only: class_candidates, CANDS_OK
-            use simple_defs_hhcnn,       only: KMAX_STUDENT
-            class(sp_project), allocatable :: by_state, by_list
-            character(len=:),  allocatable :: msg
-            type(class_candidates) :: cands
-            type(oris)             :: grid
-            integer                :: dirs(2*KMAX_STUDENT), n, kd, nfar, nmoved, n6s, n6l, nlisted, cstatus
-            real                   :: reach, dmin, wall_state, wall_list
-            logical                :: l_same, l_fin
-            allocate(by_state, by_list)
-            call enter_stage('state_view')
-            call pred%write(simple_abspath(string(PROJNAME//'.simple'), check_exists=.false.))
-            call set_fixed_seed(GATE_SEED)
-            t0 = tic()
-            call run_search(simple_abspath(string(PROJNAME//'.simple')), 'prob_neigh', 'state')
-            wall_state = real(toc(t0))
-            call by_state%read(simple_abspath(string(PROJNAME//'.simple')))
-            call simple_chdir(gate_root, status)
-            call enter_stage('shortlist_view')
-            call pred%write(simple_abspath(string(PROJNAME//'.simple'), check_exists=.false.))
-            call set_fixed_seed(GATE_SEED)
-            t0 = tic()
-            call run_search(simple_abspath(string(PROJNAME//'.simple')), 'prob_neigh', 'hhcnn')
-            wall_list = real(toc(t0))
-            call by_list%read(simple_abspath(string(PROJNAME//'.simple')))
-            call simple_chdir(gate_root, status)
-            call cands%new(pred, pred%os_ptcl3D, NSPACE, cstatus, msg, 'c1')
-            call gate%check('shortlists_published_for_the_predicted_rows', cstatus == CANDS_OK)
-            call grid%new(NSPACE, is_ptcl=.false.)
-            call symop%build_refspiral(grid)
-            reach  = sqrt(2.) * 2. * sqrt(4. * PI / real(NSPACE)) * 180. / PI
-            l_same = .true.; l_fin = .true.
-            nfar = 0; nmoved = 0; n6s = 0; n6l = 0; nlisted = 0
-            do i = 1,NPTCLS
-                if( .not. l_sel(i) ) cycle
-                euls   = by_list%os_ptcl3D%get_euler(i)
-                euls_m = by_state%os_ptcl3D%get_euler(i)
-                l_fin  = l_fin .and. all(ieee_is_finite(euls)) .and. all(ieee_is_finite(by_list%os_ptcl3D%get_2Dshift(i)))
-                if( .not. cands%is_seeded(i) )then
-                    if( any(euls /= euls_m) .or. any(by_list%os_ptcl3D%get_2Dshift(i) /= by_state%os_ptcl3D%get_2Dshift(i)) ) &
-                        &l_same = .false.
-                    cycle
-                endif
-                nlisted = nlisted + 1
-                if( any(euls /= euls_m) ) nmoved = nmoved + 1
-                call cands%get_cands(i, n, dirs)
-                dmin = huge(dmin)
-                do kd = 1,n
-                    call symop%sym_dists(euls, grid%get_euler(dirs(kd)), euls_sym, d1, inpld)
-                    dmin = min(dmin, d1)
-                enddo
-                if( dmin > reach + 1.e-3 ) nfar = nfar + 1
-                euls_t = truth%get_euler(i)
-                call symop%sym_dists(euls, euls_t, euls_sym, d1, inpld)
-                if( d1 <= POSE_AGREE_DEG ) n6l = n6l + 1
-                call symop%sym_dists(euls_m, euls_t, euls_sym, d1, inpld)
-                if( d1 <= POSE_AGREE_DEG ) n6s = n6s + 1
-            enddo
-            call gate%check('every_shortlist_searched_pose_finite', l_fin)
-            call gate%check('rows_without_shortlist_identical_to_the_state_search', l_same)
-            call gate%check('seeded_rows_within_the_view_solves_reach_of_their_shortlists', nfar == 0)
-            call gate%report('shortlist_rows_seeded_fraction',         real(nlisted)/real(max(1,nsel)))
-            call gate%report('shortlist_rows_differing_from_state',    real(nmoved)/real(max(1,nlisted)))
-            call gate%report('shortlist_search_seeded_within_6deg',    real(n6l)/real(max(1,nlisted)))
-            call gate%report('state_view_search_seeded_within_6deg',   real(n6s)/real(max(1,nlisted)))
-            call gate%report('shortlist_view_search_wall_s',           wall_list)
-            call gate%report('state_view_search_wall_s',               wall_state)
-            call cands%kill
-            call grid%kill
-            call by_state%kill
-            call by_list%kill
-            deallocate(by_state, by_list)
-        end subroutine check_shortlist_search
 
         ! A separate reference project supplies the teacher and unseen reconstruction poses for disjoint rows.
         subroutine check_posed_project_validation
@@ -655,14 +573,13 @@ contains
         end subroutine check_posed_project_validation
 
         ! the test half predicted with the shift registration in shared memory (shm/) and by the master over two
-        ! parts (distr/): the tables' bytes, the records and the published shortlists' bytes compared
-        subroutine master_as_shared_memory( l_table, l_records, l_clean, l_cands )
+        ! parts (distr/): the tables' bytes and the records compared
+        subroutine master_as_shared_memory( l_table, l_records, l_clean )
             use simple_fileio, only: files_identical
-            logical, intent(out) :: l_table, l_records, l_clean, l_cands
+            logical, intent(out) :: l_table, l_records, l_clean
             character(len=*),  parameter   :: RUN_DIRS(2) = [character(len=5) :: 'shm', 'distr']
-            character(len=*),  parameter   :: CANDS_FILE  = 'student_cands.bin'
-            character(len=*),  parameter   :: PART_FILES(5) = [character(len=24) :: 'student_part1_pred.txt', &
-                &'algndoc_2.simple', 'JOB_FINISHED_1', 'distr_simple_script_2', 'student_part2_cands.bin']
+            character(len=*),  parameter   :: PART_FILES(4) = [character(len=24) :: 'student_part1_pred.txt', &
+                &'algndoc_2.simple', 'JOB_FINISHED_1', 'distr_simple_script_2']
             class(sp_project), allocatable :: runs(:)
             type(string) :: here
             integer      :: irun
@@ -686,12 +603,6 @@ contains
                 call simple_chdir(here, status)
             enddo
             l_table   = files_identical(string(trim(RUN_DIRS(1))//'/'//PRED_TABLE), string(trim(RUN_DIRS(2))//'/'//PRED_TABLE))
-            l_cands   = .false.
-            if( file_exists(string(trim(RUN_DIRS(1))//'/'//CANDS_FILE)) )then
-                if( file_exists(string(trim(RUN_DIRS(2))//'/'//CANDS_FILE)) )then
-                    l_cands = files_identical(string(trim(RUN_DIRS(1))//'/'//CANDS_FILE), string(trim(RUN_DIRS(2))//'/'//CANDS_FILE))
-                endif
-            endif
             l_clean = .true.
             do irun = 1,size(PART_FILES)
                 if( file_exists(string('distr/'//trim(PART_FILES(irun)))) ) l_clean = .false.
@@ -795,22 +706,16 @@ contains
         end subroutine enter_stage
 
         ! one refine3D iteration against the truth map, in place: refine=prob_neigh (prob_neigh_mode=geom, the
-        ! cone or the cell per particle; with view_mode that neighbourhood mode under the continuous view solve) or
-        ! refine=prob (the dense search)
-        subroutine run_search( projfile, refine, view_mode )
-            class(string),              intent(in) :: projfile
-            character(len=*),           intent(in) :: refine
-            character(len=*), optional, intent(in) :: view_mode
+        ! cone or the cell per particle) or refine=prob (the dense search)
+        subroutine run_search( projfile, refine )
+            class(string),    intent(in) :: projfile
+            character(len=*), intent(in) :: refine
             call cl%set('prg',             'refine3D')
             call cl%set('projfile',        projfile)
             call cl%set('mkdir',           'no')
             call cl%set('vol1',            truth_abs)
             call cl%set('refine',          refine)
             if( refine == 'prob_neigh' ) call cl%set('prob_neigh_mode', 'geom')
-            if( present(view_mode) )then
-                call cl%set('prob_neigh_mode', view_mode)
-                call cl%set('cont_view',       'lm')
-            endif
             call cl%set('objfun',          'euclid')
             call cl%set('pgrp',            'c1')
             call cl%set('mskdiam',         mskdiam)

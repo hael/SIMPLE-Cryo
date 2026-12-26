@@ -8,7 +8,7 @@ use simple_external_reference_pose_initialization, only: initialize_poses_agains
 use simple_gui_communicator,                       only: gui_communicator
 implicit none
 private :: exec_refine3D_workflow, prepare_refine3D_state_work_project, refine3D_sweep_states, run_refine3D_state_sweep
-private :: require_refine3D_value, weight_set_member_states, adopt_shortlist_grid
+private :: require_refine3D_value, weight_set_member_states
 private :: configure_refine3D_sampling, configure_refine3D_grid, seed_refine3D_auto_nonuniform_lpset
 #include "simple_local_flags.inc"
 
@@ -72,14 +72,8 @@ contains
                         l_local = .false.
                     case('geom')
                         l_local = .true.
-                    case('hhcnn')
-                        ! the unseen particles are aligned to the solution they extend, as geom's are
-                        l_local = .true.
-                        ! state= refines a pruned work project of another name, which the record is not tied to
-                        if( cline%defined('state') ) THROW_HARD('refine3D_auto prob_neigh_mode=hhcnn does not take state=')
-                        call adopt_shortlist_grid(cline)
                     case DEFAULT
-                        THROW_HARD('refine3D_auto supports prob_neigh_mode=state|geom|hhcnn')
+                        THROW_HARD('refine3D_auto supports prob_neigh_mode=state|geom')
                 end select
             case('cont')
                 l_local = .true.
@@ -899,38 +893,6 @@ contains
         if( .not. cline%defined(key) ) return
         if( cline%get_carg(key) /= expected ) THROW_HARD('refine3D_auto requires '//key//'='//expected)
     end subroutine require_refine3D_value
-
-    ! prob_neigh_mode=hhcnn searches the grid of the project's pose candidates: nspace is taken from the record when
-    ! the command line gives none and refused when it gives another, as is another point group; a project without a
-    ! readable record stops here, before any part is started
-    subroutine adopt_shortlist_grid( cline )
-        use simple_class_candidates, only: class_candidates, CANDS_OK
-        use simple_sp_project,       only: sp_project
-        use simple_error,            only: simple_exception
-        class(cmdline), intent(inout) :: cline
-        class(sp_project), allocatable :: project
-        character(len=:),  allocatable :: pgrp, msg
-        type(class_candidates) :: cands
-        integer                :: nspace, status
-        if( .not. cline%defined('prob_neigh_mode') ) return
-        if( cline%get_carg('prob_neigh_mode') /= 'hhcnn' ) return
-        if( .not. cline%defined('projfile') ) THROW_HARD('prob_neigh_mode=hhcnn needs the project of the predicted particles')
-        allocate(project)
-        call project%read_segment('out', cline%get_carg('projfile'))
-        call cands%grid_of(project, nspace, pgrp, status, msg)
-        call project%kill
-        deallocate(project)
-        msg = 'prob_neigh_mode=hhcnn needs the pose candidates that predict_poses publishes: '//msg
-        if( status /= CANDS_OK ) THROW_HARD(msg)
-        if( cline%defined('nspace') )then
-            if( cline%get_iarg('nspace') /= nspace ) THROW_HARD('nspace differs from the grid of the pose candidates; leave it out or give the record''s')
-        else
-            call cline%set('nspace', nspace)
-        endif
-        if( cline%defined('pgrp') )then
-            if( cline%get_carg('pgrp') /= pgrp ) THROW_HARD('pgrp differs from the point group of the pose candidates')
-        endif
-    end subroutine adopt_shortlist_grid
 
     ! One global greedy pass over every particle, banded by the startup FSC via lpstop.
     ! Keep the incumbent pose; log direction/shift reassignment fractions.
@@ -2009,7 +1971,6 @@ contains
             end select
             call refine_arg%kill
         endif
-        call adopt_shortlist_grid(cline)
         ! sanity check: multiple input volumes require nstates > 1
         if( cline%defined('vol2') )then
             if( .not. cline%defined('nstates') )then

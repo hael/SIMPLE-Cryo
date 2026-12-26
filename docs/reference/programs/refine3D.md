@@ -62,7 +62,7 @@ simple_exec prg=refine3D \
 | `objfun` | `euclid` | Objective function. One of `euclid`, `cc`, `prob`. |
 | `refine` | `shc` | Refinement mode; cont refines stored poses continuously; diagnostic shift holds Euler angles and state, refining translations against the nearest polar direction. One of `shc`, `neigh`, `prob`, `prob_neigh`, `cont`, `shift`. |
 | `cont_view` | `no` | Continuous polar view solver. Solve one view per active state on polar sections, from a seed drawn among up to topk proposals of the state or geometric neighborhood search. The coarse bank uses nspace directions (1000 when it is not given). `no` or `lm`. |
-| `prob_neigh_mode` | `state` | Prob-neigh neighborhood mode: state scores the coarse representatives, geom the directions within athres_cont of the previous one; hhcnn (developer level, needs cont_view=lm) scores each particle's shortlist of directions from predict_poses. One of `state`, `geom`, `shc`, `snhc`, `hhcnn`. |
+| `prob_neigh_mode` | `state` | Prob-neigh neighborhood mode: state scores the coarse representatives, geom the directions within athres_cont of the previous one. One of `state`, `geom`, `shc`, `snhc`. |
 | `keep_centring` | `no` | Keep the centring state. Keep the particles' centring state (shift-prior widths) the workflow before left at the first iteration instead of restarting it; prob_neigh_mode=geom always keeps it. `yes` or `no`. |
 | `continue` | `no` | Continue previous refinement. `yes` or `no`. |
 

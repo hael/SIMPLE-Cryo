@@ -1,6 +1,8 @@
 # The class student in the stream: the pool's learn job, seeding and candidates
 
-Status, 2026-11-14: planned. The owners are Joe and Cyril; Hans approves the plan before any code. It continues
+Status, 2026-12-26: on hold (Hans): anything in the stream is planned again once the stream pipeline has matured.
+This text is the plan of 2026-11-14 and its base is stale; do not start from it. As written then: planned. The
+owners are Joe and Cyril; Hans approves the plan before any code. It continues
 `completed/class_student_2D.md` (Phases 0 to 4 delivered there; its Phases 5 to 7 are replaced by this plan).
 Base: the commit that merges the 2D student (HEAD `38e033cbf` plus that plan's working-tree diff); pin its hash
 here when it lands. Depends on:

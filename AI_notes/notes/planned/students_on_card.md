@@ -1,8 +1,9 @@
 # The class and pose students on the card
 
-Status, 2026-12-26: Phases 0 to 5 done (Progress; the [report](students_on_card_report.md) is what Hans reads first),
-nothing committed; the work was carried onto master `f9984f42b` as a patch on 2026-12-26. Phase 3 built the network's
-device and its forward pass; prediction on the card missed decision 13 and left the tree. Phase 4 trains both students
+Status, 2026-12-26: Phases 0 to 5 done (Progress; the [report](students_on_card_report.md) is what Hans reads first)
+and on master as `703dfa05c` (2026-12-26). `prob_neigh_mode=hhcnn` was removed afterwards by Hans's ruling of the same
+day ([record](../rejected/pose_shortlist_neighbourhood.md)); the text below is as the run wrote it. Phase 3 built the
+network's device and its forward pass; prediction on the card missed decision 13 and left the tree. Phase 4 trains both students
 on the card under `mlx`. Phase 5 stopped on decision 12 as written and was finished under ruling R10, which corrects
 its tolerance (accepted by Hans on 2026-12-26): every map of the three-seed block is within, eleven other measures are
 outside the host's range and reported. Decisions 1 and 2 are Hans's; 3 to 14 are proposed, and the run takes them
@@ -40,7 +41,7 @@ from the M5; Phase 0 measures them again and they decide nothing before that.
    their formats. A network trained on the card is read by the host and the reverse. A student is trained on the data
    set it serves.
 4. **One route for Metal and CUDA.** No environment variable, no key but `mlx` on the six programs and the value
-   `prob_neigh_mode=hhcnn` of the [shortlist plan](pose_shortlist_neighbourhood.md).
+   `prob_neigh_mode=hhcnn` of the [shortlist plan](../rejected/pose_shortlist_neighbourhood.md).
 5. **Refusal.** Under `mlx=yes` a device that is refused stops the program with the reason; under `mlx=auto` it is
    logged and the host does the step (the MLX policy's rule).
 6. **What is judged on the card is quality, not bits.** The card's sums are float32 in another order. A trained student
@@ -59,7 +60,7 @@ Proposed:
 4. **Matching work reuses the matching device.** No second scoring kernel. A teacher's row is the device's dense fill
    with the row of losses returned; an alignment over a list is the device's match with the list as its mask and the
    best pose kept instead of a drawn one.
-5. **The pose student's alignment after prediction is the search.** The [shortlist plan](pose_shortlist_neighbourhood.md)
+5. **The pose student's alignment after prediction is the search.** The [shortlist plan](../rejected/pose_shortlist_neighbourhood.md)
    is carried out here as Phase 1, its contract and its decisions 3 to 11 taken as proposed there. `predict_poses` with
    `vol1` and `mlx=yes` aligns over the shortlist on the card by the same pass.
 6. **The network is a device behind a port**: `hhcnn_device` in `src/main/learn/`, its factory beside it, its
@@ -476,7 +477,7 @@ this entry), the shortlist plan (its Progress), `AI_notes/notes/README.md` (the 
 
 Paths that start with `keep/` are under `/Users/hael/agent_runs/students_card/scratch/keep/`; the journal is
 `/Users/hael/agent_runs/students_card/state/journal_phase_1.md`. The shortlist plan's Phases 1 and 2 are told in
-[its own Progress](pose_shortlist_neighbourhood.md#progress); this entry holds what is this plan's: the rulings, the
+its own Progress (`git show 703dfa05c:AI_notes/notes/planned/pose_shortlist_neighbourhood.md`); this entry holds what is this plan's: the rulings, the
 key, the teacher's rows, the alignment, decision 13 and the gates.
 
 **Rulings.** `rulings.md` changed between Phase 0 and Phase 1: R8 now reads that Hans confirmed decision 7

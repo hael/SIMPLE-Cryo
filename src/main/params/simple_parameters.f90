@@ -303,7 +303,7 @@ type :: parameters
     character(len=STDLEN)          :: student_arch     = 'hhcnn'       ! pose student architecture(hhcnn|radial|volume){hhcnn}
     integer                        :: student_k        = 0             ! fixed number of mirror pairs to search, zero uses the calibrated cone{0}
     integer                        :: student_width    = 0             ! fixed pose student channel width, zero selects by held-out recovery{0}
-    character(len=STDLEN)          :: prob_neigh_mode  = 'state'       ! prob_neigh neighborhood mode(state|geom|shc|snhc|hhcnn){state}
+    character(len=STDLEN)          :: prob_neigh_mode  = 'state'       ! prob_neigh neighborhood mode(state|geom|shc|snhc){state}
     character(len=STDLEN)          :: qsys_name        = 'local'       ! name of queue system (local|slurm|pbs|lsf|sge)
     character(len=STDLEN)          :: quality_mode     = 'apply'       ! class-average quality mode(apply|analyze|learn|evaluate|promote){apply}
     ! class-average quality context: sieve=small hard-gate-only chunks, chunk=larger learned chunks, pool=pre-3D pooled classes

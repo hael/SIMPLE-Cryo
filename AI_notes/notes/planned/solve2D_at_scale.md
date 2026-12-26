@@ -80,7 +80,7 @@ Defaults taken without a question: the run's name `scale2d`; scripts and outputs
 - Embeddings, self-supervision and generative models (decision 1).
 - Any change to `refine2D`'s search, its class balancing or the student's network.
 - The stream's pool ([class_student_stream.md](class_student_stream.md)) and rejection
-  ([selection_student.md](selection_student.md), `particle_sieving_2`).
+  (`particle_sieving_2`; the [selection student](../rejected/selection_student.md) was given up on 2026-12-26).
 - GPU work. The stages take `mlx` as their programs offer it.
 
 ## 5. Change types and gates

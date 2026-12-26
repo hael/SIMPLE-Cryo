@@ -40,7 +40,6 @@ use simple_rnd,                     only: rnd_run_seed
 use simple_math,                    only: hpsort
 use simple_type_defs,               only: OBJFUN_EUCLID, PTCL3D_SEG
 use simple_binoris_io,              only: binwrite_oritab
-use simple_class_candidates,        only: class_candidates
 use simple_matcher_gpu_pass,        only: matcher_gpu_pass
 use simple_strategy3D_alloc,        only: s3D, prep_strategy3D, clean_strategy3D
 use simple_gpu_open,                only: parts_mlx_key
@@ -981,17 +980,14 @@ contains
     end subroutine run_predict_poses
 
     ! predict_poses over nparts parts: given vol1, the halves, sigma2 and the reprojection model made first; the parts'
-    ! records merged and written once, their tables joined, their shortlists published as one record
+    ! records merged and written once, their tables joined
     subroutine predict_poses_master( cline )
         class(cmdline), intent(inout) :: cline
         type(parameters), target      :: params
-        type(string),     allocatable :: part_bases(:), part_cands(:)
-        type(builder)          :: build
-        type(cmdline)          :: cline_sigma2
-        type(class_candidates) :: cands_art
-        type(string)           :: base
-        logical                :: l_rebuilt
-        integer                :: ipart
+        type(string),     allocatable :: part_bases(:)
+        type(builder) :: build
+        type(cmdline) :: cline_sigma2
+        logical       :: l_rebuilt
         call build%init_params_and_build_general_tbox(cline, params, do3d=cline%defined('vol1'))
         if( complete_volume_source_available(params) )then
             ! as predict_poses_exec prepares the alignment, before any part reads it; the sigma2 bootstrap in this
@@ -1006,28 +1002,17 @@ contains
             call set_bp_range3D(params, build, cline)
             call materialize_reprojection_model_from_volumes(params, build, cline, cleanup_pftc=.true.)
         endif
-        base = fname_base(params%fname)
         ! every part takes the route the master resolved
         if( cline%defined('mlx') ) call cline%set('mlx', parts_mlx_key(params%mlx))
-        call student_predict_parts(params, build, cline, base, part_bases)
+        call student_predict_parts(params, build, cline, fname_base(params%fname), part_bases)
         call build%spproj%write_segment_inside(params%oritype)
-        allocate(part_cands(params%nparts))
-        do ipart = 1,params%nparts
-            part_cands(ipart) = part_bases(ipart)%to_char()//'_cands.bin'
-        enddo
-        call cands_art%publish_parts(build%spproj, build%spproj_field, params%projfile, &
-            &string(base%to_char()//'_cands.bin'), part_cands, params%nspace, trim(params%pgrp))
-        call cands_art%kill
-        do ipart = 1,params%nparts
-            call del_file(part_cands(ipart))
-        enddo
         call build%kill_general_tbox
         call simple_end('**** SIMPLE_PREDICT_POSES NORMAL STOP ****', print_simple=.false.)
     end subroutine predict_poses_master
 
     ! The student's prediction for the selected particles (the mode, the 99% cone, the confidence) and, given the map
     ! vol1, each particle at its stored shift (the prior solve2D's) aligned over the cone's directions and their
-    ! mirrors (committed); to <fname>_pred.txt and <fname>_times.txt, the shortlists to the pose candidates' record
+    ! mirrors (committed); to <fname>_pred.txt and <fname>_times.txt
     subroutine predict_poses_exec( params, build, cline )
         use simple_ori_utils, only: euler_inpl_closest
         type(parameters), target, intent(inout) :: params
@@ -1053,7 +1038,7 @@ contains
         type(polar_feat_work),    allocatable :: feat_wk_t(:)
         type(ori),                allocatable :: o_t(:)
         real,                     allocatable :: sh_in(:,:), euls_sk(:,:), euls_out(:,:), sh_out(:,:)
-        integer,                  allocatable :: mirr_map(:), routes(:), npairs(:), cands_all(:,:)
+        integer,                  allocatable :: mirr_map(:)
         logical,                  allocatable :: norow(:,:)
         real,                     allocatable :: widths(:)
         real,                     allocatable :: chk_tv(:,:), chk_jacc(:,:), chk_fchg(:,:,:), chk_sorted(:)
@@ -1061,7 +1046,6 @@ contains
         type(pose_student)      :: student
         type(ptcl_read_session) :: reads
         type(polar_feats)       :: feats
-        type(class_candidates)  :: cands_art
         type(matcher_gpu_pass)  :: gpu_pass
         type(string)            :: base, fname_pred
         integer(timer_int_kind) :: t0, t_all
@@ -1072,7 +1056,6 @@ contains
         integer(int64)          :: clock_rate
         integer                 :: nptcls, batchsz_max, nbatches, ibatch, b0, b1, batchsz, i, iptcl, nthr, pred_unit, io_stat, kfromto(2)
         integer                 :: n_in_cone, n_within_two, n_capped, n_seeded, n_in_cone_seeded, route, n_wide, nchk, nfeat, chk_unit
-        integer                 :: j
         real(dp)                :: ncone_sum, conf_sum, radius_sum
         real                    :: conf_threshold, conf_fraction, heldout_seeded, heldout_recovered, spacing, cone, euls(3), cone_bound
         real                    :: euls_stored(3)
@@ -1280,7 +1263,6 @@ contains
         ncone_sum    = 0.d0
         conf_sum     = 0.d0
         radius_sum   = 0.d0
-        allocate(routes(nptcls), npairs(nptcls), cands_all(2 * KMAX_STUDENT,nptcls), source=0)
         do i = 1,nptcls
             iptcl = pinds(i)
             ! the route: the neighbourhood search from the student's folded cone when the cone is within
@@ -1326,13 +1308,6 @@ contains
             call build%spproj_field%set(iptcl, 'cone',  cone)
             call build%spproj_field%set(iptcl, 'pconf', preds(i)%conf)
             call build%spproj_field%set(iptcl, 'route', real(route))
-            ! the shortlist's record: each searched pair, the cone's direction then its mirror partner
-            routes(i) = route
-            npairs(i) = preds(i)%ncone
-            do j = 1,preds(i)%ncone
-                cands_all(2*j-1,i) = preds(i)%cone(j)
-                cands_all(2*j,i)   = student%mirror_of(preds(i)%cone(j))
-            enddo
             write(pred_unit,'(I0,1X,I0,1X,I0,1X,F8.5,1X,I0,1X,I0,1X,F8.5,1X,F8.3,1X,I0,1X,F8.3,1X,F8.3,1X,I0,1X,I0,1X,I0,8(1X,F8.3))') &
                 &iptcl, build%spproj_field%get_eo(iptcl), preds(i)%mode, preds(i)%pmax, preds(i)%k99, preds(i)%ncone, &
                 &preds(i)%conf, preds(i)%radius, iproj_ref(i), dist_mode(i), dist_cone(i), rank_ref(i), in_cone(i), route, &
@@ -1351,15 +1326,9 @@ contains
         t0 = tic()
         if( l_part )then
             call binwrite_oritab(params%outfile, build%spproj, build%spproj_field, [params%fromp, params%top], isegment=PTCL3D_SEG)
-            call cands_art%write_part(build%spproj_field%get_noris(), params%fromp, params%top, &
-                &string(base%to_char()//'_cands.bin'), pinds, routes, npairs, cands_all, student%get_nspace(), student%get_pgrp())
         else
             call build%spproj%write_segment_inside(params%oritype)
-            ! the shortlists for the 3D neighbourhood search, registered under the particles' layout digest
-            call cands_art%publish(build%spproj, build%spproj_field, params%projfile, string(base%to_char()//'_cands.bin'), &
-                &pinds, routes, npairs, cands_all, student%get_nspace(), student%get_pgrp())
         endif
-        call cands_art%kill
         rt_write = toc(t0)
         write(logfhandle,'(A,F8.4,A,F8.5,A,F8.4,A)') '>>> POSE STUDENT PREDICTION: seeded (the neighbourhood search from the cone) ', &
             &real(n_seeded) / real(nptcls), ' at the confidence threshold ', conf_threshold, ', the stored direction in the cone of ', &
@@ -1400,23 +1369,20 @@ contains
         if( allocated(mirr_map) ) deallocate(mirr_map)
         if( allocated(norow)    ) deallocate(norow, widths)
         deallocate(preds, prob, dist_mode, dist_cone, euls_pose, sh_in, euls_sk, euls_out, sh_out, res_sk, &
-            &iproj_ref, rank_ref, in_cone, pinds, batches, wk, routes, npairs, cands_all)
+            &iproj_ref, rank_ref, in_cone, pinds, batches, wk)
         deallocate(chk_tv, chk_jacc, chk_fchg, chk_mode, chk_cone, th_s, th_n)
         call fname_chk%kill
 
     contains
 
-        ! a part whose range holds no selected particle: the table's header, the range's records unchanged and its
-        ! empty shortlists, the contributions the master's merges expect
+        ! a part whose range holds no selected particle: the table's header and the range's records unchanged, the
+        ! contribution the merge expects
         subroutine write_empty_part
-            integer :: none(0), none2(2 * KMAX_STUDENT,0)
             call fopen(pred_unit, fname_pred, status='replace', action='write', iostat=io_stat)
             call fileiochk('predict_poses; open '//fname_pred%to_char(), io_stat)
             write(pred_unit,'(A)') PRED_HEADER
             call fclose(pred_unit)
             call binwrite_oritab(params%outfile, build%spproj, build%spproj_field, [params%fromp, params%top], isegment=PTCL3D_SEG)
-            call cands_art%write_part(build%spproj_field%get_noris(), params%fromp, params%top, &
-                &string(base%to_char()//'_cands.bin'), none, none, none, none2, student%get_nspace(), student%get_pgrp())
             write(logfhandle,'(A,I0,A,I0,A)') '>>> POSE STUDENT PREDICTION: no selected particle in the part''s range ', &
                 &params%fromp, '-', params%top, '; its records written unchanged'
             call student%kill

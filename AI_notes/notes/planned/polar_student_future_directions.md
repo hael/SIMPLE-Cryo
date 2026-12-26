@@ -19,11 +19,15 @@ does not give the answer. It gives each particle a short list of classes or dire
 shift disk against that list alone gives the class or pose and the shift. Every idea below is judged by that use:
 whether the list holds the search's answer, how short it is, and what the alignment over it costs.
 
-That alignment is the route's main cost: 0.5 to 1.2 ms per particle for the class student and 3.2 to 5.0 ms for the
-pose student, against 0.1 to 0.3 ms for the class student's prediction. It is the polar shift search of the classic
-modes and runs on the host. The 2D and 3D searches score on the card under `mlx=yes`; the students' alignment does
-not yet. Moving it there is expected to remove most of the cost. That is not built and not measured. For the pose
-student the decided route is a mode of the search itself (section 5).
+That alignment was the route's main cost on the host: 0.5 to 1.2 ms per particle for the class student and 3.2 to
+5.0 ms for the pose student, against 0.1 to 0.3 ms for the class student's prediction. Since `703dfa05c` it runs on
+the card under `mlx=yes`, as the 2D and 3D searches do: 0.06 to 0.07 ms per particle for the pose student, and 82 to
+95 % shorter for the class student ([report](students_on_card_report.md)). What follows the pose student's
+prediction is a refinement of `refine3D_auto`; which one is section 5.
+
+**The stream (Hans, 2026-12-26).** Extending solutions in the stream is the aim for both students. Nothing of it is
+planned now: the [2D plan of 2026-11-14](class_student_stream.md) is on hold, and the stream's use of the students
+is planned again once the stream pipeline has matured.
 
 **The direction for the pose student (Hans, 2026-12-25).**
 
@@ -42,7 +46,7 @@ generalizes across data sets. A student is trained on the data set it serves.
 | 2 | A shift-robust front end | Settled 2026-11-18: no front end. Both students align after prediction; a learned centring network was rejected. |
 | 3 | Generative models of the polar transform | Not pursued 2026-12-25, nothing measured. A related denoised-particle objective was removed from the code on 2026-10-01. |
 | 4 | The angle cap in the polar machinery | Closed 2026-12-25 on a bgal measurement: larger rings gave nothing in `solve3D`, a smaller one lost little. A cap where the ring is oversampled is not measured. |
-| 5 | After prediction: the shortlist as the neighbourhood, the view solve as the refinement | Both built: the shortlist is adopted by both students, the view solve of `refine3D_auto` runs on the card. Decided and not built: `prob_neigh_mode=hhcnn`, the shortlist as the neighbourhood of the view solve. One test open: which neighbourhood is sufficient after a student. |
+| 5 | After prediction: the shortlist as the neighbourhood, the view solve as the refinement | Both built: the shortlist is adopted by both students, the view solve of `refine3D_auto` runs on the card. `prob_neigh_mode=hhcnn` was built, read and removed (2026-12-26). Open: which of three refinements follows the prediction, the view solve with `state` or `geom` or the Cartesian solve ([test plan](refine_after_prediction_test.md)). |
 | 6 | The candidate list as a neighbourhood | Merged into section 5 on 2026-12-25. |
 | 7 | Common lines inside the network | Shared-volume templates improved bgal shortlists in three seeds. The [nine-dataset plan](#nine-dataset-evaluation-plan) tests repeatability and search cost, each set with a student trained on its own teacher. |
 | 8 | Where learning pays; the student inside solve3D | Added 2026-12-24. Open, all within one data set: the rebuild test, the row-count curve and a warm start between stages. |
@@ -81,8 +85,8 @@ full polar search reached 36% after three passes, against 69% between two conver
 
 **What this settles.** The shift is not cured before the network; it is searched after it, over the short list
 alone. That is the intended use of the students ("What the students are for", above), not a workaround. The cost of
-that search is what remains to cut: by refining fewer candidates
-([student_align_pruning.md](student_align_pruning.md)) and by running it on the card.
+that search was what remained to cut. Running it on the card cut it (`mlx=yes`, since `703dfa05c`); refining fewer
+candidates was given up as no longer needed ([record](../rejected/student_align_pruning.md)).
 
 ## 3. Generative models of the polar transform — not pursued
 
@@ -177,55 +181,20 @@ particle's pass ([3D status](solve3D_gpu_status.md), section 1).
   direction for a particle without a cone. It starts from the map the project or `vol1` names, which must have its
   even and odd halves on disk, and stays at the full box (`autoscale=no`).
 
-**Built and read: `prob_neigh_mode=hhcnn` (decided by Hans, 2026-12-25; built and read on 2026-12-26 in the run
-`students_card`, uncommitted; [plan](pose_shortlist_neighbourhood.md)).** A third mode of the same search: the
-neighbourhood is the pose student's shortlist itself, and the view solve refines from it. What was built:
+**Built, read and removed: `prob_neigh_mode=hhcnn` (2026-12-25 and 26).** A third mode of the same search took the
+pose student's shortlist itself as the neighbourhood. The run `students_card` built it and read it on bgal: after
+`predict_poses`' own alignment it held `state`'s map and ended ten seconds sooner; it did not replace that
+alignment, and as a tool it bought no time over a dense pass on the card. Hans removed it on 2026-12-26. The table,
+the verdict and where the code is are in its [record](../rejected/pose_shortlist_neighbourhood.md).
 
-- *The shortlist is saved.* `predict_poses` publishes it beside the project (`pose_candidates`, the class
-  student's `class_candidates` record with an image kind and the grid's size); `refine3D` and `refine3D_auto` read
-  it, and `solve3D` refuses the mode.
-- *One grid.* The student's grid and the search's bank are the same spiral of the point group, so a shortlisted
-  direction has the same index in the bank; the bank's size comes from the record and nothing is mapped.
-- *The seed is scored.* The shortlisted references and their mirror partners are scored by the image, on the host
-  and on the card, and the view solve's seed is drawn among them, as `state` does over the bank.
-- *The name.* `hhcnn` is also one of the three values of `student_arch`; the mode serves all three.
-
-The scored seed and the name were the two points left open for Hans; the run took both as the plan proposed
-(its decision 3 and the name as decided), and Hans has not ruled on them yet.
-
-**The read (bgal, 1,756 unseen particles of a `volume` student, three seeds, `refine3D_auto` from the teacher's
-map, 3 parts of 10 threads, `mlx=yes`).** The band is the shells from 4.29 to 3.75 A; the mode passes when its
-mean corrected FSC there is 0.3126 or more (`state`'s 0.3193 less its three seeds' range).
-
-| Neighbourhood | Before it | Wall (s) | Iterations, s each | Corrected FSC 0.5 / 0.143 (A) | Mean corrected FSC in the band (seeds; mean) | Direction within 6 / 12 deg of the reference | Within 12 deg, mirror-aware |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `geom` | prediction with its alignment (host) | 29 to 30 | 4, 5.5 | 4.60 to 6.53 / 3.89 to 4.03 | 0.182, 0.220, 0.218; 0.207 | 0.66 to 0.75 / 0.75 to 0.82 | 0.89 |
-| `state` | prediction with its alignment (host) | 39 to 40 | 5, 5.0 | 4.29 / 3.75 | 0.323, 0.316, 0.319; 0.319 | 0.90 / 0.92 | 0.93 |
-| `hhcnn` | prediction alone | 30 to 31 | 4, 5.7 to 5.9 | 4.35 / 3.75 | 0.297, 0.298, 0.308; 0.301 | 0.87 / 0.89 | 0.90 |
-| `hhcnn` | prediction with its alignment (card) | 29 to 30 | 4, 5.4 to 5.6 | 4.29 / 3.63 to 3.75 | 0.316, 0.324, 0.324; 0.321 | 0.90 / 0.92 | 0.92 |
-
-**Verdict.**
-
-- *The mode does not replace the alignment inside `predict_poses`.* Started from the prediction alone it falls
-  below the floor (0.301 against 0.3126), and its first pass costs 3.2 to 3.4 ms a particle where that alignment
-  costs 2.7 ms on the host and 0.06 ms on the card: the rule asked for 30 % less. The alignment stays where it
-  is; under `mlx` it is no longer the cost it was (on bgal 4.7 s on the host, 0.10 s on the card).
-- *After that alignment the mode is a sufficient neighbourhood.* It passes the floor in every seed (0.321 against
-  `state`'s 0.319) and ends ten seconds before `state` because it needs no registration pass over the bank; an
-  iteration costs what `state`'s costs. `geom` is not sufficient: it leaves 7 to 14 % of the particles at the
-  mirror of their direction.
-- *As a tool* (a student learned on a sample, the rest predicted, one pass; `mlx=yes`, 24 threads, seed 1): on
-  bgal one `hhcnn` pass with the view solve takes 5.9 s and a dense `prob` pass from the same start 5.8 s, with
-  the corrected FSC at 0.143 at 4.35 and 4.41 A; on TRPV1 (23,504 predicted) 20.4 against 22.6 s, at 4.09 and
-  4.04 A (and 5.76 against 4.51 A at 0.5). On these sets the dense table on the card costs the same as the
-  shortlist: the mode buys no time over it.
-- One set, one student architecture and three seeds: nothing here is general. The numbers and the logs are in the
-  two plans' Progress ([the students on the card](students_on_card.md), Phase 5).
-
-**Not the route.** The first version of this section proposed `refine3D_auto refine=cont`, the Cartesian solve
-from stored poses. It has no form on the card: a mixed route was 32% slower on the M2
-([note](continuous_pose_gpu.md)). A continuous in-plane solve after the class student is not built and not
-planned.
+**Open: which refinement follows the prediction (Hans, 2026-12-26).** Three routes are sensible, all of
+`refine3D_auto`: the view solve with `prob_neigh_mode=state`, the view solve with `geom`, and the Cartesian
+continuous solve (`refine=cont`). `state` searches the whole space, so a wrong prediction does not bind it; if it
+is roughly as fast as the others it is the route. On bgal `geom` was ten seconds shorter than `state` and left 7 to
+14 % of the particles at the mirror of their direction. The Cartesian solve after a student is not measured; it
+runs on the host, where a mixed route was 32% slower on the M2 ([note](continuous_pose_gpu.md)). The
+[test plan](refine_after_prediction_test.md) measures the three on three sets, with a weaker student as the
+challenge. A continuous in-plane solve after the class student is not built and not planned.
 
 ## 6. The candidate list as a neighbourhood — merged into section 5
 

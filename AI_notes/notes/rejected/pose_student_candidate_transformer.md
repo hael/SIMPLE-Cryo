@@ -21,9 +21,9 @@ attention between the candidates came last, and held-out data sets were its prim
 
 **What is left of it.** The rules without a network were never run: the top pairs by mass, by the score at the
 stored shift, by a blend of the two in temperature units, and with greedy angular suppression. They need no
-transformer and no second data set. Shortening the alignment within one data set is the subject of
-[alignment pruning](../planned/student_align_pruning.md) and of the
-[shortlist as a 3D neighbourhood](../planned/pose_shortlist_neighbourhood.md), which scores the shortlist on the
-card.
+transformer and no second data set. Shortening the alignment within one data set was the subject of
+[alignment pruning](student_align_pruning.md) and of the
+[shortlist as a 3D neighbourhood](pose_shortlist_neighbourhood.md); both were given up on 2026-12-26, since the
+alignment runs on the card.
 
 **The text.** `git show aba3dc8bb:AI_notes/notes/planned/pose_student_candidate_transformer.md`.

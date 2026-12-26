@@ -378,7 +378,7 @@ contains
             call assert_char('|prob_neigh|cont', choices%to_char(), 'auto refinement choices')
             call assert_ui_param(registered_prg%srch_ctrls, 'prob_neigh_mode', 'refine3D_auto', expected_default='state')
             call find_ui_param(registered_prg%srch_ctrls, 'prob_neigh_mode', found, choices)
-            call assert_char('|state|geom|hhcnn', choices%to_char(), 'auto polar seeds')
+            call assert_char('|state|geom', choices%to_char(), 'auto polar seeds')
             call assert_true(program_has_key(registered_prg, 'lpstop'), 'auto offers a matching band cap')
             call assert_true(program_has_key(registered_prg, 'trs'), 'local offers the shift bound')
             call assert_true(program_has_key(registered_prg, 'cont_conv_rot'), 'local offers rotation convergence')

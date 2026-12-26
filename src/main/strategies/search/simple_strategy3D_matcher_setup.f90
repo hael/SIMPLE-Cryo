@@ -234,8 +234,7 @@ contains
             call matcher_memory_terms(self%params, nrefs, self%nptcls2update, nthreads, 0, self%fixed_bytes, self%particle_bytes)
             ! the dense table and the neighbourhood table's state mode (its representatives) score with the block
             ! kernel: its per-thread work
-            if( trim(self%ctrl%refine_mode) /= 'prob_neigh' .or. trim(self%params%prob_neigh_mode) == 'state' &
-                &.or. trim(self%params%prob_neigh_mode) == 'hhcnn' )&
+            if( trim(self%ctrl%refine_mode) /= 'prob_neigh' .or. trim(self%params%prob_neigh_mode) == 'state' )&
                 &self%fixed_bytes = self%fixed_bytes + matcher_block_kernel_bytes(self%params, nthreads)
             ! a pass that centres: the shift maps, and the dense fill's rows of them
             self%fixed_bytes = self%fixed_bytes + matcher_shiftmap_bytes(self%params, nthreads, trim(self%ctrl%refine_mode) /= 'prob_neigh')

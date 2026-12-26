@@ -65,7 +65,7 @@
 | `simple_chash` | utils/structs/simple_chash.f90 | 34 |
 | `simple_chash_tester` | utils/structs/simple_chash_tester.f90 | 10 |
 | `simple_cif2mrc_tester` | main/nano/simple_cif2mrc_tester.f90 | 6 |
-| `simple_class_candidates` | main/project/simple_class_candidates.f90<br>main/project/simple_class_candidates_tester.f90 | 25 |
+| `simple_class_candidates` | main/project/simple_class_candidates.f90<br>main/project/simple_class_candidates_tester.f90 | 17 |
 | `simple_class_compatibility` | main/class/simple_class_compatibility.f90<br>main/class/simple_class_compatibility_tester.f90 | 26 |
 | `simple_class_frcs` | main/class/simple_class_frcs.f90 | 21 |
 | `simple_class_sample_io` | fileio/simple_class_sample_io.f90 | 4 |
@@ -115,7 +115,7 @@
 | `simple_commanders_ptcl_subset` | main/commanders/simple/simple_commanders_ptcl_subset.f90 | 1 |
 | `simple_commanders_rec` | main/commanders/simple/simple_commanders_rec.f90 | 4 |
 | `simple_commanders_refine2D` | main/commanders/simple/simple_commanders_refine2D.f90 | 2 |
-| `simple_commanders_refine3D` | main/commanders/simple/simple_commanders_refine3D.f90 | 45 |
+| `simple_commanders_refine3D` | main/commanders/simple/simple_commanders_refine3D.f90 | 44 |
 | `simple_commanders_relion` | main/commanders/simple/simple_commanders_relion.f90 | 1 |
 | `simple_commanders_reproject` | main/commanders/simple/simple_commanders_reproject.f90 | 1 |
 | `simple_commanders_resolest` | main/commanders/simple/simple_commanders_resolest.f90 | 17 |
@@ -135,7 +135,7 @@
 | `simple_commanders_stream_p06_pool2D` | main/commanders/stream/simple_commanders_stream_p06_pool2D.f90 | 2 |
 | `simple_commanders_stream_p07_solve3D_multistate` | main/commanders/stream/simple_commanders_stream_p07_solve3D_multistate.f90 | 2 |
 | `simple_commanders_test_class` | main/commanders/test/simple_commanders_test_class.f90 | 54 |
-| `simple_commanders_test_highlevel` | main/commanders/test/simple_commanders_test_highlevel.f90<br>main/commanders/test/simple_commanders_test_highlevel_addon.f90<br>main/commanders/test/simple_commanders_test_highlevel_automask.f90<br>main/commanders/test/simple_commanders_test_highlevel_center.f90<br>main/commanders/test/simple_commanders_test_highlevel_class_student.f90<br>main/commanders/test/simple_commanders_test_highlevel_cont.f90<br>main/commanders/test/simple_commanders_test_highlevel_fixture.f90<br>main/commanders/test/simple_commanders_test_highlevel_flex.f90<br>main/commanders/test/simple_commanders_test_highlevel_frac.f90<br>main/commanders/test/simple_commanders_test_highlevel_masterref.f90<br>main/commanders/test/simple_commanders_test_highlevel_matchbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_msworkflows.f90<br>main/commanders/test/simple_commanders_test_highlevel_pose.f90<br>main/commanders/test/simple_commanders_test_highlevel_rec.f90<br>main/commanders/test/simple_commanders_test_highlevel_recbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_refinement_loop.f90<br>main/commanders/test/simple_commanders_test_highlevel_sieve2.f90<br>main/commanders/test/simple_commanders_test_highlevel_stream.f90<br>main/commanders/test/simple_commanders_test_highlevel_suite.f90<br>main/commanders/test/simple_commanders_test_highlevel_workflow.f90 | 316 |
+| `simple_commanders_test_highlevel` | main/commanders/test/simple_commanders_test_highlevel.f90<br>main/commanders/test/simple_commanders_test_highlevel_addon.f90<br>main/commanders/test/simple_commanders_test_highlevel_automask.f90<br>main/commanders/test/simple_commanders_test_highlevel_center.f90<br>main/commanders/test/simple_commanders_test_highlevel_class_student.f90<br>main/commanders/test/simple_commanders_test_highlevel_cont.f90<br>main/commanders/test/simple_commanders_test_highlevel_fixture.f90<br>main/commanders/test/simple_commanders_test_highlevel_flex.f90<br>main/commanders/test/simple_commanders_test_highlevel_frac.f90<br>main/commanders/test/simple_commanders_test_highlevel_masterref.f90<br>main/commanders/test/simple_commanders_test_highlevel_matchbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_msworkflows.f90<br>main/commanders/test/simple_commanders_test_highlevel_pose.f90<br>main/commanders/test/simple_commanders_test_highlevel_rec.f90<br>main/commanders/test/simple_commanders_test_highlevel_recbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_refinement_loop.f90<br>main/commanders/test/simple_commanders_test_highlevel_sieve2.f90<br>main/commanders/test/simple_commanders_test_highlevel_stream.f90<br>main/commanders/test/simple_commanders_test_highlevel_suite.f90<br>main/commanders/test/simple_commanders_test_highlevel_workflow.f90 | 315 |
 | `simple_commanders_test_single` | main/commanders/test/simple_commanders_test_single.f90 | 47 |
 | `simple_commanders_test_stream` | main/commanders/test/simple_commanders_test_stream.f90 | 7 |
 | `simple_commanders_validate` | main/commanders/simple/simple_commanders_validate.f90 | 3 |
@@ -204,7 +204,7 @@
 | `simple_eul_prob_tab` | main/strategies/search/probabilistic/simple_eul_prob_tab.f90<br>main/strategies/search/probabilistic/simple_eul_prob_tab_fill.f90 | 40 |
 | `simple_eul_prob_tab2D` | main/strategies/search/probabilistic/simple_eul_prob_tab2D.f90 | 48 |
 | `simple_eul_prob_tab2D_tester` | main/strategies/search/probabilistic/simple_eul_prob_tab2D_tester.f90 | 29 |
-| `simple_eul_prob_tab_neigh` | main/strategies/search/probabilistic/simple_eul_prob_tab_neigh.f90 | 69 |
+| `simple_eul_prob_tab_neigh` | main/strategies/search/probabilistic/simple_eul_prob_tab_neigh.f90 | 67 |
 | `simple_eul_prob_tab_tester` | main/strategies/search/probabilistic/simple_eul_prob_tab_tester.f90 | 61 |
 | `simple_eul_prob_tab_utils` | main/pftc/simple_eul_prob_tab_utils.f90 | 123 |
 | `simple_exec_api` | main/apis/simple_exec_api.f90 | 0 |
@@ -540,7 +540,7 @@
 | `simple_polar_shiftmap` | main/pftc/simple_polar_shiftmap.f90<br>main/pftc/simple_polar_shiftmap_tester.f90 | 32 |
 | `simple_polar_student` | main/learn/simple_polar_student.f90<br>main/learn/simple_polar_student_tester.f90 | 54 |
 | `simple_polarft_calc` | main/pftc/simple_polarft_access.f90<br>main/pftc/simple_polarft_block.f90<br>main/pftc/simple_polarft_calc.f90<br>main/pftc/simple_polarft_core.f90<br>main/pftc/simple_polarft_corr.f90<br>main/pftc/simple_polarft_ctf.f90<br>main/pftc/simple_polarft_geom.f90<br>main/pftc/simple_polarft_match.f90<br>main/pftc/simple_polarft_memo.f90<br>main/pftc/simple_polarft_mirr_tester.f90<br>main/pftc/simple_polarft_ops_io.f90<br>main/pftc/simple_polarft_shiftmap.f90<br>main/pftc/simple_polarft_shiftmap_tester.f90<br>main/pftc/simple_polarft_shiftrows.f90<br>main/pftc/simple_polarft_shiftrows_tester.f90 | 414 |
-| `simple_polarft_cont_calc` | main/pftc/simple_polarft_cont_calc.f90<br>main/pftc/simple_polarft_cont_calc_tester.f90 | 55 |
+| `simple_polarft_cont_calc` | main/pftc/simple_polarft_cont_calc.f90<br>main/pftc/simple_polarft_cont_calc_tester.f90 | 52 |
 | `simple_polarft_corr_tester` | main/pftc/simple_polarft_corr_tester.f90 | 22 |
 | `simple_polarft_match_tester` | main/pftc/simple_polarft_match_tester.f90 | 7 |
 | `simple_polarft_mlx_tester` | main/pftc/simple_polarft_mlx_tester.f90 | 22 |

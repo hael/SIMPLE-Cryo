@@ -26,7 +26,7 @@ simple_exec prg=refine3D_auto \
 | Input | Default | Description |
 | --- | --- | --- |
 | `refine` | `prob_neigh` | Pose refinement. Prob_neigh refines a polar seed with continuous LM. cont continues stored poses in Cartesian coordinates. `prob_neigh` or `cont`. |
-| `prob_neigh_mode` | — | Polar view seed. State seeds LM from the image posterior on a bank of 1000 directions by default. geom continues from stored poses and seeds LM from nearby directions. hhcnn (developer level) seeds LM from the image posterior on each particle's shortlist of directions from predict_poses and starts as geom does. One of `state`, `geom`, `hhcnn`. Used with `refine=prob_neigh`. |
+| `prob_neigh_mode` | — | Polar view seed. State seeds LM from the image posterior on a bank of 1000 directions by default. geom continues from stored poses and seeds LM from nearby directions. `state` or `geom`. Used with `refine=prob_neigh`. |
 | `nthr` | `1` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
 
 ## Advanced options

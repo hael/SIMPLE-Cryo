@@ -15,7 +15,6 @@ use simple_matcher_smpl_and_lplims, only: set_bp_range3D
 use simple_polarft_calc,            only: vol_pad2ref_pfts_opt
 use simple_ori_utils,               only: euler2m
 use simple_test_polar_fixture,      only: shift_args, rotate_half_ring
-use simple_forked_process,          only: forked_process, FORK_STATUS_FAILED, FORK_STATUS_STOPPED
 use simple_test_utils
 use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 !$ use omp_lib,                    only: omp_set_num_threads
@@ -29,63 +28,55 @@ real,             parameter :: TRS          = 5.
 real,             parameter :: LP_LOW       = 8.
 real,             parameter :: LP_FULL      = 2.7
 character(len=*), parameter :: PHANTOM_FILE = 'polarft_cont_phantom.mrc'
-
-! a child that opens the neighbourhood table of the shortlist mode on the parent's fixture
-type, extends(forked_process) :: shortlist_table_opener
-    class(builder),    pointer :: b => null()
-    class(parameters), pointer :: p => null()
-  contains
-    procedure :: execute => open_shortlist_table
-end type shortlist_table_opener
-integer,  parameter :: NBLOBS = 4
-real,     parameter :: CTRS(3,NBLOBS) = reshape([&
+integer,          parameter :: NBLOBS       = 4
+real,             parameter :: CTRS(3,NBLOBS) = reshape([&
     &-9.0, -5.0,  3.0, &
     & 7.0,  8.0, -5.0, &
     & 0.0,-10.0, -8.0, &
     & 5.0, -3.0, 10.0], [3,NBLOBS])
-real,     parameter :: SIGMAS(NBLOBS) = [3.5, 4.0, 3.0, 3.8]
-real,     parameter :: AMPS(NBLOBS)   = [1.0, 0.8, 0.6, 0.5]
+real,             parameter :: SIGMAS(NBLOBS) = [3.5, 4.0, 3.0, 3.8]
+real,             parameter :: AMPS(NBLOBS)   = [1.0, 0.8, 0.6, 0.5]
 ! T1/T2 (frozen): the 20 directions of the nspace=20 spiral, the judged
 ! shells 2-17, and the KB bank's per-shell relative RMS errors of the section and of its normal derivative; floor 2x KB
-integer,  parameter :: NSPACE_T12     = 20
-integer,  parameter :: KJUDGE(2)      = [2, 17]
-real(dp), parameter :: KB_SECT_ERR(2:17) = [5.0326d-02, 6.7328d-02, 5.4585d-02, 4.9003d-02, 5.2065d-02, &
+integer,          parameter :: NSPACE_T12     = 20
+integer,          parameter :: KJUDGE(2)      = [2, 17]
+real(dp),         parameter :: KB_SECT_ERR(2:17) = [5.0326d-02, 6.7328d-02, 5.4585d-02, 4.9003d-02, 5.2065d-02, &
     &5.5024d-02, 5.7793d-02, 5.5900d-02, 5.4462d-02, 5.9976d-02, 6.4599d-02, 6.2582d-02, 6.3757d-02, 6.9081d-02, &
     &7.3676d-02, 7.9389d-02]
-real(dp), parameter :: KB_DNV_ERR(2:17)  = [1.2680d-01, 9.8836d-02, 9.3614d-02, 9.8526d-02, 9.7769d-02, &
+real(dp),         parameter :: KB_DNV_ERR(2:17)  = [1.2680d-01, 9.8836d-02, 9.3614d-02, 9.8526d-02, 9.7769d-02, &
     &1.0279d-01, 1.0630d-01, 9.7726d-02, 1.0088d-01, 1.1254d-01, 1.0753d-01, 1.0549d-01, 1.0019d-01, 1.0729d-01, &
     &1.1706d-01, 1.1582d-01]
-real(dp), parameter :: FLOOR_FACTOR       = 2.d0
+real(dp),         parameter :: FLOOR_FACTOR       = 2.d0
 ! Baseline reproduction includes one single-precision epsilon of the strongest judged shell's RMS.
-real(dp), parameter :: KB_REPRO_RTOL      = 1.d-3
-real(dp), parameter :: KB_REPRO_ATOL      = real(epsilon(1.0_sp), dp)
+real(dp),         parameter :: KB_REPRO_RTOL      = 1.d-3
+real(dp),         parameter :: KB_REPRO_ATOL      = real(epsilon(1.0_sp), dp)
 ! the central-difference constants of simple_pftc_inplane_tester (T4 names them)
-real(dp), parameter :: FD_STEP            = 1.d-3
-real(dp), parameter :: GRAD_FD_RTOL       = 1.d-2
-real(dp), parameter :: GRAD_FD_AFLOOR     = 3.d-3
-real(dp), parameter :: PROBE_SHIFTS(2,3)  = reshape([0.d0,0.d0, 1.7d0,-2.3d0, -0.6d0,0.4d0], [2,3])
-real(dp), parameter :: PROBE_ROTOFFS(4)   = [0.37d0, -1.42d0, 0.5d0, 1.93d0]
+real(dp),         parameter :: FD_STEP            = 1.d-3
+real(dp),         parameter :: GRAD_FD_RTOL       = 1.d-2
+real(dp),         parameter :: GRAD_FD_AFLOOR     = 3.d-3
+real(dp),         parameter :: PROBE_SHIFTS(2,3)  = reshape([0.d0,0.d0, 1.7d0,-2.3d0, -0.6d0,0.4d0], [2,3])
+real(dp),         parameter :: PROBE_ROTOFFS(4)   = [0.37d0, -1.42d0, 0.5d0, 1.93d0]
 ! T4's truth pose: the drawn reference, the tilts (rad), a grid rotation index and a shift (px); the probes' tilt offset
-real,     parameter :: REF_EULER(3)       = [47., 63., 0.]
-real(dp), parameter :: TRUTH_TILT(2)      = [0.06d0, -0.04d0]
-integer,  parameter :: TRUTH_IROT         = 11
-real(dp), parameter :: TRUTH_SH(2)        = [1.4d0, -0.6d0]
-real(dp), parameter :: PROBE_DTILT(2)     = [0.025d0, -0.03d0]
+real,             parameter :: REF_EULER(3)       = [47., 63., 0.]
+real(dp),         parameter :: TRUTH_TILT(2)      = [0.06d0, -0.04d0]
+integer,          parameter :: TRUTH_IROT         = 11
+real(dp),         parameter :: TRUTH_SH(2)        = [1.4d0, -0.6d0]
+real(dp),         parameter :: PROBE_DTILT(2)     = [0.025d0, -0.03d0]
 ! the particle is the model at the truth: the loss there is zero up to single-precision rounding
-real(dp), parameter :: ZERO_RESIDUAL_TOL  = 1.d-5
+real(dp),         parameter :: ZERO_RESIDUAL_TOL  = 1.d-5
 ! the cost at a grid rotation against the single-precision shell residuals of the section on the grid
-real(dp), parameter :: GRID_RESIDUAL_RTOL = 1.d-5
+real(dp),         parameter :: GRID_RESIDUAL_RTOL = 1.d-5
 ! the device sums in float32: its cost, gradient and matrix against the host's, relative to each one's largest term
-real(dp), parameter :: DEVICE_RTOL        = 1.d-4
+real(dp),         parameter :: DEVICE_RTOL        = 1.d-4
 ! the view poses' residuals from the device: their weighted sum against the host's cost, and against the host's
 ! residual on a grid rotation
-real(dp), parameter :: VIEW_RESID_COST_TOL = 6.5d-7, VIEW_RESID_GRID_TOL = 1.1d-6
+real(dp),         parameter :: VIEW_RESID_COST_TOL = 6.5d-7, VIEW_RESID_GRID_TOL = 1.1d-6
 ! the pipeline's committed poses with the device's costs against the host's: degrees, pixels, score
-real,     parameter :: DEVICE_POSE_TOL(3) = [0.05, 0.01, 1.e-3]
+real,             parameter :: DEVICE_POSE_TOL(3) = [0.05, 0.01, 1.e-3]
 ! ill-conditioned solves on the device: the least share of the host's mean gain, and the most that may end above the host's cost
-real(dp), parameter :: HARD_GAIN_FRAC     = 0.99d0
-real(dp), parameter :: HARD_PRIOR_W       = 20.d0
-integer,  parameter :: HARD_NWORSE        = 1
+real(dp),         parameter :: HARD_GAIN_FRAC     = 0.99d0
+real(dp),         parameter :: HARD_PRIOR_W       = 20.d0
+integer,          parameter :: HARD_NWORSE        = 1
 
 ! the pftc keeps a reference to the sigma2 array it is given: module lifetime
 real(sp), allocatable, target :: sigma2_fixture(:,:)
@@ -104,7 +95,6 @@ contains
         call test_view_pipeline(1, 'geom')
         call test_view_pipeline(3, 'geom')
         call test_view_pipeline(3, 'state')
-        call test_view_shortlist()
         call del_file(PHANTOM_FILE)
     end subroutine run_all_polarft_cont_calc_tests
 
@@ -680,159 +670,6 @@ contains
         if( status /= 0 ) write(*,'(A)') '  '//message
         adopted = status == 0
     end subroutine adopt_gpu_view_device
-
-    ! the child's work: the table of the fixture's particles in the shortlist mode, which stops without the
-    ! particles' own pose candidates
-    subroutine open_shortlist_table( self, cline )
-        use simple_eul_prob_tab_neigh, only: eul_prob_tab_neigh
-        class(shortlist_table_opener), intent(inout) :: self
-        class(cmdline),                intent(inout) :: cline
-        class(eul_prob_tab_neigh), allocatable :: tab
-        integer :: i
-        ! the parent's team does not exist in the child
-        !$ call omp_set_num_threads(1)
-        allocate(tab)
-        call tab%new_neigh_pipeline(self%p, self%b, [(i,i=1,self%b%pftc%get_nptcls())])
-        call tab%kill
-    end subroutine open_shortlist_table
-
-    ! The shortlist mode on the production pipeline, three states: every view seed of a seeded particle is a
-    ! direction of its shortlist, in whichever state, where the state mode seeds it at the planted direction outside
-    ! the shortlist; a particle on the dense route and one not predicted are seeded as in the state mode. The table
-    ! opens on the particles' own pose candidates and stops on those of another point group (forked children)
-    subroutine test_view_shortlist()
-        use simple_eul_prob_tab_neigh, only: eul_prob_tab_neigh
-        use simple_strategy3D_alloc,   only: prep_strategy3D, clean_strategy3D
-        use simple_class_candidates,   only: class_candidates
-        integer,                   parameter           :: NS = 20, NSTATES = 3, NP = 12, NTEAM = 4, NPRED = NP - 2, KPAIRS = 2
-        integer,                   parameter           :: SHORTLIST(2*KPAIRS) = [2, 3, 17, 18] ! two pairs, far from the planted direction NS/2
-        character(len=*),          parameter           :: PROJFILE = 'view_shortlist_test.simple', CANDS_FILE = 'view_shortlist_test_cands.bin'
-        class(builder),            allocatable, target :: b
-        class(parameters),         allocatable, target :: p
-        class(eul_prob_tab_neigh), allocatable         :: tab
-        integer,                   allocatable         :: refs_state(:,:), refs_list(:,:), pinds(:)
-        type(polarft_cont_calc)      :: pcont
-        type(class_candidates)       :: cands
-        type(shortlist_table_opener) :: child
-        real(dp)                     :: rref(3,3)
-        real                         :: seed_pose(3)
-        integer                      :: routes(NPRED), npairs(NPRED), pairs(2*KPAIRS,NPRED), i, k, saved_team, dir
-        integer                      :: nseeds_in, nseeds_out, nstate_out, ndense_diff
-        saved_team = 1
-        !$ saved_team = omp_get_max_threads()
-        allocate(b, p, tab)
-        call build_fixture(b, p, pcont, LP_LOW, NS, nthr=NTEAM, nptcls=NP, nstates=NSTATES)
-        allocate(b%pcont)
-        call b%pcont%new(b%pftc, b%cftc)
-        rref = real(b%eulspace%get_mat(NS/2),dp)
-        call set_truth_particle(b, b%pcont, rref)
-        p%refine          = 'prob_neigh'
-        p%cont_view       = 'lm'
-        p%prob_beta       = 1.e7
-        p%l_cont_view     = .true.
-        p%l_doshift       = .true.
-        p%l_shift_prior   = .false.
-        p%l_centring      = .false.
-        p%topk            = 3
-        p%nspace_sub      = NS
-        p%athres_cont     = 180.
-        p%maxits_sh       = 20
-        if( .not. allocated(b%subspace_inds) ) allocate(b%subspace_inds(NS), b%subspace_full2sub_map(NS))
-        b%subspace_inds         = [(i,i=1,NS)]
-        b%subspace_full2sub_map = b%subspace_inds
-        pinds     = [(i,i=1,NP)]
-        seed_pose = b%eulspace%get_euler(NS/2)
-        ! the particles' layout, which ties the candidates to them
-        call b%spproj%projinfo%new(1, is_ptcl=.false.)
-        call b%spproj%projinfo%set(1, 'projname', 'view_shortlist_test')
-        call b%spproj%os_stk%new(1, is_ptcl=.false.)
-        call b%spproj%os_stk%set(1, 'stk', '/data/view_shortlist_test.mrcs')
-        do i = 1,NP
-            call b%spproj_field%set_state(i, merge(NSTATES,1,mod(i,2) == 0))
-            call b%spproj_field%set_euler(i, seed_pose)
-            call b%spproj_field%set_shift(i, [1.2,-0.7])
-            call b%spproj_field%set(i, 'eo', merge(0.,1.,b%pftc%ptcl_iseven(i)))
-            call b%spproj_field%set(i, 'sampled', 1.)
-            call b%spproj_field%set(i, 'stkind', 1)
-            call b%spproj_field%set(i, 'indstk', i)
-        enddo
-        ! rows 1..NPRED predicted: the odd ones seeded with the shortlist, the even ones on the dense route with the
-        ! same list; the last two rows not predicted
-        do i = 1,NPRED
-            routes(i)  = merge(1, 2, mod(i,2) == 1)
-            npairs(i)  = KPAIRS
-            pairs(:,i) = SHORTLIST
-        enddo
-        call prep_strategy3D(p, b)
-        p%prob_neigh_mode = 'state'
-        call run_fill(refs_state)
-        ! the candidates of another point group: the table stops
-        call cands%publish(b%spproj, b%spproj_field, string(PROJFILE), string(CANDS_FILE), pinds(1:NPRED), routes, npairs, &
-            &pairs, NS, 'c7')
-        p%prob_neigh_mode = 'hhcnn'
-        child%b => b
-        child%p => p
-        call child%start(name=string('SHORTLIST_STALE'))
-        call child%await_final_status()
-        call assert_int(FORK_STATUS_FAILED, child%status(), 'shortlist mode: pose candidates of another point group stop the table')
-        call child%destroy
-        ! the particles' own candidates: the table opens
-        call cands%publish(b%spproj, b%spproj_field, string(PROJFILE), string(CANDS_FILE), pinds(1:NPRED), routes, npairs, &
-            &pairs, NS, trim(p%pgrp))
-        call child%start(name=string('SHORTLIST_OWN'))
-        call child%await_final_status()
-        call assert_int(FORK_STATUS_STOPPED, child%status(), 'shortlist mode: the particles'' own pose candidates open the table')
-        call child%destroy
-        call run_fill(refs_list)
-        nseeds_in = 0; nseeds_out = 0; nstate_out = 0; ndense_diff = 0
-        do i = 1,NP
-            if( i <= NPRED .and. mod(i,2) == 1 )then
-                do k = 1,size(refs_list,1)
-                    if( refs_state(k,i) > 0 )then
-                        dir = mod(refs_state(k,i) - 1, NS) + 1
-                        if( .not. any(SHORTLIST == dir) ) nstate_out = nstate_out + 1
-                    endif
-                    if( refs_list(k,i) < 1 ) cycle
-                    dir = mod(refs_list(k,i) - 1, NS) + 1
-                    if( any(SHORTLIST == dir) )then
-                        nseeds_in = nseeds_in + 1
-                    else
-                        nseeds_out = nseeds_out + 1
-                    endif
-                enddo
-            else
-                if( any(refs_list(:,i) /= refs_state(:,i)) ) ndense_diff = ndense_diff + 1
-            endif
-        enddo
-        call assert_true(nstate_out > 0, 'shortlist mode: the state mode seeds the seeded particles outside their shortlist (the fixture)')
-        call assert_int(0, nseeds_out, 'shortlist mode: no view seed of a seeded particle lies outside its shortlist')
-        call assert_true(nseeds_in >= NPRED/2, 'shortlist mode: every seeded particle has a view seed in its shortlist')
-        call assert_int(0, ndense_diff, 'shortlist mode: dense-route and unpredicted particles are seeded as in the state mode')
-        call cands%kill
-        call clean_strategy3D
-        call b%pcont%kill
-        deallocate(b%pcont)
-        call kill_fixture(b, pcont)
-        call del_file(PROJFILE)
-        call del_file(CANDS_FILE)
-        !$ call omp_set_num_threads(saved_team)
-
-    contains
-
-        ! the view seeds of one fill and assignment of every particle
-        subroutine run_fill( refs )
-            integer, allocatable, intent(out) :: refs(:,:)
-            call tab%new_neigh_pipeline(p, b, pinds)
-            call tab%set_model_from_field
-            call tab%open_assignment
-            call tab%fill_tab_range(1, NP)
-            call tab%assign_batch(1, NP)
-            refs = tab%view_refs(:,1:NP)
-            call tab%close_assignment
-            call tab%kill
-        end subroutine run_fill
-
-    end subroutine test_view_shortlist
 
     ! The production geometry pipeline: bounded solves, no bank scans, pose/section consistency and team/batch identity.
     ! With require_gpu the solves also run on the device: .true. asks for one, .false. takes one where it is usable

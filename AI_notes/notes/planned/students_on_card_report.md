@@ -2,8 +2,9 @@
 
 Report of the autonomous run `students_card` (2026-12-25 and 26, the M5 Ultra, under arun) on
 [the plan](students_on_card.md), for Hans's read. The plan's Progress holds the detail and every log path; this page
-says what changed, what was decided without him, what the numbers are and what is open. **Nothing is committed:**
-the work is unstaged in the run's copy, `/Users/hael/agent_runs/students_card/repo`, on the base `944c60326`
+says what changed, what was decided without him, what the numbers are and what is open. **The work is on master
+as `703dfa05c`** (2026-12-26; sections 10 and 11 say how it got there and what was ruled after). The run left it
+unstaged in its copy, `/Users/hael/agent_runs/students_card/repo`, on the base `944c60326`
 (master's `aba3dc8bb` with the notes), with mlx-fortran `bb8a7ce`. Paths that start with `keep/` are under
 `/Users/hael/agent_runs/students_card/scratch/keep/`; the phases' diffs are
 `/Users/hael/agent_runs/students_card/review/phase_N.diff`.
@@ -15,8 +16,8 @@ the work is unstaged in the run's copy, `/Users/hael/agent_runs/students_card/re
   forward pass in prediction stay on the host, each for a measured reason. `mlx=no` stays the default and its
   results are the base's.
 - `prob_neigh_mode=hhcnn`, the shortlist as the neighbourhood of the 3D search, is built on the host and on the
-  card (the [shortlist plan](pose_shortlist_neighbourhood.md), carried out as this run's Phase 1 and read in
-  Phase 5). It changes no default.
+  card (the [shortlist plan](../rejected/pose_shortlist_neighbourhood.md), carried out as this run's Phase 1 and read in
+  Phase 5). It changes no default. Removed again on 2026-12-26 (section 11).
 - The whole of a validation is 1.4 to 2 times shorter with the key (seed 1, 24 threads: `validate_pose_student`
   59.1 to 34.3 s on bgal and 28.7 to 15.1 s on streptavidin; `validate_class_student` 18.9 to 13.8 s and 27.2 to
   13.5 s).
@@ -299,3 +300,23 @@ and the part exchange), so the run's tree was merged onto the checkout as it sto
 - **A warning that is master's.** A first build of `f9984f42b` without MLX under gfortran 16.2 warns at
   `simple_ui_visibility_tester.f90:152` ("'input' is used uninitialized"), with or without this change; the Pixi
   compiler does not.
+
+## 11. After the push: Hans's rulings (2026-12-26)
+
+Written at the hand-over, not by the run.
+
+- **On master.** The patch was applied to the checkout at `59461bd98`, built there with the tests (Release, MLX,
+  the Pixi compiler; no warning, the fast gate 15 of 15, the nine suites of section 10 passing), committed as
+  `703dfa05c` and pushed by Hans. Linux and CUDA are with Maz, on machines of his own.
+- **`prob_neigh_mode=hhcnn` is removed** (item 4 of section 9), with its record and its tests, in the change that
+  follows `703dfa05c`: [record](../rejected/pose_shortlist_neighbourhood.md). With it go two of the points of
+  section 10: `predict_poses` no longer publishes a shortlist record, and no program takes the value.
+- **Which refinement follows the prediction** is a measurement to make: the view solve with `state` or `geom`, or
+  the Cartesian solve; `state` is the route if it is roughly as fast, because it searches the whole space
+  ([test plan](refine_after_prediction_test.md)). Whether the device's alignment gets a continuous fit (item 2 of
+  section 9) waits for that test.
+- **The direction.** No generalization across data sets. The students accelerate refinement and extend solutions,
+  in the stream too; the stream's part is planned again once the stream pipeline has matured.
+- **Given up the same day:** the [selection student](../rejected/selection_student.md), taken over by Joe's
+  networks, and [alignment pruning](../rejected/student_align_pruning.md), not needed with the alignment on the card.
+

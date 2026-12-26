@@ -373,11 +373,6 @@ implementation note's Progress record.
 - **The prediction** itself stays on the host. Its forward pass was tried on the GPU and gained 20 %, too little to
   keep a second code path.
 
-**The shortlist as the search's neighbourhood.** `predict_poses` publishes each seeded particle's cone with the
-project. `refine3D prob_neigh_mode=hhcnn` and `refine3D_auto prob_neigh_mode=hhcnn` (developer level) read it and
-search each particle over its shortlist and the mirrors; a particle without a shortlist is searched over every
-direction. `solve3D` refuses the mode.
-
 ## Rationale
 
 The student is a classifier over a discrete grid because the posterior over
