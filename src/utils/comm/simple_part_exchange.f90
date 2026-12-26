@@ -204,7 +204,9 @@ contains
             do it = 1, self%nitems
                 layout = self%layouts(it,ip)
                 fname  = self%fnames(it,ip)
+                !$omp critical(px_slot_files)
                 call inspect(self, ip, it, layout, fname, slot, .false., reason)
+                !$omp end critical(px_slot_files)
                 call slot%kill()
                 if( len(reason) > 0 )then
                     call self%fail(reason, ok)
@@ -309,7 +311,9 @@ contains
             return
         endif
         if( associated(self%backing) )then
+            !$omp critical(px_slot_files)
             call inspect(self, part, item, layout, fname, slot, .true., reason)
+            !$omp end critical(px_slot_files)
             if( len(reason) > 0 )then
                 call self%fail(reason, ok)
                 return
@@ -355,7 +359,9 @@ contains
                 return
             endif
         endif
+        !$omp critical(px_slot_files)
         call inspect(self, part, item, layout, fname, slot, .false., reason, nread)
+        !$omp end critical(px_slot_files)
         if( len(reason) > 0 )then
             call slot%kill()
             call self%fail(reason, ok)
@@ -423,7 +429,8 @@ contains
 
     ! The slot of item of part checked against layout and opened in slot: in place on a shared backing (empty for a
     ! writer, published for a reader), else the file fname (header, table, exact size; its first nread fields into
-    ! a private copy). reason: blank, or why it fails; the exchange itself is only read
+    ! a private copy). reason: blank, or why it fails; the exchange itself is only read. The caller holds the slots'
+    ! lock: a returned string's length is static with gfortran, and a read must not meet another thread's open or close
     subroutine inspect( self, part, item, layout, fname, slot, l_writer, reason, nread )
         class(part_exchange),          intent(in)    :: self
         integer,                       intent(in)    :: part, item
@@ -469,11 +476,9 @@ contains
         else
             name = fname%to_char()
             ios  = 1
-            !$omp critical(px_slot_files)
             fsize = -1_int64
             inquire(file=name, exist=l_exists, size=fsize)
             if( l_exists ) open(newunit=funit, file=name, status='old', action='read', access='stream', iostat=ios)
-            !$omp end critical(px_slot_files)
             if( .not. l_exists )then
                 reason = slot_name(part, item)//': '//name//' is missing'
                 return
@@ -485,9 +490,7 @@ contains
             nf = 0
             if( present(nread) ) nf = nread
             reason = read_slot_file(funit, fsize, layout, part, item, slot, nf)
-            !$omp critical(px_slot_files)
             close(funit)
-            !$omp end critical(px_slot_files)
             if( len(reason) > 0 )then
                 reason = slot_name(part, item)//' ('//name//'): '//reason
                 call slot%kill()
@@ -504,7 +507,7 @@ contains
 
     ! The slot of a file open on funit (fsize bytes) read into a private copy: its header and table checked against
     ! layout, part and item, its exact size, and the first nread fields (zero for a seal);
-    ! the reason it fails, blank when it holds. The caller opens and closes the unit under the files' lock
+    ! the reason it fails, blank when it holds. The caller opens and closes the unit
     function read_slot_file( funit, fsize, layout, part, item, slot, nread ) result( reason )
         integer,           intent(in)    :: funit, part, item
         integer(int64),    intent(in)    :: fsize

@@ -1794,3 +1794,40 @@ refine3D (40, repeated from the table), two-state refine3D (71) and FLEX PCA (75
 214 outputs, 185 matched byte for byte. Only timing in 25 diagnostics and timestamps in
 four projects differed. The two-state run assembled on two lanes. Reduced admission was
 exercised in the suites with controlled headroom and a held worker.
+
+### Two halves opening their files at once (2026-12-26)
+
+**Found.** A planned bgal solve3D on the M5 with the build of `999586704` stopped in a stage-1 start, iteration 16:
+`part 1, item 1: rec_raw_state01_even_part1.bi is missing`, with the whole `.bin` on disk. `f9984f42b` left the code
+at fault as it was. gfortran 15.3 keeps the length of a returned deferred-length string in static memory (`slen.*` in
+the objects), so two threads at one call swap lengths, and the odd half's name is one character shorter. Two places:
+`reduce_distributed_half_job` built the name without the lock it had before the exchange, and `inspect` converted it
+before taking the slots' lock (the strings that Phase 2's review had kept and named). A third fault has the same
+readers: a payload read outside the lock while the other half opens or closes a unit crashed libgfortran, beside
+GCC's PR118935. Only passes on files are open to it, single-process runs among them; it stops a run.
+
+**Fixed.** The name is built under `rec_raw_file_access` again. The callers of `inspect` hold `px_slot_files` for the
+whole of it: name, lookup, open, read, close. The halves' reads now follow each other, their sums still run together.
+Both halves opened, best of 25, before and after: 1.4 and 2.3 ms at 18 MB a half, 5.0 and 8.1 ms at 60 MB, 8.6 and
+14.9 ms at 108 MB.
+
+**Checks.** `test_readers_at_once` (`unit_parallel`, part exchange, 0.7 s in the fast gate) opens eight slots on eight
+threads. It failed or crashed in 13 of 15 runs on the code of `f9984f42b`, in 1 of 15 with the reads locked and the
+name not, in none of 15 with the fix. The name in `reduce_distributed_half_job` has no test of its own: a loop over
+the name's function on two threads gave about 40 wrong names in a million, none in 4 million under a lock. M5, Release,
+Pixi: gate 15 of 15; `unit_parallel` 1665, `unit_ipc` 387, `forked_process` 407, `unit_reconstruction` 3149,
+`unit_heterogeneity` 329, `lib_reconstruction suite=fractional_reconstruction` 413, `gpu_route mlx=yes` 3232, all pass.
+bgal solve3D completed twice planned and once with `nparts=1`, the direct FSC 0.143 at 3.75 A as before. Other programs
+ran beside them, so their times say nothing.
+
+**The raw artifacts' reader.** `add_raw_accum` and `add_raw_accum_weighted` (`simple_reconstructor`) read outside
+`rec_raw_file_access`, as before the exchange; two halves meet there when a chain on disk is carried whole. Two
+threads reading one small artifact each, 1.2 million opens a run: the old reader crashed in libgfortran in 3 of 4 runs
+after 2 to 5 s, the locked one in none of 4 full runs. The lock now covers the header, each slice's reads and the
+log line about a smaller crop; the sums stay outside it. `test_raw_readers_at_once` (`unit_reconstruction`) checks the
+counts and sums of two readers in about half a second; at twice its length it caught the old reader in 3 of 12 runs,
+so the long run is the proof, not the suite. On `a49e735ec`: gate 15 of 15, `unit_reconstruction` 3151, `unit_project`
+3527, the other suites above but `unit_ipc` with the same counts, all pass; planned bgal solve3D completed at 3.75 A and
+read chains from disk at its stage boundaries, one half after the other. No real run took the carried pass on two threads.
+
+**Not done.** Linux, Debug, byte identity.

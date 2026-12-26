@@ -1611,8 +1611,8 @@ contains
         call tmpfname%kill
     end subroutine close_raw_artifact
 
-    ! gfortran's filename lookup can race with an OPEN or CLOSE on another unit (PR118935).
-    ! Share this lock with the master's filename inquiries and deletions. Stream reads use separate units.
+    ! gfortran's filename lookup and its reads and writes can race with an OPEN or CLOSE on another unit (PR118935).
+    ! The master's filename inquiries and deletions and every read of a raw artifact share this lock.
     subroutine open_raw_accum_input( fname, funit )
         class(string), intent(in)  :: fname
         integer,       intent(out) :: funit
@@ -1661,6 +1661,7 @@ contains
         if( .not. self%l_accum ) THROW_HARD('master PCG reduction is not open')
         if( part /= self%reduction_next_part ) THROW_HARD('raw PCG parts must be reduced in ascending order')
         call open_raw_accum_input(fname, funit)
+        !$omp critical(rec_raw_file_access)
         read(funit, iostat=ierr) magic, version
         call fileiochk('add_raw_accum reading magic', ierr)
         read(funit, iostat=ierr) state_file, eo_file, part_file, nparts_file, nptcls
@@ -1673,6 +1674,7 @@ contains
         call fileiochk('add_raw_accum reading geometry', ierr)
         read(funit, iostat=ierr) prov_file
         call fileiochk('add_raw_accum reading provenance', ierr)
+        !$omp end critical(rec_raw_file_access)
         if( magic /= REC_RAW_ACCUM_MAGIC .or. version /= REC_RAW_ACCUM_VERSION )then
             THROW_HARD('raw PCG accumulator format mismatch')
         endif
@@ -1761,7 +1763,8 @@ contains
     end subroutine add_raw_slice
 
     ! reads the payload of an open raw artifact (lattice lims, after its header) and adds weight times it into the
-    ! open accumulators; weight 0 only reads past it. rt gains the seconds of the summation
+    ! open accumulators; weight 0 only reads past it. rt gains the seconds of the summation. The files' lock is held
+    ! for a slice's reads alone, so two halves still sum at once
     subroutine read_add_raw_payload( self, funit, weight, lims, rt )
         class(reconstructor), intent(inout) :: self
         integer,              intent(in)    :: funit, lims(3,2)
@@ -1776,11 +1779,14 @@ contains
         allocate(bpack(size(lens) * (lims(1,2) + 1)), dpack(size(lens) * (lims(1,2) + 1)))
         ierr = 0
         do m = lims(3,1), lims(3,2)
+            !$omp critical(rec_raw_file_access)
             read(funit, iostat=ierr) lens
-            if( ierr /= 0 ) exit
-            if( any(lens < 0) .or. any(lens > lims(1,2) + 1) ) THROW_HARD('raw PCG accumulator row lengths are corrupt')
-            ntot = sum(lens)
-            read(funit, iostat=ierr) bpack(1:ntot), dpack(1:ntot)
+            if( ierr == 0 )then
+                if( any(lens < 0) .or. any(lens > lims(1,2) + 1) ) THROW_HARD('raw PCG accumulator row lengths are corrupt')
+                ntot = sum(lens)
+                read(funit, iostat=ierr) bpack(1:ntot), dpack(1:ntot)
+            endif
+            !$omp end critical(rec_raw_file_access)
             if( ierr /= 0 ) exit
             if( weight > 0.0 )then
                 tp = clock_count()
@@ -2198,6 +2204,7 @@ contains
         if( .not. ieee_is_finite(weight) .or. weight < 0.0 ) THROW_HARD('invalid weighted raw PCG contribution')
         prov_expected = raw_provenance_field(provenance)
         call open_raw_accum_input(fname, funit)
+        !$omp critical(rec_raw_file_access)
         read(funit, iostat=ierr) magic, version
         call fileiochk('add_raw_accum_weighted reading magic', ierr)
         read(funit, iostat=ierr) state_file, eo_file, part_file, nparts_file, nptcls
@@ -2209,6 +2216,7 @@ contains
         call fileiochk('add_raw_accum_weighted reading geometry', ierr)
         read(funit, iostat=ierr) prov_file
         call fileiochk('add_raw_accum_weighted reading provenance', ierr)
+        !$omp end critical(rec_raw_file_access)
         if( magic /= REC_RAW_ACCUM_MAGIC .or. version /= REC_RAW_ACCUM_VERSION )then
             THROW_HARD('weighted raw PCG format mismatch')
         endif
@@ -2227,8 +2235,10 @@ contains
         endif
         if( prov_file /= prov_expected ) THROW_HARD('weighted raw PCG accumulator provenance mismatch')
         if( box_file /= self%box .and. nptcls > 0 .and. weight > 0.0 )then
+            !$omp critical(rec_raw_file_access)
             write(logfhandle,'(A)') log_item('PCG TRAIL', 'embedding the previous-crop chain (box '//&
                 &int2str(box_file)//' -> '//int2str(self%box)//', constant-FOV zero-extension)')
+            !$omp end critical(rec_raw_file_access)
         endif
         rt_here = 0._dp
         if( nptcls > 0 ) call self%read_add_raw_payload(funit, weight, lims_file, rt_here)

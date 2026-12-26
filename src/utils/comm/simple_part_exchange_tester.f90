@@ -1,6 +1,7 @@
 !@descr: tests of the parts' exchange in one process: layouts, both carriers, ordered reductions and planted faults
 ! The shared carrier runs on a backing made here, a writer mapping it a second time through a socket pair as a lane
-! does; the file carrier in a directory whose path holds a blank. Every planted fault must be refused or detected.
+! does; the file carrier in a directory whose path holds a blank, and by threads at once. Every planted fault must
+! be refused or detected.
 module simple_part_exchange_tester
 use, intrinsic :: iso_fortran_env, only: int8, int32, int64, real32, real64
 use simple_string,                 only: string
@@ -32,6 +33,7 @@ contains
         write(*,'(A)') '**** running all part exchange tests ****'
         call test_layout()
         call test_round_trips()
+        call test_readers_at_once()
         call test_planted_faults_files()
         call test_planted_faults_shared()
         call test_two_masters_one_backing()
@@ -284,6 +286,75 @@ contains
         integer, intent(in) :: ip, it, i
         value_of = cmplx(real(modulo(i * 7919 + ip * 104729 + it * 31, 1009)) * 0.001 + 0.1 * real(ip), real(-i), real32)
     end function value_of
+
+    ! threads open the items of one pass on files at once, as a map's two halves are read: names of unlike length, and
+    ! every open must find its own file, whole. A clash is rare, so the readers are more than two and the slots small
+    subroutine test_readers_at_once()
+        integer, parameter :: NREADERS = 8, NROUNDS = 3000
+        type(string)        :: cwd_saved, root
+        type(part_exchange) :: master, worker
+        type(shared_memory), pointer :: none
+        type(part_slot)   :: slot
+        type(part_layout) :: lay(NREADERS,1)
+        type(string)      :: fnames(NREADERS,1)
+        integer(int32), pointer :: ids(:)
+        integer :: nfailed(NREADERS), nwrong(NREADERS), nfail0, it
+        write(*,'(A)') 'test_readers_at_once'
+        none => null()
+        nfail0 = tests_failed
+        call enter_fixture('part exchange readers', cwd_saved, root)
+        do it = 1, NREADERS
+            fnames(it,1) = 'contribution_'//repeat('of_the_other_half_', it)//'part1.bin'
+            call lay(it,1)%new(FAMILY)
+            call lay(it,1)%add(F_LENS, PX_I4, 1_int64)
+        enddo
+        call master%begin_pass(lay, fnames, none)
+        do it = 1, NREADERS
+            call worker%create_slot(1, it, lay(it,1), fnames(it,1), slot)
+            ids => slot%i4(F_LENS)
+            ids =  it
+            call slot%publish()
+            call slot%kill()
+        enddo
+        call master%seal()
+        nfailed = 0
+        nwrong  = 0
+        !$omp parallel do num_threads(NREADERS) default(shared) private(it) schedule(static,1) proc_bind(close)
+        do it = 1, NREADERS
+            call read_often(master, it, NROUNDS, lay(it,1), fnames(it,1), nfailed(it), nwrong(it))
+        enddo
+        !$omp end parallel do
+        call assert_int(0, sum(nfailed), 'threads open their files at once: none fails')
+        call assert_int(0, sum(nwrong), 'and each reads its own contribution')
+        if( sum(nfailed) > 0 ) write(*,'(A)') 'the last failure: '//master%why()
+        call master%finish_pass()
+        call leave_fixture(cwd_saved, root, nfail0)
+    end subroutine test_readers_at_once
+
+    ! opens item it of part 1 nrounds times: the opens that failed, and those whose contribution is not the item's
+    subroutine read_often( exch, it, nrounds, lay, fname, nfailed, nwrong )
+        type(part_exchange), intent(inout) :: exch
+        integer,             intent(in)    :: it, nrounds
+        type(part_layout),   intent(in)    :: lay
+        type(string),        intent(in)    :: fname
+        integer,             intent(out)   :: nfailed, nwrong
+        type(part_slot) :: slot
+        integer(int32), pointer :: ids(:)
+        integer :: i
+        logical :: ok
+        nfailed = 0
+        nwrong  = 0
+        do i = 1, nrounds
+            call exch%open_slot(1, it, lay, fname, slot, ok)
+            if( .not. ok )then
+                nfailed = nfailed + 1
+                cycle
+            endif
+            ids => slot%i4(F_LENS)
+            if( any(ids /= it) ) nwrong = nwrong + 1
+            call slot%kill()
+        enddo
+    end subroutine read_often
 
     ! ---- planted faults ----
 

@@ -283,8 +283,8 @@ contains
         endif
     end subroutine reduce_distributed_half_pair
 
-    ! One half's raw reduction (a carried chain, else the parts' contributions in the pass's slots). File lookup and
-    ! unit changes share a lock (the chain's reader's, the slots' own); each half reads and sums on its own unit.
+    ! One half's raw reduction (a carried chain, else the parts' contributions in the pass's slots). File lookup, unit
+    ! changes and reads share a lock (the chain's reader's, the slots' own); each half sums on its own.
     module subroutine reduce_distributed_half_job( self, job )
         class(rec3D_master), target, intent(inout) :: self
         type(distributed_half_job),  intent(inout) :: job
@@ -312,7 +312,10 @@ contains
             call fname%kill
         else
             do part_here = 1, self%params%nparts
+                ! the other half's thread builds its names here too, and a returned string's length is static
+                !$omp critical(rec_raw_file_access)
                 fname = refine3D_rec_raw_accum_fname(job%state, part_here, self%params%numlen, job%half)
+                !$omp end critical(rec_raw_file_access)
                 call job%recop%add_raw_part(self%exch, fname, job%state, job%eo, part_here, self%params%nparts, &
                     &self%provenance, n_part, part_mass, part_wset_id, rt_sum_part, part_bytes)
                 if( any(part_wset_id /= self%wset_id) ) THROW_HARD('a raw PCG part belongs to another state weight set')

@@ -386,6 +386,7 @@ contains
         call test_no_work_image()
         write(*,'(A)') 'test_raw_half_reductions'
         call test_raw_half_reductions()
+        call test_raw_readers_at_once()
         write(*,'(A)') 'test_raw_nested_mate'
         call test_raw_nested_mate()
         write(*,'(A)') 'test_part_half_ball'
@@ -1265,6 +1266,52 @@ contains
         call even%kill
         call odd%kill
     end subroutine test_raw_half_reductions
+
+    ! Two halves' threads, each opening, reading and closing its own artifact by both readers over and over: every
+    ! contribution arrives. A read outside the files' lock crashes the runtime in some runs of this length, not in all
+    subroutine test_raw_readers_at_once()
+        integer,              parameter   :: BOX = 8, NREADERS = 2, NROUNDS = 4000
+        character(len=*),     parameter   :: PROVENANCE = 'reconstructor_tester'
+        class(reconstructor), allocatable :: source, readers(:)
+        type(string) :: fnames(NREADERS)
+        complex      :: rhs
+        integer      :: it, round, n, n_weighted, nwrong
+        allocate(source, readers(NREADERS))
+        call source%new(BOX, TW_SMPD)
+        call source%begin_reduction
+        do it = 1, NREADERS
+            fnames(it) = string('tmp_rec_raw_at_once_'//int2str(it)//'.bin')
+            source%b_work(0,0,0)   = cmplx(it, -it)
+            source%acc_work(0,0,0) = 2. * real(it)
+            call source%write_raw_accum(fnames(it), 1, 0, 1, 1, it, PROVENANCE)
+            call readers(it)%new(BOX, TW_SMPD)
+            call readers(it)%begin_reduction
+        enddo
+        nwrong = 0
+        !$omp parallel do num_threads(NREADERS) default(shared) private(it,round,n,n_weighted) reduction(+:nwrong) &
+        !$omp schedule(static,1) proc_bind(close)
+        do it = 1, NREADERS
+            do round = 1, NROUNDS
+                ! the same part again, as the first of a new reduction
+                readers(it)%reduction_next_part = 1
+                call readers(it)%add_raw_accum(fnames(it), 1, 0, 1, 1, PROVENANCE, n)
+                call readers(it)%add_raw_accum_weighted(fnames(it), 1, 0, 1, 1, PROVENANCE, 1., n_weighted)
+                if( n /= it .or. n_weighted /= it ) nwrong = nwrong + 1
+            enddo
+        enddo
+        !$omp end parallel do
+        call assert_int(0, nwrong, 'readers at once take their own artifacts'' counts')
+        nwrong = 0
+        do it = 1, NREADERS
+            rhs = 2. * real(NROUNDS) * cmplx(it, -it)
+            if( readers(it)%b_work(0,0,0) /= rhs .or. readers(it)%acc_work(0,0,0) /= 2. * real(rhs) ) nwrong = nwrong + 1
+            call del_file(fnames(it))
+            call readers(it)%kill
+        enddo
+        call assert_int(0, nwrong, 'readers at once sum every contribution of their own artifacts')
+        call source%kill
+        deallocate(source, readers)
+    end subroutine test_raw_readers_at_once
 
     ! a smaller lattice's raw artifact added with a weight (constant field of view) lands on its rows 0 to lims3(1,2) - 1
     ! of the larger lattice word for word, and its mate, which the larger lattice does not read, on no row a reader
