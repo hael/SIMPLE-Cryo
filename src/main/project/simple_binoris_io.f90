@@ -57,7 +57,7 @@ contains
         endif
         select case(fname2format(fname))
             case('O')
-                call bos%open(fname)
+                call bos%open(fname, readonly=.true.)
                 nl = bos%get_n_records(spproj_iseg)
                 call bos%close
             case('T')

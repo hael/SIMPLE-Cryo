@@ -72,6 +72,7 @@ contains
         call test_read_segment_range()
         call test_rnd_seed_roundtrip()
         call test_read_does_not_mutate_projinfo()
+        call test_readers_take_write_protected_file()
         call test_map_cls3D_states2ptcls()
         call test_remove_duplicate_particles()
         call test_validate_mic2stk()
@@ -568,6 +569,41 @@ contains
         call probe%kill
         call proj%kill
     end subroutine test_read_does_not_mutate_projinfo
+
+    ! Every reader opens the file for reading only: a project on read-only storage reads like any other
+    subroutine test_readers_take_write_protected_file()
+        type(sp_project) :: proj, reader
+        type(string)     :: fname
+        integer          :: stat, nmics, nstks, nptcls
+        write(*,'(A)') 'test_readers_take_write_protected_file'
+        fname = 'write_protected.simple'
+        call make_project(proj)
+        call proj%write(fname)
+        nptcls = proj%os_ptcl2D%get_noris()
+        stat = simple_chmod(fname, 'a-w')
+        call assert_int(0, stat, 'the project file is write-protected')
+        call reader%read(fname)
+        call assert_int(nptcls, reader%os_ptcl2D%get_noris(), 'read')
+        call reader%kill
+        call reader%read_segment('ptcl2D', fname)
+        call assert_int(nptcls, reader%os_ptcl2D%get_noris(), 'read_segment')
+        call reader%kill
+        call reader%read_non_data_segments(fname)
+        call assert_int(proj%projinfo%get_noris(), reader%projinfo%get_noris(), 'read_non_data_segments')
+        call reader%kill
+        call reader%read_ctfparams_state_eo(fname)
+        call assert_int(nptcls, reader%os_ptcl2D%get_noris(), 'read_ctfparams_state_eo')
+        call reader%kill
+        call reader%read_mic_stk_ptcl2D_segments(fname)
+        call assert_int(nptcls, reader%os_ptcl2D%get_noris(), 'read_mic_stk_ptcl2D_segments')
+        call reader%kill
+        call reader%read_data_info(fname, nmics, nstks, nptcls)
+        call assert_int(proj%os_ptcl2D%get_noris(), nptcls, 'read_data_info')
+        stat = simple_chmod(fname, 'u+w')
+        call del_file(fname)
+        call reader%kill
+        call proj%kill
+    end subroutine test_readers_take_write_protected_file
 
     !---------------- class states handed to particles ----------------
 

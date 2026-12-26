@@ -37,6 +37,7 @@ contains
         call test_odd_box_refused()
         call test_worker_project_recorded()
         call test_execution_project_copy()
+        call test_write_protected_project()
         call test_execution_roles()
         call test_mirr_proj_binding()
         call test_sigma2_anneal_defaults()
@@ -537,6 +538,42 @@ contains
         call cline%kill
         call leave_fixture(saved, root, nfail0)
     end subroutine test_execution_project_copy
+
+    ! The parameters read a project they do not write: one on read-only storage binds like any other
+    subroutine test_write_protected_project()
+        use simple_parameters, only: parameters
+        use simple_sp_project, only: sp_project
+        use simple_fileio,     only: filepath
+        use simple_syslib,     only: simple_chmod
+        use simple_ui,         only: make_ui
+        class(parameters), allocatable :: params
+        class(cmdline),    allocatable :: cline
+        class(sp_project), allocatable :: proj
+        type(string) :: saved, root, input_project
+        integer      :: nfail0, stat
+        write(*,'(A)') 'test_write_protected_project'
+        allocate(params, cline, proj)
+        call make_ui
+        nfail0 = tests_failed
+        call enter_fixture('write_protected', saved, root)
+        input_project = filepath(root, 'input.simple')
+        call proj%update_projinfo(input_project)
+        call proj%os_ptcl2D%new(3, is_ptcl=.true.)
+        call proj%write(input_project)
+        call proj%kill
+        stat = simple_chmod(input_project, 'a-w')
+        call assert_int(0, stat, 'the project file is write-protected')
+        call base_cline(cline)
+        call cline%set('prg',      'make_cavgs')
+        call cline%set('projfile', input_project)
+        call cline%set('oritype',  'ptcl2D')
+        call cline%set('mkdir',    'no')
+        call params%new(cline, silent=.true.)
+        call assert_int(3, params%nptcls, 'the particle count comes from the write-protected project')
+        stat = simple_chmod(input_project, 'u+w')
+        call cline%kill
+        call leave_fixture(saved, root, nfail0)
+    end subroutine test_write_protected_project
 
     ! The other roles of the same public program: an internal one (a part, a lane, an internal job) makes no run
     ! directory, needs no project and leaves the project where it is; a stream one takes dir_exec as its run

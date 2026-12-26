@@ -244,7 +244,7 @@ contains
                     if( .not. cline%defined('box') )    self%box    = box
                     if( .not. cline%defined('nptcls') ) self%nptcls = nptcls
                 else
-                    call bos%open(self%projfile)
+                    call bos%open(self%projfile, readonly=.true.)
                     if( .not. cline%defined('nptcls') ) self%nptcls = bos%get_n_records(self%spproj_iseg)
                     call o%new(is_ptcl=.false.)
                     select case(self%spproj_iseg)
@@ -258,7 +258,7 @@ contains
                     call o%kill
                 endif
             endif
-            if( .not. bos%is_opened() ) call bos%open(self%projfile)
+            if( .not. bos%is_opened() ) call bos%open(self%projfile, readonly=.true.)
             select case(trim(self%oritype))
                 case('ptcl2D', 'ptcl3D')
                     call bos%read_first_segment_record(STK_SEG, o)

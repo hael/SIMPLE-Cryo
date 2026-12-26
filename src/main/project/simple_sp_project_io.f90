@@ -18,7 +18,7 @@ contains
         endif
         projfile = fname
         if( file_exists(projfile) )then
-            call self%bos%open(projfile)
+            call self%bos%open(projfile, readonly=.true.)
             call self%bos%get_segments_info(seginds, hinfo)
             if( allocated(hinfo) )then
                 do i = 1,size(hinfo)
@@ -54,7 +54,7 @@ contains
         call json%initialize(no_whitespace=.true.)
         call json%create_object(json_root,'')
         if( file_exists(projfile) )then
-            call self%bos%open(projfile)
+            call self%bos%open(projfile, readonly=.true.)
             call self%bos%get_segments_info(seginds, hinfo)
             if( allocated(hinfo) )then
                 do i = 1,size(hinfo)
@@ -861,7 +861,7 @@ contains
         endif
         projfile = fname
         if( file_exists(projfile) )then
-            call self%bos%open(projfile)
+            call self%bos%open(projfile, readonly=.true.)
             do iseg=11,MAXN_OS_SEG
                 call self%segreader(iseg)
             end do
@@ -881,7 +881,7 @@ contains
         if( fname2format(fname) .ne. 'O' )then
             THROW_HARD('file format of: '//fname%to_char()//' not supported; read_ctfparams_state_eo')
         endif
-        call self%bos%open(fname)
+        call self%bos%open(fname, readonly=.true.)
         do isegment=1,self%bos%get_n_segments()
             call self%segreader(isegment, only_ctfparams_state_eo=.true.)
         end do
@@ -901,7 +901,7 @@ contains
         if( .not. file_exists(projfile) )then
             THROW_HARD('file: '// projfile%to_char()//' does not exist; read')
         endif
-        call self%bos%open(projfile)
+        call self%bos%open(projfile, readonly=.true.)
         call self%segreader(MIC_SEG, wthreads=wthreads)
         call self%segreader(STK_SEG, wthreads=wthreads)
         call self%segreader(PTCL2D_SEG, wthreads=wthreads)
@@ -930,7 +930,7 @@ contains
             case('O')
                 ! *.simple project file
                 isegment = oritype2segment(oritype)
-                call self%bos%open(fname)
+                call self%bos%open(fname, readonly=.true.)
                 call self%segreader(isegment,fromto=fromto,wthreads=wthreads)
                 call self%bos%close
             case('T')
@@ -1024,7 +1024,7 @@ contains
         endif
         projfile = fname
         if( file_exists(projfile) )then
-            call self%bos%open(projfile)
+            call self%bos%open(projfile, readonly=.true.)
             call self%bos%get_segments_info(seginds, seginfos)
             call self%bos%close
         else
