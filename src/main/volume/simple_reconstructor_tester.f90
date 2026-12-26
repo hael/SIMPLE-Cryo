@@ -388,6 +388,10 @@ contains
         call test_raw_half_reductions()
         write(*,'(A)') 'test_raw_nested_mate'
         call test_raw_nested_mate()
+        write(*,'(A)') 'test_part_half_ball'
+        call test_part_half_ball()
+        write(*,'(A)') 'test_part_slots'
+        call test_part_slots()
         write(*,'(A)') 'test_shell_statistics'
         call test_shell_statistics()
         write(*,'(A)') 'test_accum_bytes'
@@ -1310,6 +1314,249 @@ contains
         call large%kill
         deallocate(small, large)
     end subroutine test_raw_nested_mate
+
+    ! A part's record keeps the half ball that holds every deposit: at box 162 the plane point (68,44) turned onto the
+    ! body diagonal deposits at (95,95,95), 164.5 from the origin, inside radius box + 3; planes in random and diagonal
+    ! directions at small even boxes under c1 and d2; the Nyquist mate's row whole. Controls: radius 164; the mate left out
+    subroutine test_part_half_ball()
+        integer,              parameter   :: BOXES(5) = [8, 10, 12, 14, 16], NRND = 40, NDIAG = 8
+        character(len=2),     parameter   :: PGRPS(2) = ['c1', 'd2']
+        class(reconstructor), allocatable :: op
+        integer,              allocatable :: lens(:,:)
+        real,                 allocatable :: rots(:,:,:)
+        character(len=200) :: msg
+        real               :: q(4), d(3)
+        integer(int64)     :: cap
+        integer            :: ib, ipg, i, k, m, nk
+        allocate(op)
+        ! the regression case: the window about 93.52 along each axis reaches (95,95,95)
+        allocate(rots(3,3,1))
+        rots(:,:,1) = onto_direction(68, 44, [1., 1., 1.])
+        call deposit_planes(op, 162, rots, 'c1', lens)
+        call assert_true(op%acc_work(95,95,95) > 0. .and. lens(95,95) == 96, &
+            &'box 162: the plane point (68,44) on the body diagonal deposits at (95,95,95), the end of its row')
+        call assert_int(0, rows_beyond(op, lens, -1, .true.), 'box 162: every row inside the half ball of radius box + 3')
+        call assert_true(rows_beyond(op, lens, 164, .true.) > 0, 'box 162, planted control: radius 164 cuts the row')
+        deallocate(rots)
+        ! the sweep: random directions and every body diagonal, at small even boxes
+        call set_fixed_seed(TW_SEED)
+        allocate(rots(3,3,NRND+NDIAG))
+        do i = 1, NRND
+            call random_number(q)
+            q = 2. * q - 1.
+            rots(:,:,i) = quaternion_rotation(q / sqrt(sum(q**2)))
+        enddo
+        do ib = 1, size(BOXES)
+            do ipg = 1, size(PGRPS)
+                do i = 1, NDIAG
+                    d = [merge(1., -1., btest(i-1, 0)), merge(1., -1., btest(i-1, 1)), merge(1., -1., btest(i-1, 2))]
+                    rots(:,:,NRND+i) = onto_direction(BOXES(ib) / 2, 0, d)
+                enddo
+                call deposit_planes(op, BOXES(ib), rots, PGRPS(ipg), lens)
+                write(msg,'(a,i0,1x,a)') 'every row inside the half ball: box ', BOXES(ib), PGRPS(ipg)
+                call assert_int(0, rows_beyond(op, lens, -1, .true.), trim(msg))
+                ! the capacity of a slot is the half ball's rows
+                cap = 0_int64
+                do m = op%lims3(3,1), op%lims3(3,2)
+                    do k = op%lims3(2,1), op%lims3(2,2)
+                        cap = cap + int(op%deposit_row_len(k, m), int64)
+                    enddo
+                enddo
+                nk = (op%lims3(2,2) - op%lims3(2,1) + 1) * (op%lims3(3,2) - op%lims3(3,1) + 1)
+                write(msg,'(a,i0)') 'the slot holds the rows of the half ball and every row''s length: box ', BOXES(ib)
+                call assert_true(all(layout_capacity(BOXES(ib)) == [cap, int(nk, int64)]), trim(msg))
+            enddo
+        enddo
+        deallocate(rots)
+        ! the Nyquist mate: the plane's lowest h on the lattice's lowest h fills row (0,0) to its last entry
+        allocate(rots(3,3,1))
+        rots(:,:,1) = reshape([1., 0., 0., 0., 1., 0., 0., 0., 1.], [3,3])
+        call deposit_planes(op, 16, rots, 'c1', lens)
+        call assert_true(op%acc_work(op%lims3(1,2),0,0) > 0. .and. lens(0,0) == op%lims3(1,2) + 1, &
+            &'the Nyquist mate holds a deposit at the end of row (0,0)')
+        call assert_int(0, rows_beyond(op, lens, -1, .true.), 'the mate''s rows inside the half ball')
+        call assert_true(rows_beyond(op, lens, -1, .false.) > 0, 'planted control: the ball without the mate cuts them')
+        deallocate(rots)
+        call op%kill
+        deallocate(op)
+    end subroutine test_part_half_ball
+
+    ! A part's raw contribution through the exchange, on files and in shared memory, reduces to the words that
+    ! write_raw_accum's artifact reduces to under add_raw_accum, with its count, mass and weight set; the other half,
+    ! without contributors, publishes no row, counts as no contributor and adds nothing
+    subroutine test_part_slots()
+        use simple_part_exchange, only: part_exchange, exchange_bytes
+        use simple_part_layout,   only: part_layout
+        use simple_shared_memory, only: shared_memory
+        integer,              parameter   :: BX         = 16
+        character(len=*),     parameter   :: PROVENANCE = 'reconstructor_tester'
+        real(dp),             parameter   :: MASS       = 3.25_dp
+        integer(int64),       parameter   :: WSET(2)    = [7_int64, 11_int64]
+        class(reconstructor), allocatable :: op, ref, red
+        complex,              allocatable :: y(:,:,:), bref(:,:,:)
+        real,                 allocatable :: w(:), isig2(:), dref(:,:,:)
+        type(shared_memory),  pointer     :: backing
+        type(part_exchange) :: exch
+        type(part_layout)   :: lays(2,1)
+        type(string)        :: fnames(2,1), art
+        type(oris)          :: os
+        character(len=200)  :: msg
+        real(dp)            :: mass_part, rt
+        integer(int64)      :: wset_part(2), nbytes, ndiff
+        integer             :: carrier, n
+        logical             :: l_ok, l_even, l_odd
+        allocate(op, ref, red)
+        call make_particles(BX, .true., op, os, y, w, isig2)
+        call op%begin_accum
+        call op%accumulate_batch(y, TW_NP, 1)
+        art = string('tmp_rec_part_artifact.bin')
+        call op%write_raw_accum(art, 1, 0, 1, 1, TW_NP, PROVENANCE, mass=MASS, wset_id=WSET)
+        call ref%new(BX, TW_SMPD)
+        call ref%begin_reduction
+        call ref%add_raw_accum(art, 1, 0, 1, 1, PROVENANCE, n)
+        call ref%get_raw_accum(bref, dref)
+        call del_file(art)
+        lays(1,1)   = rec_part_layout(BX)
+        lays(2,1)   = lays(1,1)
+        fnames(1,1) = string('tmp_rec_part_even.bin')
+        fnames(2,1) = string('tmp_rec_part_odd.bin')
+        do carrier = 1, 2
+            backing => null()
+            if( carrier == 2 )then
+                allocate(backing)
+                call backing%new(exchange_bytes(lays), l_ok)
+                call assert_true(l_ok, 'a shared backing for the slots')
+            endif
+            call exch%begin_pass(lays, fnames, backing)
+            call op%publish_raw_part(exch, fnames(1,1), 1, 0, 1, 1, TW_NP, PROVENANCE, MASS, WSET)
+            call op%publish_raw_part(exch, fnames(2,1), 1, 1, 1, 1, 0, PROVENANCE, 0._dp, WSET)
+            call exch%seal()
+            call red%new(BX, TW_SMPD)
+            call red%begin_reduction
+            call red%add_raw_part(exch, fnames(1,1), 1, 0, 1, 1, PROVENANCE, n, mass_part, wset_part, rt, nbytes)
+            write(msg,'(2a)') 'a part through the exchange reduces to the artifact''s words: ', &
+                &trim(merge('files ', 'shared', carrier == 1))
+            ndiff = differing_words(red, bref, dref, l_artifact_rows=.true.)
+            call assert_true(n == TW_NP .and. mass_part == MASS .and. all(wset_part == WSET) .and. ndiff == 0_int64, trim(msg))
+            l_even = rec_part_contributes(exch, BX, 1, 0, 1, fnames(1,1))
+            l_odd  = rec_part_contributes(exch, BX, 1, 1, 1, fnames(2,1))
+            call assert_true(l_even .and. .not. l_odd, 'and only the half with particles contributes')
+            call red%begin_reduction
+            call red%add_raw_part(exch, fnames(2,1), 1, 1, 1, 1, PROVENANCE, n, mass_part, wset_part, rt, nbytes)
+            ndiff = nonzero_words(red)
+            call assert_true(n == 0 .and. mass_part == 0._dp .and. ndiff == 0_int64, 'the half without particles adds nothing')
+            call red%kill
+            call exch%finish_pass()
+            l_even = file_exists(fnames(1,1))
+            l_odd  = file_exists(fnames(2,1))
+            call assert_false(l_even .or. l_odd, 'and leaves no file')
+            if( associated(backing) )then
+                call backing%kill()
+                deallocate(backing)
+            endif
+        enddo
+        call exch%kill()
+        call lays(1,1)%kill
+        call lays(2,1)%kill
+        call op%kill
+        call ref%kill
+        call os%kill
+        deallocate(op, ref, red)
+    end subroutine test_part_slots
+
+    ! op new at box, its particles planes of ones at rots under pgrp, accumulated whole; lens the kept row lengths
+    subroutine deposit_planes( op, box, rots, pgrp, lens )
+        class(reconstructor), intent(inout) :: op
+        integer,              intent(in)    :: box
+        real,                 intent(in)    :: rots(:,:,:)
+        character(len=*),     intent(in)    :: pgrp
+        integer, allocatable, intent(inout) :: lens(:,:)
+        complex,         allocatable :: y(:,:,:)
+        type(ctfparams), allocatable :: cps(:)
+        real,            allocatable :: shifts(:,:)
+        type(sym) :: se
+        integer   :: n
+        n = size(rots, 3)
+        call op%new(box, TW_SMPD)
+        allocate(cps(n))
+        allocate(shifts(2,n), source=0.)
+        call op%set_particles(rots, cps, shifts, .false.)
+        call se%new(pgrp)
+        call op%set_sym(se)
+        call se%kill
+        allocate(y(op%lims2(1,1):op%lims2(1,2), op%lims2(2,1):op%lims2(2,2), n), source=cmplx(1.,0.))
+        call op%begin_accum
+        call op%accumulate_batch(y, n, 1)
+        call op%apply_lattice_ops
+        if( allocated(lens) ) deallocate(lens)
+        allocate(lens(op%lims3(2,1):op%lims3(2,2), op%lims3(3,1):op%lims3(3,2)))
+        call op%count_raw_rows(lens)
+    end subroutine deposit_planes
+
+    ! the rows of lens longer than their half ball allows: deposit_row_len's for r < 0, else radius r's; without
+    ! l_mate the mate row h = lims3(1,2) taken out of it
+    integer function rows_beyond( op, lens, r, l_mate ) result( n )
+        class(reconstructor), intent(in) :: op
+        integer,              intent(in) :: lens(op%lims3(2,1):,op%lims3(3,1):), r
+        logical,              intent(in) :: l_mate
+        integer :: k, m, cap, left
+        n = 0
+        do m = op%lims3(3,1), op%lims3(3,2)
+            do k = op%lims3(2,1), op%lims3(2,2)
+                if( r < 0 )then
+                    cap = op%deposit_row_len(k, m)
+                else
+                    left = r * r - k * k - m * m
+                    cap  = 0
+                    if( left >= 0 ) cap = min(int(sqrt(real(left, dp))), op%lims3(1,2)) + 1
+                endif
+                if( .not. l_mate ) cap = min(cap, op%lims3(1,2))
+                if( lens(k,m) > cap ) n = n + 1
+            enddo
+        enddo
+    end function rows_beyond
+
+    ! the capacities of a part's slot at box: of B (and D), of the row lengths
+    function layout_capacity( box ) result( caps )
+        use simple_part_layout, only: part_layout
+        integer, intent(in) :: box
+        integer(int64)    :: caps(2), cap, off
+        type(part_layout) :: lay
+        integer           :: i, id, kind
+        lay  = rec_part_layout(box)
+        caps = -1_int64
+        do i = 1, lay%nfields()
+            call lay%field(i, id, kind, cap, off)
+            if( id == RP_B   ) caps(1) = cap
+            if( id == RP_LENS ) caps(2) = cap
+        enddo
+        call lay%kill
+    end function layout_capacity
+
+    ! the rotation that turns plane point (h,k) onto the direction d
+    function onto_direction( h, k, d ) result( rot )
+        integer, intent(in) :: h, k
+        real,    intent(in) :: d(3)
+        real :: rot(3,3), u(3), e(3), p
+        u = d / sqrt(sum(d**2))
+        ! a unit vector across u
+        e = [u(2) - u(3), u(3) - u(1), u(1) - u(2)]
+        if( sum(e**2) < 1.e-6 ) e = [u(2), -u(1), 0.]
+        e = e / sqrt(sum(e**2))
+        p = sqrt(real(h*h + k*k))
+        rot(1,:) = (real(h) * u - real(k) * e) / p
+        rot(2,:) = (real(k) * u + real(h) * e) / p
+        rot(3,:) = [u(2)*e(3) - u(3)*e(2), u(3)*e(1) - u(1)*e(3), u(1)*e(2) - u(2)*e(1)]
+    end function onto_direction
+
+    ! the rotation of the unit quaternion q
+    function quaternion_rotation( q ) result( rot )
+        real, intent(in) :: q(4)
+        real :: rot(3,3)
+        rot(1,:) = [1. - 2.*(q(3)**2 + q(4)**2), 2.*(q(2)*q(3) - q(1)*q(4)), 2.*(q(2)*q(4) + q(1)*q(3))]
+        rot(2,:) = [2.*(q(2)*q(3) + q(1)*q(4)), 1. - 2.*(q(2)**2 + q(4)**2), 2.*(q(3)*q(4) - q(1)*q(2))]
+        rot(3,:) = [2.*(q(2)*q(4) - q(1)*q(3)), 2.*(q(3)*q(4) + q(1)*q(2)), 1. - 2.*(q(2)**2 + q(3)**2)]
+    end function quaternion_rotation
 
     ! the shell sums of D (the data scale's, the prior's, the floor's) and what end_accum forms from them (the data
     ! scale, the real-space diagonal, the ML prior, the preconditioner) are the same words at the teams of tw_teams.

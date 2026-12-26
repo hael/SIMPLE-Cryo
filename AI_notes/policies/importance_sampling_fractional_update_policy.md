@@ -177,17 +177,19 @@ Current stage policy:
 
 Fractional 2D restoration is class-local and happens once, at the assembly
 owner. Workers and the shared-memory matcher accumulate the current sample from
-zero; distributed workers write `cavg_contrib_part<N>.bin` with their sums and
-the class-centering offsets they applied. The owner sums the contributions in
+zero; distributed workers publish their sums and the class-centering offsets
+they applied into the iteration's exchange (shared memory, or
+`cavg_contrib_part<N>.bin` on files; [solve2D_policy.md](2D/solve2D_policy.md)).
+The owner sums the contributions in
 ascending part order, reads the one partless carried set `cavg_state.bin`,
 shifts it once by the centering offsets, and blends each class with the
 population rule (Section 7), independently for the even/odd numerators and
 CTF-squared sums. This is the 2D analogue of respecting independently updated
 objects in 3D.
 
-Distributed cleanup removes the parts' readout records and the class-sum
-contribution files before each iteration; the owner deletes the contributions
-after the blend. The carried set is never partition-shaped and is owned by the assembly
+Distributed cleanup removes the parts' readout records before each iteration;
+the class sums' pass clears its slots before dispatch (on files it deletes the
+names) and is finished after the blend, which deletes the files. The carried set is never partition-shaped and is owned by the assembly
 step only. When an iteration would blend but the carried set is missing,
 unreadable or disagrees with the run (class count, `box_crop`, `smpd_crop`),
 the master runs that iteration as a full update.

@@ -93,6 +93,7 @@ contains
         !$ self%ncpu_set = omp_get_num_procs()
         self%mem_total   = get_node_mem_total_bytes()
         self%mem_in_use  = get_node_mem_in_use_bytes()
+        ! the pool's exchange backing counts as reusable: a pass keeps it within its room or gives it back
         self%footprint   = get_current_footprint_bytes()
         self%held        = host_bytes_held()
         self%lanes       = process_pool_footprint()
@@ -282,11 +283,14 @@ contains
         self%exists       = .false.
     end subroutine kill
 
-    ! what this process holds now beside the GPU library's buffers (bytes); 0 when it could not be read
+    ! what this process holds now beside the GPU library's buffers and the pool's exchange backing, which it maps for
+    ! the parts and the node charges once (bytes); 0 when it could not be read
     integer(int64) function host_bytes_held()
-        use simple_gpu_device, only: gpu_bytes_in_footprint
-        use simple_syslib,     only: get_current_footprint_bytes
-        host_bytes_held = max(0_int64, get_current_footprint_bytes() - gpu_bytes_in_footprint())
+        use simple_gpu_device,        only: gpu_bytes_in_footprint
+        use simple_qsys_process_pool, only: process_pool_exchange_resident
+        use simple_syslib,            only: get_current_footprint_bytes
+        host_bytes_held = max(0_int64, get_current_footprint_bytes() - gpu_bytes_in_footprint() - &
+            &process_pool_exchange_resident())
     end function host_bytes_held
 
     ! ---------------- allowance ----------------

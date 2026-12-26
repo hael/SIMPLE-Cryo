@@ -9,7 +9,9 @@ use simple_string,                 only: string
 use simple_qsys_resident,          only: qsys_resident
 implicit none
 
-public :: borrow_process_pool, process_pool_footprint, rest_process_pool, stop_process_pool, forget_process_pool
+public :: borrow_process_pool, process_pool_footprint, process_pool_exchange_bytes, rest_process_pool, stop_process_pool
+public :: process_pool_exchange_resident
+public :: forget_process_pool
 private
 #include "simple_local_flags.inc"
 
@@ -52,6 +54,18 @@ contains
         process_pool_footprint = 0_int64
         if( allocated(process_pool) ) process_pool_footprint = process_pool%get_idle_footprint()
     end function process_pool_footprint
+
+    ! the bytes of the shared exchange backing this process's pool holds, 0 for none
+    integer(int64) function process_pool_exchange_bytes()
+        process_pool_exchange_bytes = 0_int64
+        if( allocated(process_pool) ) process_pool_exchange_bytes = process_pool%get_exchange_bytes()
+    end function process_pool_exchange_bytes
+
+    ! what of that backing counts in this process's footprint (bytes)
+    integer(int64) function process_pool_exchange_resident()
+        process_pool_exchange_resident = 0_int64
+        if( allocated(process_pool) ) process_pool_exchange_resident = process_pool%get_exchange_resident()
+    end function process_pool_exchange_resident
 
     ! a run is over: its lanes give back what it left them and wait for the next one
     subroutine rest_process_pool

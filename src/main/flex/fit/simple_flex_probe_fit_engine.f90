@@ -1,291 +1,92 @@
-!@descr: flex_pca: the fit engine: one master loop for single, paired and worker fits, the distributed round, the probe part codec and its reduces
+!@descr: flex_pca: the fit engine: one master loop for single, paired and worker fits, the distributed round, its parts' publication and fold
 submodule (simple_flex_probe_fit) simple_flex_probe_fit_engine
 !$ use omp_lib,                    only: omp_get_max_threads
-use simple_core_module_api,        only: del_file, dtiny, fclose, file_exists, fileiochk, fopen, logfhandle, &
-    &simple_rename, tic, timer_int_kind, toc
+use simple_core_module_api,        only: del_file, dtiny, fclose, fileiochk, fopen, logfhandle, tic, timer_int_kind, toc
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_flex_pca_plane_cache,   only: plane_cache_bytes
 use simple_defs,                   only: L_BENCH_GLOB
 use simple_flex_pca_stages,        only: flex_stage_request, PCA_STAGE_PROBE, PCA_STAGE_FULLSET
-use simple_flex_pca_artifacts,     only: FLEX_PCA_PART_MAGIC
 use simple_flex_pca_basis,         only: save_probe_state, COV_PROBE_META
 use simple_flex_pca_util,          only: cov_stage_subsample
-use simple_flex_pca_fit_types,     only: probe_part_borrow, probe_part_restore
+use simple_flex_pca_fit_types,     only: probe_part_borrow, probe_part_restore, PROBE_PART_FAMILY
+use simple_part_exchange,          only: part_slot
+use simple_part_layout,            only: part_layout
 implicit none
 #include "simple_local_flags.inc"
 
 contains
 
-    ! Master-side reduce: fold every worker's paired part into both fits' accumulators,
-    ! streaming -- one part resident at a time, per-fit blocks in fit order, file deleted after.
-    module subroutine paired_reduce_parts( params, fits, rounds )
-        class(flex_pca_rounds), intent(inout) :: rounds
-        class(parameters),      intent(in)    :: params
-        type(flex_probe_fit),   intent(inout) :: fits(2)
-        type(flex_probe_part)   :: acc(2)
-        type(string)            :: fname
-        integer                 :: ipart, funit, f
-        integer(timer_int_kind) :: t_red
-        t_red = tic()
-        do f = 1, 2
-            call probe_part_borrow(acc(f), fits(f))
-        end do
+    ! The slots of a round's parts (item 1 of each part): every part holds the fits in fit order, each at that part's
+    ! rows of the fit, at the sums the master's parts hold
+    module subroutine probe_part_layouts( rounds, parts, layouts )
+        class(flex_pca_rounds),         intent(in)    :: rounds
+        type(flex_probe_part),          intent(in)    :: parts(:)
+        type(part_layout), allocatable, intent(inout) :: layouts(:,:)
+        integer :: ipart, f
+        if( allocated(layouts) ) deallocate(layouts)
+        allocate(layouts(1,rounds%nparts()))
         do ipart = 1, rounds%nparts()
-            fname = rounds%part_fname('probe', ipart, params%numlen)
-            call open_probe_part_read(fname, 2, funit)
-            do f = 1, 2
-                call fold_probe_part_fit(funit, acc(f))
+            call layouts(1,ipart)%new(PROBE_PART_FAMILY)
+            do f = 1, size(parts)
+                call parts(f)%add_fields(layouts(1,ipart), f, rounds%part_rows(ipart, parts(f)%pinds))
             end do
-            call close_probe_part_read(funit, fname)
-            call fname%kill
         end do
-        do f = 1, 2
-            if( acc(f)%nrows /= fits(f)%spec%npp ) THROW_HARD('incomplete paired probe selection')
-            call probe_part_restore(acc(f), fits(f))
-            call acc(f)%kill
-        end do
-        write(logfhandle,'(A,I0,A,I0,A,I0,A,F8.1)') '>>> FLEX_PCA reduced paired parts=', &
-            &rounds%nparts(), '  valid A=', fits(1)%iter%nval, '  valid B=', fits(2)%iter%nval, &
-            &'  seconds=', toc(t_red)
-        call flush(logfhandle)
-    end subroutine paired_reduce_parts
+    end subroutine probe_part_layouts
 
-    ! Fold single-fit parts through the shared streaming codec.
-    module subroutine reduce_probe_parts( params, rounds, part )
-        class(parameters),      intent(in)    :: params
+    ! A worker's part through the round's exchange (to its part file on files): its fits in fit order, each at the
+    ! worker's rows; bench laps the packing before the publication
+    module subroutine publish_probe_part( rounds, parts, part, numlen, bench )
+        class(flex_pca_rounds),    intent(inout) :: rounds
+        type(flex_probe_part),     intent(in)    :: parts(:)
+        integer,                   intent(in)    :: part, numlen
+        type(fit_bench), optional, intent(inout) :: bench
+        type(part_layout) :: layout
+        type(part_slot)   :: slot
+        integer           :: f
+        call layout%new(PROBE_PART_FAMILY)
+        do f = 1, size(parts)
+            call parts(f)%add_fields(layout, f, size(parts(f)%pinds))
+        end do
+        call rounds%exch%create_slot(part, 1, layout, rounds%part_fname('probe', part, numlen), slot)
+        do f = 1, size(parts)
+            call parts(f)%publish_fit(slot, f)
+        end do
+        if( present(bench) ) call bench%lap('pack worker part')
+        call slot%publish()
+        call slot%kill()
+        call layout%kill
+    end subroutine publish_probe_part
+
+    ! Master-side fold of a sealed round: every part's fits into the parts' sums (the fits' own, borrowed), the parts
+    ! in ascending order, one part's slot open at a time, then every fit's rows complete
+    module subroutine fold_probe_parts( rounds, parts, layouts, numlen )
         class(flex_pca_rounds), intent(inout) :: rounds
-        type(flex_probe_part),  intent(inout) :: part
-        type(string)            :: fname
-        integer                 :: ipart, funit
+        type(flex_probe_part),  intent(inout) :: parts(:)
+        type(part_layout),      intent(in)    :: layouts(:,:)
+        integer,                intent(in)    :: numlen
+        type(part_slot)         :: slot
+        integer                 :: ipart, f
         integer(timer_int_kind) :: t_red
         t_red = tic()
         do ipart = 1, rounds%nparts()
-            fname = rounds%part_fname('probe', ipart, params%numlen)
-            call open_probe_part_read(fname, 1, funit)
-            call fold_probe_part_fit(funit, part)
-            call close_probe_part_read(funit, fname)
-            call fname%kill
+            call rounds%exch%open_slot(ipart, 1, layouts(1,ipart), rounds%part_fname('probe', ipart, numlen), slot)
+            do f = 1, size(parts)
+                call parts(f)%add_fit(slot, f)
+            end do
+            call slot%kill()
         end do
-        if( part%nrows /= size(part%pinds) ) THROW_HARD('incomplete probe selection')
-        write(logfhandle,'(A,I0,A,I0,A,F8.1)') '>>> FLEX_PCA reduced probe parts=',rounds%nparts(), &
-            &'  valid particles=',part%nval,'  seconds=',toc(t_red)
+        do f = 1, size(parts)
+            if( parts(f)%nrows /= size(parts(f)%pinds) ) THROW_HARD('incomplete probe selection')
+        end do
+        if( size(parts) == 2 )then
+            write(logfhandle,'(A,I0,A,I0,A,I0,A,F8.1)') '>>> FLEX_PCA reduced paired parts=', &
+                &rounds%nparts(), '  valid A=', parts(1)%nval, '  valid B=', parts(2)%nval, '  seconds=', toc(t_red)
+        else
+            write(logfhandle,'(A,I0,A,I0,A,F8.1)') '>>> FLEX_PCA reduced probe parts=',rounds%nparts(), &
+                &'  valid particles=',parts(1)%nval,'  seconds=',toc(t_red)
+        endif
         call flush(logfhandle)
-    end subroutine reduce_probe_parts
-
-    ! Open one part for writing and emit the file header. The caller then writes one
-    ! block per fit with write_probe_part_fit, in fit order, and closes with
-    ! close_probe_part_write (which renames the .tmp so the master only ever sees
-    ! complete files).
-    module subroutine open_probe_part_write( fname, nfits, funit, tmp_fname )
-        class(string), intent(in)  :: fname
-        integer,       intent(in)  :: nfits
-        integer,       intent(out) :: funit
-        type(string),  intent(out) :: tmp_fname
-        integer :: io_stat
-        tmp_fname = fname//'.tmp'
-        call fopen(funit, file=tmp_fname, access='STREAM', action='WRITE', status='REPLACE', iostat=io_stat)
-        call fileiochk('open_probe_part_write; open', io_stat)
-        write(funit, iostat=io_stat) FLEX_PCA_PART_MAGIC, PROBE_PART_VERSION, nfits
-        call fileiochk('open_probe_part_write; header', io_stat)
-    end subroutine open_probe_part_write
-
-    ! One fit's block: sub-header (rank, pair count, valid count, mixture size), Gamma and likelihood
-    ! sums, the mixture statistics, the packed pair kernels and right-hand sides.
-    module subroutine write_probe_part_fit( funit, part )
-        integer,               intent(in) :: funit
-        type(flex_probe_part), intent(in) :: part
-        integer :: io_stat, subhdr(4), kmix_w
-        kmix_w = 0
-        if( allocated(part%mix_sr) ) kmix_w = size(part%mix_sr)
-        subhdr = [part%ncomp, size(part%kpk_e,1), part%nval, kmix_w]
-        write(funit, iostat=io_stat) subhdr, part%iteration, part%fit_id, size(part%pinds), part%pinds
-        call fileiochk('write_probe_part_fit; sub-header', io_stat)
-        write(funit, iostat=io_stat) part%gam_sum, part%nll_sum
-        call fileiochk('write_probe_part_fit; gamma and loglik', io_stat)
-        if( kmix_w > 0 )then
-            write(funit, iostat=io_stat) part%mix_sr, part%mix_sm, part%mix_smm, part%mix_sainv
-            call fileiochk('write_probe_part_fit; mixture payload', io_stat)
-            if( allocated(part%z_warm) )then
-                if( size(part%z_warm,1) /= size(part%pinds) ) THROW_HARD('probe latent row mismatch')
-                write(funit, iostat=io_stat) size(part%pinds), part%z_warm
-            else
-                write(funit, iostat=io_stat) 0
-            endif
-            call fileiochk('write_probe_part_fit; warm-up rows', io_stat)
-        endif
-        call write_probe_part_kernels(funit, part%kpk_e, part%kpk_o, part%rpk_e, part%rpk_o, 'write_probe_part_fit')
-    end subroutine write_probe_part_fit
-
-    ! trailing PCG kernel block of one fit: the pair count (0 when the fit does not solve by PCG), then
-    ! the packed even and odd kernel sums
-    ! PCG kernel and rhs payload of a part: the packed arrays on the band list, slot for slot. Every
-    ! process derives the same list from (box, band, rank), so the reader adds by slot; the list
-    ! length travels in the shape and is checked.
-    subroutine write_probe_part_kernels( funit, kpk_e, kpk_o, rpk_e, rpk_o, who )
-        integer,              intent(in) :: funit
-        real,    allocatable, intent(in) :: kpk_e(:,:), kpk_o(:,:)
-        complex, allocatable, intent(in) :: rpk_e(:,:), rpk_o(:,:)
-        character(len=*),     intent(in) :: who
-        integer :: io_stat, nkp, nrp
-        nkp = 0
-        if( allocated(kpk_e) .and. allocated(kpk_o) ) nkp = size(kpk_e,1)
-        write(funit, iostat=io_stat) nkp
-        call fileiochk(who//'; PCG kernel count', io_stat)
-        if( nkp > 0 )then
-            write(funit, iostat=io_stat) shape(kpk_e)
-            write(funit, iostat=io_stat) kpk_e, kpk_o
-            call fileiochk(who//'; PCG kernel payload', io_stat)
-        endif
-        nrp = 0
-        if( allocated(rpk_e) .and. allocated(rpk_o) ) nrp = size(rpk_e,1)
-        write(funit, iostat=io_stat) nrp
-        call fileiochk(who//'; PCG rhs count', io_stat)
-        if( nrp > 0 )then
-            write(funit, iostat=io_stat) shape(rpk_e)
-            write(funit, iostat=io_stat) rpk_e, rpk_o
-            call fileiochk(who//'; PCG rhs payload', io_stat)
-        endif
-    end subroutine write_probe_part_kernels
-
-    ! read one fit's trailing PCG kernel block and ADD it into the packed sums (a part written by a
-    ! non-PCG fit carries a zero count; a PCG part folded into a non-PCG reduce is a mismatch)
-    subroutine fold_probe_part_kernels( funit, kpk_e, kpk_o, rpk_e, rpk_o, who )
-        integer,              intent(in)    :: funit
-        real,    allocatable, intent(inout) :: kpk_e(:,:), kpk_o(:,:)
-        complex, allocatable, intent(inout) :: rpk_e(:,:), rpk_o(:,:)
-        character(len=*),     intent(in)    :: who
-        real,    allocatable :: gke(:,:), gko(:,:)
-        complex, allocatable :: gqe(:,:), gqo(:,:)
-        integer :: io_stat, nkp, nrp, kshape(2)
-        read(funit, iostat=io_stat) nkp
-        call fileiochk(who//'; PCG kernel count', io_stat)
-        if( nkp == 0 )then
-            if( allocated(kpk_e) ) THROW_HARD(who//': part carries no PCG kernels but the reduce expects them')
-        else
-            if( .not. (allocated(kpk_e) .and. allocated(kpk_o)) ) &
-                &THROW_HARD(who//': part carries PCG kernels the reduce did not expect')
-            read(funit, iostat=io_stat) kshape
-            call fileiochk(who//'; PCG kernel shape', io_stat)
-            if( any(kshape /= shape(kpk_e)) ) THROW_HARD(who//': PCG kernel band-list shape mismatch (part from another lattice or band)')
-            allocate(gke(kshape(1),kshape(2)), gko(kshape(1),kshape(2)))
-            read(funit, iostat=io_stat) gke, gko
-            call fileiochk(who//'; PCG kernel payload', io_stat)
-            !$omp parallel workshare default(shared)
-            kpk_e = kpk_e + gke
-            kpk_o = kpk_o + gko
-            !$omp end parallel workshare
-            deallocate(gke, gko)
-        endif
-        read(funit, iostat=io_stat) nrp
-        call fileiochk(who//'; PCG rhs count', io_stat)
-        if( nrp == 0 )then
-            if( allocated(rpk_e) ) THROW_HARD(who//': part carries no PCG right-hand sides but the reduce expects them')
-            return
-        endif
-        if( .not. (allocated(rpk_e) .and. allocated(rpk_o)) ) &
-            &THROW_HARD(who//': part carries PCG right-hand sides the reduce did not expect')
-        read(funit, iostat=io_stat) kshape
-        call fileiochk(who//'; PCG rhs shape', io_stat)
-        if( any(kshape /= shape(rpk_e)) ) THROW_HARD(who//': PCG rhs band-list shape mismatch (part from another lattice or band)')
-        allocate(gqe(kshape(1),kshape(2)), gqo(kshape(1),kshape(2)))
-        read(funit, iostat=io_stat) gqe, gqo
-        call fileiochk(who//'; PCG rhs payload', io_stat)
-        !$omp parallel workshare default(shared)
-        rpk_e = rpk_e + gqe
-        rpk_o = rpk_o + gqo
-        !$omp end parallel workshare
-        deallocate(gqe, gqo)
-    end subroutine fold_probe_part_kernels
-
-    module subroutine close_probe_part_write( funit, tmp_fname, fname )
-        integer,       intent(in)    :: funit
-        type(string),  intent(inout) :: tmp_fname
-        class(string), intent(in)    :: fname
-        call fclose(funit)
-        call simple_rename(tmp_fname, fname)
-        call tmp_fname%kill
-    end subroutine close_probe_part_write
-
-    ! Open one part for reduction and validate its fit count before streaming the fit blocks.
-    module subroutine open_probe_part_read( fname, nfits, funit )
-        class(string), intent(in)  :: fname
-        integer,       intent(in)  :: nfits
-        integer,       intent(out) :: funit
-        integer :: io_stat, magic, ver, nfits_in
-        if( .not. file_exists(fname) ) THROW_HARD('missing probe part: '//fname%to_char())
-        call fopen(funit, file=fname, access='STREAM', action='READ', status='OLD', iostat=io_stat)
-        call fileiochk('open_probe_part_read; open '//fname%to_char(), io_stat)
-        read(funit, iostat=io_stat) magic, ver, nfits_in
-        call fileiochk('open_probe_part_read; header', io_stat)
-        if( magic /= FLEX_PCA_PART_MAGIC ) THROW_HARD('bad probe part magic')
-        if( ver /= PROBE_PART_VERSION ) THROW_HARD('bad probe part version')
-        if( nfits_in /= nfits ) THROW_HARD('probe part nfits mismatch')
-    end subroutine open_probe_part_read
-
-    ! Fold one fit's block from an open part into that fit's accumulators (borrowed inside
-    ! `part`); ncomp is checked against that fit's own expectation.
-    module subroutine fold_probe_part_fit( funit, part )
-        integer,               intent(in)    :: funit
-        type(flex_probe_part), intent(inout) :: part
-        real(dp), allocatable :: gbuf(:)
-        integer,  allocatable :: rows(:)
-        real(dp), allocatable :: msr(:), msm(:,:), msmm(:,:,:), msai(:,:)
-        real(dp) :: nllbuf
-        integer  :: io_stat, subhdr(4), iteration, fit_id, nrows, nz_part, first, last
-        read(funit, iostat=io_stat) subhdr, iteration, fit_id, nrows
-        call fileiochk('fold_probe_part_fit; sub-header', io_stat)
-        if( subhdr(1) /= part%ncomp ) THROW_HARD('probe part per-fit ncomp mismatch')
-        if( subhdr(2) /= size(part%kpk_e,1) ) THROW_HARD('probe part per-fit npairs mismatch')
-        if( iteration /= part%iteration .or. fit_id /= part%fit_id ) THROW_HARD('wrong probe iteration or fit')
-        if( nrows < 1 .or. nrows > size(part%pinds)-part%nrows ) THROW_HARD('invalid probe part length')
-        if( subhdr(3) < 0 .or. subhdr(3) > nrows ) THROW_HARD('invalid probe valid count')
-        first = part%nrows+1
-        last = part%nrows+nrows
-        allocate(rows(nrows))
-        read(funit, iostat=io_stat) rows
-        call fileiochk('fold_probe_part_fit; selected particles', io_stat)
-        if( any(rows /= part%pinds(first:last)) ) THROW_HARD('probe part out of selection order')
-        part%nrows = last
-        allocate(gbuf(size(part%gam_sum)))
-        read(funit, iostat=io_stat) gbuf, nllbuf
-        call fileiochk('fold_probe_part_fit; gamma and loglik', io_stat)
-        part%gam_sum = part%gam_sum + gbuf
-        part%nll_sum = part%nll_sum + nllbuf
-        part%nval    = part%nval + subhdr(3)
-        if( allocated(part%mix_sr) )then
-            if( subhdr(4) /= size(part%mix_sr) ) THROW_HARD('probe part per-fit kmix mismatch')
-            if( size(part%mix_sm,1) /= part%ncomp .or. size(part%mix_smm,1) /= part%ncomp .or. size(part%mix_sainv,1) /= part%ncomp ) &
-                &THROW_HARD('probe part mixture accumulators have stale rank')
-            allocate(msr(size(part%mix_sr)), msm(size(part%mix_sm,1),size(part%mix_sm,2)), &
-                &msmm(size(part%mix_smm,1),size(part%mix_smm,2),size(part%mix_smm,3)), &
-                &msai(size(part%mix_sainv,1),size(part%mix_sainv,2)))
-            read(funit, iostat=io_stat) msr, msm, msmm, msai
-            call fileiochk('fold_probe_part_fit; mixture', io_stat)
-            part%mix_sr    = part%mix_sr    + msr
-            part%mix_sm    = part%mix_sm    + msm
-            part%mix_smm   = part%mix_smm   + msmm
-            part%mix_sainv = part%mix_sainv + msai
-            deallocate(msr, msm, msmm, msai)
-            read(funit, iostat=io_stat) nz_part
-            call fileiochk('fold_probe_part_fit; warm-up count', io_stat)
-            if( nz_part /= merge(nrows,0,allocated(part%z_warm)) ) THROW_HARD('wrong probe warm-up count')
-            if( nz_part > 0 )then
-                read(funit, iostat=io_stat) part%z_warm(first:last,:)
-                call fileiochk('fold_probe_part_fit; warm-up rows', io_stat)
-            endif
-        else
-            if( subhdr(4) /= 0 ) THROW_HARD('probe part carries an unexpected mixture block')
-        endif
-        call fold_probe_part_kernels(funit, part%kpk_e, part%kpk_o, part%rpk_e, part%rpk_o, 'fold_probe_part_fit')
-        deallocate(gbuf)
-    end subroutine fold_probe_part_fit
-
-    module subroutine close_probe_part_read( funit, fname )
-        integer,       intent(in) :: funit
-        class(string), intent(in) :: fname
-        call fclose(funit)
-        call del_file(fname)
-    end subroutine close_probe_part_read
+    end subroutine fold_probe_parts
 
     ! Probe-based subspace iteration: alternate a Wiener E-step (per-particle latents in the current
     ! basis) with a weighted-backprojection M-step (Y_q += sum_i z_iq * backproject(r_i)), then
@@ -403,7 +204,7 @@ contains
         if( nfits == 2 )then
             if( l_distr )then
                 write(logfhandle,'(A,I0,A)') '>>> FLEX_PCA PAIRED DISTRIBUTED: E-step over ', &
-                    &rounds%nparts(), ' parts, one shared-codec part per worker, per-fit reduce'
+                    &rounds%nparts(), ' parts, one part of both fits per worker through the exchange, per-fit fold'
                 call flush(logfhandle)
             endif
             write(logfhandle,'(A,I0,A,I0,A)') '>>> FLEX_PCA PAIRED: basis dim A=',fits(1)%model%ncomp, &
@@ -451,8 +252,8 @@ contains
                     endif
                     ! a worker ships its accumulators and stops: no master tail runs here
                     if( associated(rounds%report) ) call rounds%report(rounds%sizes,'worker')
-                    call write_worker_parts(params, fits, nfits, rounds)
-                    call bench%stop('write worker part')
+                    call publish_worker_part(params, fits, nfits, rounds, bench)
+                    call bench%stop('publish worker part')
                     if( associated(rounds%report) ) call rounds%report(rounds%sizes,'write')
                     call report_iteration
                     call xfsc_teardown(xfctx)
@@ -644,16 +445,20 @@ contains
     ! One distributed E-step round on the master: stamp the probe-state file(s) a relaunched
     ! worker loads (the basis volumes are already on disk under each fit's prefix from the
     ! previous iter_finish / the data-free init), run ONE qsys round carrying the iteration, the
-    ! budget and the fit count in job_descr, then fold every worker's part into the fits'
-    ! accumulators. A single fit always stamps the default meta (the worker reads that one; the
-    ! FULLSET stage selects the full-set basis namespace); the paired fits stamp their own.
+    ! budget and the fit count in job_descr, its parts' slots laid out from the fits' sums, then
+    ! fold every worker's part into the fits' accumulators (borrowed into the parts, never copied)
+    ! and end the round's pass. A single fit always stamps the default meta (the worker reads that
+    ! one; the FULLSET stage selects the full-set basis namespace); the paired fits stamp their own.
     subroutine dispatch_round( params, fits, nfits, it_eff, niters_eff, rounds, bench )
         type(fit_bench),        intent(inout) :: bench
         class(flex_pca_rounds), intent(inout) :: rounds
         class(parameters),      intent(inout) :: params
         integer,                intent(in)    :: nfits, it_eff, niters_eff
         type(flex_probe_fit),   intent(inout) :: fits(nfits)
-        integer :: f, stage
+        type(part_layout), allocatable :: layouts(:,:)
+        type(flex_probe_part)    :: parts(nfits)
+        type(flex_stage_request) :: req
+        integer                  :: f, stage
         stage = PCA_STAGE_PROBE
         if( fits(1)%spec%fprefix%to_char() == 'flex_pca_fullset_pc' ) stage = PCA_STAGE_FULLSET
         call exchange_prior(COV_PROBE_META//'.prior', fits, stage, it_eff, reading=.false.)
@@ -662,68 +467,59 @@ contains
                 call save_probe_state(fits(f)%model%ncomp, fits(f)%model%eigvals, fits(f)%model%sig2_eff, &
                     &fname=fits(f)%spec%meta_fname%to_char())
             end do
-            call rounds%run_stage(params, flex_stage_request(stage=PCA_STAGE_PROBE, &
-                &label='paired probe iteration', which_iter=it_eff, maxits=niters_eff, nfits=2))
-            call bench%lap('dispatch and wait')
-            if( associated(rounds%report) ) call rounds%report(rounds%sizes,'barrier')
-            call paired_reduce_parts(params, fits, rounds=rounds)
+            req = flex_stage_request(stage=PCA_STAGE_PROBE, label='paired probe iteration', which_iter=it_eff, &
+                &maxits=niters_eff, nfits=2)
         else
             call save_probe_state(fits(1)%model%ncomp, fits(1)%model%eigvals, fits(1)%model%sig2_eff)
             ! the joint fit after the merge refines the full-set basis, not fit A's
             if( stage == PCA_STAGE_FULLSET )then
-                call rounds%run_stage(params, flex_stage_request(stage=PCA_STAGE_FULLSET, &
-                    &label='joint-fit iteration', which_iter=it_eff, maxits=niters_eff, nfits=1))
+                req = flex_stage_request(stage=PCA_STAGE_FULLSET, label='joint-fit iteration', which_iter=it_eff, &
+                    &maxits=niters_eff, nfits=1)
             else
-                call rounds%run_stage(params, flex_stage_request(stage=PCA_STAGE_PROBE, &
-                    &label='probe iteration', which_iter=it_eff, maxits=niters_eff, nfits=1))
+                req = flex_stage_request(stage=PCA_STAGE_PROBE, label='probe iteration', which_iter=it_eff, &
+                    &maxits=niters_eff, nfits=1)
             endif
-            call bench%lap('dispatch and wait')
-            if( associated(rounds%report) ) call rounds%report(rounds%sizes,'barrier')
-            call reduce_single_fit_parts(params, fits(1), rounds)
         endif
+        do f = 1, nfits
+            call probe_part_borrow(parts(f), fits(f))
+        end do
+        call probe_part_layouts(rounds, parts, layouts)
+        call rounds%run_stage(params, req, layouts)
+        call bench%lap('dispatch and wait')
+        if( associated(rounds%report) ) call rounds%report(rounds%sizes,'barrier')
+        call fold_probe_parts(rounds, parts, layouts, params%numlen)
+        call rounds%exch%finish_pass()
+        do f = 1, nfits
+            call probe_part_restore(parts(f), fits(f))
+            call parts(f)%kill
+        end do
+        deallocate(layouts)
         call del_file(COV_PROBE_META//'.prior')
     end subroutine dispatch_round
 
-    ! Distributed master, single fit: fold every worker's part into the fit's accumulators
-    ! (the MCFA reduce buffers sized to the current rank first; the fit's own accumulators fold
-    ! in place -- borrowed into the payload value, never copied).
-    subroutine reduce_single_fit_parts( params, fit, rounds )
-        class(parameters),      intent(in)    :: params
-        type(flex_probe_fit),   intent(inout) :: fit
-        class(flex_pca_rounds), intent(inout) :: rounds
-        type(flex_probe_part) :: part
-        call probe_part_borrow(part, fit)
-        call reduce_probe_parts(params, rounds, part)
-        call probe_part_restore(part, fit)
-        call part%kill
-    end subroutine reduce_single_fit_parts
-
-    ! A worker's part for this iteration: one container holding one fit, or both fits'
-    ! accumulator blocks in fit order for the paired engine.
-    subroutine write_worker_parts( params, fits, nfits, rounds )
+    ! A worker's part for this iteration: its fits' sums, borrowed, through the round's exchange
+    subroutine publish_worker_part( params, fits, nfits, rounds, bench )
         class(parameters),      intent(in)    :: params
         integer,                intent(in)    :: nfits
         type(flex_probe_fit),   intent(inout) :: fits(nfits)
         class(flex_pca_rounds), intent(inout) :: rounds
-        type(flex_probe_part) :: part
-        type(string)          :: pfname, tmp_fname
-        integer               :: f, funit
-        pfname = rounds%part_fname('probe', params%part, params%numlen)
-        call open_probe_part_write(pfname, nfits, funit, tmp_fname)
+        type(fit_bench),        intent(inout) :: bench
+        type(flex_probe_part) :: parts(nfits)
+        integer               :: f
         do f = 1, nfits
-            call probe_part_borrow(part, fits(f))
-            call write_probe_part_fit(funit, part)
-            call probe_part_restore(part, fits(f))
-            call part%kill
+            call probe_part_borrow(parts(f), fits(f))
         end do
-        call close_probe_part_write(funit, tmp_fname, pfname)
+        call publish_probe_part(rounds, parts, params%part, params%numlen, bench)
+        do f = 1, nfits
+            call probe_part_restore(parts(f), fits(f))
+            call parts(f)%kill
+        end do
         if( nfits == 2 )then
             write(logfhandle,'(A,I0,A,I0,A,I0)') '>>> FLEX_PCA PAIRED WORKER part=', params%part, &
                 &'  wrote paired part: valid A=', fits(1)%iter%nval, '  B=', fits(2)%iter%nval
             call flush(logfhandle)
         endif
-        call pfname%kill
-    end subroutine write_worker_parts
+    end subroutine publish_worker_part
 
     ! Temporary companion to the published scalar metadata. Close before dispatch and keep
     ! until the barrier. Workers need only the four posterior factors from the frozen prior.
@@ -739,11 +535,11 @@ contains
             call fileiochk('open FLEX prior', ios)
             read(u,iostat=ios) header
             call fileiochk('read FLEX prior header', ios)
-            if( any(header /= [PROBE_PART_VERSION,stage,iteration,size(fits)]) ) THROW_HARD('wrong FLEX prior round')
+            if( any(header /= [PROBE_PRIOR_VERSION,stage,iteration,size(fits)]) ) THROW_HARD('wrong FLEX prior round')
         else
             call fopen(u, file=string(fname), access='STREAM', action='WRITE', status='REPLACE', iostat=ios)
             call fileiochk('create FLEX prior', ios)
-            write(u,iostat=ios) PROBE_PART_VERSION, stage, iteration, size(fits)
+            write(u,iostat=ios) PROBE_PRIOR_VERSION, stage, iteration, size(fits)
             call fileiochk('write FLEX prior header', ios)
         endif
         do f = 1, size(fits)

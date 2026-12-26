@@ -1,8 +1,8 @@
 !@descr: flex_pca distribution contract: the role/round object handed down by the strategy
-! The flex modules ask a flex_pca_rounds only for the master/worker role, the part count, part file
-! names and how to run one qsys round for a typed flex_stage_request (simple_flex_pca_stages). The
-! strategies extend it: the master implements rounds on its qsys context, shared memory and workers
-! refuse them. Part naming lives in simple_flex_pca_artifacts.
+! The flex modules ask a flex_pca_rounds only for the master/worker role, the part count, each part's rows, part
+! file names, the exchange the parts publish through and how to run one qsys round for a typed flex_stage_request
+! (simple_flex_pca_stages). The strategies extend it: the master implements rounds on its qsys context, shared
+! memory and workers refuse them. Part naming lives in simple_flex_pca_artifacts.
 module simple_flex_pca_rounds
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_core_module_api,        only: simple_exception, string
@@ -12,6 +12,8 @@ use simple_cmdline,                only: cmdline
 use simple_parameters,             only: parameters
 use simple_flex_pca_stages,        only: flex_stage_request, FLEX_FIT_ALL
 use simple_flex_pca_artifacts,     only: flex_pca_artifact_catalog
+use simple_part_exchange,          only: part_exchange
+use simple_part_layout,            only: part_layout
 implicit none
 private
 #include "simple_local_flags.inc"
@@ -53,6 +55,8 @@ type, abstract :: flex_pca_rounds
     integer                                          :: nparts_run     = 1
     integer                                          :: worker_request = -1           ! zero divides the cores, negative inherits the shared team
     integer                                          :: fit_sel        = FLEX_FIT_ALL ! the fit every scheduled round serves (two-fit harnesses)
+    integer,                         allocatable     :: part_ends(:)                  ! the last selected particle of each part's slice
+    type(part_exchange),             pointer         :: exch => null()                ! the round's parts: the master's pass, a worker's JOB's
     type(flex_pca_artifact_catalog), private         :: artifacts
   contains
     procedure(plan_iface), deferred :: plan_partitions
@@ -60,6 +64,7 @@ type, abstract :: flex_pca_rounds
     procedure                       :: is_master      => rounds_is_master
     procedure                       :: is_worker      => rounds_is_worker
     procedure                       :: nparts         => rounds_nparts
+    procedure                       :: part_rows      => rounds_part_rows
     procedure                       :: distributed    => rounds_distributed
     procedure                       :: part_fname     => rounds_part_fname
     procedure                       :: part_path      => rounds_part_path
@@ -84,13 +89,15 @@ abstract interface
         type(builder),          intent(inout) :: build
         class(cmdline),         intent(inout) :: cline
     end subroutine plan_iface
-    ! One qsys round: every worker runs the requested stage over its own particle list and writes
-    ! its part file; returns when all parts are on disk.
-    subroutine run_iface( self, params, req )
-        import :: flex_pca_rounds, parameters, flex_stage_request
-        class(flex_pca_rounds),   intent(inout) :: self
-        type(parameters),         intent(in)    :: params
-        type(flex_stage_request), intent(in)    :: req
+    ! One qsys round: every worker runs the requested stage over its own particle list and publishes
+    ! its part; returns when all parts are published. layouts (item, part): the parts' slots, in the
+    ! sealed pass of exch; a round without them publishes nothing through the exchange
+    subroutine run_iface( self, params, req, layouts )
+        import :: flex_pca_rounds, parameters, flex_stage_request, part_layout
+        class(flex_pca_rounds),      intent(inout) :: self
+        type(parameters),            intent(in)    :: params
+        type(flex_stage_request),    intent(in)    :: req
+        type(part_layout), optional, intent(in)    :: layouts(:,:)
     end subroutine run_iface
 end interface
 
@@ -110,6 +117,16 @@ contains
         class(flex_pca_rounds), intent(in) :: self
         rounds_nparts = self%nparts_run
     end function rounds_nparts
+
+    ! the entries of an ascending particle list in part ipart's contiguous slice of the ascending selection
+    integer function rounds_part_rows( self, ipart, pinds ) result( n )
+        class(flex_pca_rounds), intent(in) :: self
+        integer,                intent(in) :: ipart, pinds(:)
+        integer :: last_before
+        last_before = 0
+        if( ipart > 1 ) last_before = self%part_ends(ipart-1)
+        n = count(pinds > last_before .and. pinds <= self%part_ends(ipart))
+    end function rounds_part_rows
 
     ! A distributable phase fans out iff this is the master of a multi-part run
     logical function rounds_distributed( self )
@@ -151,10 +168,11 @@ contains
         class(cmdline),               intent(inout) :: cline
     end subroutine shmem_plan_partitions
 
-    subroutine shmem_run_stage( self, params, req )
+    subroutine shmem_run_stage( self, params, req, layouts )
         class(flex_pca_rounds_shmem), intent(inout) :: self
         type(parameters),             intent(in)    :: params
         type(flex_stage_request),     intent(in)    :: req
+        type(part_layout), optional,  intent(in)    :: layouts(:,:)
         THROW_HARD('flex_pca round requested outside the distributed master: '//trim(req%label))
     end subroutine shmem_run_stage
 

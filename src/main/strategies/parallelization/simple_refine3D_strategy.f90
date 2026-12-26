@@ -17,8 +17,9 @@ use simple_decay_funs,          only: inv_cos_decay, cos_decay
 use simple_cluster_seed,        only: gen_labelling
 use simple_strategy_sigma2,     only: prepare_canonical_sigma_update, prepare_canonical_sigma_anchor, &
     &report_sigma2_anchor, read_sigma2_bench_counts, commit_sigma2_exec
-use simple_rec3D_exec,          only: rec3D_master_nthr, remove_rec_raw_files, rec_state_outcome, commit_rec_states, &
+use simple_rec3D_exec,          only: rec3D_master_nthr, begin_rec_parts, rec_state_outcome, commit_rec_states, &
     &write_rec_state_record, read_rec_state_record, filter_rec_nonuniform_maps
+use simple_part_exchange,       only: part_exchange
 use simple_rec3D_master,        only: rec3D_master_exec, rec_assemble_bench, write_rec_assemble_bench
 use simple_rec_trail_store,     only: rec_trail_store
 use simple_halfmap_diagnostics, only: rename_support_provenance, spherical_fsc_valid, iteration_fsc_convention, &
@@ -56,6 +57,7 @@ integer, parameter :: POSE_RECORD_NCOLS       = 16     ! the numbers of a sample
 type, abstract :: refine3D_strategy
     type(refine3D_startup), private              :: startup
     type(rec_trail_store),  allocatable, private :: trail_store ! the run's trailing chain, written by finalize_run
+    type(part_exchange),    private              :: rec_parts   ! the iteration's pass of the parts' raw contributions
   contains
     procedure(init_interface),          deferred :: initialize
     procedure(exec_iter_interface),     deferred :: execute_iteration
@@ -775,23 +777,24 @@ contains
     ! write: the NU matching low-pass handoff goes to the project file as well{.true.}; trail_store: the run's
     ! trailing chain, blended in memory
     ! dev_peak, dev_cache: the PCG device's MLX peak and cache bytes, -1 without a device
-    subroutine assemble_refine3D_rec( cline, params, build, write, trail_store, dev_peak, dev_cache, gpu_pass, &
+    subroutine assemble_refine3D_rec( cline, params, build, exchange, write, trail_store, dev_peak, dev_cache, gpu_pass, &
         &writer )
         type(cmdline),                    intent(inout) :: cline
         type(parameters),                 intent(inout) :: params
         type(builder),                    intent(inout) :: build
+        type(part_exchange),              intent(inout) :: exchange ! the parts' sealed pass
         logical,                optional, intent(in)    :: write
         class(rec_trail_store), optional, intent(inout) :: trail_store
         integer(int64),         optional, intent(out)   :: dev_peak, dev_cache
         class(master_gpu_pass), optional, intent(inout) :: gpu_pass
-        class(volume_writer),   optional, intent(inout) :: writer ! the caller joins the displays' volumes
+        class(volume_writer),   optional, intent(inout) :: writer   ! the caller joins the displays' volumes
         type(rec_assemble_bench) :: bench
         integer(timer_int_kind)  :: t_tot, t_handoff
         real                     :: nu_align_lps(params%nstates)
         if( L_BENCH_GLOB ) t_tot = tic()
         ! the PCG master runs the assembly-owned NU competition and hands off the matching low-pass
         call rec3D_master_exec(params, build, cline, bench, .true., nu_align_lps=nu_align_lps, &
-            &refinement=.true., trail_store=trail_store, gpu_pass=gpu_pass, writer=writer)
+            &refinement=.true., trail_store=trail_store, gpu_pass=gpu_pass, writer=writer, exchange=exchange)
         if( L_BENCH_GLOB ) t_handoff = tic()
         call filter_rec_nonuniform_maps(params, build, nu_align_lps, write=write)
         if( present(dev_peak) )  dev_peak  = bench%traffic%peak_bytes()
@@ -862,7 +865,7 @@ contains
             ! a lane's share of the card is the device over the lanes that assemble at once
             call descrs(state)%set('ncunits', int2str(at_once))
         enddo
-        call self%qenv%schedule_dealt_jobs(descrs, 'state assembly', at_once)
+        call self%qenv%schedule_dealt_jobs(descrs, 'state assembly', at_once, exchange=self%rec_parts)
         do state = 1, params%nstates
             call read_rec_state_record(state, params%which_iter, made(state))
             nu_align_lps(state) = made(state)%align_lp
@@ -1833,11 +1836,9 @@ contains
             self%bench%rt_prob = toc(self%bench%t_prob)
             self%bench%t_sched = tic()
         endif
-        ! main refinement step
+        ! main refinement step; its parts' raw contributions go to files, which this process reads back
         l_write_partial_recs = trim(params%volrec) .eq. 'yes'
-        if( l_write_partial_recs )then
-            call remove_rec_raw_files(params%nstates, params%nparts, params%numlen)
-        endif
+        if( l_write_partial_recs ) call begin_rec_parts(params, self%rec_parts)
         if( self%l_sigma )then
             if( L_BENCH_GLOB ) self%bench%t_sigma_prep = tic()
             call prepare_canonical_sigma_update(params, build)
@@ -1851,6 +1852,7 @@ contains
         call store_state_readout(self%conv, readout)
         call report_sigma2_anchor(params, build, params%kfromto)
         if( l_followup ) call run_inmem_followup(self, params, build, cline, iter, extr_iter, l_write_partial_recs, converged)
+        if( l_write_partial_recs ) call self%rec_parts%seal()
 
         call write_iteration_states(params, build)
         call collect_shc_coverage(params, build, self%bench)
@@ -1936,7 +1938,8 @@ contains
         type(string)            :: volname
         integer                 :: state
         t_recphase = tic()
-        call assemble_refine3D_rec(cline, params, build, trail_store=self%trail_store)
+        call assemble_refine3D_rec(cline, params, build, self%rec_parts, trail_store=self%trail_store)
+        call self%rec_parts%finish_pass()
         call report_rec_master_phase(params, t_recphase, params%nthr)
         if( trim(params%volrec) .eq. 'yes' )then
             do state = 1, params%nstates
@@ -2040,6 +2043,7 @@ contains
         class(refine3D_inmem_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
         if( allocated(self%params_followup) ) deallocate(self%params_followup)
+        call self%rec_parts%kill()
         call self%startup%kill
         call kill_trail_store(self)
     end subroutine inmem_cleanup
@@ -2357,25 +2361,53 @@ contains
         call write_resources_plan(params%startit, self%plan%describe(), self%plan%master_threads())
     end subroutine apply_plan
 
-    ! the lanes of iteration iter: as many as its demands fit in the node's headroom now, never more than at the
+    ! the lanes of an iteration: as many as its demands fit in the node's headroom now, never more than at the
     ! start; none stops the run with the estimates, the headroom and the largest term
-    subroutine admit_lanes( self, params, iter )
-        use simple_refine3D_demand,  only: admit_refine3D
-        use simple_resource_records, only: write_resources_plan
+    subroutine admit_lanes( self, params )
+        use simple_refine3D_demand, only: admit_refine3D
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
-        integer,                        intent(in)    :: iter
         character(len=:), allocatable :: why
         if( admit_refine3D(params, self%plan, self%plan%assembling() > 0, why) < 1 )then
             THROW_HARD(why)
         endif
+    end subroutine admit_lanes
+
+    ! iteration iter's admitted lanes, beside the exchange the plan holds, into the lane table the parts read their
+    ! share from; the plan logged and recorded
+    subroutine fill_planned_lanes( self, iter )
+        use simple_resource_records, only: write_resources_plan
+        class(refine3D_distr_strategy), intent(inout) :: self
+        integer,                        intent(in)    :: iter
         call self%plan%fill_lanes(self%lanes)
         ! the master's device steps keep the cache the plan leaves them
         if( .not. allocated(self%gpu_pass) ) allocate(self%gpu_pass)
         call self%gpu_pass%cap_cache(self%plan%master_cache_bytes())
         write(logfhandle,'(A)') log_item('RESOURCES', self%plan%describe())
         call write_resources_plan(iter, self%plan%describe(), self%plan%master_threads())
-    end subroutine admit_lanes
+    end subroutine fill_planned_lanes
+
+    ! The iteration's pass of the parts' raw contributions, after the admission: in shared memory where the parts run on
+    ! resident lanes, the run repeats the pass (more than one iteration) and its backing fits the room beside the lanes
+    ! and the master, or the pool holds it from an earlier pass; on files otherwise, under the parts' raw names
+    subroutine begin_iteration_parts( self, params )
+        use simple_refine3D_demand, only: refine3D_exchange_room
+        use simple_resource_plan,   only: choose_exchange_carrier
+        use simple_shared_memory,   only: shared_memory
+        use simple_rec3D_exec,      only: rec_parts_bytes
+        class(refine3D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(in)    :: params
+        type(shared_memory), pointer :: backing
+        call choose_exchange_carrier(self%qenv, rec_parts_bytes(params), refine3D_exchange_room(params, self%plan), &
+            &params%maxits > 1, backing, self%plan)
+        call begin_rec_parts(params, self%rec_parts, backing)
+    end subroutine begin_iteration_parts
+
+    ! whether the iteration's parts publish raw contributions that its master assembles
+    pure logical function iteration_reconstructs( params )
+        class(parameters), intent(in) :: params
+        iteration_reconstructs = trim(params%volrec) == 'yes' .and. trim(params%refine) /= 'eval'
+    end function iteration_reconstructs
 
     ! The canonical sigma2 state at refinement entry, through the one rebuild entry; a rebuild
     ! registers the state in the project file, so projinfo is re-read
@@ -2441,11 +2473,11 @@ contains
             self%bench%t_sched = tic()
         endif
         call update_iteration_job_descr(self, params, cline, iter)
-        if( trim(params%volrec).eq.'yes' )then
-            call remove_rec_raw_files(params%nstates, params%nparts, params%numlen)
-        endif
-        ! a planned layout admits the lanes this iteration's demands fit in the headroom now
-        if( allocated(self%plan) ) call admit_lanes(self, params, iter)
+        ! a planned layout admits the lanes this iteration's demands fit in the headroom now; the carrier of the parts'
+        ! raw contributions follows the admission, and the lanes' shares follow both
+        if( allocated(self%plan) ) call admit_lanes(self, params)
+        if( iteration_reconstructs(params) ) call begin_iteration_parts(self, params)
+        if( allocated(self%plan) ) call fill_planned_lanes(self, iter)
         if( sigma_update_enabled(params) )then
             if( L_BENCH_GLOB ) self%bench%t_sigma_prep = tic()
             call mem_report('sigma.prepare.begin', boundary=.true., sample=smp)
@@ -2597,7 +2629,13 @@ contains
         if( l_followup ) call job_descr_pass%set('volrec', 'no')
         call mem_report('wait.begin', boundary=.true., sample=smp)
         iter_peak = max(iter_peak, smp%interval)
-        call self%qenv%gen_scripts_and_schedule_jobs( job_descr_pass, algnfbody=string(ALGN_FBODY), extra_params=params)
+        ! the parts' raw contributions come from the pass that reconstructs: the continuous follow-up where one follows
+        if( l_followup )then
+            call self%qenv%gen_scripts_and_schedule_jobs( job_descr_pass, algnfbody=string(ALGN_FBODY), extra_params=params)
+        else
+            call self%qenv%gen_scripts_and_schedule_jobs( job_descr_pass, algnfbody=string(ALGN_FBODY), extra_params=params,&
+                &exchange=self%rec_parts)
+        endif
         call mem_report('wait.end.merge.begin', boundary=.true., sample=smp)
         iter_peak = max(iter_peak, smp%interval)
         ! the parts' readouts of the probabilistic assignment, merged in part order and reported as the owner's
@@ -2624,11 +2662,13 @@ contains
             call mem_report('followup.wait.begin', boundary=.true., sample=smp)
             iter_peak = max(iter_peak, smp%interval)
             call self%qenv%gen_scripts_and_schedule_jobs( job_descr_pass, algnfbody=string(ALGN_FBODY), &
-                &extra_params=params)
+                &extra_params=params, exchange=self%rec_parts)
             call mem_report('followup.wait.end.merge.begin', boundary=.true., sample=smp)
             iter_peak = max(iter_peak, smp%interval)
             call build%spproj%merge_algndocs(params%nptcls, params%nparts, params%oritype, ALGN_FBODY, write=.false.)
         endif
+        ! every part published every state and half before anything reads them
+        if( iteration_reconstructs(params) ) call self%rec_parts%seal()
         call write_iteration_states(params, build)
         call collect_shc_coverage(params, build, self%bench)
         call job_descr_pass%kill
@@ -2669,11 +2709,14 @@ contains
                             allocate(self%map_writer)
                             call self%map_writer%new
                         endif
-                        call assemble_refine3D_rec(cline, params, build, write=.false., trail_store=self%trail_store, &
-                            &dev_peak=rec_peak, dev_cache=rec_cache, gpu_pass=self%gpu_pass, writer=self%map_writer)
+                        call assemble_refine3D_rec(cline, params, build, self%rec_parts, write=.false., &
+                            &trail_store=self%trail_store, dev_peak=rec_peak, dev_cache=rec_cache, gpu_pass=self%gpu_pass,&
+                            &writer=self%map_writer)
                     endif
                     dev_peak = max(dev_peak, rec_peak)
                     if( rec_cache >= 0_int64 ) dev_cache = rec_cache
+                    ! the parts' contributions are read and the states committed: the pass ends
+                    call self%rec_parts%finish_pass()
                     call mem_report('assembly.end', boundary=.true., sample=smp)
                     iter_peak = max(iter_peak, smp%interval)
                     ! the lanes' assembly has its own line, from the scheduler
@@ -2880,6 +2923,7 @@ contains
         type(parameters),               intent(in)    :: params
         type(qsys_lanes), pointer :: lanes_none
         call qsys_cleanup(params)
+        call self%rec_parts%kill()
         ! gives the resident lanes back to the process, which keeps them for its next run
         call self%qenv%kill
         call self%job_descr%kill

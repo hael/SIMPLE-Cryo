@@ -25,6 +25,7 @@ use simple_master_gpu_pass,        only: master_gpu_pass
 use simple_nu_filter_device,       only: nu_filter_device
 use simple_nu_state_filter,        only: nu_state_filter_timings
 use simple_parameters,             only: parameters
+use simple_part_exchange,          only: part_exchange
 use simple_pcg_solver,             only: pcg_solver_outcome
 use simple_rec3D_exec,             only: rec_state_outcome
 use simple_rec_atomic_prior,       only: rec_atomic_prior
@@ -118,6 +119,7 @@ type :: rec3D_master
     class(cmdline),          pointer     :: cline       => null()
     class(rec_trail_store),  pointer     :: trail_store => null()     ! a refine3D run's chain, held for the run
     class(master_gpu_pass),  pointer     :: gpu_pass    => null()     ! the refine3D master's: it lends the PCG's device
+    class(part_exchange),    pointer     :: exch        => null()     ! the parts' sealed pass of raw contributions
     class(nu_filter_device), allocatable :: nu_device
     type(rec_state_outcome), allocatable :: made(:)                   ! what this assembly makes of each state, committed or handed to the caller
     real,                    allocatable :: fsc(:), fsc_base(:), res0143s(:), res05s(:), cfars(:), align_lps(:)
@@ -244,7 +246,8 @@ interface
     ! white-box tests (submodule simple_rec3D_master_tester, built only with BUILD_TESTS=ON)
     module subroutine run_all_rec3D_master_tests()
     end subroutine run_all_rec3D_master_tests
-    module subroutine new( self, params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr, writer )
+    module subroutine new( self, params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr, writer, &
+        &exchange )
         class(rec3D_master),    target,           intent(inout) :: self
         type(parameters),       target,           intent(inout) :: params
         type(builder),          target,           intent(inout) :: build
@@ -255,6 +258,7 @@ interface
         class(master_gpu_pass), optional, target, intent(inout) :: gpu_pass    ! the refine3D master's: it lends the PCG's device
         integer,                optional,         intent(in)    :: nthr
         class(volume_writer),   optional, target, intent(inout) :: writer      ! the caller joins the display's volumes
+        class(part_exchange),   optional, target, intent(inout) :: exchange    ! the parts' pass; the JOB's without it
     end subroutine new
     module subroutine open_device( self, nthr )
         class(rec3D_master), target,   intent(inout) :: self
@@ -491,7 +495,7 @@ contains
     ! MRES; states: the states to assemble, where a lane takes its own (absent: all); nthr: its team (absent: the
     ! master's); outcome (one a state): the caller commits the assembly (commit_rec_states), nothing is written here
     subroutine rec3D_master_exec( params, build, cline, bench, deliver_display, nu_align_lps, refinement, trail_store, &
-        &gpu_pass, states, outcome, nthr, writer )
+        &gpu_pass, states, outcome, nthr, writer, exchange )
         type(parameters),        target,           intent(inout) :: params
         type(builder),           target,           intent(inout) :: build
         class(cmdline),          target,           intent(inout) :: cline
@@ -505,6 +509,7 @@ contains
         type(rec_state_outcome), optional,         intent(out)   :: outcome(:)
         integer,                 optional,         intent(in)    :: nthr
         class(volume_writer),    optional, target, intent(inout) :: writer      ! the caller joins the display's volumes
+        class(part_exchange),    optional, target, intent(inout) :: exchange    ! the parts' sealed pass; the JOB's without it
         type(rec3D_master), target :: master
         integer :: state
         if( present(nu_align_lps) )then
@@ -514,7 +519,7 @@ contains
         if( present(outcome) )then
             if( size(outcome) /= params%nstates ) THROW_HARD('one outcome a state; PCG master')
         endif
-        call master%new(params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr, writer)
+        call master%new(params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr, writer, exchange)
         do state = 1, params%nstates
             ! state= reconstructs that state alone: the other states' parts are empty by construction
             if( params%l_state_defined .and. state /= params%state ) cycle

@@ -9,6 +9,9 @@ integer,          parameter :: RESIDENT_MAX_LOG_CHARS        = 4096  ! a part's 
 integer,          parameter :: RESIDENT_MAX_ALLOC_CHARS      = 4096  ! a part's allocation record as text
 integer,          parameter :: RESIDENT_LANE_FD_IN           = 3     ! the descriptor a lane reads its JOB, REST and STOP frames from
 integer,          parameter :: RESIDENT_LANE_FD_OUT          = 4     ! the descriptor a lane writes its READY and DONE frames to
+integer,          parameter :: RESIDENT_LANE_FD_EXCH         = 5     ! the socket a lane receives a JOB's shared exchange on
+integer,          parameter :: RESIDENT_MAX_EXCH_CHARS       = 256   ! a JOB's exchange identity as text
+integer,          parameter :: RESIDENT_EXCH_WAIT_MS         = 10000 ! the longest a lane waits for the descriptor its JOB names
 integer,          parameter :: RESIDENT_PARENT_CHECK_MS      = 250   ! how often a lane checks that its master is still its parent
 integer,          parameter :: RESIDENT_TERM_GRACE_MS        = 2000  ! SIGTERM to SIGKILL for a lane the master stops
 integer,          parameter :: RESIDENT_READY_TIMEOUT_MS     = 60000 ! the longest a master waits for its lanes' READY
@@ -22,8 +25,9 @@ character(len=*), parameter :: RESIDENT_BENCH_FAMILY         = 'QSYS_RESIDENT'  
 ! the frames
 integer,          parameter :: RESIDENT_FRAME_READY = 1, RESIDENT_FRAME_JOB = 2, RESIDENT_FRAME_DONE = 3, RESIDENT_FRAME_STOP = 4
 integer,          parameter :: RESIDENT_FRAME_REST = 5                           ! the end of a run: the lane gives back what it can and stays
-! a DONE's status: the part ran and declared itself finished, its command was refused unrun, or it returned
-! without declaring itself finished
+! a DONE's status: the part ran and declared itself finished, its command was refused unrun, it returned without
+! declaring itself finished, or the shared exchange its JOB names could not be mapped and it was not run
 integer,          parameter :: RESIDENT_JOB_OK = 0, RESIDENT_JOB_REJECTED = 1, RESIDENT_JOB_UNDECLARED = 2
+integer,          parameter :: RESIDENT_JOB_NO_EXCHANGE = 3
 
 end module simple_defs_qsys

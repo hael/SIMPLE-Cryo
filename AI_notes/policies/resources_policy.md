@@ -146,6 +146,21 @@ free lanes. If none fit, report charges, headroom and largest term and stop befo
 Each JOB carries the route, team, host and device shares, admitted GPU count, batch and cache ceiling.
 Parts read their buffer and device budgets from it and echo the allocation in their records.
 
+Parts hand their sums to the master through one exchange a producing pass (`simple_part_exchange`): a shared backing
+the process pool keeps, or files. After the admission `choose_exchange_carrier` takes the carrier from the layout's
+bytes (`exchange_bytes`). Shared memory needs resident lanes, a pass the run repeats (more than one iteration of
+refine3D or refine2D, more than one round of a FLEX fit) and bytes within the room: the headroom less the master's and
+the admitted lanes' charges (`exchange_room`). A backing the pool already holds at that size stays the carrier. Files
+carry the rest. A given layout's room is that of a plan of its lanes on the headroom now (`refine3D_exchange_room`,
+`refine2D_exchange_room`, FLEX's plan of the given lanes without the GPU probe). A planned layout holds the backing
+once for the node (`hold_exchange`): each lane's share gives up an even part of it, and its charged estimate and the
+lane count stay. Every admission takes the room anew from the headroom it saw, in which the pool's backing counts as
+reusable: it never displaces a lane, and a pass on files gives it back. One `PART EXCHANGE` line logs the carrier, the
+bytes, the room and whether the lanes are resident and the pass repeats. A part's demand holds the slot it publishes
+from (`raw_part_slot_bytes`, `contribution_slot_bytes`, FLEX's `part slot`); the 3D master's holds the two it reads,
+the 2D and FLEX masters' one. On files a slot is a private mapping of the same size. What the process holds at the
+survey, which the master's demand charges, leaves the backing out (`process_pool_exchange_resident`).
+
 Each `solve3D` refinement stage gets `nparts=0` with the original team, route and caps and replans.
 At startup `plan_children` gives symmetry search, reconstructions, reprojection and the native final
 one layout. Charge a reconstruction at native sampling with image batch, half accumulator, downloaded

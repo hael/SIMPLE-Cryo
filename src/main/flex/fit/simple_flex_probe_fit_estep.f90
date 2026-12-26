@@ -587,7 +587,7 @@ contains
             call flush(logfhandle)
         endif
         ! in-process reduction of the likelihood accumulator (distributed runs sum it in
-        ! reduce_probe_parts)
+        ! fold_probe_parts)
         fit%iter%nll_tot = sum(fit%iter%nll_thr)
         do q = 1, fit%model%ncomp
             fit%iter%gam_sum(q) = sum(fit%iter%gam_thr(q,:))

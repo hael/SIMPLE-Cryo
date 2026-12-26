@@ -1902,9 +1902,16 @@ per reason.
 
 ## 9. Volume Assembly
 
-When `volrec=yes`, matcher workers publish raw PCG accumulators
-(`rec_raw_stateNN_{even,odd}_partPP.bin`) and the strategy runs the PCG master
-(`assemble_refine3D_rec`, `rec3D_master_exec`). The master:
+When `volrec=yes`, matcher workers publish raw PCG accumulators into the
+iteration's pass of the parts' exchange, and the strategy runs the PCG master
+(`assemble_refine3D_rec`, `rec3D_master_exec`). The distributed strategy begins
+the pass after the iteration's admission (`begin_iteration_parts`, which takes
+the carrier: shared memory where the parts run on resident lanes, the run has
+more than one iteration and the room holds it, files
+`rec_raw_stateNN_{even,odd}_partPP.bin` otherwise), seals it after the
+producing schedule, hands it to the master or the lanes' assemblies and
+finishes it after the commit ([reconstruct3D_policy.md](reconstruct3D_policy.md),
+[resources_policy.md](../resources_policy.md)). The master:
 
 - reduces the parts' raw accumulators in ascending part order and blends the
   trailing chain
@@ -2013,7 +2020,7 @@ each (`rec_state_outcome`) instead of committing it, and the lane's entry
   in the master) and the lane's threads. The lane deletes `state` before it
   makes its parameters: the run selects no state.
 - *What a lane reads and writes.* It reads the project file, which the master
-  wrote with the merged field just before, the parts' raw accumulators and the
+  wrote with the merged field just before, the parts' raw accumulators (the JOB carries the pass) and the
   band from the iteration's model header; it writes the state's maps, FSC,
   diagnostics, nonuniform products, display and provenance records, its bench
   record, and last the state's record (`rec_assembled_stateNN.txt`,
@@ -2024,8 +2031,8 @@ each (`rec_state_outcome`) instead of committing it, and the lane's entry
 - *What stays the master's.* Reading the records (`read_rec_state_record`
   stops on a missing record or one of another state or iteration, and deletes
   what it read), the check that some state was written or carried, the
-  particles' `res`, `res05` and `cfar`, the raw files no reduction deleted
-  (`commit_rec_states`, the routine the master's own assembly ends with), the
+  particles' `res`, `res05` and `cfar` (`commit_rec_states`, the routine the
+  master's own assembly ends with), the end of the iteration's pass, the
   one matching low-pass of the project, which is the finest of the populated
   states' limits (`filter_rec_nonuniform_maps`), the `out` segment, the FSC
   plots, convergence, the sigma2 commit and every project write. The
@@ -2266,7 +2273,7 @@ pair's operator and reads nothing), the base, prior and ml solves (wall time
 of the concurrent pair), solve finish (validation and the diagnostics files),
 FSC and cFAR, map output, the nonuniform filter, project write, cleanup, the
 handoff, total and `% accounted for`. Its context gives the raw files and
-bytes read, the solve iterations per half and the GPU traffic of the master's
+bytes read (none on shared memory), the solve iterations per half and the GPU traffic of the master's
 devices in the assembly (`rec_assemble GPU ...`: calls, start-up, bytes sent and
 fetched by kind, device wait, host-device copies, busy fraction of the total,
 peak, active and cache memory), and of that traffic the part each state's

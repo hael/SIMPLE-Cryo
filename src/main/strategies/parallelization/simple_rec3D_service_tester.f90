@@ -203,7 +203,8 @@ contains
         use simple_gpu_traffic,            only: gpu_traffic
         use simple_matcher_gpu_ptcls,      only: gpu_ptcl_flow
         use simple_matcher_ptcl_io,        only: prepimgbatch, killimgbatch, ptcl_read_session
-        use simple_rec3D_exec,             only: rec3D_worker_exec
+        use simple_part_exchange,          only: part_exchange
+        use simple_rec3D_exec,             only: rec3D_worker_exec, begin_rec_parts
         use simple_rec3D_master,           only: rec3D_master_exec, rec_assemble_bench
         character(len=*), intent(in)    :: dir
         integer,          intent(in)    :: labels(:), nb
@@ -224,6 +225,7 @@ contains
         type(rec_assemble_bench) :: bench
         type(ptcl_read_session)  :: rsess
         type(gpu_device)         :: gpu
+        type(part_exchange)      :: exch
         integer(int64)           :: room, nbytes
         real                     :: ring(2,4,1)
         integer                  :: status, i0, i
@@ -277,8 +279,11 @@ contains
             call killimgbatch(build)
             call flow%kept_count(nkept, nrefused, nbytes)
             if( .not. l_tight ) batch_bytes = nbytes / int(max(1, nkept), int64)
+            call begin_rec_parts(params, exch)
             call rec3D_worker_exec(params, build, cline, pinds, ptcls=flow)
-            call rec3D_master_exec(params, build, cline, bench, .false.)
+            call exch%seal()
+            call rec3D_master_exec(params, build, cline, bench, .false., exchange=exch)
+            call exch%kill()
         endif
         call flow%kill
         call budget%kill
@@ -1340,14 +1345,15 @@ contains
     ! reduced and cold-solved by the reconstructor alone on the window volume with the final's solve (maxits_rec 5, half
     ! the threads per half); its voxels equal those of the files fe and fo
     subroutine assert_oracle_pair( window_fname, objfun, ml_reg, state, fe, fo, label )
-        use simple_parameters,      only: parameters
-        use simple_builder,         only: builder
-        use simple_eo_partition,    only: ensure_field_halves
-        use simple_rec3D_exec,      only: rec3D_worker_exec, remove_rec_raw_files
-        use simple_reconstructor,   only: reconstructor, pcg_solver_outcome, REC_LAMBDA, REC_OP_KERNEL, &
-            &read_rec_raw_accum_header
-        use simple_refine3D_fnames, only: refine3D_rec_raw_accum_fname
-        !$ use omp_lib,             only: omp_set_num_threads
+        use simple_parameters,             only: parameters
+        use simple_builder,                only: builder
+        use simple_eo_partition,           only: ensure_field_halves
+        use, intrinsic :: iso_fortran_env, only: int64, real64
+        use simple_part_exchange,          only: part_exchange
+        use simple_rec3D_exec,             only: rec3D_worker_exec, begin_rec_parts, rec_raw_provenance
+        use simple_reconstructor,          only: reconstructor, pcg_solver_outcome, REC_LAMBDA, REC_OP_KERNEL
+        use simple_refine3D_fnames,        only: refine3D_rec_raw_accum_fname
+        !$ use omp_lib,                    only: omp_set_num_threads
         class(string),    intent(in) :: window_fname, fe, fo
         character(len=*), intent(in) :: objfun, ml_reg, label
         integer,          intent(in) :: state
@@ -1361,9 +1367,10 @@ contains
         type(pcg_solver_outcome) :: outcome
         type(image)              :: win, img
         type(string)             :: raw
-        character(len=512)       :: prov
-        integer                  :: eo, niters, nptcls, i, box, hstate, heo, hpart, hnparts, hbox, status
-        real                     :: hsmpd
+        type(part_exchange)      :: exch
+        real(real64)             :: mass, rt_sum
+        integer(int64)           :: wset_id(2), nbytes
+        integer                  :: eo, niters, nptcls, i, box
         logical                  :: l_equal
         allocate(params, build, cline)
         call cline%set('prg',         'reconstruct3D')
@@ -1385,7 +1392,9 @@ contains
         call build%build_strategy3D_tbox(params)
         call ensure_field_halves(build%spproj, params%oritype, params%projfile)
         pinds = [(i, i=1,build%spproj_field%get_noris())]
+        call begin_rec_parts(params, exch)
         call rec3D_worker_exec(params, build, cline, pinds)
+        call exch%seal()
         box = params%box_crop
         call win%new([box,box,box], params%smpd_crop)
         call win%read(window_fname)
@@ -1395,8 +1404,8 @@ contains
             call recop%set_window_volume(win)
             call recop%begin_reduction
             raw = refine3D_rec_raw_accum_fname(state, 1, params%numlen, merge('odd ', 'even', eo == 1))
-            call read_rec_raw_accum_header(raw, hstate, heo, hpart, hnparts, nptcls, hbox, hsmpd, prov, status)
-            call recop%add_raw_accum(raw, state, eo, 1, 1, trim(prov), nptcls)
+            call recop%add_raw_part(exch, raw, state, eo, 1, 1, rec_raw_provenance(params), nptcls, mass, wset_id, &
+                &rt_sum, nbytes)
             call recop%end_accum(.true.)
             call recop%set_op_mode(REC_OP_KERNEL)
             allocate(x(box,box,box), source=0.)
@@ -1417,7 +1426,7 @@ contains
             call img%kill
         enddo
         call assert_true(l_equal, label)
-        call remove_rec_raw_files(params%nstates, params%nparts, params%numlen)
+        call exch%kill()
         call win%kill
         call build%kill_strategy3D_tbox
         call build%kill_general_tbox

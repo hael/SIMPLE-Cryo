@@ -1,10 +1,10 @@
 !@descr: flex_pca artifact catalog: where part files live and how they are named
 !
-! Every part file (probe and embedding parts, PCG raw accumulations) lives under one
+! Every part file (probe parts on files, embedding parts, PCG raw accumulations) lives under one
 ! directory: the run directory by default, or a node-local scratch directory when the master
 ! decided so (flex_pca_local_part_dir). One catalog value is owned by the run's rounds object;
-! producers and consumers receive that object explicitly. The part-file contract shared by
-! every codec is the magic value here; each codec owns its own version, shape header and layout.
+! producers and consumers receive that object explicitly. A probe part is a slot of the parts'
+! exchange; the other codecs share the magic value here and own their version and layout.
 module simple_flex_pca_artifacts
 use simple_core_module_api, only: int2str, int2str_pad, simple_exception, simple_getcwd, string
 use simple_parameters,      only: parameters
@@ -15,7 +15,7 @@ public :: flex_pca_artifact_catalog, flex_pca_local_part_dir
 public :: FLEX_PCA_PART_MAGIC
 public :: MERGED_PC_FBODY, MERGED_META, MERGED_EIG_FNAME, PAIRED_MANIFEST
 
-! every part file is magic + version + shape header + payload, written to a .tmp and renamed,
+! a codec's part file is magic + version + shape header + payload, written to a .tmp and renamed,
 ! so a master that finds the final name is guaranteed a complete file
 integer, parameter :: FLEX_PCA_PART_MAGIC = 1180053590
 

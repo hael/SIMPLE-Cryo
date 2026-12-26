@@ -4,8 +4,7 @@ use simple_defs_consensus,  only: COVERAGE_2D
 use simple_imgarr_utils,    only: alloc_imgarr, dealloc_imgarr
 use simple_gridding,        only: prep2D_inv_instrfun4mul
 use simple_oris,            only: population_blend_weights
-use simple_cavg_sums,       only: cavg_sums, CAVG_SUMS_STATE, CAVG_SUMS_CONTRIB, CAVG_SUMS_OK,&
-    &cavg_contrib_fname
+use simple_cavg_sums,       only: cavg_sums, CAVG_SUMS_STATE, CAVG_SUMS_CONTRIB, CAVG_SUMS_OK, cavg_contrib_fname
 use simple_euclid_sigma2,   only: sigma2_half
 use simple_fplane_grid,     only: fplane_grid
 use simple_cavg_sum_device, only: CSUM_NPLANE, CSUM_PL_SHX, CSUM_PL_SHY, CSUM_PL_WL, CSUM_PL_CS, CSUM_PL_DFSUM, CSUM_PL_DFDIFF,&
@@ -907,17 +906,24 @@ contains
         nullify(pcavgs)
     end subroutine read_cavgs
 
-    ! writes this worker's current-iteration class sums, accumulated from zero, with
-    ! its class-centering offsets and populations (distributed execution). Workers never
-    ! read carried state; the assembly owner blends (cavger_assemble_sums_from_parts)
-    module subroutine cavger_write_contribution( l_frac )
-        logical, intent(in) :: l_frac
-        type(cavg_sums) :: contrib
+    ! publishes this worker's current-iteration class sums, accumulated from zero, with its class-centering offsets
+    ! and populations through exch (distributed execution). Workers never read carried state; the assembly owner
+    ! blends (cavger_assemble_sums_from_parts). rt_convert, rt_publish: the sums' conversion and their publication
+    module subroutine cavger_write_contribution( l_frac, exch, rt_convert, rt_publish )
+        logical,              intent(in)    :: l_frac
+        class(part_exchange), intent(inout) :: exch
+        real(dp), optional,   intent(out)   :: rt_convert, rt_publish
+        type(cavg_sums)         :: contrib
+        integer(timer_int_kind) :: t
+        t = tic()
         call contrib%new(CAVG_SUMS_CONTRIB, ncls, ldim_crop(1), smpd_crop, part=p_ptr%part)
         call cavgs2sums(contrib)
         call contrib%set_contrib_meta(center_offsets, eo_pops, l_frac)
-        call contrib%write(cavg_contrib_fname(p_ptr%part))
+        if( present(rt_convert) ) rt_convert = toc(t)
+        t = tic()
+        call contrib%publish(exch, cavg_contrib_fname(p_ptr%part))
         call contrib%kill
+        if( present(rt_publish) ) rt_publish = toc(t)
     end subroutine cavger_write_contribution
 
     ! shared-memory assembly owner: blends the carried sums into the current ones
@@ -1034,58 +1040,38 @@ contains
         center_offsets(:,icls) = offset
     end subroutine cavger_set_center_offset
 
-    ! distributed assembly owner: sums the workers' current contributions in ascending
-    ! part order, checks that they agree on the class-centering offsets and on the
-    ! carry-over mode, blends and publishes the carried sums, restores the class averages
-    ! and deletes the contributions
-    module subroutine cavger_assemble_sums_from_parts
+    ! distributed assembly owner: sums the workers' current contributions in exch in ascending part order, checks
+    ! that they agree on the class-centering offsets and on the carry-over mode, blends and publishes the carried
+    ! sums and restores the class averages
+    module subroutine cavger_assemble_sums_from_parts( exch )
+        class(part_exchange), intent(inout) :: exch
         real,    allocatable :: offsets(:,:)
-        integer, allocatable :: part_pops(:,:)
-        integer(timer_int_kind) :: t_init,  t_io,  t_merge_eos_and_norm,  t_tot
-        real(dp)                :: rt_init, rt_io, rt_merge_eos_and_norm, rt_tot
-        type(cavg_sums)         :: total, part_sums
-        real                    :: offsets_ref(2,ncls)
-        integer                 :: ipart, fnr, status, acc_pops(2,ncls)
-        logical                 :: l_frac
+        integer, allocatable :: acc_pops(:,:)
+        integer(timer_int_kind) :: t_init,  t_io,  t_blend,  t_merge_eos_and_norm,  t_tot
+        real(dp)                :: rt_init, rt_io, rt_blend, rt_merge_eos_and_norm, rt_tot
+        type(cavg_sums)         :: total
+        integer                 :: fnr
+        logical                 :: l_frac, l_offsets_differ
         if( L_BENCH_GLOB )then
             t_init = tic()
             t_tot  = t_init
         endif
         call total%new(CAVG_SUMS_STATE, ncls, ldim_crop(1), smpd_crop)
-        acc_pops = 0
-        l_frac   = .false.
         if( L_BENCH_GLOB )then
             rt_init = toc(t_init)
             t_io    = tic()
         endif
-        do ipart = 1, p_ptr%nparts
-            call part_sums%read(cavg_contrib_fname(ipart), CAVG_SUMS_CONTRIB, status)
-            if( status /= CAVG_SUMS_OK ) THROW_HARD('missing or unreadable class-sum contribution of part '//int2str(ipart))
-            if( .not. part_sums%matches(ncls, ldim_crop(1), smpd_crop) )then
-                THROW_HARD('class-sum contribution of part '//int2str(ipart)//' does not match the run geometry')
-            endif
-            call part_sums%get_offsets(offsets)
-            if( ipart == 1 )then
-                l_frac      = part_sums%get_l_frac()
-                offsets_ref = offsets
-            else
-                if( part_sums%get_l_frac() .neqv. l_frac ) THROW_HARD('workers disagree on the class carry-over mode')
-                if( any(abs(offsets - offsets_ref) > 1.e-3) )then
-                    THROW_WARN('workers disagree on class-centering offsets; the offsets of part 1 are applied')
-                endif
-            endif
-            call part_sums%get_eo_pops(part_pops)
-            acc_pops = acc_pops + part_pops
-            call total%accumulate(part_sums)
-        enddo
-        call part_sums%kill
-        center_offsets = offsets_ref
+        call total%add_contributions(exch, p_ptr%nparts, offsets, l_frac, l_offsets_differ)
+        if( l_offsets_differ ) THROW_WARN('workers disagree on class-centering offsets; the offsets of part 1 are applied')
+        call total%get_eo_pops(acc_pops)
+        if( L_BENCH_GLOB )then
+            rt_io   = toc(t_io)
+            t_blend = tic()
+        endif
+        center_offsets = offsets
         call commit_carryover(total, l_frac, acc_pops)
         call total%kill
-        do ipart = 1, p_ptr%nparts
-            call del_file(cavg_contrib_fname(ipart))
-        enddo
-        if( L_BENCH_GLOB ) rt_io = toc(t_io)
+        if( L_BENCH_GLOB ) rt_blend = toc(t_blend)
         ! Restoration of e/o/merged classes
         if( L_BENCH_GLOB ) t_merge_eos_and_norm = tic()
         call cavger_restore_cavgs(p_ptr%frcs)
@@ -1094,18 +1080,23 @@ contains
             rt_merge_eos_and_norm = toc(t_merge_eos_and_norm)
             rt_tot                = toc(t_tot)
             call open_bench_report(fnr, 'CAVGASSEMBLE_SUMS')
+            write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
+            write(fnr,'(a,a)')       'parts carried on       : ', trim(merge('shared memory', 'files        ', exch%is_shared()))
+            write(fnr,'(a)') ''
             write(fnr,'(a)') '*** TIMINGS (s) ***'
-            write(fnr,'(a,1x,f0.2)') 'initialisation       :', rt_init
-            write(fnr,'(a,1x,f0.2)') 'I/O, sum and blend   :', rt_io
-            write(fnr,'(a,1x,f0.2)') 'merge eo-pairs & norm:', rt_merge_eos_and_norm
-            write(fnr,'(a,1x,f0.2)') 'total time           :', rt_tot
+            write(fnr,'(a,1x,f0.2)') 'initialisation         :', rt_init
+            write(fnr,'(a,1x,f0.2)') 'parts read and sum     :', rt_io
+            write(fnr,'(a,1x,f0.2)') 'carry-over blend       :', rt_blend
+            write(fnr,'(a,1x,f0.2)') 'merge eo-pairs & norm  :', rt_merge_eos_and_norm
+            write(fnr,'(a,1x,f0.2)') 'total time             :', rt_tot
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** RELATIVE TIMINGS (%) ***'
-            write(fnr,'(a,1x,f0.2)') 'initialisation        :', (rt_init/rt_tot)               * 100.
-            write(fnr,'(a,1x,f0.2)') 'I/O, sum and blend    :', (rt_io/rt_tot)                 * 100.
-            write(fnr,'(a,1x,f0.2)') 'merge eo-pairs & norm :', (rt_merge_eos_and_norm/rt_tot) * 100.
-            write(fnr,'(a,1x,f0.2)') '% accounted for       :',&
-                &((rt_init+rt_io+rt_merge_eos_and_norm)/rt_tot) * 100.
+            write(fnr,'(a,1x,f0.2)') 'initialisation         :', (rt_init/rt_tot)               * 100.
+            write(fnr,'(a,1x,f0.2)') 'parts read and sum     :', (rt_io/rt_tot)                 * 100.
+            write(fnr,'(a,1x,f0.2)') 'carry-over blend       :', (rt_blend/rt_tot)              * 100.
+            write(fnr,'(a,1x,f0.2)') 'merge eo-pairs & norm  :', (rt_merge_eos_and_norm/rt_tot) * 100.
+            write(fnr,'(a,1x,f0.2)') '% accounted for        :',&
+                &((rt_init+rt_io+rt_blend+rt_merge_eos_and_norm)/rt_tot) * 100.
             call fclose(fnr)
         endif
     end subroutine cavger_assemble_sums_from_parts

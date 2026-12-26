@@ -14,7 +14,7 @@ use simple_resource_demand,        only: demand, byte_sum, byte_product, byte_ch
 use simple_allocation_record,      only: allocation_record
 implicit none
 
-public :: resource_plan, check_plan_keys, most_lanes
+public :: resource_plan, check_plan_keys, most_lanes, exchange_in_memory, choose_exchange_carrier
 public :: PLAN_FITS, PLAN_NO_CORES, PLAN_NO_MEMORY, PLAN_NO_GPU
 private
 #include "simple_local_flags.inc"
@@ -25,6 +25,7 @@ type :: resource_plan
     private
     character(len=:), allocatable :: why                      ! what did not fit, empty when the plan fits
     integer(int64)                :: spare          = 0       ! host bytes each lane has above its charged estimate
+    integer(int64)                :: room           = 0       ! host bytes the last admission left beside every charge
     integer(int64)                :: device_share   = 0       ! device bytes of each lane on the GPU, its MLX cache limit included
     integer(int64)                :: cache_limit    = 0       ! the MLX cache limit of each lane on the GPU
     integer(int64)                :: charged        = 0       ! a lane's charged host estimate (and device on shared memory)
@@ -33,6 +34,7 @@ type :: resource_plan
     integer(int64)                :: charged_device = 0       ! a lane's charged device demand on the GPU, its cache limit included
     integer(int64)                :: device_total   = 0       ! the allowance's device bytes
     integer(int64)                :: headroom       = 0       ! the host bytes the plan was made against
+    integer(int64)                :: exchange       = 0       ! the shared backing of the parts' exchange the plan holds
     integer                       :: nlanes         = 0
     logical                       :: l_gpu          = .false. ! every lane is on the GPU, none otherwise
     integer                       :: nadmitted      = 0
@@ -63,6 +65,8 @@ type :: resource_plan
     procedure :: lane_host_bytes
     procedure :: lane_device_bytes
     procedure :: master_cache_bytes
+    procedure :: exchange_room
+    procedure :: hold_exchange
     procedure :: batch_size
     procedure :: on_gpu
     procedure :: assembling
@@ -213,6 +217,7 @@ contains
         self%nadmitted = nlanes
         self%nparts    = RES_PARTS_PER_LANE * nlanes
         self%spare     = avail / int(nlanes, int64) - self%charged
+        self%room      = avail - int(nlanes, int64) * self%charged
         if( l_gpu ) self%device_share = self%device_total / int(nlanes, int64) - reserve
     end subroutine new
 
@@ -250,6 +255,8 @@ contains
         end do
         self%nadmitted    = admit
         self%master_cache = master_cache
+        self%room         = 0_int64
+        if( admit > 0 ) self%room = max(0_int64, headroom - charged_master - int(admit, int64) * charged)
         ! Report the master charge for the admitted wave when the solve exceeds the lanes' device peak.
         if( self%serial_peak > 0 .and. admit > 0 ) self%charged_master = charged_master
     end function admit
@@ -361,11 +368,32 @@ contains
         master_threads = self%ncores
     end function master_threads
 
-    ! a lane's host bytes: its charged estimate and an even share of what the plan leaves
+    ! a lane's host bytes: its charged estimate and an even share of what the plan leaves, less its part of the exchange
     integer(int64) function lane_host_bytes( self )
         class(resource_plan), intent(in) :: self
-        lane_host_bytes = self%charged + self%spare
+        lane_host_bytes = self%charged + max(0_int64, self%spare - (self%exchange + int(self%nlanes - 1, int64)) / &
+            &int(max(1, self%nlanes), int64))
     end function lane_host_bytes
+
+    ! the host bytes beside the admitted lanes' and the master's charged estimates that a shared exchange may take
+    ! without displacing a lane, on the headroom of the last admission
+    pure integer(int64) function exchange_room( self )
+        class(resource_plan), intent(in) :: self
+        exchange_room = 0_int64
+        if( self%status /= PLAN_FITS ) return
+        exchange_room = self%room
+    end function exchange_room
+
+    ! the plan holds a shared exchange of nbytes instead of the one it held (0: none), which its room holds: each
+    ! lane's share gives up an even part of it, its charged estimate untouched; .false. (nothing changed) otherwise
+    logical function hold_exchange( self, nbytes ) result( l_held )
+        class(resource_plan), intent(inout) :: self
+        integer(int64),       intent(in)    :: nbytes
+        l_held = .false.
+        if( nbytes < 0_int64 .or. nbytes > self%exchange_room() .or. self%nlanes < 1 ) return
+        self%exchange = nbytes
+        l_held = .true.
+    end function hold_exchange
 
     ! the MLX cache limit of the master's device steps; -1 where the plan sets none
     integer(int64) function master_cache_bytes( self )
@@ -435,12 +463,14 @@ contains
         else
             line = line//', assembly by the master'
         endif
+        if( self%exchange > 0_int64 ) line = line//', exchange '//gb(self%exchange)//' GB in shared memory'
     end function describe
 
     subroutine kill( self )
         class(resource_plan), intent(inout) :: self
         if( allocated(self%why) ) deallocate(self%why)
         self%spare          = 0
+        self%room           = 0
         self%device_share   = 0
         self%cache_limit    = 0
         self%charged        = 0
@@ -449,6 +479,7 @@ contains
         self%charged_device = 0
         self%device_total   = 0
         self%headroom       = 0
+        self%exchange       = 0
         self%nlanes         = 0
         self%l_gpu          = .false.
         self%nadmitted      = 0
@@ -465,6 +496,49 @@ contains
         self%l_team_given   = .false.
         self%exists         = .false.
     end subroutine kill
+
+    ! The carrier of a producing pass's exchange, chosen once after admission: shared memory only for resident lanes
+    ! (l_resident), an operation repeated within the run (l_repeated) and nbytes that the room holds; files otherwise
+    pure logical function exchange_in_memory( nbytes, room, l_resident, l_repeated )
+        integer(int64), intent(in) :: nbytes, room
+        logical,        intent(in) :: l_resident, l_repeated
+        exchange_in_memory = l_resident .and. l_repeated .and. nbytes > 0_int64 .and. nbytes <= room
+    end function exchange_in_memory
+
+    ! The carrier of a producing pass's exchange of nbytes, after the admission: shared memory, the backing qenv's
+    ! resident lanes share, where exchange_in_memory holds at room (the host bytes beside the admitted lanes and the
+    ! master) and l_repeated (the pass repeats within the run), or where the pool holds a backing of nbytes from an
+    ! earlier pass; files (a null backing) otherwise. A planned layout's plan holds the backing beside its lanes; where
+    ! this admission left it no room for a backing an earlier pass made, the pass takes files. One log line says which
+    subroutine choose_exchange_carrier( qenv, nbytes, room, l_repeated, backing, plan )
+        use simple_defs,              only: logfhandle
+        use simple_qsys_env,          only: qsys_env
+        use simple_shared_memory,     only: shared_memory
+        use simple_qsys_process_pool, only: process_pool_exchange_bytes
+        use simple_string_utils,      only: log_item, fmt_dec
+        class(qsys_env),                intent(inout) :: qenv
+        integer(int64),                 intent(in)    :: nbytes, room
+        logical,                        intent(in)    :: l_repeated
+        type(shared_memory),  pointer,  intent(out)   :: backing
+        class(resource_plan), optional, intent(inout) :: plan
+        logical :: l_lanes, l_held
+        backing => null()
+        l_lanes = qenv%runs_resident()
+        ! the backing an earlier pass of the run left in the pool takes no more memory: it stays the carrier
+        l_held  = process_pool_exchange_bytes() == nbytes
+        if( l_held .or. exchange_in_memory(nbytes, room, l_lanes, l_repeated) ) backing => qenv%exchange_backing(nbytes)
+        if( present(plan) )then
+            if( .not. plan%hold_exchange(merge(nbytes, 0_int64, associated(backing))) )then
+                backing => null()
+                l_held  =  plan%hold_exchange(0_int64)
+            endif
+        endif
+        ! files: the memory of a backing the pass does not use goes back to the node
+        if( .not. associated(backing) ) call qenv%release_exchange_backing()
+        write(logfhandle,'(A)') log_item('PART EXCHANGE', trim(merge('shared memory', 'files        ', associated(backing)))//&
+            &': '//fmt_dec(real(nbytes) / 1.e9, 2)//' GB of contributions, room '//fmt_dec(real(room) / 1.e9, 2)//&
+            &' GB, resident lanes '//trim(merge('yes', 'no ', l_lanes))//', repeated '//trim(merge('yes', 'no ', l_repeated)))
+    end subroutine choose_exchange_carrier
 
     ! a master's command line under nparts=0: the parts are estimated and one lane runs each, so ncunits, which
     ! says how many given parts run at once, is refused; nthr and mlx are taken as given

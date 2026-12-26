@@ -1,5 +1,6 @@
 !@descr: unit tests for the carried 2D class sums and the worker contributions (simple_cavg_sums)
 ! Covers the file contract (round trip, refusals, publication through a temporary name), the
+! workers' contributions through the parts' exchange on files and in shared memory, the
 ! owner-side reduction and blend (independent of the number of parts, centering shift applied
 ! once) and the crop-box upsample of one carried set, on small deterministic arrays.
 submodule (simple_cavg_sums) simple_cavg_sums_tester
@@ -17,6 +18,7 @@ contains
         write(*,'(A)') '**** running all class-average carry-over tests ****'
         call test_cavg_sums_roundtrip()
         call test_cavg_sums_refusals()
+        call test_contribution_exchange()
         call test_owner_blend_split()
         call test_cavg_sums_pad()
     end subroutine run_all_cavg_sums_tests
@@ -62,8 +64,7 @@ contains
     end function maxdiff
 
     subroutine test_cavg_sums_roundtrip()
-        real,    allocatable :: mrep(:), offsets(:,:)
-        integer, allocatable :: pops(:,:)
+        real, allocatable :: mrep(:)
         type(cavg_sums) :: a, b
         type(string)    :: fname
         integer         :: status
@@ -81,23 +82,9 @@ contains
         call b%get_mrep(mrep)
         call assert_true(all(mrep == [10., 0., 3.5]), 'state round trip: M(c)')
         call del_file(fname)
-        ! contribution: offsets, populations and the carry-over flag
+        ! the name of a part's contribution on files
         fname = cavg_contrib_fname(3)
         call assert_true(fname%to_char() == 'cavg_contrib_part3.bin', 'contribution name has no numlen padding')
-        call a%new(CAVG_SUMS_CONTRIB, NCLS, BOX, SMPD, part=3)
-        call fill(a, 11)
-        call a%set_contrib_meta(reshape([1.,-2., 0.,0., 0.5,0.25], [2,NCLS]), reshape([4,5, 0,0, 1,2], [2,NCLS]), .true.)
-        call a%write(fname)
-        call b%read(fname, CAVG_SUMS_CONTRIB, status)
-        call assert_int(CAVG_SUMS_OK, status, 'contribution round trip: read status')
-        call assert_int(3, b%get_part(), 'contribution round trip: part')
-        call assert_true(b%get_l_frac(), 'contribution round trip: carry-over flag')
-        call b%get_offsets(offsets)
-        call b%get_eo_pops(pops)
-        call assert_true(all(offsets == reshape([1.,-2., 0.,0., 0.5,0.25], [2,NCLS])), 'contribution round trip: offsets')
-        call assert_true(all(pops == reshape([4,5, 0,0, 1,2], [2,NCLS])), 'contribution round trip: populations')
-        call assert_real(0., maxdiff(a, b), 0., 'contribution round trip: sums bit identical')
-        call del_file(fname)
         call a%kill
         call b%kill
     end subroutine test_cavg_sums_roundtrip
@@ -155,20 +142,123 @@ contains
         call b%kill
     end subroutine test_cavg_sums_refusals
 
+    ! The workers' contributions through the parts' exchange, on files and in shared memory, published in any order:
+    ! added in part order they equal the sum of the parts' sums word for word, their populations summed, with part
+    ! 1's centering offsets and carry-over mode; an empty part adds nothing; offsets beyond the agreement are
+    ! reported, within it not; on files the pass leaves no file behind
+    subroutine test_contribution_exchange()
+        use simple_part_exchange, only: part_exchange
+        use simple_shared_memory, only: shared_memory
+        integer,             parameter   :: NPARTS       = 4
+        real,                parameter   :: OFFS(2,NCLS) = reshape([1.5,-0.5, 0.,0., -2.,3.], [2,NCLS])
+        real,                allocatable :: offsets(:,:)
+        integer,             allocatable :: pops(:,:)
+        type(shared_memory), pointer     :: backing
+        type(cavg_sums)     :: parts(NPARTS), total, ref
+        type(part_exchange) :: exch, writer
+        complex(sp)         :: ce(fdim(BOX),BOX,NCLS), co(fdim(BOX),BOX,NCLS)
+        complex(sp)         :: se(fdim(BOX),BOX,NCLS), so(fdim(BOX),BOX,NCLS)
+        real                :: te(fdim(BOX),BOX,NCLS), to(fdim(BOX),BOX,NCLS)
+        real                :: ste(fdim(BOX),BOX,NCLS), sto(fdim(BOX),BOX,NCLS)
+        real                :: offs_part(2,NCLS,NPARTS)
+        integer             :: eo_pops(2,NCLS,NPARTS)
+        integer             :: icarrier, idiffer, ipart, i
+        logical             :: l_frac, l_differ, l_ok, l_mode
+        character(len=6)    :: carrier
+        write(*,'(A)') 'test_contribution_exchange'
+        se  = cmplx(0., 0., kind=sp)
+        so  = cmplx(0., 0., kind=sp)
+        ste = 0.
+        sto = 0.
+        ! part 2 is empty: no sums and no populations
+        do ipart = 1, NPARTS
+            call parts(ipart)%new(CAVG_SUMS_CONTRIB, NCLS, BOX, SMPD, part=ipart)
+            eo_pops(:,:,ipart) = 0
+            if( ipart /= 2 )then
+                call fill(parts(ipart), 100 + ipart)
+                eo_pops(:,:,ipart) = reshape([(10 * ipart + i, i = 1, 2 * NCLS)], [2,NCLS])
+            endif
+            call parts(ipart)%get_sums(ce, co, te, to)
+            se  = se  + ce
+            so  = so  + co
+            ste = ste + te
+            sto = sto + to
+        enddo
+        call ref%new(CAVG_SUMS_STATE, NCLS, BOX, SMPD)
+        call ref%set_sums(se, so, ste, sto)
+        do icarrier = 1, 2
+            carrier = merge('files ', 'shared', icarrier == 1)
+            do idiffer = 0, 1
+                ! the last part's offsets within the agreement, then beyond it; the carry-over mode on, then off
+                offs_part = spread(OFFS, 3, NPARTS)
+                offs_part(1,1,NPARTS) = OFFS(1,1) + merge(5.e-4, 2.e-3, idiffer == 0)
+                l_mode = idiffer == 0
+                backing => null()
+                if( icarrier == 2 )then
+                    allocate(backing)
+                    call backing%new(contributions_bytes(NPARTS, NCLS, BOX), l_ok)
+                    call assert_true(l_ok, 'contribution exchange: a shared backing')
+                    call begin_contributions(exch, NPARTS, NCLS, BOX, backing)
+                else
+                    call begin_contributions(exch, NPARTS, NCLS, BOX)
+                endif
+                call assert_true(exch%is_shared() .eqv. icarrier == 2, 'contribution exchange: the pass on '//carrier)
+                ! the workers' side: the exchange their JOB names
+                call writer%adopt(exch%job_text(), backing)
+                do ipart = NPARTS, 1, -1
+                    call parts(ipart)%set_contrib_meta(offs_part(:,:,ipart), eo_pops(:,:,ipart), l_mode)
+                    call parts(ipart)%publish(writer, cavg_contrib_fname(ipart))
+                enddo
+                call exch%seal()
+                call total%new(CAVG_SUMS_STATE, NCLS, BOX, SMPD)
+                call total%add_contributions(exch, NPARTS, offsets, l_frac, l_differ)
+                call assert_real(0., maxdiff(total, ref), 0., 'contribution exchange on '//carrier//&
+                    &': the sums in part order, word for word')
+                call total%get_eo_pops(pops)
+                call assert_true(all(pops == sum(eo_pops, dim=3)), 'contribution exchange on '//carrier//&
+                    &': the populations summed')
+                call assert_true(all(offsets == OFFS), 'contribution exchange on '//carrier//': part 1''s offsets')
+                call assert_true(l_frac .eqv. l_mode, 'contribution exchange on '//carrier//': the carry-over mode')
+                call assert_true(l_differ .eqv. idiffer == 1, 'contribution exchange on '//carrier//&
+                    &': offsets beyond the agreement reported, within it not')
+                call exch%finish_pass()
+                call writer%kill()
+                do ipart = 1, NPARTS
+                    call assert_false(file_exists(cavg_contrib_fname(ipart)), 'contribution exchange on '//carrier//&
+                        &': no contribution file left')
+                enddo
+                if( associated(backing) )then
+                    call backing%kill()
+                    deallocate(backing)
+                endif
+            enddo
+        enddo
+        call exch%kill()
+        do ipart = 1, NPARTS
+            call parts(ipart)%kill
+        enddo
+        call total%kill
+        call ref%kill
+    end subroutine test_contribution_exchange
+
     ! The owner's result depends on the current sums only through their total: splitting them
-    ! into 1, 2 or 4 worker contributions, written, read back and reduced in ascending part order,
-    ! gives the single-process result up to summation order. The centering shift is applied once
-    ! to the previous set: a result with the shift applied twice differs.
+    ! into 1, 2 or 4 worker contributions, published through the parts' exchange on files and added
+    ! in ascending part order, gives the single-process result up to summation order. The centering
+    ! shift is applied once to the previous set: a result with the shift applied twice differs.
     subroutine test_owner_blend_split()
-        real,    parameter :: S(NCLS)         = [1., 1., 2.]
-        real,    parameter :: W(NCLS)         = [0.9, 1.25, 0.]
-        real,    parameter :: OFFSETS(2,NCLS) = reshape([1.5,-0.5, 0.,0., -2.,3.], [2,NCLS])
-        integer, parameter :: NSPLIT(3)       = [1, 2, 4]
-        type(cavg_sums) :: cur, prev, ref, total, part_sums, twice
-        complex(sp)     :: ce(fdim(BOX),BOX,NCLS), co(fdim(BOX),BOX,NCLS)
-        real            :: te(fdim(BOX),BOX,NCLS), to(fdim(BOX),BOX,NCLS)
-        real            :: frac
-        integer         :: isplit, ipart, icls, status, nparts
+        use simple_part_exchange, only: part_exchange
+        real,    parameter   :: S(NCLS)         = [1., 1., 2.]
+        real,    parameter   :: W(NCLS)         = [0.9, 1.25, 0.]
+        real,    parameter   :: OFFSETS(2,NCLS) = reshape([1.5,-0.5, 0.,0., -2.,3.], [2,NCLS])
+        integer, parameter   :: NSPLIT(3)       = [1, 2, 4]
+        real,    allocatable :: offs(:,:)
+        type(cavg_sums)     :: cur, prev, ref, total, part_sums, twice
+        type(part_exchange) :: exch
+        complex(sp)         :: ce(fdim(BOX),BOX,NCLS), co(fdim(BOX),BOX,NCLS)
+        real                :: te(fdim(BOX),BOX,NCLS), to(fdim(BOX),BOX,NCLS)
+        real                :: frac
+        integer             :: isplit, ipart, icls, nparts
+        logical             :: l_frac, l_differ
         write(*,'(A)') 'test_owner_blend_split'
         call cur%new(CAVG_SUMS_STATE, NCLS, BOX, SMPD)
         call fill(cur, 21)
@@ -176,35 +266,33 @@ contains
         call fill(prev, 42)
         call prev%write(string('cavg_sums_test_prev.bin'))
         ! single-process reference
+        call cur%get_sums(ce, co, te, to)
         call ref%new(CAVG_SUMS_STATE, NCLS, BOX, SMPD)
-        call ref%set_sums(zero_c(), zero_c(), zero_r(), zero_r())
-        call ref%accumulate(cur)
+        call ref%set_sums(ce, co, te, to)
         call shifted_prev(1, prev)
         call ref%blend(prev, S, W)
-        call cur%get_sums(ce, co, te, to)
         do isplit = 1, size(NSPLIT)
             nparts = NSPLIT(isplit)
+            call begin_contributions(exch, nparts, NCLS, BOX)
             do ipart = 1, nparts
                 ! unequal shares that sum to one
                 frac = real(ipart) / real(nparts * (nparts + 1) / 2)
                 call part_sums%new(CAVG_SUMS_CONTRIB, NCLS, BOX, SMPD, part=ipart)
                 call part_sums%set_sums(frac * ce, frac * co, frac * te, frac * to)
-                call part_sums%write(cavg_contrib_fname(ipart))
+                call part_sums%publish(exch, cavg_contrib_fname(ipart))
             enddo
+            call exch%seal()
             call total%new(CAVG_SUMS_STATE, NCLS, BOX, SMPD)
-            do ipart = 1, nparts
-                call part_sums%read(cavg_contrib_fname(ipart), CAVG_SUMS_CONTRIB, status)
-                call assert_int(CAVG_SUMS_OK, status, 'owner blend: contribution read')
-                call total%accumulate(part_sums)
-                call del_file(cavg_contrib_fname(ipart))
-            enddo
+            call total%add_contributions(exch, nparts, offs, l_frac, l_differ)
+            call exch%finish_pass()
             call shifted_prev(1, prev)
             call total%blend(prev, S, W)
             call assert_real(0., maxdiff(total, ref), TOL, 'owner blend: independent of the number of parts')
         enddo
+        call exch%kill()
         ! the shift is applied once
         call twice%new(CAVG_SUMS_STATE, NCLS, BOX, SMPD)
-        call twice%accumulate(cur)
+        call twice%set_sums(ce, co, te, to)
         call shifted_prev(2, prev)
         call twice%blend(prev, S, W)
         call assert_true(maxdiff(twice, ref) > 100. * TOL, 'owner blend: centering shift applied once')
@@ -234,16 +322,6 @@ contains
             enddo
         end subroutine shifted_prev
 
-        function zero_c() result( z )
-            complex(sp) :: z(fdim(BOX),BOX,NCLS)
-            z = cmplx(0.,0.,kind=sp)
-        end function zero_c
-
-        function zero_r() result( z )
-            real :: z(fdim(BOX),BOX,NCLS)
-            z = 0.
-        end function zero_r
-
     end subroutine test_owner_blend_split
 
     ! The pool's crop-box upsample pads the one carried set once; padding is linear, so it
@@ -253,8 +331,8 @@ contains
         integer, parameter   :: BOX_PD = 24
         real,    allocatable :: mrep(:)
         type(cavg_sums) :: a, b, total, padsum
-        complex(sp)     :: ce(fdim(BOX),BOX,NCLS), co(fdim(BOX),BOX,NCLS)
-        real            :: te(fdim(BOX),BOX,NCLS), to(fdim(BOX),BOX,NCLS)
+        complex(sp)     :: ce(fdim(BOX),BOX,NCLS), co(fdim(BOX),BOX,NCLS), be(fdim(BOX),BOX,NCLS), bo(fdim(BOX),BOX,NCLS)
+        real            :: te(fdim(BOX),BOX,NCLS), to(fdim(BOX),BOX,NCLS), bte(fdim(BOX),BOX,NCLS), bto(fdim(BOX),BOX,NCLS)
         complex(sp)     :: pe(fdim(BOX_PD),BOX_PD,NCLS), po(fdim(BOX_PD),BOX_PD,NCLS)
         real            :: pte(fdim(BOX_PD),BOX_PD,NCLS), pto(fdim(BOX_PD),BOX_PD,NCLS)
         complex(sp)     :: qe(fdim(BOX_PD),BOX_PD,NCLS), qo(fdim(BOX_PD),BOX_PD,NCLS)
@@ -267,9 +345,10 @@ contains
         call fill(a, 5)
         call b%new(CAVG_SUMS_STATE, NCLS, BOX, SMPD)
         call fill(b, 6)
+        call a%get_sums(ce, co, te, to)
+        call b%get_sums(be, bo, bte, bto)
         call total%new(CAVG_SUMS_STATE, NCLS, BOX, SMPD)
-        call total%accumulate(a)
-        call total%accumulate(b)
+        call total%set_sums(ce + be, co + bo, te + bte, to + bto)
         call total%set_mrep([1., 2., 3.])
         ! one set padded once
         call total%pad_to(BOX_PD, smpd_pd)
@@ -279,9 +358,10 @@ contains
         ! per-part padding summed over parts
         call a%pad_to(BOX_PD, smpd_pd)
         call b%pad_to(BOX_PD, smpd_pd)
+        call a%get_sums(pe, po, pte, pto)
+        call b%get_sums(qe, qo, qte, qto)
         call padsum%new(CAVG_SUMS_STATE, NCLS, BOX_PD, smpd_pd)
-        call padsum%accumulate(a)
-        call padsum%accumulate(b)
+        call padsum%set_sums(pe + qe, po + qo, pte + qte, pto + qto)
         call total%get_sums(pe, po, pte, pto)
         call padsum%get_sums(qe, qo, qte, qto)
         call assert_real(0., max(maxval(abs(pe - qe)), maxval(abs(pte - qte)), maxval(abs(po - qo))), TOL, &

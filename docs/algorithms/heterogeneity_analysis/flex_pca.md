@@ -90,8 +90,11 @@ do not determine how many state maps are delivered.
 
 Distributed CPU fits can give different assignments from earlier builds
 that omitted the mixture update. Run the master and all workers from the
-same build. The temporary part files use format 14, which is incompatible
-with format 13. The master shares the current prior through
+same build. Each worker hands its part of a round to the master as one
+record whose layout both sides check. When the workers run in the master's
+own resident processes and the fit repeats the round, the record travels
+through shared memory; otherwise it is a temporary part file that the master
+deletes after the round. The master shares the current prior through
 `flex_pca_probe.txt.prior` and removes it after the workers finish.
 
 **M-step.** The basis volumes are updated by weighted backprojection of

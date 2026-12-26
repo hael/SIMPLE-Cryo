@@ -9,7 +9,7 @@ use simple_reconstructor,   only: handle_cold_restart_outcome, measure_closed_fo
     &REC_OP_KERNEL, report_closed_form_agreement, validate_solved_map
 use simple_refine3D_fnames, only: refine3D_rec_raw_accum_fname, refine3D_rec_trail_accum_fname
 use simple_string_utils,    only: fmt_dec, log_item
-use simple_syslib,          only: del_file, file_exists
+use simple_syslib,          only: file_exists
 use simple_timer,           only: clock_count, clock_seconds_since, tic, toc
 !$ use omp_lib,             only: omp_get_max_active_levels, omp_set_max_active_levels, omp_set_num_threads
 implicit none
@@ -283,15 +283,15 @@ contains
         endif
     end subroutine reduce_distributed_half_pair
 
-    ! One half's raw reduction (a carried chain, else the parts' artifacts). File lookup and unit changes
-    ! share the raw reader's lock; each half streams and sums its payload on its own unit.
+    ! One half's raw reduction (a carried chain, else the parts' contributions in the pass's slots). File lookup and
+    ! unit changes share a lock (the chain's reader's, the slots' own); each half reads and sums on its own unit.
     module subroutine reduce_distributed_half_job( self, job )
         class(rec3D_master), target, intent(inout) :: self
         type(distributed_half_job),  intent(inout) :: job
         type(string)            :: fname
         integer                 :: part_here, n_part
         real(dp)                :: part_mass, rt_sum_part
-        integer(int64)          :: part_wset_id(2)
+        integer(int64)          :: part_wset_id(2), part_bytes
         integer(timer_int_kind) :: t_phase
         ! the reduction's summation and scaling are timed apart from its read I/O
         job%time_sum  = 0._dp
@@ -312,16 +312,15 @@ contains
             call fname%kill
         else
             do part_here = 1, self%params%nparts
-                !$omp critical(rec_raw_file_access)
                 fname = refine3D_rec_raw_accum_fname(job%state, part_here, self%params%numlen, job%half)
-                if( L_BENCH_GLOB ) call add_raw_read_size(fname, job)
-                !$omp end critical(rec_raw_file_access)
-                call job%recop%add_raw_accum(fname, job%state, job%eo, part_here, self%params%nparts, &
-                    &self%provenance, n_part, mass=part_mass, wset_id=part_wset_id, rt_sum=rt_sum_part)
+                call job%recop%add_raw_part(self%exch, fname, job%state, job%eo, part_here, self%params%nparts, &
+                    &self%provenance, n_part, part_mass, part_wset_id, rt_sum_part, part_bytes)
                 if( any(part_wset_id /= self%wset_id) ) THROW_HARD('a raw PCG part belongs to another state weight set')
-                !$omp critical(rec_raw_file_access)
-                call del_file(fname)
-                !$omp end critical(rec_raw_file_access)
+                ! the bench's raw files: what the reduction read from files
+                if( .not. self%exch%is_shared() )then
+                    job%raw_bytes = job%raw_bytes + part_bytes
+                    job%nraw      = job%nraw + 1
+                endif
                 job%nptcls   = job%nptcls   + n_part
                 job%mass     = job%mass     + part_mass
                 job%time_sum = job%time_sum + rt_sum_part

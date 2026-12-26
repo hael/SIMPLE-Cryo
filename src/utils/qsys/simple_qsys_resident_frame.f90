@@ -1,12 +1,12 @@
 !@descr: the frames of the resident lanes (READY, JOB, DONE, REST, STOP): one encoder and one decoder for master and lane
 ! A payload is its kind and fixed binary fields in this machine's byte order (master and lane are one build on one
-! host); a JOB's log path, allocation record and private command follow as three counted strings, the command last
-! and the payload's length exactly their sum. decode rejects any other size, so a frame is never read past its fields.
+! host); a JOB's log path, allocation record, exchange identity and private command follow as four counted strings,
+! the command last and the payload's length exactly their sum. decode rejects any other size, so a frame is never read past its fields.
 module simple_qsys_resident_frame
 use, intrinsic :: iso_fortran_env, only: int32, int64
 use simple_defs_qsys,              only: RESIDENT_FRAME_READY, RESIDENT_FRAME_JOB, RESIDENT_FRAME_DONE, RESIDENT_FRAME_STOP,&
     &RESIDENT_MAX_FRAME_BYTES, RESIDENT_MAX_COMMAND_CHARS, RESIDENT_MAX_COMMAND_ARGS, RESIDENT_MAX_LOG_CHARS,&
-    &RESIDENT_MAX_ALLOC_CHARS, RESIDENT_FRAME_REST
+    &RESIDENT_MAX_ALLOC_CHARS, RESIDENT_FRAME_REST, RESIDENT_MAX_EXCH_CHARS
 implicit none
 
 public :: qsys_resident_frame, DECODE_OK, DECODE_BAD_KIND, DECODE_BAD_SIZE, DECODE_BAD_FIELD
@@ -15,7 +15,7 @@ private
 integer, parameter :: DECODE_OK = 0, DECODE_BAD_KIND = 1, DECODE_BAD_SIZE = 2, DECODE_BAD_FIELD = 3
 integer, parameter :: I4 = 4, I8 = 8
 integer, parameter :: READY_BYTES = 3 * I4          ! kind, lane, pid
-integer, parameter :: JOB_FIXED   = 6 * I4 + 2 * I8 ! kind, part, seed flag, log, allocation and command lengths; pass, seed
+integer, parameter :: JOB_FIXED   = 7 * I4 + 2 * I8 ! kind, part, seed flag, the four strings' lengths; pass, seed
 integer, parameter :: DONE_BYTES  = 3 * I4 + 8 * I8 ! kind, part, status; pass, two RSS, two GPU sizes, three times
 integer, parameter :: BARE_BYTES  = I4              ! kind alone: REST, STOP
 
@@ -38,6 +38,7 @@ type :: qsys_resident_frame
     integer(int64)                :: t_release    = -1_int64 ! monotonic ns: the part's freed memory given back
     character(len=:), allocatable :: log
     character(len=:), allocatable :: alloc                   ! the part's allocation record as text, blank without one
+    character(len=:), allocatable :: exch                    ! the identity of the job's shared exchange, blank without one
     character(len=:), allocatable :: command
   contains
     procedure :: new_ready
@@ -58,6 +59,7 @@ type :: qsys_resident_frame
     procedure :: get_seed
     procedure :: get_log
     procedure :: get_allocation
+    procedure :: get_exchange
     procedure :: get_command
     procedure :: get_rss_start
     procedure :: get_rss_end
@@ -80,13 +82,15 @@ contains
         self%pid  = pid
     end subroutine new_ready
 
-    ! a JOB: the part's log, its allocation record as text (blank: none) and its private command
-    subroutine new_job( self, pass_id, part, seed_present, seed, log, alloc, command )
+    ! a JOB: the part's log, its allocation record as text (blank: none), its private command and the identity of
+    ! its shared exchange (absent or blank: none)
+    subroutine new_job( self, pass_id, part, seed_present, seed, log, alloc, command, exch )
         class(qsys_resident_frame), intent(inout) :: self
         integer(int64),             intent(in)    :: pass_id, seed
         integer,                    intent(in)    :: part
         logical,                    intent(in)    :: seed_present
         character(len=*),           intent(in)    :: log, alloc, command
+        character(len=*), optional, intent(in)    :: exch
         call self%kill()
         self%kind         = RESIDENT_FRAME_JOB
         self%pass_id      = pass_id
@@ -95,6 +99,8 @@ contains
         self%seed         = seed
         self%log          = log
         self%alloc        = alloc
+        self%exch         = ''
+        if( present(exch) ) self%exch = exch
         self%command      = command
     end subroutine new_job
 
@@ -135,21 +141,24 @@ contains
     function encode( self ) result( payload )
         class(qsys_resident_frame), intent(in) :: self
         character(len=:), allocatable :: payload
-        integer :: nlog, nalloc, ncmd
+        integer :: nlog, nalloc, nexch, ncmd
         select case( self%kind )
             case( RESIDENT_FRAME_READY )
                 payload = i4s(self%kind)//i4s(self%lane)//i4s(self%pid)
             case( RESIDENT_FRAME_JOB )
                 nlog   = 0
                 nalloc = 0
+                nexch  = 0
                 ncmd   = 0
                 if( allocated(self%log)     ) nlog   = len(self%log)
                 if( allocated(self%alloc)   ) nalloc = len(self%alloc)
+                if( allocated(self%exch)    ) nexch  = len(self%exch)
                 if( allocated(self%command) ) ncmd   = len(self%command)
                 payload = i4s(self%kind)//i4s(self%part)//i4s(merge(1, 0, self%seed_present))//i4s(nlog)//i4s(nalloc)//&
-                    &i4s(ncmd)//i8s(self%pass_id)//i8s(self%seed)
+                    &i4s(nexch)//i4s(ncmd)//i8s(self%pass_id)//i8s(self%seed)
                 if( nlog   > 0 ) payload = payload//self%log
                 if( nalloc > 0 ) payload = payload//self%alloc
+                if( nexch  > 0 ) payload = payload//self%exch
                 if( ncmd   > 0 ) payload = payload//self%command
             case( RESIDENT_FRAME_DONE )
                 payload = i4s(self%kind)//i4s(self%part)//i4s(self%status)//i8s(self%pass_id)//i8s(self%rss_start)//&
@@ -167,7 +176,7 @@ contains
     integer function decode( self, payload ) result( status )
         class(qsys_resident_frame), intent(inout) :: self
         character(len=*),           intent(in)    :: payload
-        integer :: n, nlog, nalloc, ncmd, kind
+        integer :: n, nlog, nalloc, nexch, ncmd, kind
         call self%kill()
         n      = len(payload)
         status = DECODE_BAD_SIZE
@@ -191,21 +200,23 @@ contains
                 self%seed_present = get_i4(payload, 9) /= 0
                 nlog              = get_i4(payload, 13)
                 nalloc            = get_i4(payload, 17)
-                ncmd              = get_i4(payload, 21)
-                self%pass_id      = get_i8(payload, 25)
-                self%seed         = get_i8(payload, 33)
+                nexch             = get_i4(payload, 21)
+                ncmd              = get_i4(payload, 25)
+                self%pass_id      = get_i8(payload, 29)
+                self%seed         = get_i8(payload, 37)
                 if( nlog < 0 .or. nlog > RESIDENT_MAX_LOG_CHARS .or. nalloc < 0 .or. nalloc > RESIDENT_MAX_ALLOC_CHARS .or.&
-                    &ncmd < 1 .or. ncmd > RESIDENT_MAX_FRAME_BYTES )then
+                    &nexch < 0 .or. nexch > RESIDENT_MAX_EXCH_CHARS .or. ncmd < 1 .or. ncmd > RESIDENT_MAX_FRAME_BYTES )then
                     status = DECODE_BAD_FIELD
                     return
                 endif
-                if( n /= JOB_FIXED + nlog + nalloc + ncmd )then
+                if( n /= JOB_FIXED + nlog + nalloc + nexch + ncmd )then
                     status = DECODE_BAD_SIZE
                     return
                 endif
                 self%log     = payload(JOB_FIXED+1:JOB_FIXED+nlog)
                 self%alloc   = payload(JOB_FIXED+nlog+1:JOB_FIXED+nlog+nalloc)
-                self%command = payload(JOB_FIXED+nlog+nalloc+1:n)
+                self%exch    = payload(JOB_FIXED+nlog+nalloc+1:JOB_FIXED+nlog+nalloc+nexch)
+                self%command = payload(JOB_FIXED+nlog+nalloc+nexch+1:n)
             case( RESIDENT_FRAME_DONE )
                 if( n /= DONE_BYTES )then
                     status = DECODE_BAD_SIZE
@@ -306,6 +317,14 @@ contains
         if( allocated(self%alloc) ) alloc = self%alloc
     end function get_allocation
 
+    ! the identity of the JOB's shared exchange, blank without one
+    function get_exchange( self ) result( exch )
+        class(qsys_resident_frame), intent(in) :: self
+        character(len=:), allocatable :: exch
+        exch = ''
+        if( allocated(self%exch) ) exch = self%exch
+    end function get_exchange
+
     function get_command( self ) result( command )
         class(qsys_resident_frame), intent(in) :: self
         character(len=:), allocatable :: command
@@ -367,6 +386,7 @@ contains
         self%t_release    = -1_int64
         if( allocated(self%log)     ) deallocate(self%log)
         if( allocated(self%alloc)   ) deallocate(self%alloc)
+        if( allocated(self%exch)    ) deallocate(self%exch)
         if( allocated(self%command) ) deallocate(self%command)
     end subroutine kill
 

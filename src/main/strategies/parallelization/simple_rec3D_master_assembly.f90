@@ -9,7 +9,7 @@ use simple_nu_filter_device,   only: NU_DEVICE_LABELS
 use simple_rec3D_exec,         only: build_rec_state_support, commit_rec_states, rec3D_master_nthr, rec_raw_provenance, &
     &validate_rec_common
 use simple_rec_device_factory, only: allow_rec_hold, make_rec_device, release_rec_hold
-use simple_reconstructor,      only: read_rec_raw_accum_header
+use simple_reconstructor,      only: rec_part_contributes
 use simple_refine3D_fnames,    only: refine3D_fsc_fname, refine3D_iter_vol_fname, refine3D_rec_raw_accum_fname, &
     &refine3D_state_halfvol_fname, refine3D_state_vol_fbody, refine3D_state_vol_fname
 use simple_string_utils,       only: fmt_dec, log_item, real2str
@@ -24,7 +24,9 @@ contains
 
     ! The assembly's start on the caller's params, build and cline: what was asked, the weight set and the frozen
     ! terms, the device, the populations and the states without particles
-    module subroutine new( self, params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr, writer )
+    module subroutine new( self, params, build, cline, deliver_display, refinement, trail_store, gpu_pass, nthr, writer, &
+        &exchange )
+        use simple_qsys_resident_lane, only: resident_job_exchange
         class(rec3D_master),    target,           intent(inout) :: self
         type(parameters),       target,           intent(inout) :: params
         type(builder),          target,           intent(inout) :: build
@@ -35,6 +37,7 @@ contains
         class(master_gpu_pass), optional, target, intent(inout) :: gpu_pass    ! the refine3D master's: it lends the PCG's device
         integer,                optional,         intent(in)    :: nthr
         class(volume_writer),   optional, target, intent(inout) :: writer      ! the caller joins the display's volumes
+        class(part_exchange),   optional, target, intent(inout) :: exchange    ! the parts' pass; the JOB's without it
         type(rec_assemble_bench) :: fresh
         call self%kill
         self%bt     = fresh
@@ -43,6 +46,13 @@ contains
         self%cline  => cline
         if( present(trail_store) ) self%trail_store => trail_store
         if( present(gpu_pass) ) self%gpu_pass => gpu_pass
+        ! the pass the parts published to: the caller's, else the exchange of the JOB this process runs (files outside a
+        ! resident lane's JOB that carries one)
+        if( present(exchange) )then
+            self%exch => exchange
+        else
+            self%exch => resident_job_exchange()
+        endif
         if( L_BENCH_GLOB ) self%t_bench = tic()
         allocate(self%even_job%recop, self%odd_job%recop, self%even_job%result, self%odd_job%result)
         self%l_final_halfmaps = .false.
@@ -498,38 +508,35 @@ contains
         if( allocated(self%even_job%result) ) deallocate(self%even_job%result)
         if( allocated(self%odd_job%result)  ) deallocate(self%odd_job%result)
         if( allocated(self%rnrep) ) deallocate(self%rnrep, self%rnsmp)
-        nullify(self%params, self%build, self%cline, self%trail_store, self%gpu_pass)
+        nullify(self%params, self%build, self%cline, self%trail_store, self%gpu_pass, self%exch)
     end subroutine kill
 
-    ! The states without particles in this iteration (no particle in the raw accumulator headers
-    ! of any part, either half) while another state has some. None in a single-state run or a
-    ! state= run.
+    ! The states without particles in this iteration (no part published a contributor to either half) while another
+    ! state has some; the parts' slots are checked as they are opened. None in a single-state run or a state= run.
     module subroutine find_empty_states( self )
         class(rec3D_master), target, intent(inout) :: self
-        integer            :: nptcls_state(self%params%nstates), istate_here, part_here, eo_here, status
-        integer            :: hstate, heo, hpart, hnparts, hnptcls, hbox
-        real               :: hsmpd
-        character(len=256) :: hprov
-        type(string)       :: fname
+        logical      :: l_any(self%params%nstates)
+        integer      :: istate_here, part_here, eo_here
+        type(string) :: fname
         allocate(self%state_empty(self%params%nstates), source=.false.)
         if( self%params%nstates <= 1 .or. self%params%l_state_defined ) return
         ! every inherited state of an add-on run carries its frozen term: never dropped
         if( self%l_frozen_rec ) return
-        nptcls_state = 0
+        l_any = .false.
         do istate_here = 1, self%params%nstates
             do eo_here = 0, 1
                 do part_here = 1, self%params%nparts
+                    if( l_any(istate_here) ) exit
                     fname = refine3D_rec_raw_accum_fname(istate_here, part_here, self%params%numlen, &
                         &merge('odd ', 'even', eo_here == 1))
-                    call read_rec_raw_accum_header(fname, hstate, heo, hpart, hnparts, hnptcls, hbox, hsmpd, &
-                        &hprov, status)
-                    if( status == 0 ) nptcls_state(istate_here) = nptcls_state(istate_here) + max(0, hnptcls)
+                    l_any(istate_here) = rec_part_contributes(self%exch, self%params%box_crop, istate_here, eo_here, &
+                        &part_here, fname)
                 enddo
             enddo
         enddo
         call fname%kill
-        if( .not. any(nptcls_state > 0) ) return
-        self%state_empty = nptcls_state == 0
+        if( .not. any(l_any) ) return
+        self%state_empty = .not. l_any
     end subroutine find_empty_states
 
     ! the filter's device for a density envelope's growth and edge, when the filter runs and the pass lends one

@@ -14,6 +14,8 @@ use simple_qsys_lsf,                 only: qsys_lsf
 use simple_qsys_persistent_worker,   only: qsys_persistent_worker
 use simple_qsys_process_pool,        only: borrow_process_pool, rest_process_pool
 use simple_qsys_resident,            only: qsys_resident
+use simple_shared_memory,            only: shared_memory
+use simple_part_exchange,            only: part_exchange
 use simple_qsys_lanes,               only: qsys_lanes
 use simple_qsys_pbs,                 only: qsys_pbs
 use simple_qsys_slurm,               only: qsys_slurm
@@ -54,6 +56,8 @@ type :: qsys_env
     procedure :: gen_script
     procedure :: gen_scripts_and_schedule_jobs
     procedure :: runs_resident
+    procedure :: exchange_backing
+    procedure :: release_exchange_backing
     procedure :: dealt_lanes
     procedure :: schedule_dealt_jobs
     procedure :: exec_simple_prg_in_queue_async
@@ -447,13 +451,15 @@ contains
         call self%qscripts%generate_script(cline, self%qdescr, script_name, prg_output)
     end subroutine gen_script
 
-    ! Generate the parts' scripts and schedule them, or run the parts on the resident lanes.
-    subroutine gen_scripts_and_schedule_jobs( self, job_descr, part_params, algnfbody, extra_params )
+    ! Generate the parts' scripts and schedule them, or run the parts on the resident lanes; a shared exchange goes
+    ! with every part, which only the lanes take.
+    subroutine gen_scripts_and_schedule_jobs( self, job_descr, part_params, algnfbody, extra_params, exchange )
         class(qsys_env) :: self
         class(chash)    :: job_descr
         class(chash), optional :: part_params(self%nparts)
         type(parameters), optional, intent(in) :: extra_params
-        class(string),    optional    :: algnfbody
+        class(string), optional :: algnfbody
+        class(part_exchange), optional, intent(in) :: exchange
         character(len=:), allocatable :: failure
         logical :: l_ok
         if( present(extra_params) ) then
@@ -464,9 +470,12 @@ contains
             ! process's first parts and serve every later pass of any environment
             call self%start_resident_pool()
             call self%qscripts%schedule_resident(self%pool, job_descr, l_ok, failure, outfile_body=algnfbody,&
-                &part_params=part_params)
+                &part_params=part_params, exchange=exchange)
             if( .not. l_ok ) THROW_HARD(failure)
             return
+        endif
+        if( present(exchange) )then
+            if( exchange%is_shared() ) THROW_HARD('a shared exchange needs resident lanes; gen_scripts_and_schedule_jobs')
         endif
         call self%qscripts%prep_part_jobs(job_descr, string(MRC_EXT), self%qdescr, outfile_body=algnfbody, part_params=part_params)
         call self%qscripts%schedule_jobs
@@ -529,6 +538,25 @@ contains
         runs_resident = self%l_resident
     end function runs_resident
 
+    ! the lanes' shared backing of exactly nbytes for a pass's exchange; null without lanes or where none can be
+    ! made, the pass then on files
+    function exchange_backing( self, nbytes ) result( backing )
+        class(qsys_env), intent(inout) :: self
+        integer(int64),  intent(in)    :: nbytes
+        type(shared_memory), pointer :: backing
+        backing => null()
+        if( .not. self%l_resident ) return
+        call self%start_resident_pool()
+        backing => self%pool%exchange_backing(nbytes)
+        if( .not. associated(backing) ) write(logfhandle,'(A)') '>>> PART EXCHANGE ON FILES: '//self%pool%get_failure()
+    end function exchange_backing
+
+    ! the lanes' shared backing given back, for a pass that does not use it; harmless without lanes or a backing
+    subroutine release_exchange_backing( self )
+        class(qsys_env), intent(inout) :: self
+        if( associated(self%pool) ) call self%pool%release_exchange()
+    end subroutine release_exchange_backing
+
     ! the lanes that take dealt jobs at once, of njobs: of its layout, started here when no part ran yet
     integer function dealt_lanes( self, njobs )
         class(qsys_env), intent(inout) :: self
@@ -542,17 +570,18 @@ contains
     ! Runs the jobs of job_descrs on the resident lanes, each on the lane it is dealt to every time (the controller's
     ! dealt_lane), at most at_once lanes at a time, and returns when all are done; a failure stops the run as a
     ! part's does
-    subroutine schedule_dealt_jobs( self, job_descrs, label, at_once, dirs )
-        class(qsys_env),         intent(inout) :: self
-        class(chash),            intent(in)    :: job_descrs(:)
-        character(len=*),        intent(in)    :: label
-        integer,                 intent(in)    :: at_once
-        class(string), optional, intent(in)    :: dirs(:) ! the directory each job runs in
+    subroutine schedule_dealt_jobs( self, job_descrs, label, at_once, dirs, exchange )
+        class(qsys_env),                intent(inout) :: self
+        class(chash),                   intent(in)    :: job_descrs(:)
+        character(len=*),               intent(in)    :: label
+        integer,                        intent(in)    :: at_once
+        class(string),        optional, intent(in)    :: dirs(:) ! the directory each job runs in
+        class(part_exchange), optional, intent(in)    :: exchange
         character(len=:), allocatable :: failure
         logical :: l_ok
         if( .not. self%l_resident ) THROW_HARD('dealt jobs run on resident lanes; schedule_dealt_jobs')
         call self%start_resident_pool()
-        call self%qscripts%schedule_dealt(self%pool, job_descrs, label, at_once, l_ok, failure, dirs)
+        call self%qscripts%schedule_dealt(self%pool, job_descrs, label, at_once, l_ok, failure, dirs, exchange)
         if( .not. l_ok ) THROW_HARD(failure)
     end subroutine schedule_dealt_jobs
 

@@ -318,11 +318,11 @@ contains
         call unit_parallel%new(&
             &'unit_parallel',&
             &'unit tests: distributed execution',&
-            &'is the fast-gate unit suite for distributed execution: the job controller on the local backend (its scripts, and local parts run by a stand-in), the installation-path policy of the queue-system environment, the resident lanes'' frames and their DONE checks on in-process pipes, and the test tooling (profile statistics, packing by CPU reservation, identity rules, the test registry)',&
+            &'is the fast-gate unit suite for distributed execution: the job controller on the local backend (its scripts, and local parts run by a stand-in), the installation-path policy of the queue-system environment, the resident lanes'' frames and their DONE checks on in-process pipes, the parts'' exchange on files and shared memory, and the test tooling (profile statistics, packing by CPU reservation, identity rules, the test registry)',&
             &'simple_exec test=',&
             &.false., display_name='Unit Tests: Distributed Execution')
         call unit_parallel%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this area to run alone (qsys_control, qsys_environment, qsys_resident, test_tools, compute_route, gpu_traffic, memory_capture, particle_memory, particle_spectra, resource_plan, openmp_loops)', '', .false., '')
+            &'One sub-suite of this area to run alone (qsys_control, qsys_environment, qsys_resident, part_exchange, test_tools, compute_route, gpu_traffic, memory_capture, particle_memory, particle_spectra, resource_plan, openmp_loops)', '', .false., '')
         call add_ui_program('unit_parallel', unit_parallel, tsttab, UI_CATEGORY)
     end subroutine new_unit_parallel
 
@@ -362,7 +362,7 @@ contains
         call forked_process%new(&
             &'forked_process',&
             &'unit tests of forked child processes',&
-            &'exercises real child processes with clock-based polling (the forked-process lifecycle, the stream heartbeat, the test dispatcher with failing, hanging and worker-hanging children, the local queue submission and the resident lanes: dispatch on completion, lanes and masters that die, protocol edges); not part of the build gate, run under the platform label',&
+            &'exercises real child processes with clock-based polling (the forked-process lifecycle, the stream heartbeat, the test dispatcher with failing, hanging and worker-hanging children, the local queue submission and the resident lanes: dispatch on completion, lanes and masters that die, protocol edges, the parts'' exchange in shared memory and on files, one backing reused by the 3D, 2D and FLEX passes in turn); not part of the build gate, run under the platform label',&
             &'simple_exec test=',&
             &.false., display_name='Forked Process Test')
         call forked_process%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &

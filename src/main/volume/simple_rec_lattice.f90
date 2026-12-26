@@ -64,6 +64,7 @@ type :: rec_lattice
     procedure :: get_window
     procedure :: mask_mul
     procedure :: native_deposition_envelope
+    procedure :: deposit_row_len
     procedure :: divide_deposition_plane
     procedure :: ewald_curv
     procedure :: gather_plane
@@ -343,6 +344,27 @@ contains
             loc = real(self%padf) * matmul([real(h), real(k), curv * real(h*h + k*k)], rot)
         endif
     end function plane_loc
+
+    ! The entries of row (k,m) of a half accumulator, h = 0 to lims3(1,2) (the mate), that a central section's deposit
+    ! can reach: the half ball of radius padf*Rnat + ceiling(sqrt(3)*(iwinsz + 1/2)). A sample lies at most padf*Rnat
+    ! from the origin, a tap within iwinsz + 1/2 of it along each axis, and the period box's wrap never lengthens an index
+    pure integer function deposit_row_len( self, k, m ) result( n )
+        class(rec_lattice), intent(in) :: self
+        integer,            intent(in) :: k, m
+        integer :: r, left
+        r    = self%padf * self%Rnat + ceiling(sqrt(3.) * (real(self%iwinsz) + 0.5))
+        left = r * r - k * k - m * m
+        n    = 0
+        if( left < 0 ) return
+        n = int(sqrt(real(left, kind(1d0))))
+        do while( (n + 1) * (n + 1) <= left )
+            n = n + 1
+        end do
+        do while( n * n > left )
+            n = n - 1
+        end do
+        n = min(n, self%lims3(1,2)) + 1
+    end function deposit_row_len
 
     ! Can the KB window of plane point (h,k) provably not wrap? |loc| = padf*sqrt(h^2+k^2+kz^2) for
     ! every rotation, so the plane point alone decides (conservative, see sq_rim)

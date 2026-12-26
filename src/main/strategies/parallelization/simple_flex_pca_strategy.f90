@@ -14,13 +14,13 @@ use simple_core_module_api,          only: arr2txtfile, chash, del_file, int2str
 use, intrinsic :: iso_fortran_env,   only: int64
 use simple_defs,                     only: MAXIMGBATCHSZ, nthr_glob, L_BENCH_GLOB
 use simple_qsys_process_pool,        only: process_pool_footprint
-use simple_qsys_resident_lane,       only: resident_job_allocation
+use simple_qsys_resident_lane,       only: resident_job_allocation, resident_job_exchange
 use simple_qsys_lanes,               only: qsys_lanes
 use simple_node,                     only: node, allowance
 use simple_allocation_record,        only: allocation_record
 use simple_gpu_open,                 only: parts_mlx_key
 use simple_gpu_budget,               only: gpu_share_count
-use simple_resource_plan,            only: resource_plan, check_plan_keys
+use simple_resource_plan,            only: resource_plan, check_plan_keys, choose_exchange_carrier
 use simple_resource_demand,          only: demand
 use simple_resource_records,         only: write_resources_plan, write_resources_survey
 use simple_builder,                  only: builder
@@ -35,6 +35,9 @@ use simple_flex_pca_artifacts,       only: flex_pca_local_part_dir
 use simple_flex_pca_application,     only: flex_pca_application
 use simple_flex_pca_project_gateway, only: ensure_canonical_sigma_state
 use simple_master_layout,            only: set_master_threads
+use simple_part_exchange,            only: part_exchange, exchange_bytes
+use simple_part_layout,              only: part_layout
+use simple_shared_memory,            only: shared_memory
 implicit none
 private
 #include "simple_local_flags.inc"
@@ -242,6 +245,8 @@ contains
         self%rounds%l_master = .true.
         self%rounds%fit_sel = params%pcafit
         self%rounds%nparts_run = params%nparts
+        ! the rounds' pass of the parts' fits, the master's own
+        allocate(self%rounds%exch)
     end subroutine master_initialize
 
     subroutine master_execute( self, params, build, cline )
@@ -288,6 +293,10 @@ contains
         call self%rounds%plan%kill
         call self%rounds%master%kill
         call self%rounds%worker%kill
+        if( associated(self%rounds%exch) )then
+            call self%rounds%exch%kill()
+            deallocate(self%rounds%exch)
+        endif
         call self%rounds%qenv%kill
         call self%rounds%job_descr%kill
         call qsys_cleanup(params)
@@ -341,6 +350,16 @@ contains
                 call survey%kill
             else
                 if( .not. flex_partition_valid(pinds,eo,self%nparts_run,rows,why) ) THROW_HARD('flex_pca: '//why)
+                ! a fixed layout on resident lanes: the plan of the given lanes, whose room a shared exchange may
+                ! take, on the survey without the GPU probe
+                if( self%worker_request >= 0 .and. params%qsys_name == 'local' )then
+                    call survey%new(.false.)
+                    call allowed%new(survey,params%ncpus,0)
+                    call plan_flex(params,allowed,pinds,eo,rank,states,self%worker_request,self%plan,self%worker, &
+                        &self%master,nsym=build%pgrpsyms%get_nsym(),nlanes=max(1,min(params%ncunits,self%nparts_run)))
+                    call allowed%kill
+                    call survey%kill
+                endif
             endif
             if( L_BENCH_GLOB ) call write_resources_survey(params%ncpus,params%ngpus,look_gpu .and. self%planned)
         endif
@@ -393,9 +412,17 @@ contains
         endif
         if( allocated(self%part_params) ) deallocate(self%part_params)
         allocate(self%part_params(self%nparts_run))
+        if( allocated(self%part_ends) ) deallocate(self%part_ends)
+        allocate(self%part_ends(self%nparts_run))
         do ipart = 1, self%nparts_run
             first = self%qenv%parts(ipart,1)
             last  = self%qenv%parts(ipart,2)
+            ! a part's rows of each fit are the fit's particles up to the slice's last; a fit folds the slices in order
+            self%part_ends(ipart) = maxval(pinds(first:last))
+            if( ipart > 1 .and. .not. cline%defined('infile') )then
+                if( minval(pinds(first:last)) <= self%part_ends(ipart-1) ) &
+                    &THROW_HARD('flex_pca: the parts'' slices of the selection overlap in particle ids')
+            endif
             fname = string('flex_pca_particles_part')//int2str_pad(ipart,numlen)//TXT_EXT
             call arr2txtfile(pinds(first:last), fname)
             call self%part_params(ipart)%new(1)
@@ -411,14 +438,13 @@ contains
         call flush(logfhandle)
     end subroutine master_plan_partitions
 
-    subroutine admit_round( self, params, iter )
+    ! the lanes of a round: as many as the round's demands fit in the node's headroom now; none stops the run
+    subroutine admit_round( self, params )
         class(flex_pca_master_rounds), intent(inout) :: self
         type(parameters),              intent(in)    :: params
-        integer,                       intent(in)    :: iter
-        type(node)              :: survey
-        type(allowance)         :: allowed
-        type(allocation_record) :: rec
-        integer                 :: n
+        type(node)      :: survey
+        type(allowance) :: allowed
+        integer         :: n
         character(len=:), allocatable :: why
         call survey%new(.false.)
         call allowed%new(survey,params%ncpus,0)
@@ -431,27 +457,68 @@ contains
                 &self%master%largest_term(MAXIMGBATCHSZ,params%nthr)
             THROW_HARD(why)
         endif
+        call allowed%kill
+        call survey%kill
+    end subroutine admit_round
+
+    ! round iter's admitted lanes, beside the exchange the plan holds, into the lane table the parts read their share
+    ! from; the plan logged and recorded
+    subroutine fill_round_lanes( self, params, iter )
+        class(flex_pca_master_rounds), intent(inout) :: self
+        type(parameters),              intent(in)    :: params
+        integer,                       intent(in)    :: iter
+        type(allocation_record) :: rec
         call self%plan%fill_lanes(self%lanes)
         call self%plan%allocation(rec)
         if( L_BENCH_GLOB ) call write_resources_plan(iter,self%plan%describe(),params%nthr)
         write(logfhandle,'(A,A)') '>>> FLEX_PCA PLAN ',self%plan%describe()
         write(logfhandle,'(A,/,A)') '>>> FLEX_PCA JOB sent',rec%to_text()
         call rec%kill
-        call allowed%kill
-        call survey%kill
-    end subroutine admit_round
+    end subroutine fill_round_lanes
+
+    ! The round's pass of the parts' slots of layouts, after the admission: in shared memory where the parts run on
+    ! resident lanes, the fit repeats the round (a budget above one iteration) and the backing fits the room beside
+    ! the lanes and the master, or the pool holds it from an earlier round; on files otherwise, under the parts' names
+    subroutine begin_round_parts( self, params, req, layouts )
+        class(flex_pca_master_rounds), intent(inout) :: self
+        type(parameters),              intent(in)    :: params
+        type(flex_stage_request),      intent(in)    :: req
+        type(part_layout),             intent(in)    :: layouts(:,:)
+        type(shared_memory), pointer     :: backing
+        type(string),        allocatable :: fnames(:,:)
+        integer :: ipart
+        ! only a planned layout holds the backing beside its lanes
+        if( self%planned )then
+            call choose_exchange_carrier(self%qenv, exchange_bytes(layouts), self%plan%exchange_room(), req%maxits > 1, &
+                &backing, self%plan)
+        else
+            call choose_exchange_carrier(self%qenv, exchange_bytes(layouts), self%plan%exchange_room(), req%maxits > 1, &
+                &backing)
+        endif
+        allocate(fnames(1,self%nparts_run))
+        do ipart = 1, self%nparts_run
+            fnames(1,ipart) = self%part_fname('probe', ipart, params%numlen)
+        end do
+        call self%exch%begin_pass(layouts, fnames, backing)
+    end subroutine begin_round_parts
 
     ! One qsys round. The request's control state travels in job_descr under registered keys
     ! (the refine3D idiom): stage, pcafit, which_iter (the global EM iteration), maxits (the
     ! budget) and nfits (1 single fit, 2 paired halves). extra_params=params has the scheduler
-    ! clear the previous round's sentinels itself.
-    subroutine master_run_stage( self, params, req )
+    ! clear the previous round's sentinels itself. With layouts the parts publish into the round's
+    ! pass, begun after the admission and sealed when every part is done.
+    subroutine master_run_stage( self, params, req, layouts )
         class(flex_pca_master_rounds), intent(inout) :: self
         type(parameters),              intent(in)    :: params
         type(flex_stage_request),      intent(in)    :: req
+        type(part_layout), optional,   intent(in)    :: layouts(:,:)
         integer(timer_int_kind) :: t_round
         if( .not. allocated(self%part_params) ) THROW_HARD('flex_pca run_stage before plan_partitions')
-        if( self%planned ) call admit_round(self,params,req%which_iter)
+        ! a planned layout admits the lanes this round's demands fit in the headroom now; the carrier of the parts
+        ! follows the admission, and the lanes' shares follow both
+        if( self%planned ) call admit_round(self,params)
+        if( present(layouts) ) call begin_round_parts(self,params,req,layouts)
+        if( self%planned ) call fill_round_lanes(self,params,req%which_iter)
         t_round = tic()
         call self%job_descr%set('stage',      int2str(req%stage))
         call self%job_descr%set('pcafit',     int2str(self%fit_sel))
@@ -461,7 +528,9 @@ contains
         write(logfhandle,'(A,A,A,I0,A)') '>>> FLEX_PCA distributing ',trim(req%label),' over ',self%nparts_run,' parts'
         call flush(logfhandle)
         call self%qenv%gen_scripts_and_schedule_jobs(self%job_descr, part_params=self%part_params, &
-            &extra_params=params)
+            &extra_params=params, exchange=self%exch)
+        ! every part published every fit before anything reads them
+        if( present(layouts) ) call self%exch%seal()
         write(logfhandle,'(A,A,A,F8.1)') '>>> FLEX_PCA ',trim(req%label),' qsys round seconds=',toc(t_round)
         call flush(logfhandle)
     end subroutine master_run_stage
@@ -516,6 +585,8 @@ contains
         end select
         self%rounds%l_worker = .true.
         self%rounds%fit_sel  = params%pcafit
+        ! the part publishes through the exchange of its JOB: shared memory where its master chose it, else files
+        self%rounds%exch => resident_job_exchange()
         ! adopt the master's node-local part directory (same derivation, same node, same cwd)
         call self%rounds%set_part_dir(flex_pca_local_part_dir(params, params%nparts))
         write(logfhandle,'(A,I0,A,I0,A,I0)') '>>> FLEX_PCA (WORKER) part=',params%part, &

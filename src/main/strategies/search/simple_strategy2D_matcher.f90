@@ -43,6 +43,8 @@ use simple_matcher_gpu_pass,          only: matcher_gpu_pass
 use simple_gpu_array_device,          only: gpu_array
 use simple_cavg_sum_device,           only: cavg_sum_setup
 use simple_gpu_device,                only: release_gpu_cache
+use simple_part_exchange,             only: part_exchange
+use simple_qsys_resident_lane,        only: resident_job_exchange
 implicit none
 
 public :: refine2D_exec
@@ -111,7 +113,9 @@ contains
         real(dp)                :: rt_startup, rt_alloc_ptcl_imgs2D, rt_prep_pftc_refs2D
         real(dp)                :: rt_build_batch_particles2D, rt_align, rt_cavg, rt_tot
         real(dp)                :: rt_cavg_interp_splat, rt_sigma2_write, rt_fill_tab, rt_assign
+        real(dp)                :: rt_sums_fetch, rt_contrib_convert, rt_contrib_publish
         type(prob_fill_profile) :: fill_prof
+        type(part_exchange), pointer :: exch
         real(dp)                :: ts_search, wall_search, ts_sums, wall_sums
         integer(timer_int_kind) :: t_startup, t_alloc_ptcl_imgs2D, t_prep_pftc_refs2D
         integer(timer_int_kind) :: t_build_batch_particles2D, t_align, t_cavg, t_tot, t_sigma2_write, t_fill_tab, t_assign
@@ -183,6 +187,9 @@ contains
         rt_align = 0.0
         rt_cavg  = 0.0
         rt_cavg_interp_splat = 0.0
+        rt_sums_fetch        = 0.0
+        rt_contrib_convert   = 0.0
+        rt_contrib_publish   = 0.0
         rt_fill_tab = 0.0
         fill_prof   = prob_fill_profile()
         rt_assign   = 0.0
@@ -255,7 +262,10 @@ contains
         if( l_card )then
             if( ctrl%do_bench ) t_cavg = tic()
             call take_class_sums_from_card()
-            if( ctrl%do_bench ) rt_cavg = rt_cavg + toc(t_cavg)
+            if( ctrl%do_bench )then
+                rt_sums_fetch = toc(t_cavg)
+                rt_cavg       = rt_cavg + rt_sums_fetch
+            endif
         endif
         if( ctrl%l_pipeline .and. nptcls2update > 0 )then
             if( ctrl%l_pipeline ) call report_inpl_counts()
@@ -276,7 +286,10 @@ contains
         endif
         call write_orientations()
         if( l_distr_worker_glob )then
-            if( ctrl%l_restore_cavgs ) call cavger_write_contribution(ctrl%l_frac_restore)
+            ! the sums go to the exchange of this part's JOB
+            exch => resident_job_exchange()
+            if( ctrl%l_restore_cavgs ) call cavger_write_contribution(ctrl%l_frac_restore, exch, rt_contrib_convert, &
+                &rt_contrib_publish)
             call cavger_kill
         endif
         l_frac = ctrl%l_frac_restore
@@ -764,11 +777,15 @@ contains
             write(fnr,'(a,1x,f0.2)') 'match2D alignment search            :', rt_align
             write(fnr,'(a,1x,f0.2)') 'match2D class averaging             :', rt_cavg
             write(fnr,'(a,1x,f0.2)') 'match2D cavg FFT/CTF/interpolation  :', rt_cavg_interp_splat
+            write(fnr,'(a,1x,f0.2)') 'match2D class sums from the GPU     :', rt_sums_fetch
+            write(fnr,'(a,1x,f0.2)') 'match2D class-sum conversion        :', rt_contrib_convert
+            write(fnr,'(a,1x,f0.2)') 'match2D class-sum publication       :', rt_contrib_publish
             call write_sigma2_bench_timings(fnr, 'match2D', rt_sigma2_write)
             write(fnr,'(a,1x,f0.2)') 'match2D total time                  :', rt_tot
             write(fnr,'(a,1x,f0.2)') 'match2D % accounted for             :', &
                 ((rt_startup + rt_alloc_ptcl_imgs2D + rt_prep_pftc_refs2D + rt_build_batch_particles2D + &
-                  rt_fill_tab + rt_assign + rt_align + rt_cavg + rt_sigma2_write) / rt_tot) * 100.
+                  rt_fill_tab + rt_assign + rt_align + rt_cavg + rt_contrib_convert + rt_contrib_publish + &
+                  rt_sigma2_write) / rt_tot) * 100.
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** THREAD-SECONDS (summed over threads; not wall time) ***'
             write(fnr,'(a,1x,f0.2)') 'match2D search                      :', ts_search

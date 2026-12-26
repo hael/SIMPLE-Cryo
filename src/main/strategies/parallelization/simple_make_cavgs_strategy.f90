@@ -12,6 +12,8 @@ use simple_qsys_env,      only: qsys_env
 use simple_qsys_funs,     only: qsys_declare_part_finished, qsys_cleanup
 use simple_exec_helpers,  only: set_shmem_flag
 use simple_master_layout, only: set_master_threads
+use simple_part_exchange, only: part_exchange
+use simple_cavg_sums,     only: begin_contributions
 implicit none
 
 public :: make_cavgs_hooks
@@ -27,10 +29,12 @@ private
 ! Commander-provided hook(s)
 ! --------------------------------------------------------------------
 abstract interface
-    subroutine cavgassemble_hook(cline, nthr)
-        import :: cmdline
-        class(cmdline), intent(inout) :: cline
-        integer,        intent(in)    :: nthr
+    ! the class averages assembled at nthr threads from the parts' sums in exch, the master's sealed pass
+    subroutine cavgassemble_hook(cline, nthr, exch)
+        import :: cmdline, part_exchange
+        class(cmdline),       intent(inout) :: cline
+        integer,              intent(in)    :: nthr
+        class(part_exchange), intent(inout) :: exch
     end subroutine cavgassemble_hook
 end interface
 
@@ -78,9 +82,10 @@ type, extends(make_cavgs_strategy) :: make_cavgs_worker_strategy
 end type make_cavgs_worker_strategy
 
 type, extends(make_cavgs_strategy) :: make_cavgs_master_strategy
-    type(qsys_env) :: qenv
-    type(chash)    :: job_descr
-    integer        :: nthr_master = 1
+    type(qsys_env)      :: qenv
+    type(chash)         :: job_descr
+    integer             :: nthr_master = 1
+    type(part_exchange) :: cavg_parts ! the pass of the parts' class sums, on files: the pass runs once
   contains
     procedure :: apply_defaults => master_apply_defaults
     procedure :: initialize     => master_initialize
@@ -377,14 +382,18 @@ contains
     end subroutine worker_initialize
 
     subroutine worker_execute(self, params, cline)
+        use simple_qsys_resident_lane, only: resident_job_exchange
         class(make_cavgs_worker_strategy), intent(inout) :: self
         type(parameters),                  intent(inout) :: params
         class(cmdline),                    intent(inout) :: cline
+        type(part_exchange), pointer :: exch
         ! the master made the class assignment and the halves and wrote them; a worker reads and verifies
         call setup_evenodd(self%build, params)
         call cavger_prepare_and_assemble(params, self%build)
         ! ---- WORKER TAIL (differs from shmem) ----
-        call cavger_write_contribution(.false.)
+        ! the sums go to the exchange of this part's JOB
+        exch => resident_job_exchange()
+        call cavger_write_contribution(.false., exch)
         call cavger_kill
         ! ------------------------------------------
     end subroutine worker_execute
@@ -458,10 +467,14 @@ contains
         if( .not. associated(self%hooks%run_cavgassemble) )then
             THROW_HARD('make_cavgs_master_strategy: run_cavgassemble hook not set')
         endif
-        call self%qenv%gen_scripts_and_schedule_jobs(self%job_descr, extra_params=params)
+        ! the parts' class sums under their names, stale ones deleted first; every part's published before any is read
+        call begin_contributions(self%cavg_parts, params%nparts, params%ncls, params%box_crop)
+        call self%qenv%gen_scripts_and_schedule_jobs(self%job_descr, extra_params=params, exchange=self%cavg_parts)
+        call self%cavg_parts%seal()
         cline_cavgassemble = cline
-        call self%hooks%run_cavgassemble(cline_cavgassemble, self%nthr_master)
+        call self%hooks%run_cavgassemble(cline_cavgassemble, self%nthr_master, self%cavg_parts)
         call cline_cavgassemble%kill
+        call self%cavg_parts%finish_pass()
     end subroutine master_execute
 
     subroutine master_finalize_run(self, params, cline)
@@ -476,6 +489,7 @@ contains
         type(parameters),                  intent(in)    :: params
         class(cmdline),                    intent(inout) :: cline
         call qsys_cleanup(params)
+        call self%cavg_parts%kill()
         call self%qenv%kill
         call self%job_descr%kill
     end subroutine master_cleanup

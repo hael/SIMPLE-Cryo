@@ -703,7 +703,7 @@ call and rereads the segments they wrote after it. What writes what, as built:
 | `solve2D` | `ptcl2D` at the start (fresh start: after the clustering is deleted; `cls_init=prev`: after the seed partition); `ptcl3D` at the end unless the project holds a valid 3D alignment; `out` after the final class averages. It rereads `cls2D` and `out` after every stage, and `ptcl2D` and `ptcl3D` before the end. |
 | `refine2D`, shared memory | `cls2D` and `cls3D` every iteration (`restore_cavgs_inmem`); `ptcl2D` and `out` at the end of the invocation. |
 | `refine2D`, distributed master | `ptcl2D` once the sample is drawn (the probabilistic modes and the sampled modes under fractional updates), then at iteration finalization; `cls2D`, `cls3D` and `out` after class-average assembly; `out` at the end of the run. Merge and assembly leave particle changes in memory for the owner to publish. |
-| `refine2D` worker | no project segment: its alignment document, sigma2 record file, `cavg_contrib_part<N>.bin` and, under the probabilistic modes, its readout record `prob_readout_part<N>.txt`. |
+| `refine2D` worker | no project segment: its alignment document, sigma2 record file, its class sums into the iteration's exchange (`cavg_contrib_part<N>.bin` on files) and, under the probabilistic modes, its readout record `prob_readout_part<N>.txt`. |
 | `make_cavgs`, shared memory | `ptcl2D` (class remap, halves), then `cls2D` and `out`. |
 | `make_cavgs`, distributed | the master, before the workers start: `ptcl2D` (class remap, expansion, time-series split, halves); the workers: no project segment; the assembly (`run_cavgassemble`): the whole project. |
 | `cavgassemble` | the whole project. |
@@ -871,8 +871,20 @@ Stable 2D workflow artifacts include:
 
 - `prob_readout_part<N>.txt`: one probabilistic part's readout record (counts
   and sums), merged in part order and deleted by the master after the schedule
-- `cavg_contrib_part<N>.bin`: one worker's current-iteration class sums (four
-  unregularized accumulators, centering offsets, populations), accumulated from zero
+- one worker's current-iteration class sums (four unregularized accumulators,
+  centering offsets, populations), accumulated from zero, as one slot of the
+  pass's exchange (`cavg_contrib_layout`, `cavg_sums%publish`). Whoever
+  dispatches the workers owns the pass: it begins it before dispatch, seals
+  it after the schedule, hands it to the assembly (`cavgassemble_exec`, which
+  adds the parts in ascending order) and finishes it after. The distributed
+  `refine2D` with `restore_cavgs=yes` takes the carrier after each iteration's
+  admission (`begin_iteration_cavgs`): shared memory where the parts run on
+  resident lanes, the run has more than one iteration and the room holds it
+  ([resources_policy.md](../resources_policy.md)); files
+  `cavg_contrib_part<N>.bin` otherwise, and always for the distributed
+  `make_cavgs`, whose assembly hook carries the pass. On files the pass deletes
+  the names before dispatch and the files at its end; the private
+  `cavgassemble` program run alone reads them by name and leaves them
 - `cavg_state.bin`: the carried class sums of the run, with `M(c)` per class; no
   part number. Written by an assembly owner (class-average assembly on the
   distributed master, the strategy's shared-memory restoration); the
@@ -905,7 +917,7 @@ For any `solve2D` or `refine2D` change, check:
 - Does the probability table stay batch-bounded in the matcher (the batch's
   rows or candidates released after its draws, no table across batches, no
   file)?
-- Are stale distributed handoffs (the readout records and the class-sum contribution files) removed, while the carried set `cavg_state.bin` is left to its owner?
+- Are stale distributed handoffs (the readout records, the class-sum pass) removed or finished, while the carried set `cavg_state.bin` is left to its owner?
 - Are `startit`, `which_iter`, `extr_iter`, and `endit` semantics preserved?
 - Is `assign_all=yes` treated as a full-assignment coverage guard unless the
   implementation is deliberately changed to missing-only assignment?

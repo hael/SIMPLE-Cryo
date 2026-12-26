@@ -11,7 +11,8 @@ use simple_convergence,             only: convergence
 use simple_matcher_smpl_and_lplims, only: refine2D_requires_full_assignment, all_active_ptcls_2D_assigned, &
     &refine2D_blends_carryover, master_draws_sample2D, sample_ptcls4update2D, adopt_run_seed, sample_ptcls4prob2D
 use simple_eul_prob_tab_utils,      only: merge_prob_readouts
-use simple_cavg_sums,               only: cavg_sums, cavg_contrib_fname, CAVG_SUMS_STATE, CAVG_SUMS_OK
+use simple_cavg_sums,               only: cavg_sums, CAVG_SUMS_STATE, CAVG_SUMS_OK
+use simple_part_exchange,           only: part_exchange
 use simple_classaverager,           only: cavger_commit_carryover, cavger_restore_cavgs, cavger_gen2Dclassdoc, &
     &cavger_write_merged, cavger_write_eo, cavger_kill
 use simple_gui_utils,               only: mrc2jpeg_tiled
@@ -86,6 +87,7 @@ type, extends(refine2D_strategy) :: refine2D_distr_strategy
     type(resource_plan),        allocatable :: plan            ! a planned layout's plan (nparts=0)
     type(qsys_lanes),           pointer     :: lanes => null() ! its lane table, which the controller submits to
     type(refine2D_bench_state), private     :: bench
+    type(part_exchange),        private     :: cavg_parts      ! the iteration's pass of the parts' class sums
   contains
     procedure :: initialize         => distr_initialize
     procedure :: execute_iteration  => distr_execute_iteration
@@ -400,22 +402,44 @@ contains
         call write_resources_plan(params%startit, self%plan%describe(), self%plan%master_threads())
     end subroutine apply_plan
 
-    ! the lanes of iteration iter: as many as its demands fit in the node's headroom now, never more than at the
+    ! the lanes of an iteration: as many as its demands fit in the node's headroom now, never more than at the
     ! start; none stops the run with the estimates, the headroom and the largest term
-    subroutine admit_lanes( self, params, iter )
-        use simple_refine2D_demand,  only: admit_refine2D
-        use simple_resource_records, only: write_resources_plan
+    subroutine admit_lanes( self, params )
+        use simple_refine2D_demand, only: admit_refine2D
         class(refine2D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
-        integer,                        intent(in)    :: iter
         character(len=:), allocatable :: why
         if( admit_refine2D(params, self%plan, why) < 1 )then
             THROW_HARD(why)
         endif
+    end subroutine admit_lanes
+
+    ! iteration iter's admitted lanes, beside the exchange the plan holds, into the lane table the parts read their
+    ! share from; the plan logged and recorded
+    subroutine fill_planned_lanes( self, iter )
+        use simple_resource_records, only: write_resources_plan
+        class(refine2D_distr_strategy), intent(inout) :: self
+        integer,                        intent(in)    :: iter
         call self%plan%fill_lanes(self%lanes)
         write(logfhandle,'(A)') log_item('RESOURCES', self%plan%describe())
         call write_resources_plan(iter, self%plan%describe(), self%plan%master_threads())
-    end subroutine admit_lanes
+    end subroutine fill_planned_lanes
+
+    ! The iteration's pass of the parts' class-sum contributions, after the admission: in shared memory where the parts
+    ! run on resident lanes, the run repeats the pass (more than one iteration) and its backing fits the room beside the
+    ! lanes and the master, or the pool holds it from an earlier pass; on files otherwise, under the parts' names
+    subroutine begin_iteration_cavgs( self, params )
+        use simple_refine2D_demand, only: refine2D_exchange_room
+        use simple_resource_plan,   only: choose_exchange_carrier
+        use simple_shared_memory,   only: shared_memory
+        use simple_cavg_sums,       only: begin_contributions, contributions_bytes
+        class(refine2D_distr_strategy), intent(inout) :: self
+        type(parameters),               intent(in)    :: params
+        type(shared_memory), pointer :: backing
+        call choose_exchange_carrier(self%qenv, contributions_bytes(params%nparts, params%ncls, params%box_crop), &
+            &refine2D_exchange_room(params, self%nthr_master, self%plan), params%maxits > 1, backing, self%plan)
+        call begin_contributions(self%cavg_parts, params%nparts, params%ncls, params%box_crop, backing)
+    end subroutine begin_iteration_cavgs
 
     subroutine distr_execute_iteration( self, params, build, cline, converged )
         use simple_stream_utils, only: terminate_stream
@@ -436,8 +460,11 @@ contains
             self%bench%t_tot = tic()
         endif
         call self%conv%print_iteration(params%which_iter)
-        ! a planned layout admits the lanes this iteration's demands fit in the headroom now
-        if( allocated(self%plan) ) call admit_lanes(self, params, params%which_iter)
+        ! a planned layout admits the lanes this iteration's demands fit in the headroom now; the carrier of the parts'
+        ! class sums follows the admission, and the lanes' shares follow both
+        if( allocated(self%plan) ) call admit_lanes(self, params)
+        if( trim(params%restore_cavgs) == 'yes' ) call begin_iteration_cavgs(self, params)
+        if( allocated(self%plan) ) call fill_planned_lanes(self, params%which_iter)
         ! Update job description
         call cline%set('nparts',     params%nparts)
         call cline%set('startit',    params%startit)
@@ -493,7 +520,8 @@ contains
         if( L_BENCH_GLOB ) self%bench%t = tic()
         call self%qenv%gen_scripts_and_schedule_jobs(self%job_descr, &
                                                      algnfbody=string(ALGN_FBODY), &
-                                                     extra_params=params)
+                                                     extra_params=params, &
+                                                     exchange=self%cavg_parts)
         if( L_BENCH_GLOB ) self%bench%rt_search = toc(self%bench%t)
         call terminate_stream(params, 'SIMPLE_DISTR_REFINE2D HARD STOP 1')
         if( l_full_update )then
@@ -515,10 +543,12 @@ contains
         endif
         if( params%l_prob_align_mode ) call merge_prob_readouts(params%nparts, params%numlen, params%prob_beta)
         if( L_BENCH_GLOB ) self%bench%rt_merge = toc(self%bench%t)
-        ! Assemble class averages
+        ! Assemble class averages from the parts' sums, every part's published before any is read; the pass ends after
         if( trim(params%restore_cavgs) .eq. 'yes' )then
             if( L_BENCH_GLOB ) self%bench%t = tic()
-            call run_distributed_cavg_assembly(params, build, cline, self%nthr_master)
+            call self%cavg_parts%seal()
+            call run_distributed_cavg_assembly(params, build, cline, self%nthr_master, self%cavg_parts)
+            call self%cavg_parts%finish_pass()
             if( L_BENCH_GLOB ) self%bench%rt_cavg = toc(self%bench%t)
         endif
         ! Sigma2 consolidation
@@ -576,6 +606,7 @@ contains
         class(refine2D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
         type(qsys_lanes), pointer :: lanes_none
+        call self%cavg_parts%kill()
         call self%qenv%kill()
         call qsys_cleanup(params)
         call self%job_descr%kill
@@ -777,14 +808,10 @@ contains
         call refs_sc%kill
     end subroutine init_refine2D_refs
 
+    ! the parts' stale readouts; the class-sum contributions are the iteration's pass's, the carried set stays
     subroutine cleanup_distributed_iteration_artifacts( params )
         type(parameters), intent(in) :: params
-        integer :: ipart
         call del_files('prob_readout_part', params%nparts, ext='.txt')
-        ! stale current-iteration class-sum contributions; the carried set stays
-        do ipart = 1, params%nparts
-            call del_file(cavg_contrib_fname(ipart))
-        enddo
     end subroutine cleanup_distributed_iteration_artifacts
 
     ! A refine2D iteration that blends carried class sums needs a usable carried set: one
@@ -805,16 +832,18 @@ contains
         if( l_full ) write(logfhandle,'(A)') '>>> REFINE2D: NO USABLE CARRIED CLASS SUMS; THIS ITERATION IS A FULL UPDATE'
     end function carryover_needs_full_update
 
-    ! class-average assembly on the distributed master's parameters and builder: the master's cls2D, cls3D, out and
-    ! particle field are updated in memory and those segments written; the master's thread count
-    subroutine run_distributed_cavg_assembly( params, build, cline, nthr_master )
+    ! class-average assembly on the distributed master's parameters and builder from the parts' sums in exchange (the
+    ! iteration's sealed pass): the master's cls2D, cls3D, out and particle field are updated in memory and those
+    ! segments written; the master's thread count
+    subroutine run_distributed_cavg_assembly( params, build, cline, nthr_master, exchange )
         use simple_cavgassemble_strategy, only: cavgassemble_exec
         use simple_stream_utils,          only: terminate_stream
         !$ use omp_lib,                   only: omp_get_max_threads, omp_set_num_threads
-        type(parameters), intent(inout) :: params
-        type(builder),    intent(inout) :: build
-        type(cmdline),    intent(inout) :: cline
-        integer,          intent(in)    :: nthr_master
+        type(parameters),    intent(inout) :: params
+        type(builder),       intent(inout) :: build
+        type(cmdline),       intent(inout) :: cline
+        integer,             intent(in)    :: nthr_master
+        type(part_exchange), intent(inout) :: exchange
         type(cmdline) :: cline_cavgassemble
         integer       :: nthr_here, nthr_glob_here
         params%refs      = refine2D_cavgs_fname(params%which_iter, MRC_EXT)
@@ -832,7 +861,7 @@ contains
         !$ nthr_here   = omp_get_max_threads()
         nthr_glob_here = nthr_glob
         ! the previous iteration's class FRCs for the even/odd low-resolution averaging, as in shared memory
-        call cavgassemble_exec(params, build, cline_cavgassemble, 0._dp, nthr_master, prev_frcs=.true.)
+        call cavgassemble_exec(params, build, cline_cavgassemble, 0._dp, nthr_master, prev_frcs=.true., exchange=exchange)
         !$ call omp_set_num_threads(nthr_here)
         nthr_glob = nthr_glob_here
         ! the segments assembly changed: the class documents, the outputs and the particles' res

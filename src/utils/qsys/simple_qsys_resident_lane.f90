@@ -1,17 +1,19 @@
 !@descr: the lane side of a resident lane: READY, every JOB run by the caller's handler and answered by DONE, then STOP or EOF
-! A lane is started with '--resident <lane> <master pid>', its JOB pipe as descriptor 3 and its DONE pipe as 4. Before
-! READY it ignores SIGINT and SIGHUP, keeps its pipes from the programs a part starts and starts a watchdog ending it once the
-! master is no longer its parent, even inside a part. Every job starts from the lane's starting random state, with
-! SIMPLE_SEED only when the JOB carries a seed, reads the JOB's allocation record while it runs and gives the part's
-! freed memory back to the system before its DONE; a command the private parser cannot take is answered REJECTED unrun,
-! and a part that returns without declaring itself finished UNDECLARED.
+! Started with '--resident <lane> <master pid>' and descriptors 3 (JOB), 4 (DONE) and 5 (exchange), a lane ignores SIGINT
+! and SIGHUP and ends with its master (a watchdog). A job starts from the lane's starting random state, with SIMPLE_SEED
+! only from its JOB, reads its allocation record and maps a shared exchange's backing for itself alone, unmapped before
+! DONE. Unrun: REJECTED for a command the private parser cannot take, NO_EXCHANGE for a backing that cannot be mapped;
+! UNDECLARED for a part that returns without declaring itself finished.
 module simple_qsys_resident_lane
 use, intrinsic :: iso_c_binding,   only: c_int, c_funptr
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_posix,                  only: c_signal, c_getpid, c_close, SIGINT, SIGHUP
 use simple_defs_qsys,              only: RESIDENT_LANE_FD_IN, RESIDENT_LANE_FD_OUT, RESIDENT_MAX_FRAME_BYTES,&
     &RESIDENT_PARENT_CHECK_MS, RESIDENT_ORPHAN_EXIT_CODE, RESIDENT_FRAME_JOB, RESIDENT_FRAME_REST, RESIDENT_FRAME_STOP,&
-    &RESIDENT_JOB_OK, RESIDENT_JOB_REJECTED, RESIDENT_JOB_UNDECLARED
+    &RESIDENT_JOB_OK, RESIDENT_JOB_REJECTED, RESIDENT_JOB_UNDECLARED, RESIDENT_JOB_NO_EXCHANGE, RESIDENT_LANE_FD_EXCH,&
+    &RESIDENT_EXCH_WAIT_MS
+use simple_shared_memory,          only: shared_memory
+use simple_part_exchange,          only: part_exchange
 use simple_framed_pipe,            only: framed_pipe, FRAME_OK, FRAME_NONE, FRAME_EOF, SEND_OK
 use simple_qsys_resident_frame,    only: qsys_resident_frame, DECODE_OK
 use simple_forked_process,         only: sig_ign
@@ -21,6 +23,7 @@ use simple_syslib,                 only: fd_set_cloexec, parent_watchdog_start, 
 implicit none
 
 public :: qsys_resident_lane, resident_job_handler, resident_rest_handler, in_resident_lane, resident_job_allocation
+public :: resident_job_exchange
 public :: declare_resident_part_finished
 public :: LANE_EXIT_OK, LANE_EXIT_USAGE, LANE_EXIT_CHANNEL
 private
@@ -30,9 +33,12 @@ integer, parameter :: LANE_EXIT_USAGE   = 2 ! no '--resident <lane> <master pid>
 integer, parameter :: LANE_EXIT_CHANNEL = 3 ! a truncated, malformed or unexpected frame, or a DONE that could not be sent
 
 ! the allocation record of the JOB this lane process runs: a part reaches its JOB only through its process
-character(len=:), allocatable, save :: job_alloc
+character(len=:),    allocatable, save :: job_alloc
 ! whether the part of the JOB this lane process runs declared itself finished
-logical,          save              :: job_declared = .false.
+logical,             save              :: job_declared = .false.
+! the exchange of the JOB this lane process runs and the backing it maps for it; files outside such a JOB
+type(shared_memory), target, save      :: job_backing
+type(part_exchange), target, save      :: job_exchange
 
 abstract interface
     ! runs the JOB of frame and sets status (RESIDENT_JOB_OK when it ran); a part that fails ends the process. A part
@@ -101,6 +107,8 @@ contains
         if( rc /= 0 ) return
         rc = fd_set_cloexec(int(RESIDENT_LANE_FD_OUT, c_int))
         if( rc /= 0 ) return
+        ! the exchange socket, where the pool gave one
+        rc = fd_set_cloexec(int(RESIDENT_LANE_FD_EXCH, c_int))
         rc = parent_watchdog_start(int(self%master_pid, c_int), int(RESIDENT_PARENT_CHECK_MS, c_int),&
             &int(RESIDENT_ORPHAN_EXIT_CODE, c_int))
         if( rc /= 0 )then
@@ -161,12 +169,16 @@ contains
             gpu_cached = -1_int64
             job_alloc    = job%get_allocation()
             job_declared = .false.
-            if( job%command_fits() )then
+            if( .not. job%command_fits() )then
+                job_status = RESIDENT_JOB_REJECTED
+            else if( .not. adopt_job_exchange(job) )then
+                job_status = RESIDENT_JOB_NO_EXCHANGE
+            else
                 call handler(job, job_status, gpu_active, gpu_cached)
                 if( job_status == RESIDENT_JOB_OK .and. .not. job_declared ) job_status = RESIDENT_JOB_UNDECLARED
-            else
-                job_status = RESIDENT_JOB_REJECTED
             endif
+            call job_exchange%kill()
+            call job_backing%kill()
             deallocate(job_alloc)
             t_return = monotonic_ns()
             ! what the part freed goes back to the system before DONE, for the master's steps and the next part
@@ -177,7 +189,7 @@ contains
                 &t_release, gpu_active, gpu_cached)
             if( self%chan%send_frame(done%encode()) /= SEND_OK ) exit
             if( job_status /= RESIDENT_JOB_OK .and. job_status /= RESIDENT_JOB_REJECTED .and.&
-                &job_status /= RESIDENT_JOB_UNDECLARED ) exit
+                &job_status /= RESIDENT_JOB_UNDECLARED .and. job_status /= RESIDENT_JOB_NO_EXCHANGE ) exit
         enddo
         call job%kill()
         call done%kill()
@@ -202,6 +214,32 @@ contains
     subroutine declare_resident_part_finished()
         job_declared = .true.
     end subroutine declare_resident_part_finished
+
+    ! the exchange of the part this process runs: a resident lane's JOB's shared exchange, mapped for that JOB; on
+    ! files in every other case (a JOB without one, a script's part, a part called in its master's process)
+    function resident_job_exchange() result( exch )
+        type(part_exchange), pointer :: exch
+        exch => job_exchange
+    end function resident_job_exchange
+
+    ! the backing of the JOB's shared exchange from the exchange socket (keyed by the JOB's pass and part) and the
+    ! exchange adopted on it; .true. as well for a JOB without one, which runs on files
+    logical function adopt_job_exchange( job ) result( ok )
+        class(qsys_resident_frame), intent(in) :: job
+        type(shared_memory), pointer     :: backing
+        character(len=:),    allocatable :: text
+        call job_exchange%kill()
+        call job_backing%kill()
+        ok   = .true.
+        text = job%get_exchange()
+        if( len_trim(text) == 0 ) return
+        call job_backing%receive(RESIDENT_LANE_FD_EXCH, job%get_pass_id(), int(job%get_part(), int64), RESIDENT_EXCH_WAIT_MS,&
+            &ok)
+        if( .not. ok ) return
+        backing => job_backing
+        call job_exchange%adopt(text, backing, ok)
+        if( .not. ok ) call job_backing%kill()
+    end function adopt_job_exchange
 
     ! the allocation record, as text, of the part this resident lane runs; blank outside a part or without one
     function resident_job_allocation() result( alloc )

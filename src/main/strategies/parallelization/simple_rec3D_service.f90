@@ -11,7 +11,8 @@ use simple_cmdline,          only: cmdline
 use simple_qsys_env,         only: qsys_env
 use simple_gpu_open,         only: parts_mlx_key
 use simple_refine3D_fnames,  only: refine3D_fsc_fname, refine3D_state_vol_fname
-use simple_rec3D_exec,       only: rec3D_worker_exec, remove_rec_raw_files, filter_rec_nonuniform_maps
+use simple_rec3D_exec,       only: rec3D_worker_exec, begin_rec_parts, filter_rec_nonuniform_maps
+use simple_part_exchange,    only: part_exchange
 use simple_rec3D_master,     only: rec3D_master_exec, rec_assemble_bench, write_rec_assemble_bench
 use simple_state_weight_set, only: state_weight_set, STATE_WEIGHTS_KIND_PARTITION
 implicit none
@@ -214,11 +215,13 @@ contains
         class(cmdline),       intent(inout) :: cline
         type(rec3D_request),  intent(in)    :: request
         type(state_weight_set) :: wset
+        type(part_exchange)    :: exch
         logical                :: l_set, l_table
         l_set   = request%weights == REC3D_WEIGHTS_SET
         l_table = request%weights == REC3D_WEIGHTS_TABLE
         if( l_set ) call wset%new(build%spproj, build%spproj_field)
-        call remove_rec_raw_files(params%nstates, params%nparts, params%numlen)
+        ! a single reconstruction's parts publish to files
+        call begin_rec_parts(params, exch)
         if( l_set )then
             call rec3D_worker_exec(params, build, cline, request%pinds, wset)
         else if( l_table )then
@@ -226,7 +229,10 @@ contains
         else
             call rec3D_worker_exec(params, build, cline, request%pinds)
         endif
-        call assemble_rec(params, build, cline, request%output == REC3D_OUTPUT_DELIVERED .and. .not. cline%defined('part'))
+        call exch%seal()
+        call assemble_rec(params, build, cline, request%output == REC3D_OUTPUT_DELIVERED .and. .not. cline%defined('part'), &
+            &exch)
+        call exch%kill()
         call wset%kill
     end subroutine execute_inproc
 
@@ -237,8 +243,10 @@ contains
         type(builder),        intent(inout) :: build
         class(cmdline),       intent(inout) :: cline
         type(rec3D_request),  intent(in)    :: request
-        type(string) :: pindfile
-        call remove_rec_raw_files(params%nstates, params%nparts, params%numlen)
+        type(part_exchange) :: exch
+        type(string)        :: pindfile
+        ! a single reconstruction's parts publish to files
+        call begin_rec_parts(params, exch)
         call write_pinds(request%pinds)
         pindfile = simple_abspath(PINDS_FNAME)
         call self%job_descr%set('pindfile', pindfile%to_char())
@@ -246,30 +254,34 @@ contains
         call self%job_descr%delete('pindfile')
         call del_file(PINDS_FNAME)
         call pindfile%kill
-        call assemble_rec(params, build, cline, request%output == REC3D_OUTPUT_DELIVERED .and. .not. cline%defined('part'))
+        call exch%seal()
+        call assemble_rec(params, build, cline, request%output == REC3D_OUTPUT_DELIVERED .and. .not. cline%defined('part'), &
+            &exch)
+        call exch%kill()
     end subroutine execute_queue
 
-    ! The PCG master: reduce the parts' raw accumulators and solve; with nonuniform filtering also the
-    ! NU competition and the matching low-pass handoff, so the outputs equal a refinement iteration's.
+    ! The PCG master: reduce the parts' raw contributions of the sealed pass exch and solve; with nonuniform filtering
+    ! also the NU competition and the matching low-pass handoff, so the outputs equal a refinement iteration's.
     ! Appends the master's REC_ASSEMBLE bench record (L_BENCH_GLOB)
-    subroutine assemble_rec( params, build, cline, delivered )
-        type(parameters), intent(inout) :: params
-        type(builder),    intent(inout) :: build
-        class(cmdline),   intent(inout) :: cline
-        logical,          intent(in)    :: delivered
+    subroutine assemble_rec( params, build, cline, delivered, exch )
+        type(parameters),    intent(inout) :: params
+        type(builder),       intent(inout) :: build
+        class(cmdline),      intent(inout) :: cline
+        logical,             intent(in)    :: delivered
+        type(part_exchange), intent(inout) :: exch
         real, allocatable :: nu_align_lps(:)
         type(rec_assemble_bench) :: bench
         integer(timer_int_kind)  :: t_tot, t_handoff
         if( L_BENCH_GLOB ) t_tot = tic()
         if( params%l_nonuniform )then
             allocate(nu_align_lps(params%nstates), source=0.0)
-            call rec3D_master_exec(params, build, cline, bench, delivered, nu_align_lps=nu_align_lps)
+            call rec3D_master_exec(params, build, cline, bench, delivered, nu_align_lps=nu_align_lps, exchange=exch)
             if( L_BENCH_GLOB ) t_handoff = tic()
             call filter_rec_nonuniform_maps(params, build, nu_align_lps)
             if( L_BENCH_GLOB ) bench%rt_nu_handoff = toc(t_handoff)
             deallocate(nu_align_lps)
         else
-            call rec3D_master_exec(params, build, cline, bench, delivered)
+            call rec3D_master_exec(params, build, cline, bench, delivered, exchange=exch)
         endif
         if( L_BENCH_GLOB )then
             bench%rt_tot = toc(t_tot)

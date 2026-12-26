@@ -243,8 +243,9 @@ contains
     ! DISTRIBUTED PAIRED WORKER: one relaunch per master iteration. Loads BOTH
     ! fits' metas and bases (per-fit namespaces), splits this worker's fromp/top shard by the
     ! ONE mod-4 rule and runs the engine for one iteration keyed to the master's global stamp:
-    ! the same shared E-step pass the shared-memory master runs, then one shared-codec part carrying both
-    ! fits' accumulator blocks. No master tail runs here (the engine returns on a worker).
+    ! the same shared E-step pass the shared-memory master runs, then one part carrying both fits'
+    ! accumulator blocks, published through the round's exchange. No master tail runs here (the engine
+    ! returns on a worker).
     subroutine run_flex_pca_paired_worker( params, build, plane_store, rec_env, sel, it_stamp, niters_stamp, rounds, pass )
         class(flex_gpu_pass), optional, target, intent(inout) :: pass
         type(flex_selection),                   intent(in)    :: sel

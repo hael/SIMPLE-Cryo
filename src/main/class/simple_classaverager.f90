@@ -7,6 +7,7 @@ use simple_ctf,             only: ctf
 use simple_euclid_sigma2,   only: euclid_sigma2
 use simple_image,           only: image
 use simple_parameters,      only: parameters
+use simple_part_exchange,   only: part_exchange
 use simple_memoize_ft_maps
 use simple_fftw3
 use simple_ftiter
@@ -350,15 +351,18 @@ interface
     module subroutine cavger_read_all()
     end subroutine cavger_read_all
 
-    module subroutine cavger_write_contribution( l_frac )
-        logical, intent(in) :: l_frac
+    module subroutine cavger_write_contribution( l_frac, exch, rt_convert, rt_publish )
+        logical,              intent(in)    :: l_frac
+        class(part_exchange), intent(inout) :: exch
+        real(dp), optional,   intent(out)   :: rt_convert, rt_publish
     end subroutine cavger_write_contribution
 
     module subroutine cavger_commit_carryover( l_frac )
         logical, intent(in) :: l_frac
     end subroutine cavger_commit_carryover
 
-    module subroutine cavger_assemble_sums_from_parts
+    module subroutine cavger_assemble_sums_from_parts( exch )
+        class(part_exchange), intent(inout) :: exch
     end subroutine cavger_assemble_sums_from_parts
 
     module subroutine cavger_pad_carried_sums( box_crop, smpd_crop )

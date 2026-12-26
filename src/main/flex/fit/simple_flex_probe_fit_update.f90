@@ -388,7 +388,7 @@ contains
         ! MCFA: one basis, K latent Gaussians (Baek et al., IEEE TPAMI 2010); K=1 is plain PPCA EM.
         fit%spec%kmix   = COV_EM_MIX
         fit%spec%l_mix_req = fit%spec%kmix >= 1
-        ! the MCFA accumulators and a bounded latent subsample (mcfa_init's seed) ride in the probe part files
+        ! the MCFA accumulators and a bounded latent subsample (mcfa_init's seed) ride in the probe parts
         fit%spec%n_mix_warm = 1
         fit%history%l_mix_active = .false.
         fit%history%l_mix_used   = .false.

@@ -74,7 +74,9 @@ contains
 
     ! One part per lane. A rank can decrease during the fit. Size at the
     ! requested rank and the full fitting band, including the final joint pass.
-    subroutine plan_flex( params, allowed, pinds, eo, rank, states, request, plan, worker, master, nsym )
+    ! nlanes: a given layout's lanes, the only count tried, sized on the route the
+    ! allowance offers whatever mlx requires (the host room beside them is the question)
+    subroutine plan_flex( params, allowed, pinds, eo, rank, states, request, plan, worker, master, nsym, nlanes )
         use simple_flex_pca_coupled_op,           only: flex_lattice_shape
         use simple_flex_pca_polar,                only: polar_split, polar_samples, polar_exact_samples
         use simple_flex_probe_fit,                only: COV_EM_MIX, cov_polar_ndir
@@ -85,10 +87,10 @@ contains
         integer,             intent(in)    :: pinds(:), eo(:), rank, states, request
         type(resource_plan), intent(inout) :: plan
         type(demand),        intent(inout) :: worker, master
-        integer, optional,   intent(in)    :: nsym
+        integer, optional,   intent(in)    :: nsym, nlanes
         type(flex_round_shape) :: shape, base
         type(demand)           :: d
-        integer                :: n, team, halves(2), rows(2), band(2), split, i, box, nrows
+        integer                :: n, team, halves(2), rows(2), band(2), split, i, box, nrows, nfirst, nlast
         integer(int64)         :: largest, paired, device_peak, buffer_peak, solve_peak, solve_buffer, solve_room
         real                   :: smpd
         logical                :: ok, gpu, solve_ok, strict
@@ -128,7 +130,7 @@ contains
             base%delivery = assembly_bytes(params,box)
         endif
         ! Only an allowance surveyed for the requested route can offer a GPU.
-        strict = params%mlx == 'yes'
+        strict = params%mlx == 'yes' .and. .not. present(nlanes)
         gpu = allowed%gpus() > 0
         if( strict .and. .not.gpu )then
             call plan%refuse(PLAN_NO_MEMORY,'mlx=yes requires a usable GPU with custom kernels')
@@ -155,7 +157,13 @@ contains
       contains
         subroutine try_layouts
             call plan%refuse(PLAN_NO_MEMORY,'no FLEX lane fits the core allowance')
-            do n = min(most_lanes(allowed,request),size(pinds)), 1, -1
+            nfirst = min(most_lanes(allowed,request),size(pinds))
+            nlast  = 1
+            if( present(nlanes) )then
+                nfirst = nlanes
+                nlast  = nlanes
+            endif
+            do n = nfirst, nlast, -1
                 if( .not. flex_partition_valid(pinds,eo,n,rows,why) ) cycle
                 team = allowed%team(n)
                 if( request > 0 ) team = request
@@ -195,6 +203,7 @@ contains
                     shape%fit%rows = rows
                     if( i == 1 ) shape%fit(1)%rows = nrows
                     call consider('worker',worker)
+                    call consider('write',worker)
                     if( gpu .and. ok )then
                         device_peak = max(device_peak,d%device_bytes(MAXIMGBATCHSZ))
                         buffer_peak = max(buffer_peak,largest)
@@ -399,7 +408,6 @@ contains
                         call d%add_host(tag//'polar scratch',bank_thread,DEMAND_PER_THREAD)
                     endif
                 else
-                    if( interval == 'fold' ) transient = max(transient,b%reader)
                     if( shape%nfits == 2 .and. (solve .or. shape%iter > 1) ) &
                         &call d%add_host(tag//'merge stash',b%packed,DEMAND_FIXED)
                     if( .not. solve ) cycle
@@ -418,6 +426,10 @@ contains
             end associate
         end do
         if( interval == 'setup' ) transient = flex_prepare_bytes(shape%crop)
+        ! the slot of a part's fits: a worker's while it publishes, one part's at a time while the master folds (a private
+        ! copy on files)
+        if( interval == 'write' ) call d%add_host('part slot',part_slot_bytes(shape),DEMAND_FIXED)
+        if( interval == 'fold' ) transient = max(transient,part_slot_bytes(shape))
         if( gpu .and. worker )then
             call d%add_host('lists and transfer workspace',max(model_peak,byte_sum(row_peak,max(tile,fetch))),DEMAND_FIXED)
             call d%add_device('two insertion slots',insertion,DEMAND_FIXED)
@@ -432,6 +444,25 @@ contains
         if( shape%idle > 0 ) call d%add_host('idle pool',shape%idle,DEMAND_FIXED)
         ok = max(d%host_bytes(MAXIMGBATCHSZ,shape%team),d%device_bytes(MAXIMGBATCHSZ)) < huge(0_int64)
     end subroutine build_flex_demand
+
+    ! the bytes of a slot of a part of shape's fits, at their rows, with the warm-up latents where a fit has a mixture
+    integer(int64) function part_slot_bytes( shape )
+        use simple_part_layout,        only: part_layout
+        use simple_flex_pca_fit_types, only: add_probe_fit_fields, PROBE_PART_FAMILY
+        type(flex_round_shape), intent(in) :: shape
+        type(part_layout) :: layout
+        integer           :: i, npairs
+        call layout%new(PROBE_PART_FAMILY)
+        do i = 1, shape%nfits
+            associate( s=>shape%fit(i) )
+                npairs = s%rank * (s%rank + 1) / 2
+                call add_probe_fit_fields(layout, i, s%rank, s%rows, s%mixture, s%mixture > 0, [npairs,s%slots], &
+                    &[s%rank,s%slots])
+            end associate
+        end do
+        part_slot_bytes = max(0_int64, layout%slot_bytes())
+        call layout%kill
+    end function part_slot_bytes
 
     integer(int64) function flex_current_bytes()
         flex_current_bytes = get_current_footprint_bytes()

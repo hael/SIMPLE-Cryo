@@ -21,7 +21,7 @@ private
 
 public :: flex_fit_bytes, flex_host_storage
 public :: flex_fit, flex_fit_spec, flex_fit_model, flex_fit_history, flex_fit_mstep, flex_fit_diag, flex_fit_iter
-public :: flex_probe_part, probe_part_borrow, probe_part_restore
+public :: flex_probe_part, probe_part_borrow, probe_part_restore, add_probe_fit_fields, PROBE_PART_FAMILY
 public :: xfsc_ctx_t
 public :: cleanup_plane
 
@@ -98,10 +98,19 @@ type :: flex_fit_iter
     procedure :: kill => flex_fit_iter_kill
 end type flex_fit_iter
 
+! A part's slot in the parts' exchange holds its one or two fits in fit order (add_probe_fit_fields): fit f's fields
+! are at PROBE_FIELDS*(f-1) plus the ids below; PF_META holds the iteration, the fit, the rank, the valid rows, the
+! rows, the mixture size and the shapes of the packed kernels and right-hand sides
+integer, parameter :: PROBE_PART_FAMILY = 4
+integer, parameter :: PROBE_FIELDS      = 16
+integer, parameter :: PF_META = 1, PF_ROWS = 2, PF_GAMMA = 3, PF_NLL = 4, PF_MIX_SR = 5, PF_MIX_SM = 6, PF_MIX_SMM = 7, &
+    &PF_MIX_SAI = 8, PF_WARM = 9, PF_KPK_E = 10, PF_KPK_O = 11, PF_RPK_E = 12, PF_RPK_O = 13
+integer, parameter :: PF_NMETA = 10
+
 ! One probe iteration's distributed payload: what a worker ships and a master folds. NOT fit
 ! state: Gamma, the packed pair kernels and right-hand sides and the mixture buffers are BORROWED
-! from the fit around the codec call (probe_part_borrow / probe_part_restore, by move_alloc,
-! never a copy) so the value describes exactly what the codec reads or writes.
+! from the fit around the publication and the fold (probe_part_borrow / probe_part_restore, by
+! move_alloc, never a copy) so the value describes exactly what a part's slot holds.
 type :: flex_probe_part
     integer               :: ncomp          = 0, nval = 0
     real(dp)              :: nll_sum = 0.d0
@@ -114,7 +123,10 @@ type :: flex_probe_part
     integer               :: nrows = 0, iteration = 0, fit_id = 0
     logical               :: l_mix_borrowed = .false. ! restore returns the mixture buffers to the fit
   contains
-    procedure :: kill => probe_part_kill
+    procedure :: add_fields  => probe_part_add_fields
+    procedure :: publish_fit => probe_part_publish_fit
+    procedure :: add_fit     => probe_part_add_fit
+    procedure :: kill        => probe_part_kill
 end type flex_probe_part
 
 ! One probe EM fit (the paired engine's per-fit state, composed). The pieces own their
@@ -157,7 +169,7 @@ type :: xfsc_ctx_t
 end type xfsc_ctx_t
 
 type :: flex_host_storage
-    integer(int64) :: model, selection, warm, packed, accum, batch, thread, statistics, reader, cluster, fold_slots
+    integer(int64) :: model, selection, warm, packed, accum, batch, thread, statistics, cluster, fold_slots
 end type flex_host_storage
 
 contains
@@ -186,8 +198,6 @@ contains
             b%statistics = b%statistics+sums+8*(2*k*k+2*k*m+3*m)
             b%thread = b%thread+sums+8*(k+k*m+2*m)
         endif
-        ! The reader returns indices and borrows z. The Gram and RHS blocks are read in succession.
-        b%reader = 4_int64*rows+8*k+max(sums,8*pairs*slots,16*k*slots)
         b%cluster = 2*b%warm+8_int64*rows+8*(k*k+m*k)
         b%fold_slots = 4*(expanded+1_int64)
     end function flex_fit_bytes
@@ -406,6 +416,206 @@ contains
             part%l_mix_borrowed = .false.
         endif
     end subroutine probe_part_restore
+
+    ! The fields of fit ifit in a part's slot: rank K, nrows rows, a mixture of size M (0: none), the warm-up latents
+    ! of the rows with l_warm, packed kernels and right-hand sides of shapes kshape and rshape for each half
+    subroutine add_probe_fit_fields( layout, ifit, rank, nrows, mixture, l_warm, kshape, rshape )
+        use simple_part_layout, only: part_layout, PX_I4, PX_R4, PX_R8, PX_C4
+        class(part_layout), intent(inout) :: layout
+        integer,            intent(in)    :: ifit, rank, nrows, mixture, kshape(2), rshape(2)
+        logical,            intent(in)    :: l_warm
+        integer(int64) :: k, m, r, nk, nr
+        integer        :: b
+        b  = PROBE_FIELDS * (ifit - 1)
+        k  = int(rank, int64)
+        m  = int(mixture, int64)
+        r  = int(nrows, int64)
+        nk = int(kshape(1), int64) * int(kshape(2), int64)
+        nr = int(rshape(1), int64) * int(rshape(2), int64)
+        call layout%add(b + PF_META,  PX_I4, int(PF_NMETA, int64))
+        call layout%add(b + PF_ROWS,  PX_I4, r)
+        call layout%add(b + PF_GAMMA, PX_R8, k)
+        call layout%add(b + PF_NLL,   PX_R8, 1_int64)
+        if( mixture > 0 )then
+            call layout%add(b + PF_MIX_SR,  PX_R8, m)
+            call layout%add(b + PF_MIX_SM,  PX_R8, k * m)
+            call layout%add(b + PF_MIX_SMM, PX_R8, k * k * m)
+            call layout%add(b + PF_MIX_SAI, PX_R8, k * k)
+        endif
+        if( l_warm ) call layout%add(b + PF_WARM, PX_R8, r * k)
+        call layout%add(b + PF_KPK_E, PX_R4, nk)
+        call layout%add(b + PF_KPK_O, PX_R4, nk)
+        call layout%add(b + PF_RPK_E, PX_C4, nr)
+        call layout%add(b + PF_RPK_O, PX_C4, nr)
+    end subroutine add_probe_fit_fields
+
+    ! the fields of this part's fit ifit in a part's slot of nrows rows of the fit, at the sums it holds
+    subroutine probe_part_add_fields( self, layout, ifit, nrows )
+        use simple_part_layout, only: part_layout
+        class(flex_probe_part), intent(in)    :: self
+        class(part_layout),     intent(inout) :: layout
+        integer,                intent(in)    :: ifit, nrows
+        integer :: mixture
+        if( .not. (allocated(self%kpk_e) .and. allocated(self%rpk_e)) ) THROW_HARD('a probe part without packed sums')
+        mixture = 0
+        if( allocated(self%mix_sr) ) mixture = size(self%mix_sr)
+        call add_probe_fit_fields(layout, ifit, self%ncomp, nrows, mixture, allocated(self%z_warm), shape(self%kpk_e), &
+            &shape(self%rpk_e))
+    end subroutine probe_part_add_fields
+
+    ! A worker's fit ifit into its part's slot (built by add_fields at its own rows): the identity, the rows'
+    ! particle ids, the Gamma, likelihood and mixture sums, the warm-up latents and the packed sums
+    subroutine probe_part_publish_fit( self, slot, ifit )
+        use simple_part_exchange, only: part_slot
+        class(flex_probe_part), intent(in)    :: self
+        class(part_slot),       intent(inout) :: slot
+        integer,                intent(in)    :: ifit
+        integer,  pointer :: meta(:), rows(:)
+        real(dp), pointer :: v(:), v2(:,:), v3(:,:,:)
+        real,     pointer :: kv(:), kv2(:,:)
+        complex,  pointer :: rv(:), rv2(:,:)
+        integer :: b, mixture
+        b = PROBE_FIELDS * (ifit - 1)
+        mixture = 0
+        if( allocated(self%mix_sr) ) mixture = size(self%mix_sr)
+        meta => slot%i4(b + PF_META)
+        meta =  [self%iteration, self%fit_id, self%ncomp, self%nval, size(self%pinds), mixture, shape(self%kpk_e), &
+            &shape(self%rpk_e)]
+        rows => slot%i4(b + PF_ROWS)
+        rows =  self%pinds
+        v    => slot%r8(b + PF_GAMMA)
+        v    =  self%gam_sum
+        v    => slot%r8(b + PF_NLL)
+        v(1) =  self%nll_sum
+        if( mixture > 0 )then
+            v  => slot%r8(b + PF_MIX_SR)
+            v  =  self%mix_sr
+            v  => slot%r8(b + PF_MIX_SM)
+            v2(1:size(self%mix_sm,1),1:size(self%mix_sm,2)) => v
+            v2 =  self%mix_sm
+            v  => slot%r8(b + PF_MIX_SMM)
+            v3(1:size(self%mix_smm,1),1:size(self%mix_smm,2),1:size(self%mix_smm,3)) => v
+            v3 =  self%mix_smm
+            v  => slot%r8(b + PF_MIX_SAI)
+            v2(1:size(self%mix_sainv,1),1:size(self%mix_sainv,2)) => v
+            v2 =  self%mix_sainv
+        endif
+        if( allocated(self%z_warm) )then
+            if( size(self%z_warm,1) /= size(self%pinds) ) THROW_HARD('probe latent row mismatch')
+            v  => slot%r8(b + PF_WARM)
+            v2(1:size(self%z_warm,1),1:size(self%z_warm,2)) => v
+            v2 =  self%z_warm
+        endif
+        kv  => slot%r4(b + PF_KPK_E)
+        kv2(1:size(self%kpk_e,1),1:size(self%kpk_e,2)) => kv
+        kv2 =  self%kpk_e
+        kv  => slot%r4(b + PF_KPK_O)
+        kv2(1:size(self%kpk_o,1),1:size(self%kpk_o,2)) => kv
+        kv2 =  self%kpk_o
+        rv  => slot%c4(b + PF_RPK_E)
+        rv2(1:size(self%rpk_e,1),1:size(self%rpk_e,2)) => rv
+        rv2 =  self%rpk_e
+        rv  => slot%c4(b + PF_RPK_O)
+        rv2(1:size(self%rpk_o,1),1:size(self%rpk_o,2)) => rv
+        rv2 =  self%rpk_o
+    end subroutine probe_part_publish_fit
+
+    ! Adds the next part's fit ifit from its slot to these sums: its identity checked against this fit (iteration, fit,
+    ! rank, mixture size, kernel and right-hand side shapes), its rows against the next rows of this fit's order; its
+    ! valid count, Gamma, likelihood, mixture statistics and packed sums added, its warm-up latents copied to its rows
+    subroutine probe_part_add_fit( self, slot, ifit )
+        use simple_part_exchange, only: part_slot
+        class(flex_probe_part), intent(inout) :: self
+        class(part_slot),       intent(inout) :: slot
+        integer,                intent(in)    :: ifit
+        integer,  pointer :: meta(:), rows(:)
+        real(dp), pointer :: v(:), v2(:,:), v3(:,:,:)
+        real,     pointer :: kv(:), kv2(:,:), ke(:,:)
+        complex,  pointer :: rv(:), rv2(:,:), re(:,:)
+        integer :: b, nrows, first, last, mixture
+        b = PROBE_FIELDS * (ifit - 1)
+        meta => slot%i4(b + PF_META)
+        if( size(meta) /= PF_NMETA ) THROW_HARD('a probe part without its identity')
+        if( meta(1) /= self%iteration .or. meta(2) /= self%fit_id ) THROW_HARD('wrong probe iteration or fit')
+        if( meta(3) /= self%ncomp ) THROW_HARD('probe part per-fit ncomp mismatch')
+        if( any(meta(7:8) /= shape(self%kpk_e)) .or. any(meta(9:10) /= shape(self%rpk_e)) ) &
+            &THROW_HARD('probe part kernel shape mismatch (part from another lattice, band or rank)')
+        mixture = 0
+        if( allocated(self%mix_sr) ) mixture = size(self%mix_sr)
+        if( meta(6) /= mixture ) THROW_HARD('probe part per-fit kmix mismatch')
+        nrows = meta(5)
+        if( nrows < 1 .or. nrows > size(self%pinds) - self%nrows ) THROW_HARD('invalid probe part length')
+        if( meta(4) < 0 .or. meta(4) > nrows ) THROW_HARD('invalid probe valid count')
+        rows => slot%i4(b + PF_ROWS)
+        if( size(rows) /= nrows ) THROW_HARD('probe part rows incomplete')
+        first = self%nrows + 1
+        last  = self%nrows + nrows
+        if( any(rows /= self%pinds(first:last)) ) THROW_HARD('probe part out of selection order')
+        self%nrows = last
+        v => slot%r8(b + PF_GAMMA)
+        if( size(v) /= size(self%gam_sum) ) THROW_HARD('probe part Gamma incomplete')
+        self%gam_sum = self%gam_sum + v
+        v => slot%r8(b + PF_NLL)
+        call check_len(size(v, kind=int64), 1_int64)
+        self%nll_sum = self%nll_sum + v(1)
+        self%nval    = self%nval + meta(4)
+        if( mixture > 0 )then
+            if( size(self%mix_sm,1) /= self%ncomp .or. size(self%mix_smm,1) /= self%ncomp .or. &
+                &size(self%mix_sainv,1) /= self%ncomp ) THROW_HARD('probe part mixture accumulators have stale rank')
+            v  => slot%r8(b + PF_MIX_SR)
+            call check_len(size(v, kind=int64), size(self%mix_sr, kind=int64))
+            self%mix_sr = self%mix_sr + v
+            v  => slot%r8(b + PF_MIX_SM)
+            call check_len(size(v, kind=int64), size(self%mix_sm, kind=int64))
+            v2(1:size(self%mix_sm,1),1:size(self%mix_sm,2)) => v
+            self%mix_sm = self%mix_sm + v2
+            v  => slot%r8(b + PF_MIX_SMM)
+            call check_len(size(v, kind=int64), size(self%mix_smm, kind=int64))
+            v3(1:size(self%mix_smm,1),1:size(self%mix_smm,2),1:size(self%mix_smm,3)) => v
+            self%mix_smm = self%mix_smm + v3
+            v  => slot%r8(b + PF_MIX_SAI)
+            call check_len(size(v, kind=int64), size(self%mix_sainv, kind=int64))
+            v2(1:size(self%mix_sainv,1),1:size(self%mix_sainv,2)) => v
+            self%mix_sainv = self%mix_sainv + v2
+        endif
+        if( allocated(self%z_warm) )then
+            v  => slot%r8(b + PF_WARM)
+            call check_len(size(v, kind=int64), int(nrows, int64) * size(self%z_warm, 2, kind=int64))
+            v2(1:nrows,1:size(self%z_warm,2)) => v
+            self%z_warm(first:last,:) = v2
+        endif
+        kv  => slot%r4(b + PF_KPK_E)
+        call check_len(size(kv, kind=int64), size(self%kpk_e, kind=int64))
+        kv2(1:size(self%kpk_e,1),1:size(self%kpk_e,2)) => kv
+        ke  => kv2
+        kv  => slot%r4(b + PF_KPK_O)
+        call check_len(size(kv, kind=int64), size(self%kpk_o, kind=int64))
+        kv2(1:size(self%kpk_o,1),1:size(self%kpk_o,2)) => kv
+        !$omp parallel workshare default(shared)
+        self%kpk_e = self%kpk_e + ke
+        self%kpk_o = self%kpk_o + kv2
+        !$omp end parallel workshare
+        rv  => slot%c4(b + PF_RPK_E)
+        call check_len(size(rv, kind=int64), size(self%rpk_e, kind=int64))
+        rv2(1:size(self%rpk_e,1),1:size(self%rpk_e,2)) => rv
+        re  => rv2
+        rv  => slot%c4(b + PF_RPK_O)
+        call check_len(size(rv, kind=int64), size(self%rpk_o, kind=int64))
+        rv2(1:size(self%rpk_o,1),1:size(self%rpk_o,2)) => rv
+        !$omp parallel workshare default(shared)
+        self%rpk_e = self%rpk_e + re
+        self%rpk_o = self%rpk_o + rv2
+        !$omp end parallel workshare
+
+    contains
+
+        ! a field of the part's slot published shorter than this fit's sums
+        subroutine check_len( n, nexpected )
+            integer(int64), intent(in) :: n, nexpected
+            if( n /= nexpected ) THROW_HARD('probe part sums incomplete')
+        end subroutine check_len
+
+    end subroutine probe_part_add_fit
 
     subroutine probe_part_kill( self )
         class(flex_probe_part), intent(inout) :: self

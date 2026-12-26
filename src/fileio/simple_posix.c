@@ -1927,6 +1927,39 @@ int regexp_match(char* srcstr,  int*srclen, char* regexString , int*rgxlen)
   return reti;
 }
 
+/* What of the shared object mapped at base (nbytes) counts in this process's footprint (bytes). Linux: its resident
+ * shared memory, at most the object. macOS reports no such count: the object's pages in memory, those another process
+ * wrote and this one has not read included. 0 where neither is reported. */
+int64_t simple_shmem_resident_bytes(void *base, int64_t nbytes)
+{
+    if (!base || nbytes <= 0) return 0;
+#if defined(__APPLE__)
+    int64_t page = (int64_t)vm_kernel_page_size, npages = (nbytes + page - 1) / page, bytes = 0;
+    char *in_core = malloc((size_t)npages);
+    if (!in_core) return 0;
+    if (mincore(base, (size_t)nbytes, in_core) == 0)
+        for (int64_t i = 0; i < npages; i++) if (in_core[i] & MINCORE_INCORE) bytes += page;
+    free(in_core);
+    return bytes < nbytes ? bytes : nbytes;
+#elif defined(__linux__)
+    FILE *file = fopen("/proc/self/status", "r");
+    if (!file) return 0;
+    char line[256];
+    long long kib;
+    int64_t bytes = 0;
+    while (fgets(line, sizeof(line), file)) {
+        if (sscanf(line, "RssShmem: %lld kB", &kib) == 1) {
+            bytes = (int64_t)kib * 1024;
+            break;
+        }
+    }
+    fclose(file);
+    return bytes < nbytes ? bytes : nbytes;
+#else
+    return 0;
+#endif
+}
+
 /* The process's physical memory now: the macOS footprint, the resident set elsewhere; -1 when unknown. */
 int64_t simple_current_footprint_bytes(void)
 {
@@ -2094,15 +2127,16 @@ static int spawn_program(pid_t *pid, char **argv, posix_spawn_file_actions_t *ac
 }
 
 /* Starts the program of nargs NUL-separated arguments (args, args_len bytes; the first names the program,
- * looked up on PATH when it holds no slash) with fd_in and fd_out as its descriptors 3 and 4. Every other
- * descriptor that closes on exec stays behind; SIGINT, SIGTERM, SIGHUP and SIGPIPE start at their defaults
- * and no signal is blocked. Returns the child's pid, or minus errno (the program not started included). */
-int simple_spawn_lane(const char *args, int args_len, int nargs, int fd_in, int fd_out)
+ * looked up on PATH when it holds no slash) with fd_in and fd_out as its descriptors 3 and 4 and, unless it is
+ * negative, fd_x as its descriptor 5. Every other descriptor that closes on exec stays behind; SIGINT, SIGTERM,
+ * SIGHUP and SIGPIPE start at their defaults and no signal is blocked. Returns the child's pid, or minus errno
+ * (the program not started included). */
+int simple_spawn_lane(const char *args, int args_len, int nargs, int fd_in, int fd_out, int fd_x)
 {
     posix_spawn_file_actions_t actions;
     char                     **argv = NULL;
     char                      *buf  = NULL, *p;
-    int                        tmp_in = -1, tmp_out = -1, rc = 0, i;
+    int                        tmp_in = -1, tmp_out = -1, tmp_x = -1, rc = 0, i;
     pid_t                      pid = 0;
     if (args == NULL || args_len < 1 || nargs < 1) return -EINVAL;
     buf  = malloc((size_t)args_len + 1);
@@ -2125,13 +2159,15 @@ int simple_spawn_lane(const char *args, int args_len, int nargs, int fd_in, int 
         p += strlen(p) + 1;
     }
     argv[nargs] = NULL;
-    /* the child's ends are first copied above 3 and 4, so that mapping them there never meets them */
+    /* the child's ends are first copied above 3, 4 and 5, so that mapping them there never meets them */
     tmp_in  = fcntl(fd_in,  F_DUPFD_CLOEXEC, 10);
     tmp_out = fcntl(fd_out, F_DUPFD_CLOEXEC, 10);
-    if (tmp_in < 0 || tmp_out < 0) {
+    if (fd_x >= 0) tmp_x = fcntl(fd_x, F_DUPFD_CLOEXEC, 10);
+    if (tmp_in < 0 || tmp_out < 0 || (fd_x >= 0 && tmp_x < 0)) {
         rc = errno;
         if (tmp_in  >= 0) close(tmp_in);
         if (tmp_out >= 0) close(tmp_out);
+        if (tmp_x   >= 0) close(tmp_x);
         free(buf);
         free(argv);
         return -rc;
@@ -2140,11 +2176,13 @@ int simple_spawn_lane(const char *args, int args_len, int nargs, int fd_in, int 
     if (!rc) {
         rc = posix_spawn_file_actions_adddup2(&actions, tmp_in, 3);
         if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, tmp_out, 4);
+        if (!rc && tmp_x >= 0) rc = posix_spawn_file_actions_adddup2(&actions, tmp_x, 5);
         if (!rc) rc = spawn_program(&pid, argv, &actions, 0);
         posix_spawn_file_actions_destroy(&actions);
     }
     close(tmp_in);
     close(tmp_out);
+    if (tmp_x >= 0) close(tmp_x);
     free(buf);
     free(argv);
     if (rc != 0) return -rc;
@@ -2766,4 +2804,184 @@ int simple_server_ips(char *buf, int capacity)
 ssize_t simple_send(int fd, const void *buf, size_t n)
 {
     return send(fd, buf, n, MSG_NOSIGNAL);
+}
+
+/* ---- the parts' exchange: shared objects, mappings and descriptor passing -------------------------------------
+ * Linux makes a shared object with memfd_create. Elsewhere it is an exclusive POSIX object of a unique name,
+ * unlinked at once, so that no name outlives the call; such an object is sized once. A descriptor travels with its
+ * key and size in one datagram of a socket pair; the receiver keeps only the descriptor of the key it waits for. */
+#if defined(__linux__)
+#define SIMPLE_HAVE_MEMFD 1
+#endif
+
+struct simple_fd_tag { int64_t key1, key2, nbytes; };
+
+/* A shared object of nbytes that closes on exec: its descriptor, or minus errno. */
+int simple_shm_create(int64_t nbytes)
+{
+    int fd, e;
+    if (nbytes <= 0) return -EINVAL;
+#ifdef SIMPLE_HAVE_MEMFD
+    fd = memfd_create("simple_exchange", MFD_CLOEXEC);
+    if (fd < 0) return -errno;
+#else
+    static unsigned counter = 0;
+    char name[32];
+    int  tries;
+    fd = -1;
+    for (tries = 0; tries < 64 && fd < 0; tries++) {
+        snprintf(name, sizeof(name), "/spx.%d.%u", (int)getpid(), counter++);
+        fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd < 0 && errno != EEXIST) return -errno;
+    }
+    if (fd < 0) return -EEXIST;
+    shm_unlink(name);
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) { e = errno; close(fd); return -e; }
+#endif
+    if (ftruncate(fd, (off_t)nbytes) != 0) { e = errno; close(fd); return -e; }
+    return fd;
+}
+
+/* nbytes of fd mapped shared for reading and writing (fd >= 0), or private anonymous memory (fd < 0): the
+ * address, NULL with errno in *err on failure. */
+void *simple_shm_map(int fd, int64_t nbytes, int *err)
+{
+    void *p;
+    *err = 0;
+    if (nbytes <= 0) { *err = EINVAL; return NULL; }
+    if (fd >= 0) p = mmap(NULL, (size_t)nbytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    else         p = mmap(NULL, (size_t)nbytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) { *err = errno; return NULL; }
+    return p;
+}
+
+/* 0 or minus errno */
+int simple_shm_unmap(void *p, int64_t nbytes)
+{
+    if (p == NULL || nbytes <= 0) return 0;
+    if (munmap(p, (size_t)nbytes) != 0) return -errno;
+    return 0;
+}
+
+/* the size in bytes of the object fd, or minus errno */
+int64_t simple_fd_size(int fd)
+{
+    struct stat st;
+    if (fstat(fd, &st) != 0) return -errno;
+    return (int64_t)st.st_size;
+}
+
+/* A connected pair of Unix datagram sockets whose two ends close on exec: 0 or minus errno. */
+int simple_socketpair_cloexec(int *fds)
+{
+#ifdef SIMPLE_HAVE_MEMFD
+    if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, fds) != 0) return -errno;
+    return 0;
+#else
+    int p[2], e;
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, p) != 0) return -errno;
+    if (fcntl(p[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(p[1], F_SETFD, FD_CLOEXEC) != 0) {
+        e = errno;
+        close(p[0]);
+        close(p[1]);
+        return -e;
+    }
+    fds[0] = p[0];
+    fds[1] = p[1];
+    return 0;
+#endif
+}
+
+/* Sends fd with its key (key1, key2) and size through sock without waiting: 0 or minus errno. */
+int simple_send_fd(int sock, int fd, int64_t key1, int64_t key2, int64_t nbytes)
+{
+    struct simple_fd_tag tag = { key1, key2, nbytes };
+    struct msghdr        msg;
+    struct iovec         iov;
+    union { char buf[CMSG_SPACE(sizeof(int))]; struct cmsghdr align; } control;
+    struct cmsghdr      *c;
+    ssize_t              n;
+    memset(&msg, 0, sizeof(msg));
+    memset(&control, 0, sizeof(control));
+    iov.iov_base       = &tag;
+    iov.iov_len        = sizeof(tag);
+    msg.msg_iov        = &iov;
+    msg.msg_iovlen     = 1;
+    msg.msg_control    = control.buf;
+    msg.msg_controllen = sizeof(control.buf);
+    c = CMSG_FIRSTHDR(&msg);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type  = SCM_RIGHTS;
+    c->cmsg_len   = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &fd, sizeof(int));
+    do { n = sendmsg(sock, &msg, MSG_DONTWAIT | MSG_NOSIGNAL); } while (n < 0 && errno == EINTR);
+    if (n < 0) return -errno;
+    if (n != (ssize_t)sizeof(tag)) return -EMSGSIZE;
+    return 0;
+}
+
+/* Waits at most timeout_ms on sock for the descriptor of (key1, key2): returns it, closing on exec, with its
+ * announced size in *nbytes; a descriptor of another key that comes first is closed and skipped. Minus errno on
+ * failure: -ETIMEDOUT (a datagram socket tells nothing of a sender that is gone), -EBADMSG for a message that is
+ * empty, truncated or does not carry exactly one descriptor (any it carries is closed). */
+int simple_recv_fd(int sock, int64_t key1, int64_t key2, int timeout_ms, int64_t *nbytes)
+{
+    struct simple_fd_tag tag;
+    struct msghdr        msg;
+    struct iovec         iov;
+    struct pollfd        pfd;
+    union { char buf[CMSG_SPACE(4 * sizeof(int))]; struct cmsghdr align; } control;
+    struct cmsghdr      *c;
+    struct timespec      t0, t1;
+    ssize_t              n;
+    int                  fds[4], nfds, i, fd, left, flags;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        left = timeout_ms - (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+        if (left <= 0) return -ETIMEDOUT;
+        pfd.fd      = sock;
+        pfd.events  = POLLIN;
+        pfd.revents = 0;
+        n = poll(&pfd, 1, left);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return -errno;
+        if (n == 0) return -ETIMEDOUT;
+        memset(&msg, 0, sizeof(msg));
+        memset(&control, 0, sizeof(control));
+        iov.iov_base       = &tag;
+        iov.iov_len        = sizeof(tag);
+        msg.msg_iov        = &iov;
+        msg.msg_iovlen     = 1;
+        msg.msg_control    = control.buf;
+        msg.msg_controllen = sizeof(control.buf);
+        flags = MSG_DONTWAIT;
+#ifdef SIMPLE_HAVE_MEMFD
+        flags |= MSG_CMSG_CLOEXEC;
+#endif
+        n = recvmsg(sock, &msg, flags);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        if (n < 0) return -errno;
+        nfds = 0;
+        for (c = CMSG_FIRSTHDR(&msg); c != NULL; c = CMSG_NXTHDR(&msg, c)) {
+            if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+            for (i = 0; i < (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int)) && nfds < 4; i++) {
+                memcpy(&fds[nfds++], CMSG_DATA(c) + i * sizeof(int), sizeof(int));
+            }
+        }
+        if (n != (ssize_t)sizeof(tag) || (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || nfds != 1) {
+            for (i = 0; i < nfds; i++) close(fds[i]);
+            return -EBADMSG;
+        }
+        fd = fds[0];
+#ifndef SIMPLE_HAVE_MEMFD
+        if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) { int e = errno; close(fd); return -e; }
+#endif
+        if (tag.key1 != key1 || tag.key2 != key2) {
+            close(fd);
+            continue;
+        }
+        *nbytes = tag.nbytes;
+        return fd;
+    }
 }

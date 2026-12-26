@@ -1,29 +1,35 @@
 !@descr: tests of the resident lanes: frames, command bounds and DONE validation in one process, and the supervised process cases
 ! The process cases run a forked master (its own session) whose pool starts fixture lanes: this program again, as
-! 'test=forked_process dir=<case> --resident', serving parts through the production lane loop with a handler that
-! leaves enter and exit markers and waits at a hold marker until its release. The supervisor (this process) acts on
-! those markers, owns every deadline, kills by the recorded pids only and checks that no process is left in the case.
-! A fixture part declares itself finished unless its undeclared marker is set.
+! 'test=forked_process dir=<case> --resident', serving parts through the production lane loop with a handler that leaves
+! markers, waits at hold markers and, in the exchange cases, publishes through its JOB's exchange ('--part-writer' runs
+! it as a script's part). The supervisor acts on the markers, owns every deadline, kills by the recorded pids only and
+! checks that no process is left in the case. A fixture part declares itself finished unless marked undeclared.
 submodule (simple_qsys_resident) simple_qsys_resident_tester
-use, intrinsic :: iso_c_binding, only: c_char, c_size_t, c_loc
-use simple_posix,                only: c_write, SIGHUP
-use simple_defs,                 only: CWD_GLOB
-use simple_qsys_resident_frame,  only: DECODE_BAD_SIZE, DECODE_BAD_KIND
-use simple_defs_qsys,            only: RESIDENT_MAX_COMMAND_CHARS, RESIDENT_MAX_COMMAND_ARGS, RESIDENT_SHUTDOWN_DEADLINE_MS,&
+use, intrinsic :: iso_c_binding,   only: c_char, c_size_t, c_loc
+use simple_posix,                  only: c_write, SIGHUP
+use simple_defs,                   only: CWD_GLOB
+use simple_qsys_resident_frame,    only: DECODE_BAD_SIZE, DECODE_BAD_KIND, DECODE_BAD_FIELD
+use simple_defs_qsys,              only: RESIDENT_MAX_COMMAND_CHARS, RESIDENT_MAX_COMMAND_ARGS, RESIDENT_SHUTDOWN_DEADLINE_MS,&
     &RESIDENT_FRAME_JOB, RESIDENT_FRAME_REST, RESIDENT_FRAME_STOP, RESIDENT_JOB_OK, RESIDENT_JOB_REJECTED, RESIDENT_JOB_UNDECLARED,&
     &RESIDENT_ORPHAN_EXIT_CODE, RESIDENT_PART_LOG_FBODY
-use simple_string_utils,         only: int2str, int2str_pad, posix_quote
-use simple_syslib,               only: self_exe_path, allowed_cpus, cpu_list, file_exists, exec_cmdline, simple_getcwd,&
-    &get_process_id, simple_mkdir, simple_rmdir
-use simple_fileio,               only: stemname
-use simple_cmdline,              only: cmdline
-use simple_chash,                only: chash
-use simple_map_reduce,           only: split_nobjs_even
-use simple_qsys_local,           only: qsys_local
-use simple_qsys_ctrl,            only: qsys_ctrl, dealt_log_name
-use simple_qsys_lanes,           only: qsys_lanes
-use simple_qsys_resident_lane,   only: qsys_resident_lane, declare_resident_part_finished, LANE_EXIT_OK, LANE_EXIT_CHANNEL
-use simple_forked_process,       only: forked_process, FORK_STATUS_RUNNING, FORK_STATUS_STOPPED
+use simple_string_utils,           only: int2str, int2str_pad, posix_quote
+use simple_syslib,                 only: self_exe_path, allowed_cpus, cpu_list, file_exists, exec_cmdline, simple_getcwd,&
+    &get_process_id, simple_mkdir, simple_rmdir, simple_chmod, del_file
+use simple_fileio,                 only: stemname
+use simple_cmdline,                only: cmdline
+use simple_chash,                  only: chash
+use simple_map_reduce,             only: split_nobjs_even
+use simple_qsys_local,             only: qsys_local
+use simple_qsys_ctrl,              only: qsys_ctrl, dealt_log_name
+use simple_qsys_lanes,             only: qsys_lanes
+use simple_qsys_resident_lane,     only: qsys_resident_lane, declare_resident_part_finished, LANE_EXIT_OK, LANE_EXIT_CHANNEL
+use simple_forked_process,         only: forked_process, FORK_STATUS_RUNNING, FORK_STATUS_STOPPED
+use, intrinsic :: iso_fortran_env, only: int8, int32, real32
+use simple_defs_fname,             only: JOB_FINISHED_FBODY
+use simple_part_layout,            only: part_layout, PX_I4, PX_R4
+use simple_part_exchange,          only: part_exchange, part_slot, exchange_bytes
+use simple_qsys_resident_lane,     only: resident_job_exchange
+use simple_defs_qsys,              only: RESIDENT_JOB_NO_EXCHANGE, RESIDENT_EXCH_WAIT_MS, RESIDENT_MAX_EXCH_CHARS
 use simple_test_utils
 implicit none
 #include "simple_local_flags.inc"
@@ -35,15 +41,32 @@ integer, parameter :: NDEALT      = 3     ! the dealt jobs of a round: lane 1 ta
 integer, parameter :: IDLE_MS     = 300   ! how long a free lane is watched for a job that is not its own
 integer, parameter :: WAIT_MS     = 60000 ! the longest the supervisor waits for one event of a case
 integer, parameter :: MARKER_US   = 10000 ! between two looks for a marker
+! the exchange cases: a part's contribution, its two fields, and the masters' scenarios
+integer, parameter :: PX_FAMILY = 9, PX_NELEM = 4096, PX_F_VAL = 1, PX_F_N = 2
+integer, parameter :: PX_CARRIERS = 1, PX_ONE_PASS = 2, PX_FAMILIES = 3
+! the layout families of the three applications' parts (3D raw parts, 2D class sums, FLEX probe parts) and the
+! sizes the families case alternates them at
+integer, parameter :: PX_FAM_3D = 3, PX_FAM_2D = 2, PX_FAM_FLEX = 4
+integer, parameter :: PX_FAM_SEQ(5)   = [PX_FAM_3D, PX_FAM_2D, PX_FAM_FLEX, PX_FAM_3D, PX_FAM_2D]
+integer, parameter :: PX_FAM_NELEM(5) = [4096, 6144, 2048, 4096, 4096]
 
 ! the master of a process case, forked: its pool of lanes and the scheduler over six parts
 type, extends(forked_process) :: fixture_master
     character(len=:), allocatable :: ctl               ! the case directory: markers and the lanes' working directory
     logical                       :: l_dealt = .false. ! two rounds of dealt jobs instead of a pass of parts
     integer                       :: at_once = NLANES  ! the lanes that run a dealt job at a time
+    integer                       :: px_plan = 0       ! an exchange scenario instead (PX_CARRIERS, PX_ONE_PASS, PX_FAMILIES)
   contains
     procedure :: execute => run_fixture_master
 end type fixture_master
+
+! a forked child of a master that holds a shared backing: what it maps before and after forgetting the pool
+type, extends(forked_process) :: px_child
+    type(qsys_resident), pointer     :: pool => null()
+    character(len=:),    allocatable :: ctl
+  contains
+    procedure :: execute => run_px_child
+end type px_child
 
 integer, save :: njobs_since_rest = 0 ! of this process, a fixture lane
 
@@ -97,7 +120,7 @@ contains
         write(*,'(A)') 'test_lane_ended_without_eof'
         call fake_pool(pool, lane_ends, lane_out)
         argv(1) = 'true'
-        pool%slots(1)%pid = spawn_lane(argv, int(lane_ends(1,1)), int(lane_ends(2,1)))
+        pool%slots(1)%pid = spawn_lane(argv, int(lane_ends(1,1)), int(lane_ends(2,1)), -1)
         call assert_true(pool%slots(1)%pid > 0, 'a process takes lane 1''s ends and ends at once')
         call assert_true(pool%dispatch(1, 1_int64, 1, '', 'prg=x', .false., 0_int64), 'lane 1 is given a part')
         ! the end shows after a wait that times out (check_alive): short waits, at most a second in all
@@ -157,9 +180,15 @@ contains
         call assert_true(b%get_command() == 'prg=refine3D fromp=201 top=300', 'its command')
         call assert_int(DECODE_BAD_SIZE, b%decode(p//'x'), 'a JOB with a byte more does not decode')
         call assert_int(DECODE_BAD_SIZE, b%decode(p(1:len(p)-1)), 'a JOB with a byte less does not decode')
+        call a%new_job(7_int64, 3, .false., 0_int64, '', '', 'prg=x', exch='px 12 3 4096')
+        call assert_int(DECODE_OK, b%decode(a%encode()), 'a JOB naming a shared exchange decodes')
+        call assert_true(b%get_exchange() == 'px 12 3 4096' .and. b%get_command() == 'prg=x', 'its identity, the command last')
+        call a%new_job(7_int64, 3, .false., 0_int64, '', '', 'prg=x', exch=repeat('x', RESIDENT_MAX_EXCH_CHARS + 1))
+        call assert_int(DECODE_BAD_FIELD, b%decode(a%encode()), 'an exchange identity beyond its bound does not decode')
         call a%new_job(7_int64, 3, .false., 0_int64, '', '', 'prg=x')
         call assert_int(DECODE_OK, b%decode(a%encode()), 'a JOB without a log decodes')
         call assert_true(b%get_allocation() == '', 'nor an allocation record')
+        call assert_true(b%get_exchange() == '', 'nor an exchange')
         call assert_false(b%has_seed(), 'and without a seed')
         call a%new_done(7_int64, 3, RESIDENT_JOB_OK, 100_int64, 200_int64, 11_int64, 22_int64, 33_int64, 4096_int64,&
             &-1_int64)
@@ -336,7 +365,7 @@ contains
         call fake_pool(pool, lane_ends, lane_out)
         argv(1) = 'sleep'
         argv(2) = '30'
-        pid = spawn_lane(argv, int(lane_ends(1,2)), int(lane_ends(2,2)))
+        pid = spawn_lane(argv, int(lane_ends(1,2)), int(lane_ends(2,2)), -1)
         call assert_true(pid > 0, 'a process stands for lane 2')
         pool%slots(2)%pid = pid
         call pool%forget()
@@ -498,6 +527,16 @@ contains
                 rc = c_usleep(MARKER_US)
             enddo
         endif
+        if( key_int(command, 'pxread') > 0 ) call px_read(ctl, part, key_int(command, 'pxn'))
+        if( key_int(command, 'px') > 0 )then
+            call px_publish(ctl, part, key_int(command, 'pxn'), key_int(command, 'pxf'))
+            if( file_exists(ctl//'/hold2_'//int2str(part)) )then
+                call put_marker(ctl, 'held2_'//int2str(part), int2str(get_process_id()))
+                do while( .not. file_exists(ctl//'/release2_'//int2str(part)) )
+                    rc = c_usleep(MARKER_US)
+                enddo
+            endif
+        endif
         write(line,'(i0,1x,i0)') get_process_id(), monotonic_ns()
         call put_marker(ctl, 'exit_'//int2str(part), trim(line))
         call put_marker(ctl, 'seed_'//int2str(part), seed_state())
@@ -563,6 +602,14 @@ contains
         call case_reader_gone_during_job()
         call case_seed_propagation()
         call case_real_lanes()
+        call case_px_carriers()
+        call case_px_families()
+        call case_px_lane_killed(.false.)
+        call case_px_lane_killed(.true.)
+        call case_px_master_killed()
+        call case_px_descriptors()
+        call case_px_child()
+        call case_px_script()
     end subroutine run_qsys_resident_process_cases
 
     ! six parts on two lanes, both held at their first part: lane B, released, takes part 3 while lane A still
@@ -1213,6 +1260,10 @@ contains
         integer           :: ip, lane, pid, state, code, i
         integer(int64)    :: t_sent, t_done
         logical           :: ok
+        if( self%px_plan > 0 )then
+            call run_px_master(self)
+            return
+        endif
         call pool%new(fixture_argv(string(self%ctl)), NLANES, ok, ready_timeout_ms=WAIT_MS)
         if( .not. ok )then
             call put_marker(self%ctl, 'failure', pool%get_failure())
@@ -1310,6 +1361,702 @@ contains
         call pool%kill()
         call ctrl%kill()
     end subroutine run_dealt_rounds
+
+    ! ================================================================================================
+    ! THE EXCHANGE CASES
+    ! ================================================================================================
+
+    ! one pass's layout of the fixture parts' contributions: nelem values and their count, of family (PX_FAMILY where
+    ! absent or 0)
+    type(part_layout) function px_layout( nelem, family ) result( lay )
+        integer,           intent(in) :: nelem
+        integer, optional, intent(in) :: family
+        integer :: fam
+        fam = PX_FAMILY
+        if( present(family) )then
+            if( family > 0 ) fam = family
+        endif
+        call lay%new(fam)
+        call lay%add(PX_F_VAL, PX_R4, int(nelem, int64))
+        call lay%add(PX_F_N,   PX_I4, 1_int64)
+    end function px_layout
+
+    ! the values part publishes: part 2 none (an empty contribution), every other fewer than nelem
+    integer function px_len( part, nelem )
+        integer, intent(in) :: part, nelem
+        px_len = 0
+        if( part /= 2 ) px_len = nelem - 10 * part
+    end function px_len
+
+    real(real32) function px_value( part, i )
+        integer, intent(in) :: part, i
+        px_value = real(modulo(i * 7919 + part * 104729, 997)) * 0.01 + real(part)
+    end function px_value
+
+    ! the parts' sums added directly, in part order
+    function px_reference( nparts, nelem ) result( sums )
+        integer, intent(in) :: nparts, nelem
+        real(real32), allocatable :: sums(:)
+        integer :: ip, i
+        allocate(sums(nelem), source=0.)
+        do ip = 1, nparts
+            do i = 1, px_len(ip, nelem)
+                sums(i) = sums(i) + px_value(ip, i)
+            enddo
+        enddo
+    end function px_reference
+
+    ! a fixture part's contribution through the exchange of the job this process runs (files outside a JOB that
+    ! names one), with what it saw: its carrier and the mappings of the exchange it holds
+    subroutine px_publish( ctl, part, nelem, family )
+        character(len=*), intent(in) :: ctl
+        integer,          intent(in) :: part, nelem, family
+        type(part_exchange), pointer :: exch
+        type(part_layout) :: lay
+        type(part_slot)   :: slot
+        real(real32),   pointer :: v(:)
+        integer(int32), pointer :: n(:)
+        integer :: i, nused
+        logical :: ok
+        lay  =  px_layout(nelem, family)
+        exch => resident_job_exchange()
+        call exch%create_slot(part, 1, lay, string(ctl//'/px_part'//int2str(part)//'.bin'), slot, ok)
+        if( .not. ok )then
+            call put_marker(ctl, 'pxfail_'//int2str(part), exch%why())
+            return
+        endif
+        nused = px_len(part, nelem)
+        v => slot%r4(PX_F_VAL)
+        n => slot%i4(PX_F_N)
+        do i = 1, nused
+            v(i) = px_value(part, i)
+        enddo
+        n(1) = nused
+        call slot%set_len(PX_F_VAL, int(nused, int64))
+        call slot%publish(ok)
+        if( .not. ok ) call put_marker(ctl, 'pxfail_'//int2str(part), slot%why())
+        call slot%kill()
+        call put_marker(ctl, 'pxmode_'//int2str(part), trim(merge('shared', 'files ', exch%is_shared()))//' '//&
+            &int2str(exchange_mappings(get_process_id())))
+        call lay%kill()
+    end subroutine px_publish
+
+    ! what exchange_mappings reports for n mappings: n where they can be read (Linux), -1 elsewhere
+    integer function mapped( n )
+        integer, intent(in) :: n
+        mapped = -1
+#if defined(__linux__)
+        mapped = n
+#endif
+    end function mapped
+
+    ! a dealt job's read of part's slot through its JOB's exchange: its carrier and whether it holds the values the
+    ! part published
+    subroutine px_read( ctl, part, nelem )
+        character(len=*), intent(in) :: ctl
+        integer,          intent(in) :: part, nelem
+        type(part_exchange), pointer :: exch
+        type(part_layout) :: lay
+        type(part_slot)   :: slot
+        real(real32), pointer :: v(:)
+        integer :: i
+        logical :: ok, l_same
+        lay  =  px_layout(nelem)
+        exch => resident_job_exchange()
+        call exch%open_slot(part, 1, lay, string(ctl//'/px_part'//int2str(part)//'.bin'), slot, ok)
+        if( .not. ok )then
+            call put_marker(ctl, 'pxread_'//int2str(part), 'fail '//exch%why())
+            return
+        endif
+        v => slot%r4(PX_F_VAL)
+        l_same = size(v) == px_len(part, nelem)
+        if( l_same )then
+            do i = 1, size(v)
+                if( v(i) /= px_value(part, i) ) l_same = .false.
+            enddo
+        endif
+        call slot%kill()
+        call put_marker(ctl, 'pxread_'//int2str(part), trim(merge('shared', 'files ', exch%is_shared()))//' '//&
+            &merge('same', 'diff', l_same))
+        call lay%kill()
+    end subroutine px_read
+
+    ! the mappings of a shared exchange in process pid (Linux), -1 where they cannot be read
+    integer function exchange_mappings( pid ) result( n )
+        integer, intent(in) :: pid
+        character(len=1024) :: line
+        integer             :: funit, ios
+        n = -1
+        open(newunit=funit, file='/proc/'//int2str(pid)//'/maps', status='old', action='read', iostat=ios)
+        if( ios /= 0 ) return
+        n = 0
+        do
+            read(funit,'(a)', iostat=ios) line
+            if( ios /= 0 ) exit
+            if( index(line, 'memfd:simple_exchange') > 0 .or. index(line, '/spx.') > 0 ) n = n + 1
+        enddo
+        close(funit)
+    end function exchange_mappings
+
+    ! A master of exchange passes (PX_CARRIERS, PX_ONE_PASS), each pass leaving its marker: carrier, sealed, sums
+    ! equal the direct ones, contribution files in the directory, the lanes' and the master's exchange mappings
+    subroutine run_px_master( self )
+        class(fixture_master), intent(inout) :: self
+        type(qsys_resident), target :: pool
+        type(qsys_local),    target :: qloc
+        type(qsys_ctrl)     :: ctrl
+        type(chash)         :: job
+        type(part_exchange) :: exch
+        integer,          allocatable, target :: parts(:,:)
+        character(len=:), allocatable         :: failure
+        integer :: i, ifam
+        logical :: ok
+        call pool%new(fixture_argv(string(self%ctl)), NLANES, ok, ready_timeout_ms=WAIT_MS)
+        if( .not. ok )then
+            call put_marker(self%ctl, 'failure', pool%get_failure())
+            call exit(4)
+        endif
+        call put_marker(self%ctl, 'lanes', int2str(pool%get_lane_pid(1))//' '//int2str(pool%get_lane_pid(2)))
+        parts = split_nobjs_even(NPTCLS_CASE, NPARTS_CASE)
+        call qloc%new()
+        call ctrl%new(string('unused'), qloc, parts, [1, NPARTS_CASE], NLANES, .false.)
+        call job%new(10)
+        call job%set('prg',      'refine3D')
+        call job%set('projfile', 'fixture.simple')
+        call job%set('nthr',     '1')
+        call job%set('px',       '1')
+        if( self%px_plan == PX_ONE_PASS )then
+            call px_pass(.true., PX_NELEM, 'pass1', .false.)
+        else if( self%px_plan == PX_FAMILIES )then
+            ! the three families in turn on the one pool, every pass shared: the backing replaced at each new size,
+            ! reused by another family at the same size
+            do ifam = 1, size(PX_FAM_SEQ)
+                call px_pass(.true., PX_FAM_NELEM(ifam), 'fam'//int2str(ifam), .false., family=PX_FAM_SEQ(ifam))
+                call put_marker(self%ctl, 'fam'//int2str(ifam)//'_backing', int2str(int(pool%get_exchange_bytes())))
+            enddo
+            call pool%rest()
+            call put_marker(self%ctl, 'fam_rested', int2str(exchange_mappings(get_process_id())))
+        else
+            call px_pass(.true., PX_NELEM, 'pass1', .false.)
+            call pool%set_layout(3, ok)
+            call px_pass(.true., PX_NELEM, 'pass2', .false.)
+            call pool%set_layout(1, ok)
+            call px_pass(.false., PX_NELEM, 'pass3', .false.)
+            call pool%set_layout(2, ok)
+            call px_pass(.true., PX_NELEM, 'pass4', .true.)
+            call px_pass(.true., 2 * PX_NELEM, 'pass5', .false., l_dealt=.true.)
+            call job%delete('px')
+            call ctrl%schedule_resident(pool, job, ok, failure)
+            call put_marker(self%ctl, 'pass6', trim(merge('ok  ', 'fail', ok))//' '//int2str(lane_mappings()))
+            call put_marker(self%ctl, 'before_rest', int2str(exchange_mappings(get_process_id())))
+            call pool%rest()
+            call put_marker(self%ctl, 'rested', int2str(exchange_mappings(get_process_id())))
+        endif
+        call pool%kill()
+        call ctrl%kill()
+        call qloc%kill()
+        call job%kill()
+        call exch%kill()
+
+    contains
+
+        ! one pass of the six parts, on a shared backing (l_shared; l_none asks one too large to be made) or files;
+        ! with l_dealt the lanes read every part's slot back in dealt jobs before the pass ends
+        subroutine px_pass( l_shared, nelem, tag, l_none, l_dealt, family )
+            logical,           intent(in) :: l_shared, l_none
+            integer,           intent(in) :: nelem
+            character(len=*),  intent(in) :: tag
+            logical, optional, intent(in) :: l_dealt
+            integer, optional, intent(in) :: family
+            type(chash) :: readers(NPARTS_CASE)
+            type(part_layout),   allocatable :: lay(:,:)
+            type(string),        allocatable :: fn(:,:)
+            type(shared_memory), pointer     :: backing
+            type(part_slot) :: slot
+            real(real32), allocatable :: sums(:), ref(:)
+            real(real32), pointer     :: v(:)
+            integer :: ip, j, nfiles
+            logical :: l_sealed
+            allocate(lay(1, NPARTS_CASE), fn(1, NPARTS_CASE))
+            do ip = 1, NPARTS_CASE
+                lay(1,ip) = px_layout(nelem, family)
+                fn(1,ip)  = self%ctl//'/px_part'//int2str(ip)//'.bin'
+            enddo
+            backing => null()
+            if( l_shared )then
+                if( l_none )then
+                    backing => pool%exchange_backing(2_int64**62)
+                else
+                    backing => pool%exchange_backing(exchange_bytes(lay))
+                endif
+            endif
+            call exch%begin_pass(lay, fn, backing)
+            call job%set('pxn', int2str(nelem))
+            call job%delete('pxf')
+            if( present(family) ) call job%set('pxf', int2str(family))
+            call ctrl%schedule_resident(pool, job, ok, failure, exchange=exch)
+            if( .not. ok )then
+                call put_marker(self%ctl, 'failure', failure)
+                call pool%kill()
+                call exit(3)
+            endif
+            call exch%seal(l_sealed)
+            allocate(sums(nelem), source=0.)
+            if( l_sealed )then
+                do ip = 1, NPARTS_CASE
+                    call exch%open_slot(ip, 1, lay(1,ip), fn(1,ip), slot)
+                    v => slot%r4(PX_F_VAL)
+                    do j = 1, size(v)
+                        sums(j) = sums(j) + v(j)
+                    enddo
+                    call slot%kill()
+                enddo
+            endif
+            if( present(l_dealt) )then
+                do ip = 1, NPARTS_CASE
+                    readers(ip) = job
+                    call readers(ip)%delete('px')
+                    call readers(ip)%set('pxread', '1')
+                enddo
+                call ctrl%schedule_dealt(pool, readers, 'px reader', NLANES, ok, failure, exchange=exch)
+                nfiles = 0
+                do ip = 1, NPARTS_CASE
+                    if( index(marker_text(string(self%ctl), 'pxread_'//int2str(ip)), 'shared same') == 1 ) nfiles = nfiles + 1
+                enddo
+                call put_marker(self%ctl, tag//'_dealt', trim(merge('ok  ', 'fail', ok))//' '//int2str(nfiles))
+            endif
+            ref    = px_reference(NPARTS_CASE, nelem)
+            nfiles = 0
+            do ip = 1, NPARTS_CASE
+                if( file_exists(fn(1,ip)) ) nfiles = nfiles + 1
+            enddo
+            call put_marker(self%ctl, tag, trim(merge('shared', 'files ', exch%is_shared()))//' '//&
+                &trim(merge('sealed  ', 'unsealed', l_sealed))//' '//merge('same', 'diff', all(sums == ref))//' '//&
+                &int2str(nfiles)//' '//int2str(lane_mappings())//' '//int2str(exchange_mappings(get_process_id())))
+            call exch%finish_pass()
+            nfiles = 0
+            do ip = 1, NPARTS_CASE
+                if( file_exists(fn(1,ip)) ) nfiles = nfiles + 1
+            enddo
+            call put_marker(self%ctl, tag//'_after', int2str(nfiles))
+        end subroutine px_pass
+
+        ! the exchange mappings every started lane holds
+        integer function lane_mappings() result( n )
+            n = 0
+            do i = 1, pool%get_nstarted()
+                if( pool%slots(i)%state == SLOT_IDLE ) n = n + max(0, exchange_mappings(pool%get_lane_pid(i)))
+            enddo
+        end function lane_mappings
+
+    end subroutine run_px_master
+
+    ! the forked child: the exchange mappings it inherited, and after it forgot its parent's pool
+    subroutine run_px_child( self, cline )
+        class(px_child), intent(inout) :: self
+        class(cmdline),  intent(inout) :: cline
+        integer :: n_before
+        n_before = exchange_mappings(get_process_id())
+        call self%pool%forget()
+        call put_marker(self%ctl, 'child', int2str(n_before)//' '//int2str(exchange_mappings(get_process_id())))
+    end subroutine run_px_child
+
+    ! six parts on 2 lanes on shared memory, warm on 3 (one late), on files on 1 (two surplus), files where no
+    ! backing can be made, a larger backing read back by dealt jobs on the lanes, a pass without exchange, then
+    ! REST: the direct sums everywhere, no file of a shared pass, no lane mapping after a JOB, none at REST
+    subroutine case_px_carriers()
+        class(fixture_master), allocatable :: master
+        type(string) :: cwd_saved, root
+        character(len=:), allocatable :: m
+        integer :: nfail0, pids(2)
+        write(*,'(A)') 'case_px_carriers'
+        nfail0 = tests_failed
+        call enter_case('resident px carriers', cwd_saved, root)
+        allocate(master)
+        master%ctl     = root%to_char()
+        master%px_plan = PX_CARRIERS
+        call master%start(name=string('resident px master'), new_session=.true.)
+        call assert_int(FORK_STATUS_STOPPED, await_master(master), 'the master ends normally')
+        call assert_false(file_exists(root%to_char()//'/failure'), 'no pass failed: '//marker_text(root, 'failure'))
+        pids = [marker_int(root, 'lanes', 1), marker_int(root, 'lanes', 2)]
+        m = marker_text(root, 'pass1')
+        call assert_true(index(m, 'shared sealed same 0 0 '//int2str(mapped(1))) == 1, 'shared memory, two lanes: sealed, the sums, no file, '//&
+            &'no lane mapping, the master''s one ('//m//')')
+        m = marker_text(root, 'pass2')
+        call assert_true(index(m, 'shared sealed same 0 0 '//int2str(mapped(1))) == 1, 'warm on three lanes, the third late ('//m//')')
+        m = marker_text(root, 'pass3')
+        call assert_true(index(m, 'files sealed same 6 0 '//int2str(mapped(1))) == 1, 'files on one lane: six files, the master still '//&
+            &'holding the backing for the next pass ('//m//')')
+        call assert_true(index(marker_text(root, 'pass3_after'), '0') == 1, 'the files gone with the pass')
+        call assert_true(index(marker_text(root, 'pass1_after'), '0') == 1, 'and none after a shared pass')
+        m = marker_text(root, 'pass4')
+        call assert_true(index(m, 'files sealed same 6 0 '//int2str(mapped(0))) == 1, 'no backing to be had: the whole '//&
+            &'pass on files, the old backing given up ('//m//')')
+        m = marker_text(root, 'pass5')
+        call assert_true(index(m, 'shared sealed same 0 0 '//int2str(mapped(1))) == 1, 'a larger layout makes a new '//&
+            &'backing ('//m//')')
+        call assert_true(index(marker_text(root, 'pass5_dealt'), 'ok 6') == 1, 'and dealt jobs on the lanes read every '//&
+            &'part''s slot back from it: '//marker_text(root, 'pass5_dealt'))
+        call assert_true(index(marker_text(root, 'pass6'), 'ok 0') == 1, 'a pass without exchange runs as before')
+        call assert_true(index(marker_text(root, 'before_rest'), int2str(mapped(1))) == 1, 'the master holds the '//&
+            &'backing until REST')
+        call assert_true(index(marker_text(root, 'rested'), int2str(mapped(0))) == 1, 'REST leaves the master no mapping')
+        call assert_false(file_exists(root%to_char()//'/pxfail_1') .or. file_exists(root%to_char()//'/pxfail_2'),&
+            &'no part failed to publish')
+        call assert_lanes_gone(root, pids)
+        call leave_case(master, cwd_saved, root, nfail0)
+    end subroutine case_px_carriers
+
+    ! the three applications' layout families in turn on one pool, six parts on two lanes, every pass on shared
+    ! memory: 3D, 2D at a larger size, FLEX at a smaller, 3D at the first size, then 2D at that same size. Each pass
+    ! seals with the direct sums, writes no file and leaves no lane a mapping, the master one, its backing exactly the
+    ! pass's (replaced at each new size, kept by another family at the same size); REST leaves no mapping
+    subroutine case_px_families()
+        class(fixture_master), allocatable :: master
+        type(string)      :: cwd_saved, root
+        type(part_layout) :: lays(1,NPARTS_CASE)
+        character(len=:), allocatable :: m
+        integer :: nfail0, pids(2), i, ip
+        write(*,'(A)') 'case_px_families'
+        nfail0 = tests_failed
+        call enter_case('resident px families', cwd_saved, root)
+        allocate(master)
+        master%ctl     = root%to_char()
+        master%px_plan = PX_FAMILIES
+        call master%start(name=string('resident px families master'), new_session=.true.)
+        call assert_int(FORK_STATUS_STOPPED, await_master(master), 'the families master ends normally')
+        call assert_false(file_exists(root%to_char()//'/failure'), 'no family''s pass failed: '//marker_text(root, 'failure'))
+        pids = [marker_int(root, 'lanes', 1), marker_int(root, 'lanes', 2)]
+        do i = 1, size(PX_FAM_SEQ)
+            m = marker_text(root, 'fam'//int2str(i))
+            call assert_true(index(m, 'shared sealed same 0 0 '//int2str(mapped(1))) == 1, 'family '//int2str(PX_FAM_SEQ(i))//&
+                &' at '//int2str(PX_FAM_NELEM(i))//': shared, sealed, the sums, no file, no lane mapping, the master''s one ('//m//')')
+            do ip = 1, NPARTS_CASE
+                lays(1,ip) = px_layout(PX_FAM_NELEM(i), PX_FAM_SEQ(i))
+            enddo
+            call assert_true(trim(marker_text(root, 'fam'//int2str(i)//'_backing')) == int2str(int(exchange_bytes(lays))), &
+                &'the backing is the pass''s, '//int2str(int(exchange_bytes(lays)))//' bytes ('//&
+                &marker_text(root, 'fam'//int2str(i)//'_backing')//')')
+        enddo
+        call assert_true(index(marker_text(root, 'fam_rested'), int2str(mapped(0))) == 1, 'REST leaves the master no mapping')
+        call assert_false(file_exists(root%to_char()//'/pxfail_1') .or. file_exists(root%to_char()//'/pxfail_2'),&
+            &'no part failed to publish')
+        call assert_lanes_gone(root, pids)
+        call leave_case(master, cwd_saved, root, nfail0)
+    end subroutine case_px_families
+
+    ! a lane killed inside its part, before it publishes (l_after .false.) or between its publication and its DONE:
+    ! the pass fails, nothing is sealed, and no process or mapping of the case is left
+    subroutine case_px_lane_killed( l_after )
+        logical, intent(in) :: l_after
+        class(fixture_master), allocatable :: master
+        type(string)   :: cwd_saved, root
+        integer        :: nfail0, pid
+        integer(c_int) :: rc
+        logical        :: ok
+        write(*,'(A,L1)') 'case_px_lane_killed after publication: ', l_after
+        nfail0 = tests_failed
+        call enter_case('resident_px_killed', cwd_saved, root)
+        if( l_after )then
+            call put_marker(root%to_char(), 'hold2_1', 'hold')
+        else
+            call put_marker(root%to_char(), 'hold_1', 'hold')
+        endif
+        allocate(master)
+        master%ctl     = root%to_char()
+        master%px_plan = PX_ONE_PASS
+        call master%start(name=string('resident px master'), new_session=.true.)
+        if( l_after )then
+            ok = await_marker(root, 'held2_1')
+            call assert_true(ok .and. index(marker_text(root, 'pxmode_1'), 'shared '//int2str(mapped(1))) == 1, 'part 1 published on '//&
+                &'its mapping and is held before DONE')
+            pid = marker_int(root, 'held2_1', 1)
+        else
+            ok = await_marker(root, 'enter_1')
+            call assert_true(ok, 'part 1 is held before it publishes')
+            pid = marker_int(root, 'enter_1', 5)
+        endif
+        rc = c_kill(pid, SIGKILL)
+        call assert_true(await_master(master) /= FORK_STATUS_STOPPED, 'the master fails')
+        call assert_true(index(marker_text(root, 'failure'), 'part 1') > 0, 'naming the part: '//marker_text(root, 'failure'))
+        call assert_false(file_exists(root%to_char()//'/pass1'), 'the set was never sealed')
+        call assert_lanes_gone(root, [pid, marker_int(root, 'lanes', 1), marker_int(root, 'lanes', 2)])
+        call leave_case(master, cwd_saved, root, nfail0)
+    end subroutine case_px_lane_killed
+
+    ! the master killed while both lanes hold their exchange mapping after publishing: both lanes end on their own
+    subroutine case_px_master_killed()
+        class(fixture_master), allocatable :: master
+        type(string)   :: cwd_saved, root
+        integer        :: nfail0, pids(2)
+        integer(c_int) :: rc
+        logical        :: ok
+        write(*,'(A)') 'case_px_master_killed'
+        nfail0 = tests_failed
+        call enter_case('resident_px_master_killed', cwd_saved, root)
+        call put_marker(root%to_char(), 'hold2_1', 'hold')
+        call put_marker(root%to_char(), 'hold2_2', 'hold')
+        allocate(master)
+        master%ctl     = root%to_char()
+        master%px_plan = PX_ONE_PASS
+        call master%start(name=string('resident px master'), new_session=.true.)
+        ok = await_marker(root, 'held2_1')
+        if( ok ) ok = await_marker(root, 'held2_2')
+        call assert_true(ok, 'both lanes hold a published slot')
+        pids = [marker_int(root, 'held2_1', 1), marker_int(root, 'held2_2', 1)]
+        rc = c_kill(master%get_pid(), SIGKILL)
+        call assert_true(await_master(master) /= FORK_STATUS_STOPPED, 'the master is killed')
+        call assert_true(pids_gone(pids, RESIDENT_SHUTDOWN_DEADLINE_MS), 'both lanes end, and their mappings with them')
+        call assert_lanes_gone(root, pids)
+        call leave_case(master, cwd_saved, root, nfail0)
+    end subroutine case_px_master_killed
+
+    ! one fixture lane and JOBs of a shared exchange whose descriptor is wrong: of another key only (it is closed
+    ! and the one named never comes), of another size; then the right one and a JOB without exchange. The lane
+    ! answers NO_EXCHANGE without running the part, stays, keeps no descriptor, and holds no mapping after a JOB
+    subroutine case_px_descriptors()
+        type(qsys_resident), target :: pool
+        type(qsys_resident_frame) :: done, job
+        type(part_exchange)       :: exch
+        type(shared_memory)       :: other
+        type(shared_memory), pointer :: backing
+        type(part_layout) :: lay(1,1)
+        type(string)      :: cwd_saved, root, fn(1,1)
+        integer(int64)    :: pass_id, t0
+        integer           :: nfail0, kind, ilane, status, nfd0, pid
+        logical           :: ok
+        write(*,'(A)') 'case_px_descriptors'
+        nfail0 = tests_failed
+        call enter_case('resident_px_descriptors', cwd_saved, root)
+        call pool%new(fixture_argv(root), 1, ok, ready_timeout_ms=WAIT_MS)
+        call assert_true(ok, 'a fixture lane starts')
+        pid      = pool%get_lane_pid(1)
+        nfd0     = open_fds(pid)
+        lay(1,1) = px_layout(64)
+        fn(1,1)  = root%to_char()//'/px_part1.bin'
+        backing => pool%exchange_backing(exchange_bytes(lay))
+        call assert_true(associated(backing), 'the pool makes a backing')
+        call exch%begin_pass(lay, fn, backing)
+        ! a descriptor of another key: closed by the lane, which then waits in vain for its own
+        pass_id = pool%next_pass_id()
+        ok = backing%send(pool%slots(1)%fd_x, pass_id + 1_int64, 1_int64)
+        call send_job(pass_id)
+        t0 = monotonic_ns()
+        call pool%wait_event(WAIT_MS, kind, ilane, done)
+        call assert_true(kind == RESIDENT_EVENT_DONE .and. done%get_status() == RESIDENT_JOB_NO_EXCHANGE,&
+            &'a JOB whose descriptor never comes is answered NO_EXCHANGE')
+        call assert_true(monotonic_ns() - t0 >= int(RESIDENT_EXCH_WAIT_MS - 1000, int64) * 1000000_int64, 'after the wait')
+        call assert_false(file_exists(root%to_char()//'/enter_1'), 'and its part never ran')
+        ! a descriptor of the right key but another object
+        call other%new(backing%bytes() + 4096_int64, ok)
+        pass_id = pool%next_pass_id()
+        ok = other%send(pool%slots(1)%fd_x, pass_id, 1_int64)
+        call send_job(pass_id)
+        call pool%wait_event(WAIT_MS, kind, ilane, done)
+        call assert_true(kind == RESIDENT_EVENT_DONE .and. done%get_status() == RESIDENT_JOB_NO_EXCHANGE,&
+            &'an object of another size is refused')
+        call other%kill()
+        ! the right one, then a JOB without exchange
+        ok = pool%dispatch(1, pool%next_pass_id(), 1, root%to_char()//'/px.log', 'prg=refine3D px=1 pxn=64', .false.,&
+            &0_int64, exchange=exch)
+        call pool%wait_event(WAIT_MS, kind, ilane, done)
+        call assert_true(kind == RESIDENT_EVENT_DONE .and. done%get_status() == RESIDENT_JOB_OK, 'the right descriptor runs')
+        call exch%seal(ok)
+        call assert_true(ok, 'and its slot seals')
+        call assert_true(index(marker_text(root, 'pxmode_1'), 'shared '//int2str(mapped(1))) == 1, 'the part mapped the backing')
+        call assert_int(mapped(0), exchange_mappings(pid), 'the lane holds no mapping after its JOB')
+        call del_file(root%to_char()//'/enter_1')
+        ok = pool%dispatch(1, pool%next_pass_id(), 1, root%to_char()//'/px.log', 'prg=refine3D', .false., 0_int64)
+        call pool%wait_event(WAIT_MS, kind, ilane, done)
+        call assert_true(kind == RESIDENT_EVENT_DONE .and. done%get_status() == RESIDENT_JOB_OK, 'a JOB without exchange '//&
+            &'runs as before on the same lane')
+        call assert_int(nfd0, open_fds(pid), 'the lane keeps no descriptor of the JOBs')
+        call exch%kill()
+        call pool%kill()
+        call job%kill()
+        call assert_lanes_gone(root, [pid])
+        call leave_fixture(cwd_saved, root, nfail0)
+
+    contains
+
+        ! a JOB that names the exchange, sent raw: the master's own descriptor is not sent with it
+        subroutine send_job( pid_pass )
+            integer(int64), intent(in) :: pid_pass
+            call job%new_job(pid_pass, 1, .false., 0_int64, root%to_char()//'/px.log', '', 'prg=refine3D px=1 pxn=64',&
+                &exch=exch%job_text())
+            status = pool%slots(1)%chan%send_frame(job%encode())
+            pool%slots(1)%state   = SLOT_BUSY
+            pool%slots(1)%pass_id = pid_pass
+            pool%slots(1)%part    = 1
+        end subroutine send_job
+
+    end subroutine case_px_descriptors
+
+    ! a forked child of a master that holds a shared backing: it inherits the mapping and drops it when it forgets
+    ! the pool, while the parent's mapping stays and goes at the pool's end
+    subroutine case_px_child()
+        type(qsys_resident), target :: pool
+        type(px_child) :: child
+        type(shared_memory), pointer :: backing
+        type(string) :: cwd_saved, root
+        integer(int8), pointer :: b(:)
+        integer :: nfail0, pid
+        logical :: ok
+        write(*,'(A)') 'case_px_child'
+        nfail0 = tests_failed
+        call enter_case('resident_px_child', cwd_saved, root)
+        call pool%new(fixture_argv(root), 1, ok, ready_timeout_ms=WAIT_MS)
+        pid = pool%get_lane_pid(1)
+        backing => pool%exchange_backing(1048576_int64)
+        call assert_true(associated(backing), 'a backing of 1 MiB')
+        b => backing%view(0_int64, 8_int64)
+        b = 7_int8
+        child%pool => pool
+        child%ctl  =  root%to_char()
+        call child%start(name=string('px child'))
+        call child%await_final_status()
+        call assert_true(index(marker_text(root, 'child'), int2str(mapped(1))//' '//int2str(mapped(0))) == 1, 'the child inherits the mapping and drops it: '//&
+            &marker_text(root, 'child'))
+        call assert_int(mapped(1), exchange_mappings(get_process_id()), 'the parent keeps its own')
+        call assert_true(all(backing%view(0_int64, 8_int64) == 7_int8), 'and its contents')
+        call pool%release_exchange()
+        call assert_true(pool%get_exchange_bytes() == 0_int64, 'a released backing is gone')
+        call assert_int(mapped(0), exchange_mappings(get_process_id()), 'with its mapping')
+        call pool%release_exchange()
+        backing => pool%exchange_backing(1048576_int64)
+        call assert_true(associated(backing), 'and a later pass makes another')
+        call pool%kill()
+        call assert_int(mapped(0), exchange_mappings(get_process_id()), 'and drops it at the pool''s end')
+        call child%destroy()
+        call assert_lanes_gone(root, [pid])
+        call leave_fixture(cwd_saved, root, nfail0)
+    end subroutine case_px_child
+
+    ! three parts of a generated script on the local queue in a directory whose path holds a blank: each script runs
+    ! this program as a part writer, which publishes to the part's name on files; the master seals and reads them
+    subroutine case_px_script()
+        type(qsys_local), target :: qloc
+        type(qsys_ctrl)     :: ctrl
+        type(chash)         :: job, q_descr
+        type(part_exchange) :: exch
+        type(part_slot)     :: slot
+        type(shared_memory), pointer             :: none
+        type(part_layout),   allocatable         :: lay(:,:)
+        type(string),        allocatable         :: fn(:,:)
+        integer,             allocatable, target :: parts(:,:)
+        real(real32),        allocatable         :: sums(:), ref(:)
+        real(real32),        pointer             :: v(:)
+        type(string) :: cwd_saved, root, stand_in, exe
+        integer      :: nfail0, ip, j, funit, ios
+        logical      :: ok
+        integer, parameter :: NSCRIPT = 3
+        write(*,'(A)') 'case_px_script'
+        nfail0 = tests_failed
+        call enter_case('resident px script', cwd_saved, root)
+        exe = self_exe_path()
+        if( exe%strlen_trim() == 0 ) call get_command_argument_string(exe)
+        stand_in = root//'/part writer.sh'
+        open(newunit=funit, file=stand_in%to_char(), status='replace', action='write', iostat=ios)
+        write(funit,'(a)') '#!/bin/bash'
+        write(funit,'(a)') 'part=""; for a in "$@"; do case "$a" in part=*) part="${a#part=}";; esac; done'
+        write(funit,'(a)') posix_quote(exe%to_char())//' test=forked_process '//posix_quote('dir='//root%to_char())//&
+            &' --part-writer "$part" || exit $?'
+        write(funit,'(a)') 'touch "'//JOB_FINISHED_FBODY//'$part"'
+        close(funit)
+        ios = simple_chmod(stand_in, '+x')
+        allocate(lay(1, NSCRIPT), fn(1, NSCRIPT))
+        do ip = 1, NSCRIPT
+            lay(1,ip) = px_layout(PX_NELEM)
+            fn(1,ip)  = root%to_char()//'/px_part'//int2str(ip)//'.bin'
+        enddo
+        none => null()
+        call exch%begin_pass(lay, fn, none)
+        parts = split_nobjs_even(NPTCLS_CASE, NSCRIPT)
+        call qloc%new()
+        call ctrl%new(stand_in, qloc, parts, [1, NSCRIPT], NSCRIPT, .false.)
+        call job%new(4)
+        call job%set('prg',  'refine3D')
+        call job%set('nthr', '1')
+        call q_descr%new(4)
+        call q_descr%set('qsys_name', 'local')
+        call ctrl%prep_part_jobs(job, string('.simple'), q_descr)
+        call ctrl%schedule_jobs
+        call assert_true(all([(file_exists(root%to_char()//'/'//JOB_FINISHED_FBODY//int2str(ip)), ip = 1, NSCRIPT)]),&
+            &'the three scripts finish')
+        call exch%seal(ok)
+        call assert_true(ok, 'their files seal: '//exch%why())
+        allocate(sums(PX_NELEM), source=0.)
+        if( ok )then
+            do ip = 1, NSCRIPT
+                call exch%open_slot(ip, 1, lay(1,ip), fn(1,ip), slot)
+                v => slot%r4(PX_F_VAL)
+                do j = 1, size(v)
+                    sums(j) = sums(j) + v(j)
+                enddo
+                call slot%kill()
+            enddo
+        endif
+        ref = px_reference(NSCRIPT, PX_NELEM)
+        call assert_true(all(sums == ref), 'and give the direct sums')
+        call exch%finish_pass()
+        call assert_false(file_exists(fn(1,1)), 'the files go with the pass')
+        call ctrl%kill()
+        call qloc%kill()
+        call job%kill()
+        call q_descr%kill()
+        call leave_fixture(cwd_saved, root, nfail0)
+    end subroutine case_px_script
+
+    ! whether this process runs as a script's part writer ('--part-writer <part>' on its command line)
+    module logical function is_part_writer_fixture()
+        character(len=32) :: arg
+        integer           :: i
+        is_part_writer_fixture = .false.
+        do i = 1, command_argument_count()
+            call get_command_argument(i, arg)
+            if( trim(arg) == '--part-writer' ) is_part_writer_fixture = .true.
+        enddo
+    end function is_part_writer_fixture
+
+    ! publishes the part after '--part-writer' to ctl_dir on files, as a script's part does; its exit status
+    module integer function serve_part_writer_fixture( ctl_dir ) result( status )
+        character(len=*), intent(in) :: ctl_dir
+        character(len=32) :: arg
+        integer           :: i, part, ios
+        status = 2
+        do i = 1, command_argument_count() - 1
+            call get_command_argument(i, arg)
+            if( trim(arg) /= '--part-writer' ) cycle
+            call get_command_argument(i + 1, arg)
+            read(arg, *, iostat=ios) part
+            if( ios /= 0 ) return
+            call px_publish(ctl_dir, part, PX_NELEM, 0)
+            status = 0
+            if( file_exists(ctl_dir//'/pxfail_'//int2str(part)) ) status = 1
+            return
+        enddo
+    end function serve_part_writer_fixture
+
+    ! the descriptors process pid holds (Linux), -1 where they cannot be counted
+    integer function open_fds( pid ) result( n )
+        integer, intent(in) :: pid
+        character(len=:), allocatable :: listing
+        character(len=64) :: line
+        integer           :: funit, ios
+        n = -1
+        if( .not. file_exists('/proc/'//int2str(pid)//'/maps') ) return
+        listing = cwd_of_case(string(CWD_GLOB))//'/.fds_'//int2str(pid)
+        call exec_cmdline('ls /proc/'//int2str(pid)//'/fd > '//posix_quote(listing)//' 2>/dev/null', suppress_errors=.true.)
+        open(newunit=funit, file=listing, status='old', action='read', iostat=ios)
+        if( ios /= 0 ) return
+        n = 0
+        do
+            read(funit,'(a)', iostat=ios) line
+            if( ios /= 0 ) exit
+            n = n + 1
+        enddo
+        close(funit, status='delete')
+    end function open_fds
 
     ! ---- the supervisor's helpers ----
 

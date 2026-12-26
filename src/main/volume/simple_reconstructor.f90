@@ -36,6 +36,7 @@ public :: measure_closed_form_agreement, handle_cold_restart_outcome, report_rec
 public :: write_closed_form_diagnostics, validate_solved_map
 public :: run_all_reconstructor_tests, run_all_reconstructor_lib_tests, test_rec_device_operators
 public :: reconstructor_accum_bytes, reconstructor_walk_bytes, reconstructor_finalized_bytes
+public :: rec_part_layout, rec_part_item, rec_part_contributes
 private
 #include "simple_local_flags.inc"
 
@@ -48,8 +49,13 @@ integer,           parameter :: REC_RAW_ACCUM_VERSION = 5
 integer,           parameter :: REC_RAW_PROV_LEN      = 256
 real,              parameter :: REC_SUPPORT_DIV_MIN   = 0.1 ! window floor of the x/window warm-start conversion, see window_div
 character(len=16), parameter :: REC_RAW_ACCUM_MAGIC   = 'SIMPLE_REC_RAW05'
+! a part's raw contribution to one state and half in the parts' exchange (rec_part_layout): its family and fields,
+! RP_IDENT holding state, half, part, parts, contributors, box, padded box, padding factor and the lattice's limits
+integer,           parameter :: REC_PART_FAMILY = 3, RP_NIDENT = 14
+integer,           parameter :: RP_IDENT = 1, RP_MASS = 2, RP_WSET = 3, RP_SMPD = 4, RP_PROV = 5, RP_LENS = 6, RP_B = 7
+integer,           parameter :: RP_D                = 8
 ! The batch walk (accumulate_walk): a chunk's prepared plane values take at most this many bytes
-integer(int64),    parameter :: REC_ACC_CHUNK_BYTES   = 268435456_int64
+integer(int64),    parameter :: REC_ACC_CHUNK_BYTES = 268435456_int64
 ! the shell sums of D (density_shell_sums): the data scale's bins over every value, the prior's and the floor's over the
 ! positive ones
 integer,           parameter :: DSUM_SCALE = 1, DSUM_PRIOR = 2, DSUM_FLOOR = 3
@@ -182,9 +188,14 @@ type, extends(rec_lattice) :: reconstructor
     procedure          :: scale_raw_accum
     procedure          :: pack_raw_records
     procedure          :: add_raw_records
+    procedure          :: publish_raw_part
+    procedure          :: add_raw_part
+    procedure, private :: check_raw_part
     procedure, private :: pack_raw_slice
     procedure, private :: count_raw_slice
     procedure, private :: copy_raw_slice
+    procedure, private :: count_raw_rows
+    procedure, private :: copy_raw_rows
     procedure, private :: add_raw_slice
     procedure, private :: read_add_raw_payload
     procedure, private :: accumulate_walk
@@ -1567,15 +1578,8 @@ contains
         real,             intent(in)    :: smpd
         character(len=REC_RAW_PROV_LEN) :: prov_fixed
         integer                         :: ierr
-        if( state < 1 .or. eo < 0 .or. eo > 1 ) THROW_HARD('invalid raw PCG state or half')
-        if( part < 1 .or. nparts < part ) THROW_HARD('invalid raw PCG part index')
-        if( nptcls < 0 ) THROW_HARD('invalid raw PCG particle count')
-        if( mass < 0._dp ) THROW_HARD('invalid raw PCG applied mass')
-        prov_fixed = ' '
-        if( len_trim(provenance) > 0 )then
-            prov_fixed(1:min(len_trim(provenance),REC_RAW_PROV_LEN)) = &
-                &provenance(1:min(len_trim(provenance),REC_RAW_PROV_LEN))
-        endif
+        call check_raw_identity(state, eo, part, nparts, nptcls, mass)
+        prov_fixed = raw_provenance_field(provenance)
         tmpfname = fname//'.tmp'
         call del_file(tmpfname)
         call fopen(funit, file=tmpfname, status='REPLACE', action='WRITE', &
@@ -1649,18 +1653,13 @@ contains
         real(dp)                        :: mass_file
         integer(int64)                  :: id_file(2)
         character(len=16)               :: magic
-        character(len=REC_RAW_PROV_LEN) :: prov_file, prov_expected
+        character(len=REC_RAW_PROV_LEN) :: prov_file
         integer                         :: funit, ierr, version, state_file, eo_file, part_file
         integer                         :: nparts_file, box_file, boxpd_file, padf_file, lims_file(3,2)
         real                            :: smpd_file
         if( self%l_lat_pending ) THROW_HARD('the lattice operators are not applied yet; add_raw_accum')
         if( .not. self%l_accum ) THROW_HARD('master PCG reduction is not open')
         if( part /= self%reduction_next_part ) THROW_HARD('raw PCG parts must be reduced in ascending order')
-        prov_expected = ' '
-        if( len_trim(provenance) > 0 )then
-            prov_expected(1:min(len_trim(provenance),REC_RAW_PROV_LEN)) = &
-                &provenance(1:min(len_trim(provenance),REC_RAW_PROV_LEN))
-        endif
         call open_raw_accum_input(fname, funit)
         read(funit, iostat=ierr) magic, version
         call fileiochk('add_raw_accum reading magic', ierr)
@@ -1677,30 +1676,12 @@ contains
         if( magic /= REC_RAW_ACCUM_MAGIC .or. version /= REC_RAW_ACCUM_VERSION )then
             THROW_HARD('raw PCG accumulator format mismatch')
         endif
-        if( state_file /= state .or. eo_file /= eo .or. part_file /= part )then
-            THROW_HARD('raw PCG accumulator identity mismatch')
-        endif
-        if( nparts_file /= nparts .or. nptcls < 0 ) THROW_HARD('raw PCG accumulator partition mismatch')
-        if( box_file /= self%box .or. boxpd_file /= self%boxpd .or. padf_file /= self%padf )then
-            THROW_HARD('raw PCG accumulator box mismatch')
-        endif
-        if( any(lims_file /= self%lims3) ) THROW_HARD('raw PCG accumulator lattice mismatch')
-        if( abs(smpd_file-self%smpd) > max(1.0e-6,1.0e-6*abs(self%smpd)) )then
-            THROW_HARD('raw PCG accumulator sampling mismatch')
-        endif
-        if( prov_file /= prov_expected ) THROW_HARD('raw PCG accumulator provenance mismatch')
-        if( self%reduction_nparts > 0 )then
-            if( self%reduction_nparts /= nparts .or. self%reduction_state /= state .or. &
-                &self%reduction_eo /= eo ) THROW_HARD('raw PCG reduction set mismatch')
-        endif
+        call self%check_raw_part(state, eo, part, nparts, provenance, [state_file, eo_file, part_file, nparts_file, nptcls,&
+            &box_file, boxpd_file, padf_file, lims_file], smpd_file, prov_file)
         rt_here = 0._dp
         if( nptcls > 0 ) call self%read_add_raw_payload(funit, 1.0, self%lims3, rt_here)
         if( present(rt_sum) ) rt_sum = rt_here
         call close_raw_accum_input(fname, funit)
-        self%reduction_nparts    = nparts
-        self%reduction_state     = state
-        self%reduction_eo        = eo
-        self%reduction_next_part = part + 1
     end subroutine add_raw_accum
 
     ! the raw-artifact record of m-slice m (lattice lims3): per k-row the h >= 0 half the fold reads, the wrapped
@@ -1820,8 +1801,7 @@ contains
         complex, allocatable, intent(out) :: bpack(:)
         real,    allocatable, intent(out) :: dpack(:)
         real,                 intent(out) :: smpd
-        integer(int64), allocatable :: first(:)
-        integer :: m, ntot
+        integer(int64) :: n
         if( .not. self%l_accum ) THROW_HARD('raw PCG accumulator is not open; pack_raw_records')
         if( self%l_lat_pending ) THROW_HARD('the lattice operators are not applied yet; pack_raw_records')
         lims  = self%lims3
@@ -1829,25 +1809,45 @@ contains
         boxpd = self%boxpd
         padf  = self%padf
         smpd  = self%smpd
+        ! the row lengths first, so the records take exactly their size
         allocate(lens(lims(2,1):lims(2,2),lims(3,1):lims(3,2)))
-        ! the row lengths first, so the records take exactly their size and each slice knows its place in them
+        call self%count_raw_rows(lens)
+        n = sum(int(lens, int64))
+        allocate(bpack(n), dpack(n))
+        call self%copy_raw_rows(lens, bpack, dpack)
+    end subroutine pack_raw_records
+
+    ! the kept row lengths of every m-slice (count_raw_slice), the slices in parallel
+    subroutine count_raw_rows( self, lens )
+        class(reconstructor), intent(in)  :: self
+        integer,              intent(out) :: lens(self%lims3(2,1):self%lims3(2,2),self%lims3(3,1):self%lims3(3,2))
+        integer :: m
         !$omp parallel do default(shared) private(m) schedule(static) proc_bind(close)
-        do m = lims(3,1), lims(3,2)
+        do m = self%lims3(3,1), self%lims3(3,2)
             call self%count_raw_slice(m, lens(:,m))
         end do
         !$omp end parallel do
-        allocate(first(lims(3,1):lims(3,2)+1))
-        first(lims(3,1)) = 1_int64
-        do m = lims(3,1), lims(3,2)
+    end subroutine count_raw_rows
+
+    ! every m-slice's entries under the row lengths lens, slice after slice from the start of bpack and dpack, which
+    ! hold at least sum(lens); the slices in parallel, each at its place in the records
+    subroutine copy_raw_rows( self, lens, bpack, dpack )
+        class(reconstructor), intent(in)    :: self
+        integer,              intent(in)    :: lens(self%lims3(2,1):self%lims3(2,2),self%lims3(3,1):self%lims3(3,2))
+        complex,              intent(inout) :: bpack(:)
+        real,                 intent(inout) :: dpack(:)
+        integer(int64) :: first(self%lims3(3,1):self%lims3(3,2)+1)
+        integer        :: m, ntot
+        first(self%lims3(3,1)) = 1_int64
+        do m = self%lims3(3,1), self%lims3(3,2)
             first(m+1) = first(m) + sum(int(lens(:,m),int64))
         end do
-        allocate(bpack(first(lims(3,2)+1)-1), dpack(first(lims(3,2)+1)-1))
         !$omp parallel do default(shared) private(m,ntot) schedule(static) proc_bind(close)
-        do m = lims(3,1), lims(3,2)
+        do m = self%lims3(3,1), self%lims3(3,2)
             call self%copy_raw_slice(m, lens(:,m), bpack(first(m):first(m+1)-1), dpack(first(m):first(m+1)-1), ntot)
         end do
         !$omp end parallel do
-    end subroutine pack_raw_records
+    end subroutine copy_raw_rows
 
     ! adds weight times records of pack_raw_records' layout (lattice lims, nested in the current one) into the open
     ! accumulators, slice by slice as add_raw_accum_weighted adds a raw artifact's payload; weight 0 adds nothing
@@ -1878,6 +1878,201 @@ contains
         end do
         !$omp end parallel do
     end subroutine add_raw_records
+
+    ! Publishes the open accumulators as part's raw contribution to state and half eo through exch, to fname on files:
+    ! write_raw_accum's identity, mass and weight set, then every m-slice's rows as pack_raw_slice keeps them, back to
+    ! back. A part without contributors (nptcls 0) publishes no row; a row beyond the half ball stops the program
+    subroutine publish_raw_part( self, exch, fname, state, eo, part, nparts, nptcls, provenance, mass, wset_id )
+        use, intrinsic :: iso_c_binding, only: c_char
+        use simple_part_exchange,        only: part_exchange, part_slot
+        class(reconstructor), intent(in)    :: self
+        class(part_exchange), intent(inout) :: exch
+        class(string),        intent(in)    :: fname
+        integer,              intent(in)    :: state, eo, part, nparts, nptcls
+        character(len=*),     intent(in)    :: provenance
+        real(dp),             intent(in)    :: mass
+        integer(int64),       intent(in)    :: wset_id(2)
+        integer,                       pointer :: ident(:), lens(:), lens2(:,:)
+        real(dp),                      pointer :: mass_view(:)
+        integer(int64),                pointer :: wset_view(:)
+        real,                          pointer :: smpd_view(:), d(:)
+        complex,                       pointer :: b(:)
+        character(kind=c_char, len=1), pointer :: prov(:)
+        character(len=REC_RAW_PROV_LEN) :: prov_fixed
+        type(part_slot)                 :: slot
+        integer(int64)                  :: n
+        integer                         :: i, k, m
+        call check_raw_identity(state, eo, part, nparts, nptcls, mass)
+        if( nptcls > 0 .and. .not. self%l_accum ) THROW_HARD('raw PCG accumulator is not open; publish_raw_part')
+        if( self%l_lat_pending ) THROW_HARD('the lattice operators are not applied yet; publish_raw_part')
+        call exch%create_slot(part, rec_part_item(state, eo), rec_part_layout(self%box), fname, slot)
+        ident => slot%i4(RP_IDENT)
+        ident =  [state, eo, part, nparts, nptcls, self%box, self%boxpd, self%padf, self%lims3]
+        mass_view => slot%r8(RP_MASS)
+        mass_view(1) = mass
+        wset_view => slot%i8(RP_WSET)
+        wset_view =  wset_id
+        smpd_view => slot%r4(RP_SMPD)
+        smpd_view(1) = self%smpd
+        prov_fixed = raw_provenance_field(provenance)
+        prov => slot%ch(RP_PROV)
+        do i = 1, REC_RAW_PROV_LEN
+            prov(i) = prov_fixed(i:i)
+        end do
+        n = 0_int64
+        if( nptcls > 0 )then
+            lens => slot%i4(RP_LENS)
+            lens2(self%lims3(2,1):self%lims3(2,2),self%lims3(3,1):self%lims3(3,2)) => lens
+            call self%count_raw_rows(lens2)
+            do m = self%lims3(3,1), self%lims3(3,2)
+                do k = self%lims3(2,1), self%lims3(2,2)
+                    if( lens2(k,m) > self%deposit_row_len(k, m) )then
+                        THROW_HARD('a raw PCG row lies beyond the half ball of the deposits; publish_raw_part')
+                    endif
+                end do
+            end do
+            n = sum(int(lens, int64))
+            b => slot%c4(RP_B)
+            d => slot%r4(RP_D)
+            call self%copy_raw_rows(lens2, b, d)
+        else
+            call slot%set_len(RP_LENS, 0_int64)
+        endif
+        call slot%set_len(RP_B, n)
+        call slot%set_len(RP_D, n)
+        call slot%publish()
+        call slot%kill()
+    end subroutine publish_raw_part
+
+    ! Adds part's raw contribution to state and half eo from exch (fname on files) to the open reduction, the parts in
+    ! ascending order as add_raw_accum: its identity, geometry and provenance checked, its rows against the lattice's
+    ! rows and their sum against B and D; nptcls, mass and wset_id as published, rt_sum the summation's seconds,
+    ! nbytes the contribution's bytes as a file holds them
+    subroutine add_raw_part( self, exch, fname, state, eo, part, nparts, provenance, nptcls, mass, wset_id, rt_sum, &
+        &nbytes )
+        use, intrinsic :: iso_c_binding, only: c_char
+        use simple_part_exchange,        only: part_exchange, part_slot
+        class(reconstructor), intent(inout) :: self
+        class(part_exchange), intent(inout) :: exch
+        class(string),        intent(in)    :: fname
+        integer,              intent(in)    :: state, eo, part, nparts
+        character(len=*),     intent(in)    :: provenance
+        integer,              intent(out)   :: nptcls
+        real(dp),             intent(out)   :: mass, rt_sum
+        integer(int64),       intent(out)   :: wset_id(2), nbytes
+        integer,                       pointer :: ident(:), lens(:), lens2(:,:)
+        real(dp),                      pointer :: mass_view(:)
+        integer(int64),                pointer :: wset_view(:)
+        real,                          pointer :: smpd_view(:), d(:)
+        complex,                       pointer :: b(:)
+        character(kind=c_char, len=1), pointer :: prov(:)
+        character(len=REC_RAW_PROV_LEN) :: prov_part
+        type(part_slot)                 :: slot
+        integer(timer_int_kind)         :: tp
+        integer(int64)                  :: n, nm, i0
+        integer                         :: i, m
+        if( self%l_lat_pending ) THROW_HARD('the lattice operators are not applied yet; add_raw_part')
+        if( .not. self%l_accum ) THROW_HARD('master PCG reduction is not open')
+        if( part /= self%reduction_next_part ) THROW_HARD('raw PCG parts must be reduced in ascending order')
+        call exch%open_slot(part, rec_part_item(state, eo), rec_part_layout(self%box), fname, slot)
+        ident     => slot%i4(RP_IDENT)
+        mass_view => slot%r8(RP_MASS)
+        wset_view => slot%i8(RP_WSET)
+        smpd_view => slot%r4(RP_SMPD)
+        prov      => slot%ch(RP_PROV)
+        if( size(ident) /= RP_NIDENT .or. size(mass_view) /= 1 .or. size(wset_view) /= 2 .or. size(smpd_view) /= 1 .or.&
+            &size(prov) /= REC_RAW_PROV_LEN )then
+            THROW_HARD('a raw PCG part''s identity is incomplete')
+        endif
+        do i = 1, REC_RAW_PROV_LEN
+            prov_part(i:i) = prov(i)
+        end do
+        nptcls = ident(5)
+        call self%check_raw_part(state, eo, part, nparts, provenance, ident, smpd_view(1), prov_part)
+        mass    = mass_view(1)
+        wset_id = wset_view
+        ! a part without contributors publishes no row; one with some, every row of the lattice
+        n = slot%get_len(RP_B)
+        if( slot%get_len(RP_D) /= n ) THROW_HARD('a raw PCG part''s B and D differ in length')
+        rt_sum = 0._dp
+        if( nptcls == 0 )then
+            if( slot%get_len(RP_LENS) /= 0_int64 .or. n /= 0_int64 )then
+                THROW_HARD('a raw PCG part without contributors holds rows')
+            endif
+        else
+            lens => slot%i4(RP_LENS)
+            if( size(lens) /= (self%lims3(2,2) - self%lims3(2,1) + 1) * (self%lims3(3,2) - self%lims3(3,1) + 1) )then
+                THROW_HARD('a raw PCG part does not hold every row of its lattice')
+            endif
+            lens2(self%lims3(2,1):self%lims3(2,2),self%lims3(3,1):self%lims3(3,2)) => lens
+            if( any(lens < 0) .or. any(lens > self%lims3(1,2) + 1) ) THROW_HARD('a raw PCG part''s row lengths are corrupt')
+            if( sum(int(lens, int64)) /= n ) THROW_HARD('a raw PCG part''s rows do not add up to its B and D')
+            b  => slot%c4(RP_B)
+            d  => slot%r4(RP_D)
+            tp =  clock_count()
+            i0 =  0_int64
+            do m = self%lims3(3,1), self%lims3(3,2)
+                nm = sum(int(lens2(:,m), int64))
+                call self%add_raw_slice(m, 1.0, self%lims3, lens2(:,m), b(i0+1:i0+nm), d(i0+1:i0+nm))
+                i0 = i0 + nm
+            end do
+            rt_sum = clock_seconds_since(tp)
+        endif
+        nbytes = slot%bytes()
+        call slot%kill()
+    end subroutine add_raw_part
+
+    ! a raw part's identity (state, half, part, parts, contributors), geometry (box, padded box, padding factor, the
+    ! lattice's limits), sampling and provenance against the open reduction of state and half eo over nparts, which
+    ! it then joins as part
+    subroutine check_raw_part( self, state, eo, part, nparts, provenance, ident, smpd_part, prov_part )
+        class(reconstructor), intent(inout) :: self
+        integer,              intent(in)    :: state, eo, part, nparts, ident(RP_NIDENT)
+        character(len=*),     intent(in)    :: provenance, prov_part
+        real,                 intent(in)    :: smpd_part
+        if( ident(1) /= state .or. ident(2) /= eo .or. ident(3) /= part )then
+            THROW_HARD('raw PCG accumulator identity mismatch')
+        endif
+        if( ident(4) /= nparts .or. ident(5) < 0 ) THROW_HARD('raw PCG accumulator partition mismatch')
+        if( ident(6) /= self%box .or. ident(7) /= self%boxpd .or. ident(8) /= self%padf )then
+            THROW_HARD('raw PCG accumulator box mismatch')
+        endif
+        if( any(reshape(ident(9:14), [3,2]) /= self%lims3) ) THROW_HARD('raw PCG accumulator lattice mismatch')
+        if( abs(smpd_part-self%smpd) > max(1.0e-6,1.0e-6*abs(self%smpd)) )then
+            THROW_HARD('raw PCG accumulator sampling mismatch')
+        endif
+        if( prov_part /= raw_provenance_field(provenance) ) THROW_HARD('raw PCG accumulator provenance mismatch')
+        if( self%reduction_nparts > 0 )then
+            if( self%reduction_nparts /= nparts .or. self%reduction_state /= state .or. &
+                &self%reduction_eo /= eo ) THROW_HARD('raw PCG reduction set mismatch')
+        endif
+        self%reduction_nparts    = nparts
+        self%reduction_state     = state
+        self%reduction_eo        = eo
+        self%reduction_next_part = part + 1
+    end subroutine check_raw_part
+
+    ! a raw contribution's identity as its writer gives it: a state, a half (0 or 1), a part of nparts, and contributors
+    ! and their applied mass not below zero
+    subroutine check_raw_identity( state, eo, part, nparts, nptcls, mass )
+        integer,  intent(in) :: state, eo, part, nparts, nptcls
+        real(dp), intent(in) :: mass
+        if( state < 1 .or. eo < 0 .or. eo > 1 ) THROW_HARD('invalid raw PCG state or half')
+        if( part < 1 .or. nparts < part ) THROW_HARD('invalid raw PCG part index')
+        if( nptcls < 0 ) THROW_HARD('invalid raw PCG particle count')
+        if( mass < 0._dp ) THROW_HARD('invalid raw PCG applied mass')
+    end subroutine check_raw_identity
+
+    ! a raw contribution's provenance field: provenance cut to REC_RAW_PROV_LEN characters, or padded with blanks
+    pure function raw_provenance_field( provenance ) result( prov_fixed )
+        character(len=*), intent(in) :: provenance
+        character(len=REC_RAW_PROV_LEN) :: prov_fixed
+        prov_fixed = ' '
+        if( len_trim(provenance) > 0 )then
+            prov_fixed(1:min(len_trim(provenance),REC_RAW_PROV_LEN)) = &
+                &provenance(1:min(len_trim(provenance),REC_RAW_PROV_LEN))
+        endif
+    end function raw_provenance_field
 
     ! scales an open raw accumulator: the only valid place for the u/f and (1-u)
     ! continuation weights (finalized kernels and maps are not additive)
@@ -1929,11 +2124,7 @@ contains
         fov_file = real(box_file) * smpd_file
         fov_cur  = real(box) * smpd
         if( abs(fov_file-fov_cur) > 1.0e-4*fov_cur ) return
-        prov_expected = ' '
-        if( len_trim(provenance) > 0 )then
-            prov_expected(1:min(len_trim(provenance),REC_RAW_PROV_LEN)) = &
-                &provenance(1:min(len_trim(provenance),REC_RAW_PROV_LEN))
-        endif
+        prov_expected = raw_provenance_field(provenance)
         if( prov_file /= prov_expected ) return
         l_compatible = .true.
     end function rec_raw_accum_compatible
@@ -2005,11 +2196,7 @@ contains
         if( self%l_lat_pending ) THROW_HARD('the lattice operators are not applied yet; add_raw_accum')
         if( .not. self%l_accum ) THROW_HARD('raw PCG accumulator is not open; add_raw_accum_weighted')
         if( .not. ieee_is_finite(weight) .or. weight < 0.0 ) THROW_HARD('invalid weighted raw PCG contribution')
-        prov_expected = ' '
-        if( len_trim(provenance) > 0 )then
-            prov_expected(1:min(len_trim(provenance),REC_RAW_PROV_LEN)) = &
-                &provenance(1:min(len_trim(provenance),REC_RAW_PROV_LEN))
-        endif
+        prov_expected = raw_provenance_field(provenance)
         call open_raw_accum_input(fname, funit)
         read(funit, iostat=ierr) magic, version
         call fileiochk('add_raw_accum_weighted reading magic', ierr)
@@ -3655,6 +3842,56 @@ contains
         end do
         !$omp end parallel do
     end subroutine mul_lines_inplace
+
+    ! THE PARTS' EXCHANGE
+
+    ! The slot of a part's raw contribution to one state and half at box (the cropped box): its identity and geometry,
+    ! applied mass, weight set, sampling and provenance, the row lengths of every m-slice, and B and D packed, which
+    ! hold the half ball every deposit lies in (rec_lattice's deposit_row_len)
+    function rec_part_layout( box ) result( layout )
+        use simple_part_layout, only: part_layout, PX_I4, PX_I8, PX_R4, PX_R8, PX_C4, PX_CH
+        integer, intent(in) :: box
+        type(part_layout) :: layout
+        type(rec_lattice) :: lat
+        integer(int64)    :: cap, nrows
+        integer           :: k, m
+        call lat%new_lattice(box, 1.)
+        cap = 0_int64
+        do m = lat%lims3(3,1), lat%lims3(3,2)
+            do k = lat%lims3(2,1), lat%lims3(2,2)
+                cap = cap + int(lat%deposit_row_len(k, m), int64)
+            end do
+        end do
+        nrows = int(lat%lims3(2,2) - lat%lims3(2,1) + 1, int64) * int(lat%lims3(3,2) - lat%lims3(3,1) + 1, int64)
+        call layout%new(REC_PART_FAMILY)
+        call layout%add(RP_IDENT, PX_I4, int(RP_NIDENT, int64))
+        call layout%add(RP_MASS,  PX_R8, 1_int64)
+        call layout%add(RP_WSET,  PX_I8, 2_int64)
+        call layout%add(RP_SMPD,  PX_R4, 1_int64)
+        call layout%add(RP_PROV,  PX_CH, int(REC_RAW_PROV_LEN, int64))
+        call layout%add(RP_LENS,  PX_I4, nrows)
+        call layout%add(RP_B,     PX_C4, cap)
+        call layout%add(RP_D,     PX_R4, cap)
+        call lat%kill_lattice
+    end function rec_part_layout
+
+    ! the item of state and half eo (0 even, 1 odd) among a part's contributions
+    pure integer function rec_part_item( state, eo )
+        integer, intent(in) :: state, eo
+        rec_part_item = 2 * (state - 1) + eo + 1
+    end function rec_part_item
+
+    ! whether part published contributors to state and half eo at box in exch (fname on files); its lengths alone are read
+    logical function rec_part_contributes( exch, box, state, eo, part, fname ) result( l_any )
+        use simple_part_exchange, only: part_exchange, part_slot
+        class(part_exchange), intent(inout) :: exch
+        integer,              intent(in)    :: box, state, eo, part
+        class(string),        intent(in)    :: fname
+        type(part_slot) :: slot
+        call exch%open_slot(part, rec_part_item(state, eo), rec_part_layout(box), fname, slot, lengths_only=.true.)
+        l_any = slot%get_len(RP_LENS) > 0_int64
+        call slot%kill()
+    end function rec_part_contributes
 
     ! SIZES
 

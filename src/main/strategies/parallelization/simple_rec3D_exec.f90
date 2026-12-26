@@ -31,7 +31,7 @@ public :: rec3D_master_nthr, validate_rec_common, rec_obs_batch_bytes, rec_raw_p
 public :: build_rec_state_support, build_rec_density_support, rec_density_support_enabled, set_rec_solve_support
 public :: calculate_rec_state_diagnostics, accumulate_rec_state_half
 public :: rec_extra_entries, accumulate_rec_extras
-public :: remove_rec_raw_files, filter_rec_nonuniform_maps
+public :: begin_rec_parts, rec_parts_bytes, filter_rec_nonuniform_maps
 private
 #include "simple_local_flags.inc"
 
@@ -220,7 +220,9 @@ contains
     ! With a state weight set, a particle enters every state the set makes it a member of
     ! (a caller's table: every weight above STATE_WEIGHT_FLOOR), weighted by w.
     subroutine rec3D_worker_exec( params, build, cline, selected_pinds, wset, wtab, extra, ptcls )
-        use simple_memory_monitor, only: mem_report
+        use simple_memory_monitor,     only: mem_report
+        use simple_part_exchange,      only: part_exchange
+        use simple_qsys_resident_lane, only: resident_job_exchange
         type(parameters),                          intent(inout) :: params
         type(builder),                             intent(inout) :: build
         class(cmdline),                            intent(inout) :: cline
@@ -231,6 +233,7 @@ contains
         class(gpu_ptcl_flow),    optional, target, intent(inout) :: ptcls     ! present: the pass's particles on the card insert there
         class(gpu_ptcl_flow), allocatable, target :: own_flow
         class(gpu_ptcl_flow), pointer             :: flow
+        type(part_exchange),  pointer             :: exch
         character(len=:),     allocatable         :: flow_message
         integer        :: flow_status
         integer(int64) :: flow_cache_active, flow_cache_left
@@ -278,6 +281,8 @@ contains
             if( size(wtab,1) /= size(selected_pinds) .or. size(wtab,2) /= params%nstates ) THROW_HARD('weight table shape; PCG worker')
         endif
         l_weighted = present(wset) .or. present(wtab)
+        ! the exchange of this part's JOB: shared memory where its master chose it for a resident lane, else files
+        exch => resident_job_exchange()
         if( L_BENCH_GLOB ) bench%rt_init = toc(t0)
         do state = 1, params%nstates
             do eo = 0, 1
@@ -357,6 +362,7 @@ contains
             character(len=*), intent(in) :: provenance_here
             type(reconstructor) :: recop
             type(string)        :: fname
+            real(dp)            :: mass
             if( L_BENCH_GLOB ) t_ph = tic()
             call recop%new(params%box_crop, params%smpd_crop, REC_LAMBDA)
             if( L_BENCH_GLOB ) bench%rt_setup = bench%rt_setup + toc(t_ph)
@@ -374,16 +380,11 @@ contains
             ! the half's peak: its accumulators beside the batch's planes and images
             call mem_report('rec.half.accumulated')
             if( L_BENCH_GLOB ) t_ph = tic()
-            if( size(pinds) == 0 )then
-                call recop%write_raw_accum(fname, state_here, eo_here, params%part, &
-                    &params%nparts, 0, provenance_here, mass=0._dp, wset_id=wset_id)
-            else if( l_weighted )then
-                call recop%write_raw_accum(fname, state_here, eo_here, params%part, &
-                    &params%nparts, size(pinds), provenance_here, mass=sum(real(half_w,dp)), wset_id=wset_id)
-            else
-                call recop%write_raw_accum(fname, state_here, eo_here, params%part, &
-                    &params%nparts, size(pinds), provenance_here)
-            endif
+            ! the applied mass: the contributors under hard labels, their weights under a weight set or table
+            mass = real(size(pinds), dp)
+            if( l_weighted ) mass = sum(real(half_w, dp))
+            call recop%publish_raw_part(exch, fname, state_here, eo_here, params%part, params%nparts, size(pinds), &
+                &provenance_here, mass, wset_id)
             if( L_BENCH_GLOB )then
                 bench%rt_write = bench%rt_write + toc(t_ph)
                 t_ph     = tic()
@@ -592,17 +593,16 @@ contains
     end function final_raw_file
 
     ! The owner's close of an assembly, its own or its lanes' (made, one a state): some state was written or carried;
-    ! every particle takes res, res05 and cfar of its written state; write: the field goes to the project file; the
-    ! raw files no reduction deleted go. rt_proj_write: the seconds of the field's part
+    ! every particle takes res, res05 and cfar of its written state; write: the field goes to the project file; a
+    ! final's raw snapshots go (the parts' contributions are their pass's). rt_proj_write: the field's seconds
     subroutine commit_rec_states( params, build, made, l_final_halfmaps, write, rt_proj_write )
         type(parameters),        intent(in)    :: params
         type(builder),           intent(inout) :: build
         type(rec_state_outcome), intent(in)    :: made(:)
         logical,                 intent(in)    :: l_final_halfmaps, write
         real(dp),                intent(inout) :: rt_proj_write
-        type(string)            :: raw_fname
         integer(timer_int_kind) :: t_bench
-        integer                 :: state, part, eo, iptcl, istate
+        integer                 :: state, eo, iptcl, istate
         if( size(made) /= params%nstates ) THROW_HARD('one outcome a state; commit_rec_states')
         if( .not. any(made(:)%l_written .or. made(:)%l_carried) ) THROW_HARD('distributed PCG produced no populated states')
         if( L_BENCH_GLOB ) t_bench = tic()
@@ -624,18 +624,13 @@ contains
         endif
         if( write ) call build%spproj%write_segment_inside(params%oritype, params%projfile)
         if( L_BENCH_GLOB ) rt_proj_write = toc(t_bench)
-        ! raw artifacts are deleted as they are reduced; this removes those of states that were not
-        do state = 1, params%nstates
-            do eo = 0, 1
-                if( l_final_halfmaps ) call del_file(final_raw_file(state,merge('odd ', 'even', eo == 1)))
-                do part = 1, params%nparts
-                    raw_fname = refine3D_rec_raw_accum_fname(state, part, params%numlen, &
-                        &merge('odd ', 'even', eo == 1))
-                    call del_file(raw_fname)
+        if( l_final_halfmaps )then
+            do state = 1, params%nstates
+                do eo = 0, 1
+                    call del_file(final_raw_file(state,merge('odd ', 'even', eo == 1)))
                 enddo
             enddo
-        enddo
-        call raw_fname%kill
+        endif
     end subroutine commit_rec_states
 
     ! A lane's record of the state it assembled in iteration which_iter, complete before the lane is done: the
@@ -839,23 +834,60 @@ contains
         deallocate(state_pops, l_included)
     end subroutine filter_rec_nonuniform_maps
 
-    ! Deletes every raw PCG accumulator of a launch (nstates states, both halves, nparts parts,
-    ! part tags numlen wide) and its .tmp companion: a stale accumulator must never pass for a
-    ! completed worker of this launch, as workers publish through .tmp and an atomic rename.
-    subroutine remove_rec_raw_files( nstates, nparts, numlen )
-        integer, intent(in) :: nstates, nparts, numlen
-        type(string) :: fname
-        integer      :: state, part, eo
-        do state = 1, nstates
-            do eo = 0, 1
-                do part = 1, nparts
-                    fname = refine3D_rec_raw_accum_fname(state, part, numlen, merge('odd ', 'even', eo == 1))
-                    call del_file(fname)
-                    call del_file(fname//'.tmp')
+    ! The pass of the parts' raw contributions of params: a slot for each state and half of every part at the cropped
+    ! box under the parts' raw names, begun on backing; without one (or a null one) on files, whose names and
+    ! temporaries are deleted first, so that a stale contribution never passes for one of this launch
+    subroutine begin_rec_parts( params, exch, backing )
+        use simple_part_exchange, only: part_exchange
+        use simple_part_layout,   only: part_layout
+        use simple_shared_memory, only: shared_memory
+        class(parameters),                      intent(in)    :: params
+        class(part_exchange),                   intent(inout) :: exch
+        type(shared_memory), pointer, optional, intent(in)    :: backing
+        type(part_layout),   allocatable :: layouts(:,:)
+        type(string),        allocatable :: fnames(:,:)
+        type(shared_memory), pointer     :: files
+        call rec_parts_set(params, layouts, fnames)
+        if( present(backing) )then
+            call exch%begin_pass(layouts, fnames, backing)
+        else
+            files => null()
+            call exch%begin_pass(layouts, fnames, files)
+        endif
+    end subroutine begin_rec_parts
+
+    ! the bytes of a shared backing of begin_rec_parts' pass
+    integer(int64) function rec_parts_bytes( params )
+        use simple_part_exchange, only: exchange_bytes
+        use simple_part_layout,   only: part_layout
+        class(parameters), intent(in) :: params
+        type(part_layout), allocatable :: layouts(:,:)
+        type(string),      allocatable :: fnames(:,:)
+        call rec_parts_set(params, layouts, fnames)
+        rec_parts_bytes = exchange_bytes(layouts)
+    end function rec_parts_bytes
+
+    ! the layouts and names (item, part) of the parts' raw contributions of params, item rec_part_item(state, half)
+    subroutine rec_parts_set( params, layouts, fnames )
+        use simple_part_layout,   only: part_layout
+        use simple_reconstructor, only: rec_part_layout, rec_part_item
+        class(parameters),              intent(in)  :: params
+        type(part_layout), allocatable, intent(out) :: layouts(:,:)
+        type(string),      allocatable, intent(out) :: fnames(:,:)
+        type(part_layout) :: layout
+        integer           :: state, part, eo, item
+        layout = rec_part_layout(params%box_crop)
+        allocate(layouts(2 * params%nstates, params%nparts), fnames(2 * params%nstates, params%nparts))
+        do part = 1, params%nparts
+            do state = 1, params%nstates
+                do eo = 0, 1
+                    item = rec_part_item(state, eo)
+                    layouts(item,part) = layout
+                    fnames(item,part)  = refine3D_rec_raw_accum_fname(state, part, params%numlen, merge('odd ', 'even', eo == 1))
                 enddo
             enddo
         enddo
-        call fname%kill
-    end subroutine remove_rec_raw_files
+        call layout%kill
+    end subroutine rec_parts_set
 
 end module simple_rec3D_exec

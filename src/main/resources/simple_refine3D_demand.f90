@@ -13,7 +13,7 @@ implicit none
 
 public :: refine3D_part_demand, refine3D_master_demand, refine3D_state_demand, refine3D_final_demand
 public :: add_assembly, add_rec_part
-public :: plan_refine3D, admit_refine3D, plan_children, plan_allowed, looks_at_gpu
+public :: plan_refine3D, admit_refine3D, plan_children, plan_allowed, looks_at_gpu, refine3D_exchange_room
 public :: plan_refine3D_starts, plan_starts_allowed, adopt_children_layout, hand_children_layout
 private
 
@@ -60,8 +60,9 @@ contains
         if( gpu_cache > 0_int64 ) call d%add_device('MLX cache limit', gpu_cache, DEMAND_FIXED)
     end subroutine refine3D_part_demand
 
-    ! a part's reconstruction of nptcls particles at box pixels of smpd with nthr threads, one half at a time; with
-    ! l_card the insertion runs on the device: the host takes the finished half lattice, the device the lattice's work
+    ! a part's reconstruction of nptcls particles at box pixels of smpd with nthr threads, one half at a time, and the
+    ! slot it publishes a half from (a private one on files); with l_card the insertion runs on the device: the host
+    ! takes the finished half lattice, the device the lattice's work
     subroutine add_rec_part( params, box, smpd, nptcls, nthr, l_card, d )
         use simple_defs,              only: MAXIMGBATCHSZ, OSMPL_PAD_FAC
         use simple_matcher_ptcl_io,   only: imgbatch_bytes
@@ -78,6 +79,7 @@ contains
         nsym  = pgrp_nsym(trim(params%pgrp))
         call d%add_host('reconstruction image batch', imgbatch_bytes(params%box, MAXIMGBATCHSZ), DEMAND_FIXED)
         call d%add_host('reconstruction half', reconstructor_accum_bytes(box, smpd, nsym, nhalf), DEMAND_FIXED)
+        call d%add_host('raw contribution slot', raw_part_slot_bytes(box), DEMAND_FIXED)
         if( l_card )then
             call d%add_host('device half lattice', rec_insert_fold_bytes(OSMPL_PAD_FAC * box), DEMAND_FIXED)
             call d%add_device('GPU insertion', rec_insert_work_bytes(box), DEMAND_FIXED)
@@ -657,9 +659,9 @@ contains
             &params%nptcls, nptcls), DEMAND_FIXED)
     end subroutine add_sigma2
 
-    ! both halves of nstates states at the box: the reduced accumulators, the finalized half (kernel, kept right-hand
-    ! side), the solution and its closed form and on the host route the PCG work vectors; the trailing chain's halves
-    ! of the nchains states the process keeps
+    ! both halves of nstates states at the box: the reduced accumulators, the slots the two halves read the parts'
+    ! contributions into (private ones on files), the finalized half (kernel, kept right-hand side), the solution and
+    ! its closed form and on the host route the PCG work vectors; the chain's halves of the nchains states it keeps
     subroutine add_assembly( params, box, smpd, nstates, nchains, l_gpu, l_trail, d )
         use simple_reconstructor,   only: reconstructor_accum_bytes, reconstructor_finalized_bytes
         use simple_pcg_solver,      only: pcg_host_bytes
@@ -678,6 +680,7 @@ contains
         nsym    = pgrp_nsym(trim(params%pgrp))
         nvox    = int(box, int64)**3
         call d%add_host('accumulators', nhalves * reconstructor_accum_bytes(box, smpd, nsym, 0), DEMAND_FIXED)
+        call d%add_host('raw contribution slots', 2_int64 * raw_part_slot_bytes(box), DEMAND_FIXED)
         call d%add_host('finalized halves', nhalves * reconstructor_finalized_bytes(box, smpd, nsym, 0, .true., .true.), &
             &DEMAND_FIXED)
         call d%add_host('solutions', nhalves * 8_int64 * nvox, DEMAND_FIXED)
@@ -695,6 +698,62 @@ contains
             call d%add_host('PCG work vectors', nhalves * pcg_host_bytes(int(nvox)), DEMAND_FIXED)
         endif
     end subroutine add_assembly
+
+    ! the bytes of a slot of a part's raw contribution to one state and half at the box
+    integer(int64) function raw_part_slot_bytes( box )
+        use simple_part_layout,   only: part_layout
+        use simple_reconstructor, only: rec_part_layout
+        integer, intent(in) :: box
+        type(part_layout) :: layout
+        layout = rec_part_layout(box)
+        raw_part_slot_bytes = layout%slot_bytes()
+        call layout%kill
+    end function raw_part_slot_bytes
+
+    ! The host bytes a shared exchange of the parts' contributions may take without displacing a lane: the room of a
+    ! planned layout; else the room beside the given layout (nparts on ncunits lanes of nthr threads) on the headroom
+    ! now, which the CPU lanes' demands bound from above
+    integer(int64) function refine3D_exchange_room( params, plan ) result( room )
+        use simple_node,           only: node, allowance
+        use simple_resource_plan,  only: resource_plan
+        use simple_defs_resources, only: RES_SAFETY_PART, RES_SAFETY_MASTER
+        class(parameters),              intent(in) :: params
+        class(resource_plan), optional, intent(in) :: plan
+        type(node)          :: survey
+        type(allowance)     :: allowed
+        type(resource_plan) :: given
+        type(demand)        :: part_cpu, part_gpu, master, assembly
+        integer             :: nlanes, nptcls_part, team
+        logical             :: l_lanes
+        if( present(plan) )then
+            room = plan%exchange_room()
+            return
+        endif
+        call survey%new(look_gpu=.false.)
+        call allowed%new(survey, params%ncpus, 0)
+        nlanes      = max(1, min(params%ncunits, params%nparts))
+        nptcls_part = max(1, (updated_ptcls(params) + params%nparts - 1) / max(1, params%nparts))
+        team        = max(1, params%nthr)
+        l_lanes     = params%nstates > 1 .and. .not. params%l_state_defined
+        call planned_demands(params, nptcls_part, team, .false., .false., l_lanes, nlanes, survey%own_host_bytes(), &
+            &part_cpu, part_gpu, master, assembly)
+        if( l_lanes )then
+            call given%new(allowed, nlanes, part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, nptcls_part, &
+                &.false., team, assembly, min(nlanes, params%nstates))
+        else
+            call given%new(allowed, nlanes, part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, nptcls_part, &
+                &.false., team)
+        endif
+        room = 0_int64
+        if( given%fits() ) room = given%exchange_room()
+        call given%kill
+        call part_cpu%kill
+        call part_gpu%kill
+        call master%kill
+        call assembly%kill
+        call allowed%kill
+        call survey%kill
+    end function refine3D_exchange_room
 
     ! the in-place transform buffer of a volume at the box
     integer(int64) function volume_bytes( box )

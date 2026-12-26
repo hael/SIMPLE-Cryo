@@ -18,7 +18,8 @@ use simple_persistent_worker_server,       only: persistent_worker
 use simple_qsys_resident,                  only: qsys_resident, RESIDENT_EVENT_NONE, RESIDENT_EVENT_DONE, RESIDENT_EVENT_FAILED
 use simple_qsys_resident_frame,            only: qsys_resident_frame
 use simple_defs_qsys,                      only: RESIDENT_POLL_MS, RESIDENT_JOB_OK, RESIDENT_JOB_UNDECLARED, RESIDENT_PART_LOG_FBODY,&
-    &RESIDENT_BENCH_FAMILY, RESIDENT_DEALT_LOG_FBODY
+    &RESIDENT_BENCH_FAMILY, RESIDENT_DEALT_LOG_FBODY, RESIDENT_JOB_NO_EXCHANGE
+use simple_part_exchange,                  only: part_exchange
 use simple_bench_io,                       only: open_bench_report, load_average
 use simple_syslib,                         only: monotonic_ns
 use simple_string_utils,                   only: log_item
@@ -878,17 +879,18 @@ contains
 
     ! runs the parts of this controller's range on the pool's lanes, one at a time each: every lane takes a part,
     ! then the next unstarted part goes to the first lane whose DONE arrives; a fresh pass identity per call. With a
-    ! planner's lanes only the admitted ones take parts, each with the run's allocation record in its JOB.
-    ! ok is .false. (the pool stopped, failure saying which lane, part and log) on a lane's failure or a rejected
-    ! part; each part's times are in the bench record, not the log
-    subroutine schedule_resident( self, pool, job_descr, ok, failure, outfile_body, part_params )
-        class(qsys_ctrl),              intent(inout) :: self
-        class(qsys_resident),          intent(inout) :: pool
-        class(chash),                  intent(in)    :: job_descr
-        logical,                       intent(out)   :: ok
-        character(len=:), allocatable, intent(out)   :: failure
-        class(string),    optional,    intent(in)    :: outfile_body
-        class(chash),     optional,    intent(in)    :: part_params(:)
+    ! planner's lanes only the admitted ones take parts, each with the run's allocation record in its JOB; with a
+    ! shared exchange every JOB names it. ok is .false. (the pool stopped, failure saying which lane, part and log)
+    ! on a lane's failure or a rejected part; each part's times are in the bench record, not the log
+    subroutine schedule_resident( self, pool, job_descr, ok, failure, outfile_body, part_params, exchange )
+        class(qsys_ctrl),                  intent(inout) :: self
+        class(qsys_resident),              intent(inout) :: pool
+        class(chash),                      intent(in)    :: job_descr
+        logical,                           intent(out)   :: ok
+        character(len=:),     allocatable, intent(out)   :: failure
+        class(string),        optional,    intent(in)    :: outfile_body
+        class(chash),         optional,    intent(in)    :: part_params(:)
+        class(part_exchange), optional,    intent(in)    :: exchange
         type(qsys_resident_frame) :: done
         integer(int64)            :: t_start, t_end, seed
         integer                   :: next, ndone, nparts, ilane, ipart, kind, nlanes, nuse
@@ -939,6 +941,11 @@ contains
                             &'itself finished; its output is in '//RESIDENT_PART_LOG_FBODY//int2str_pad(ipart, self%numlen)//'.log')
                         return
                     endif
+                    if( done%get_status() == RESIDENT_JOB_NO_EXCHANGE )then
+                        call fail('lane '//int2str(ilane)//' could not map the shared exchange of part '//int2str(ipart)//&
+                            &'; it did not run')
+                        return
+                    endif
                     if( done%get_status() /= RESIDENT_JOB_OK )then
                         call fail('lane '//int2str(ilane)//' rejected part '//int2str(ipart)//&
                             &': its command does not fit the private parser or its run directory is not there')
@@ -982,7 +989,7 @@ contains
             record = ''
             if( associated(self%lanes) ) record = self%lanes%lane_record()
             l_sent = pool%dispatch(jlane, self%res_pass_id, jpart, log%to_char(), line%to_char(), seed_present, seed,&
-                &alloc=record)
+                &alloc=record, exchange=exchange)
             if( l_sent )then
                 self%jobs_submitted(jpart) = .true.
             else
@@ -1007,17 +1014,19 @@ contains
 
     ! Runs the jobs of job_descrs (label names them in the log) on the pool's lanes, job j on lane dealt_lane(j) and
     ! on no other, a lane's jobs in their order, at most at_once lanes at a time (the lanes in turn beyond that):
-    ! what a lane holds for a job stays with it. A job runs in its directory of dirs, else in this one. ok is .false. (the pool stopped, failure saying why) on a lane's
-    ! failure or a job rejected or undeclared
-    subroutine schedule_dealt( self, pool, job_descrs, label, at_once, ok, failure, dirs )
-        class(qsys_ctrl),              intent(inout) :: self
-        class(qsys_resident),          intent(inout) :: pool
-        class(chash),                  intent(in)    :: job_descrs(:)
-        character(len=*),              intent(in)    :: label
-        integer,                       intent(in)    :: at_once
-        logical,                       intent(out)   :: ok
-        character(len=:), allocatable, intent(out)   :: failure
-        class(string),    optional,    intent(in)    :: dirs(:)
+    ! what a lane holds for a job stays with it. A job runs in its directory of dirs, else in this one; with a shared
+    ! exchange every JOB names it. ok is .false. (the pool stopped, failure saying why) on a lane's failure or a job
+    ! rejected or undeclared
+    subroutine schedule_dealt( self, pool, job_descrs, label, at_once, ok, failure, dirs, exchange )
+        class(qsys_ctrl),                  intent(inout) :: self
+        class(qsys_resident),              intent(inout) :: pool
+        class(chash),                      intent(in)    :: job_descrs(:)
+        character(len=*),                  intent(in)    :: label
+        integer,                           intent(in)    :: at_once
+        logical,                           intent(out)   :: ok
+        character(len=:),     allocatable, intent(out)   :: failure
+        class(string),        optional,    intent(in)    :: dirs(:)
+        class(part_exchange), optional,    intent(in)    :: exchange
         type(qsys_resident_frame) :: done
         type(resident_part), allocatable :: jobs(:)
         integer,             allocatable :: next(:)
@@ -1070,6 +1079,11 @@ contains
                     if( done%get_status() == RESIDENT_JOB_UNDECLARED )then
                         call fail(label//' '//int2str(ijob)//' on lane '//int2str(ilane)//' returned without declaring '//&
                             &'itself finished; its output is in '//job_log(ijob))
+                        return
+                    endif
+                    if( done%get_status() == RESIDENT_JOB_NO_EXCHANGE )then
+                        call fail('lane '//int2str(ilane)//' could not map the shared exchange of '//label//' '//&
+                            &int2str(ijob)//'; it did not run')
                         return
                     endif
                     if( done%get_status() /= RESIDENT_JOB_OK )then
@@ -1136,7 +1150,8 @@ contains
             jobs(jjob)%t_sent  = monotonic_ns()
             record = ''
             if( associated(self%lanes) ) record = self%lanes%lane_record()
-            l_sent = pool%dispatch(jlane, pass_id, jjob, log%to_char(), line%to_char(), seed_present, seed, alloc=record)
+            l_sent = pool%dispatch(jlane, pass_id, jjob, log%to_char(), line%to_char(), seed_present, seed, alloc=record,&
+                &exchange=exchange)
             if( .not. l_sent ) call fail(pool%get_failure())
         end function send_job
 

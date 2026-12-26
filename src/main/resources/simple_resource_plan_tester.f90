@@ -172,6 +172,12 @@ contains
                 s%fit(2)%bank = 0
                 call build_flex_demand(s,'worker',.false.,cpu,biggest,ok)
                 call assert_true(ok .and. host == cpu%host_bytes(500,12),'polar size predicted before allocation')
+                ! publishing, a worker holds its part's slot of both fits at its own rows beside the pass's arrays
+                call build_flex_demand(s,'write',.false.,cpu,biggest,ok)
+                exact = 896_int64+2_int64*(up64(40_int64)+up64(4_int64*2500)+up64(80_int64)+up64(8_int64)+ &
+                    &up64(8_int64*16)+up64(8_int64*160)+up64(8_int64*1600)+up64(8_int64*100)+up64(8_int64*2500*10)+ &
+                    &2_int64*up64(4_int64*55*a%slots)+2_int64*up64(8_int64*10*a%slots))
+                call assert_true(ok .and. cpu%host_bytes(500,12)-host == exact,'a worker publishes from its part''s slot')
                 s%fit(2)%bank = a%bank-1
                 call build_flex_demand(s,'worker',.false.,cpu,biggest,ok)
                 call assert_true(.not. ok,'wrong second polar bank size detected')
@@ -203,7 +209,13 @@ contains
                 call build_flex_demand(s,'barrier',.false.,master,bound,ok)
                 host = master%host_bytes(500,24)
                 call build_flex_demand(s,'fold',.false.,master,bound,ok)
-                call assert_true(master%host_bytes(500,24)-host == b%reader+10000,'one ordered reader with global row bound')
+                ! one part's slot of both fits at the global rows: the header and table of 26 fields, then each field
+                ! rounded up to 64 bytes (identity, rows, Gamma, likelihood, the mixture's four blocks, warm-up rows,
+                ! the even and odd kernels of 55 pairs and right-hand sides of 10 components at every slot)
+                exact = 896_int64+2_int64*(up64(40_int64)+up64(4_int64*5000)+up64(80_int64)+up64(8_int64)+ &
+                    &up64(8_int64*16)+up64(8_int64*160)+up64(8_int64*1600)+up64(8_int64*100)+up64(8_int64*5000*10)+ &
+                    &2_int64*up64(4_int64*55*a%slots)+2_int64*up64(8_int64*10*a%slots))
+                call assert_true(master%host_bytes(500,24)-host == exact,'one part''s slot at a time, at the global rows')
                 s%device_held = GB
                 call build_flex_demand(s,'barrier',.false.,master,bound,ok)
                 call assert_true(master%device_bytes(500)==GB,'master device retention is separate from its later solve')
@@ -261,6 +273,15 @@ contains
         call master%kill
         call plan%kill
         call allowed%kill
+
+    contains
+
+        ! n bytes rounded up to a multiple of 64
+        pure integer(int64) function up64( n )
+            integer(int64), intent(in) :: n
+            up64 = ((n + 63_int64) / 64_int64) * 64_int64
+        end function up64
+
     end subroutine test_flex_rounds
 
     subroutine test_capacity_overflow()
@@ -288,6 +309,7 @@ contains
         call test_planned_children
         call test_children_layout
         call test_admission
+        call test_exchange_room
         call test_pcg_fit_limits
         call test_model_cube_fit
         call test_nu_bank_fit
@@ -372,14 +394,15 @@ contains
     ! when they come back; the samples' table is 4 real32 a sample of 121 by 61 in two halves; a plane is 3 real32
     ! a sample of 121 by 61 and a complex observation of 61 by 120; a pair's row is a complex particle of 100 by 59,
     ! 200 losses and eight numbers. The device demand at a batch of 500 holds the largest allocator peak measured in
-    ! such a pass (920,846,300 bytes)
+    ! such a pass (920,846,300 bytes). With restoration a part publishes the sums from a slot, the master reads one
+    ! at a time; without it neither has one
     subroutine test_refine2D_terms()
         use simple_parameters,      only: parameters
-        use simple_refine2D_demand, only: refine2D_part_demand
+        use simple_refine2D_demand, only: refine2D_part_demand, refine2D_master_demand
         integer(int64),    parameter   :: SUMS = 52704000_int64, TABLE = 236192_int64, PLANE = 147132_int64, ROW = 48032_int64
         integer(int64),    parameter   :: MEASURED_PEAK = 920846300_int64
         class(parameters), allocatable :: params
-        type(demand) :: part
+        type(demand) :: part, master
         write(*,'(A)') 'test_refine2D_terms'
         allocate(params)
         call refine2D_case(params)
@@ -395,7 +418,28 @@ contains
             &'a held particle is at least its transform and transfer magnitudes')
         call assert_true(part%device_bytes(500) >= MEASURED_PEAK, 'the device demand holds the measured allocator peak')
         call assert_true(part%device_bytes(500) <= 8_int64 * MEASURED_PEAK, 'and is no more than eight times it')
+        ! the slot a part publishes its sums from: the same 3 real32 a point (a complex numerator and a CTF^2 sum), a
+        ! class's two offsets and two populations, its part, classes, box, mode and sampling, within the slot's
+        ! header, field table and alignment of a few kB
+        call assert_true(term_bytes(part, 'class-sum contribution slot') >= SUMS + 16_int64 * 300_int64 + 20_int64, &
+            &'the contribution slot holds the sums, the offsets and populations and the slot''s identity')
+        call assert_true(term_bytes(part, 'class-sum contribution slot') <= SUMS + 16_int64 * 300_int64 + 4116_int64, &
+            &'and a few kB more')
         call part%kill
+        call refine2D_master_demand(params, 30, 0_int64, master)
+        call refine2D_part_demand(params, 5918, 5, .true., 0_int64, 0_int64, part)
+        call assert_true(term_bytes(master, 'class-sum contribution slot') == term_bytes(part, 'class-sum contribution slot'), &
+            &'the master reads one slot at a time')
+        call part%kill
+        call master%kill
+        params%restore_cavgs = 'no'
+        call refine2D_part_demand(params, 5918, 5, .true., 0_int64, 0_int64, part)
+        call refine2D_master_demand(params, 30, 0_int64, master)
+        call assert_true(term_bytes(part, 'class-sum contribution slot') + term_bytes(master, 'class-sum contribution slot') == &
+            &0_int64, 'without restoration no slot')
+        call part%kill
+        call master%kill
+        params%restore_cavgs = 'yes'
         ! a CPU part has none of them
         call refine2D_part_demand(params, 5918, 5, .false., 0_int64, 0_int64, part)
         call assert_true(term_bytes(part, 'GPU class sums') == 0_int64, 'a CPU part has no class sums on the device')
@@ -1124,6 +1168,57 @@ contains
         call master%kill
         call allowed%kill
     end subroutine test_admission
+
+    ! the room of a shared exchange beside the admitted lanes and the master: the carrier is shared memory for a
+    ! backing that fits it exactly and files for one byte more, without lanes or without repetition; held, it comes
+    ! off the lanes' shares, never off a lane, and a backing held instead of it takes its place
+    subroutine test_exchange_room()
+        type(resource_plan) :: plan
+        type(allowance)     :: allowed
+        type(demand)        :: part, master
+        integer(int64)      :: room, share, expected
+        write(*,'(A)') 'test_exchange_room'
+        call make_case(96, 256_int64 * GB, 0_int64, 0, 0_int64, .false., 0, -1, allowed, part, master)
+        call plan_most(plan, allowed, part, master, .false.)
+        room     = plan%exchange_room()
+        expected = plan%headroom - plan%charged_master - int(plan%admitted(), int64) * plan%charged
+        call assert_true(room == expected .and. room > 0_int64, 'the room is what the admitted lanes and the master leave')
+        call assert_true(exchange_in_memory(room, room, .true., .true.), 'a backing of exactly the room is shared')
+        call assert_false(exchange_in_memory(room + 1_int64, room, .true., .true.), 'one byte more is on files')
+        call assert_false(exchange_in_memory(room, room, .false., .true.), 'and so is any without resident lanes')
+        call assert_false(exchange_in_memory(room, room, .true., .false.), 'or without a repeated operation')
+        call assert_false(exchange_in_memory(0_int64, room, .true., .true.), 'or of no bytes')
+        share = plan%lane_host_bytes()
+        call assert_false(plan%hold_exchange(room + 1_int64), 'the plan holds no backing beyond its room')
+        call assert_true(plan%hold_exchange(room / 2_int64), 'and holds one of half of it')
+        call assert_true(plan%lane_host_bytes() == share - (room / 2_int64 + 10_int64) / 11_int64,&
+            &'off an even part of each lane''s share')
+        call assert_true(plan%exchange_room() == room, 'the room is the same for the backing that replaces it')
+        call assert_true(plan%hold_exchange(room / 2_int64), 'the same backing held again')
+        call assert_true(plan%lane_host_bytes() == share - (room / 2_int64 + 10_int64) / 11_int64,&
+            &'is charged once')
+        call assert_true(plan%hold_exchange(room), 'a backing of the whole room takes its place')
+        call assert_true(plan%lane_host_bytes() == max(plan%charged, share - (room + 10_int64) / 11_int64),&
+            &'and its share alone')
+        call assert_true(plan%hold_exchange(0_int64), 'none held')
+        call assert_true(plan%lane_host_bytes() == share, 'gives the lanes their shares back')
+        call assert_true(plan%hold_exchange(room), 'a backing held again')
+        call assert_int(11, plan%lanes(), 'every lane stays')
+        call assert_true(plan%lane_host_bytes() >= plan%charged, 'with at least its charged estimate')
+        call assert_true(index(plan%describe(), 'in shared memory') > 0, 'the plan says it holds the exchange')
+        ! 100 GB left: four lanes of 20.4 GB and the master of 4 GB, so the lanes that are gone make no room
+        call assert_int(4, plan%admit(100_int64 * GB, part, part, master, 1.0, 1.0), 'a smaller headroom admits four lanes')
+        expected = 100_int64 * GB - plan%charged_master - 4_int64 * plan%charged
+        call assert_true(plan%exchange_room() == expected, 'the room is that of the headroom now')
+        call assert_false(plan%hold_exchange(expected + GB), 'which holds no backing beyond it')
+        call assert_true(plan%hold_exchange(expected), 'but one of its size')
+        call assert_int(0, plan%admit(10_int64 * GB, part, part, master, 1.0, 1.0), 'a headroom below one part')
+        call assert_true(plan%exchange_room() == 0_int64, 'has no room')
+        call plan%kill
+        call part%kill
+        call master%kill
+        call allowed%kill
+    end subroutine test_exchange_room
 
     ! The PCG's setup on limits it cannot read and on sizes its byte counter cannot hold: a device and a largest
     ! buffer that are not reported refuse nothing, and a padded box whose working set overflows is refused before

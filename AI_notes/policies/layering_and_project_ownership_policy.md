@@ -168,7 +168,10 @@ process reads it can be seen half-written.
    A stream stage and the 2D pool each own the files they write. Two processes
    never write one file.
 2. **Workers read the file and write part files** (orientation documents,
-   partial sums, the readout record of a probabilistic part); a worker does not write the project
+   the readout record of a probabilistic part); their partial sums (3D halves,
+   2D class sums, FLEX fits) go through the pass's exchange that the master
+   owns (`simple_part_exchange`: shared memory on resident lanes, files
+   otherwise); a worker does not write the project
    **(ruled; checked)**: the project writers stop when a partition worker (`part` given, not a
    stream job) writes its input project (`worker_projfile_glob`, recorded by `params%new`). The
    master reads only what the workers write, and merges

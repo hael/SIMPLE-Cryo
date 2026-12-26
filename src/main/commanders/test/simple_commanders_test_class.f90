@@ -71,7 +71,7 @@ use simple_rnd,                               only: run_all_rnd_tests
 use simple_qsys_ctrl,                         only: run_all_qsys_ctrl_tests
 use simple_framed_pipe_tester,                only: run_all_framed_pipe_tests
 use simple_qsys_resident,                     only: run_all_qsys_resident_tests, run_qsys_resident_process_cases,&
-    &is_resident_fixture_lane, serve_resident_fixture_lane
+    &is_resident_fixture_lane, serve_resident_fixture_lane, is_part_writer_fixture, serve_part_writer_fixture
 use simple_qsys_env,                          only: run_all_qsys_env_tests
 use simple_cavg_quality_relations,            only: run_all_cavg_quality_relations_tests
 use simple_cavg_quality_selection_tester,     only: run_all_cavg_quality_selection_tests
@@ -729,11 +729,13 @@ contains
         use simple_ptcl_spectra,          only: run_all_ptcl_spectra_tests
         use simple_resource_plan,         only: run_all_resource_plan_tests
         use simple_omp_loop_start_tester, only: run_all_omp_loop_start_tests
+        use simple_part_exchange_tester,  only: run_all_part_exchange_tests
         type(unit_suite), intent(inout) :: s(:)
         integer,          intent(inout) :: n
         call add_suite(s, n, 'qsys control',     run_all_qsys_ctrl_tests)
         call add_suite(s, n, 'qsys environment', run_all_qsys_env_tests)
         call add_suite(s, n, 'qsys resident',    run_all_qsys_resident_tests)
+        call add_suite(s, n, 'part exchange',    run_all_part_exchange_tests)
         call add_suite(s, n, 'test tools',       run_all_test_tools_tests)
         call add_suite(s, n, 'compute route',    run_all_compute_route_tests)
         call add_suite(s, n, 'GPU traffic',      run_all_gpu_traffic_tests)
@@ -1062,12 +1064,12 @@ contains
         type(string)     :: dir
         integer          :: n
         call run_dispatch_worker_if_requested()
-        ! a fixture lane of the resident lane cases serves its master and ends
-        if( is_resident_fixture_lane() )then
-            dir = '.'
-            if( cline%defined('dir') ) dir = cline%get_carg('dir')
-            call exit(serve_resident_fixture_lane(dir%to_char()))
-        endif
+        ! a fixture lane of the resident lane cases serves its master and ends; a part writer of their scripts
+        ! publishes its part and ends
+        dir = '.'
+        if( cline%defined('dir') ) dir = cline%get_carg('dir')
+        if( is_resident_fixture_lane() ) call exit(serve_resident_fixture_lane(dir%to_char()))
+        if( is_part_writer_fixture()   ) call exit(serve_part_writer_fixture(dir%to_char()))
         n = 0
         call add_suite(s, n, 'forked process',   run_all_forked_process_tests)
         call add_suite(s, n, 'stream heartbeat', run_stream_heartbeat_tests)

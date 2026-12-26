@@ -1,7 +1,7 @@
-!@descr: unregularized 2D class Fourier sums on disk: the partless carry-over set and per-worker contributions
+!@descr: unregularized 2D class Fourier sums: the partless carry-over set on disk and the workers' contributions
 ! Per class: even/odd numerators and CTF^2 sums, captured before restoration. STATE: carried set, owner-written,
-! records M(c). CONTRIBUTION: one worker's from-zero sums + centering offsets, e/o pops, l_frac.
-! Written via temp name + rename, closed by a payload byte count.
+! records M(c), written via temp name + rename and closed by a payload byte count. CONTRIBUTION: one worker's
+! from-zero sums + centering offsets, e/o pops, l_frac, published through the parts' exchange (one slot a part).
 module simple_cavg_sums
 use simple_core_module_api
 use simple_ftiter, only: ftiter
@@ -10,20 +10,25 @@ implicit none
 public :: cavg_sums
 public :: CAVG_SUMS_STATE, CAVG_SUMS_CONTRIB
 public :: CAVG_SUMS_OK
-public :: cavg_contrib_fname
+public :: cavg_contrib_fname, cavg_contrib_layout, begin_contributions, contributions_bytes
 public :: run_all_cavg_sums_tests
 private
 #include "simple_local_flags.inc"
 
 integer,           parameter :: CAVG_SUMS_STATE    = 1
 integer,           parameter :: CAVG_SUMS_CONTRIB  = 2
-integer,           parameter :: CAVG_SUMS_OK       = 0 ! read status
+integer,           parameter :: CAVG_SUMS_OK       = 0   ! read status
 integer,           parameter :: CAVG_SUMS_MISSING  = 1
 integer,           parameter :: CAVG_SUMS_CORRUPT  = 2
 integer,           parameter :: CAVG_SUMS_MISMATCH = 3
 integer,           parameter :: FORMAT_VERSION     = 1
 character(len=16), parameter :: MAGIC              = 'SIMPLE_CAVGSUMS1'
 character(len=*),  parameter :: TMP_SUFFIX         = '.tmp'
+! a worker's contribution in the parts' exchange (cavg_contrib_layout): its family and fields, CF_META holding the part,
+! the class count, the box and the carry-over mode
+integer,           parameter :: CONTRIB_FAMILY     = 2
+integer,           parameter :: CF_META = 1, CF_SMPD = 2, CF_OFFSETS = 3, CF_POPS = 4, CF_CMAT = 5, CF_CTFSQ = 6
+real,              parameter :: OFFSET_AGREEMENT = 1.e-3 ! pixels within which the parts' centering offsets agree
 
 type :: cavg_sums
     private
@@ -48,18 +53,16 @@ type :: cavg_sums
     procedure          :: set_mrep
     procedure          :: get_mrep
     procedure          :: set_contrib_meta
-    procedure          :: get_offsets
     procedure          :: get_eo_pops
-    procedure          :: get_l_frac
-    procedure          :: get_part
     procedure          :: matches
-    procedure          :: accumulate
     procedure          :: shift_class
     procedure          :: blend
     procedure          :: pad_to
     procedure          :: class_mass
     procedure          :: write
     procedure          :: read
+    procedure          :: publish
+    procedure          :: add_contributions
     procedure          :: kill
 end type cavg_sums
 
@@ -78,6 +81,72 @@ contains
         type(string) :: fname
         fname = CAVG_CONTRIB_FBODY//int2str(part)//BIN_EXT
     end function cavg_contrib_fname
+
+    ! The slot of a worker's contribution of ncls classes at box_crop: part, class count, box and carry-over mode,
+    ! sampling, centering offsets and even/odd populations (2,ncls), even/odd numerators and CTF^2 sums
+    function cavg_contrib_layout( ncls, box_crop ) result( layout )
+        use simple_part_layout, only: part_layout, PX_I4, PX_R4, PX_C4
+        integer, intent(in) :: ncls, box_crop
+        type(part_layout) :: layout
+        integer(int64)    :: nvox
+        nvox = int(fdim(box_crop), int64) * int(box_crop, int64) * int(ncls, int64) * 2_int64
+        call layout%new(CONTRIB_FAMILY)
+        call layout%add(CF_META,    PX_I4, 4_int64)
+        call layout%add(CF_SMPD,    PX_R4, 1_int64)
+        call layout%add(CF_OFFSETS, PX_R4, 2_int64 * int(ncls, int64))
+        call layout%add(CF_POPS,    PX_I4, 2_int64 * int(ncls, int64))
+        call layout%add(CF_CMAT,    PX_C4, nvox)
+        call layout%add(CF_CTFSQ,   PX_R4, nvox)
+    end function cavg_contrib_layout
+
+    ! The pass of nparts workers' contributions of ncls classes at box_crop under their names, begun on backing;
+    ! without one (or a null one) on files, whose names and temporaries are deleted first
+    subroutine begin_contributions( exch, nparts, ncls, box_crop, backing )
+        use simple_part_exchange, only: part_exchange
+        use simple_part_layout,   only: part_layout
+        use simple_shared_memory, only: shared_memory
+        class(part_exchange),                   intent(inout) :: exch
+        integer,                                intent(in)    :: nparts, ncls, box_crop
+        type(shared_memory), pointer, optional, intent(in)    :: backing
+        type(part_layout),   allocatable :: layouts(:,:)
+        type(string),        allocatable :: fnames(:,:)
+        type(shared_memory), pointer     :: files
+        call contributions_set(nparts, ncls, box_crop, layouts, fnames)
+        if( present(backing) )then
+            call exch%begin_pass(layouts, fnames, backing)
+        else
+            files => null()
+            call exch%begin_pass(layouts, fnames, files)
+        endif
+    end subroutine begin_contributions
+
+    ! the bytes of a shared backing of begin_contributions' pass
+    integer(int64) function contributions_bytes( nparts, ncls, box_crop )
+        use simple_part_exchange, only: exchange_bytes
+        use simple_part_layout,   only: part_layout
+        integer, intent(in) :: nparts, ncls, box_crop
+        type(part_layout), allocatable :: layouts(:,:)
+        type(string),      allocatable :: fnames(:,:)
+        call contributions_set(nparts, ncls, box_crop, layouts, fnames)
+        contributions_bytes = exchange_bytes(layouts)
+    end function contributions_bytes
+
+    ! the layouts and names (one item, part) of nparts workers' contributions
+    subroutine contributions_set( nparts, ncls, box_crop, layouts, fnames )
+        use simple_part_layout, only: part_layout
+        integer,                        intent(in)  :: nparts, ncls, box_crop
+        type(part_layout), allocatable, intent(out) :: layouts(:,:)
+        type(string),      allocatable, intent(out) :: fnames(:,:)
+        type(part_layout) :: layout
+        integer           :: ipart
+        layout = cavg_contrib_layout(ncls, box_crop)
+        allocate(layouts(1,nparts), fnames(1,nparts))
+        do ipart = 1, nparts
+            layouts(1,ipart) = layout
+            fnames(1,ipart)  = cavg_contrib_fname(ipart)
+        enddo
+        call layout%kill
+    end subroutine contributions_set
 
     ! Zeroed sums of a given kind for ncls classes of box_crop x box_crop at smpd_crop
     subroutine new( self, kind, ncls, box_crop, smpd_crop, part )
@@ -169,29 +238,12 @@ contains
         self%l_frac  = l_frac
     end subroutine set_contrib_meta
 
-    subroutine get_offsets( self, offsets )
-        class(cavg_sums),  intent(in)    :: self
-        real, allocatable, intent(inout) :: offsets(:,:)
-        if( allocated(offsets) ) deallocate(offsets)
-        allocate(offsets, source=self%offsets)
-    end subroutine get_offsets
-
     subroutine get_eo_pops( self, eo_pops )
         class(cavg_sums),     intent(in)    :: self
         integer, allocatable, intent(inout) :: eo_pops(:,:)
         if( allocated(eo_pops) ) deallocate(eo_pops)
         allocate(eo_pops, source=self%eo_pops)
     end subroutine get_eo_pops
-
-    logical function get_l_frac( self )
-        class(cavg_sums), intent(in) :: self
-        get_l_frac = self%l_frac
-    end function get_l_frac
-
-    integer function get_part( self )
-        class(cavg_sums), intent(in) :: self
-        get_part = self%part
-    end function get_part
 
     ! Whether the sums describe the run's classes: class count, box and sampling
     logical function matches( self, ncls, box_crop, smpd_crop )
@@ -203,18 +255,6 @@ contains
         matches = self%ncls == ncls .and. self%box_crop == box_crop .and. &
             &abs(self%smpd_crop - smpd_crop) <= 1.e-4 * max(smpd_crop, 1.e-6)
     end function matches
-
-    ! Add another set's sums (and contribution populations): the reduction of worker parts
-    subroutine accumulate( self, other )
-        class(cavg_sums), intent(inout) :: self
-        class(cavg_sums), intent(in)    :: other
-        if( other%ncls /= self%ncls .or. any(other%cshape /= self%cshape) )then
-            THROW_HARD('cannot accumulate class sums of different geometry')
-        endif
-        self%cmat    = self%cmat    + other%cmat
-        self%ctfsq   = self%ctfsq   + other%ctfsq
-        self%eo_pops = self%eo_pops + other%eo_pops
-    end subroutine accumulate
 
     ! Fourier phase shift of both numerators of one class by offset (pixels at box_crop),
     ! the class-centering shift of the previous set; CTF^2 sums are shift invariant
@@ -392,6 +432,94 @@ contains
         endif
         status = CAVG_SUMS_OK
     end subroutine read
+
+    ! Publishes this contribution through exch, to fname on files: its part, classes, box, carry-over mode, sampling,
+    ! centering offsets, populations and sums
+    subroutine publish( self, exch, fname )
+        use simple_part_exchange, only: part_exchange, part_slot
+        class(cavg_sums),     intent(in)    :: self
+        class(part_exchange), intent(inout) :: exch
+        class(string),        intent(in)    :: fname
+        integer,     pointer :: meta(:), pops(:), pops2(:,:)
+        real,        pointer :: smpd(:), offs(:), offs2(:,:), ctfsq(:), ctfsq4(:,:,:,:)
+        complex(sp), pointer :: cmat(:), cmat4(:,:,:,:)
+        type(part_slot) :: slot
+        if( self%kind /= CAVG_SUMS_CONTRIB ) THROW_HARD('only a contribution is published; cavg_sums%publish')
+        call exch%create_slot(self%part, 1, cavg_contrib_layout(self%ncls, self%box_crop), fname, slot)
+        meta  => slot%i4(CF_META)
+        meta  =  [self%part, self%ncls, self%box_crop, merge(1, 0, self%l_frac)]
+        smpd  => slot%r4(CF_SMPD)
+        smpd(1) = self%smpd_crop
+        offs  => slot%r4(CF_OFFSETS)
+        offs2(1:2,1:self%ncls) => offs
+        offs2 =  self%offsets
+        pops  => slot%i4(CF_POPS)
+        pops2(1:2,1:self%ncls) => pops
+        pops2 =  self%eo_pops
+        cmat  => slot%c4(CF_CMAT)
+        cmat4(1:self%cshape(1),1:self%cshape(2),1:self%ncls,1:2) => cmat
+        cmat4 =  self%cmat
+        ctfsq => slot%r4(CF_CTFSQ)
+        ctfsq4(1:self%cshape(1),1:self%cshape(2),1:self%ncls,1:2) => ctfsq
+        ctfsq4 = self%ctfsq
+        call slot%publish()
+        call slot%kill()
+    end subroutine publish
+
+    ! Adds the contributions of parts 1 to nparts in exch (under their names on files) to these sums in part order: their
+    ! numerators, CTF^2 sums and populations, each checked against these sums' classes, box and sampling, the parts
+    ! agreeing on the carry-over mode l_frac. offsets: part 1's; l_offsets_differ: another part's differ from them
+    subroutine add_contributions( self, exch, nparts, offsets, l_frac, l_offsets_differ )
+        use simple_part_exchange, only: part_exchange, part_slot
+        class(cavg_sums),     intent(inout) :: self
+        class(part_exchange), intent(inout) :: exch
+        integer,              intent(in)    :: nparts
+        real, allocatable,    intent(inout) :: offsets(:,:)
+        logical,              intent(out)   :: l_frac, l_offsets_differ
+        integer,     pointer :: meta(:), pops(:), pops2(:,:)
+        real,        pointer :: smpd(:), offs(:), offs2(:,:), ctfsq(:), ctfsq4(:,:,:,:)
+        complex(sp), pointer :: cmat(:), cmat4(:,:,:,:)
+        type(part_slot) :: slot
+        integer(int64)  :: nvox
+        integer         :: ipart
+        if( allocated(offsets) ) deallocate(offsets)
+        allocate(offsets(2,self%ncls), source=0.)
+        l_frac           = .false.
+        l_offsets_differ = .false.
+        nvox = int(self%cshape(1), int64) * int(self%cshape(2), int64) * int(self%ncls, int64) * 2_int64
+        do ipart = 1, nparts
+            call exch%open_slot(ipart, 1, cavg_contrib_layout(self%ncls, self%box_crop), cavg_contrib_fname(ipart), slot)
+            meta  => slot%i4(CF_META)
+            smpd  => slot%r4(CF_SMPD)
+            offs  => slot%r4(CF_OFFSETS)
+            pops  => slot%i4(CF_POPS)
+            cmat  => slot%c4(CF_CMAT)
+            ctfsq => slot%r4(CF_CTFSQ)
+            if( size(meta) /= 4 .or. size(smpd) /= 1 .or. size(offs) /= 2 * self%ncls .or. size(pops) /= 2 * self%ncls .or. &
+                &size(cmat, kind=int64) /= nvox .or. size(ctfsq, kind=int64) /= nvox )then
+                THROW_HARD('class-sum contribution of part '//int2str(ipart)//' is incomplete')
+            endif
+            if( meta(1) /= ipart .or. meta(2) /= self%ncls .or. meta(3) /= self%box_crop .or. &
+                &abs(smpd(1) - self%smpd_crop) > 1.e-4 * max(self%smpd_crop, 1.e-6) )then
+                THROW_HARD('class-sum contribution of part '//int2str(ipart)//' does not match the run geometry')
+            endif
+            offs2(1:2,1:self%ncls) => offs
+            if( ipart == 1 )then
+                l_frac  = meta(4) == 1
+                offsets = offs2
+            else
+                if( (meta(4) == 1) .neqv. l_frac ) THROW_HARD('workers disagree on the class carry-over mode')
+                if( any(abs(offs2 - offsets) > OFFSET_AGREEMENT) ) l_offsets_differ = .true.
+            endif
+            pops2(1:2,1:self%ncls) => pops
+            cmat4(1:self%cshape(1),1:self%cshape(2),1:self%ncls,1:2)  => cmat
+            ctfsq4(1:self%cshape(1),1:self%cshape(2),1:self%ncls,1:2) => ctfsq
+            self%cmat    = self%cmat    + cmat4
+            self%ctfsq   = self%ctfsq   + ctfsq4
+            self%eo_pops = self%eo_pops + pops2
+            call slot%kill()
+        enddo
+    end subroutine add_contributions
 
     subroutine kill( self )
         class(cavg_sums), intent(inout) :: self

@@ -207,6 +207,15 @@ interface
         integer(c_int64_t) :: get_node_mem_total_bytes
     end function get_node_mem_total_bytes
 
+    ! what of the shared object mapped at p (nbytes) counts in this process's footprint, 0 where not reported
+    function shmem_resident_bytes(p, nbytes) bind(c,name="simple_shmem_resident_bytes")
+        use, intrinsic :: iso_c_binding, only: c_int64_t, c_ptr
+        implicit none
+        type(c_ptr),        value :: p
+        integer(c_int64_t), value :: nbytes
+        integer(c_int64_t) :: shmem_resident_bytes
+    end function shmem_resident_bytes
+
     function get_current_footprint_bytes() bind(c,name="simple_current_footprint_bytes")
         use, intrinsic :: iso_c_binding, only: c_int64_t
         implicit none
@@ -356,12 +365,68 @@ interface
         integer(c_int) :: fd_set_cloexec
     end function fd_set_cloexec
 
-    function spawn_lane_c(args, args_len, nargs, fd_in, fd_out) bind(c,name="simple_spawn_lane")
+    function spawn_lane_c(args, args_len, nargs, fd_in, fd_out, fd_x) bind(c,name="simple_spawn_lane")
         import :: c_char, c_int
         character(kind=c_char), intent(in) :: args(*)
-        integer(c_int), value :: args_len, nargs, fd_in, fd_out
+        integer(c_int), value :: args_len, nargs, fd_in, fd_out, fd_x
         integer(c_int) :: spawn_lane_c
     end function spawn_lane_c
+
+    ! a shared object of nbytes that closes on exec: its descriptor, or -errno
+    function shm_create(nbytes) bind(c,name="simple_shm_create")
+        import :: c_int, c_int64_t
+        integer(c_int64_t), value :: nbytes
+        integer(c_int) :: shm_create
+    end function shm_create
+
+    ! nbytes of fd mapped shared (fd >= 0) or private anonymous memory (fd < 0); c_null_ptr with errno in err
+    function shm_map(fd, nbytes, err) bind(c,name="simple_shm_map")
+        import :: c_int, c_int64_t, c_ptr
+        integer(c_int),     value :: fd
+        integer(c_int64_t), value :: nbytes
+        integer(c_int), intent(out) :: err
+        type(c_ptr) :: shm_map
+    end function shm_map
+
+    ! 0 or -errno
+    function shm_unmap(p, nbytes) bind(c,name="simple_shm_unmap")
+        import :: c_int, c_int64_t, c_ptr
+        type(c_ptr),        value :: p
+        integer(c_int64_t), value :: nbytes
+        integer(c_int) :: shm_unmap
+    end function shm_unmap
+
+    ! the size of the object fd (bytes), or -errno
+    function fd_size(fd) bind(c,name="simple_fd_size")
+        import :: c_int, c_int64_t
+        integer(c_int), value :: fd
+        integer(c_int64_t) :: fd_size
+    end function fd_size
+
+    ! a connected pair of Unix datagram sockets that close on exec: 0 or -errno
+    function socketpair_cloexec(fds) bind(c,name="simple_socketpair_cloexec")
+        import :: c_int
+        integer(c_int), intent(out) :: fds(2)
+        integer(c_int) :: socketpair_cloexec
+    end function socketpair_cloexec
+
+    ! fd with its key and size through sock, without waiting: 0 or -errno
+    function send_fd(sock, fd, key1, key2, nbytes) bind(c,name="simple_send_fd")
+        import :: c_int, c_int64_t
+        integer(c_int),     value :: sock, fd
+        integer(c_int64_t), value :: key1, key2, nbytes
+        integer(c_int) :: send_fd
+    end function send_fd
+
+    ! the descriptor of (key1, key2) from sock within timeout_ms and its announced size; descriptors of other keys
+    ! are closed; -errno on failure (-ETIMEDOUT, -EPIPE, -EBADMSG)
+    function recv_fd(sock, key1, key2, timeout_ms, nbytes) bind(c,name="simple_recv_fd")
+        import :: c_int, c_int64_t
+        integer(c_int),     value :: sock, timeout_ms
+        integer(c_int64_t), value :: key1, key2
+        integer(c_int64_t), intent(out) :: nbytes
+        integer(c_int) :: recv_fd
+    end function recv_fd
 
     ! n bytes of buf to fd with SIGPIPE held back: bytes written (fewer only when a non-blocking fd would
     ! block) or -errno, -EPIPE for a reader that is gone
@@ -587,11 +652,12 @@ contains
         if( status /= 0 ) THROW_ERROR('failed to restore stdout/stderr; status='//int2str(status))
     end subroutine restore_stdout_stderr
 
-    ! starts argv(1) (looked up on PATH without a slash) with arguments argv(2:) and fd_in, fd_out as its
-    ! descriptors 3 and 4; the child's pid, or -errno (the program not started included)
-    integer function spawn_lane( argv, fd_in, fd_out ) result( pid )
+    ! starts argv(1) (looked up on PATH without a slash) with arguments argv(2:), fd_in and fd_out as its
+    ! descriptors 3 and 4 and fd_x, unless negative, as 5; the child's pid, or -errno (the program not started
+    ! included)
+    integer function spawn_lane( argv, fd_in, fd_out, fd_x ) result( pid )
         class(string), intent(in) :: argv(:)
-        integer,       intent(in) :: fd_in, fd_out
+        integer,       intent(in) :: fd_in, fd_out, fd_x
         character(kind=c_char), allocatable :: packed(:)
         character(len=:),       allocatable :: joined
         integer :: i
@@ -604,7 +670,7 @@ contains
             packed(i) = joined(i:i)
         enddo
         pid = int(spawn_lane_c(packed, int(len(joined), c_int), int(size(argv), c_int), int(fd_in, c_int), &
-            &int(fd_out, c_int)))
+            &int(fd_out, c_int), int(fd_x, c_int)))
     end function spawn_lane
 
     ! the running program's path; blank where the platform cannot tell

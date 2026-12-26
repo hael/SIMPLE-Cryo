@@ -1882,13 +1882,17 @@ contains
         subroutine keep_products( p, tag )
             integer,          intent(in) :: p
             character(len=*), intent(in) :: tag
-            type(string), allocatable :: files(:)
+            type(string), allocatable :: files(:), evens(:), odds(:)
             type(string) :: dest
             integer      :: i
             dest = filepath(root, 'products_'//tag)
             call simple_mkdir(dest)
             call part_products(p, files)
             call gate%check('lane_reset_'//tag//'_products', size(files) >= 4)
+            ! the part's contribution to every state's both halves
+            call simple_list_files('rec_raw_state*_even_part'//int2str(p)//'.bin', evens)
+            call simple_list_files('rec_raw_state*_odd_part'//int2str(p)//'.bin', odds)
+            call gate%check('lane_reset_'//tag//'_both_halves', size(evens) > 0 .and. size(evens) == size(odds))
             do i = 1, size(files)
                 call simple_copy_file(files(i), filepath(dest, basename(files(i))))
             enddo

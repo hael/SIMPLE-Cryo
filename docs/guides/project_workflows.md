@@ -132,6 +132,13 @@ operating system spreads their threads), started with the first parts and ended 
 next part when it frees; no part scripts are written. `script=yes` still writes a submission script and starts no lane; the cluster queues (`slurm`, `pbs`, `lsf`, `sge`) submit one
 script per part.
 
+At the end of each pass the parts hand their sums to the master: the reconstruction's sums in `refine3D`, the class
+sums in `refine2D`, a fit's statistics in FLEX PCA. When the parts run on resident lanes, the run repeats the pass
+(more than one iteration or round) and the node's free memory holds the sums beside the lanes and the master, they
+go through shared memory. Otherwise, and on the cluster queues, each part writes temporary files that the master reads
+and deletes. The log's `PART EXCHANGE` line says which way was taken, how many gigabytes the parts hand over and how
+much memory there was room for. Both ways give the same results.
+
 A `refine3D` run with several states uses the lanes a second time in every iteration. After the parts have
 finished, each lane reconstructs one state, so the states are reconstructed side by side instead of one after
 another. On the GPU route the lanes share the card's memory: when it does not hold every state's reconstruction at

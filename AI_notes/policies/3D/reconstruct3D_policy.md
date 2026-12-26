@@ -49,10 +49,15 @@ usual final postprocessing handoff. FSC summaries include both the 0.5 and
 density-envelope mask as the corresponding FSC. Each selected particle is read
 once into its state/half accumulation and is never reread during PCG iterations.
 
-In distributed execution, each worker atomically publishes one versioned raw
-artifact per `(state,half,part)`. It contains the unfolded complex `B`, real
-`D`, contributor count, applied weight mass, weight-set identity, geometry, and
-provenance. The format is version 5 (magic `SIMPLE_REC_RAW05`, 2026-12-03): the
+In distributed execution, each worker publishes one slot per `(state,half)` of
+its part into the pass's exchange (`rec_part_layout`, `publish_raw_part`):
+shared memory on resident lanes, a file per slot otherwise. A slot holds the
+unfolded complex `B`, real `D`, contributor count, applied weight mass,
+weight-set identity, geometry and provenance, its rows packed as the raw
+artifact below packs them and bounded by the lattice's deposit radius
+(`deposit_row_len`); a row beyond it stops the worker. The raw artifact (a
+trailing chain, the native final's sums) carries the same content. Its
+format is version 5 (magic `SIMPLE_REC_RAW05`, 2026-12-03): the
 sums carry no shell weights (section 8), and a sum of an earlier version is
 refused, a trailing chain of one re-seeded. Its
 header carries the applied mass as a 64-bit real beside the integer contributor
@@ -69,15 +74,17 @@ entry is +0 and adding it leaves a sum unchanged, so the reduction is the
 same bytes as that of the whole half (version 3 wrote the whole half, about
 twice the volume at box 240; version 2 the full both-sign-`h` lattice). No reader of
 an earlier version is kept: a chain of an earlier version is stale and re-seeded.
-The master validates and adds these artifacts in ascending part-number order,
-and stops when a part's weight-set identity differs from its own. It deletes
-each artifact as soon as it has added it (nothing reads it again): on one node
-the page cache can then drop it before writeback and avoid flushing gigabytes
-of raw artifacts to disk while the solves run. The two halves stream and sum their
-payloads concurrently. They serialize file lookup, open, close and deletion
+The master validates and adds the parts' slots in ascending part-number order
+(`add_raw_part`, the checks of the raw codec), and stops when a part's
+weight-set identity differs from its own. The strategy that dispatches the
+producers owns the pass: it begins it before dispatch (on files it deletes the
+expected names), seals it once every producer is done, hands it to the PCG
+master or the lanes' assemblies and finishes it after the assembly, which
+deletes the files. The two halves read and sum their
+payloads concurrently. On files they serialize open and close
 to avoid GNU Fortran's unit lookup race ([GCC PR118935](https://gnu.googlesource.com/gcc/+/bcf14085d8270f173ee6f1f4f9ae8352959e5ca1)).
 Only after the complete state/half reduction does the master fold the RHS,
-calculate rho floors, finalize `Khat`, or solve. Empty partitions publish a valid header-only artifact so the
+calculate rho floors, finalize `Khat`, or solve. Empty partitions publish a valid slot without rows so the
 association order and completeness check do not depend on particle balance.
 Handing the parts' Fourier planes to a master that accumulates them instead was
 measured on bgal (2026-12-12) and not adopted: the accumulation moved to the
@@ -268,7 +275,7 @@ to the reachable Fourier sphere.
 | `src/main/strategies/parallelization/simple_rec3D_service.f90` | reconstruction service: weight source, dispatch, naming, registration |
 | `src/main/project/simple_state_weight_set.f90` | state weight set: members above a threshold, applied mass, ESS, identity |
 | `src/main/volume/simple_trail_chain_manifest.f90` | trailing-chain manifest |
-| `src/defs/simple_refine3D_fnames.f90` | raw `(state,half,part)` artifact, chain pair and chain manifest names |
+| `src/defs/simple_refine3D_fnames.f90` | the file of a part's `(state,half)` slot on files, chain pair and chain manifest names |
 | `src/main/commanders/simple/simple_commanders_rec.f90` | `reconstruct3D` commander |
 | `src/main/ui/simple/simple_ui_reconstruct3D.f90` | `reconstruct3D` UI |
 | `src/main/strategies/parallelization/simple_rec3D_strategy.f90` | shared-memory and distributed strategies around the service |
@@ -970,7 +977,7 @@ implemented and tested here.
 
 The operator's `boxpd^3` work image is made on first use by the routines
 that transform (`ensure_wimg`); a worker, which only accumulates and
-publishes raw artifacts, never allocates it (`prep_particles` makes no work
+publishes its slots, never allocates it (`prep_particles` makes no work
 image since 2026-11-30: a distributed worker plans no FFT, and a shared-memory
 `reconstruct3D` pays the measured planning once, at the master's `end_accum`). Every padded transform runs in
 place on the image's buffers through `get_rmat_ptr`/`get_cmat_ptr`

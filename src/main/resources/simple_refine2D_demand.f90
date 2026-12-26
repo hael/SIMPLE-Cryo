@@ -11,17 +11,18 @@ implicit none
 #include "simple_local_flags.inc"
 
 public :: refine2D_part_demand, refine2D_master_demand
-public :: plan_refine2D, plan_refine2D_allowed, admit_refine2D, adopt_refine2D_layout
+public :: plan_refine2D, plan_refine2D_allowed, admit_refine2D, adopt_refine2D_layout, refine2D_exchange_room
 public :: chunks_side_by_side, chunks_allowed
 private
 
 contains
 
     ! A part's pass over nptcls particles at nthr threads: the matcher's context with the classes' sums, its batch,
-    ! the block kernel of a table and the shift maps of a pass that centres; held: what the process holds when the
-    ! pass starts. On the GPU route (l_gpu) the particles are prepared, scored and summed on the device: its
-    ! references and work, a batch held there with its in-plane rows, the class sums resident and a batch's work in
-    ! them, and on the host the sums as they come back; gpu_cache: the MLX cache limit, where one is set
+    ! the block kernel of a table, the shift maps of a pass that centres and the slot it publishes the classes' sums
+    ! from (a private one on files); held: what the process holds when the pass starts. On the GPU route (l_gpu) the
+    ! particles are prepared, scored and summed on the device: its references and work, a batch held there with its
+    ! in-plane rows, the class sums resident and a batch's work in them, and on the host the sums as they come back;
+    ! gpu_cache: the MLX cache limit, where one is set
     subroutine refine2D_part_demand( params, nptcls, nthr, l_gpu, gpu_cache, held, d )
         use simple_matcher_memory,     only: matcher_memory_terms, matcher_block_kernel_bytes, matcher_shiftmap_bytes
         use simple_matcher_ptcl_batch, only: crop_particles2D
@@ -39,6 +40,8 @@ contains
         call matcher_memory_terms(params, params%ncls, nptcls, nthr, box_sums, fixed, per_ptcl)
         call d%add_host('matcher context and class sums', fixed, DEMAND_FIXED)
         call d%add_host('matcher batch', per_ptcl, DEMAND_PER_PTCL)
+        if( trim(params%restore_cavgs) == 'yes' ) call d%add_host('class-sum contribution slot', &
+            &contribution_slot_bytes(params%ncls, params%box_crop), DEMAND_FIXED)
         if( params%l_prob_align_mode )then
             l_dense = trim(params%refine) /= 'prob_neigh'
             if( l_dense ) call d%add_host('block kernel work', matcher_block_kernel_bytes(params, nthr), DEMAND_FIXED)
@@ -82,7 +85,8 @@ contains
     end subroutine gpu_part_device
 
     ! The master of a 2D run beside its parts: what the process holds (held bytes), the sigma2 commit over the
-    ! particles and the classes' sums and references of its assembly at nthr threads. It has no step on the device
+    ! particles and the classes' sums and references of its assembly at nthr threads, which reads the parts' sums one
+    ! slot at a time (a private one on files). It has no step on the device
     subroutine refine2D_master_demand( params, nthr, held, d )
         use simple_matcher_memory,     only: matcher_memory_terms
         use simple_matcher_ptcl_batch, only: crop_particles2D
@@ -99,7 +103,20 @@ contains
         call matcher_memory_terms(params, params%ncls, 0, nthr, merge(params%box_crop, params%box, crop_particles2D(params)), &
             &fixed, per_ptcl)
         call d%add_host('class sums and references', fixed, DEMAND_FIXED)
+        if( trim(params%restore_cavgs) == 'yes' ) call d%add_host('class-sum contribution slot', &
+            &contribution_slot_bytes(params%ncls, params%box_crop), DEMAND_FIXED)
     end subroutine refine2D_master_demand
+
+    ! the bytes of a slot of a part's class-sum contribution of ncls classes at box_crop
+    integer(int64) function contribution_slot_bytes( ncls, box_crop )
+        use simple_part_layout, only: part_layout
+        use simple_cavg_sums,   only: cavg_contrib_layout
+        integer, intent(in) :: ncls, box_crop
+        type(part_layout) :: layout
+        layout = cavg_contrib_layout(ncls, box_crop)
+        contribution_slot_bytes = layout%slot_bytes()
+        call layout%kill
+    end function contribution_slot_bytes
 
     ! the plan of a 2D run on this node under the caps ncpus and ngpus of params, on the route its mlx key names
     subroutine plan_refine2D( params, plan )
@@ -256,6 +273,44 @@ contains
         call allowed%kill
         call survey%kill
     end function admit_refine2D
+
+    ! The host bytes a shared exchange of the parts' class sums may take without displacing a lane: the room of a
+    ! planned layout; else the room beside the given layout (nparts on ncunits lanes of nthr threads, the master at
+    ! nthr_master) on the headroom now, its lanes charged the GPU route's host terms, which hold the CPU route's
+    integer(int64) function refine2D_exchange_room( params, nthr_master, plan ) result( room )
+        use simple_node,           only: node, allowance
+        use simple_resource_plan,  only: resource_plan
+        use simple_defs_resources, only: RES_SAFETY_PART, RES_SAFETY_MASTER
+        class(parameters),              intent(in) :: params
+        integer,                        intent(in) :: nthr_master
+        class(resource_plan), optional, intent(in) :: plan
+        type(node)          :: survey
+        type(allowance)     :: allowed
+        type(resource_plan) :: given
+        type(demand)        :: part_cpu, part_gpu, master
+        integer             :: nlanes, nptcls_part, team
+        if( present(plan) )then
+            room = plan%exchange_room()
+            return
+        endif
+        call survey%new(look_gpu=.false.)
+        call allowed%new(survey, params%ncpus, 0)
+        nlanes      = max(1, min(params%ncunits, params%nparts))
+        nptcls_part = max(1, (max(1, params%nptcls) + params%nparts - 1) / max(1, params%nparts))
+        team        = max(1, params%nthr)
+        call planned_demands(params, nptcls_part, team, trim(params%mlx) /= 'no', max(1, nthr_master), &
+            &survey%own_host_bytes(), part_cpu, part_gpu, master)
+        call given%new(allowed, nlanes, part_gpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, nptcls_part, &
+            &.false., team)
+        room = 0_int64
+        if( given%fits() ) room = given%exchange_room()
+        call given%kill
+        call part_cpu%kill
+        call part_gpu%kill
+        call master%kill
+        call allowed%kill
+        call survey%kill
+    end function refine2D_exchange_room
 
     ! a part's demand on a CPU lane and on a GPU lane (the CPU lane's again where the run has no GPU, l_gpu false) at
     ! nptcls_part particles and team threads, and the master's at nthr_master threads, for the plan

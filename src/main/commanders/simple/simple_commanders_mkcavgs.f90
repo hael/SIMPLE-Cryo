@@ -2,6 +2,7 @@
 module simple_commanders_mkcavgs
 use simple_commanders_api
 use simple_cavgassemble_strategy, only: run_cavgassemble
+use simple_part_exchange,         only: part_exchange
 implicit none
 #include "simple_local_flags.inc"
 
@@ -69,18 +70,18 @@ contains
     end subroutine run_make_cavgs_workflow
 
     ! ----------------------------------------------------------------------
-    ! Hook implementation: run cavgassemble using the existing commander
+    ! Hook implementation: the cavgassemble step on the master's pass of the parts' sums
     ! ----------------------------------------------------------------------
 
-    subroutine make_cavgs_exec_cavgassemble( cline, nthr )
-        class(cmdline), intent(inout) :: cline
-        integer,        intent(in)    :: nthr
-        type(commander_cavgassemble) :: xcavgassemble
-        type(cmdline)                :: cline_cavgassemble
+    subroutine make_cavgs_exec_cavgassemble( cline, nthr, exch )
+        class(cmdline),       intent(inout) :: cline
+        integer,              intent(in)    :: nthr
+        class(part_exchange), intent(inout) :: exch
+        type(cmdline) :: cline_cavgassemble
         cline_cavgassemble = cline
         call cline_cavgassemble%set('prg',  'cavgassemble')
         call cline_cavgassemble%set('nthr', nthr)
-        call xcavgassemble%execute(cline_cavgassemble)
+        call run_cavgassemble(cline_cavgassemble, exch)
         call cline_cavgassemble%kill
     end subroutine make_cavgs_exec_cavgassemble
 

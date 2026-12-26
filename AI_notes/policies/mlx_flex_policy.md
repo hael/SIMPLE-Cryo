@@ -54,14 +54,18 @@ borrows only the solver, after the ordered fold for each half, merge and joint f
 Release its cache before the next round. Charge the larger successive device
 peak on unified memory. Release the session before embedding.
 
-A worker given `yes` opens one strict pass per particle job, using the admitted
-GPU count and the cache and device limits from the JOB. Fixed layouts use
-the concurrent part count. Rebuild the paired or joint models from the current
-round. Require both E-step and insertion, with no solver. Fetch each fit once
-and return after writing the part. Drop all borrowed handles and release the
-session before DONE, even when the next job runs in the same process.
-A failed job aborts the round. Never retry a partial accumulation or fold
-an incomplete round. Mean preparation, embedding and map delivery stay on CPU.
+A worker given `yes` opens one strict pass per particle job, using the
+admitted GPU count and the cache and device limits from the JOB. Fixed layouts
+use the concurrent part count. Rebuild the paired or joint models from the
+current round. Require both E-step and insertion, with no solver. Fetch each
+fit once and return after publishing the part: one slot holding its one or two
+fits, in the round's exchange (shared memory on resident lanes when the fit
+runs more than one round and the room holds it, else a part file, under
+`cache_dir` where it is given). The master seals the round, folds each fit's parts in part order
+and finishes it. Drop all borrowed handles and release the session before
+DONE, even when the next job runs in the same process. A failed job aborts the
+round. Never retry a partial accumulation or fold an incomplete round. Mean
+preparation, embedding and map delivery stay on CPU.
 
 ## Shared pass and admission
 

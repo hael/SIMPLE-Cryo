@@ -1,4 +1,4 @@
-!@descr: white-box tests of the flex probe-part codec and symmetry-aware polar bank setup
+!@descr: white-box tests of the flex probe parts through the parts' exchange and symmetry-aware polar bank setup
 submodule (simple_flex_probe_fit) simple_flex_probe_fit_tester
 use simple_test_utils,      only: assert_true
 use simple_syslib,          only: del_file
@@ -10,7 +10,7 @@ contains
 
     module subroutine run_all_flex_probe_fit_tests()
         write(*,'(A)') '**** running all flex probe-fit tests ****'
-        call test_probe_part_codec()
+        call test_probe_part_exchange()
         call test_paired_prior()
         call test_polar_bank_symmetry('c1')
         call test_polar_bank_symmetry('d2')
@@ -206,66 +206,156 @@ contains
         deallocate(build, fit, field, saved_euls)
     end subroutine test_polar_bank_symmetry
 
-    ! every payload block of one fit survives the writer and the reduce bit for bit
-    subroutine test_probe_part_codec()
-        class(parameters), allocatable :: params
-        logical                     :: pass
-        type(flex_probe_part)       :: src, dst
-        type(flex_pca_rounds_shmem) :: rounds
-        type(string)                :: fname, tmp_fname
-        integer                     :: q, p, funit
-        real                        :: xr, xi
-        src%ncomp  = 2
-        src%nval   = 4
-        src%nll_sum = 1.25d0
-        allocate(src%gam_sum(2))
-        allocate(src%mix_sr(2), src%mix_sm(2,2), src%mix_smm(2,2,2), src%mix_sainv(2,2))
-        allocate(src%z_warm(5,2))
-        allocate(src%pinds(5), source=[1,2,5,6,9])
-        allocate(dst%pinds(5), source=src%pinds)
-        allocate(src%kpk_e(3,4), src%kpk_o(3,4), src%rpk_e(2,4), src%rpk_o(2,4))
-        dst%ncomp = src%ncomp
-        allocate(dst%gam_sum(2), source=0.d0)
-        allocate(dst%mix_sr(2), dst%mix_sm(2,2), dst%mix_smm(2,2,2), dst%mix_sainv(2,2), source=0.d0)
-        allocate(dst%z_warm(5,2), source=0.d0)
-        allocate(dst%kpk_e(3,4), dst%kpk_o(3,4), source=0.)
-        allocate(dst%rpk_e(2,4), dst%rpk_o(2,4), source=cmplx(0.,0.))
+    ! A paired round through the parts' exchange, on files and on a shared backing: two parts, published in reverse
+    ! order, each holding both fits (fit A with a mixture and warm-up rows, fit B without) at its rows of the ascending
+    ! selection. Folded in part order the master's sums are the parts' sums word for word, its warm-up rows hold each
+    ! part's rows in place, the valid counts and likelihoods add, every row is covered; on files no part is left
+    subroutine test_probe_part_exchange()
+        use simple_part_exchange,   only: part_exchange, exchange_bytes
+        use simple_part_layout,     only: part_layout
+        use simple_shared_memory,   only: shared_memory
+        use simple_core_module_api, only: file_exists
+        integer,               parameter   :: NUMLEN = 4, ITER = 7
+        integer,               parameter   :: ROWS_A(5) = [1,4,5,8,9], ROWS_B(4) = [2,3,6,7]
+        type(flex_probe_part), allocatable :: src(:,:), dst(:)
+        type(part_layout),     allocatable :: layouts(:,:)
+        type(string),          allocatable :: fnames(:,:)
+        type(shared_memory),   pointer     :: backing
+        type(part_exchange),   target      :: exch, writer
+        type(flex_pca_rounds_shmem) :: master, worker
+        logical                     :: pass, l_ok
+        integer                     :: icarrier, ipart, f
+        character(len=6)            :: carrier
+        write(*,'(A)') 'test_probe_part_exchange'
+        allocate(src(2,2), dst(2))
         call seed_rnd_fixed(20261008)
-        call random_number(src%gam_sum); call random_number(src%mix_sr)
-        call random_number(src%mix_sm); call random_number(src%mix_smm)
-        call random_number(src%mix_sainv); call random_number(src%z_warm)
-        call random_number(src%kpk_e); call random_number(src%kpk_o)
-        do p = 1, 4
-            do q = 1, 2
-                call random_number(xr); call random_number(xi)
-                src%rpk_e(q,p) = cmplx(xr,xi)
-                call random_number(xr); call random_number(xi)
-                src%rpk_o(q,p) = cmplx(xr,xi)
+        ! part 1 holds rows up to 5, part 2 the rest
+        do ipart = 1, 2
+            call fill_part(src(1,ipart), 1, pack(ROWS_A, part_of(ROWS_A) == ipart), .true.)
+            call fill_part(src(2,ipart), 2, pack(ROWS_B, part_of(ROWS_B) == ipart), .false.)
+        end do
+        master%nparts_run = 2
+        allocate(master%part_ends(2), source=[5, 9])
+        master%exch => exch
+        worker%exch => writer
+        do icarrier = 1, 2
+            carrier = merge('files ', 'shared', icarrier == 1)
+            call zero_part(dst(1), 1, ROWS_A, .true.)
+            call zero_part(dst(2), 2, ROWS_B, .false.)
+            call probe_part_layouts(master, dst, layouts)
+            allocate(fnames(1,2))
+            do ipart = 1, 2
+                fnames(1,ipart) = master%part_fname('probe', ipart, NUMLEN)
+            end do
+            backing => null()
+            if( icarrier == 2 )then
+                allocate(backing)
+                call backing%new(exchange_bytes(layouts), l_ok)
+                call assert_true(l_ok, 'probe parts: a shared backing')
+            endif
+            call exch%begin_pass(layouts, fnames, backing)
+            call writer%adopt(exch%job_text(), backing)
+            do ipart = 2, 1, -1
+                call publish_probe_part(worker, src(:,ipart), ipart, NUMLEN)
+            end do
+            call exch%seal()
+            call fold_probe_parts(master, dst, layouts, NUMLEN)
+            call exch%finish_pass()
+            call writer%kill()
+            pass = .true.
+            do f = 1, 2
+                associate( d => dst(f), a => src(f,1), b => src(f,2) )
+                    pass = pass .and. d%nrows == size(d%pinds) .and. d%nval == a%nval + b%nval
+                    pass = pass .and. d%nll_sum == a%nll_sum + b%nll_sum .and. all(d%gam_sum == a%gam_sum + b%gam_sum)
+                    pass = pass .and. all(d%kpk_e == a%kpk_e + b%kpk_e) .and. all(d%kpk_o == a%kpk_o + b%kpk_o)
+                    pass = pass .and. all(d%rpk_e == a%rpk_e + b%rpk_e) .and. all(d%rpk_o == a%rpk_o + b%rpk_o)
+                    if( f == 1 )then
+                        pass = pass .and. all(d%mix_sr == a%mix_sr + b%mix_sr) .and. all(d%mix_sm == a%mix_sm + b%mix_sm)
+                        pass = pass .and. all(d%mix_smm == a%mix_smm + b%mix_smm)
+                        pass = pass .and. all(d%mix_sainv == a%mix_sainv + b%mix_sainv)
+                        pass = pass .and. all(d%z_warm(1:3,:) == a%z_warm) .and. all(d%z_warm(4:5,:) == b%z_warm)
+                    endif
+                end associate
+            end do
+            call assert_true(pass, 'probe parts on '//carrier//': the paired sums in part order, word for word')
+            do ipart = 1, 2
+                call assert_true(.not. file_exists(fnames(1,ipart)), 'probe parts on '//carrier//': no part left')
+            end do
+            deallocate(layouts, fnames)
+            if( associated(backing) )then
+                call backing%kill()
+                deallocate(backing)
+            endif
+        end do
+        call exch%kill()
+        do f = 1, 2
+            call dst(f)%kill
+            do ipart = 1, 2
+                call src(f,ipart)%kill
             end do
         end do
-        allocate(params)
-        params%numlen = 4
-        fname = rounds%part_fname('probe', 1, params%numlen)
-        call open_probe_part_write(fname, 1, funit, tmp_fname)
-        call write_probe_part_fit(funit, src)
-        call close_probe_part_write(funit, tmp_fname, fname)
-        call reduce_probe_parts(params, rounds, dst)
-        ! The reducer owns normal cleanup; keep the fixture idempotent if that lifecycle
-        ! changes or an implementation returns after a successful read without deleting.
-        call del_file(fname)
-        pass = src%ncomp == dst%ncomp .and. src%nval == dst%nval .and. src%nll_sum == dst%nll_sum
-        pass = pass .and. size(src%pinds) == dst%nrows
-        pass = pass .and. all(src%gam_sum == dst%gam_sum)
-        pass = pass .and. all(src%mix_sr == dst%mix_sr) .and. all(src%mix_sm == dst%mix_sm)
-        pass = pass .and. all(src%mix_smm == dst%mix_smm) .and. all(src%mix_sainv == dst%mix_sainv)
-        pass = pass .and. all(src%z_warm == dst%z_warm)
-        pass = pass .and. all(src%kpk_e == dst%kpk_e) .and. all(src%kpk_o == dst%kpk_o)
-        pass = pass .and. all(src%rpk_e == dst%rpk_e) .and. all(src%rpk_o == dst%rpk_o)
-        call fname%kill
-        call src%kill
-        call dst%kill
-        deallocate(params)
-        call assert_true(pass, 'probe-part codec round trip is bit exact for every payload block')
-    end subroutine test_probe_part_codec
+        deallocate(src, dst)
+
+    contains
+
+        elemental integer function part_of( pind )
+            integer, intent(in) :: pind
+            part_of = merge(1, 2, pind <= 5)
+        end function part_of
+
+        ! a worker's fit f over rows: two components on four packed slots, its sums drawn at random
+        subroutine fill_part( p, f, rows, l_mix )
+            type(flex_probe_part), intent(inout) :: p
+            integer,               intent(in)    :: f, rows(:)
+            logical,               intent(in)    :: l_mix
+            real    :: xr(2,4), xi(2,4)
+            integer :: n
+            n = size(rows)
+            p%iteration = ITER
+            p%fit_id    = f
+            p%ncomp     = 2
+            p%nval      = n - 1
+            allocate(p%pinds(n), source=rows)
+            allocate(p%gam_sum(2), p%kpk_e(3,4), p%kpk_o(3,4), p%rpk_e(2,4), p%rpk_o(2,4))
+            call random_number(p%nll_sum)
+            call random_number(p%gam_sum)
+            call random_number(p%kpk_e)
+            call random_number(p%kpk_o)
+            call random_number(xr)
+            call random_number(xi)
+            p%rpk_e = cmplx(xr, xi)
+            call random_number(xr)
+            call random_number(xi)
+            p%rpk_o = cmplx(xr, xi)
+            if( l_mix )then
+                allocate(p%mix_sr(2), p%mix_sm(2,2), p%mix_smm(2,2,2), p%mix_sainv(2,2), p%z_warm(n,2))
+                call random_number(p%mix_sr)
+                call random_number(p%mix_sm)
+                call random_number(p%mix_smm)
+                call random_number(p%mix_sainv)
+                call random_number(p%z_warm)
+            endif
+        end subroutine fill_part
+
+        ! the master's fit f over rows with zero sums, as iteration setup leaves it
+        subroutine zero_part( p, f, rows, l_mix )
+            type(flex_probe_part), intent(inout) :: p
+            integer,               intent(in)    :: f, rows(:)
+            logical,               intent(in)    :: l_mix
+            call p%kill
+            p%iteration = ITER
+            p%fit_id    = f
+            p%ncomp     = 2
+            allocate(p%pinds(size(rows)), source=rows)
+            allocate(p%gam_sum(2), source=0.d0)
+            allocate(p%kpk_e(3,4), p%kpk_o(3,4), source=0.)
+            allocate(p%rpk_e(2,4), p%rpk_o(2,4), source=cmplx(0.,0.))
+            if( l_mix )then
+                allocate(p%mix_sr(2), p%mix_sm(2,2), p%mix_smm(2,2,2), p%mix_sainv(2,2), source=0.d0)
+                allocate(p%z_warm(size(rows),2), source=0.d0)
+            endif
+        end subroutine zero_part
+
+    end subroutine test_probe_part_exchange
 
 end submodule simple_flex_probe_fit_tester

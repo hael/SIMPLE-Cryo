@@ -7,6 +7,7 @@ use simple_parameters,      only: parameters
 use simple_classaverager,   only: cavger_new, cavger_assemble_sums_from_parts, cavger_gen2Dclassdoc, cavger_write_all, &
     &cavger_kill
 use simple_refine2D_fnames, only: refine2D_cavgs_fname, refine2D_cavgs_half_fname, refine2D_cavgs_iter
+use simple_part_exchange,   only: part_exchange
 implicit none
 private
 public :: run_cavgassemble, cavgassemble_exec
@@ -14,9 +15,11 @@ public :: run_cavgassemble, cavgassemble_exec
 
 contains
 
-    ! class-average assembly on its own parameters and builder, built from cline
-    subroutine run_cavgassemble( cline )
-        class(cmdline), intent(inout) :: cline
+    ! class-average assembly on its own parameters and builder, built from cline, of the parts' sums in exchange (the
+    ! caller's sealed pass), without one of those on files under the parts' names
+    subroutine run_cavgassemble( cline, exchange )
+        class(cmdline),                 intent(inout) :: cline
+        class(part_exchange), optional, intent(inout) :: exchange
         type(parameters)        :: params
         type(builder)           :: build
         integer(timer_int_kind) :: t_init
@@ -26,7 +29,7 @@ contains
         call cline%set('oritype', 'ptcl2D')
         call build%init_params_and_build_strategy2D_tbox(cline, params, wthreads=.true.)
         if( L_BENCH_GLOB ) rt_init = toc(t_init)
-        call cavgassemble_exec(params, build, cline, rt_init, params%nthr)
+        call cavgassemble_exec(params, build, cline, rt_init, params%nthr, exchange=exchange)
         ! multiple fields updated, do a full write
         call build%spproj%write(params%projfile)
         ! end gracefully
@@ -43,19 +46,23 @@ contains
     ! written, the class document and the cls2D star file; the segments it changes (cls2D, cls3D, out and the particles'
     ! res) updated in the caller's project in memory, for the caller to write; rt_init: the caller's set-up time, for
     ! the bench record; prev_frcs: restoration starts from the previous iteration's class FRCs (params%frcs) when the
-    ! file exists, as shared-memory refine2D does, instead of from none
-    subroutine cavgassemble_exec( params, build, cline, rt_init, nthr, prev_frcs )
-        use simple_bench_io,     only: open_bench_report
-        use simple_starproject,  only: starproject
-        use simple_stream_utils, only: terminate_stream
-        !$ use omp_lib,          only: omp_set_num_threads
-        class(parameters), intent(inout) :: params
-        class(builder),    intent(inout) :: build
-        class(cmdline),    intent(inout) :: cline
-        real(dp),          intent(in)    :: rt_init
-        integer,           intent(in)    :: nthr
-        logical, optional, intent(in)    :: prev_frcs
-        real, allocatable :: states(:)
+    ! file exists, as shared-memory refine2D does, instead of from none; exchange: the parts' sums (the caller's sealed
+    ! pass), without one on files under the parts' names
+    subroutine cavgassemble_exec( params, build, cline, rt_init, nthr, prev_frcs, exchange )
+        use simple_bench_io,           only: open_bench_report
+        use simple_starproject,        only: starproject
+        use simple_stream_utils,       only: terminate_stream
+        use simple_qsys_resident_lane, only: resident_job_exchange
+        !$ use omp_lib,                only: omp_set_num_threads
+        class(parameters),              intent(inout) :: params
+        class(builder),                 intent(inout) :: build
+        class(cmdline),                 intent(inout) :: cline
+        real(dp),                       intent(in)    :: rt_init
+        integer,                        intent(in)    :: nthr
+        logical,              optional, intent(in)    :: prev_frcs
+        class(part_exchange), optional, intent(inout) :: exchange
+        type(part_exchange), pointer     :: files
+        real,                allocatable :: states(:)
         type(starproject)       :: starproj
         integer                 :: iter, io_stat, fnr
         integer(timer_int_kind) :: t_tot, t_phase
@@ -91,7 +98,12 @@ contains
         endif
         if( L_BENCH_GLOB ) t_phase = tic()
         call cavger_new(params, build)
-        call cavger_assemble_sums_from_parts
+        if( present(exchange) )then
+            call cavger_assemble_sums_from_parts(exchange)
+        else
+            files => resident_job_exchange()
+            call cavger_assemble_sums_from_parts(files)
+        endif
         if( L_BENCH_GLOB ) rt_reduce_partials = toc(t_phase)
         if( L_BENCH_GLOB ) t_phase = tic()
         call cavger_gen2Dclassdoc

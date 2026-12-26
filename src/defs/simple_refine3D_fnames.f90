@@ -151,9 +151,9 @@ contains
         fname = fname//MRC_EXT
     end function refine3D_iter_vol_fname
 
-    ! One atomically published worker artifact containing raw full-range B and
-    ! real D for exactly one (state,half,part). The master is the only consumer
-    ! allowed to fold or finalize these sufficient statistics.
+    ! The file of one part's raw contribution (B and D) to one (state,half), the
+    ! part's slot of the exchange where it publishes to files. The master is the
+    ! only consumer allowed to fold or finalize these sufficient statistics.
     type(string) function refine3D_rec_raw_accum_fname( state, part, numlen, half ) result(fname)
         integer,          intent(in) :: state, part, numlen
         character(len=*), intent(in) :: half

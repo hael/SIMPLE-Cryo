@@ -1,9 +1,9 @@
 !@descr: the master's pool of resident lanes: their start, their layout, one part at a time to each, DONE or failure, their stop
-! A lane is a process started with its own two pipes and tracked from its spawn. dispatch sends an idle lane one JOB;
-! wait_event returns the next accepted DONE or the failure of a lane (an end, a broken or malformed frame), after
-! draining whatever complete frames came before it. A DONE counts once, for the pass and part the lane runs; any
-! other is rejected. A lane keeps its process until the pool stops: set_layout says how many take parts, starts only
-! those missing and leaves the others idle; rest tells them that a run is over. terminate sends SIGTERM to every lane and SIGKILL after a grace; kill stops idle lanes in order.
+! A lane is a process started with two pipes and a socket, tracked from its spawn. dispatch sends an idle lane one JOB
+! (a shared exchange's descriptor first, on the socket); wait_event returns the next accepted DONE, once for its pass and
+! part, or a lane's failure, after the complete frames before it. set_layout says how many lanes take parts and starts
+! only those missing; rest ends a run and retires the exchange's backing, which the pool owns. terminate sends SIGTERM
+! to every lane and SIGKILL after a grace; kill stops idle lanes in order.
 module simple_qsys_resident
 use, intrinsic :: iso_c_binding,   only: c_int, c_short
 use, intrinsic :: iso_fortran_env, only: int64
@@ -16,12 +16,15 @@ use simple_framed_pipe,            only: framed_pipe, FRAME_OK, FRAME_NONE, FRAM
     &SEND_OK, SEND_CLOSED
 use simple_qsys_resident_frame,    only: qsys_resident_frame, DECODE_OK
 use simple_ipc_tcp_socket_helpers, only: c_pollfd, poll_fds, POLLIN, POLLHUP, POLLERR, POLLNVAL
-use simple_syslib,                 only: pipe_cloexec, fd_set_nonblock, spawn_lane, reap_child, monotonic_ns,&
+use simple_shared_memory,          only: shared_memory
+use simple_part_exchange,          only: part_exchange
+use simple_syslib,                 only: pipe_cloexec, fd_set_nonblock, spawn_lane, reap_child, monotonic_ns, socketpair_cloexec,&
     &get_process_footprint_bytes
 implicit none
 
 public :: qsys_resident, RESIDENT_EVENT_NONE, RESIDENT_EVENT_DONE, RESIDENT_EVENT_FAILED
 public :: run_all_qsys_resident_tests, run_qsys_resident_process_cases, is_resident_fixture_lane, serve_resident_fixture_lane
+public :: is_part_writer_fixture, serve_part_writer_fixture
 private
 
 integer, parameter :: RESIDENT_EVENT_NONE = 0, RESIDENT_EVENT_DONE = 1, RESIDENT_EVENT_FAILED = 2
@@ -33,6 +36,7 @@ type :: resident_slot
     integer                       :: pid        = -1
     integer                       :: fd_to      = -1      ! the master writes JOB and STOP here
     integer                       :: fd_from    = -1      ! the master reads READY and DONE here
+    integer                       :: fd_x       = -1      ! the master sends a JOB's shared exchange here
     integer                       :: state      = SLOT_NONE
     integer                       :: part       = 0       ! the part it runs
     integer(int64)                :: pass_id    = 0_int64 ! the pass of that part
@@ -55,6 +59,7 @@ type :: qsys_resident
     type(resident_slot),  allocatable :: slots(:)
     type(resident_event), allocatable :: events(:)
     type(string),         allocatable :: argv(:)
+    type(shared_memory)               :: backing       ! the parts' shared exchange, one at a time
     integer                           :: nused     = 0 ! the lanes that take parts, the first of slots
     integer                           :: nspawned  = 0 ! the lane processes started, replaced ones included
     integer                           :: nthr      = 0 ! threads of every lane's parts, 0: as described
@@ -76,6 +81,10 @@ type :: qsys_resident
     procedure          :: get_nbusy
     procedure          :: next_pass_id
     procedure          :: dispatch
+    procedure          :: exchange_backing
+    procedure          :: get_exchange_bytes
+    procedure          :: get_exchange_resident
+    procedure          :: release_exchange
     procedure          :: wait_event
     procedure          :: get_failure
     procedure, private :: get_nrejected
@@ -112,6 +121,13 @@ interface
     module integer function serve_resident_fixture_lane( ctl_dir )
         character(len=*), intent(in) :: ctl_dir
     end function serve_resident_fixture_lane
+    ! whether this process was started as a script's part writer of the exchange cases ('--part-writer <part>')
+    module logical function is_part_writer_fixture()
+    end function is_part_writer_fixture
+    ! publishes that part's contribution on files in ctl_dir and returns the exit status
+    module integer function serve_part_writer_fixture( ctl_dir )
+        character(len=*), intent(in) :: ctl_dir
+    end function serve_part_writer_fixture
 end interface
 
 contains
@@ -277,18 +293,19 @@ contains
         next_pass_id = self%npasses
     end function next_pass_id
 
-    ! sends idle lane ilane the part's JOB, with its allocation record as text when given; .false. (the reason in
-    ! get_failure) when the command does not fit the private parser, the frame does not fit a frame, or the lane
-    ! cannot be written to (it is then failed)
-    logical function dispatch( self, ilane, pass_id, part, log, command, seed_present, seed, alloc ) result( ok )
-        class(qsys_resident),       intent(inout) :: self
-        integer,                    intent(in)    :: ilane, part
-        integer(int64),             intent(in)    :: pass_id, seed
-        character(len=*),           intent(in)    :: log, command
-        logical,                    intent(in)    :: seed_present
-        character(len=*), optional, intent(in)    :: alloc
+    ! sends idle lane ilane the part's JOB (its allocation record as text when given; a shared exchange's descriptor
+    ! first, on the lane's socket); .false. (the reason in get_failure) when the command or the frame does not fit,
+    ! the descriptor cannot be sent, or the lane cannot be written to (it is then failed)
+    logical function dispatch( self, ilane, pass_id, part, log, command, seed_present, seed, alloc, exchange ) result( ok )
+        class(qsys_resident),           intent(inout) :: self
+        integer,                        intent(in)    :: ilane, part
+        integer(int64),                 intent(in)    :: pass_id, seed
+        character(len=*),               intent(in)    :: log, command
+        logical,                        intent(in)    :: seed_present
+        character(len=*),     optional, intent(in)    :: alloc
+        class(part_exchange), optional, intent(in)    :: exchange
         type(qsys_resident_frame) :: job
-        character(len=:), allocatable :: payload, record
+        character(len=:), allocatable :: payload, record, exch
         integer :: status
         ok = .false.
         if( self%slots(ilane)%state /= SLOT_IDLE )then
@@ -307,7 +324,9 @@ contains
             self%failure = 'the allocation record of part '//int2str(part)//' is too long; it was not sent'
             return
         endif
-        call job%new_job(pass_id, part, seed_present, seed, log, record, command)
+        exch = ''
+        if( present(exchange) ) exch = exchange%job_text()
+        call job%new_job(pass_id, part, seed_present, seed, log, record, command, exch=exch)
         if( .not. job%command_fits() )then
             self%failure = 'the command of part '//int2str(part)//' does not fit the private parser; it was not sent'
             return
@@ -316,6 +335,13 @@ contains
         if( len(payload) > RESIDENT_MAX_FRAME_BYTES )then
             self%failure = 'the JOB of part '//int2str(part)//' exceeds a frame; it was not sent'
             return
+        endif
+        if( len(exch) > 0 )then
+            if( .not. self%backing%send(self%slots(ilane)%fd_x, pass_id, int(part, int64)) )then
+                self%failure = 'the shared exchange of part '//int2str(part)//' could not be sent to lane '//int2str(ilane)//&
+                    &' (errno '//int2str(self%backing%get_errno())//'); it was not sent'
+                return
+            endif
         endif
         status = self%slots(ilane)%chan%send_frame(payload)
         if( status /= SEND_OK )then
@@ -332,6 +358,51 @@ contains
         self%slots(ilane)%log     = log
         ok = .true.
     end function dispatch
+
+    ! the pool's shared backing of exactly nbytes for a pass's exchange, one pass at a time: the one it holds, or a
+    ! new one in its place while no lane runs a part; null where none can be made (the reason in get_failure)
+    function exchange_backing( self, nbytes ) result( backing )
+        class(qsys_resident), target, intent(inout) :: self
+        integer(int64),               intent(in)    :: nbytes
+        type(shared_memory), pointer :: backing
+        logical :: ok
+        backing => null()
+        if( self%backing%is_shared() .and. self%backing%bytes() == nbytes )then
+            backing => self%backing
+            return
+        endif
+        if( self%get_nbusy() > 0 )then
+            self%failure = 'the shared backing is replaced between passes only: a lane runs a part'
+            return
+        endif
+        call self%backing%new(nbytes, ok)
+        if( .not. ok )then
+            self%failure = 'no shared object of '//int2str(int(min(nbytes / 1048576_int64, int(huge(1), int64))))//&
+                &' MiB (errno '//int2str(self%backing%get_errno())//')'
+            call self%backing%kill()
+            return
+        endif
+        backing => self%backing
+    end function exchange_backing
+
+    ! the bytes of the shared backing the pool holds, 0 for none
+    integer(int64) function get_exchange_bytes( self )
+        class(qsys_resident), intent(in) :: self
+        get_exchange_bytes = 0_int64
+        if( self%backing%is_shared() ) get_exchange_bytes = self%backing%bytes()
+    end function get_exchange_bytes
+
+    ! what of the backing counts in this process's footprint (bytes)
+    integer(int64) function get_exchange_resident( self )
+        class(qsys_resident), intent(in) :: self
+        get_exchange_resident = self%backing%resident_bytes()
+    end function get_exchange_resident
+
+    ! gives the shared backing back between passes; kept while a lane runs a part, which may use it
+    subroutine release_exchange( self )
+        class(qsys_resident), intent(inout) :: self
+        if( self%get_nbusy() == 0 ) call self%backing%kill()
+    end subroutine release_exchange
 
     ! the next accepted DONE (kind RESIDENT_EVENT_DONE, its lane and frame) or failed lane (RESIDENT_EVENT_FAILED,
     ! the reason in get_failure), waiting at most timeout_ms (-1: until one comes); RESIDENT_EVENT_NONE on time-out
@@ -395,12 +466,13 @@ contains
         code  = self%slots(ilane)%exit_code
     end subroutine get_lane_exit
 
-    ! a run is over: every idle lane gives its freed memory back to the system and waits for the next run. A lane that
-    ! cannot be told is failed, which the next pass reports
+    ! a run is over: the shared backing is retired, every idle lane gives its freed memory back to the system and
+    ! waits for the next run. A lane that cannot be told is failed, which the next pass reports
     subroutine rest( self )
         class(qsys_resident), intent(inout) :: self
         type(qsys_resident_frame) :: rest_frame
         integer                   :: i
+        call self%backing%kill()
         if( .not. allocated(self%slots) ) return
         call rest_frame%new_rest()
         do i = 1, size(self%slots)
@@ -410,8 +482,8 @@ contains
         call rest_frame%kill()
     end subroutine rest
 
-    ! In a forked child: the lanes are the parent's. This process's copies of the pipes are closed, no lane is told or
-    ! signalled, and the pool is empty
+    ! In a forked child: the lanes and the shared backing are the parent's. This process's copies of the pipes,
+    ! sockets, descriptor and mapping are closed, no lane is told or signalled, and the pool is empty
     subroutine forget( self )
         class(qsys_resident), intent(inout) :: self
         integer :: i
@@ -468,6 +540,7 @@ contains
         if( allocated(self%events)    ) deallocate(self%events)
         if( allocated(self%argv)      ) deallocate(self%argv)
         if( allocated(self%failure)   ) deallocate(self%failure)
+        call self%backing%kill()
         self%npasses   = 0_int64
         self%nused     = 0
         self%nspawned  = 0
@@ -476,13 +549,13 @@ contains
         self%existence = .false.
     end subroutine release_state
 
-    ! starts lane ilane: two pipes that close on exec, the lane's ends given as its descriptors 3 and 4 and closed
-    ! here, the master's ends non-blocking; the pid is kept from the spawn on
+    ! starts lane ilane: two pipes and a socket pair that close on exec, the lane's ends given as its descriptors 3,
+    ! 4 and 5 and closed here, the master's pipe ends non-blocking; the pid is kept from the spawn on
     logical function spawn_slot( self, ilane ) result( ok )
         class(qsys_resident), intent(inout) :: self
         integer,              intent(in)    :: ilane
         type(string), allocatable :: full(:)
-        integer(c_int) :: to_lane(2), from_lane(2), rc
+        integer(c_int) :: to_lane(2), from_lane(2), xsock(2), rc
         integer        :: n, pid
         ok = .false.
         rc = pipe_cloexec(to_lane)
@@ -497,18 +570,29 @@ contains
             self%failure = 'no pipe for lane '//int2str(ilane)
             return
         endif
+        rc = socketpair_cloexec(xsock)
+        if( rc /= 0 )then
+            self%failure = 'no exchange socket for lane '//int2str(ilane)//' (errno '//int2str(-int(rc))//')'
+            rc = c_close(to_lane(1))
+            rc = c_close(to_lane(2))
+            rc = c_close(from_lane(1))
+            rc = c_close(from_lane(2))
+            return
+        endif
         n = size(self%argv)
         allocate(full(n + 3))
         full(1:n) = self%argv
         full(n+1) = '--resident'
         full(n+2) = int2str(ilane)
         full(n+3) = int2str(int(c_getpid()))
-        pid = spawn_lane(full, int(to_lane(1)), int(from_lane(2)))
+        pid = spawn_lane(full, int(to_lane(1)), int(from_lane(2)), int(xsock(2)))
         rc  = c_close(to_lane(1))
         rc  = c_close(from_lane(2))
+        rc  = c_close(xsock(2))
         if( pid <= 0 )then
             rc = c_close(to_lane(2))
             rc = c_close(from_lane(1))
+            rc = c_close(xsock(1))
             self%failure = 'lane '//int2str(ilane)//' could not be started: '//self%argv(1)%to_char()//' (errno '//&
                 &int2str(-pid)//')'
             return
@@ -517,6 +601,7 @@ contains
         self%slots(ilane)%pid     = pid
         self%slots(ilane)%fd_to   = int(to_lane(2))
         self%slots(ilane)%fd_from = int(from_lane(1))
+        self%slots(ilane)%fd_x    = int(xsock(1))
         self%slots(ilane)%state   = SLOT_STARTING
         rc = fd_set_nonblock(to_lane(2),   1_c_int)
         rc = fd_set_nonblock(from_lane(1), 1_c_int)
@@ -761,8 +846,10 @@ contains
         call self%slots(ilane)%chan%kill()
         if( self%slots(ilane)%fd_to   >= 0 ) rc = c_close(int(self%slots(ilane)%fd_to,   c_int))
         if( self%slots(ilane)%fd_from >= 0 ) rc = c_close(int(self%slots(ilane)%fd_from, c_int))
+        if( self%slots(ilane)%fd_x    >= 0 ) rc = c_close(int(self%slots(ilane)%fd_x,    c_int))
         self%slots(ilane)%fd_to   = -1
         self%slots(ilane)%fd_from = -1
+        self%slots(ilane)%fd_x    = -1
         if( self%slots(ilane)%state /= SLOT_GONE ) self%slots(ilane)%state = SLOT_FAILED
     end subroutine close_slot
 
