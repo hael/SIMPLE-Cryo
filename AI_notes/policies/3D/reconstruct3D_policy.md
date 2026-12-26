@@ -74,6 +74,11 @@ entry is +0 and adding it leaves a sum unchanged, so the reduction is the
 same bytes as that of the whole half (version 3 wrote the whole half, about
 twice the volume at box 240; version 2 the full both-sign-`h` lattice). No reader of
 an earlier version is kept: a chain of an earlier version is stale and re-seeded.
+Before carrying an empty state forward, check each half's identity and particle
+count against the row table. Zero contributors require zero rows and empty B
+and D. A positive count requires the full row table. The file reader needs
+only the identity and field lengths for this decision.
+
 The master validates and adds the parts' slots in ascending part-number order
 (`add_raw_part`, the checks of the raw codec), and stops when a part's
 weight-set identity differs from its own. The strategy that dispatches the

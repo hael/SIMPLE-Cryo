@@ -136,13 +136,18 @@ uses CPU lanes. Refuse before dispatch with the role and requested and available
 For [state assembly on resident lanes](3D/refine3D_policy.md) with several states and none selected,
 charge each lane the larger of its part and `refine3D_state_demand`. Include accumulators, halves,
 solutions, retained trailing chains, PCG and filter bank. Keep the master's assembly reservation for
-handshakes. Host assembly uses every lane with a state. GPU assembly uses `rec_device_sharers`.
-On shared memory charge up to the device share among concurrent assemblers, spread across all lanes.
+handshakes. Keep state ownership on the original lanes. Limit concurrent assemblies to the admitted
+count and, for GPU assembly, the limit from `rec_device_sharers`. On unified memory recompute the
+device share for each candidate count and spread the concurrent assemblies' device charge over the admitted lanes.
 Report whether the master assembles or how many lanes assemble together.
 
 Fix one part per initial lane for the run. Before each refinement iteration's sigma2 preparation,
 re-estimate against current headroom. Admit at most the initial count and feed remaining parts to
-free lanes. If none fit, report charges, headroom and largest term and stop before dispatch.
+free lanes. The full layout can reuse the waiting pool's memory. For a reduced wave, withhold
+the survey's entire waiting pool credit once. The survey reports an aggregate, so it cannot
+identify the bytes held by the inactive lanes. Use this reduced headroom for the fit, master
+cache, exchange and lane shares. If none fit, report the headroom tested, charges and largest term
+and stop before dispatch.
 Each JOB carries the route, team, host and device shares, admitted GPU count, batch and cache ceiling.
 Parts read their buffer and device budgets from it and echo the allocation in their records.
 
@@ -150,13 +155,15 @@ Parts hand their sums to the master through one exchange a producing pass (`simp
 the process pool keeps, or files. After the admission `choose_exchange_carrier` takes the carrier from the layout's
 bytes (`exchange_bytes`). Shared memory needs resident lanes, a pass the run repeats (more than one iteration of
 refine3D or refine2D, more than one round of a FLEX fit) and bytes within the room: the headroom less the master's and
-the admitted lanes' charges (`exchange_room`). A backing the pool already holds at that size stays the carrier. Files
-carry the rest. A given layout's room is that of a plan of its lanes on the headroom now (`refine3D_exchange_room`,
-`refine2D_exchange_room`, FLEX's plan of the given lanes without the GPU probe). A planned layout holds the backing
-once for the node (`hold_exchange`): each lane's share gives up an even part of it, and its charged estimate and the
-lane count stay. Every admission takes the room anew from the headroom it saw, in which the pool's backing counts as
-reusable: it never displaces a lane, and a pass on files gives it back. One `PART EXCHANGE` line logs the carrier, the
-bytes, the room and whether the lanes are resident and the pass repeats. A part's demand holds the slot it publishes
+the admitted lanes' charges (`exchange_room`). A planned layout can reuse a backing of the same size while the
+current room holds it. Files carry the rest. A given layout uses a plan of its lanes at current headroom
+(`refine3D_exchange_room`, `refine2D_exchange_room`, FLEX's plan of the given lanes without the GPU probe).
+A planned layout holds the backing
+once for the node (`hold_exchange`). Divide the remaining room equally among the currently admitted lanes,
+round down to whole bytes and add each lane's current charge. Every admission recomputes the room from the
+current headroom. The pool's backing counts as reusable, so it never displaces a lane. A pass on files gives
+it back. One `PART EXCHANGE` line logs the carrier, the bytes, the room and whether the lanes are resident
+and the pass repeats. A part's demand holds the slot it publishes
 from (`raw_part_slot_bytes`, `contribution_slot_bytes`, FLEX's `part slot`); the 3D master's holds the two it reads,
 the 2D and FLEX masters' one. On files a slot is a private mapping of the same size. What the process holds at the
 survey, which the master's demand charges, leaves the backing out (`process_pool_exchange_resident`).

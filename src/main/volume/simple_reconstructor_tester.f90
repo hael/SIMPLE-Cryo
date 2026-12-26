@@ -1385,7 +1385,7 @@ contains
     ! write_raw_accum's artifact reduces to under add_raw_accum, with its count, mass and weight set; the other half,
     ! without contributors, publishes no row, counts as no contributor and adds nothing
     subroutine test_part_slots()
-        use simple_part_exchange, only: part_exchange, exchange_bytes
+        use simple_part_exchange, only: part_exchange, part_slot, exchange_bytes
         use simple_part_layout,   only: part_layout
         use simple_shared_memory, only: shared_memory
         integer,              parameter   :: BX         = 16
@@ -1398,13 +1398,15 @@ contains
         type(shared_memory),  pointer     :: backing
         type(part_exchange) :: exch
         type(part_layout)   :: lays(2,1)
-        type(string)        :: fnames(2,1), art
-        type(oris)          :: os
-        character(len=200)  :: msg
-        real(dp)            :: mass_part, rt
-        integer(int64)      :: wset_part(2), nbytes, ndiff
-        integer             :: carrier, n
-        logical             :: l_ok, l_even, l_odd
+        type(part_slot)     :: malformed
+        integer, pointer :: ident(:)
+        type(string)       :: fnames(2,1), art
+        type(oris)         :: os
+        character(len=200) :: msg
+        real(dp)           :: mass_part, rt
+        integer(int64)     :: wset_part(2), nbytes, ndiff
+        integer            :: carrier, n
+        logical            :: l_ok, l_even, l_odd
         allocate(op, ref, red)
         call make_particles(BX, .true., op, os, y, w, isig2)
         call op%begin_accum
@@ -1438,14 +1440,31 @@ contains
                 &trim(merge('files ', 'shared', carrier == 1))
             ndiff = differing_words(red, bref, dref, l_artifact_rows=.true.)
             call assert_true(n == TW_NP .and. mass_part == MASS .and. all(wset_part == WSET) .and. ndiff == 0_int64, trim(msg))
-            l_even = rec_part_contributes(exch, BX, 1, 0, 1, fnames(1,1))
-            l_odd  = rec_part_contributes(exch, BX, 1, 1, 1, fnames(2,1))
+            l_even = rec_part_contributes(exch, BX, 1, 0, 1, 1, fnames(1,1), l_ok)
+            call assert_true(l_ok, 'a populated half has all its rows')
+            l_odd  = rec_part_contributes(exch, BX, 1, 1, 1, 1, fnames(2,1), l_ok)
+            call assert_true(l_ok, 'an empty half holds no rows')
             call assert_true(l_even .and. .not. l_odd, 'and only the half with particles contributes')
             call red%begin_reduction
             call red%add_raw_part(exch, fnames(2,1), 1, 1, 1, 1, PROVENANCE, n, mass_part, wset_part, rt, nbytes)
             ndiff = nonzero_words(red)
             call assert_true(n == 0 .and. mass_part == 0._dp .and. ndiff == 0_int64, 'the half without particles adds nothing')
             call red%kill
+            call exch%finish_pass()
+            ! A structurally complete publication can still contradict its particle count.
+            call exch%begin_pass(lays, fnames, backing)
+            call op%publish_raw_part(exch, fnames(1,1), 1, 0, 1, 1, 0, PROVENANCE, 0._dp, WSET)
+            call exch%create_slot(1, 2, lays(2,1), fnames(2,1), malformed)
+            ident => malformed%i4(RP_IDENT)
+            ident = [1, 1, 1, 1, TW_NP, op%box, op%boxpd, op%padf, op%lims3]
+            call malformed%set_len(RP_LENS, 0_int64)
+            call malformed%set_len(RP_B, 0_int64)
+            call malformed%set_len(RP_D, 0_int64)
+            call malformed%publish()
+            call malformed%kill()
+            call exch%seal()
+            l_odd = rec_part_contributes(exch, BX, 1, 1, 1, 1, fnames(2,1), l_ok)
+            call assert_false(l_ok, 'a populated half without rows cannot pass as an empty state')
             call exch%finish_pass()
             l_even = file_exists(fnames(1,1))
             l_odd  = file_exists(fnames(2,1))

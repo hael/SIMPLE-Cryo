@@ -1191,14 +1191,14 @@ contains
         share = plan%lane_host_bytes()
         call assert_false(plan%hold_exchange(room + 1_int64), 'the plan holds no backing beyond its room')
         call assert_true(plan%hold_exchange(room / 2_int64), 'and holds one of half of it')
-        call assert_true(plan%lane_host_bytes() == share - (room / 2_int64 + 10_int64) / 11_int64,&
+        call assert_true(plan%lane_host_bytes() == plan%charged + (room - room / 2_int64) / 11_int64,&
             &'off an even part of each lane''s share')
         call assert_true(plan%exchange_room() == room, 'the room is the same for the backing that replaces it')
         call assert_true(plan%hold_exchange(room / 2_int64), 'the same backing held again')
-        call assert_true(plan%lane_host_bytes() == share - (room / 2_int64 + 10_int64) / 11_int64,&
+        call assert_true(plan%lane_host_bytes() == plan%charged + (room - room / 2_int64) / 11_int64,&
             &'is charged once')
         call assert_true(plan%hold_exchange(room), 'a backing of the whole room takes its place')
-        call assert_true(plan%lane_host_bytes() == max(plan%charged, share - (room + 10_int64) / 11_int64),&
+        call assert_true(plan%lane_host_bytes() == plan%charged,&
             &'and its share alone')
         call assert_true(plan%hold_exchange(0_int64), 'none held')
         call assert_true(plan%lane_host_bytes() == share, 'gives the lanes their shares back')
@@ -1212,8 +1212,26 @@ contains
         call assert_true(plan%exchange_room() == expected, 'the room is that of the headroom now')
         call assert_false(plan%hold_exchange(expected + GB), 'which holds no backing beyond it')
         call assert_true(plan%hold_exchange(expected), 'but one of its size')
-        call assert_int(0, plan%admit(10_int64 * GB, part, part, master, 1.0, 1.0), 'a headroom below one part')
+        call assert_int(4, plan%admit(87_int64 * GB, part, part, master, 1.0, 1.0), 'four lanes under tighter headroom')
+        call assert_true(plan%hold_exchange(1400000000_int64), 'the exchange takes the remaining 1.4 GB')
+        call assert_true(plan%lane_host_bytes() == 20400000000_int64, 'four shares and the exchange fit beside the master')
+        call assert_true(plan%hold_exchange(0_int64), 'release that backing')
+        call assert_true(plan%lane_host_bytes() == 20750000000_int64, 'only the four admitted lanes share the room')
+        ! Of the 87 GB, 1 GB is the waiting pool's credit. The inactive lanes may hold it all.
+        call assert_int(4, plan%admit(87_int64 * GB, part, part, master, 1.0, 1.0, waiting=GB), 'four lanes still fit')
+        call assert_true(plan%exchange_room() == 400000000_int64, 'idle worker memory cannot fund the exchange')
+        call assert_true(plan%lane_host_bytes() == 20500000000_int64, 'idle worker memory cannot fund the parts')
+        call assert_false(plan%hold_exchange(1400000000_int64), 'the previously fitting backing is refused')
+        call assert_int(3, plan%admit(87_int64 * GB, part, part, master, 1.0, 1.0, waiting=2_int64 * GB), &
+            &'a larger idle pool costs one lane')
+        call assert_true(plan%exchange_room() == 19800000000_int64, 'the credit comes off once across all candidates')
+        call assert_int(0, plan%admit(25_int64 * GB, part, part, master, 1.0, 1.0, waiting=GB), &
+            &'one part cannot use the waiting pool credit')
+        call assert_true(plan%headroom_bytes() == 24_int64 * GB, 'a refusal reports the headroom that was tested')
         call assert_true(plan%exchange_room() == 0_int64, 'has no room')
+        call assert_true(plan%lane_host_bytes() == 0_int64, 'no lane gets a share')
+        call assert_int(11, plan%admit(256_int64 * GB, part, part, master, 1.0, 1.0, waiting=GB), 'all lanes fit again')
+        call assert_true(plan%lane_host_bytes() == 22909090909_int64, 'shares recover with headroom')
         call plan%kill
         call part%kill
         call master%kill
@@ -1670,6 +1688,9 @@ contains
         call assert_int(3, n, 'the master''s 4 GB and three such lanes are admitted at their sum')
         n = plan%admit(4_int64 * GB + 3_int64 * 33638366037_int64 - 1_int64, part, part, master, 1.0, 1.0, assembly)
         call assert_int(2, n, 'a byte less admits two')
+        n = plan%admit(88_int64 * GB - 1_int64, part, part, master, 1.0, 1.0, assembly)
+        call assert_int(1, n, 'two assemblies now need 42 GB each beside the master')
+        call assert_true(plan%exchange_room() == 42_int64 * GB - 1_int64, 'one 42 GB assembly leaves only the balance')
         call plan%new(allowed, 3, part, part, master, 1.0, 1.0, 1000, .true., assembly=assembly, at_once=1)
         call assert_true(plan%fits() .and. plan%charged == 22500000000_int64, 'one at a time: the part''s 22.5 GB is the larger charge')
         call assert_int(1, plan%assembling(), 'one lane assembles at a time')

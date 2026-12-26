@@ -515,7 +515,7 @@ contains
     ! state has some; the parts' slots are checked as they are opened. None in a single-state run or a state= run.
     module subroutine find_empty_states( self )
         class(rec3D_master), target, intent(inout) :: self
-        logical      :: l_any(self%params%nstates)
+        logical      :: l_any(self%params%nstates), l_ok
         integer      :: istate_here, part_here, eo_here
         type(string) :: fname
         allocate(self%state_empty(self%params%nstates), source=.false.)
@@ -530,7 +530,8 @@ contains
                     fname = refine3D_rec_raw_accum_fname(istate_here, part_here, self%params%numlen, &
                         &merge('odd ', 'even', eo_here == 1))
                     l_any(istate_here) = rec_part_contributes(self%exch, self%params%box_crop, istate_here, eo_here, &
-                        &part_here, fname)
+                        &part_here, self%params%nparts, fname, l_ok)
+                    if( .not. l_ok ) THROW_HARD('inconsistent raw PCG identity or row counts in '//fname%to_char())
                 enddo
             enddo
         enddo

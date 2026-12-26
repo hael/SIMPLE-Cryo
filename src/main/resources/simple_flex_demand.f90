@@ -269,15 +269,10 @@ contains
         integer(int64),      intent(in)    :: live, waiting
         integer(int64) :: room, held
         ! The survey credits the master's footprint and the waiting pool as reusable.
-        ! Reserve any excess over the master estimate. On a reduction the pool
-        ! reports only an aggregate, so conservatively withhold that credit.
+        ! Reserve any excess over the master estimate. Admission handles the pool credit.
         held = master%host_bytes(MAXIMGBATCHSZ,plan%master_threads())
         room = max(0_int64,headroom-max(0_int64,max(0_int64,live)-held))
-        n = plan%admit(room,worker,worker,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER)
-        if( n > 0 .and. n < plan%lanes() .and. waiting > 0 )then
-            room = max(0_int64,room-waiting)
-            n = plan%admit(room,worker,worker,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER)
-        endif
+        n = plan%admit(room,worker,worker,master,RES_SAFETY_FLEX_PART,RES_SAFETY_FLEX_MASTER,waiting=waiting)
     end function admit_flex
 
     integer(int64) function assembly_bytes( params, box )

@@ -1717,3 +1717,80 @@ at about the same time each (2.1 to 2.6 s). These are single runs, one of them b
 admissions often drop one (3 of 4 lanes in 7 of the 10 plan lines of stage 8 in one run), which costs a second wave.
 
 **Not done.** Identity against the base on this tree, Debug builds of it, script queues, and Phase 7's timing.
+
+### Follow-up review and parent comparison on macOS (2026-12-26)
+
+The review of `999586704` found the following issues. The regression cases use the existing suites.
+
+- At 87 GB, four admitted lanes of eleven, a 4 GB master and a 1.4 GB exchange were assigned
+  87,218,181,812 bytes in total. Recompute charges and divide only the remaining room among the
+  admitted lanes. The corrected shares are 20.4 GB each. Recompute unified device shares as well.
+- A second state assembly started while the first still held the only admitted turn. Limit jobs in
+  flight while retaining the original state owners through lane close. Test both admission and the
+  explicit concurrency limit across successive rounds on the same two workers.
+- A writer left open across two masters could publish into the second master's generation one.
+  Check both run and generation against the directory and slot before committing lengths and status.
+  Writers must still drain before the next pass reuses the payload.
+- Both carriers accepted an apparently empty half with 20 contributors and no rows. Before carrying
+  forward a state, check its identity and contributor count against the lengths. On files the scan
+  reads only through the identity field and still checks the full file size.
+- The intermittent invalid free in `test_layout` followed the temporary array of layouts with
+  allocatable components. Named copies keep their ownership explicit. The original crash did not
+  reproduce reliably. The revised `part_exchange` suite passed 100 consecutive runs of 200 checks.
+  The descriptor and child fixtures now stop after a failed backing assertion. With shared
+  memory deliberately denied, both reported the failure, the script case still ran and the
+  suite exited 1. The unguarded fixtures had exited on SIGSEGV.
+
+**Verification.** The stale writer, over-allocation, malformed contribution on each carrier and
+overlapping jobs were reproduced on the unpatched build. The final Release build and install
+passed `check_tree` and the 15 fast tests. The normal `forked_process` run passed all 407
+assertions and `lib_reconstruction suite=fractional_reconstruction` passed all 413.
+The Metal run of `gpu_route mlx=yes` passed all 3232 assertions.
+
+**Numerical identity.** The patched tree and an isolated build of its direct parent `1debb7cd8`
+used the same Pixi Release toolchain, separate fresh copies of each input at the same path,
+`SIMPLE_SEED=20261221`, `nthr=1 mlx=no`, `OMP_NUM_THREADS=1` and `OMP_THREAD_LIMIT=1`.
+Refinements used three iterations and two parts unless stated. The 120-particle start had box 48
+and mask diameter 64. The 500-particle start had box 112 and mask diameter 180. The local
+β-galactosidase stack had 5513 particles, box 256 and mask diameter 180. Refinement of this stack
+used crop 64, with `pgrp=d2 nspace=128 lp=12` in 3D and 90 classes in 2D.
+
+| Case | Matching outputs |
+| --- | ---: |
+| β-galactosidase, refine3D one and two states, native reconstruct3D, refine2D | 40 + 71 + 18 + 28 |
+| 120 particles, refine3D, pose_cont, half update, four parts on two lanes, automatic plan with two CPUs | 40 + 42 + 40 + 40 + 40 |
+| 120 particles, trailing half update and two further iterations from the saved chains | 77 |
+| Two states, 120 particles with refine=cont and 500 with fresh labels at crop 48 and nspace=128 | 71 + 71 |
+| 120 particles, reconstruct3D, make_cavgs, refine2D with ten classes | 18 + 6 + 28 |
+| Ten classes, half update and two further iterations on three parts | 51 |
+| 500 particles, four-part FLEX PCA, crop 48 on files and crop 32 with neigs=2 on shared paired rounds | 128 + 75 |
+
+All 884 outputs matched across 18 cases. The comparison excluded benchmark and process logs and
+completion markers outside the output directories. Of the compared files, 764 matched byte for
+byte, including 337 MRC and 89 binary files. The only differences were timer fields and profile
+blocks in 100 diagnostics and job timestamps in 20 projects. The comparison kept all other project
+bytes, including the particle and class records. Logs recorded 47 shared passes, including all
+four paired rounds of the smaller FLEX case. The joint round ran on files. No contribution files
+remained. The 120-particle fresh two-state search emptied state two before a previous map existed
+on both builds. That failed setup is excluded from the counts. The larger fresh searches completed
+all three iterations on both builds.
+
+Both builds also passed `test=flex_pca_blobs nthr=1`. The complete 182-row `metrics.tsv`
+files matched byte for byte. This separate CPU test used an OpenMP thread limit of four.
+The comparisons cover macOS Release. Linux, Debug and GPU numerical identity remain unverified here.
+
+**Final admission review.** The node survey credits the aggregate footprint of waiting workers.
+A reduced wave can leave some of those workers idle with their spectra and chains. The pre-fix
+probe gave a four-lane wave 1.4 GB of room out of 87 GB even when an idle worker retained 1 GB
+of that allowance. Both the exchange and lane-share assertions failed. Move FLEX's conservative
+rule into `resource_plan%admit` for all three workflows. Withhold the aggregate credit once on
+reduction, using the same survey that measured headroom. With 1 GB withheld, 0.4 GB remains.
+This can admit fewer workers than an exact per-worker measurement. The full layout keeps its
+credit. The refusal message uses the headroom tested for one lane.
+
+The resource suite passed 716 assertions and the forked process suite passed 407. Four
+`nparts=0` CPU comparisons against `1debb7cd8` covered refine2D (28 outputs), one-state
+refine3D (40, repeated from the table), two-state refine3D (71) and FLEX PCA (75). Of
+214 outputs, 185 matched byte for byte. Only timing in 25 diagnostics and timestamps in
+four projects differed. The two-state run assembled on two lanes. Reduced admission was
+exercised in the suites with controlled headroom and a held worker.

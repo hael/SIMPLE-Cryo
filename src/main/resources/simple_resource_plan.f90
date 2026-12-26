@@ -24,7 +24,6 @@ integer, parameter :: PLAN_FITS = 0, PLAN_NO_CORES = 1, PLAN_NO_MEMORY = 2, PLAN
 type :: resource_plan
     private
     character(len=:), allocatable :: why                      ! what did not fit, empty when the plan fits
-    integer(int64)                :: spare          = 0       ! host bytes each lane has above its charged estimate
     integer(int64)                :: room           = 0       ! host bytes the last admission left beside every charge
     integer(int64)                :: device_share   = 0       ! device bytes of each lane on the GPU, its MLX cache limit included
     integer(int64)                :: cache_limit    = 0       ! the MLX cache limit of each lane on the GPU
@@ -62,6 +61,7 @@ type :: resource_plan
     procedure :: parts
     procedure :: lane_threads
     procedure :: master_threads
+    procedure :: headroom_bytes
     procedure :: lane_host_bytes
     procedure :: lane_device_bytes
     procedure :: master_cache_bytes
@@ -216,7 +216,6 @@ contains
         self%l_gpu     = l_gpu
         self%nadmitted = nlanes
         self%nparts    = RES_PARTS_PER_LANE * nlanes
-        self%spare     = avail / int(nlanes, int64) - self%charged
         self%room      = avail - int(nlanes, int64) * self%charged
         if( l_gpu ) self%device_share = self%device_total / int(nlanes, int64) - reserve
     end subroutine new
@@ -234,31 +233,41 @@ contains
 
     ! the lanes an iteration admits against the current headroom (host bytes) at its charged demands; never more than
     ! at the start. Returns the number admitted, 0 when none fits. assembly: a state's assembly on a lane, where the
-    ! layout's lanes assemble
-    integer function admit( self, headroom, part_cpu, part_gpu, master, s_part, s_master, assembly )
-        class(resource_plan),    intent(inout) :: self
-        integer(int64),          intent(in)    :: headroom
-        class(demand),           intent(in)    :: part_cpu, part_gpu, master
-        real,                    intent(in)    :: s_part, s_master
-        class(demand), optional, intent(in)    :: assembly
+    ! layout's lanes assemble. waiting: the waiting pool's aggregate credit in headroom
+    integer function admit( self, headroom, part_cpu, part_gpu, master, s_part, s_master, assembly, waiting )
+        class(resource_plan),     intent(inout) :: self
+        integer(int64),           intent(in)    :: headroom
+        class(demand),            intent(in)    :: part_cpu, part_gpu, master
+        real,                     intent(in)    :: s_part, s_master
+        class(demand),  optional, intent(in)    :: assembly
+        integer(int64), optional, intent(in)    :: waiting
         integer(int64) :: charged, charged_master, charged_device, cache_limit, master_cache
-        call self%charges(self%nlanes, part_cpu, part_gpu, master, s_part, s_master, charged, charged_device, &
-            &cache_limit, assembly)
+        self%headroom = headroom
         master_cache = -1_int64
         admit = self%nlanes
         do while( admit > 0 )
-            call self%charge_master(headroom, admit, charged, charged_device, master, s_master, charged_master, master_cache)
-            if( headroom >= charged_master .and. max(charged,charged_master) < huge(headroom) )then
-                if( charged <= (headroom-charged_master)/admit ) exit
+            ! Only the full wave can reuse the whole pool. The survey cannot separate the idle lanes' share.
+            if( admit < self%nlanes .and. present(waiting) )then
+                self%headroom = max(0_int64, headroom - max(0_int64, waiting))
+            endif
+            ! Fewer concurrent assemblies may each use a larger share of a unified device.
+            call self%charges(admit, part_cpu, part_gpu, master, s_part, s_master, charged, charged_device, &
+                &cache_limit, assembly)
+            call self%charge_master(self%headroom, admit, charged, charged_device, master, s_master, charged_master, master_cache)
+            if( self%headroom >= charged_master .and. max(charged,charged_master) < huge(headroom) )then
+                if( charged <= (self%headroom-charged_master)/admit ) exit
             endif
             admit = admit - 1
         end do
         self%nadmitted    = admit
         self%master_cache = master_cache
         self%room         = 0_int64
-        if( admit > 0 ) self%room = max(0_int64, headroom - charged_master - int(admit, int64) * charged)
-        ! Report the master charge for the admitted wave when the solve exceeds the lanes' device peak.
-        if( self%serial_peak > 0 .and. admit > 0 ) self%charged_master = charged_master
+        if( admit < 1 ) return
+        self%charged        = charged
+        self%charged_master = charged_master
+        self%charged_device = charged_device
+        self%cache_limit    = cache_limit
+        self%room           = self%headroom - charged_master - int(admit, int64) * charged
     end function admit
 
     ! The charged estimates at the route, batch and team chosen, one evaluation for the start and its admissions: a
@@ -275,6 +284,7 @@ contains
         integer(int64),          intent(out) :: charged, charged_device, cache_limit
         class(demand), optional, intent(in)  :: assembly
         integer(int64) :: dev_part, asm, dev_asm
+        integer        :: concurrent
         charged_device = 0_int64
         cache_limit    = 0_int64
         if( self%l_gpu )then
@@ -291,8 +301,9 @@ contains
         asm = byte_charge(s_master, assembly%host_bytes(0, self%team))
         if( self%l_shared )then
             ! a lane's pass takes no more of the device than its share among those that assemble at once
-            dev_asm = min(byte_charge(s_master, assembly%device_bytes(0)), gpu_share_bytes(self%device_total, self%at_once, .true.))
-            asm = byte_sum(asm, (int(self%at_once,int64)*dev_asm + int(nlanes-1,int64))/nlanes)
+            concurrent = min(nlanes, self%at_once)
+            dev_asm = min(byte_charge(s_master, assembly%device_bytes(0)), gpu_share_bytes(self%device_total, concurrent, .true.))
+            asm = byte_sum(asm, (int(concurrent,int64)*dev_asm + int(nlanes-1,int64))/nlanes)
         endif
         charged = max(charged, asm)
     end subroutine charges
@@ -368,11 +379,18 @@ contains
         master_threads = self%ncores
     end function master_threads
 
+    ! The headroom used in the most recent admission, including a failed attempt at one lane.
+    integer(int64) function headroom_bytes( self )
+        class(resource_plan), intent(in) :: self
+        headroom_bytes = self%headroom
+    end function headroom_bytes
+
     ! a lane's host bytes: its charged estimate and an even share of what the plan leaves, less its part of the exchange
     integer(int64) function lane_host_bytes( self )
         class(resource_plan), intent(in) :: self
-        lane_host_bytes = self%charged + max(0_int64, self%spare - (self%exchange + int(self%nlanes - 1, int64)) / &
-            &int(max(1, self%nlanes), int64))
+        lane_host_bytes = 0_int64
+        if( self%nadmitted < 1 ) return
+        lane_host_bytes = self%charged + max(0_int64, self%room - self%exchange) / int(self%nadmitted, int64)
     end function lane_host_bytes
 
     ! the host bytes beside the admitted lanes' and the master's charged estimates that a shared exchange may take
@@ -459,7 +477,7 @@ contains
             &gb(self%headroom)//' GB, device '//gb(max(self%serial_peak, int(self%nadmitted,int64)*self%charged_device))// &
             &'/'//gb(self%device_total)//' GB'
         if( self%at_once > 0 )then
-            line = line//', assembly on '//int2str(self%at_once)//' lane(s) at once'
+            line = line//', assembly on '//int2str(min(self%at_once, self%nadmitted))//' lane(s) at once'
         else
             line = line//', assembly by the master'
         endif
@@ -469,7 +487,6 @@ contains
     subroutine kill( self )
         class(resource_plan), intent(inout) :: self
         if( allocated(self%why) ) deallocate(self%why)
-        self%spare          = 0
         self%room           = 0
         self%device_share   = 0
         self%cache_limit    = 0

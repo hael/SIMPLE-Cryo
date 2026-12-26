@@ -38,6 +38,7 @@ type :: node
     procedure :: ncpus
     procedure :: mem_total_bytes
     procedure :: own_host_bytes
+    procedure :: waiting_bytes
     procedure :: headroom_bytes
     procedure :: gpus_usable
     procedure :: gpu_memory_bytes
@@ -160,6 +161,12 @@ contains
         class(node), intent(in) :: self
         own_host_bytes = self%held
     end function own_host_bytes
+
+    ! The waiting pool credit included in this survey's headroom.
+    integer(int64) function waiting_bytes( self )
+        class(node), intent(in) :: self
+        waiting_bytes = self%lanes
+    end function waiting_bytes
 
     ! the memory this process may still use: the node's free memory, or less under a finite cgroup limit, plus
     ! what the process itself and its waiting lanes, which run its parts, already hold; -1 when the node's memory could not be read

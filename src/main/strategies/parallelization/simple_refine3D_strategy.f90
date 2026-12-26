@@ -854,7 +854,8 @@ contains
         call build%spproj%write_segment_inside(params%oritype, params%projfile)
         nlanes  = self%qenv%dealt_lanes(params%nstates)
         at_once = max(1, min(nlanes, self%nassemble_at_once))
-        if( at_once < nlanes ) write(logfhandle,'(A)') '>>> STATE ASSEMBLY the GPU holds '//int2str(at_once)//' of '//&
+        if( allocated(self%plan) ) at_once = min(at_once, self%plan%assembling(), self%plan%admitted())
+        if( at_once < nlanes ) write(logfhandle,'(A)') '>>> STATE ASSEMBLY resources allow '//int2str(at_once)//' of '//&
             &int2str(nlanes)//' lanes'' assemblies at once: the lanes take it in turn'
         allocate(made(params%nstates), descrs(params%nstates), nu_align_lps(params%nstates))
         do state = 1, params%nstates

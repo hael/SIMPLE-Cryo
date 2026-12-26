@@ -64,7 +64,7 @@ contains
 
     ! offsets aligned, sizes exact, identity by the whole table, and every overflow refused
     subroutine test_layout()
-        type(part_layout) :: a, b, bad
+        type(part_layout) :: a, b, bad, layouts(2,1)
         integer(int64)    :: cap, off
         integer           :: id, kind
         write(*,'(A)') 'test_layout'
@@ -96,7 +96,10 @@ contains
             &'a sum and a product that overflow are refused')
         call assert_true(px_align(huge(1_int64) - 3_int64) == -1_int64 .and. px_align(65_int64) == 128_int64,&
             &'alignment, and its overflow')
-        call assert_true(exchange_bytes(reshape([a, bad], [2, 1])) == -1_int64, 'an exchange of an invalid layout has no size')
+        ! Keep the allocatable field tables in named owners across the call.
+        layouts(1,1) = a
+        layouts(2,1) = bad
+        call assert_true(exchange_bytes(layouts) == -1_int64, 'an exchange of an invalid layout has no size')
         call a%kill()
         call b%kill()
         call bad%kill()
@@ -463,7 +466,11 @@ contains
         call backing%new(exchange_bytes(lay), ok)
         pb => backing
         call first%begin_pass(lay, fnames, pb)
+        call first%create_slot(1, 1, lay(1,1), fnames(1,1), slot)
         call second%begin_pass(lay, fnames, pb)
+        call slot%publish(ok)
+        call assert_false(ok, 'a writer from the previous run cannot publish into the same generation of a new run')
+        call slot%kill()
         call map_again(backing, mapped)
         pw => mapped
         call worker%adopt(second%job_text(), pw)

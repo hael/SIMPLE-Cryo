@@ -1323,6 +1323,8 @@ contains
         type(qsys_resident),   intent(inout) :: pool
         type(qsys_ctrl),       intent(inout) :: ctrl
         type(chash),           intent(in)    :: job
+        type(qsys_lanes), target  :: plan
+        type(qsys_lanes), pointer :: lanes
         type(chash)  :: descrs(NDEALT)
         type(string) :: dirs(NDEALT)
         character(len=:), allocatable :: failure
@@ -1334,7 +1336,15 @@ contains
                 call descrs(j)%set('fromp', int2str(iround))
             enddo
             if( iround == 1 )then
-                call ctrl%schedule_dealt(pool, descrs, 'fixture job', self%at_once, ok, failure)
+                ! Admission alone limits the first round while the supervisor holds each job.
+                call plan%new(NLANES, 1, '')
+                call plan%set_admitted(self%at_once)
+                lanes => plan
+                call ctrl%set_lanes(lanes)
+                call ctrl%schedule_dealt(pool, descrs, 'fixture job', NLANES, ok, failure)
+                nullify(lanes)
+                call ctrl%set_lanes(lanes)
+                call plan%kill()
             else
                 do j = 1, NDEALT
                     dirs(j) = self%ctl//'/job_dir_'//int2str(j)
@@ -1836,6 +1846,11 @@ contains
         fn(1,1)  = root%to_char()//'/px_part1.bin'
         backing => pool%exchange_backing(exchange_bytes(lay))
         call assert_true(associated(backing), 'the pool makes a backing')
+        if( .not. associated(backing) )then
+            call pool%kill()
+            call leave_fixture(cwd_saved, root, nfail0)
+            return
+        endif
         call exch%begin_pass(lay, fn, backing)
         ! a descriptor of another key: closed by the lane, which then waits in vain for its own
         pass_id = pool%next_pass_id()
@@ -1909,6 +1924,11 @@ contains
         pid = pool%get_lane_pid(1)
         backing => pool%exchange_backing(1048576_int64)
         call assert_true(associated(backing), 'a backing of 1 MiB')
+        if( .not. associated(backing) )then
+            call pool%kill()
+            call leave_fixture(cwd_saved, root, nfail0)
+            return
+        endif
         b => backing%view(0_int64, 8_int64)
         b = 7_int8
         child%pool => pool

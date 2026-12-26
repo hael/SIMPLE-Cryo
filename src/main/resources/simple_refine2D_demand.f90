@@ -261,9 +261,10 @@ contains
         nptcls_part = max(1, (max(1, params%nptcls) + plan%parts() - 1) / max(1, plan%parts()))
         call planned_demands(params, nptcls_part, plan%lane_threads(), plan%on_gpu(), plan%master_threads(), &
             &survey%own_host_bytes(), part_cpu, part_gpu, master)
-        nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER)
+        nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, &
+            &waiting=survey%waiting_bytes())
         why = ''
-        if( nadmitted < 1 ) why = 'no lane fits the headroom of '//bytes2str(allowed%host_bytes())//': a part needs '// &
+        if( nadmitted < 1 ) why = 'no lane fits the headroom of '//bytes2str(plan%headroom_bytes())//': a part needs '// &
             &bytes2str(part_cpu%host_bytes(plan%batch_size(), plan%lane_threads()))//' ('// &
             &part_cpu%largest_term(plan%batch_size(), plan%lane_threads())//' the largest term), the master '// &
             &bytes2str(master%host_bytes(0, plan%master_threads()))

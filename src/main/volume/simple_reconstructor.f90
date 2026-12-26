@@ -3881,16 +3881,35 @@ contains
         rec_part_item = 2 * (state - 1) + eo + 1
     end function rec_part_item
 
-    ! whether part published contributors to state and half eo at box in exch (fname on files); its lengths alone are read
-    logical function rec_part_contributes( exch, box, state, eo, part, fname ) result( l_any )
+    ! Empty states bypass reduction. Check the identity and row counts before accepting an empty half,
+    ! reading only the identity and the field table even on files.
+    logical function rec_part_contributes( exch, box, state, eo, part, nparts, fname, ok ) result( l_any )
         use simple_part_exchange, only: part_exchange, part_slot
+        use simple_part_layout,   only: part_layout
         class(part_exchange), intent(inout) :: exch
-        integer,              intent(in)    :: box, state, eo, part
+        integer,              intent(in)    :: box, state, eo, part, nparts
         class(string),        intent(in)    :: fname
-        type(part_slot) :: slot
-        call exch%open_slot(part, rec_part_item(state, eo), rec_part_layout(box), fname, slot, lengths_only=.true.)
-        l_any = slot%get_len(RP_LENS) > 0_int64
+        logical,              intent(out)   :: ok
+        type(part_slot)   :: slot
+        type(part_layout) :: layout
+        integer, pointer :: ident(:)
+        integer(int64) :: nrows, off, n
+        integer        :: id, kind
+        layout = rec_part_layout(box)
+        call exch%open_slot(part, rec_part_item(state, eo), layout, fname, slot, through=RP_IDENT)
+        call layout%field(layout%index_of(RP_LENS), id, kind, nrows, off)
+        ident => slot%i4(RP_IDENT)
+        ok = size(ident) == RP_NIDENT
+        if( ok ) ok = all(ident(1:4) == [state, eo, part, nparts]) .and. ident(5) >= 0 .and. ident(6) == box
+        l_any = .false.
+        if( ok )then
+            l_any = ident(5) > 0
+            n = slot%get_len(RP_B)
+            ok = slot%get_len(RP_D) == n .and. slot%get_len(RP_LENS) == merge(nrows, 0_int64, l_any)
+            if( .not. l_any ) ok = ok .and. n == 0_int64
+        endif
         call slot%kill()
+        call layout%kill()
     end function rec_part_contributes
 
     ! SIZES

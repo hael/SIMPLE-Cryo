@@ -13,7 +13,6 @@ use simple_core_module_api,          only: arr2txtfile, chash, del_file, int2str
     &logfhandle, simple_exception, simple_mkdir, simple_rmdir, string, tic, timer_int_kind, toc, TXT_EXT
 use, intrinsic :: iso_fortran_env,   only: int64
 use simple_defs,                     only: MAXIMGBATCHSZ, nthr_glob, L_BENCH_GLOB
-use simple_qsys_process_pool,        only: process_pool_footprint
 use simple_qsys_resident_lane,       only: resident_job_allocation, resident_job_exchange
 use simple_qsys_lanes,               only: qsys_lanes
 use simple_node,                     only: node, allowance
@@ -449,9 +448,9 @@ contains
         call survey%new(.false.)
         call allowed%new(survey,params%ncpus,0)
         n = admit_flex(self%plan,allowed%host_bytes(),self%worker,self%master, &
-            &flex_current_bytes(),process_pool_footprint())
+            &flex_current_bytes(),survey%waiting_bytes())
         if( n == 0 )then
-            write(logfhandle,'(A,I0)') '>>> FLEX_PCA available host bytes=',allowed%host_bytes()
+            write(logfhandle,'(A,I0)') '>>> FLEX_PCA available host bytes=',self%plan%headroom_bytes()
             why = 'flex_pca no lane fits current host headroom. Largest worker term: '// &
                 &self%worker%largest_term(MAXIMGBATCHSZ,self%plan%lane_threads())//', master: '// &
                 &self%master%largest_term(MAXIMGBATCHSZ,params%nthr)

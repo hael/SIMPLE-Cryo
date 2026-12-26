@@ -36,18 +36,19 @@ integer(int64),   parameter :: D_BYTES = 40
 ! one contribution: its image (in the shared backing, or a private copy for files) and its fields
 type :: part_slot
     private
-    type(shared_memory), pointer     :: img => null()         ! the memory the slot lies in
-    type(shared_memory), pointer     :: own => null()         ! the private copy of a slot on files
+    type(shared_memory), pointer     :: img => null()        ! the memory the slot lies in
+    type(shared_memory), pointer     :: own => null()        ! the private copy of a slot on files
     integer,             allocatable :: id(:), kind(:)
     integer(int64),      allocatable :: cap(:), off(:), len(:)
-    integer(int64)                   :: so         = 0_int64  ! the slot's offset in its image
-    integer(int64)                   :: payload    = 0_int64  ! the payload's offset in the slot
+    integer(int64)                   :: so         = 0_int64 ! the slot's offset in its image
+    integer(int64)                   :: payload    = 0_int64 ! the payload's offset in the slot
+    integer(int64)                   :: run        = 0_int64
     integer(int64)                   :: generation = 0_int64
     integer                          :: nfields    = 0
-    type(string)                     :: fname                 ! files: the name a writer publishes to
+    type(string)                     :: fname                ! files: the name a writer publishes to
     logical                          :: l_writer    = .false.
     logical                          :: l_published = .false.
-    logical                          :: l_lengths   = .false. ! opened for its lengths: no view
+    integer                          :: nread       = 0      ! last field available for a view
     character(len=:),    allocatable :: failure
   contains
     procedure :: i4
@@ -326,33 +327,41 @@ contains
             call take_table(slot, layout, 0_int64)
             slot%fname = fname
         endif
+        slot%nread    = slot%nfields
         slot%len      = slot%cap
         slot%l_writer = .true.
     end subroutine create_slot
 
     ! a published slot to read item of part, checked against layout: in place on a shared backing, else read from
-    ! fname into a private copy; its views are at the published lengths. lengths_only: its lengths alone, no view
-    ! (a file's payload is not read)
-    subroutine open_slot( self, part, item, layout, fname, slot, ok, lengths_only )
+    ! fname into a private copy; its views are at the published lengths. through: read only through this field id,
+    ! keeping the published lengths of all fields and checking the entire record size
+    subroutine open_slot( self, part, item, layout, fname, slot, ok, through )
         class(part_exchange), intent(inout) :: self
         integer,              intent(in)    :: part, item
         type(part_layout),    intent(in)    :: layout
         class(string),        intent(in)    :: fname
         type(part_slot),      intent(inout) :: slot
         logical, optional,    intent(out)   :: ok
-        logical, optional,    intent(in)    :: lengths_only
+        integer, optional,    intent(in)    :: through
         character(len=:), allocatable :: reason
-        logical :: l_lengths
+        integer :: nread
         if( present(ok) ) ok = .true.
-        l_lengths = .false.
-        if( present(lengths_only) ) l_lengths = lengths_only
-        call inspect(self, part, item, layout, fname, slot, .false., reason, l_read=.not. l_lengths)
+        nread = layout%nfields()
+        if( present(through) )then
+            nread = layout%index_of(through)
+            if( nread == 0 )then
+                call slot%kill()
+                call self%fail('no field '//int2str(through)//' in the layout', ok)
+                return
+            endif
+        endif
+        call inspect(self, part, item, layout, fname, slot, .false., reason, nread)
         if( len(reason) > 0 )then
             call slot%kill()
             call self%fail(reason, ok)
             return
         endif
-        slot%l_lengths = l_lengths
+        slot%nread = nread
     end subroutine open_slot
 
     ! whether the pass, or the JOB's exchange, is on shared memory
@@ -413,9 +422,9 @@ contains
     end function slot_row
 
     ! The slot of item of part checked against layout and opened in slot: in place on a shared backing (empty for a
-    ! writer, published for a reader), else the file fname (header, table, exact size; with l_read its payload into
+    ! writer, published for a reader), else the file fname (header, table, exact size; its first nread fields into
     ! a private copy). reason: blank, or why it fails; the exchange itself is only read
-    subroutine inspect( self, part, item, layout, fname, slot, l_writer, reason, l_read )
+    subroutine inspect( self, part, item, layout, fname, slot, l_writer, reason, nread )
         class(part_exchange),          intent(in)    :: self
         integer,                       intent(in)    :: part, item
         type(part_layout),             intent(in)    :: layout
@@ -423,12 +432,13 @@ contains
         type(part_slot),               intent(inout) :: slot
         logical,                       intent(in)    :: l_writer
         character(len=:), allocatable, intent(out)   :: reason
-        logical,          optional,    intent(in)    :: l_read
+        integer,          optional,    intent(in)    :: nread
         integer(int8),    pointer     :: b(:)
         character(len=:), allocatable :: name
         integer(int64) :: so, sb, fsize
         integer        :: funit, ios
-        logical        :: l_exists, l_payload
+        integer        :: nf
+        logical        :: l_exists
         reason = ''
         call slot%kill()
         if( associated(self%backing) )then
@@ -442,7 +452,7 @@ contains
                 return
             endif
             b => self%backing%view(0_int64, DIR_HEADER_BYTES)
-            if( get_i8(b, D_GEN) /= self%generation )then
+            if( get_i8(b, D_RUN) /= self%run .or. get_i8(b, D_GEN) /= self%generation )then
                 reason = slot_name(part, item)//': the exchange''s generation '//int2str_8(self%generation)//' is not live'
                 return
             endif
@@ -454,6 +464,7 @@ contains
             endif
             slot%img => self%backing
             call take_table(slot, layout, so)
+            slot%run = self%run
             slot%generation = self%generation
         else
             name = fname%to_char()
@@ -471,9 +482,9 @@ contains
                 reason = slot_name(part, item)//': '//name//' cannot be opened'
                 return
             endif
-            l_payload = .false.
-            if( present(l_read) ) l_payload = l_read
-            reason = read_slot_file(funit, fsize, layout, part, item, slot, l_payload)
+            nf = 0
+            if( present(nread) ) nf = nread
+            reason = read_slot_file(funit, fsize, layout, part, item, slot, nf)
             !$omp critical(px_slot_files)
             close(funit)
             !$omp end critical(px_slot_files)
@@ -492,21 +503,24 @@ contains
     end function slot_name
 
     ! The slot of a file open on funit (fsize bytes) read into a private copy: its header and table checked against
-    ! layout, part and item, its exact size, and with l_payload its published elements (else the copy holds the table
-    ! alone); the reason it fails, blank when it holds. The caller opens and closes the unit under the files' lock
-    function read_slot_file( funit, fsize, layout, part, item, slot, l_payload ) result( reason )
+    ! layout, part and item, its exact size, and the first nread fields (zero for a seal);
+    ! the reason it fails, blank when it holds. The caller opens and closes the unit under the files' lock
+    function read_slot_file( funit, fsize, layout, part, item, slot, nread ) result( reason )
         integer,           intent(in)    :: funit, part, item
         integer(int64),    intent(in)    :: fsize
         type(part_layout), intent(in)    :: layout
         type(part_slot),   intent(inout) :: slot
-        logical,           intent(in)    :: l_payload
+        integer,           intent(in)    :: nread
         character(len=:), allocatable :: reason
         integer(int8),    pointer     :: b(:)
-        integer(int64) :: expected, nbytes
-        integer        :: i, ios
+        integer(int64) :: expected, nbytes, cap, off
+        integer        :: i, ios, id, kind
         logical        :: l_mem
         nbytes = record_bytes(layout)
-        if( l_payload ) nbytes = layout%slot_bytes()
+        if( nread > 0 )then
+            call layout%field(nread, id, kind, cap, off)
+            nbytes = layout%table_bytes() + off + cap * int(px_kind_bytes(kind), int64)
+        endif
         allocate(slot%own)
         call slot%own%new_private(nbytes, l_mem)
         if( .not. l_mem )then
@@ -532,8 +546,7 @@ contains
             reason = int2str_8(fsize)//' bytes, its header names '//int2str_8(expected)
             return
         endif
-        if( .not. l_payload ) return
-        do i = 1, slot%nfields
+        do i = 1, nread
             if( slot%len(i) == 0_int64 ) cycle
             b => slot%img%view(slot%payload + slot%off(i), slot%len(i) * int(px_kind_bytes(slot%kind(i)), int64))
             call read_bytes(funit, b, size(b, kind=int64), ios)
@@ -660,7 +673,8 @@ contains
         b => self%img%view(self%so, int(PX_HEADER_BYTES, int64) + int(PX_FIELD_BYTES, int64) * int(self%nfields, int64))
         if( .not. associated(self%own) )then
             d => self%img%view(0_int64, DIR_HEADER_BYTES)
-            if( get_i4(b, H_STATUS) /= STATUS_EMPTY .or. get_i8(b, H_GEN) /= self%generation .or.&
+            if( get_i4(b, H_STATUS) /= STATUS_EMPTY .or. get_i8(b, H_RUN) /= self%run .or.&
+                &get_i8(d, D_RUN) /= self%run .or. get_i8(b, H_GEN) /= self%generation .or.&
                 &get_i8(d, D_GEN) /= self%generation )then
                 call fail_slot('the slot was published by another writer or its generation was retired')
                 return
@@ -747,15 +761,16 @@ contains
         call self%fname%kill()
         self%so          = 0_int64
         self%payload     = 0_int64
+        self%run         = 0_int64
         self%generation  = 0_int64
         self%nfields     = 0
         self%l_writer    = .false.
         self%l_published = .false.
-        self%l_lengths   = .false.
+        self%nread       = 0
     end subroutine kill_slot
 
     ! the position of field id, of kind (0: any, a length; else a view); a field that is not there, of another kind or
-    ! a view of a slot opened for its lengths stops the program
+    ! a view beyond the last field read stops the program
     integer function field_index( self, id, kind ) result( i )
         class(part_slot), intent(in) :: self
         integer,          intent(in) :: id, kind
@@ -764,7 +779,7 @@ contains
         enddo
         if( i > self%nfields .or. .not. associated(self%img) ) THROW_HARD('no field '//int2str(id)//' in the slot')
         if( kind > 0 .and. self%kind(i) /= kind ) THROW_HARD('field '//int2str(id)//' is of another kind')
-        if( kind > 0 .and. self%l_lengths ) THROW_HARD('a slot opened for its lengths has no view')
+        if( kind > 0 .and. i > self%nread ) THROW_HARD('no view of an unread field')
     end function field_index
 
     ! the address of field i's first element; for a field of no element, the slot's own start

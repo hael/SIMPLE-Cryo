@@ -558,12 +558,13 @@ contains
             &survey%own_host_bytes(), part_cpu, part_gpu, master, assembly)
         if( l_lanes )then
             nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, &
-                &assembly)
+                &assembly, waiting=survey%waiting_bytes())
         else
-            nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER)
+            nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, &
+                &waiting=survey%waiting_bytes())
         endif
         why = ''
-        if( nadmitted < 1 ) why = 'no lane fits the headroom of '//gb_str(allowed%host_bytes())//' GB: a part needs '// &
+        if( nadmitted < 1 ) why = 'no lane fits the headroom of '//gb_str(plan%headroom_bytes())//' GB: a part needs '// &
             &gb_str(part_cpu%host_bytes(plan%batch_size(), plan%lane_threads()))//' GB ('// &
             &part_cpu%largest_term(plan%batch_size(), plan%lane_threads())//' the largest term), the master '// &
             &gb_str(master%host_bytes(0, plan%master_threads()))//' GB'

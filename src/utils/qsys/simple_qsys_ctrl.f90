@@ -1049,7 +1049,13 @@ contains
         if( seed_present ) seed = rnd_run_seed()
         allocate(jobs(njobs), next(nlanes))
         allocate(running(nlanes), source=.false.)
-        cap     = max(1, min(at_once, nlanes))
+        ! Admission limits simultaneous jobs. Keep the full pool for state ownership and lane close.
+        cap = max(1, min(at_once, nlanes))
+        if( associated(self%lanes) ) cap = min(cap, self%lanes%admitted())
+        if( cap < 1 .and. njobs > 0 )then
+            call fail('no lane admitted for dealt jobs')
+            return
+        endif
         most    = 0
         t_start = monotonic_ns()
         ndone   = 0

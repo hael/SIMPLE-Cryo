@@ -1993,19 +1993,20 @@ each (`rec_state_outcome`) instead of committing it, and the lane's entry
   single state, a cluster queue and `script=yes` assemble in the master.
 - *The dealing.* State s goes to lane ((s - 1) mod lanes) + 1 in every
   iteration (`dealt_lane`, `qsys_ctrl%schedule_dealt`): a lane takes its states
-  one after another, and as many lanes work at once as the card holds.
+  one after another. The current admission limits how many lanes can work at
+  once, including during lane close. It never changes which lane owns a state.
 - *The card in turn.* At the model step the master's pass answers how many
   lanes may assemble at once (`master_gpu_pass%assemble_at_once`, the rule
   `rec_device_sharers`): the most whose share of the device holds a state's
   solve with its operators kept beside the filter's bank; where no count keeps
   the operators, the most whose share holds the solve; every lane on the host
   route, and where the solve fits no share (each lane's pass then decides
-  alone: the host under `auto`, a stop under `yes`). The scheduler runs that
-  many lanes at a time and passes the turn on from the lane after the one that
-  finished (`schedule_dealt(at_once)`), every state still on its own lane; the
-  JOB carries the count as `ncunits`, and the lane's pass takes the device over
-  that count. The log names a count below the lanes
-  (`>>> STATE ASSEMBLY the GPU holds ...`). A lane keeps, between its JOBs, the
+  alone: the host under `auto`, a stop under `yes`). The scheduler also
+  applies the planned limit and current admission. The turn passes to the
+  next lane after the one that finished (`schedule_dealt(at_once)`). The JOB
+  carries the resulting count as `ncunits` for the lane's device share.
+  The log reports any reduction in concurrency
+  (`>>> STATE ASSEMBLY resources allow ...`). A lane keeps, between its JOBs, the
   trailing chains of its states (a `rec_trail_store` of its own) and the states
   of its first assembly; a state it did not have then stops it, since the
   chain is another lane's. At the stage's end the master sends every such lane
