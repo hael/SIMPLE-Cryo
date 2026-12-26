@@ -1096,7 +1096,11 @@ contains
                     if( trim(self%refine) /= 'prob_neigh' ) THROW_HARD('cont_view requires refine=prob_neigh')
                     if( self%cc_objfun /= OBJFUN_EUCLID ) THROW_HARD('cont_view requires objfun=euclid')
                     if( trim(self%oritype) /= 'ptcl3D' ) THROW_HARD('cont_view refines 3D particle poses')
-                    if( self%prob_neigh_mode /= 'geom' .and. self%prob_neigh_mode /= 'state' ) THROW_HARD('cont_view supports prob_neigh_mode=geom|state')
+                    select case(trim(self%prob_neigh_mode))
+                        case('geom','state','hhcnn')
+                        case DEFAULT
+                            THROW_HARD('cont_view supports prob_neigh_mode=geom|state|hhcnn')
+                    end select
                 case DEFAULT
                     ! the master's reconstruction and assembly children inherit its command line and ignore the key
                     self%l_cont_view = .false.
@@ -1131,8 +1135,16 @@ contains
         endif
         select case(trim(self%prob_neigh_mode))
             case('state','geom','shc','snhc')
+            case('hhcnn')
+                ! the pose student's shortlists as the neighbourhood: state's pass under the continuous view solve
+                ! (a run's other programs inherit the key and ignore it)
+                select case(trim(self%prg%to_char()))
+                    case('refine3D_auto','refine3D')
+                        if( trim(self%refine) /= 'prob_neigh' ) THROW_HARD('prob_neigh_mode=hhcnn requires refine=prob_neigh')
+                        if( .not. self%l_cont_view ) THROW_HARD('prob_neigh_mode=hhcnn requires cont_view=lm')
+                end select
             case DEFAULT
-                THROW_HARD('unsupported prob_neigh_mode; expected state|geom|shc|snhc')
+                THROW_HARD('unsupported prob_neigh_mode; expected state|geom|shc|snhc|hhcnn')
         end select
         ! geom searches the directions within athres_cont of the previous orientation, refine=cont's bound
         if( trim(self%refine) == 'prob_neigh' .and. trim(self%prob_neigh_mode) == 'geom' )then

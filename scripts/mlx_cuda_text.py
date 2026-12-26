@@ -28,7 +28,7 @@ import sys
 import tempfile
 
 DEVICE_GLOBS = ('src/main/mlx', 'src/main/pftc/mlx', 'src/main/image/mlx', 'src/main/volume/mlx', 'src/main/nu_filt/mlx',
-                'src/main/flex/mlx', 'src/main/class/mlx')
+                'src/main/flex/mlx', 'src/main/class/mlx', 'src/main/learn/mlx')
 SHARED_DIR = 'src/main/mlx/mlx'
 CUDA_TYPES = {'float32': 'float', 'int32': 'int32_t', 'uint32': 'uint32_t', 'complex64': 'complex64_t',
               'int64': 'int64_t', 'bool': 'bool'}

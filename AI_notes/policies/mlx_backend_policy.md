@@ -125,6 +125,17 @@ the master's own at its node. The refine3D master, the refine2D master (where th
 service's queue dispatch set the key on the parts' job description; the master's own steps keep the key the user gave. A part that receives `yes` and cannot take
 the GPU route stops. A shared-memory run decides in its process, as a part does.
 
+*The students.* `learn_pose_student`, `predict_poses`, `validate_pose_student`, `learn_class_student`,
+`predict_classes` and `validate_class_student` take the key too (default `no`); a validator hands its value to the
+programs it runs, and a predicting master hands its parts `yes` or `no`. Under it the pose teacher's rows and both
+alignments after prediction run on the matching device (the class teacher's rows stay on the host: they need
+in-plane marginals the 2D device fill does not return), and both students train on the network's device
+(`hhcnn_device`, `src/main/learn/`), whose route the learner opens once its matching pass is closed and which needs
+no custom kernel. The prediction's forward pass stays on the host: on the card it gained 20 to 22 % for the pose
+student and lost on the class student's small sets, below the rule for a second code path. The mode
+`prob_neigh_mode=hhcnn` of `refine3D` and `refine3D_auto` searches each particle over the shortlist `predict_poses`
+published, on either route.
+
 Every route of a process is opened by one routine (`open_gpu_route`, beside `compute_route`): the route from the
 key, the look at the node (`gpu_device`: four checked calls of the library, and whether custom kernels compile and
 run) where the key asks for one, and on the GPU route the budget of the parts that share the device
@@ -197,7 +208,12 @@ SIMPLE sets no environment variable for MLX, in a job script or in the process; 
 directory through the library. The device's engines sum over the
 band with kernels of their own and use none of the library's matrix products, which on a GPU with matrix units
 are not full float32 unless the environment says so. `info_machine` reports whether the library's products are
-full float32; it refuses nothing for it.
+full float32; it refuses nothing for it. One device is built on those products: the students' network
+(`src/main/learn/mlx/`), a graph of the library's convolutions and matrix products that the library differentiates.
+A network's training does not need full float32 products, and what it learns is judged by what the student
+predicts: its tester's bounds are those of the reduced products (a forward pass within 1.1e-2 of the host's
+largest logit, a gradient within 2e-2 of its group's largest value), and no score, sum or reconstruction is made
+on it.
 
 **The kernel cache (CUDA).** On CUDA every process compiles the source of each kernel it evaluates, a second or
 more a kernel, unless MLX is given a directory to keep the compiled kernels in. The look gives it one, as its
@@ -288,7 +304,8 @@ file, port or factory), kinds and the error routine, and its own class's constan
 imports it. A port may import intrinsic modules or use an `only` list from
 `simple_defs`, its own class's constants (`simple_defs_<class>`) or another checked port.
 Host sources, ports and the node probe may neither use names ending in `_mlx` nor be named `*_mlx.f90`.
-Device code imports `mlxf` with an `only` list that excludes the library's matrix products. In a build with MLX
+Device code imports `mlxf` with an `only` list that excludes the library's matrix products; the students'
+network device folder alone may name them (the seam check's `PRODUCT_CLASSES`). In a build with MLX
 the fast gate also runs mlx-fortran's checker of handle lifetimes (`share/mlxf/check_consumer.py`) on the device files.
 
 ## 5. The budget and what a part logs
@@ -384,6 +401,7 @@ cache, and `info_machine` the directory.
 | `test=gpu_route mlx=auto` or `mlx=yes` | CTest platform entry `mlx`, registered only with `USE_MLX=ON` | route selection, traffic, the matching device's stages against the reference with their planted errors, projector, continuous view, PCG reconstruction and node capability |
 | `test=gpu_route`, suites `particle preparation`, `insertion device`, `NU filter device`, `polar matching device` (residuals, held particles), `continuous view` (residuals) and `PCG reconstruction` (the pass without room) | as the row above | section 11's devices and the nonuniform filter's against the reference in double precision and against the host, with planted errors |
 | `test=gpu_route`, suites `class sum device`, `class sums against the host` and `polar matching device` (in-plane rows); `test=lib_polar_matching`, suite `class sum device matrix` | as the row above; the matrix nightly | the class sums against the reference in double precision (a plane off by one, a shift's sign, the halves' weights swapped and a weight ignored planted), held observations against handed planes; one batch through `cavger_update_sums` and through the device's hand-over from the same records, cropped and not (the halves swapped, an entry's weight ignored and a shift's sign planted); the in-plane rows against the host's row with a wrong sign planted; a batch past the work share and one past the open's refused. The hand-over under `ml_reg` is held by no suite: the real-data comparison of section 11's bound is its check |
+| `test=gpu_route`, suite `network device` | as the rows above | the students' network device against the host's network on one batch: the logits and best rotations of every architecture and of the class student, the gradient of every weight group, one optimiser step and the volume student's update, a weights file read back, tiles and shares at the exact fit and one byte short, the library's peak within the charge; planted: a wrap without the conjugate sign, a wrong ring pairing, a missing reflection, untied kernel offsets, rotation targets left out, a second moment without its square |
 | `test=lib_polar_matching` | nightly library entry, every build | `suite=search_poses` checks all 137 shifted poses on the stand-in and on a usable GPU. The fill on the stand-in against the block fill at one to three states; the reference's matrix against the host; with a usable GPU the device's stages against the reference (cropped and not; one to three states; the three transfer-function modes; 224, 300, 324, 676, 704, 1,068 and 2,040 rotations; the refusal above), and the fill on the device against the fill on the stand-in: repeatable, the same at one thread and a team |
 | `scripts/mlx_cuda_text.py check` and `run` (steps `cuda-texts*` of `scripts/run_mlx_qualification.sh`) | by hand, where a clang is found | every kernel's text through clang's CUDA front end; the unit cases of the matching kernels on the host, a block's threads meeting at barriers and shuffles, the CUDA reading against the Metal reading on the same inputs; each with planted errors that must fail |
 | `scripts/run_mlx_qualification.sh cuda`, steps `kernel-cache-*` | by hand, CUDA | `test=gpu_route mlx=yes` on an empty cache named by MLX's variable and again on the cache it left: entries written, the same counts, nothing written by the second; the look's directory under the environment's `SIMPLE_PATH`, under the installation compiled in when it is unset or relative, and `none` with the reason where `mlx_kernels` is a file |

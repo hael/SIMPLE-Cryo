@@ -1,4 +1,4 @@
-!@descr: unit tests of simple_pose_student: the network classifies the mirror pairs, the cone on the folded sphere (a direction and its mirror partner one class) caps at the dense search's marker, the model file round trip is exact, the weights are the header's network wherever the model lies, the threshold and wide bands survive the round trip
+!@descr: unit tests of simple_pose_student: the network classifies the mirror pairs, the grid is the search's reference bank at equal nspace, the cone on the folded sphere (a direction and its mirror partner one class) caps at the dense search's marker, the model file round trip is exact, the weights are the header's network wherever the model lies, the threshold and wide bands survive the round trip
 submodule (simple_pose_student) simple_pose_student_tester
 use simple_test_utils
 use simple_syslib,      only: simple_mkdir, simple_rename, simple_chdir
@@ -22,7 +22,54 @@ contains
         call test_threshold_roundtrip()
         call test_wide_band()
         call test_physical_row_audit()
+        call test_grid_is_search_bank()
     end subroutine run_all_pose_student_tests
+
+    ! The student's grid is the 3D search's reference bank at the same nspace and point group: a direction space made
+    ! as the builder makes its own, with the point group's spiral, holds the same Euler triplet and the same mirror
+    ! partner at every index, so that a grid index names one reference in both; a bank of another size does not
+    subroutine test_grid_is_search_bank()
+        character(len=2), parameter :: PGRPS(3)   = ['c1', 'c4', 'd2']
+        integer,          parameter :: NSPACES(2) = [NSPACE, 1000]
+        type(pose_student) :: student
+        type(oris)         :: grid, bank
+        type(sym)          :: pgrpsyms
+        real(sp), allocatable :: wk(:,:)
+        integer :: ig, is, k, ndir, nmirr, nother
+        write(*,'(A)') 'test_grid_is_search_bank'
+        allocate(wk(KFROMTO(1):KFROMTO(2),2), source=1.)
+        do ig = 1,size(PGRPS)
+            do is = 1,size(NSPACES)
+                call student%new(PFTSZ, KFROMTO, BOX, BOX, SMPD, MSKDIAM, PGRPS(ig), NSPACES(is), LP, wk, .false., WIDTH, 20261225_int64)
+                call student%get_grid(grid)
+                call pgrpsyms%new(PGRPS(ig))
+                call bank%new(NSPACES(is), is_ptcl=.false.)
+                call pgrpsyms%build_refspiral(bank)
+                ndir  = 0
+                nmirr = 0
+                do k = 1,NSPACES(is)
+                    if( any(grid%get_euler(k) /= bank%get_euler(k)) ) ndir = ndir + 1
+                    if( student%mirror_of(k) /= nint(bank%get(k, 'mirr')) ) nmirr = nmirr + 1
+                enddo
+                call assert_int(NSPACES(is), student%get_nspace(), PGRPS(ig)//': the grid has the size it was asked for')
+                call assert_int(0, ndir,  PGRPS(ig)//': every grid direction is the bank''s direction of the same index, bit for bit')
+                call assert_int(0, nmirr, PGRPS(ig)//': every grid direction has the bank''s mirror partner')
+                ! the negative: a bank two directions larger shares no numbering with the grid
+                call bank%new(NSPACES(is) + 2, is_ptcl=.false.)
+                call pgrpsyms%build_refspiral(bank)
+                nother = 0
+                do k = 1,NSPACES(is)
+                    if( any(grid%get_euler(k) /= bank%get_euler(k)) ) nother = nother + 1
+                enddo
+                call assert_true(nother > NSPACES(is) / 2, PGRPS(ig)//': a bank of another size holds other directions at most indices')
+                call bank%kill
+                call grid%kill
+                call pgrpsyms%kill
+                call student%kill
+            enddo
+        enddo
+        deallocate(wk)
+    end subroutine test_grid_is_search_bank
 
     ! the physical teacher's audit: rows of losses at a physical temperature give the training's targets within the
     ! rounding bound, read at that temperature; the same rows read at half or twice it (a tempered teacher) exceed it;

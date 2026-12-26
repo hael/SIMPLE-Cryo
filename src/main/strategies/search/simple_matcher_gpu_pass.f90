@@ -7,7 +7,7 @@ use, intrinsic :: iso_fortran_env,   only: int64, real64
 use omp_lib,                         only: omp_get_wtime
 use simple_defs,                     only: logfhandle, dp
 use simple_defs_pftc,                only: PFTC_SC_TEMP, PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_MAP_CENTRED, PFTC_MAP_CENTRING, PFTC_TILE_MAP,&
-    &PFTC_TILE_CENTRING, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF
+    &PFTC_TILE_CENTRING, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH
 use simple_error,                    only: simple_exception
 use simple_allocation_record,        only: allocation_record
 use simple_builder,                  only: builder
@@ -70,6 +70,7 @@ type :: matcher_gpu_pass
     logical                           :: l_rows      = .false.
     logical                           :: l_poses     = .false. ! the search is exhaustive with shifts: each particle's best pose comes back
     integer,              allocatable :: row_irefs(:)
+    integer                           :: pose_ncap   = 0       ! a search of poses: the refined pairs a particle
     integer(int64)                    :: rows_scored = 0_int64
     real(real64)                      :: rows_secs   = 0._real64
   contains
@@ -83,6 +84,7 @@ type :: matcher_gpu_pass
     procedure :: load_rows
     procedure :: score_rows
     procedure :: load_rows2D
+    procedure :: load_poses2D
     procedure :: score_rows2D
     procedure :: open_class_sums
     procedure :: score_inpl_rows2D
@@ -153,17 +155,22 @@ contains
     ! polar calculator adopts the matching device), l_view the view solves' cost (the view calculator adopts its
     ! device and loads its references), l_rows the classic search's scores (the matching device, as load_rows loads
     ! it), l_poses with l_rows: an exhaustive search with shifts, of which each particle's best pose comes back. After
-    ! the calculators are made, before the references are memoised
-    subroutine new( self, params, build, l_match, l_view, l_rows, l_poses )
-        class(matcher_gpu_pass), target, intent(inout) :: self
-        class(parameters),               intent(in)    :: params
-        class(builder),                  intent(inout) :: build
-        logical,                         intent(in)    :: l_match, l_view, l_rows, l_poses
+    ! the calculators are made, before the references are memoised. With host_ptcls the caller prepares its particles
+    ! on the host and reads them there: none is held on the card
+    subroutine new( self, params, build, l_match, l_view, l_rows, l_poses, host_ptcls )
+        class(matcher_gpu_pass), target,   intent(inout) :: self
+        class(parameters),                 intent(in)    :: params
+        class(builder),                    intent(inout) :: build
+        logical,                           intent(in)    :: l_match, l_view, l_rows, l_poses
+        logical,                 optional, intent(in)    :: host_ptcls
         class(pftc_match_device), allocatable :: match_device
         class(pftc_view_device),  allocatable :: view_device
         character(len=:),         allocatable :: message
         integer :: status
+        logical :: l_hold
         if( .not. (l_match .or. l_view .or. l_rows) ) return
+        l_hold = .true.
+        if( present(host_ptcls) ) l_hold = .not. host_ptcls
         if( self%route%on_gpu() )then
             ! the session is opened before the first device and closed by release, after the pass's last use of the card
             call self%session%new(status, message)
@@ -188,7 +195,8 @@ contains
             endif
             ! the particles go where the table is matched: nothing of them comes back to a host table. A classic search
             ! reads the rows or the poses alone, but a climb with shifts searches those on the host's transforms
-            if( self%l_match .or. self%l_poses .or. (self%l_rows .and. .not. params%l_doshift) ) call self%load_particles(params, build)
+            if( l_hold .and. (self%l_match .or. self%l_poses .or. (self%l_rows .and. .not. params%l_doshift)) ) &
+                &call self%load_particles(params, build)
         endif
         if( self%route%refused() ) THROW_HARD(self%route%why())
         write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
@@ -517,6 +525,7 @@ contains
         enddo
         if( self%l_poses )then
             nper = min(params%nspace, max(1, params%npeaks_inpl))
+            self%pose_ncap = nper * nactive
             call pftc%load_matcher(n, self%row_irefs, params%nspace, nactive, nper, nper * nactive, params%shift_sigma / params%smpd,&
                 &disk_radius_px(params%shift_sigma, params%smpd, params%box), status, message)
         else
@@ -552,13 +561,16 @@ contains
     ! The rows of a batch of a classic search from the card, before the batch's search loop: particles pinds of the
     ! orientations os, the first of them at place first of the pass's sample. A row is a score as the host gives it,
     ! exp(-loss); a search of poses keeps each particle's best instead. Called from the primary thread, outside every
-    ! parallel region
-    subroutine score_rows( self, params, pftc, os, pinds, first )
-        class(matcher_gpu_pass),     intent(inout) :: self
-        class(parameters),           intent(in)    :: params
-        class(polarft_calc), target, intent(inout) :: pftc
-        class(oris),                 intent(in)    :: os
-        integer,                     intent(in)    :: pinds(:), first
+    ! parallel region. A search of poses over a list a particle: norow (references, particles) names the pairs outside
+    ! the lists, and widths takes each kept pose's shift width (negative where the stored shift is kept)
+    subroutine score_rows( self, params, pftc, os, pinds, first, norow, widths )
+        class(matcher_gpu_pass),       intent(inout) :: self
+        class(parameters),             intent(in)    :: params
+        class(polarft_calc), target,   intent(inout) :: pftc
+        class(oris),                   intent(in)    :: os
+        integer,                       intent(in)    :: pinds(:), first
+        logical,             optional, intent(in)    :: norow(:,:)
+        real,                optional, intent(out)   :: widths(:)
         class(rows_batch), allocatable :: batch
         type(pftc_shift_lattice) :: centring
         integer,  allocatable :: kinds(:)
@@ -578,11 +590,12 @@ contains
         if( np > nroom ) THROW_HARD('a batch larger than the rows'' room; score_rows')
         allocate(batch)
         batch%irefs = self%row_irefs
+        if( present(norow) ) batch%norow = norow
         allocate(kinds(np), source=0)
         allocate(priors(np), source=0._dp)
         ncap = 0
         if( self%l_poses )then
-            ncap     = min(params%nspace, max(1, params%npeaks_inpl)) * (size(self%row_irefs) / params%nspace)
+            ncap     = self%pose_ncap
             centring = pftc%match_lattice(PFTC_MAP_CENTRING)
             ! a particle's lattice: the window, or the disk where its shift may lie outside; at its first centring
             ! under the disk's prior, about a centre the centring lattice finds first
@@ -599,7 +612,7 @@ contains
         call batch%cut(pftc, pinds, kinds, priors, ncap)
         call pftc%match(batch%ntiles, batch%tiles(:,1:batch%ntiles), batch)
         if( self%l_poses )then
-            call self%keep_poses(batch)
+            call self%keep_poses(batch, widths)
         else
             ! the tiles hold the particles by half: order gives each its place in the batch
             !$omp parallel do default(shared) private(j,i,r) proc_bind(close) schedule(static)
@@ -656,6 +669,47 @@ contains
         write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
     end subroutine load_rows2D
 
+    ! The classes of a 2D search of poses loaded on the calculator's matching device, once they are memoised: every
+    ! class as the directions of one state, with the lattices of shifts and the refined pairs a particle, and room in
+    ! the search's state for a batch of nbatch particles; score_rows then keeps each particle's best pose. A refusal
+    ! stops where the key requires the GPU; otherwise the host searches
+    subroutine load_poses2D( self, params, pftc, nbatch )
+        class(matcher_gpu_pass), intent(inout) :: self
+        class(parameters),       intent(in)    :: params
+        class(polarft_calc),     intent(inout) :: pftc
+        integer,                 intent(in)    :: nbatch
+        character(len=:), allocatable :: message
+        integer :: status, icls, nper
+        if( .not. (self%l_rows .and. self%l_poses) ) return
+        if( allocated(self%row_irefs) ) deallocate(self%row_irefs)
+        if( allocated(s3D%pose_refs)  ) deallocate(s3D%pose_refs, s3D%pose_inpls, s3D%pose_corrs, s3D%pose_shs)
+        allocate(self%row_irefs(params%ncls))
+        do icls = 1, params%ncls
+            self%row_irefs(icls) = icls
+        enddo
+        nper           = min(params%ncls, max(1, params%npeaks_inpl))
+        self%pose_ncap = nper
+        call pftc%load_matcher(params%ncls, self%row_irefs, params%ncls, 1, nper, nper, params%shift_sigma / params%smpd,&
+            &disk_radius_px(params%shift_sigma, params%smpd, params%box), status, message)
+        if( status == 0 )then
+            write(logfhandle,'(A)') '>>> GPU DEVICE       '//pftc%describe_matcher()
+            write(logfhandle,'(A)') '>>> SEARCH POSES     every class, rotation and shift of a batch on the GPU'
+            allocate(s3D%pose_refs(nbatch), s3D%pose_inpls(nbatch), source=0)
+            allocate(s3D%pose_corrs(nbatch), s3D%pose_shs(2,nbatch), source=0.)
+            call self%note_resident
+            return
+        endif
+        message = 'the matching device refused the search''s classes: '//message
+        if( self%route%required() ) THROW_HARD(message)
+        call pftc%drop_matcher
+        call self%drop_particles
+        self%l_rows  = .false.
+        self%l_poses = .false.
+        deallocate(self%row_irefs)
+        call self%route%fall_back(message)
+        write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
+    end subroutine load_poses2D
+
     ! The rows of a batch of a classic 2D search from the card, before the batch's search loop: every class's best
     ! score over the rotations at the stored shift, exp(-loss) as the host gives a score, and the rotation that has
     ! it, for particles pinds in the batch's order. Called from the primary thread, outside every parallel region
@@ -696,12 +750,14 @@ contains
     end subroutine score_rows2D
 
     ! Each particle's best pose of a matched batch: the least loss of its references at the stored shift and of its
-    ! refined pairs, the stored shift where they are equal
-    subroutine keep_poses( self, batch )
-        class(matcher_gpu_pass), intent(in) :: self
-        class(rows_batch),       intent(in) :: batch
+    ! refined pairs, the stored shift where they are equal; widths: the kept pair's shift width, negative for a stored shift
+    subroutine keep_poses( self, batch, widths )
+        class(matcher_gpu_pass), intent(in)  :: self
+        class(rows_batch),       intent(in)  :: batch
+        real, optional,          intent(out) :: widths(:)
         real    :: loss
         integer :: i, j, l, r
+        if( present(widths) ) widths = -1.
         !$omp parallel do default(shared) private(i,j,l,r,loss) proc_bind(close) schedule(static)
         do j = 1, size(batch%order)
             i                   = batch%order(j)
@@ -716,6 +772,7 @@ contains
                 loss              = batch%pairs(PFTC_PAIR_LOSS,l,j)
                 s3D%pose_inpls(i) = nint(batch%pairs(PFTC_PAIR_ROT,l,j))
                 s3D%pose_shs(:,i) = batch%pairs(PFTC_PAIR_X:PFTC_PAIR_Y,l,j)
+                if( present(widths) ) widths(i) = batch%pairs(PFTC_PAIR_WIDTH,l,j)
             enddo
             s3D%pose_refs(i)  = self%row_irefs(r)
             s3D%pose_corrs(i) = exp(-max(0., loss))
@@ -729,12 +786,18 @@ contains
         class(rows_batch), intent(inout) :: self
         integer,           intent(in)    :: itile, n
         real,              intent(inout) :: x(:,:,:,:), wc(:,:,:), scalars(:,:), variates(:,:)
-        integer :: f
+        integer :: f, b, r
         f = self%first(itile)
         call self%calc%match_terms(n, self%iptcls(f:f+n-1), 0, self%irefs(1:0), self%tiles(PFTC_TILE_MAP,itile),&
             &self%tiles(PFTC_TILE_CENTRING,itile), self%priors(f:f+n-1), x, wc, scalars, variates)
         scalars(PFTC_SC_TEMP,1:n) = ROWS_ARGMIN_TEMP
         variates(:,1:n)           = ROWS_ARGMIN_VARIATE
+        if( .not. allocated(self%norow) ) return
+        do b = 1, n
+            do r = 1, size(self%irefs)
+                if( self%norow(r,self%order(f+b-1)) ) variates(r,b) = -1.
+            enddo
+        enddo
     end subroutine rows_gather
 
     ! the most the devices held resident so far, kept for the pass's record
@@ -767,6 +830,7 @@ contains
         self%l_view   = .false.
         self%l_rows   = .false.
         self%l_poses  = .false.
+        self%pose_ncap = 0
         if( allocated(self%row_irefs) ) deallocate(self%row_irefs)
         if( allocated(self%kernel_cache) ) deallocate(self%kernel_cache)
     end subroutine kill

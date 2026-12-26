@@ -168,6 +168,20 @@ The measurements below are of Release builds on one Linux workstation, three see
   shortens an iteration (about 8 s of each is reading, preparing and summing particles). Route B's per-particle
   cost is about 3.4 ms against 13 ms, so a gain, if any, comes at larger scale; that is not measured.
 
+## On the GPU
+
+`learn_class_student`, `predict_classes` and `validate_class_student` take the key `mlx` (`no`, the default, `yes`
+or `auto`); the validator hands its value to the programs it runs, its teacher `solve2D` included. With `mlx=yes`:
+
+- **The training** runs on the GPU, as the pose student's does: the network is built from the GPU library's
+  convolutions and matrix products and stepped there, while the host draws the batches. It took 37 to 44 % less
+  time than on 24 host threads on the sets tried, and two trainings of one seed gave the same weights.
+- **The alignment after prediction** is the polar calculator's GPU search over each particle's candidate classes,
+  6 to 21 times shorter than on the host. Where two classes score alike it may commit the other one: against the
+  reference's class it agreed a few points less often than the host's alignment.
+- **The teacher's rows** and **the prediction** stay on the host: the rows need in-plane marginals the 2D device
+  fill does not return, and the forward pass gained too little on the GPU to keep a second code path.
+
 ## Rationale
 
 - **Composition, not inheritance:** the pose and class students each hold a `polar_student`. A Fortran extension in

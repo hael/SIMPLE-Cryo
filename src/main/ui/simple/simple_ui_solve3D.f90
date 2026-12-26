@@ -102,6 +102,7 @@ contains
             &'Teacher directory of an earlier validation with its training_set.simple and map. A supplied projfile_ref '//&
             &'takes precedence over a cached pose_reference.txt for the unseen particles', &
             &'e.g. 1_validate_pose_student/1_solve3D', .false., '', group='data', visibility=UI_VIS_DEVELOPER)
+        call validate_pose_student%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
         ! add to ui_hash
         call add_ui_program('validate_pose_student', validate_pose_student, prgtab, UI_CATEGORY)
     end subroutine new_validate_pose_student

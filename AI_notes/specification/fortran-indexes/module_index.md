@@ -2628,15 +2628,23 @@ Public symbols:
 Private symbols:
 - `fill_rows` — subroutine
 - `get_cands` — subroutine
+- `get_cap` — function
 - `get_nseeded` — function
+- `grid_of` — subroutine
 - `is_seeded` — function
 - `kill` — subroutine
 - `make_project` — subroutine
 - `new` — subroutine
+- `open_registered` — subroutine
+- `pose_prediction_table` — subroutine
 - `prediction_table` — subroutine
 - `publish` — subroutine
 - `publish_parts` — subroutine
+- `set_kind` — subroutine
 - `test_parts` — subroutine
+- `test_pose_parts` — subroutine
+- `test_pose_refusals` — subroutine
+- `test_pose_round_trip` — subroutine
 - `test_refusals` — subroutine
 - `test_round_trip` — subroutine
 - `write_and_register` — subroutine
@@ -2792,6 +2800,7 @@ Uses:
 - `simple_defs`
 - `simple_defs_hhcnn`
 - `simple_error`
+- `simple_hhcnn_device`
 - `simple_math`
 - `simple_polar_feats`
 - `simple_polar_student`
@@ -2806,6 +2815,7 @@ Public symbols:
 - `run_all_class_student_tests` — subroutine
 
 Private symbols:
+- `adopt_device` — subroutine
 - `cands_of` — subroutine
 - `get_box` — function
 - `get_box_crop` — function
@@ -4353,6 +4363,7 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `simple_cavgs_work_project`
+- `simple_class_candidates`
 - `simple_cmdline`
 - `simple_commander_base`
 - `simple_commanders_api`
@@ -4426,6 +4437,7 @@ Public symbols:
 - `run_refine3D_registration_pass` — subroutine
 
 Private symbols:
+- `adopt_shortlist_grid` — subroutine
 - `configure_refine3D_grid` — subroutine
 - `configure_refine3D_sampling` — subroutine
 - `exec_refine3D_workflow` — subroutine
@@ -5443,6 +5455,7 @@ Uses:
 - `simple_builder`
 - `simple_cartesian_fourier`
 - `simple_cartft_pose_opt`
+- `simple_class_candidates`
 - `simple_class_frcs`
 - `simple_class_student`
 - `simple_cluster_seed`
@@ -5875,8 +5888,11 @@ Local symbols (enclosing procedure scope):
 - `run_mskfile_bench::pose_errors` — subroutine
 - `run_mskfile_bench::soft_sphere` — subroutine
 - `run_polar_refinement_loop::measure` — subroutine
+- `run_pose_student_gate::check_card_alignment` — subroutine
 - `run_pose_student_gate::check_posed_project_validation` — subroutine
+- `run_pose_student_gate::check_shortlist_search` — subroutine
 - `run_pose_student_gate::enter_stage` — subroutine
+- `run_pose_student_gate::learn_bench_names_the_card` — function
 - `run_pose_student_gate::master_as_shared_memory` — subroutine
 - `run_pose_student_gate::read_model_record` — subroutine
 - `run_pose_student_gate::read_pred_table` — subroutine
@@ -7860,6 +7876,7 @@ Uses:
 - `iso_fortran_env`
 - `omp_lib`
 - `simple_builder`
+- `simple_class_candidates`
 - `simple_decay_funs`
 - `simple_defs`
 - `simple_defs_pftc`
@@ -7911,6 +7928,7 @@ Private symbols:
 - `memoize_seed_bank` — subroutine
 - `new_neigh_pipeline` — subroutine
 - `open_assignment_neigh` — subroutine
+- `open_shortlist` — subroutine
 - `record_neigh_fill_profile` — subroutine
 - `record_sparse_eval` — subroutine
 - `refine_best_neighbors` — subroutine
@@ -7919,6 +7937,7 @@ Private symbols:
 - `set_cell_radii` — subroutine
 - `set_model_from_field_neigh` — subroutine
 - `setup_shiftmap_neigh` — subroutine
+- `shortlist_dirs` — subroutine
 - `solve_view_lanes` — subroutine
 - `validate_neigh_mode` — subroutine
 
@@ -8702,9 +8721,11 @@ Private symbols:
 - `backproject_batch` — subroutine
 - `kill` — subroutine
 - `new` — subroutine
+- `ntaps` — function
 - `project` — subroutine
 - `scatter_slab` — subroutine
 - `stencil` — subroutine
+- `taps` — subroutine
 - `voxel_count` — function
 - `voxel_index` — function
 
@@ -10585,7 +10606,6 @@ Uses:
 - `simple_qsys_env`
 - `simple_qsys_funs`
 - `simple_qsys_lanes`
-- `simple_qsys_process_pool`
 - `simple_qsys_resident_lane`
 - `simple_resource_demand`
 - `simple_resource_plan`
@@ -13477,15 +13497,23 @@ Private symbols:
 
 Files:
 - `main/learn/simple_hhcnn.f90`
+- `main/learn/simple_hhcnn_device_tester.f90`
 - `main/learn/simple_hhcnn_tester.f90`
 
 Uses:
+- `ieee_arithmetic`
 - `iso_fortran_env`
 - `simple_cmdline`
+- `simple_compute_route`
 - `simple_defs`
 - `simple_error`
 - `simple_feature_volume`
 - `simple_fileio`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
+- `simple_hhcnn_device`
+- `simple_hhcnn_device_factory`
 - `simple_image`
 - `simple_ori`
 - `simple_oris`
@@ -13504,6 +13532,8 @@ Uses:
 Public symbols:
 - `hhcnn` — type
 - `hhcnn_profile` — type
+- `run_all_hhcnn_device_tests` — subroutine
+- `run_all_hhcnn_device_tests` — subroutine
 - `run_all_hhcnn_lib_tests` — subroutine
 - `run_all_hhcnn_lib_tests` — subroutine
 - `run_all_hhcnn_tests` — subroutine
@@ -13514,6 +13544,7 @@ Public symbols:
 Private symbols:
 - `adam_elem` — subroutine
 - `adam_elem_vec` — subroutine
+- `adopt_device` — subroutine
 - `alloc_grad` — subroutine
 - `alloc_work` — subroutine
 - `backward_sample` — subroutine
@@ -13534,9 +13565,13 @@ Private symbols:
 - `conv_layer` — type
 - `conv_ref` — subroutine
 - `copy_weights_from` — subroutine
+- `count_steps` — subroutine
+- `device_shape` — subroutine
+- `drop_device` — subroutine
 - `dw_set` — type
 - `ensure_chunks` — subroutine
 - `eval_batch` — subroutine
+- `eval_batch_card` — subroutine
 - `fill_normal` — subroutine
 - `forward_sample` — subroutine
 - `gate_backward` — subroutine
@@ -13556,6 +13591,7 @@ Private symbols:
 - `grad_kill` — subroutine
 - `harmonics` — subroutine
 - `harmonics_adjoint` — subroutine
+- `host_forward` — subroutine
 - `im2col` — subroutine
 - `im2col_cols` — subroutine
 - `impose_symmetry` — subroutine
@@ -13564,13 +13600,19 @@ Private symbols:
 - `kernels_symmetric` — function
 - `kill` — subroutine
 - `lehmer_uniform` — function
+- `logits_posterior` — subroutine
+- `make_net` — subroutine
 - `new` — subroutine
 - `norm_factors` — subroutine
+- `on_device` — function
 - `pool_backward` — subroutine
 - `pool_forward` — subroutine
 - `predict` — subroutine
+- `predict_batch` — subroutine
 - `prepare_work` — subroutine
 - `project_templates` — subroutine
+- `pull_weights` — subroutine
+- `random_batch` — subroutine
 - `random_input` — subroutine
 - `random_templates` — subroutine
 - `read_weights` — subroutine
@@ -13592,23 +13634,35 @@ Private symbols:
 - `sgemm` — subroutine
 - `template_grads` — subroutine
 - `test_ctf_normalisation` — subroutine
+- `test_forward` — subroutine
 - `test_gradient_check` — subroutine
 - `test_hermitian_contract` — subroutine
 - `test_init_templates_team` — subroutine
 - `test_lse_readout` — subroutine
+- `test_memory` — subroutine
 - `test_mirror_invariance` — subroutine
 - `test_no_reflection` — subroutine
 - `test_radial_geometry` — subroutine
+- `test_refusal_without_session` — subroutine
+- `test_share_fit` — subroutine
+- `test_tile_fit` — subroutine
 - `test_tiled_blocks` — subroutine
+- `test_tiles` — subroutine
 - `test_toy_problem` — subroutine
+- `test_training` — subroutine
 - `test_volume_training_team` — subroutine
+- `test_weights_file` — subroutine
 - `test_weights_roundtrip` — subroutine
 - `tie_kernel_grads` — subroutine
 - `tix` — function
+- `to_device` — subroutine
 - `train_batch` — subroutine
+- `train_batch_card` — subroutine
+- `training_fits` — function
 - `update_volume` — subroutine
 - `volume_gradient` — subroutine
 - `weights_identical` — function
+- `weights_in_use` — function
 - `work_kill` — subroutine
 - `write_weights` — subroutine
 - `zero_grad` — subroutine
@@ -13628,6 +13682,102 @@ Local symbols (enclosing procedure scope):
 - `run_hhcnn_bench::rate_row` — subroutine
 - `run_hhcnn_bench::write_row` — subroutine
 - `run_toy::shuffle` — subroutine
+
+---
+## Module: simple_hhcnn_device
+
+Files:
+- `main/learn/simple_hhcnn_device.f90`
+
+Uses:
+- `iso_fortran_env`
+
+Public symbols:
+- `hhcnn_blk_weights` — type
+- `hhcnn_device` — type
+- `hhcnn_even_tile` — function
+- `hhcnn_forward_bytes` — function
+- `hhcnn_forward_tile` — function
+- `hhcnn_largest_bytes` — function
+- `hhcnn_net_shape` — type
+- `hhcnn_net_weights` — type
+- `hhcnn_train_bytes` — function
+- `hhcnn_train_tile` — function
+- `hhcnn_weight_bytes` — function
+
+Private symbols:
+- `angular_taps` — function
+- `fetch_port` — subroutine
+- `forward_port` — subroutine
+- `grad_port` — subroutine
+- `kill_port` — subroutine
+- `load_port` — subroutine
+- `sample_elements` — function
+- `step_port` — subroutine
+- `train_fixed_bytes` — function
+
+---
+## Module: simple_hhcnn_device_factory
+
+Files:
+- `main/learn/simple_hhcnn_device_factory.f90`
+
+Uses:
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
+- `simple_hhcnn_device`
+- `simple_hhcnn_device_mlx`
+
+Public symbols:
+- `make_hhcnn_device` — subroutine
+
+---
+## Module: simple_hhcnn_device_mlx
+
+Files:
+- `main/learn/mlx/simple_hhcnn_device_mlx.f90`
+
+Uses:
+- `iso_fortran_env`
+- `mlxf`
+- `omp_lib`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_traffic`
+- `simple_hhcnn_device`
+
+Public symbols:
+- `hhcnn_device_mlx` — type
+
+Private symbols:
+- `batch_gradient` — subroutine
+- `block` — function
+- `blocks` — subroutine
+- `differentiate` — subroutine
+- `download` — subroutine
+- `drop` — subroutine
+- `fetch` — subroutine
+- `forward` — subroutine
+- `forward_tile` — subroutine
+- `gradient` — subroutine
+- `hold` — subroutine
+- `kill` — subroutine
+- `load` — subroutine
+- `new` — subroutine
+- `readout` — subroutine
+- `refresh_templates` — subroutine
+- `ring_weights` — subroutine
+- `scores` — function
+- `shape_valid` — function
+- `split_planes` — subroutine
+- `step` — subroutine
+- `templates_of` — function
+- `upload_batch` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `batch_gradient::templates_map` — subroutine
+- `differentiate::tile_loss` — subroutine
 
 ---
 ## Module: simple_histogram
@@ -16062,6 +16212,7 @@ Private symbols:
 - `load_match` — subroutine
 - `load_match2D` — subroutine
 - `load_particles` — subroutine
+- `load_poses2D` — subroutine
 - `load_rows` — subroutine
 - `load_rows2D` — subroutine
 - `match_loaded` — subroutine
@@ -17741,6 +17892,7 @@ Private symbols:
 - `own_host_bytes` — function
 - `print` — subroutine
 - `print_allowance` — subroutine
+- `waiting_bytes` — function
 
 Local symbols (enclosing procedure scope):
 - `print::bytes_or_unknown` — function
@@ -19603,6 +19755,7 @@ Private symbols:
 - `test_suite_binding` — subroutine
 - `test_ui_keys_bound` — subroutine
 - `test_worker_project_recorded` — subroutine
+- `test_write_protected_project` — subroutine
 - `test_yes_no_refused` — subroutine
 
 Local symbols (enclosing procedure scope):
@@ -19708,12 +19861,14 @@ Private symbols:
 - `ordered_sum` — subroutine
 - `part_len` — function
 - `poke_i4` — subroutine
+- `read_often` — subroutine
 - `reference_sums` — subroutine
 - `run_pass` — subroutine
 - `test_layout` — subroutine
 - `test_layout_of` — function
 - `test_planted_faults_files` — subroutine
 - `test_planted_faults_shared` — subroutine
+- `test_readers_at_once` — subroutine
 - `test_round_trips` — subroutine
 - `test_shared_resident` — subroutine
 - `test_two_masters_one_backing` — subroutine
@@ -21200,6 +21355,7 @@ Uses:
 - `simple_error`
 - `simple_fileio`
 - `simple_hhcnn`
+- `simple_hhcnn_device`
 - `simple_polar_feats`
 - `simple_rnd`
 - `simple_string`
@@ -21217,6 +21373,7 @@ Public symbols:
 - `teacher_rot_bin` — function
 
 Private symbols:
+- `adopt_device` — subroutine
 - `class_rotation` — subroutine
 - `disk_shift` — subroutine
 - `get_box` — function
@@ -21757,11 +21914,13 @@ Uses:
 - `iso_fortran_env`
 - `simple_builder`
 - `simple_cartft_calc`
+- `simple_class_candidates`
 - `simple_cmdline`
 - `simple_compute_route`
 - `simple_core_module_api`
 - `simple_eul_prob_tab_neigh`
 - `simple_eul_prob_tab_utils`
+- `simple_forked_process`
 - `simple_gpu_array_device`
 - `simple_gpu_budget`
 - `simple_gpu_device`
@@ -21815,10 +21974,12 @@ Private symbols:
 - `load_device_ptcls` — subroutine
 - `new` — subroutine
 - `on_device` — function
+- `open_shortlist_table` — subroutine
 - `residuals_many` — subroutine
 - `section` — subroutine
 - `set_truth_particle` — subroutine
 - `set_view_ref` — subroutine
+- `shortlist_table_opener` — type
 - `sigma_contrib` — subroutine
 - `solve_many` — subroutine
 - `test_fractional_view_seed` — subroutine
@@ -21829,6 +21990,7 @@ Private symbols:
 - `test_view_lane_identity` — subroutine
 - `test_view_pipeline` — subroutine
 - `test_view_ref_refusal` — subroutine
+- `test_view_shortlist` — subroutine
 - `thread_cache` — function
 - `view_device_built` — function
 - `view_frame` — function
@@ -21843,6 +22005,7 @@ Local symbols (enclosing procedure scope):
 - `test_view_pipeline::check_nonmodal_commit` — subroutine
 - `test_view_pipeline::reset_particles` — subroutine
 - `test_view_pipeline::run_pipeline` — subroutine
+- `test_view_shortlist::run_fill` — subroutine
 
 ---
 ## Module: simple_polarft_corr_tester
@@ -21986,6 +22149,7 @@ Uses:
 - `simple_defs_pftc`
 - `simple_error`
 - `simple_fileio`
+- `simple_hhcnn_device`
 - `simple_math`
 - `simple_ori`
 - `simple_oris`
@@ -22005,6 +22169,7 @@ Public symbols:
 - `student_pred` — type
 
 Private symbols:
+- `adopt_device` — subroutine
 - `angle_between` — function
 - `cone_of` — subroutine
 - `fold_index` — function
@@ -22050,6 +22215,7 @@ Private symbols:
 - `setup_sections` — subroutine
 - `test_cone` — subroutine
 - `test_file_roundtrip` — subroutine
+- `test_grid_is_search_bank` — subroutine
 - `test_pairs` — subroutine
 - `test_physical_row_audit` — subroutine
 - `test_radial_students` — subroutine
@@ -25891,6 +26057,7 @@ Private symbols:
 - `test_plane_value_records` — subroutine
 - `test_raw_half_reductions` — subroutine
 - `test_raw_nested_mate` — subroutine
+- `test_raw_readers_at_once` — subroutine
 - `test_rec_device_held` — subroutine
 - `test_row_sample_loc` — subroutine
 - `test_shell_statistics` — subroutine
@@ -26922,6 +27089,7 @@ Private symbols:
 - `fits` — function
 - `gb` — function
 - `gpu_lanes` — function
+- `headroom_bytes` — function
 - `hold_exchange` — function
 - `kill` — subroutine
 - `lane_device_bytes` — function
@@ -28615,6 +28783,7 @@ Private symbols:
 - `test_ptcl_rows_match` — subroutine
 - `test_read_does_not_mutate_projinfo` — subroutine
 - `test_read_segment_range` — subroutine
+- `test_readers_take_write_protected_file` — subroutine
 - `test_remove_duplicate_particles` — subroutine
 - `test_rnd_seed_roundtrip` — subroutine
 - `test_validate_mic2stk` — subroutine
@@ -30739,7 +30908,11 @@ Uses:
 - `simple_eo_partition`
 - `simple_eul_prob_tab2d`
 - `simple_eul_prob_tab_utils`
+- `simple_gpu_budget`
+- `simple_gpu_open`
+- `simple_hhcnn_device`
 - `simple_image`
+- `simple_matcher_gpu_pass`
 - `simple_matcher_pftc_prep`
 - `simple_matcher_ptcl_batch`
 - `simple_matcher_ptcl_io`
@@ -30751,6 +30924,7 @@ Uses:
 - `simple_rnd`
 - `simple_shiftmap_srch`
 - `simple_sigma2_bootstrap`
+- `simple_strategy3d_alloc`
 - `simple_strategy_student_common`
 - `simple_type_defs`
 
@@ -30775,6 +30949,7 @@ Local symbols (enclosing procedure scope):
 - `learn_class_student_exec::write_header` — subroutine
 - `learn_class_student_exec::write_heldout_table` — subroutine
 - `learn_class_student_exec::write_physical_modes` — subroutine
+- `predict_classes_exec::align_batch_on_card` — subroutine
 - `predict_classes_exec::align_one` — subroutine
 - `predict_classes_exec::predict_one` — subroutine
 - `predict_classes_exec::write_empty_part` — subroutine
@@ -30791,6 +30966,7 @@ Uses:
 - `simple_bench_io`
 - `simple_binoris_io`
 - `simple_builder`
+- `simple_class_candidates`
 - `simple_cmdline`
 - `simple_core_module_api`
 - `simple_defs_hhcnn`
@@ -30798,7 +30974,11 @@ Uses:
 - `simple_eo_partition`
 - `simple_eul_prob_tab`
 - `simple_eul_prob_tab_utils`
+- `simple_gpu_budget`
+- `simple_gpu_open`
+- `simple_hhcnn_device`
 - `simple_image`
+- `simple_matcher_gpu_pass`
 - `simple_matcher_ptcl_batch`
 - `simple_matcher_ptcl_io`
 - `simple_matcher_refvol_utils`
@@ -30815,6 +30995,7 @@ Uses:
 - `simple_rnd`
 - `simple_shiftmap_srch`
 - `simple_sigma2_bootstrap`
+- `simple_strategy3d_alloc`
 - `simple_strategy_student_common`
 - `simple_type_defs`
 
@@ -30848,6 +31029,7 @@ Local symbols (enclosing procedure scope):
 - `learn_pose_student_exec::write_mode_header` — subroutine
 - `learn_pose_student_exec::write_mode_poses` — subroutine
 - `learn_pose_student_exec::write_stats_line` — subroutine
+- `predict_poses_exec::align_batch_on_card` — subroutine
 - `predict_poses_exec::align_one` — subroutine
 - `predict_poses_exec::lap` — subroutine
 - `predict_poses_exec::predict_one` — subroutine
@@ -30905,11 +31087,18 @@ Uses:
 - `simple_builder`
 - `simple_chash`
 - `simple_cmdline`
+- `simple_compute_route`
 - `simple_defs`
 - `simple_defs_fname`
 - `simple_defs_hhcnn`
 - `simple_error`
 - `simple_fileio`
+- `simple_gpu_budget`
+- `simple_gpu_device`
+- `simple_gpu_open`
+- `simple_gpu_traffic`
+- `simple_hhcnn_device`
+- `simple_hhcnn_device_factory`
 - `simple_math`
 - `simple_parameters`
 - `simple_polar_feats`
@@ -30938,12 +31127,18 @@ Public symbols:
 - `student_design_trial` — subroutine
 - `student_geometry_mismatch` — function
 - `student_holdout_split` — subroutine
+- `student_net_card` — type
 - `student_part_pinds` — subroutine
 - `student_predict_parts` — subroutine
 - `student_resampled_gain` — function
 - `student_sigma2_for_pass` — subroutine
 
 Private symbols:
+- `net_card_adopted` — subroutine
+- `net_card_device` — subroutine
+- `net_card_kill` — subroutine
+- `net_card_new` — subroutine
+- `net_card_write_bench` — subroutine
 - `test_boot_quantile` — subroutine
 - `test_conf_threshold` — subroutine
 - `test_geometry` — subroutine

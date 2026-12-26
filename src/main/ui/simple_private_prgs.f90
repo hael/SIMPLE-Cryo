@@ -395,6 +395,7 @@ contains
         call push_opt('nthr')
         call push_opt('fname')
         call push_opt('trs')
+        call push_opt('mlx')
 
         ! LEARN_CLASS_STUDENT, the class student's teacher: the 2D probabilistic table's rows of the selected particles
         ! against the class averages refs at the band lp, and the student trained on them, written as fname
@@ -409,6 +410,7 @@ contains
         call push_opt('fname')
         call push_opt('trs')
         call push_opt('shift_sigma')
+        call push_opt('mlx')
 
         ! PREDICT_CLASSES, the class student's prediction (the class, the angle, the candidates, the confidence) for the
         ! selected particles under the model infile, the shift registered against the class averages refs when given;
@@ -427,6 +429,7 @@ contains
         call push_opt('fromp')
         call push_opt('top')
         call push_opt('outfile')
+        call push_opt('mlx')
 
         ! PREDICT_POSES, the pose student's prediction (the mode, the cone, the confidence) for the selected
         ! particles under the model infile, written beside fname; with nparts the master of that many parts
@@ -444,6 +447,7 @@ contains
         call push_opt('nparts')
         call push_opt('fromp')
         call push_opt('top')
+        call push_opt('mlx')
         call push_opt('outfile')
 
         ! PICK_EXTRACT_SET, a reference-picking job set of the stream: the keys of its stage

@@ -24,7 +24,10 @@ The rules:
   6  no name in a host file, a port or the look ends in _mlx, and none of them is named *_mlx.f90
   7  a device file imports mlxf with an only-list that names none of the library's procedures built on MLX's
      matrix product (MATRIX_PRODUCTS): on a GPU with matrix units those are not full float32 unless the
-     environment says so, and SIMPLE sets no variable. The look may: it describes whether they are
+     environment says so, and SIMPLE sets no variable. The look may: it describes whether they are. So may the
+     device folder of the students' network (PRODUCT_CLASSES: src/main/learn/mlx/), which is a graph of the
+     library's convolutions and contractions: a network's training does not need full float32 products, and what
+     it learns is judged by what the student predicts, not by a product's last bits. The only-list is still required
   8  the library's process state (the default device, the cache limit, the cache's release: PROCESS_STATE) is
      changed only in the look, where a GPU step's session saves and restores it; no device sets or clears it
 
@@ -54,6 +57,8 @@ MATRIX_PRODUCTS = {"matmul", "mlx_gather_mm", "mlx_block_masked_mm", "mlx_segmen
                    "mlx_tensordot", "mlx_einsum", "mlx_vecdot", "mlx_scaled_dot_product_attention", "mlx_conv1d",
                    "mlx_conv2d", "mlx_conv3d", "mlx_conv_general", "mlx_conv_transpose1d", "mlx_conv_transpose2d",
                    "mlx_conv_transpose3d"}
+# the classes whose device folder may import them: the students' network alone
+PRODUCT_CLASSES = {"learn"}
 # mlx-fortran's procedures that change the process's state a GPU session owns
 PROCESS_STATE = {"mlx_set_default_device", "mlx_set_cache_limit", "mlx_clear_cache"}
 PROCESS_STATE_RE = re.compile(r"\b(%s)\b" % "|".join(sorted(PROCESS_STATE)), re.I)
@@ -182,7 +187,7 @@ def check(root, each=None):
                     bad.append((7, f, n, "a device file imports mlxf without an only-list: " + text))
                 else:
                     hit = sorted(set(names) & MATRIX_PRODUCTS)
-                    if hit:
+                    if hit and cls not in PRODUCT_CLASSES:
                         bad.append((7, f, n, "a device file imports the library's matrix product: " + ", ".join(hit)))
         if kind in ("host", "port", "look"):
             if re.search(r"_mlx\.[fF](90|08)$", f):
@@ -257,6 +262,12 @@ def selftest():
         "src/main/volume/mlx/simple_rec_insert_device_mlx.f90":
             "module simple_rec_insert_device_mlx\nuse mlxf, only: mlx_array\nuse simple_gpu_array_mlx, only: held_array\n"
             "end module simple_rec_insert_device_mlx\n",
+        # the network's device, which the clean tree holds with the library's products in its only-list
+        "src/main/learn/simple_hhcnn_device.f90":
+            "module simple_hhcnn_device\nuse, intrinsic :: iso_fortran_env, only: int64\nend module simple_hhcnn_device\n",
+        "src/main/learn/mlx/simple_hhcnn_device_mlx.f90":
+            "module simple_hhcnn_device_mlx\nuse mlxf, only: mlx_array, mlx_conv2d, mlx_einsum, &\n    &matmul\n"
+            "use simple_hhcnn_device, only: hhcnn_device\nend module simple_hhcnn_device_mlx\n",
     }
     host = "src/main/pftc/simple_polarft_calc.f90"
     plants = [
@@ -326,6 +337,11 @@ def selftest():
           "module simple_pftc_view_device_mlx\nuse mlxf, only: mlx_array, mm => matmul\nend module simple_pftc_view_device_mlx\n"}),
         (7, "mlxf without an only-list in a device file",
          {"src/main/pftc/mlx/simple_pftc_view_device_mlx.f90": "module simple_pftc_view_device_mlx\nuse mlxf\nend module simple_pftc_view_device_mlx\n"}),
+        (7, "mlxf without an only-list in the network's device file",
+         {"src/main/learn/mlx/simple_hhcnn_device_mlx.f90": "module simple_hhcnn_device_mlx\nuse mlxf\nend module simple_hhcnn_device_mlx\n"}),
+        (7, "the library's convolution in a device file of another class",
+         {"src/main/pftc/mlx/simple_pftc_view_device_mlx.f90":
+          "module simple_pftc_view_device_mlx\nuse mlxf, only: mlx_array, mlx_conv2d\nend module simple_pftc_view_device_mlx\n"}),
         (8, "a device file that sets the cache limit",
          {"src/main/pftc/mlx/simple_pftc_view_device_mlx.f90":
           "module simple_pftc_view_device_mlx\nuse mlxf, only: mlx_array, mlx_set_cache_limit\ncontains\nsubroutine s\n"

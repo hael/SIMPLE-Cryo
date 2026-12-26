@@ -17,6 +17,7 @@ use simple_defs,                   only: sp, dp, logfhandle, DTWOPI
 use simple_error,                  only: simple_exception
 use simple_string,                 only: string
 use simple_feature_volume,         only: feature_volume
+use simple_hhcnn_device,           only: hhcnn_device, hhcnn_net_shape, hhcnn_net_weights, hhcnn_train_tile, HHCNN_NBLK
 use simple_fileio,                 only: fopen, fclose, fileiochk
 use simple_syslib,                 only: file_exists
 use simple_timer,                  only: tic, toc, timer_int_kind
@@ -34,27 +35,27 @@ interface
     end subroutine sgemm
 end interface
 
-public :: hhcnn, hhcnn_profile, run_all_hhcnn_tests, run_all_hhcnn_lib_tests, run_hhcnn_bench
+public :: hhcnn, hhcnn_profile, run_all_hhcnn_tests, run_all_hhcnn_lib_tests, run_hhcnn_bench, run_all_hhcnn_device_tests
 public :: CNN_NBLK, CNN_NREAD, CNN_KREAD, CNN_MREAD, CNN_NCHUNK, CNN_WEIGHTS_VERSION
 private
 #include "simple_local_flags.inc"
 
-integer,        parameter :: CNN_NBLK                   = 3    ! convolution blocks
-integer,        parameter :: CNN_NREAD                  = 8    ! the readout map's channels
-integer,        parameter :: CNN_KREAD                  = 8    ! its ring bands (fewer when the last block has fewer rings)
-integer,        parameter :: CNN_MREAD                  = 16   ! the templates' band limit: full-ring angular orders 0..CNN_MREAD
+integer,        parameter :: CNN_NBLK                   = HHCNN_NBLK                ! convolution blocks
+integer,        parameter :: CNN_NREAD                  = 8                         ! the readout map's channels
+integer,        parameter :: CNN_KREAD                  = 8                         ! its ring bands (fewer when the last block has fewer rings)
+integer,        parameter :: CNN_MREAD                  = 16                        ! the templates' band limit: full-ring angular orders 0..CNN_MREAD
 integer,        parameter :: CNN_LT                     = 2 * CNN_NREAD * CNN_KREAD ! a template's rows per order (part, channel, band)
-integer,        parameter :: CNN_NQ                     = 1 + 2 * CNN_MREAD ! a class's score coefficients: Re P(0), Re P(1..), Im P(1..)
-integer,        parameter :: CNN_NCHUNK                 = 96   ! a mini-batch's target chunk count: the samples per chunk follow the batch alone, never the team; a batch of 256 gives 86 chunks, enough for a 24-thread team of fast and slow cores to balance over dynamically scheduled rounds
-integer,        parameter :: CNN_SLICE                  = 4096 ! the templates' Adam step's unit: a slice of the templates per task
-integer,        parameter :: CNN_LOOP_ROWS              = 64   ! without a team-safe BLAS: the rows of a transposed product per block (by 256 inner terms at most: 64 kB on the stack)
-integer,        parameter :: CNN_MATMUL_ROWS            = 16   ! without a team-safe BLAS: a transposed product of fewer rows takes matmul in any build (the loops' vectors are too short)
-integer,        parameter :: CNN_TILE                   = 128  ! blocks 2 and 3 build their im2col matrix in tiles of this many columns, which stay in a core's cache (0.6 MB at most)
-integer,        parameter :: CNN_TCOLS                  = 64   ! the templates' gradient's unit: one order's product over the batch for this many classes per task (eight tasks per order at 500 classes)
+integer,        parameter :: CNN_NQ                     = 1 + 2 * CNN_MREAD         ! a class's score coefficients: Re P(0), Re P(1..), Im P(1..)
+integer,        parameter :: CNN_NCHUNK                 = 96     ! a mini-batch's target chunk count: the samples per chunk follow the batch alone, never the team; a batch of 256 gives 86 chunks, enough for a 24-thread team of fast and slow cores to balance over dynamically scheduled rounds
+integer,        parameter :: CNN_SLICE                  = 4096   ! the templates' Adam step's unit: a slice of the templates per task
+integer,        parameter :: CNN_LOOP_ROWS              = 64     ! without a team-safe BLAS: the rows of a transposed product per block (by 256 inner terms at most: 64 kB on the stack)
+integer,        parameter :: CNN_MATMUL_ROWS            = 16     ! without a team-safe BLAS: a transposed product of fewer rows takes matmul in any build (the loops' vectors are too short)
+integer,        parameter :: CNN_TILE                   = 128    ! blocks 2 and 3 build their im2col matrix in tiles of this many columns, which stay in a core's cache (0.6 MB at most)
+integer,        parameter :: CNN_TCOLS                  = 64     ! the templates' gradient's unit: one order's product over the batch for this many classes per task (eight tasks per order at 500 classes)
 integer(int64), parameter :: CNN_WEIGHTS_MAGIC          = 5417389302_int64
 integer(int64), parameter :: CNN_WEIGHTS_VERSION        = 2_int64
 integer(int64), parameter :: CNN_RADIAL_WEIGHTS_VERSION = 4_int64
-real(sp),       parameter :: SCALE_INIT_LOGIT           = 8.   ! the learned scale starts so that a class's own reprojection scores this logit on average
+real(sp),       parameter :: SCALE_INIT_LOGIT           = 8.     ! the learned scale starts so that a class's own reprojection scores this logit on average
 real(sp),       parameter :: GATE_DELTA2                = 1.e-12 ! the modulus is sqrt(re^2 + im^2 + delta^2): the gate is smooth at zero
 real(sp),       parameter :: NORM_EPS                   = 1.e-3  ! the first block's normaliser: the filter's energy under the CTF squared plus this share of its band mean
 real(sp),       parameter :: ADAM_BETA1                 = 0.9
@@ -162,8 +163,8 @@ type :: hhcnn
     integer                           :: planes = 2, angular_taps = 3
     character(len=8)                  :: arch      = 'hhcnn'
     integer                           :: adam_step = 0
-    logical                           :: l_refl    = .true.  ! a class also scores the reflected map (the pose student's mirror pairs); off for classes without mirrors
-    logical                           :: l_lse     = .false. ! a class's logit is the log-sum-exp over its rotations (and reflections) at the scale, the in-plane marginal; off, the scale times the maximum
+    logical                           :: l_refl    = .true.     ! a class also scores the reflected map (the pose student's mirror pairs); off for classes without mirrors
+    logical                           :: l_lse     = .false.    ! a class's logit is the log-sum-exp over its rotations (and reflections) at the scale, the in-plane marginal; off, the scale times the maximum
     integer(int64)                    :: seed      = 0_int64
     type(conv_layer)                  :: conv(CNN_NBLK)
     type(feature_volume), allocatable :: sections
@@ -171,11 +172,15 @@ type :: hhcnn
     type(readout_layer)               :: rd
     type(cnn_work),       allocatable :: work(:)
     type(cnn_grad),       allocatable :: gchunk(:)
-    real(sp),             allocatable :: xsb(:,:,:,:)        ! (CNN_LT, 4, batch, 0:CNN_MREAD) the batch's spectrum columns, by sample
-    real(sp),             allocatable :: gqb(:,:,:,:)        ! (4, batch, nclasses, 0:CNN_MREAD) the batch's products' gradients, by sample
-    real(sp),             allocatable :: gtmpl(:)            ! (ntmpl) the templates' gradient summed over the batch
+    real(sp),             allocatable :: xsb(:,:,:,:)           ! (CNN_LT, 4, batch, 0:CNN_MREAD) the batch's spectrum columns, by sample
+    real(sp),             allocatable :: gqb(:,:,:,:)           ! (4, batch, nclasses, 0:CNN_MREAD) the batch's products' gradients, by sample
+    real(sp),             allocatable :: gtmpl(:)               ! (ntmpl) the templates' gradient summed over the batch
     type(hhcnn_profile)               :: prof
-    logical                           :: exists = .false.
+    class(hhcnn_device),  allocatable :: card                   ! allocated: a batch's forward pass runs on this device, which holds the weights as adopt_device found them
+    real(sp),             allocatable :: blogits(:,:)           ! (nclasses, batch) the logits of the device's last batch
+    integer,              allocatable :: brot(:,:)              ! (nclasses, batch) each class's best rotation in it, negative where the reflected map scored
+    logical                           :: l_card_newer = .false. ! the device stepped the weights since the host last held them
+    logical                           :: exists       = .false.
   contains
     procedure                  :: new
     procedure                  :: get_nweights
@@ -187,6 +192,15 @@ type :: hhcnn
     procedure                  :: get_features
     procedure                  :: get_scores
     procedure                  :: get_class_rotation
+    procedure                  :: adopt_device
+    procedure                  :: drop_device
+    procedure                  :: on_device
+    procedure                  :: training_fits
+    procedure                  :: pull_weights
+    procedure, private         :: device_shape
+    procedure, private         :: predict_batch
+    procedure, private         :: train_batch_card
+    procedure, private         :: eval_batch_card
     procedure                  :: setup_sections
     procedure, private         :: project_templates, volume_gradient, update_volume, init_radial_templates
     procedure                  :: init_templates
@@ -239,6 +253,9 @@ interface
     end subroutine run_all_hhcnn_tests
     module subroutine run_all_hhcnn_lib_tests()
     end subroutine run_all_hhcnn_lib_tests
+    module subroutine run_all_hhcnn_device_tests( key )
+        character(len=*), intent(in) :: key
+    end subroutine run_all_hhcnn_device_tests
     module subroutine run_hhcnn_bench( pftsz, nks, widths, nclasses, nthr_team, nrep, funit, ok_identity )
         integer, intent(in)  :: pftsz, nks(:), widths(:), nclasses, nthr_team, nrep, funit
         logical, intent(out) :: ok_identity
@@ -1094,8 +1111,7 @@ contains
         class(hhcnn),   intent(in)    :: self
         type(cnn_work), intent(inout) :: wk
         integer  :: ic, r, jc
-        real(sp) :: smx, zmax
-        real(dp) :: ssum
+        real(sp) :: smx
         call gemm_nn(self%nrots, merge(2, 1, self%l_refl)*self%nclasses, CNN_NQ, self%rd%rotb, self%nrots, wk%q, CNN_NQ, &
             &wk%scores, self%nrots, 0.0)
         do ic = 1,self%nclasses
@@ -1122,14 +1138,7 @@ contains
             wk%logits(ic) = self%rd%scale * smx
             if( self%l_lse ) call lse_class(ic)
         enddo
-        zmax = maxval(wk%logits)
-        ! Use scalar exponentials for bitwise predictions across workspace layouts.
-        !GCC$ novector
-        do ic = 1,self%nclasses
-            wk%prob(ic) = exp(wk%logits(ic) - zmax)
-        enddo
-        ssum    = sum(real(wk%prob,dp))
-        wk%prob = real(real(wk%prob,dp) / ssum)
+        call logits_posterior(self%nclasses, wk%logits, wk%prob)
 
     contains
 
@@ -1160,6 +1169,24 @@ contains
         end subroutine lse_class
 
     end subroutine readout_rotations
+
+    ! the posterior of a sample's logits: the softmax about the largest, its sum in double
+    subroutine logits_posterior( nclasses, logits, prob )
+        integer,  intent(in)  :: nclasses
+        real(sp), intent(in)  :: logits(nclasses)
+        real(sp), intent(out) :: prob(nclasses)
+        real(sp) :: zmax
+        real(dp) :: ssum
+        integer  :: ic
+        zmax = maxval(logits)
+        ! Use scalar exponentials for bitwise predictions across workspace layouts.
+        !GCC$ novector
+        do ic = 1,nclasses
+            prob(ic) = exp(logits(ic) - zmax)
+        enddo
+        ssum = sum(real(prob,dp))
+        prob = real(real(prob,dp) / ssum)
+    end subroutine logits_posterior
 
     ! the readout map of the last block's pooled maps and its full-ring angular spectrum wk%fhat
     subroutine readout_spectrum( self, wk )
@@ -1426,6 +1453,7 @@ contains
         real(dp), allocatable :: sselfs(:)
         integer  :: ic, m, kb, n, ithr, nthr
         real(dp) :: sself, ssum
+        call self%drop_device
         nthr = 1
         !$ nthr = omp_get_max_threads()
         call self%prepare_work(nthr)
@@ -1659,6 +1687,10 @@ contains
             if( size(tq,1) /= self%get_nrot_targets() .or. size(tq,3) < n .or. size(tqc,2) < n .or. size(tqc,1) /= size(tq,2) )&
                 &THROW_HARD('rotation targets of another shape; hhcnn%train_batch')
         endif
+        if( allocated(self%card) )then
+            call self%train_batch_card(n, x, g, t, lr, wd, loss_mean, frac_mode, tq, tqc)
+            return
+        endif
         call self%ensure_chunks(n, nchunks)
         csz  = chunk_size(n)
         nthr = 1
@@ -1822,6 +1854,10 @@ contains
         real(dp)                :: loss
         integer                 :: nchunks, ic, ithr, i0, i1, i, nmode, csz
         integer(timer_int_kind) :: t0
+        if( allocated(self%card) )then
+            call self%eval_batch_card(n, x, g, t, loss_mean, frac_mode)
+            return
+        endif
         call self%ensure_chunks(n, nchunks)
         csz = chunk_size(n)
         t0 = tic()
@@ -1913,6 +1949,232 @@ contains
         refl = self%work(ithr)%refl(ic)
     end subroutine get_class_rotation
 
+    ! ===== THE DEVICE =====
+
+    ! The network moves to device, which takes its shape and its weights as they stand: status 0 and the device
+    ! taken, or its refusal with the reason and the device released. From here train_batch and eval_batch run on
+    ! the device, whose weights and moments are then the newer ones until pull_weights; new templates, a read or a
+    ! copy into this network drop the device
+    subroutine adopt_device( self, device, status, message )
+        class(hhcnn),                     intent(inout) :: self
+        class(hhcnn_device), allocatable, intent(inout) :: device
+        integer,                          intent(out)   :: status
+        character(len=:),    allocatable, intent(out)   :: message
+        type(hhcnn_net_shape)   :: shape
+        type(hhcnn_net_weights) :: weights
+        integer                 :: b
+        if( .not. self%exists ) THROW_HARD('network not constructed; hhcnn%adopt_device')
+        call self%drop_device
+        status  = 1
+        message = 'no network device was made'
+        if( .not. allocated(device) ) return
+        call self%device_shape(shape)
+        do b = 1,CNN_NBLK
+            weights%blk(b)%w = self%conv(b)%w
+            weights%blk(b)%b = self%conv(b)%b
+        enddo
+        weights%wread = self%rd%wread
+        weights%tmpl  = self%rd%tmpl
+        weights%scale = self%rd%scale
+        if( self%arch == 'volume' .and. allocated(self%sections) )then
+            ! the templates are the volume's sections: the device holds the voxels and makes them
+            weights%voxels = self%voxels
+            call self%sections%taps(self%conv(CNN_NBLK)%nkout, weights%tap_ids, weights%tap_wr, weights%tap_wi)
+        endif
+        call device%load(shape, weights, status, message)
+        if( status == 0 )then
+            call move_alloc(device, self%card)
+        else
+            call device%kill
+            deallocate(device)
+        endif
+    end subroutine adopt_device
+
+    ! the network's shape as a device takes it
+    subroutine device_shape( self, shape )
+        class(hhcnn),          intent(in)  :: self
+        type(hhcnn_net_shape), intent(out) :: shape
+        integer :: b
+        shape%pftsz       = self%pftsz
+        shape%nk          = self%nk
+        shape%nclasses    = self%nclasses
+        shape%planes      = self%planes
+        shape%nread       = CNN_NREAD
+        shape%kread       = self%rd%kread
+        shape%kread_max   = CNN_KREAD
+        shape%mread       = CNN_MREAD
+        shape%kb0         = self%rd%kb0
+        shape%kb1         = self%rd%kb1
+        shape%l_refl      = self%l_refl
+        shape%l_lse       = self%l_lse
+        shape%gate_delta2 = GATE_DELTA2
+        shape%norm_eps    = NORM_EPS
+        shape%adam_beta1  = ADAM_BETA1
+        shape%adam_beta2  = ADAM_BETA2
+        shape%adam_eps    = ADAM_EPS
+        do b = 1,CNN_NBLK
+            shape%cin(b)   = self%conv(b)%cin
+            shape%cout(b)  = self%conv(b)%cout
+            shape%nkin(b)  = self%conv(b)%nkin
+            shape%nkout(b) = self%conv(b)%nkout
+        enddo
+    end subroutine device_shape
+
+    ! the device released, with any step it made that pull_weights did not bring back: the host's passes again
+    subroutine drop_device( self )
+        class(hhcnn), intent(inout) :: self
+        self%l_card_newer = .false.
+        if( allocated(self%card) )then
+            call self%card%kill
+            deallocate(self%card)
+        endif
+        if( allocated(self%blogits) ) deallocate(self%blogits)
+        if( allocated(self%brot)    ) deallocate(self%brot)
+    end subroutine drop_device
+
+    ! whether a device runs the batches' forward pass
+    logical function on_device( self )
+        class(hhcnn), intent(in) :: self
+        on_device = allocated(self%card)
+    end function on_device
+
+    ! whether the adopted device's room takes a training step on a batch of n samples, in tiles of one sample at least
+    logical function training_fits( self, n )
+        class(hhcnn), intent(in) :: self
+        integer,      intent(in) :: n
+        type(hhcnn_net_shape) :: shape
+        integer               :: nvox, ntaps
+        training_fits = .false.
+        if( .not. allocated(self%card) ) return
+        call self%device_shape(shape)
+        nvox  = 0
+        ntaps = 0
+        if( self%arch == 'volume' .and. allocated(self%sections) )then
+            nvox  = size(self%voxels,2)
+            ntaps = self%sections%ntaps()
+        endif
+        training_fits = hhcnn_train_tile(shape, n, nvox, ntaps, self%card%room) >= 1
+    end function training_fits
+
+    ! The weights the device stepped, back in the host's arrays (a volume's templates projected again by the host);
+    ! the optimiser's moments stay on the device. Nothing where no step was made since the last pull
+    subroutine pull_weights( self )
+        class(hhcnn), intent(inout) :: self
+        type(hhcnn_net_weights) :: weights
+        character(len=:), allocatable :: message
+        integer :: status, b
+        if( .not. allocated(self%card) ) return
+        if( .not. self%l_card_newer ) return
+        call self%card%fetch(weights, status, message)
+        if( status /= 0 )then
+            message = 'the network''s device did not return its weights: '//message//'; hhcnn%pull_weights'
+            THROW_HARD(message)
+        endif
+        do b = 1,CNN_NBLK
+            self%conv(b)%w = weights%blk(b)%w
+            self%conv(b)%b = weights%blk(b)%b
+        enddo
+        self%rd%wread(:,:) = weights%wread
+        self%rd%scale      = weights%scale
+        if( allocated(weights%voxels) )then
+            self%voxels = weights%voxels
+            call self%project_templates
+        else
+            self%rd%tmpl = weights%tmpl
+        endif
+        self%l_card_newer = .false.
+    end subroutine pull_weights
+
+    ! train_batch on the adopted device: one step there, the batch's mean loss summed here in double and the mode
+    ! agreement read from the logits before the step
+    subroutine train_batch_card( self, n, x, g, t, lr, wd, loss_mean, frac_mode, tq, tqc )
+        class(hhcnn),       intent(inout) :: self
+        integer,            intent(in)    :: n
+        real(sp),           intent(in)    :: x(self%pftsz, self%nk, self%planes, n), g(self%nk, n), t(self%nclasses, n)
+        real(sp),           intent(in)    :: lr, wd
+        real(sp),           intent(out)   :: loss_mean, frac_mode
+        real(sp), optional, intent(in)    :: tq(:,:,:)
+        integer,  optional, intent(in)    :: tqc(:,:)
+        real(sp),         allocatable :: losses(:), logits(:,:)
+        character(len=:), allocatable :: message
+        integer(timer_int_kind) :: t0
+        real(sp)                :: bc1, bc2
+        integer                 :: status, i, nmode
+        allocate(losses(n), logits(self%nclasses,n))
+        self%adam_step = self%adam_step + 1
+        bc1 = real(1.d0 - real(ADAM_BETA1,dp)**self%adam_step)
+        bc2 = real(1.d0 - real(ADAM_BETA2,dp)**self%adam_step)
+        t0 = tic()
+        ! an absent array is not handed on to a contiguous dummy: the call is made with or without the targets
+        if( present(tq) )then
+            call self%card%step(n, x, g, t, lr, wd, bc1, bc2, losses, logits, status, message, tq, tqc)
+        else
+            call self%card%step(n, x, g, t, lr, wd, bc1, bc2, losses, logits, status, message)
+        endif
+        if( status /= 0 )then
+            message = 'the network''s device refused a step: '//message//'; hhcnn%train_batch'
+            THROW_HARD(message)
+        endif
+        self%l_card_newer = .true.
+        nmode = 0
+        do i = 1,n
+            if( maxloc(logits(:,i), dim=1) == maxloc(t(:,i), dim=1) ) nmode = nmode + 1
+        enddo
+        loss_mean = real(sum(real(losses,dp)) / real(n,dp))
+        frac_mode = real(nmode) / real(n)
+        self%prof%rt_grad        = self%prof%rt_grad + real(toc(t0),dp)
+        self%prof%nsteps         = self%prof%nsteps + 1_int64
+        self%prof%nsamples_train = self%prof%nsamples_train + int(n,int64)
+        self%prof%nthr           = 1
+    end subroutine train_batch_card
+
+    ! eval_batch on the adopted device: its logits, the host's posterior and loss of each sample
+    subroutine eval_batch_card( self, n, x, g, t, loss_mean, frac_mode )
+        class(hhcnn), intent(inout) :: self
+        integer,      intent(in)    :: n
+        real(sp),     intent(in)    :: x(self%pftsz, self%nk, self%planes, n), g(self%nk, n), t(self%nclasses, n)
+        real(sp),     intent(out)   :: loss_mean, frac_mode
+        real(sp)                :: prob(self%nclasses)
+        real(dp)                :: loss, lsum
+        integer(timer_int_kind) :: t0
+        integer                 :: i, nmode
+        t0 = tic()
+        call self%predict_batch(n, x, g)
+        lsum  = 0.d0
+        nmode = 0
+        do i = 1,n
+            call logits_posterior(self%nclasses, self%blogits(:,i), prob)
+            call sample_loss(self%nclasses, prob, t(:,i), loss)
+            lsum = lsum + loss
+            if( maxloc(prob, dim=1) == maxloc(t(:,i), dim=1) ) nmode = nmode + 1
+        enddo
+        loss_mean = real(lsum / real(n,dp))
+        frac_mode = real(nmode) / real(n)
+        self%prof%rt_eval       = self%prof%rt_eval + real(toc(t0),dp)
+        self%prof%nsamples_eval = self%prof%nsamples_eval + int(n,int64)
+    end subroutine eval_batch_card
+
+    ! The forward pass of n samples x(pftsz, nk, planes, n) with their ring weights g(nk, n) on the adopted device,
+    ! from the calling thread alone; the batch's logits and each class's best rotation are held
+    subroutine predict_batch( self, n, x, g )
+        class(hhcnn),         intent(inout) :: self
+        integer,              intent(in)    :: n
+        real(sp), contiguous, intent(in)    :: x(:,:,:,:), g(:,:)
+        character(len=:), allocatable :: message
+        integer :: status
+        if( .not. allocated(self%card) ) THROW_HARD('no device adopted; hhcnn%predict_batch')
+        if( n < 1 ) THROW_HARD('an empty batch; hhcnn%predict_batch')
+        if( allocated(self%blogits) )then
+            if( size(self%blogits,2) < n ) deallocate(self%blogits, self%brot)
+        endif
+        if( .not. allocated(self%blogits) ) allocate(self%blogits(self%nclasses,n), self%brot(self%nclasses,n))
+        call self%card%forward(n, x, g, self%blogits(:,1:n), self%brot(:,1:n), status, message)
+        if( status /= 0 )then
+            message = 'the network''s device refused a batch: '//message//'; hhcnn%predict_batch'
+            THROW_HARD(message)
+        endif
+    end subroutine predict_batch
+
     ! ===== THE WEIGHTS FILE =====
 
     ! the weights as a binary stream: the magic, the version, the shape, the seed, then every weight array
@@ -1921,6 +2183,7 @@ contains
         class(string), intent(in) :: fname
         integer :: funit, io_stat, b
         if( .not. self%exists ) THROW_HARD('network not constructed; hhcnn%write_weights')
+        if( self%l_card_newer ) THROW_HARD('the device holds newer weights: pull them first; hhcnn%write_weights')
         call fopen(funit, fname, 'replace', 'write', iostat=io_stat, access='stream', form='unformatted')
         call fileiochk('hhcnn%write_weights; open '//fname%to_char(), io_stat)
         if( self%planes == 3 )then
@@ -1962,6 +2225,7 @@ contains
         if( nblk /= CNN_NBLK ) THROW_HARD(fname%to_char()//' has another block count; hhcnn%read_weights')
         if( nread /= CNN_NREAD .or. kread /= CNN_KREAD .or. mread /= CNN_MREAD ) THROW_HARD(fname%to_char()//' has another readout shape; hhcnn%read_weights')
         read(funit) seed
+        call self%drop_device
         ! the reflection and the readout are the owner's construction, not the file's: the network keeps those it was built with
         l_refl_here = self%l_refl
         l_lse_here  = self%l_lse
@@ -1992,6 +2256,8 @@ contains
         if( .not. (self%exists .and. other%exists) ) THROW_HARD('both networks must exist; hhcnn%copy_weights_from')
         if( self%arch /= other%arch ) THROW_HARD('incompatible student architectures')
         if( self%l_lse .neqv. other%l_lse ) THROW_HARD('the networks read out differently; hhcnn%copy_weights_from')
+        if( other%l_card_newer ) THROW_HARD('the other network''s device holds newer weights: pull them first; hhcnn%copy_weights_from')
+        call self%drop_device
         do b = 1,CNN_NBLK
             if( any(shape(self%conv(b)%w) /= shape(other%conv(b)%w)) ) THROW_HARD('shapes differ; hhcnn%copy_weights_from')
             self%conv(b)%w = other%conv(b)%w
@@ -2044,6 +2310,7 @@ contains
     subroutine kill( self )
         class(hhcnn), intent(inout) :: self
         integer :: b, i
+        call self%drop_device
         if( allocated(self%sections) ) deallocate(self%sections)
         if( allocated(self%voxels) ) deallocate(self%voxels)
         if( allocated(self%mvox) ) deallocate(self%mvox,self%vvox)

@@ -20,7 +20,7 @@ type :: feature_volume
     real(sp), allocatable :: rays(:,:,:,:), radii(:)
     type(kbinterpol)      :: window
   contains
-    procedure :: new, kill, voxel_count, voxel_index, project, backproject, backproject_batch
+    procedure :: new, kill, voxel_count, voxel_index, project, backproject, backproject_batch, taps, ntaps
     procedure, private :: stencil, scatter_slab
 end type
 
@@ -110,6 +110,36 @@ contains
         key = x + self%stride*(y+self%stride*z)
         voxel_index = sign(self%lookup(abs(key)),key)
     end function voxel_index
+
+    ! the taps of one ray: 27 an operator of the symmetry
+    pure integer function ntaps( self )
+        class(feature_volume), intent(in) :: self
+        ntaps = 27 * size(self%rays,3)
+    end function ntaps
+
+    ! Every ray's gather of project as arrays over (tap, angle, ring, class), nrings rings a section: the voxels
+    ! read and their weights for the real and for the imaginary part, the operators' taps in project's order
+    subroutine taps( self, nrings, ids, wr, wi )
+        class(feature_volume), intent(in)  :: self
+        integer,               intent(in)  :: nrings
+        integer,  allocatable, intent(out) :: ids(:,:,:,:)
+        real(sp), allocatable, intent(out) :: wr(:,:,:,:), wi(:,:,:,:)
+        integer :: c, k, p, g, t0
+        allocate(ids(self%ntaps(),size(self%rays,2),nrings,size(self%rays,4)), wr(self%ntaps(),size(self%rays,2),nrings,size(self%rays,4)), &
+            &wi(self%ntaps(),size(self%rays,2),nrings,size(self%rays,4)))
+        !$omp parallel do default(shared) private(c,k,p,g,t0) schedule(static) proc_bind(close)
+        do c = 1,size(self%rays,4)
+            do k = 1,nrings
+                do p = 1,size(self%rays,2)
+                    do g = 1,size(self%rays,3)
+                        t0 = 27 * (g - 1)
+                        call self%stencil(p, k, g, c, ids(t0+1:t0+27,p,k,c), wr(t0+1:t0+27,p,k,c), wi(t0+1:t0+27,p,k,c))
+                    enddo
+                enddo
+            enddo
+        enddo
+        !$omp end parallel do
+    end subroutine taps
 
     subroutine project( self, c, voxels, section )
         class(feature_volume), intent(in)  :: self

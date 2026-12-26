@@ -554,6 +554,7 @@ contains
         call validate_class_student%add_input(UI_SRCH, ncls, group='search', visibility=UI_VIS_STANDARD)
         call validate_class_student%add_input(UI_MASK, mskdiam, visibility=UI_VIS_STANDARD)
         call validate_class_student%add_input(UI_COMP, nthr, visibility=UI_VIS_STANDARD)
+        call validate_class_student%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
         call validate_class_student%add_input(UI_COMP, nparts, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
         call add_ui_program('validate_class_student', validate_class_student, prgtab, UI_CATEGORY)
     end subroutine new_validate_class_student

@@ -356,6 +356,28 @@ implementation note's Progress record.
   99.7% of them. From 1,000 training particles it puts 85.5% within 6° against
   81.7%; from 200 the two are level (about 70%). One seed per point.
 
+## On the GPU
+
+`learn_pose_student`, `predict_poses` and `validate_pose_student` take the key `mlx` (`no`, the default, `yes` or
+`auto`), as the refinement programs do; the validator hands its value to the programs it runs. With `mlx=yes`:
+
+- **The teacher's rows** are filled on the polar calculator's GPU device, as a `refine3D` pass fills its table.
+- **The training** runs on the GPU: the network is built from the GPU library's convolutions and matrix products,
+  its gradient is the library's, and the optimiser's step is made there. The host still draws the batches and the
+  shift augmentation, so both routes see the same rows in the same order. On an Apple GPU those products are of
+  reduced precision: the first epoch's loss is the host's within 0.2 %, the trainings then follow each other
+  closely without being the same numbers, and the `volume` student's training does not repeat bit for bit from
+  run to run. On the sets tried a training took 32 to 70 % less time than on 24 host threads.
+- **The alignment after prediction** is the device's search over each particle's cone, 40 to 50 times shorter
+  than on the host.
+- **The prediction** itself stays on the host. Its forward pass was tried on the GPU and gained 20 %, too little to
+  keep a second code path.
+
+**The shortlist as the search's neighbourhood.** `predict_poses` publishes each seeded particle's cone with the
+project. `refine3D prob_neigh_mode=hhcnn` and `refine3D_auto prob_neigh_mode=hhcnn` (developer level) read it and
+search each particle over its shortlist and the mirrors; a particle without a shortlist is searched over every
+direction. `solve3D` refuses the mode.
+
 ## Rationale
 
 The student is a classifier over a discrete grid because the posterior over

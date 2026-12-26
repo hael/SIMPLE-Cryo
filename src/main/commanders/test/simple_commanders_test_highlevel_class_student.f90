@@ -53,6 +53,8 @@ contains
         real                                   :: wall, vals(NREADS), sh(2), e3, pconf, top1
         integer                                :: i, status, npred, ntrain_pred, cls, rte
         logical                                :: l_records, l_found(NREADS), l_mtable, l_mcands, l_mrecords, l_mclean, l_empty
+        logical                                :: l_card_arm, l_card_cands
+        real                                   :: card_same_class, card_shift_1px
         allocate(params)
         call simple_getcwd(cwd_saved)
         root = filepath(cwd_saved, 'test_class_student_'//int2str(get_process_id()))
@@ -74,6 +76,8 @@ contains
         call cl%set('mskdiam',  fix%mskdiam())
         call cl%set('nthr',     params%nthr)
         call cl%set('mkdir',    'yes')
+        ! under the entry's mlx key the validation's teacher, its student's training and its alignments run on the card
+        if( cline%defined('mlx') ) call cl%set('mlx', trim(params%mlx))
         t0 = tic()
         call xvalidate%execute(cl)
         wall = real(toc(t0))
@@ -110,7 +114,16 @@ contains
         call gate%check('no_training_particle_predicted', ntrain_pred == 0)
         ! the distributed master (two parts) against shared memory on the predicted particles, both aligning them
         ! against the teacher's averages: the table, the candidates and the records the same, byte for byte
-        call master_as_shared_memory(l_mtable, l_mcands, l_mrecords, l_mclean, l_empty)
+        l_card_arm = .false.
+        if( cline%defined('mlx') ) l_card_arm = trim(params%mlx) /= 'no'
+        call master_as_shared_memory(l_mtable, l_mcands, l_mrecords, l_mclean, l_empty, l_card_cands, card_same_class, card_shift_1px)
+        if( l_card_arm )then
+            ! under the entry's mlx key the same prediction with its alignment on the card: the candidates are the
+            ! host's; the committed classes and shifts are read beside the host's
+            call gate%check('card_alignment_keeps_the_hosts_candidates', l_card_cands)
+            call gate%report('card_alignment_same_class_as_the_hosts', card_same_class)
+            call gate%report('card_alignment_shift_within_1px_of_the_hosts_where_the_class_is_the_same', card_shift_1px)
+        endif
         call gate%check('master_table_as_shared_memory',      l_mtable)
         call gate%check('master_candidates_as_shared_memory', l_mcands)
         call gate%check('master_records_as_shared_memory',    l_mrecords)
@@ -142,25 +155,30 @@ contains
 
         ! predict/'s particles predicted again in parts_check/shm (shared memory) and parts_check/distr (the master over
         ! two parts), each from a copy of the project and its sigma2 store, with the model and the teacher's averages;
-        ! then one part whose range holds only an unselected row, in parts_check/empty
-        subroutine master_as_shared_memory( l_table, l_cands, l_recs, l_clean, l_empty_part )
+        ! then one part whose range holds only an unselected row, in parts_check/empty; under the entry's mlx key
+        ! the shared-memory prediction once more in parts_check/card with its alignment on the card
+        subroutine master_as_shared_memory( l_table, l_cands, l_recs, l_clean, l_empty_part, l_cands_card, same_class, shift_1px )
             use simple_fileio,                   only: files_identical
             use simple_defs_hhcnn,               only: CLASS_STUDENT_MODEL_FNAME, CLASS_STUDENT_PRED_TABLE, STUDENT_UNSEEN_PROJ
             use simple_commanders_class_student, only: commander_predict_classes
             use simple_strategy_student_common,  only: fname_base
-            logical, intent(out) :: l_table, l_cands, l_recs, l_clean, l_empty_part
-            character(len=*),  parameter   :: RUN_DIRS(3) = [character(len=17) :: 'parts_check/shm', 'parts_check/distr', &
-                &'parts_check/empty']
+            logical, intent(out) :: l_table, l_cands, l_recs, l_clean, l_empty_part, l_cands_card
+            real,    intent(out) :: same_class, shift_1px
+            character(len=*),  parameter   :: RUN_DIRS(4) = [character(len=17) :: 'parts_check/shm', 'parts_check/distr', &
+                &'parts_check/empty', 'parts_check/card']
             character(len=*),  parameter   :: PART_FILES(5) = [character(len=32) :: 'class_student_part1_pred.txt', &
                 &'class_student_part2_cands.bin', 'algndoc_1.simple', 'JOB_FINISHED_2', 'distr_simple_script_1']
             class(sp_project), allocatable :: input, runs(:)
             type(commander_predict_classes) :: xpredict
             type(string)                    :: model_abs, cavgs, sigma2_src, sigma2_base, cands_fname, here
-            integer                         :: irun, ncls_c, irow, u, ios, nlines
+            integer                         :: irun, ncls_c, irow, u, ios, nlines, nsel, nsame, nsh
             real                            :: smpd_c
             character(len=512)              :: line
             logical                         :: l_sigma2
-            allocate(input, runs(2))
+            allocate(input, runs(3))
+            l_cands_card = .false.
+            same_class   = 0.
+            shift_1px    = 0.
             call simple_getcwd(here)
             call input%read(string('predict/'//STUDENT_UNSEEN_PROJ))
             call input%get_cavgs_stk(cavgs, ncls_c, smpd_c)
@@ -175,7 +193,7 @@ contains
                 l_sigma2    = file_exists(sigma2_src)
             endif
             call simple_mkdir('parts_check')
-            do irun = 1,3
+            do irun = 1,merge(4, 3, l_card_arm)
                 call simple_mkdir(trim(RUN_DIRS(irun)))
                 call simple_chdir(string(trim(RUN_DIRS(irun))), status)
                 if( status /= 0 ) THROW_HARD('TEST_CLASS_STUDENT FAILED: could not enter a parts check directory')
@@ -204,11 +222,28 @@ contains
                     call cl%set('top',     irow)
                     call cl%set('outfile', 'part1.simple')
                 endif
+                if( irun == 4 ) call cl%set('mlx', trim(params%mlx))
                 call xpredict%execute(cl)
                 call cl%kill
                 if( irun < 3 ) call runs(irun)%read(string(STUDENT_UNSEEN_PROJ))
+                if( irun == 4 ) call runs(3)%read(string(STUDENT_UNSEEN_PROJ))
                 call simple_chdir(here, status)
             enddo
+            if( l_card_arm )then
+                l_cands_card = files_identical(string(trim(RUN_DIRS(1))//'/'//cands_fname%to_char()), &
+                    &string(trim(RUN_DIRS(4))//'/'//cands_fname%to_char()))
+                nsel = 0; nsame = 0; nsh = 0
+                do i = 1,runs(1)%os_ptcl2D%get_noris()
+                    if( runs(1)%os_ptcl2D%get_state(i) < 1 ) cycle
+                    nsel = nsel + 1
+                    if( runs(1)%os_ptcl2D%get_class(i) /= runs(3)%os_ptcl2D%get_class(i) ) cycle
+                    nsame = nsame + 1
+                    if( norm2(runs(1)%os_ptcl2D%get_2Dshift(i) - runs(3)%os_ptcl2D%get_2Dshift(i)) <= 1. ) nsh = nsh + 1
+                enddo
+                same_class = real(nsame) / real(max(1,nsel))
+                shift_1px  = real(nsh) / real(max(1,nsame))
+                call runs(3)%kill
+            endif
             l_table = files_identical(string(trim(RUN_DIRS(1))//'/'//CLASS_STUDENT_PRED_TABLE), &
                 &string(trim(RUN_DIRS(2))//'/'//CLASS_STUDENT_PRED_TABLE))
             l_cands = files_identical(string(trim(RUN_DIRS(1))//'/'//cands_fname%to_char()), &

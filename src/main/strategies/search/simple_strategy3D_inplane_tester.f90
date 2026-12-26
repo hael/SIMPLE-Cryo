@@ -1282,7 +1282,10 @@ contains
     ! width, a narrow one). Every pose's score is the host's at that reference, rotation and shift, and no worse than
     ! the host's best at the stored shift; every particle finds its planted reference. Within the window every planted
     ! pose is found, scored no better than the pose by more than FIT_NATS; on the wider disk, whose screen reads half
-    ! the band, all but one in eight. The stand-in first, on nstand particles, then with l_gpu the device
+    ! the band, all but one in eight. Then the search over a list a particle: no pose lies outside its particle's
+    ! list, a list that holds the planted reference finds it and one that holds every other reference does not. Last
+    ! the same references loaded as the classes of a 2D search of poses, one state of them all: every particle finds
+    ! its planted reference there too. The stand-in first, on nstand particles, then with l_gpu the device
     subroutine test_search_poses_from_device( nstand, l_gpu )
         integer, intent(in) :: nstand
         logical, intent(in) :: l_gpu
@@ -1363,9 +1366,11 @@ contains
         subroutine check_poses( who, batch )
             character(len=*), intent(in) :: who
             integer,          intent(in) :: batch(:)
+            logical, allocatable :: norow(:,:)
+            real,    allocatable :: widths(:)
             real(dp) :: dscore, dstored, dwindow, dshift, score, truth
             real     :: sh(2)
-            integer  :: j, iptcl, nref, ndisk, nlost, np
+            integer  :: j, iptcl, nref, ndisk, nlost, np, nout, nplanted, nother, nwidth, nlists, ncls_saved
             np = size(batch)
             call fx%calc%adopt_matcher(device)
             call clean_strategy3D
@@ -1411,6 +1416,64 @@ contains
             call assert_true(dwindow <= FIT_NATS, who//': in the window no planted pose scores better than the pose found')
             call assert_true(dshift <= 0.5_dp, who//': in the window the planted shift is found')
             call assert_true(8 * nlost <= ndisk, who//': on the disk all but one planted pose in eight is found')
+            ! the lists: a particle of odd label has its planted reference and the next one, one of even label every
+            ! reference but the planted one
+            allocate(norow(size(pass%row_irefs),np), widths(np))
+            do j = 1, np
+                iptcl = batch(j)
+                if( mod(iptcl,2) == 1 )then
+                    norow(:,j) = .true.
+                    norow(fx%true_ref(iptcl),j) = .false.
+                    norow(mod(fx%true_ref(iptcl), size(pass%row_irefs)) + 1,j) = .false.
+                else
+                    norow(:,j) = .false.
+                    norow(fx%true_ref(iptcl),j) = .true.
+                endif
+            enddo
+            call pass%score_rows(fx%p, fx%calc, os, batch, FIRST_PLACE, norow, widths)
+            dscore = 0._dp
+            nout = 0; nplanted = 0; nother = 0; nwidth = 0; nlists = 0
+            do j = 1, np
+                iptcl = batch(j)
+                if( norow(s3D%pose_refs(j),j) ) nout = nout + 1
+                sh = shift_ptcl2ref(s3D%pose_shs(:,j), fx%calc%get_rot(s3D%pose_inpls(j)))
+                call fx%calc%gen_objfun_vals(s3D%pose_refs(j), iptcl, sh, vals)
+                dscore = max(dscore, abs(log(real(s3D%pose_corrs(j), dp)) - log(real(vals(s3D%pose_inpls(j)), dp))))
+                if( mod(iptcl,2) == 1 )then
+                    nlists = nlists + 1
+                    if( s3D%pose_refs(j) == fx%true_ref(iptcl) ) nplanted = nplanted + 1
+                else
+                    if( s3D%pose_refs(j) /= fx%true_ref(iptcl) ) nother = nother + 1
+                endif
+                ! a kept pair carries its shift's width; the stored shift none
+                if( (widths(j) < 0.) .neqv. all(s3D%pose_shs(:,j) == 0.) ) nwidth = nwidth + 1
+            enddo
+            call assert_int(0, nout, who//': no pose of a search over lists lies outside its particle''s list')
+            call assert_int(nlists, nplanted, who//': a list that holds the planted reference finds it')
+            call assert_int(np - nlists, nother, who//': a list without the planted reference gives another')
+            call assert_true(dscore <= LOWS_MAX_NATS, who//': a list''s pose is scored as the host scores that pose')
+            call assert_int(0, nwidth, who//': a refined pose comes with its shift''s width, a stored shift without')
+            call assert_true(any(widths >= 0.), who//': the lists'' search refined a shift')
+            deallocate(norow, widths)
+            ! the references as the classes of a 2D search of poses
+            ncls_saved = fx%p%ncls
+            fx%p%ncls  = spec%nstates * spec%nspace
+            call pass%load_poses2D(fx%p, fx%calc, np)
+            call assert_true(pass%l_poses, who//': the device takes the classes of a 2D search of poses')
+            call pass%score_rows(fx%p, fx%calc, os, batch, FIRST_PLACE)
+            dscore = 0._dp
+            nref   = 0
+            do j = 1, np
+                iptcl = batch(j)
+                sh    = shift_ptcl2ref(s3D%pose_shs(:,j), fx%calc%get_rot(s3D%pose_inpls(j)))
+                call fx%calc%gen_objfun_vals(s3D%pose_refs(j), iptcl, sh, vals)
+                dscore = max(dscore, abs(log(real(s3D%pose_corrs(j), dp)) - log(real(vals(s3D%pose_inpls(j)), dp))))
+                if( s3D%pose_refs(j) == fx%true_ref(iptcl) ) nref = nref + 1
+            enddo
+            call assert_true(nref == np, who//': every particle finds its planted reference among the classes')
+            call assert_true(dscore <= LOWS_MAX_NATS, who//': a class''s pose is scored as the host scores that pose')
+            call assert_true(any(s3D%pose_shs(:,1:np) /= 0.), who//': the search over the classes refined a shift')
+            fx%p%ncls = ncls_saved
             call fx%calc%drop_matcher
             call pass%kill
         end subroutine check_poses

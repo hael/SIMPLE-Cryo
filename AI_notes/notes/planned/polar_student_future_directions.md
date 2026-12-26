@@ -177,32 +177,50 @@ particle's pass ([3D status](solve3D_gpu_status.md), section 1).
   direction for a particle without a cone. It starts from the map the project or `vol1` names, which must have its
   even and odd halves on disk, and stays at the full box (`autoscale=no`).
 
-**Decided, not built: `prob_neigh_mode=hhcnn` (Hans, 2026-12-25; [plan](pose_shortlist_neighbourhood.md)).** A third mode of the same search: the
-neighbourhood is the pose student's shortlist itself, and the view solve refines from it. It moves the alignment
-over the shortlist out of `predict_poses`, where the polar shift map runs it on the host at 3.2 to 5.0 ms a
-particle, into the search's own pass, which is on the card. What the code holds today:
+**Built and read: `prob_neigh_mode=hhcnn` (decided by Hans, 2026-12-25; built and read on 2026-12-26 in the run
+`students_card`, uncommitted; [plan](pose_shortlist_neighbourhood.md)).** A third mode of the same search: the
+neighbourhood is the pose student's shortlist itself, and the view solve refines from it. What was built:
 
-- *The shortlist is not saved.* `predict_poses` writes a particle's cone radius, confidence and route into its
-  record. The members of the shortlist and their masses exist only in memory during the prediction. The mode
-  needs them in a record beside the project, as the class student has in `class_candidates`.
-- *One grid, when `nspace` agrees.* The student's grid and the search's bank are the same spiral of the point
-  group, 1,000 directions by default in both, so a shortlisted direction has the same index in the bank. The plan
-  takes the bank's size from the record and maps nothing.
-- *The cone is a summary of the shortlist.* `geom` searches every direction within the shortlist's spread about
-  the mode. The shortlist can be narrower than that cone, and it carries a mass per pair, which the cone does not.
+- *The shortlist is saved.* `predict_poses` publishes it beside the project (`pose_candidates`, the class
+  student's `class_candidates` record with an image kind and the grid's size); `refine3D` and `refine3D_auto` read
+  it, and `solve3D` refuses the mode.
+- *One grid.* The student's grid and the search's bank are the same spiral of the point group, so a shortlisted
+  direction has the same index in the bank; the bank's size comes from the record and nothing is mapped.
+- *The seed is scored.* The shortlisted references and their mirror partners are scored by the image, on the host
+  and on the card, and the view solve's seed is drawn among them, as `state` does over the bank.
+- *The name.* `hhcnn` is also one of the three values of `student_arch`; the mode serves all three.
 
-**Open, for Hans** (the plan's decision 3 and its default on the name).
+The scored seed and the name were the two points left open for Hans; the run took both as the plan proposed
+(its decision 3 and the name as decided), and Hans has not ruled on them yet.
 
-- *How the one seed is chosen.* A particle gets one solve per state, from one drawn seed. The network's mass can
-  rank the pairs but cannot tell a pair's two mirror views apart. Either the draw follows the mass and takes a
-  mirror view at even odds, or the shortlisted references are scored by the image first, as `state` does over the
-  bank. (The assistant's reading: score them. A solve started at the wrong mirror view has no way back, and the
-  scores of at most 128 references are the cheap part on the card.)
-- *The name.* `hhcnn` is also one of the three values of `student_arch`, and the mode would serve all three.
+**The read (bgal, 1,756 unseen particles of a `volume` student, three seeds, `refine3D_auto` from the teacher's
+map, 3 parts of 10 threads, `mlx=yes`).** The band is the shells from 4.29 to 3.75 A; the mode passes when its
+mean corrected FSC there is 0.3126 or more (`state`'s 0.3193 less its three seeds' range).
 
-**The open test.** After `predict_poses`, which neighbourhood is sufficient: `geom`, `state`, or `hhcnn` once it
-is built? Each runs `refine3D_auto` with its defaults from the same student's output, under `mlx=yes`, and is read
-on the FSC and on the time. Not measured.
+| Neighbourhood | Before it | Wall (s) | Iterations, s each | Corrected FSC 0.5 / 0.143 (A) | Mean corrected FSC in the band (seeds; mean) | Direction within 6 / 12 deg of the reference | Within 12 deg, mirror-aware |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `geom` | prediction with its alignment (host) | 29 to 30 | 4, 5.5 | 4.60 to 6.53 / 3.89 to 4.03 | 0.182, 0.220, 0.218; 0.207 | 0.66 to 0.75 / 0.75 to 0.82 | 0.89 |
+| `state` | prediction with its alignment (host) | 39 to 40 | 5, 5.0 | 4.29 / 3.75 | 0.323, 0.316, 0.319; 0.319 | 0.90 / 0.92 | 0.93 |
+| `hhcnn` | prediction alone | 30 to 31 | 4, 5.7 to 5.9 | 4.35 / 3.75 | 0.297, 0.298, 0.308; 0.301 | 0.87 / 0.89 | 0.90 |
+| `hhcnn` | prediction with its alignment (card) | 29 to 30 | 4, 5.4 to 5.6 | 4.29 / 3.63 to 3.75 | 0.316, 0.324, 0.324; 0.321 | 0.90 / 0.92 | 0.92 |
+
+**Verdict.**
+
+- *The mode does not replace the alignment inside `predict_poses`.* Started from the prediction alone it falls
+  below the floor (0.301 against 0.3126), and its first pass costs 3.2 to 3.4 ms a particle where that alignment
+  costs 2.7 ms on the host and 0.06 ms on the card: the rule asked for 30 % less. The alignment stays where it
+  is; under `mlx` it is no longer the cost it was (on bgal 4.7 s on the host, 0.10 s on the card).
+- *After that alignment the mode is a sufficient neighbourhood.* It passes the floor in every seed (0.321 against
+  `state`'s 0.319) and ends ten seconds before `state` because it needs no registration pass over the bank; an
+  iteration costs what `state`'s costs. `geom` is not sufficient: it leaves 7 to 14 % of the particles at the
+  mirror of their direction.
+- *As a tool* (a student learned on a sample, the rest predicted, one pass; `mlx=yes`, 24 threads, seed 1): on
+  bgal one `hhcnn` pass with the view solve takes 5.9 s and a dense `prob` pass from the same start 5.8 s, with
+  the corrected FSC at 0.143 at 4.35 and 4.41 A; on TRPV1 (23,504 predicted) 20.4 against 22.6 s, at 4.09 and
+  4.04 A (and 5.76 against 4.51 A at 0.5). On these sets the dense table on the card costs the same as the
+  shortlist: the mode buys no time over it.
+- One set, one student architecture and three seeds: nothing here is general. The numbers and the logs are in the
+  two plans' Progress ([the students on the card](students_on_card.md), Phase 5).
 
 **Not the route.** The first version of this section proposed `refine3D_auto refine=cont`, the Cartesian solve
 from stored poses. It has no form on the card: a mixed route was 32% slower on the M2

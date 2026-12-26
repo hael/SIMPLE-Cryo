@@ -183,7 +183,7 @@ use simple_polar_student,                     only: run_all_polar_student_tests
 use simple_class_student,                     only: run_all_class_student_tests
 use simple_class_student_align_tester,        only: run_all_class_student_align_tests
 use simple_pose_student_align_tester,         only: run_all_pose_student_align_tests
-use simple_hhcnn,                             only: run_all_hhcnn_tests, run_all_hhcnn_lib_tests
+use simple_hhcnn,                             only: run_all_hhcnn_tests, run_all_hhcnn_lib_tests, run_all_hhcnn_device_tests
 use simple_cavg_cnn,                          only: run_all_cavg_cnn_tests
 use simple_cavg_cnn_input,                    only: run_all_cavg_cnn_input_tests
 use simple_pose_student,                      only: run_all_pose_student_tests
@@ -1119,6 +1119,7 @@ contains
         call add_suite(s, n, 'class sums against the host', run_all_cavger_device_tests)
         call add_suite(s, n, 'NU filter device', run_all_nu_filter_device_tests)
         call add_suite(s, n, 'continuous view', with_arg=run_gpu_view_tests)
+        call add_suite(s, n, 'network device', with_arg=run_all_hhcnn_device_tests)
         if( key /= 'auto' .and. key /= 'yes' ) THROW_HARD('mlx must be yes or auto; test=gpu_route')
         call add_suite(s, n, 'PCG reconstruction', with_arg=test_rec_gpu)
         call add_suite(s, n, 'device lifetime',    with_arg=run_gpu_lifetime_tests)

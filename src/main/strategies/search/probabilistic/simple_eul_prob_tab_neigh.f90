@@ -1,5 +1,6 @@
 !@descr: neighborhood extension of probabilistic 3D search table.
-! The sparse neighborhood is geometrically sparse and searched independently per state.
+! The sparse neighborhood is geometrically sparse and searched independently per state. In the hhcnn mode a particle
+! the pose student seeded is scored on its shortlisted directions alone, in every other respect as the state mode.
 module simple_eul_prob_tab_neigh
 use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use, intrinsic :: iso_fortran_env, only: int64
@@ -28,6 +29,7 @@ use simple_strategy3D_srch,    only: strategy3D_srch, strategy3D_spec, view_solv
 use simple_strategy3D_alloc,   only: closest_direction
 use simple_eul_prob_tab_utils, only: nearest_cone_views
 use simple_eul_prob_fill_flow, only: flow_batch
+use simple_class_candidates,   only: class_candidates, CANDS_OK
 use simple_defs_pftc,          only: PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH
 implicit none
 
@@ -50,6 +52,8 @@ type, extends(eul_prob_tab) :: eul_prob_tab_neigh
     type(prob_candidate_buffer), allocatable :: candidate_buffers(:)     ! per thread; the batch's store at the assignment
     integer,                     allocatable :: candidate_fill_counts(:)
     real,                        allocatable :: cell_radius(:)           ! geom: degrees from each subspace's representative to its farthest member
+    type(class_candidates),      allocatable :: shortlist                ! hhcnn: the pose student's shortlisted directions per particle
+    integer                                  :: shortlist_cap = 0        ! hhcnn: the most directions a shortlist holds
     type(view_solve),            allocatable :: view_solves(:,:)         ! the solve of each active state's drawn seed, in the seed's slot
     integer,                     allocatable :: view_refs(:,:), view_inpls(:,:)
     integer,                     allocatable :: view_pick(:)             ! the committed solve's slot, 0 when the particle keeps its pose
@@ -68,6 +72,8 @@ type, extends(eul_prob_tab) :: eul_prob_tab_neigh
     procedure          :: close_assignment     => close_assignment_neigh
     procedure, private :: assign_rows_neigh
     procedure, private :: batch_store_from_buffers
+    procedure, private :: open_shortlist
+    procedure, private :: shortlist_dirs
     procedure          :: kill                 => kill_neigh
 end type eul_prob_tab_neigh
 
@@ -117,7 +123,41 @@ contains
         allocate(self%candidate_buffers(nthr_glob))
         call validate_neigh_mode(self)
         if( self%p_ptr%prob_neigh_mode == 'geom' .and. .not. self%p_ptr%l_cont_view ) call set_cell_radii(self)
+        if( self%p_ptr%prob_neigh_mode == 'hhcnn' ) call self%open_shortlist
     end subroutine new_neigh_pipeline
+
+    ! the project's pose candidates for its particles at this table's grid and point group; a mode named on the
+    ! command line does not run without them
+    subroutine open_shortlist( self )
+        class(eul_prob_tab_neigh), intent(inout) :: self
+        character(len=:), allocatable :: msg
+        integer :: status
+        if( .not. self%p_ptr%l_cont_view ) THROW_HARD('prob_neigh_mode=hhcnn requires cont_view=lm')
+        allocate(self%shortlist)
+        call self%shortlist%new(self%b_ptr%spproj, self%b_ptr%spproj_field, self%p_ptr%nspace, status, msg, trim(self%p_ptr%pgrp))
+        msg = 'prob_neigh_mode=hhcnn: '//msg
+        if( status /= CANDS_OK ) THROW_HARD(msg)
+        self%shortlist_cap = self%shortlist%get_cap()
+        write(logfhandle,'(A,I0,A,I0,A)') '>>> PROB_TAB_NEIGH: the pose student''s shortlists confine ', &
+            &self%shortlist%get_nseeded(self%pinds), ' of ', self%nptcls, ' particles'
+    end subroutine open_shortlist
+
+    ! The directions particle iptcl is scored on in the hhcnn mode: a seeded particle's shortlisted directions with
+    ! their mirror partners, every direction for any other particle
+    subroutine shortlist_dirs( self, iptcl, l_dir )
+        class(eul_prob_tab_neigh), intent(in)  :: self
+        integer,                   intent(in)  :: iptcl
+        logical,                   intent(out) :: l_dir(self%p_ptr%nspace)
+        integer :: dirs(self%shortlist_cap), n, k
+        l_dir = .true.
+        if( .not. self%shortlist%is_seeded(iptcl) ) return
+        call self%shortlist%get_cands(iptcl, n, dirs)
+        if( n < 1 ) return
+        l_dir = .false.
+        do k = 1,n
+            l_dir(dirs(k)) = .true.
+        enddo
+    end subroutine shortlist_dirs
 
     ! geom's cone prefilter: per subspace, the view distance from its representative to its farthest member
     subroutine set_cell_radii( self )
@@ -141,7 +181,7 @@ contains
         select case(trim(self%p_ptr%prob_neigh_mode))
             case('shc','snhc')
                 self%l_direct_stoch_neigh = .true.
-            case('geom','state')
+            case('geom','state','hhcnn')
                 self%l_direct_stoch_neigh = .false.
                 if( .not. allocated(self%b_ptr%subspace_inds) )then
                     THROW_HARD('simple_eul_prob_tab_neigh::new_neigh; missing subspace indices')
@@ -173,7 +213,7 @@ contains
         select case(trim(self%p_ptr%prob_neigh_mode))
             case('shc','snhc')
                 call fill_tab_stoch_range(self, i_first, i_last)
-            case('geom','state')
+            case('geom','state','hhcnn')
                 if( .not. allocated(self%b_ptr%subspace_inds) )&
                     &THROW_HARD('simple_eul_prob_tab_neigh::fill_tab_subspace_range; missing subspace indices')
                 call fill_tab_subspace_range(self, i_first, i_last)
@@ -183,7 +223,8 @@ contains
     end subroutine fill_tab_neigh_range
 
     ! How a neighbourhood pass of these keys uses the matching device. The stochastic modes without shifts take every
-    ! reference's row from it; the state mode and the cone mode on the map path take rows, pools, screens and fits.
+    ! reference's row from it; the state mode, the shortlist mode and the cone mode on the map path take rows, pools,
+    ! screens and fits.
     ! The cone mode under the continuous view solve scores nothing, and every other pass stays on the host
     pure integer function neigh_match_form( params ) result( form )
         class(parameters), intent(in) :: params
@@ -192,7 +233,7 @@ contains
         select case(trim(params%prob_neigh_mode))
             case('shc','snhc')
                 if( .not. params%l_doshift ) form = NEIGH_MATCH_WALK
-            case('state')
+            case('state','hhcnn')
                 if( params%l_doshift .and. params%l_centring ) form = NEIGH_MATCH_FLOW
             case('geom')
                 if( params%l_doshift .and. params%l_centring .and. .not. params%l_cont_view ) form = NEIGH_MATCH_FLOW
@@ -233,7 +274,8 @@ contains
     end subroutine load_match
 
     ! The fill of particles i_first:i_last on the matching device. Every reference of every state is scored there
-    ! with its keyed draw; in the cone mode a reference outside the particle's cone gets no row. The stochastic
+    ! with its keyed draw; in the cone mode a reference outside the particle's cone gets no row, in the shortlist
+    ! mode one outside a seeded particle's shortlist. The stochastic
     ! modes then walk the keyed order on the host, with its stop rule, over those rows. The other modes take each
     ! state's refined pairs: a particle's candidates are the pairs that beat their rows and the drawn rows of
     ! weight in its posterior; under the continuous view solve every refined pair and nothing else, as its seeds
@@ -244,11 +286,11 @@ contains
         type(ori),         allocatable :: o_thr(:)
         integer,           allocatable :: kinds(:), order(:,:), kept(:,:)
         real(dp),          allocatable :: priors(:)
-        logical,           allocatable :: fitted(:,:)
+        logical,           allocatable :: fitted(:,:), dir_in(:,:)
         real(dp) :: t0, prior_w
         real     :: shsig, cone, lowest, best, beta
         integer  :: i, j, k, l, ri, ithr, np, nteam, nfull, nbound, nmin, nper, ncap, prev_state, prev_proj, iprev, nkept
-        logical  :: l_walk, l_geom, l_shc, l_stop, l_disk, l_view, l_short
+        logical  :: l_walk, l_geom, l_shc, l_stop, l_disk, l_view, l_short, l_list
         t0 = omp_get_wtime()
         if( .not. self%l_model_set ) THROW_HARD('the iteration model is set by the caller before the fill; eul_prob_tab_neigh%fill_tab_match_range')
         if( i_last < i_first ) return
@@ -259,6 +301,7 @@ contains
         l_geom  = trim(self%p_ptr%prob_neigh_mode) == 'geom'
         l_shc   = trim(self%p_ptr%prob_neigh_mode) == 'shc'
         l_view  = self%p_ptr%l_cont_view
+        l_list  = allocated(self%shortlist)
         np      = i_last - i_first + 1
         nteam   = omp_get_max_threads()
         nfull   = self%p_ptr%nstates * self%p_ptr%nspace
@@ -272,13 +315,14 @@ contains
         do ri = 1, self%nrefs
             batch%irefs(ri) = self%ref_full(ri)
         enddo
-        if( l_geom ) allocate(batch%norow(self%nrefs,np))
+        if( l_geom .or. l_list ) allocate(batch%norow(self%nrefs,np))
+        if( l_list ) allocate(dir_in(self%p_ptr%nspace,nteam))
         if( l_view )then
             if( allocated(self%view_grid_state) ) deallocate(self%view_grid_state)
             allocate(self%view_grid_state(i_first:i_last), source=0)
         endif
         ! each particle's lattice and prior as the host's fill chooses its map, its temperature, and its cone
-        !$omp parallel do default(shared) private(i,ithr,shsig,cone,l_disk) proc_bind(close) schedule(static)
+        !$omp parallel do default(shared) private(i,ithr,ri,shsig,cone,l_disk) proc_bind(close) schedule(static)
         do i = i_first, i_last
             ithr          = omp_get_thread_num() + 1
             kinds(i)      = 0
@@ -291,6 +335,14 @@ contains
             if( l_disk .and. shsig < 0. ) priors(i) = prior_w
             self%seed_shifts(:,i) = 0.
             self%seed_has_sh(i)   = .false.
+            if( l_list )then
+                ! a seeded particle's rows are its shortlist's in every state; another particle's every reference's
+                call self%shortlist_dirs(self%pinds(i), dir_in(:,ithr))
+                do ri = 1, self%nrefs
+                    batch%norow(ri,i-i_first+1) = .not. dir_in(self%ref_proj(ri),ithr)
+                enddo
+                if( all(batch%norow(:,i-i_first+1)) ) batch%norow(:,i-i_first+1) = .false.
+            endif
             if( .not. l_geom ) cycle
             call self%b_ptr%spproj_field%get_ori(self%pinds(i), o_thr(ithr))
             cone = self%b_ptr%spproj_field%get(self%pinds(i), 'cone')
@@ -384,6 +436,7 @@ contains
         self%fill_profile%nptcls      = self%fill_profile%nptcls  + int(np, int64)
         self%fill_profile%nscored     = self%fill_profile%nscored + int(np, int64) * int(self%nrefs, int64)
         deallocate(batch, kinds, priors, o_thr)
+        if( allocated(dir_in) ) deallocate(dir_in)
 
     contains
 
@@ -987,7 +1040,8 @@ contains
 
     ! Identifies peak subspaces via coarse scoring, builds a pooled neighborhoo
     ! and evaluates all fine refs & refines the best. The state mode runs in blocks of particles of one half: the
-    ! block's representatives scored at once by the block kernel, the rest per particle; geom per particle
+    ! block's representatives scored at once by the block kernel, the rest per particle; geom per particle. The
+    ! shortlist mode is the state mode with a seeded particle's peaks and pool taken among its shortlist alone
     subroutine fill_tab_subspace_range( self, i_first, i_last )
         class(eul_prob_tab_neigh), intent(inout) :: self
         integer,                   intent(in)    :: i_first, i_last
@@ -1000,13 +1054,14 @@ contains
         integer,                allocatable :: rep_full(:), rep_isub(:), rep_state(:) ! the representatives the state mode scores, in order
         integer,                allocatable :: prev_projs(:)                          ! the batch's previous directions (state mode)
         integer,                allocatable :: porder(:), blocks(:,:)                 ! the batch by half and previous cell, its blocks in porder
+        logical,                allocatable :: dir_in(:,:), rep_in(:,:)               ! per thread: the directions and representatives of the particle's shortlist
         type(coarse_search_ws) :: coarse_ws
         type(eval_ws)          :: eval_work
         integer                :: i, ithr, max_refs_to_refine, nsubs, npeak_target, npooled_capacity, nteam, nrep, nblocks, ib, nslots
         real                   :: sigma2_prior ! the shift prior's variance per axis (shift_prior=yes)
         integer                :: iptcl, i_from, i_to, nrots, kfromto_loc(2)
         real                   :: lims(2,2), lims_init(2,2), shift_seed(3)
-        logical                :: l_state_neigh, l_seed_sh_first, l_map
+        logical                :: l_state_neigh, l_seed_sh_first, l_map, l_list
         real(dp)               :: ts_seed(nthr_glob), ts_score(nthr_glob), ts_refine(nthr_glob), t_region
         real(dp)               :: prior_w
         real                   :: step_win, step_disk, lims_disk(2,2)
@@ -1014,7 +1069,8 @@ contains
         integer(int64)         :: nscored(nthr_glob), nbank(nthr_glob)
         nrots = self%b_ptr%pftc%get_nrots()
         self%seed_nrots = nrots
-        l_state_neigh   = (trim(self%p_ptr%prob_neigh_mode) == 'state')
+        l_list          = allocated(self%shortlist)
+        l_state_neigh   = (trim(self%p_ptr%prob_neigh_mode) == 'state') .or. l_list
         ! Keep shift-first seeding single-state only. In multi-state runs this
         ! can bias all states toward the same previous-state shift basin. Under the polar shift map's key the
         ! window map initialises every refinement and there is no seed
@@ -1071,6 +1127,7 @@ contains
                 enddo
             enddo
             allocate(dists_blk(max(1,nrep)*PFTC_BLOCK_NB,nteam), irots_blk(max(1,nrep)*PFTC_BLOCK_NB,nteam))
+            if( l_list ) allocate(dir_in(self%p_ptr%nspace,nteam), rep_in(max(1,nrep),nteam))
         endif
         t_region = omp_get_wtime()
         if( l_state_neigh ) call cut_blocks_state
@@ -1138,6 +1195,7 @@ contains
         deallocate(seed_bank, l_bank)
         if( allocated(dists_blk) ) deallocate(dists_blk, irots_blk, rep_full, rep_isub, rep_state)
         if( allocated(porder)    ) deallocate(porder, blocks, prev_projs)
+        if( allocated(dir_in)    ) deallocate(dir_in, rep_in)
 
     contains
 
@@ -1279,12 +1337,30 @@ contains
             coarse_ws%peak_subspace_dists(:,:,ithr_loc) = huge(1.0)
             coarse_ws%peak_subspace_inds(:,:,ithr_loc)  = 0
             coarse_ws%peak_subspace_count(:,ithr_loc)   = 0
+            if( l_list )then
+                ! the representatives of the particle's shortlist (every one when it has none): the others are no peaks
+                call self%shortlist_dirs(iptcl_loc, dir_in(:,ithr_loc))
+                do r_loc = 1,nrep
+                    rep_in(r_loc,ithr_loc) = dir_in(self%b_ptr%subspace_inds(rep_isub(r_loc)),ithr_loc)
+                enddo
+                if( .not. any(rep_in(1:nrep,ithr_loc)) )then
+                    dir_in(:,ithr_loc) = .true.
+                    rep_in(:,ithr_loc) = .true.
+                endif
+            endif
             if( self%p_ptr%l_cont_view )then
                 k_loc = (ib_loc-1)*nrep
-                r_loc = minloc(dists_blk(k_loc+1:k_loc+nrep,ithr_loc),dim=1)
+                if( l_list )then
+                    r_loc = minloc(dists_blk(k_loc+1:k_loc+nrep,ithr_loc),dim=1,mask=rep_in(1:nrep,ithr_loc))
+                else
+                    r_loc = minloc(dists_blk(k_loc+1:k_loc+nrep,ithr_loc),dim=1)
+                endif
                 self%view_grid_state(i_loc) = rep_state(r_loc)
             endif
             do r_loc = 1,nrep
+                if( l_list )then
+                    if( .not. rep_in(r_loc,ithr_loc) ) cycle
+                endif
                 k_loc = (ib_loc - 1) * nrep + r_loc
                 call consider_peak_subspace(rep_isub(r_loc), rep_state(r_loc), ithr_loc, dists_blk(k_loc,ithr_loc))
                 if( self%p_ptr%l_cont_view .and. self%p_ptr%l_doshift ) cycle
@@ -1394,11 +1470,14 @@ contains
             integer, intent(in) :: ithr_loc, prev_proj_loc
             integer :: si_loc, istate_loc, src_state, npeak_found, ncopy
             integer :: prev_isub_loc, k_loc, pooled_count, candidate_isub
-            logical :: state_has_prev
+            logical :: state_has_prev, l_prev
             coarse_ws%pooled_sub_count(:,ithr_loc) = 0
             pooled_count = 0
             prev_isub_loc = self%b_ptr%subspace_full2sub_map(max(1, min(self%p_ptr%nspace, prev_proj_loc)))
             if( prev_isub_loc < 1 .or. prev_isub_loc > nsubs ) prev_isub_loc = 1
+            ! a shortlist admits the previous direction's subspace only as one of its own
+            l_prev = .true.
+            if( l_list ) l_prev = dir_in(self%b_ptr%subspace_inds(prev_isub_loc),ithr_loc)
             do si_loc = 1, self%nstates
                 src_state = self%ssinds(si_loc)
                 npeak_found = coarse_ws%peak_subspace_count(src_state,ithr_loc)
@@ -1410,12 +1489,12 @@ contains
                     endif
                 enddo
                 ncopy = npeak_found
-                if( (.not. state_has_prev) .and. npeak_found >= npeak_target ) ncopy = max(0, npeak_target - 1)
+                if( (.not. state_has_prev) .and. l_prev .and. npeak_found >= npeak_target ) ncopy = max(0, npeak_target - 1)
                 do k_loc = 1, ncopy
                     candidate_isub = coarse_ws%peak_subspace_inds(k_loc,src_state,ithr_loc)
                     call add_pooled_subspace(candidate_isub, ithr_loc, pooled_count)
                 enddo
-                if( .not. state_has_prev ) call add_pooled_subspace(prev_isub_loc, ithr_loc, pooled_count)
+                if( (.not. state_has_prev) .and. l_prev ) call add_pooled_subspace(prev_isub_loc, ithr_loc, pooled_count)
             enddo
             do si_loc = 1, self%nstates
                 istate_loc = self%ssinds(si_loc)
@@ -2390,6 +2469,11 @@ contains
         if( allocated(self%cell_radius)           ) deallocate(self%cell_radius)
         call kill_batch_views(self)
         if( allocated(self%view_grid_state) ) deallocate(self%view_grid_state)
+        if( allocated(self%shortlist) )then
+            call self%shortlist%kill
+            deallocate(self%shortlist)
+        endif
+        self%shortlist_cap        = 0
         self%l_direct_stoch_neigh = .false.
         self%match_form = NEIGH_MATCH_NONE
         self%nkept = 0

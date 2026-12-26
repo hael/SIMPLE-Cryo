@@ -31,7 +31,8 @@ use simple_pose_student_align,      only: pose_student_align, pose_align_result
 use simple_shiftmap_srch,           only: setup_shiftmap_srch
 use simple_polar_student,           only: student_train_profile, polar_student_header
 use simple_strategy_student_common, only: student_holdout_split, student_conf_threshold, student_geometry_mismatch, &
-    &student_part_pinds, file_hash, choose_student_design, fname_base, student_predict_parts, student_sigma2_for_pass
+    &student_part_pinds, file_hash, choose_student_design, fname_base, student_predict_parts, student_sigma2_for_pass, &
+    &student_net_card
 use simple_defs_hhcnn,              only: NSPACE_STUDENT, KMAX_STUDENT, STUDENT_CONF_FRACTION, STUDENT_DESIGN_QUANTILE, STUDENT_KMAX_ROW, &
     &STUDENT_WIDTHS, STUDENT_WIDEST_MIN_ROWS, STUDENT_MAX_EPOCHS, STUDENT_PATIENCE_EPOCHS, STUDENT_SHIFT_AUG_NSIG, &
     &POSE_SHIFT_CHECK_NPTCLS, POSE_SHIFT_CHECK_MAGS, POSE_SHIFT_CHECK_NDIR, POSE_SHIFT_CHECK_NGROUPS
@@ -39,6 +40,12 @@ use simple_rnd,                     only: rnd_run_seed
 use simple_math,                    only: hpsort
 use simple_type_defs,               only: OBJFUN_EUCLID, PTCL3D_SEG
 use simple_binoris_io,              only: binwrite_oritab
+use simple_class_candidates,        only: class_candidates
+use simple_matcher_gpu_pass,        only: matcher_gpu_pass
+use simple_strategy3D_alloc,        only: s3D, prep_strategy3D, clean_strategy3D
+use simple_gpu_open,                only: parts_mlx_key
+use simple_gpu_budget,              only: gpu_share_count
+use simple_hhcnn_device,            only: hhcnn_device
 implicit none
 
 public :: run_learn_pose_student, learn_pose_student_exec, run_pose_posterior_mode, run_predict_poses, predict_poses_exec
@@ -125,13 +132,20 @@ contains
         logical                     :: l_rebuilt, l_cache, l_by_stack
         type(pose_student)          :: reread
         type(prob_row_record)       :: rec_phys
-        real(dp)                    :: audit_dev(2), audit_rep(4)
-        integer                     :: nsel
-        logical                     :: l_mode, replay
+        type(matcher_gpu_pass)      :: gpu_pass
+        type(student_net_card)      :: net_card
+        class(hhcnn_device), allocatable :: net_device
+        character(len=:),    allocatable :: net_msg
+        integer  :: net_status
+        real(dp) :: audit_dev(2), audit_rep(4)
+        integer  :: nsel
+        logical  :: l_mode, replay, l_card, l_form
         t_all = tic()
         l_mode = .false.
         if( present(mode) ) l_mode = mode
         replay = cline%defined('infile') .and. .not. l_mode
+        ! under the mlx key the teacher's rows are the matching device's fill of the same table
+        l_card = trim(params%mlx) /= 'no' .and. .not. replay .and. .not. l_mode
         audit_rep  = 0.d0
         call check_pass_team('learn_pose_student')
         ! the contract
@@ -193,6 +207,12 @@ contains
         call build%vol%kill
         call build%vol_odd%kill
         call build%vol2%kill
+        ! the features are taken from the host's transforms: the card holds no particle
+        if( l_card )then
+            l_form = params%l_centring .and. params%l_doshift .and. .not. params%l_prob_post_diag
+            call gpu_pass%open(params, l_form)
+            call gpu_pass%new(params, build, l_form, .false., .false., .false., host_ptcls=.true.)
+        endif
         call build%pftc%memoize_refs(eulspace=build%eulspace)
         ! the features' geometry and the frozen weights: the calculator's band and the spectra the rows are whitened with
         call build%pftc%get_sigma2_weights(wk)
@@ -229,6 +249,7 @@ contains
             allocate(eul_prob_tab :: tab)
             call tab%new_pipeline(params, build, pinds)
             call tab%set_model_from_field
+            if( l_card ) call gpu_pass%load_match(build, tab)
             call tab%open_assignment
         endif
         call rows%open_write(fname_rows, nptcls, params%nspace)
@@ -316,6 +337,7 @@ contains
         call clean_batch_particles3D(build, ptcl_imgs, ptcl_imgs_pad)
         call build%pftc%kill
         call build%esig%kill
+        if( l_card ) call gpu_pass%kill
         write(logfhandle,'(A,F9.2,A,F9.2,A)') '>>> POSE STUDENT ROWS: fill ', rt_fill, ' s wall, ', &
             &rt_fill / real(nptcls,dp) * 1000., ' ms per particle'
         if( .not. replay ) call report_audit
@@ -370,6 +392,7 @@ contains
             ntry = 1
             widths(1) = params%student_width
         endif
+        call net_card%new(params%mlx, gpu_share_count(params%nparts, params%ncunits))
         call choose_student_design('POSE STUDENT', widths, ntry, nheld, group_held, rnd_run_seed(), try_design, &
             &keep_design, recov, iw_best, ntried, gain_q, rt_boot)
         ! the kept design back from its file (the loop's last candidate may have lost), its threshold on the held-out
@@ -410,6 +433,7 @@ contains
         call write_header
         if( L_BENCH_GLOB ) call write_learn_bench
         call student%kill
+        call net_card%kill
         call feats%kill
         call cache%kill
         call o%kill
@@ -619,6 +643,7 @@ contains
                 &rt_rows + real(rt_designs) + rt_write + rt_kept) / max(rt_all, 1.e-9_dp)
             write(fnr,'(a)') ''
             call write_fill_profile_bench(fnr, 'rows', profile, params%nstates)
+            call net_card%write_bench(fnr, 'student')
             call fclose(fnr)
         end subroutine write_learn_bench
 
@@ -641,6 +666,13 @@ contains
             call student%set_cone_bound(cone_bound)
             write(logfhandle,'(A,I0,A,I0,A,I0,A,F6.2,A)') '>>> POSE STUDENT TRAINING: width ', widths(iw_here), ', ', &
                 &nptcls - nheld, ' rows, ', nheld, ' held out, shifts augmented within ', shift_aug, ' px'
+            ! under the mlx key the network trains on the card: one device a training, which the student leaves when it
+            ! takes the best epoch's weights back
+            call net_card%device(net_device)
+            if( allocated(net_device) )then
+                call student%adopt_device(net_device, net_status, net_msg)
+                call net_card%adopted(net_status, net_msg)
+            endif
             call student%train(nptcls, x_all, ctf2_all, side_all, dists_all, temps_all, held, params%prob_beta, &
                 &shift_aug, STUDENT_MAX_EPOCHS, STUDENT_PATIENCE_EPOCHS, params%nthr, logfhandle)
             call student%get_record(nptcls_train, nheldout, epochs_run, best_epoch, loss_train, loss_held, mode_held, &
@@ -949,14 +981,17 @@ contains
     end subroutine run_predict_poses
 
     ! predict_poses over nparts parts: given vol1, the halves, sigma2 and the reprojection model made first; the parts'
-    ! records merged and written once, their tables joined
+    ! records merged and written once, their tables joined, their shortlists published as one record
     subroutine predict_poses_master( cline )
         class(cmdline), intent(inout) :: cline
         type(parameters), target      :: params
-        type(string),     allocatable :: part_bases(:)
-        type(builder) :: build
-        type(cmdline) :: cline_sigma2
-        logical       :: l_rebuilt
+        type(string),     allocatable :: part_bases(:), part_cands(:)
+        type(builder)          :: build
+        type(cmdline)          :: cline_sigma2
+        type(class_candidates) :: cands_art
+        type(string)           :: base
+        logical                :: l_rebuilt
+        integer                :: ipart
         call build%init_params_and_build_general_tbox(cline, params, do3d=cline%defined('vol1'))
         if( complete_volume_source_available(params) )then
             ! as predict_poses_exec prepares the alignment, before any part reads it; the sigma2 bootstrap in this
@@ -971,15 +1006,28 @@ contains
             call set_bp_range3D(params, build, cline)
             call materialize_reprojection_model_from_volumes(params, build, cline, cleanup_pftc=.true.)
         endif
-        call student_predict_parts(params, build, cline, fname_base(params%fname), part_bases)
+        base = fname_base(params%fname)
+        ! every part takes the route the master resolved
+        if( cline%defined('mlx') ) call cline%set('mlx', parts_mlx_key(params%mlx))
+        call student_predict_parts(params, build, cline, base, part_bases)
         call build%spproj%write_segment_inside(params%oritype)
+        allocate(part_cands(params%nparts))
+        do ipart = 1,params%nparts
+            part_cands(ipart) = part_bases(ipart)%to_char()//'_cands.bin'
+        enddo
+        call cands_art%publish_parts(build%spproj, build%spproj_field, params%projfile, &
+            &string(base%to_char()//'_cands.bin'), part_cands, params%nspace, trim(params%pgrp))
+        call cands_art%kill
+        do ipart = 1,params%nparts
+            call del_file(part_cands(ipart))
+        enddo
         call build%kill_general_tbox
         call simple_end('**** SIMPLE_PREDICT_POSES NORMAL STOP ****', print_simple=.false.)
     end subroutine predict_poses_master
 
     ! The student's prediction for the selected particles (the mode, the 99% cone, the confidence) and, given the map
     ! vol1, each particle at its stored shift (the prior solve2D's) aligned over the cone's directions and their
-    ! mirrors (committed); to <fname>_pred.txt and <fname>_times.txt
+    ! mirrors (committed); to <fname>_pred.txt and <fname>_times.txt, the shortlists to the pose candidates' record
     subroutine predict_poses_exec( params, build, cline )
         use simple_ori_utils, only: euler_inpl_closest
         type(parameters), target, intent(inout) :: params
@@ -1005,12 +1053,16 @@ contains
         type(polar_feat_work),    allocatable :: feat_wk_t(:)
         type(ori),                allocatable :: o_t(:)
         real,                     allocatable :: sh_in(:,:), euls_sk(:,:), euls_out(:,:), sh_out(:,:)
-        integer,                  allocatable :: mirr_map(:)
+        integer,                  allocatable :: mirr_map(:), routes(:), npairs(:), cands_all(:,:)
+        logical,                  allocatable :: norow(:,:)
+        real,                     allocatable :: widths(:)
         real,                     allocatable :: chk_tv(:,:), chk_jacc(:,:), chk_fchg(:,:,:), chk_sorted(:)
         integer,                  allocatable :: chk_mode(:,:), chk_cone(:,:)
         type(pose_student)      :: student
         type(ptcl_read_session) :: reads
         type(polar_feats)       :: feats
+        type(class_candidates)  :: cands_art
+        type(matcher_gpu_pass)  :: gpu_pass
         type(string)            :: base, fname_pred
         integer(timer_int_kind) :: t0, t_all
         real(dp)                :: rt_prep, rt_batch, rt_pred, rt_all, rt_table, rt_write, rt_chkout
@@ -1020,12 +1072,14 @@ contains
         integer(int64)          :: clock_rate
         integer                 :: nptcls, batchsz_max, nbatches, ibatch, b0, b1, batchsz, i, iptcl, nthr, pred_unit, io_stat, kfromto(2)
         integer                 :: n_in_cone, n_within_two, n_capped, n_seeded, n_in_cone_seeded, route, n_wide, nchk, nfeat, chk_unit
+        integer                 :: j
         real(dp)                :: ncone_sum, conf_sum, radius_sum
         real                    :: conf_threshold, conf_fraction, heldout_seeded, heldout_recovered, spacing, cone, euls(3), cone_bound
         real                    :: euls_stored(3)
         type(string)            :: fname_chk
-        logical                 :: l_part
+        logical                 :: l_part, l_card, l_form
         t_all = tic()
+        l_card = .false.
         call check_pass_team('predict_poses')
         if( trim(params%oritype) /= 'ptcl3D' ) THROW_HARD('the poses are ptcl3D''s; predict_poses')
         ! a part of a distributed caller (part, nparts, fromp, top, outfile: the commander checks they are given)
@@ -1099,8 +1153,20 @@ contains
             call build%vol%kill
             call build%vol_odd%kill
             call build%vol2%kill
+            ! under the mlx key the alignment is the matching device's search of poses with each particle's list as
+            ! its mask; the features are taken from the host's transforms, so the card holds no particle
+            l_form = params%l_centring .and. params%l_doshift
+            if( trim(params%mlx) /= 'no' )then
+                call prep_strategy3D(params, build)
+                call gpu_pass%open(params, l_form)
+                call gpu_pass%new(params, build, .false., .false., l_form, l_form, host_ptcls=.true.)
+            endif
             call build%pftc%memoize_refs(eulspace=build%eulspace)
-            call setup_shiftmap_srch(params, build)
+            if( trim(params%mlx) /= 'no' .and. l_form )then
+                call gpu_pass%load_rows(params, build%pftc, batchsz_max)
+                l_card = gpu_pass%l_poses
+            endif
+            if( .not. l_card ) call setup_shiftmap_srch(params, build)
         else
             call build%pftc%new(params, 1, [1,batchsz_max], kfromto)
             call alloc_ptcl_imgs(params, build, ptcl_imgs, ptcl_imgs_pad, batchsz_max)
@@ -1120,10 +1186,14 @@ contains
             do i = 1,student%get_nspace()
                 mirr_map(i) = student%mirror_of(i)
             enddo
-            allocate(aln(nthr))
-            do i = 1,nthr
-                call aln(i)%new(params, build, 2 * KMAX_STUDENT)
-            enddo
+            if( l_card )then
+                allocate(norow(student%get_nspace(),batchsz_max), widths(batchsz_max))
+            else
+                allocate(aln(nthr))
+                do i = 1,nthr
+                    call aln(i)%new(params, build, 2 * KMAX_STUDENT)
+                enddo
+            endif
             write(logfhandle,'(A,F6.1,A)') '>>> POSE STUDENT ALIGNMENT: the cone''s directions with their mirrors, every rotation, shifts within ', &
                 &disk_radius_px(params%shift_sigma, params%smpd, params%box) * params%smpd, ' A of the stored shift'
         endif
@@ -1169,11 +1239,15 @@ contains
             if( .not. l_reg ) cycle
             ! the alignment after the prediction, timed on its own
             t0 = tic()
-            !$omp parallel do default(shared) private(i) schedule(dynamic) proc_bind(close)
-            do i = b0,b1
-                call align_one(i, pinds(i))
-            enddo
-            !$omp end parallel do
+            if( l_card )then
+                call align_batch_on_card
+            else
+                !$omp parallel do default(shared) private(i) schedule(dynamic) proc_bind(close)
+                do i = b0,b1
+                    call align_one(i, pinds(i))
+                enddo
+                !$omp end parallel do
+            endif
             rt_sk = rt_sk + toc(t0)
         enddo
         if( l_reg )then
@@ -1188,6 +1262,10 @@ contains
         deallocate(feat_t, feat_wk_t, o_t)
         call clean_batch_particles3D(build, ptcl_imgs, ptcl_imgs_pad)
         call build%pftc%kill
+        if( trim(params%mlx) /= 'no' .and. l_reg )then
+            call gpu_pass%kill
+            call clean_strategy3D
+        endif
         ! the table and its summary
         t0 = tic()
         call fopen(pred_unit, fname_pred, status='replace', action='write', iostat=io_stat)
@@ -1202,6 +1280,7 @@ contains
         ncone_sum    = 0.d0
         conf_sum     = 0.d0
         radius_sum   = 0.d0
+        allocate(routes(nptcls), npairs(nptcls), cands_all(2 * KMAX_STUDENT,nptcls), source=0)
         do i = 1,nptcls
             iptcl = pinds(i)
             ! the route: the neighbourhood search from the student's folded cone when the cone is within
@@ -1247,6 +1326,13 @@ contains
             call build%spproj_field%set(iptcl, 'cone',  cone)
             call build%spproj_field%set(iptcl, 'pconf', preds(i)%conf)
             call build%spproj_field%set(iptcl, 'route', real(route))
+            ! the shortlist's record: each searched pair, the cone's direction then its mirror partner
+            routes(i) = route
+            npairs(i) = preds(i)%ncone
+            do j = 1,preds(i)%ncone
+                cands_all(2*j-1,i) = preds(i)%cone(j)
+                cands_all(2*j,i)   = student%mirror_of(preds(i)%cone(j))
+            enddo
             write(pred_unit,'(I0,1X,I0,1X,I0,1X,F8.5,1X,I0,1X,I0,1X,F8.5,1X,F8.3,1X,I0,1X,F8.3,1X,F8.3,1X,I0,1X,I0,1X,I0,8(1X,F8.3))') &
                 &iptcl, build%spproj_field%get_eo(iptcl), preds(i)%mode, preds(i)%pmax, preds(i)%k99, preds(i)%ncone, &
                 &preds(i)%conf, preds(i)%radius, iproj_ref(i), dist_mode(i), dist_cone(i), rank_ref(i), in_cone(i), route, &
@@ -1265,9 +1351,15 @@ contains
         t0 = tic()
         if( l_part )then
             call binwrite_oritab(params%outfile, build%spproj, build%spproj_field, [params%fromp, params%top], isegment=PTCL3D_SEG)
+            call cands_art%write_part(build%spproj_field%get_noris(), params%fromp, params%top, &
+                &string(base%to_char()//'_cands.bin'), pinds, routes, npairs, cands_all, student%get_nspace(), student%get_pgrp())
         else
             call build%spproj%write_segment_inside(params%oritype)
+            ! the shortlists for the 3D neighbourhood search, registered under the particles' layout digest
+            call cands_art%publish(build%spproj, build%spproj_field, params%projfile, string(base%to_char()//'_cands.bin'), &
+                &pinds, routes, npairs, cands_all, student%get_nspace(), student%get_pgrp())
         endif
+        call cands_art%kill
         rt_write = toc(t0)
         write(logfhandle,'(A,F8.4,A,F8.5,A,F8.4,A)') '>>> POSE STUDENT PREDICTION: seeded (the neighbourhood search from the cone) ', &
             &real(n_seeded) / real(nptcls), ' at the confidence threshold ', conf_threshold, ', the stored direction in the cone of ', &
@@ -1303,23 +1395,28 @@ contains
             do i = 1,size(aln)
                 call aln(i)%kill
             enddo
-            deallocate(aln, mirr_map)
+            deallocate(aln)
         endif
+        if( allocated(mirr_map) ) deallocate(mirr_map)
+        if( allocated(norow)    ) deallocate(norow, widths)
         deallocate(preds, prob, dist_mode, dist_cone, euls_pose, sh_in, euls_sk, euls_out, sh_out, res_sk, &
-            &iproj_ref, rank_ref, in_cone, pinds, batches, wk)
+            &iproj_ref, rank_ref, in_cone, pinds, batches, wk, routes, npairs, cands_all)
         deallocate(chk_tv, chk_jacc, chk_fchg, chk_mode, chk_cone, th_s, th_n)
         call fname_chk%kill
 
     contains
 
-        ! a part whose range holds no selected particle: the table's header and the range's records unchanged, the
-        ! contribution the merge expects
+        ! a part whose range holds no selected particle: the table's header, the range's records unchanged and its
+        ! empty shortlists, the contributions the master's merges expect
         subroutine write_empty_part
+            integer :: none(0), none2(2 * KMAX_STUDENT,0)
             call fopen(pred_unit, fname_pred, status='replace', action='write', iostat=io_stat)
             call fileiochk('predict_poses; open '//fname_pred%to_char(), io_stat)
             write(pred_unit,'(A)') PRED_HEADER
             call fclose(pred_unit)
             call binwrite_oritab(params%outfile, build%spproj, build%spproj_field, [params%fromp, params%top], isegment=PTCL3D_SEG)
+            call cands_art%write_part(build%spproj_field%get_noris(), params%fromp, params%top, &
+                &string(base%to_char()//'_cands.bin'), none, none, none, none2, student%get_nspace(), student%get_pgrp())
             write(logfhandle,'(A,I0,A,I0,A)') '>>> POSE STUDENT PREDICTION: no selected particle in the part''s range ', &
                 &params%fromp, '-', params%top, '; its records written unchanged'
             call student%kill
@@ -1439,6 +1536,35 @@ contains
             euls_sk(3,i_here) = modulo(360. - build%pftc%get_rot(res_sk(i_here)%irot), 360.)
             call lap(6, ithr_here, c0)
         end subroutine align_one
+
+        ! The batch b0:b1 aligned on the matching device: every direction outside a particle's cone and its mirrors
+        ! is masked, and the particle's best pose over the rest comes back (the rotation of least loss at the stored
+        ! shift, or a refined pair that beats it). A particle without a cone gets no reference, as on the host
+        subroutine align_batch_on_card
+            integer :: i_here, k_here, j_here
+            norow(:,1:batchsz) = .true.
+            do i_here = b0,b1
+                k_here = i_here - b0 + 1
+                do j_here = 1,preds(i_here)%ncone
+                    norow(preds(i_here)%cone(j_here),k_here)           = .false.
+                    norow(mirr_map(preds(i_here)%cone(j_here)),k_here) = .false.
+                enddo
+                if( preds(i_here)%ncone < 1 ) norow(:,k_here) = .false.
+            enddo
+            call gpu_pass%score_rows(params, build%pftc, build%spproj_field, pinds(b0:b1), b0, norow(:,1:batchsz), widths(1:batchsz))
+            do i_here = b0,b1
+                k_here = i_here - b0 + 1
+                res_sk(i_here)%iref = 0
+                if( preds(i_here)%ncone < 1 ) cycle
+                res_sk(i_here)%iref = s3D%pose_refs(k_here)
+                res_sk(i_here)%irot = s3D%pose_inpls(k_here)
+                res_sk(i_here)%corr = s3D%pose_corrs(k_here)
+                res_sk(i_here)%sh   = s3D%pose_shs(:,k_here)
+                res_sk(i_here)%sdev = widths(k_here)
+                euls_sk(:,i_here)   = build%eulspace%get_euler(res_sk(i_here)%iref)
+                euls_sk(3,i_here)   = modulo(360. - build%pftc%get_rot(res_sk(i_here)%irot), 360.)
+            enddo
+        end subroutine align_batch_on_card
 
         ! the time since c0 to step k of thread ithr_here, c0 moved on (system_clock: tic/toc share module state)
         subroutine lap( k, ithr_here, c0 )

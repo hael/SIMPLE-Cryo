@@ -9,6 +9,11 @@ use simple_string,                 only: string
 use simple_fileio,                 only: fopen, fclose, fileiochk
 use simple_syslib,                 only: file_exists
 use simple_math,                   only: hpsort
+use simple_compute_route,          only: compute_route
+use simple_gpu_budget,             only: gpu_budget
+use simple_gpu_device,             only: gpu_session
+use simple_gpu_traffic,            only: gpu_traffic
+use simple_hhcnn_device,           only: hhcnn_device
 use simple_polar_feats,            only: polar_feats_hash_ints
 use simple_defs_hhcnn,             only: STUDENT_HOLDOUT_EVERY, STUDENT_CONF_NONE, STUDENT_SMPD_TOL, STUDENT_MSKDIAM_TOL, &
     &STUDENT_NBOOT, STUDENT_DESIGN_QUANTILE
@@ -19,8 +24,27 @@ public :: student_part_pinds, student_predict_parts, student_sigma2_for_pass, co
 public :: file_hash, run_all_student_strategy_tests
 public :: student_resampled_gain, choose_student_design, student_design_trial, student_design_keep, fname_base
 public :: report_teacher_audit, report_mapping_audit, report_class_mass_audit
+public :: student_net_card
 private
 #include "simple_local_flags.inc"
+
+! A learner's hold on the GPU for its students' networks under the key mlx: the route, and on the GPU route the
+! session, the budget and the traffic record the networks' devices are made on, one device a training. A student
+! drops its device before the hold is killed
+type :: student_net_card
+    private
+    type(compute_route) :: route
+    type(gpu_budget)    :: budget
+    type(gpu_traffic)   :: traffic
+    type(gpu_session)   :: session
+    integer             :: ntrained = 0 ! the trainings that ran on the card
+  contains
+    procedure :: new         => net_card_new
+    procedure :: device      => net_card_device
+    procedure :: adopted     => net_card_adopted
+    procedure :: write_bench => net_card_write_bench
+    procedure :: kill        => net_card_kill
+end type student_net_card
 
 interface
     module subroutine run_all_student_strategy_tests()
@@ -40,6 +64,80 @@ abstract interface
 end interface
 
 contains
+
+    ! The route of the students' networks under key (no: the CPU route, nothing opened) for nshare processes on the
+    ! card at once, and on the GPU route its session. Under mlx=yes a node that cannot give the route stops
+    subroutine net_card_new( self, key, nshare )
+        use simple_gpu_open, only: open_gpu_route
+        class(student_net_card), intent(inout) :: self
+        character(len=*),        intent(in)    :: key
+        integer,                 intent(in)    :: nshare
+        character(len=:), allocatable :: message
+        integer :: status
+        call self%kill
+        if( trim(key) == 'no' ) return
+        call self%traffic%new
+        ! the network is the library's array operations: no custom kernel
+        call open_gpu_route(key, .false., nshare, self%route, self%budget, self%traffic)
+        if( self%route%on_gpu() )then
+            call self%session%new(status, message)
+            if( status /= 0 ) call self%route%fall_back(message)
+        endif
+        if( self%route%refused() ) THROW_HARD(self%route%why())
+        write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()//' (the student''s network)'
+        if( self%route%on_gpu() ) write(logfhandle,'(A)') '>>> GPU BUDGET       '//self%budget%describe()
+    end subroutine net_card_new
+
+    ! A network device on the hold's session, for the student that trains next: allocated on the GPU route,
+    ! unallocated on the CPU route or, with its reason in the log or a stop under mlx=yes, when it cannot be made
+    subroutine net_card_device( self, device )
+        use simple_hhcnn_device_factory, only: make_hhcnn_device
+        class(student_net_card), target,      intent(inout) :: self
+        class(hhcnn_device),     allocatable, intent(out)   :: device
+        character(len=:), allocatable :: message
+        integer :: status
+        if( .not. self%route%on_gpu() ) return
+        call make_hhcnn_device(self%session, self%budget, self%traffic, device, status, message)
+        if( status /= 0 ) call self%adopted(status, message)
+    end subroutine net_card_device
+
+    ! The outcome of a device's construction or of its adoption by a student: counted when it trains on the card;
+    ! on a refusal (status not 0) a stop where the key requires the GPU, otherwise the reason in the log and the
+    ! host's training
+    subroutine net_card_adopted( self, status, message )
+        class(student_net_card), intent(inout) :: self
+        integer,                 intent(in)    :: status
+        character(len=*),        intent(in)    :: message
+        character(len=:), allocatable :: msg
+        if( status == 0 )then
+            self%ntrained = self%ntrained + 1
+            write(logfhandle,'(A)') '>>> STUDENT NETWORK ON THE GPU: the training''s steps and held-out passes'
+            return
+        endif
+        msg = 'the student''s network cannot train on the GPU: '//message
+        if( self%route%required() ) THROW_HARD(msg)
+        write(logfhandle,'(A)') '>>> STUDENT NETWORK ON THE HOST: '//message
+    end subroutine net_card_adopted
+
+    ! what crossed to the card and back in the learner's trainings, into a bench record; nothing where none ran there
+    subroutine net_card_write_bench( self, fnr, label )
+        class(student_net_card), intent(in) :: self
+        integer,                 intent(in) :: fnr
+        character(len=*),        intent(in) :: label
+        if( self%ntrained < 1 ) return
+        write(fnr,'(a,i0)') label//' trainings on the GPU                 : ', self%ntrained
+        call self%traffic%write_bench(fnr, label)
+    end subroutine net_card_write_bench
+
+    ! after the students dropped their devices: the session, the budget and the route released
+    subroutine net_card_kill( self )
+        class(student_net_card), intent(inout) :: self
+        call self%session%kill
+        call self%budget%kill
+        call self%route%kill
+        call self%traffic%kill
+        self%ntrained = 0
+    end subroutine net_card_kill
 
     ! The held-out cohort of n selected particles on stacks stkinds: with STUDENT_HOLDOUT_EVERY or more distinct stacks every
     ! STUDENT_HOLDOUT_EVERY-th of them in order of stkind (group_of the stack), otherwise every STUDENT_HOLDOUT_EVERY-th particle

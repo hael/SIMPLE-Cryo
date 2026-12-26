@@ -153,6 +153,7 @@ contains
         integer                            :: n6(0:1), n12(0:1), nroute(0:1), nk12, n6d(0:1), n12d(0:1)
         logical                            :: l_route_ok, l_cone_ok, l_dense_ok, l_fold_ok, l_fallback_same, l_seeded_changed, l_finite, l_sel(NPTCLS)
         logical                            :: l_reloc_same, l_parts_range, l_parts_same, l_parts_docs, l_master_table, l_master_records, l_master_clean
+        logical                            :: l_master_cands, l_card_trained
         integer                            :: ipart, ncover(NPTCLS), junk_unit
         integer(timer_int_kind)            :: t0
         allocate(cl, proj, pred, searched, control, dense)
@@ -214,9 +215,12 @@ contains
         if( frozen_model%strlen_trim() > 0 ) call cl%set('infile',frozen_model)
         call cl%set('student_arch', arch)
         call cl%set('student_width', width)
+        ! under the entry's mlx key the teacher's rows and the student's training run on the card
+        if( len_trim(mlx_route) > 0 ) call cl%set('mlx', trim(mlx_route))
         call xlearn%execute(cl)
         call cl%kill
         wall_learn = real(toc(t0))
+        l_card_trained = learn_bench_names_the_card()
         model_abs  = simple_abspath(string(MODEL))
         call read_model_record(model_abs)
         call gate%check('model_records_threshold_and_bound', ieee_is_finite(conf_threshold) .and. cone_bound > 0.)
@@ -368,10 +372,12 @@ contains
                 if( l_sel(i) ) call proj%os_ptcl3D%set_euler(i,truth%get_euler(i))
             enddo
         endif
-        call master_as_shared_memory(l_master_table, l_master_records, l_master_clean)
+        call master_as_shared_memory(l_master_table, l_master_records, l_master_clean, l_master_cands)
         call gate%check('master_table_as_shared_memory',   l_master_table)
         call gate%check('master_records_as_shared_memory', l_master_records)
         call gate%check('master_leaves_no_part_file',      l_master_clean)
+        call gate%check('master_shortlists_as_shared_memory', l_master_cands)
+        call check_card_alignment
         call simple_chdir(gate_root, status)
         ! ---- the neighbourhood search on every test row: the cone where there is one, the cell where not ----
         call enter_stage('search')
@@ -487,6 +493,8 @@ contains
         call gate%report('dense_map_fsc_05_vs_truth_A',   fsc05_d)
         call gate%report('dense_map_fsc_at_12A_vs_truth', d1)
         call simple_chdir(gate_root, status)
+        call check_shortlist_search
+        call simple_chdir(gate_root, status)
         call check_posed_project_validation
         all_ok = all_ok .and. gate%passed()
         call gate%kill
@@ -503,6 +511,85 @@ contains
         deallocate(cl, proj, pred, searched, control, dense, corrs, res)
 
     contains
+
+        ! The published shortlists as the neighbourhood of the search under the continuous view solve: one iteration
+        ! with prob_neigh_mode=hhcnn beside one with state, from the same records. A row without a shortlist is searched
+        ! as state searches it, bit for bit; a seeded row ends within the view solve's reach of a direction of its
+        ! shortlist (two tilts of at most two grid spacings each). The agreement with the truth is reported
+        subroutine check_shortlist_search
+            use simple_class_candidates, only: class_candidates, CANDS_OK
+            use simple_defs_hhcnn,       only: KMAX_STUDENT
+            class(sp_project), allocatable :: by_state, by_list
+            character(len=:),  allocatable :: msg
+            type(class_candidates) :: cands
+            type(oris)             :: grid
+            integer                :: dirs(2*KMAX_STUDENT), n, kd, nfar, nmoved, n6s, n6l, nlisted, cstatus
+            real                   :: reach, dmin, wall_state, wall_list
+            logical                :: l_same, l_fin
+            allocate(by_state, by_list)
+            call enter_stage('state_view')
+            call pred%write(simple_abspath(string(PROJNAME//'.simple'), check_exists=.false.))
+            call set_fixed_seed(GATE_SEED)
+            t0 = tic()
+            call run_search(simple_abspath(string(PROJNAME//'.simple')), 'prob_neigh', 'state')
+            wall_state = real(toc(t0))
+            call by_state%read(simple_abspath(string(PROJNAME//'.simple')))
+            call simple_chdir(gate_root, status)
+            call enter_stage('shortlist_view')
+            call pred%write(simple_abspath(string(PROJNAME//'.simple'), check_exists=.false.))
+            call set_fixed_seed(GATE_SEED)
+            t0 = tic()
+            call run_search(simple_abspath(string(PROJNAME//'.simple')), 'prob_neigh', 'hhcnn')
+            wall_list = real(toc(t0))
+            call by_list%read(simple_abspath(string(PROJNAME//'.simple')))
+            call simple_chdir(gate_root, status)
+            call cands%new(pred, pred%os_ptcl3D, NSPACE, cstatus, msg, 'c1')
+            call gate%check('shortlists_published_for_the_predicted_rows', cstatus == CANDS_OK)
+            call grid%new(NSPACE, is_ptcl=.false.)
+            call symop%build_refspiral(grid)
+            reach  = sqrt(2.) * 2. * sqrt(4. * PI / real(NSPACE)) * 180. / PI
+            l_same = .true.; l_fin = .true.
+            nfar = 0; nmoved = 0; n6s = 0; n6l = 0; nlisted = 0
+            do i = 1,NPTCLS
+                if( .not. l_sel(i) ) cycle
+                euls   = by_list%os_ptcl3D%get_euler(i)
+                euls_m = by_state%os_ptcl3D%get_euler(i)
+                l_fin  = l_fin .and. all(ieee_is_finite(euls)) .and. all(ieee_is_finite(by_list%os_ptcl3D%get_2Dshift(i)))
+                if( .not. cands%is_seeded(i) )then
+                    if( any(euls /= euls_m) .or. any(by_list%os_ptcl3D%get_2Dshift(i) /= by_state%os_ptcl3D%get_2Dshift(i)) ) &
+                        &l_same = .false.
+                    cycle
+                endif
+                nlisted = nlisted + 1
+                if( any(euls /= euls_m) ) nmoved = nmoved + 1
+                call cands%get_cands(i, n, dirs)
+                dmin = huge(dmin)
+                do kd = 1,n
+                    call symop%sym_dists(euls, grid%get_euler(dirs(kd)), euls_sym, d1, inpld)
+                    dmin = min(dmin, d1)
+                enddo
+                if( dmin > reach + 1.e-3 ) nfar = nfar + 1
+                euls_t = truth%get_euler(i)
+                call symop%sym_dists(euls, euls_t, euls_sym, d1, inpld)
+                if( d1 <= POSE_AGREE_DEG ) n6l = n6l + 1
+                call symop%sym_dists(euls_m, euls_t, euls_sym, d1, inpld)
+                if( d1 <= POSE_AGREE_DEG ) n6s = n6s + 1
+            enddo
+            call gate%check('every_shortlist_searched_pose_finite', l_fin)
+            call gate%check('rows_without_shortlist_identical_to_the_state_search', l_same)
+            call gate%check('seeded_rows_within_the_view_solves_reach_of_their_shortlists', nfar == 0)
+            call gate%report('shortlist_rows_seeded_fraction',         real(nlisted)/real(max(1,nsel)))
+            call gate%report('shortlist_rows_differing_from_state',    real(nmoved)/real(max(1,nlisted)))
+            call gate%report('shortlist_search_seeded_within_6deg',    real(n6l)/real(max(1,nlisted)))
+            call gate%report('state_view_search_seeded_within_6deg',   real(n6s)/real(max(1,nlisted)))
+            call gate%report('shortlist_view_search_wall_s',           wall_list)
+            call gate%report('state_view_search_wall_s',               wall_state)
+            call cands%kill
+            call grid%kill
+            call by_state%kill
+            call by_list%kill
+            deallocate(by_state, by_list)
+        end subroutine check_shortlist_search
 
         ! A separate reference project supplies the teacher and unseen reconstruction poses for disjoint rows.
         subroutine check_posed_project_validation
@@ -568,13 +655,14 @@ contains
         end subroutine check_posed_project_validation
 
         ! the test half predicted with the shift registration in shared memory (shm/) and by the master over two
-        ! parts (distr/): the tables' bytes and the records compared
-        subroutine master_as_shared_memory( l_table, l_records, l_clean )
+        ! parts (distr/): the tables' bytes, the records and the published shortlists' bytes compared
+        subroutine master_as_shared_memory( l_table, l_records, l_clean, l_cands )
             use simple_fileio, only: files_identical
-            logical, intent(out) :: l_table, l_records, l_clean
+            logical, intent(out) :: l_table, l_records, l_clean, l_cands
             character(len=*),  parameter   :: RUN_DIRS(2) = [character(len=5) :: 'shm', 'distr']
-            character(len=*),  parameter   :: PART_FILES(4) = [character(len=24) :: 'student_part1_pred.txt', &
-                &'algndoc_2.simple', 'JOB_FINISHED_1', 'distr_simple_script_2']
+            character(len=*),  parameter   :: CANDS_FILE  = 'student_cands.bin'
+            character(len=*),  parameter   :: PART_FILES(5) = [character(len=24) :: 'student_part1_pred.txt', &
+                &'algndoc_2.simple', 'JOB_FINISHED_1', 'distr_simple_script_2', 'student_part2_cands.bin']
             class(sp_project), allocatable :: runs(:)
             type(string) :: here
             integer      :: irun
@@ -598,6 +686,12 @@ contains
                 call simple_chdir(here, status)
             enddo
             l_table   = files_identical(string(trim(RUN_DIRS(1))//'/'//PRED_TABLE), string(trim(RUN_DIRS(2))//'/'//PRED_TABLE))
+            l_cands   = .false.
+            if( file_exists(string(trim(RUN_DIRS(1))//'/'//CANDS_FILE)) )then
+                if( file_exists(string(trim(RUN_DIRS(2))//'/'//CANDS_FILE)) )then
+                    l_cands = files_identical(string(trim(RUN_DIRS(1))//'/'//CANDS_FILE), string(trim(RUN_DIRS(2))//'/'//CANDS_FILE))
+                endif
+            endif
             l_clean = .true.
             do irun = 1,size(PART_FILES)
                 if( file_exists(string('distr/'//trim(PART_FILES(irun)))) ) l_clean = .false.
@@ -623,6 +717,76 @@ contains
             deallocate(runs)
         end subroutine master_as_shared_memory
 
+        ! The alignment after the prediction on the card, under the entry's mlx key: the prediction of the
+        ! shared-memory host run (shm/) again with every list aligned by the matching device. The prediction's
+        ! records are the host's; the committed directions are read beside the host's and beside the truth
+        subroutine check_card_alignment
+            class(sp_project), allocatable :: host_run, card_run
+            type(string) :: here
+            integer      :: nagree, n6h, n6c
+            logical      :: l_pred
+            if( len_trim(mlx_route) == 0 .or. trim(mlx_route) == 'no' ) return
+            allocate(host_run, card_run)
+            call simple_getcwd(here)
+            call host_run%read(simple_abspath(string('shm/'//PROJNAME//'.simple')))
+            call enter_stage('card')
+            call proj%write(simple_abspath(string(PROJNAME//'.simple'), check_exists=.false.))
+            call cl%set('prg',       'predict_poses')
+            call cl%set('projfile',  simple_abspath(string(PROJNAME//'.simple')))
+            call cl%set('infile',    model_abs)
+            call cl%set('vol1',      truth_abs)
+            call cl%set('mskdiam',   mskdiam)
+            call cl%set('nthr',      nthr)
+            call cl%set('fname',     MODEL)
+            call cl%set('student_k', shortlist)
+            call cl%set('mlx',       trim(mlx_route))
+            call xpredict%execute(cl)
+            call cl%kill
+            call card_run%read(simple_abspath(string(PROJNAME//'.simple')))
+            call simple_chdir(here, status)
+            l_pred = .true.
+            nagree = 0; n6h = 0; n6c = 0
+            do i = 1,NPTCLS
+                if( .not. l_sel(i) ) cycle
+                if( card_run%os_ptcl3D%get(i, 'route') /= host_run%os_ptcl3D%get(i, 'route') .or. &
+                    &card_run%os_ptcl3D%get(i, 'cone') /= host_run%os_ptcl3D%get(i, 'cone') .or. &
+                    &card_run%os_ptcl3D%get(i, 'pconf') /= host_run%os_ptcl3D%get(i, 'pconf') ) l_pred = .false.
+                euls   = card_run%os_ptcl3D%get_euler(i)
+                euls_m = host_run%os_ptcl3D%get_euler(i)
+                euls_t = truth%get_euler(i)
+                call symop%sym_dists(euls, euls_m, euls_sym, d1, inpld)
+                if( d1 <= POSE_AGREE_DEG ) nagree = nagree + 1
+                call symop%sym_dists(euls, euls_t, euls_sym, d1, inpld)
+                if( d1 <= POSE_AGREE_DEG ) n6c = n6c + 1
+                call symop%sym_dists(euls_m, euls_t, euls_sym, d1, inpld)
+                if( d1 <= POSE_AGREE_DEG ) n6h = n6h + 1
+            enddo
+            call gate%check('card_alignment_keeps_the_hosts_prediction', l_pred)
+            ! the learner's record counts its trainings on the card
+            if( frozen_model%strlen_trim() == 0 ) call gate%check('card_training_ran_on_the_card', l_card_trained)
+            call gate%report('card_alignment_within_6deg_of_the_hosts',  real(nagree)/real(max(1,nsel)))
+            call gate%report('card_alignment_within_6deg_of_truth',      real(n6c)/real(max(1,nsel)))
+            call gate%report('host_alignment_within_6deg_of_truth',      real(n6h)/real(max(1,nsel)))
+            call host_run%kill
+            call card_run%kill
+            deallocate(host_run, card_run)
+        end subroutine check_card_alignment
+
+        ! whether the learner's bench record in the current directory counts trainings on the card
+        logical function learn_bench_names_the_card() result( l_named )
+            character(len=512) :: line
+            integer            :: funit, io_stat
+            l_named = .false.
+            call fopen(funit, string('BENCH/POSE_STUDENT_LEARN_BENCH.txt'), status='old', action='read', iostat=io_stat)
+            if( io_stat /= 0 ) return
+            do
+                read(funit,'(A)', iostat=io_stat) line
+                if( io_stat /= 0 ) exit
+                if( index(line, 'trainings on the GPU') > 0 ) l_named = .true.
+            enddo
+            call fclose(funit)
+        end function learn_bench_names_the_card
+
         subroutine enter_stage( dir )
             character(len=*), intent(in) :: dir
             call simple_mkdir(dir)
@@ -631,16 +795,22 @@ contains
         end subroutine enter_stage
 
         ! one refine3D iteration against the truth map, in place: refine=prob_neigh (prob_neigh_mode=geom, the
-        ! cone or the cell per particle) or refine=prob (the dense search)
-        subroutine run_search( projfile, refine )
-            class(string),    intent(in) :: projfile
-            character(len=*), intent(in) :: refine
+        ! cone or the cell per particle; with view_mode that neighbourhood mode under the continuous view solve) or
+        ! refine=prob (the dense search)
+        subroutine run_search( projfile, refine, view_mode )
+            class(string),              intent(in) :: projfile
+            character(len=*),           intent(in) :: refine
+            character(len=*), optional, intent(in) :: view_mode
             call cl%set('prg',             'refine3D')
             call cl%set('projfile',        projfile)
             call cl%set('mkdir',           'no')
             call cl%set('vol1',            truth_abs)
             call cl%set('refine',          refine)
             if( refine == 'prob_neigh' ) call cl%set('prob_neigh_mode', 'geom')
+            if( present(view_mode) )then
+                call cl%set('prob_neigh_mode', view_mode)
+                call cl%set('cont_view',       'lm')
+            endif
             call cl%set('objfun',          'euclid')
             call cl%set('pgrp',            'c1')
             call cl%set('mskdiam',         mskdiam)

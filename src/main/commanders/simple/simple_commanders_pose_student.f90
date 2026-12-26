@@ -76,6 +76,11 @@ contains
             if( .not. cline%defined('trs')         ) call cline%set('trs',         STUDENT_TRS)
             if( .not. cline%defined('shift_sigma') ) call cline%set('shift_sigma', POSE_DENSE_SHIFT_SIGMA)
             call cline%set('prob_beta', POSE_STUDENT_PROB_BETA)
+            ! on the card every member of a particle's list is searched over the shifts, as the host's alignment
+            ! searches it: the pool of refined pairs is as long as the longest list
+            if( cline%defined('mlx') )then
+                if( cline%get_carg('mlx') /= 'no' .and. .not. cline%defined('npeaks_inpl') ) call cline%set('npeaks_inpl', 2 * KMAX_STUDENT)
+            endif
         endif
         call run_predict_poses(cline)
     end subroutine exec_predict_poses
@@ -323,6 +328,7 @@ contains
         call cl%set('student_arch', trim(params%student_arch))
         call cl%set('student_width', params%student_width)
         if( cline_entry%defined('infile') ) call cl%set('infile', frozen_model)
+        if( cline_entry%defined('mlx') ) call cl%set('mlx', trim(params%mlx))
         call xlearn%execute(cl)
         call cl%kill
         call simple_chdir(edir)
@@ -364,6 +370,7 @@ contains
         call cl%set('fname',    POSE_STUDENT_MODEL_FNAME)
         call set_parts(cl)
         call cl%set('student_k', params%student_k)
+        if( cline_entry%defined('mlx') ) call cl%set('mlx', trim(params%mlx))
         call xpredict%execute(cl)
         call cl%kill
         call simple_chdir(edir)

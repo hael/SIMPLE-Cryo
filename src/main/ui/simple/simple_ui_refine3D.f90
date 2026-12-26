@@ -107,9 +107,10 @@ contains
         call refine3D%add_input(UI_SRCH, cont_view, group='search', visibility=UI_VIS_ADVANCED)
         call refine3D%add_input(UI_SRCH, 'prob_neigh_mode', 'multi', 'Prob-neigh neighborhood mode', &
             &'Prob-neigh neighborhood mode: state scores the coarse representatives, geom the directions within '//&
-            &'athres_cont of the previous one(state|geom|shc|snhc){state}','', .false., 'state', &
+            &'athres_cont of the previous one; hhcnn (developer level, needs cont_view=lm) scores each particle''s '//&
+            &'shortlist of directions from predict_poses(state|geom|shc|snhc|hhcnn){state}','', .false., 'state', &
             &group="search", &
-            &choices=ui_choices([character(len=5) :: 'state', 'geom', 'shc', 'snhc']), &
+            &choices=ui_choices([character(len=5) :: 'state', 'geom', 'shc', 'snhc', 'hhcnn']), &
             &visibility=UI_VIS_ADVANCED)
         call refine3D%add_input(UI_SRCH, 'keep_centring', 'binary', 'Keep the centring state', &
             &'Keep the particles'' centring state (shift-prior widths) the workflow before left at the first iteration '//&
@@ -197,8 +198,10 @@ contains
             &choices=ui_choices([character(len=10) :: 'prob_neigh', 'cont']), visibility=UI_VIS_STANDARD)
         call refine3D_auto%add_input(UI_SRCH, 'prob_neigh_mode', 'multi', 'Polar view seed', &
             &'state seeds LM from the image posterior on a bank of 1000 directions by default. '//&
-            &'geom continues from stored poses and seeds LM from nearby directions(state|geom){state}', '', .false., 'state', &
-            &group='search', choices=ui_choices([character(len=5) :: 'state', 'geom']), visibility=UI_VIS_STANDARD, &
+            &'geom continues from stored poses and seeds LM from nearby directions. hhcnn (developer level) seeds LM '//&
+            &'from the image posterior on each particle''s shortlist of directions from predict_poses and starts as '//&
+            &'geom does(state|geom|hhcnn){state}', '', .false., 'state', &
+            &group='search', choices=ui_choices([character(len=5) :: 'state', 'geom', 'hhcnn']), visibility=UI_VIS_STANDARD, &
             &activation=ui_activation_equals_any('refine', [character(len=10) :: 'prob_neigh']))
         call trs_auto%set_param('trs', 'num', 'Maximum translational shift', &
             &'Maximum translation search half-width in pixels. Leave blank to derive it from the working sampling.', &

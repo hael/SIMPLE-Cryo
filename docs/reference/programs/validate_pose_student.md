@@ -92,3 +92,4 @@ simple_exec prg=validate_pose_student \
 | `student_arch` | `volume` | Pose student architecture. Encoder and direction templates used by the pose student. One of `hhcnn`, `radial`, `volume`. |
 | `student_k` | `0` | Shortlist length. Number of ranked mirror pairs to align per particle (0 uses the adaptive cone). |
 | `student_width` | `0` | Fixed channel width. Width to use for a paired architecture comparison (0 selects by held-out recovery). |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

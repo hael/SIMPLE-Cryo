@@ -13,6 +13,7 @@ use simple_fileio,                 only: fopen, fclose, fileiochk, basename, get
 use simple_syslib,                 only: file_exists
 use simple_timer,                  only: tic, toc, timer_int_kind
 use simple_hhcnn,                  only: hhcnn, hhcnn_profile
+use simple_hhcnn_device,           only: hhcnn_device
 use simple_polar_feats,            only: polar_feats, polar_feat
 !$ use omp_lib,                    only: omp_get_max_threads
 implicit none
@@ -91,6 +92,7 @@ type :: polar_student
     procedure :: get_features
     procedure :: get_nfeat
     procedure :: class_rotation
+    procedure :: adopt_device
     procedure :: write
     procedure :: load
     procedure :: get_pftsz
@@ -402,6 +404,8 @@ contains
                 self%best_epoch = epoch
                 self%loss_held  = loss_held
                 self%mode_held  = fm_held
+                ! a network training on a device holds the epoch's weights there
+                call self%net%pull_weights
                 call best%copy_weights_from(self%net)
             else
                 since_best = since_best + 1
@@ -508,6 +512,23 @@ contains
         logical,              intent(out) :: refl
         call self%net%get_class_rotation(ithr, ic, ang, refl)
     end subroutine class_rotation
+
+    ! The network moves to device for its training (status 0): train steps it and evaluates the held-out rows there,
+    ! and leaves it when the best epoch's weights are taken back. A device's refusal, or a device without room for
+    ! a step on one sample, returns its reason and the host trains
+    subroutine adopt_device( self, device, status, message )
+        class(polar_student),             intent(inout) :: self
+        class(hhcnn_device), allocatable, intent(inout) :: device
+        integer,                          intent(out)   :: status
+        character(len=:),    allocatable, intent(out)   :: message
+        if( .not. self%exists ) THROW_HARD('student not constructed; polar_student%adopt_device')
+        call self%net%adopt_device(device, status, message)
+        if( status /= 0 ) return
+        if( self%net%training_fits(BATCH_MAX) ) return
+        call self%net%drop_device
+        status  = 1
+        message = 'a training step on one sample does not fit the GPU budget'
+    end subroutine adopt_device
 
     ! the packed tensor shifted by shift (pixels of the box) through the features' phase ramp
     subroutine shift_feat( self, x, shift, x_sh )

@@ -11,6 +11,7 @@ use simple_string,                 only: string
 use simple_oris,                   only: oris
 use simple_sym,                    only: sym
 use simple_polar_feats,            only: polar_feat
+use simple_hhcnn_device,           only: hhcnn_device
 use simple_polar_student,          only: polar_student, polar_student_header, student_train_profile, polar_student_targets
 use simple_math,                   only: hpsort
 use simple_defs_hhcnn,             only: KMAX_STUDENT
@@ -69,6 +70,7 @@ type :: pose_student
     procedure          :: get_nfeat
     procedure          :: cone_of
     procedure          :: pose_of
+    procedure          :: adopt_device
     procedure          :: fold_index
     procedure          :: mirror_of
     procedure, private :: heavier
@@ -306,6 +308,16 @@ contains
         class(pose_student), intent(in) :: self
         get_nfeat = self%core%get_nfeat()
     end function get_nfeat
+
+    ! the core's adopt_device: the network trains on device, or its refusal with the reason
+    subroutine adopt_device( self, device, status, message )
+        class(pose_student),              intent(inout) :: self
+        class(hhcnn_device), allocatable, intent(inout) :: device
+        integer,                          intent(out)   :: status
+        character(len=:),    allocatable, intent(out)   :: message
+        if( .not. self%exists ) THROW_HARD('student not constructed; pose_student%adopt_device')
+        call self%core%adopt_device(device, status, message)
+    end subroutine adopt_device
 
     subroutine cone_of( self, prob, pred, shortlist )
         class(pose_student), intent(in)  :: self

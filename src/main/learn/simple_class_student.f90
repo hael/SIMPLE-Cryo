@@ -8,6 +8,7 @@ use simple_defs,                   only: sp, dp
 use simple_error,                  only: simple_exception
 use simple_string,                 only: string
 use simple_polar_feats,            only: polar_feat
+use simple_hhcnn_device,           only: hhcnn_device
 use simple_polar_student,          only: polar_student, polar_student_header, student_train_profile, polar_student_targets, &
     &teacher_rot_bin
 use simple_math,                   only: hpsort
@@ -49,6 +50,7 @@ type :: class_student
     procedure :: predict_tensor
     procedure :: cands_of
     procedure :: rotation_of
+    procedure :: adopt_device
     procedure :: mapping_error
     procedure :: write
     procedure :: read
@@ -197,6 +199,16 @@ contains
         real(sp),             intent(out)   :: prob(self%ncls)
         call self%core%predict_tensor(ithr, x, ctf2, side, prob)
     end subroutine predict_tensor
+
+    ! the core's adopt_device: the network trains on device, or its refusal with the reason
+    subroutine adopt_device( self, device, status, message )
+        class(class_student),             intent(inout) :: self
+        class(hhcnn_device), allocatable, intent(inout) :: device
+        integer,                          intent(out)   :: status
+        character(len=:),    allocatable, intent(out)   :: message
+        if( .not. self%exists ) THROW_HARD('student not constructed; class_student%adopt_device')
+        call self%core%adopt_device(device, status, message)
+    end subroutine adopt_device
 
     ! the mode, the candidates (the smallest set of classes holding CAND_MASS, capped at KMAX_CLASS, in descending
     ! mass) and the mass inside them
