@@ -1535,7 +1535,9 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
 ### 6.6 Real data: the dataset layer (planned)
 
 Real datasets carry no truth of their own, so a real-data case never judges
-poses or state labels. By the rulings of 2026-10-18 (recorded in
+poses or state labels. The one exception is a validation campaign made by hand
+(`AI_notes/notes/planned/solve3D_validation.md`): it may judge a run's poses as agreement
+with an inspected consensus solution, never as truth (ruling of 2026-12-26). By the rulings of 2026-10-18 (recorded in
 `AI_notes/notes/planned/testing_and_benchmarking_plan.md`, section 5),
 real data joins `test=nightly` as public datasets with previously solved maps:
 
