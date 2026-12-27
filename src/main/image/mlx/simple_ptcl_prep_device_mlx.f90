@@ -519,7 +519,7 @@ contains
         call self%prepare_chunks(n, scalars, l_obs, pft, ctf, obs, powers, status, message, planes=planes)
     end subroutine prepare_spectra
 
-    subroutine crop( self, n, imgs, l_region, planes, status, message )
+    subroutine crop( self, n, imgs, l_region, planes, status, message, others )
         class(ptcl_prep_device_mlx),   intent(inout) :: self
         integer,                       intent(in)    :: n
         real,                          intent(in)    :: imgs(:,:,:)
@@ -527,11 +527,12 @@ contains
         complex,                       intent(inout) :: planes(:,:,:)
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
+        complex,          optional,    intent(inout) :: others(:,:,:)
         type(mlx_array), allocatable :: a(:), b(:)
-        type(mlx_array) :: my, mps, f1, queued(NFLIGHT)
+        type(mlx_array) :: my, mps, f1, queued(NFLIGHT,2)
         real(real32),    allocatable :: yb(:,:,:), qb(:,:)
         complex(real32), allocatable :: sb(:,:,:)
-        integer        :: nch, ic, i0, m, st, nb, nc, oldest
+        integer        :: nch, ic, i0, m, st, nb, nc, oldest, ir, nregions, iq
         integer(int64) :: nhc
         status  = 0
         message = ''
@@ -549,6 +550,15 @@ contains
             message = 'the batch does not have the loaded pass''s shape'
             return
         endif
+        nregions = 1
+        if( present(others) )then
+            nregions = 2
+            if( any(shape(others) /= shape(planes)) )then
+                status  = 1
+                message = 'the other region''s spectra do not have the shape of the first''s'
+                return
+            endif
+        endif
         nch = (n + nb - 1) / nb
         allocate(yb(self%box,self%box,nb), qb(NQ,nb), sb(nc/2+1,nc,nb))
         ! the oldest of the chunks in flight is fetched before another is queued
@@ -559,36 +569,48 @@ contains
                 m  = min(nb, n - i0)
                 yb(:,:,1:m)       = imgs(:,:,i0+1:i0+m)
                 yb(:,:,m+1:)      = 0.
-                qb                = 0.
-                qb(PREP_SC_NOISE,1:m) = merge(1., 0., l_region(i0+1:i0+m))
-                my  = mlx_from(yb)
-                mps = mlx_from(qb)
+                my                = mlx_from(yb)
                 call self%traffic%add_sent(GPU_SENT_IMAGES, int(m, int64) * 4_int64 * int(self%box, int64)**2)
-                call self%traffic%add_sent(GPU_SENT_PTCL_NUMBERS, int(m, int64) * 4_int64 * NQ)
-                call self%knorm%apply([my, self%mnoise, mps, self%d1], a, st)
-                if( failed(st, 'the normalisation', status, message) ) return
-                f1 = mlx_rfft2(a(1), [1,2], norm=MLX_FFT_NORMS%forward)
-                call self%kgather%apply([f1, self%d2], b, st)
-                if( failed(st, 'the cropped transforms', status, message) ) return
-                call mlx_async_eval([b(1)], status=st)
-                if( failed(st, 'a chunk''s evaluation', status, message) ) return
-                queued(modulo(ic, NFLIGHT) + 1) = b(1)
-                call self%traffic%called(6)
-                call a(1)%kill()
-                call b(1)%kill()
-                call f1%kill()
+                iq                = modulo(ic, NFLIGHT) + 1
+                ! the images go up once for both regions
+                do ir = 1, nregions
+                    qb                    = 0.
+                    qb(PREP_SC_NOISE,1:m) = merge(1., 0., l_region(i0+1:i0+m) .eqv. ir == 1)
+                    mps = mlx_from(qb)
+                    call self%traffic%add_sent(GPU_SENT_PTCL_NUMBERS, int(m, int64) * 4_int64 * NQ)
+                    call self%knorm%apply([my, self%mnoise, mps, self%d1], a, st)
+                    if( failed(st, 'the normalisation', status, message) ) return
+                    f1 = mlx_rfft2(a(1), [1,2], norm=MLX_FFT_NORMS%forward)
+                    call self%kgather%apply([f1, self%d2], b, st)
+                    if( failed(st, 'the cropped transforms', status, message) ) return
+                    call mlx_async_eval([b(1)], status=st)
+                    if( failed(st, 'a chunk''s evaluation', status, message) ) return
+                    queued(iq,ir) = b(1)
+                    call self%traffic%called(5)
+                    call a(1)%kill()
+                    call b(1)%kill()
+                    call f1%kill()
+                    call mps%kill()
+                enddo
+                call self%traffic%called(1)
                 call my%kill()
-                call mps%kill()
             endif
             if( oldest < 1 .or. oldest > nch ) cycle
             i0 = (oldest - 1) * nb
             m  = min(nb, n - i0)
-            call mlx_to(sb, queued(modulo(oldest, NFLIGHT) + 1), status=st)
-            if( failed(st, 'the cropped transforms'' fetch', status, message) ) return
-            call self%traffic%called(1)
-            call self%traffic%add_fetched(GPU_FETCHED_SPECTRA, int(m, int64) * 8_int64 * nhc)
-            planes(:,:,i0+1:i0+m) = sb(:,:,1:m)
-            call queued(modulo(oldest, NFLIGHT) + 1)%kill()
+            iq = modulo(oldest, NFLIGHT) + 1
+            do ir = 1, nregions
+                call mlx_to(sb, queued(iq,ir), status=st)
+                if( failed(st, 'the cropped transforms'' fetch', status, message) ) return
+                call self%traffic%called(1)
+                call self%traffic%add_fetched(GPU_FETCHED_SPECTRA, int(m, int64) * 8_int64 * nhc)
+                if( ir == 1 )then
+                    planes(:,:,i0+1:i0+m) = sb(:,:,1:m)
+                else
+                    others(:,:,i0+1:i0+m) = sb(:,:,1:m)
+                endif
+                call queued(iq,ir)%kill()
+            enddo
         enddo
         call self%traffic%note_memory(mlx_peak_memory(), mlx_active_memory(), cache=mlx_cache_memory())
     end subroutine crop

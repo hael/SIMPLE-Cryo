@@ -15,6 +15,7 @@ use simple_allocation_record,      only: allocation_record
 implicit none
 
 public :: resource_plan, check_plan_keys, most_lanes, exchange_in_memory, choose_exchange_carrier
+public :: part_charge_bytes
 public :: PLAN_FITS, PLAN_NO_CORES, PLAN_NO_MEMORY, PLAN_NO_GPU
 private
 #include "simple_local_flags.inc"
@@ -69,6 +70,7 @@ type :: resource_plan
     procedure :: hold_exchange
     procedure :: batch_size
     procedure :: on_gpu
+    procedure :: shares_host
     procedure :: assembling
     procedure :: allocation
     procedure :: fill_lanes
@@ -270,6 +272,22 @@ contains
         self%room           = self%headroom - charged_master - int(admit, int64) * charged
     end function admit
 
+    ! The host bytes a part is charged at a batch of nptcls and nthr threads: its estimate without its spare terms, which
+    ! take what its lane's share has beside this, and with l_shared, where the device's memory is the host's, its
+    ! device demand and cache limit
+    integer(int64) function part_charge_bytes( part, nptcls, nthr, s_part, l_shared ) result( charged )
+        use simple_gpu_budget, only: gpu_cache_cap
+        class(demand), intent(in) :: part
+        integer,       intent(in) :: nptcls, nthr
+        real,          intent(in) :: s_part
+        logical,       intent(in) :: l_shared
+        integer(int64) :: dev
+        charged = byte_charge(s_part, part%host_bytes(nptcls, nthr) - part%spare_host_bytes())
+        if( .not. l_shared ) return
+        dev     = part%device_bytes(nptcls)
+        charged = byte_sum(charged, byte_sum(byte_charge(s_part, dev), gpu_cache_cap(dev)))
+    end function part_charge_bytes
+
     ! The charged estimates at the route, batch and team chosen, one evaluation for the start and its admissions: a
     ! lane's host bytes, on the GPU with its device demand and cache limit where the memory is shared. Where the
     ! nlanes lanes assemble (assembly), a lane's charge is the larger of its part and its assembly: the assembly's
@@ -291,10 +309,9 @@ contains
             dev_part       = part_gpu%device_bytes(self%batch)
             cache_limit    = gpu_cache_cap(dev_part)
             charged_device = byte_sum(byte_charge(s_part, dev_part), cache_limit)
-            charged        = byte_charge(s_part, part_gpu%host_bytes(self%batch, self%team))
-            if( self%l_shared ) charged = byte_sum(charged, charged_device)
+            charged        = part_charge_bytes(part_gpu, self%batch, self%team, s_part, self%l_shared)
         else
-            charged = byte_charge(s_part, part_cpu%host_bytes(self%batch, self%team))
+            charged = part_charge_bytes(part_cpu, self%batch, self%team, s_part, .false.)
         endif
         if( .not. present(assembly) ) return
         if( self%at_once < 1 .or. nlanes < 1 ) return
@@ -435,6 +452,12 @@ contains
         class(resource_plan), intent(in) :: self
         on_gpu = self%l_gpu
     end function on_gpu
+
+    ! whether the GPU's memory is the host's
+    logical function shares_host( self )
+        class(resource_plan), intent(in) :: self
+        shares_host = self%l_unified
+    end function shares_host
 
     ! the lanes that assemble a state each at once; 0 where the master assembles
     integer function assembling( self )

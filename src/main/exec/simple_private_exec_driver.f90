@@ -120,13 +120,13 @@ contains
     ! --resident <lane> <master pid>: a resident lane of the local queue, serving its master's
     ! parts until STOP or the end of its JOB pipe; ends the process with the lane's status
     subroutine run_resident_lane
-        use simple_matcher_ptcl_io,    only: drop_kept_spectra
+        use simple_matcher_ptcl_io,    only: rest_kept_spectra
         use simple_qsys_resident_lane, only: qsys_resident_lane, LANE_EXIT_OK
         type(qsys_resident_lane) :: lane
         integer                  :: status
         call set_exec_role(EXEC_ROLE_INTERNAL)
         call lane%new(status)
-        if( status == LANE_EXIT_OK ) status = lane%serve(run_resident_job, drop_kept_spectra)
+        if( status == LANE_EXIT_OK ) status = lane%serve(run_resident_job, rest_kept_spectra)
         call lane%kill()
         call exit(status)
     end subroutine run_resident_lane
@@ -139,13 +139,15 @@ contains
         use simple_qsys_resident_frame,    only: qsys_resident_frame
         use simple_defs_qsys,              only: RESIDENT_JOB_OK, RESIDENT_JOB_REJECTED
         use simple_gpu_device,             only: release_gpu_cache
+        use simple_matcher_ptcl_io,        only: wake_kept_spectra
         use simple_syslib,                 only: dir_exists, simple_chdir
         class(qsys_resident_frame), intent(in)  :: frame
         integer,                    intent(out) :: status
         integer(int64),             intent(out) :: gpu_active, gpu_cached
         character(len=:), allocatable :: log, command
-        type(string) :: logdir
-        integer      :: chdir_status
+        character(len=STDLEN) :: prg
+        type(string)          :: logdir
+        integer               :: chdir_status
         gpu_active = -1_int64
         gpu_cached = -1_int64
         status  = RESIDENT_JOB_REJECTED
@@ -157,6 +159,8 @@ contains
         ! always, without asking for the current one: the last job's directory may be gone
         call simple_chdir(logdir, chdir_status)
         if( chdir_status /= 0 ) return
+        call extract_prg_from_line(command, prg)
+        call wake_kept_spectra(trim(prg) == 'refine2D')
         call run_private_exec_line(command, log)
         call release_gpu_cache(gpu_active, gpu_cached)
         status = RESIDENT_JOB_OK

@@ -316,7 +316,7 @@
 | `simple_gmm_tester` | utils/clustering/simple_gmm_tester.f90 | 4 |
 | `simple_gpu_array_device` | main/mlx/simple_gpu_array_device.f90 | 1 |
 | `simple_gpu_array_mlx` | main/mlx/mlx/simple_gpu_array_mlx.f90 | 3 |
-| `simple_gpu_budget` | main/mlx/simple_gpu_budget.f90 | 23 |
+| `simple_gpu_budget` | main/mlx/simple_gpu_budget.f90 | 24 |
 | `simple_gpu_device` | main/mlx/simple_gpu_device.f90 | 30 |
 | `simple_gpu_kb_window` | main/mlx/mlx/simple_gpu_kb_window.f90 | 3 |
 | `simple_gpu_kernel_text` | main/mlx/mlx/simple_gpu_kernel_text.f90 | 0 |
@@ -416,12 +416,12 @@
 | `simple_matcher_2Dprep` | main/strategies/search/simple_matcher_2Dprep.f90 | 7 |
 | `simple_matcher_3Drec` | main/volume/simple_matcher_3Drec.f90 | 5 |
 | `simple_matcher_gpu_pass` | main/strategies/search/simple_matcher_gpu_pass.f90 | 23 |
-| `simple_matcher_gpu_ptcls` | main/strategies/search/simple_matcher_gpu_ptcls.f90 | 21 |
+| `simple_matcher_gpu_ptcls` | main/strategies/search/simple_matcher_gpu_ptcls.f90 | 22 |
 | `simple_matcher_memory` | main/strategies/search/simple_matcher_memory.f90 | 8 |
 | `simple_matcher_memory_tester` | main/strategies/search/simple_matcher_memory_tester.f90 | 3 |
 | `simple_matcher_pftc_prep` | main/strategies/search/simple_matcher_pftc_prep.f90 | 1 |
-| `simple_matcher_ptcl_batch` | main/strategies/search/simple_matcher_ptcl_batch.f90 | 15 |
-| `simple_matcher_ptcl_io` | main/builder/simple_matcher_ptcl_io.f90<br>main/builder/simple_matcher_ptcl_io_tester.f90 | 37 |
+| `simple_matcher_ptcl_batch` | main/strategies/search/simple_matcher_ptcl_batch.f90 | 16 |
+| `simple_matcher_ptcl_io` | main/builder/simple_matcher_ptcl_io.f90<br>main/builder/simple_matcher_ptcl_io_tester.f90 | 41 |
 | `simple_matcher_refvol_utils` | main/strategies/search/simple_matcher_refvol_utils.f90 | 22 |
 | `simple_matcher_smpl_and_lplims` | main/strategies/search/simple_matcher_smpl_and_lplims.f90 | 17 |
 | `simple_math` | utils/math/simple_math.f90 | 49 |
@@ -582,7 +582,7 @@
 | `simple_ptcl_sieve` | main/sieve/simple_ptcl_sieve.f90<br>main/sieve/simple_ptcl_sieve_tester.f90 | 101 |
 | `simple_ptcl_sieve2` | main/sieve/simple_ptcl_sieve2.f90<br>main/sieve/simple_ptcl_sieve2_tester.f90 | 53 |
 | `simple_ptcl_sieve_utils` | main/sieve/simple_ptcl_sieve_utils.f90 | 1 |
-| `simple_ptcl_spectra` | main/builder/simple_ptcl_spectra.f90<br>main/builder/simple_ptcl_spectra_tester.f90 | 30 |
+| `simple_ptcl_spectra` | main/builder/simple_ptcl_spectra.f90<br>main/builder/simple_ptcl_spectra_tester.f90 | 35 |
 | `simple_ptcl_subset` | main/project/simple_ptcl_subset.f90 | 2 |
 | `simple_ptcl_subset_tester` | main/project/simple_ptcl_subset_tester.f90 | 5 |
 | `simple_qsys_async_job` | utils/qsys/simple_qsys_async_job.f90 | 7 |
@@ -631,7 +631,7 @@
 | `simple_rec_trail_store` | main/volume/simple_rec_trail_store.f90<br>main/volume/simple_rec_trail_store_tester.f90 | 25 |
 | `simple_reconstructor` | main/volume/simple_reconstructor.f90<br>main/volume/simple_reconstructor_tester.f90 | 180 |
 | `simple_reextract_strategy` | main/strategies/parallelization/simple_reextract_strategy.f90 | 19 |
-| `simple_refine2D_demand` | main/resources/simple_refine2D_demand.f90 | 14 |
+| `simple_refine2D_demand` | main/resources/simple_refine2D_demand.f90 | 15 |
 | `simple_refine2D_fnames` | defs/simple_refine2D_fnames.f90 | 5 |
 | `simple_refine2D_strategy` | main/strategies/parallelization/simple_refine2D_strategy.f90 | 35 |
 | `simple_refine3D_demand` | main/resources/simple_refine3D_demand.f90 | 31 |
@@ -646,8 +646,8 @@
 | `simple_refine3D_strategy` | main/strategies/parallelization/simple_refine3D_strategy.f90<br>main/strategies/parallelization/simple_refine3D_strategy_tester.f90 | 102 |
 | `simple_refine3D_workflow_controller` | main/refine3D/simple_refine3D_workflow_controller.f90 | 10 |
 | `simple_relion` | main/star/simple_relion.f90 | 12 |
-| `simple_resource_demand` | main/resources/simple_resource_demand.f90 | 18 |
-| `simple_resource_plan` | main/resources/simple_resource_plan.f90<br>main/resources/simple_resource_plan_tester.f90 | 79 |
+| `simple_resource_demand` | main/resources/simple_resource_demand.f90 | 20 |
+| `simple_resource_plan` | main/resources/simple_resource_plan.f90<br>main/resources/simple_resource_plan_tester.f90 | 81 |
 | `simple_resource_records` | main/resources/simple_resource_records.f90 | 7 |
 | `simple_rnd` | utils/math/simple_rnd.f90<br>utils/math/simple_rnd_tester.f90 | 70 |
 | `simple_sauron` | main/ori/simple_sauron.f90 | 3 |
@@ -709,7 +709,7 @@
 | `simple_strategy2D_greedy_smpl` | main/strategies/search/simple_strategy2D_greedy_smpl.f90 | 3 |
 | `simple_strategy2D_inpl` | main/strategies/search/simple_strategy2D_inpl.f90 | 3 |
 | `simple_strategy2D_inpl_smpl` | main/strategies/search/simple_strategy2D_inpl_smpl.f90 | 3 |
-| `simple_strategy2D_matcher` | main/strategies/search/simple_strategy2D_matcher.f90 | 24 |
+| `simple_strategy2D_matcher` | main/strategies/search/simple_strategy2D_matcher.f90 | 26 |
 | `simple_strategy2D_prob` | main/strategies/search/probabilistic/simple_strategy2D_prob.f90 | 4 |
 | `simple_strategy2D_snhc` | main/strategies/search/simple_strategy2D_snhc.f90 | 3 |
 | `simple_strategy2D_snhc_smpl` | main/strategies/search/simple_strategy2D_snhc_smpl.f90 | 3 |

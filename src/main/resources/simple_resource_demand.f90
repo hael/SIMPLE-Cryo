@@ -30,11 +30,13 @@ type :: demand
     procedure :: host_bytes
     procedure :: device_bytes
     procedure :: spare_bytes
+    procedure :: spare_host_bytes
     procedure :: nterms_held
     procedure :: term
     procedure :: largest_term
     procedure :: kill
     procedure, private :: add_term
+    procedure, private :: sum_spare
 end type demand
 
 contains
@@ -48,7 +50,7 @@ contains
         self%exists = .true.
     end subroutine new
 
-    ! a host term of nbytes, scaled by DEMAND_FIXED, DEMAND_PER_PTCL or DEMAND_PER_THREAD
+    ! a host term of nbytes, fixed, per batch particle, per thread or spare
     subroutine add_host( self, name, nbytes, scaling )
         class(demand),    intent(inout) :: self
         character(len=*), intent(in)    :: name
@@ -115,12 +117,14 @@ contains
     ! of the device bytes, those it takes only where there is room
     integer(int64) function spare_bytes( self )
         class(demand), intent(in) :: self
-        integer :: i
-        spare_bytes = 0_int64
-        do i = 1, self%nterms
-            if( self%on_device(i) .and. self%scaling(i) == DEMAND_SPARE ) spare_bytes = byte_sum(spare_bytes, self%bytes(i))
-        end do
+        spare_bytes = self%sum_spare(.true.)
     end function spare_bytes
+
+    ! of the host bytes, those it takes only where there is room
+    integer(int64) function spare_host_bytes( self )
+        class(demand), intent(in) :: self
+        spare_host_bytes = self%sum_spare(.false.)
+    end function spare_host_bytes
 
     integer function nterms_held( self )
         class(demand), intent(in) :: self
@@ -149,6 +153,8 @@ contains
         name = ''
         best = -1_int64
         do i = 1, self%nterms
+            ! a spare host term is charged to no layout
+            if( self%scaling(i) == DEMAND_SPARE .and. .not. self%on_device(i) ) cycle
             b = scaled(self%bytes(i), self%scaling(i), nptcls, nthr)
             if( b > best )then
                 best = b
@@ -167,6 +173,17 @@ contains
         self%nterms = 0
         self%exists = .false.
     end subroutine kill
+
+    ! the sum of the host's (l_device false) or the device's spare terms
+    integer(int64) function sum_spare( self, l_device ) result( s )
+        class(demand), intent(in) :: self
+        logical,       intent(in) :: l_device
+        integer :: i
+        s = 0_int64
+        do i = 1, self%nterms
+            if( (self%on_device(i) .eqv. l_device) .and. self%scaling(i) == DEMAND_SPARE ) s = byte_sum(s, self%bytes(i))
+        end do
+    end function sum_spare
 
     ! the sum of the host (l_device false) or device terms at a batch of nptcls and nthr threads
     integer(int64) function sum_terms( self, l_device, nptcls, nthr ) result( s )

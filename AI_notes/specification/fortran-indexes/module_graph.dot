@@ -6340,6 +6340,7 @@ digraph module_graph {
   "simple_refine2D_demand" -> "simple_error";
   "simple_refine2D_demand" -> "simple_eul_prob_tab_utils";
   "simple_refine2D_demand" -> "simple_gpu_budget";
+  "simple_refine2D_demand" -> "simple_matcher_gpu_ptcls";
   "simple_refine2D_demand" -> "simple_matcher_memory";
   "simple_refine2D_demand" -> "simple_matcher_ptcl_batch";
   "simple_refine2D_demand" -> "simple_math_ft";
@@ -6349,10 +6350,12 @@ digraph module_graph {
   "simple_refine2D_demand" -> "simple_pftc_device";
   "simple_refine2D_demand" -> "simple_polarft_calc";
   "simple_refine2D_demand" -> "simple_ptcl_prep_device";
+  "simple_refine2D_demand" -> "simple_ptcl_spectra";
   "simple_refine2D_demand" -> "simple_refine3d_demand";
   "simple_refine2D_demand" -> "simple_resource_demand";
   "simple_refine2D_demand" -> "simple_resource_plan";
   "simple_refine2D_demand" -> "simple_sigma2_state";
+  "simple_refine2D_demand" -> "simple_stack_read_session";
   "simple_refine2D_demand" -> "simple_string_utils";
   "simple_refine2D_fnames" -> "simple_defs_fname";
   "simple_refine2D_fnames" -> "simple_string";
@@ -7199,6 +7202,7 @@ digraph module_graph {
   "simple_strategy2D_matcher" -> "simple_qsys_resident_lane";
   "simple_strategy2D_matcher" -> "simple_refine2d_demand";
   "simple_strategy2D_matcher" -> "simple_resource_demand";
+  "simple_strategy2D_matcher" -> "simple_resource_plan";
   "simple_strategy2D_matcher" -> "simple_resource_records";
   "simple_strategy2D_matcher" -> "simple_shiftmap_srch";
   "simple_strategy2D_matcher" -> "simple_strategy2d";

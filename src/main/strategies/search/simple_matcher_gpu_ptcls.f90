@@ -33,7 +33,7 @@ use simple_reconstructor,             only: reconstructor
 use simple_type_defs,                 only: ctfparams, ctfvars, CTFFLAG_NO, CTFFLAG_YES
 implicit none
 
-public :: gpu_ptcl_flow
+public :: gpu_ptcl_flow, ptcl_upload_host_bytes
 private
 #include "simple_local_flags.inc"
 
@@ -309,20 +309,30 @@ contains
         !$omp end parallel do
     end subroutine raw_batch
 
+    ! the host bytes a particle of a batch takes on its way to the device and back as spectra: its raw image as raw_batch
+    ! copies it, and its crop, or with l_both that of either noise region
+    pure integer(int64) function ptcl_upload_host_bytes( box, box_crop, l_both )
+        integer, intent(in) :: box, box_crop
+        logical, intent(in) :: l_both
+        ptcl_upload_host_bytes = 4_int64 * int(box, int64)**2 + &
+            &merge(2_int64, 1_int64, l_both) * 8_int64 * int(box_crop / 2 + 1, int64) * int(box_crop, int64)
+    end function ptcl_upload_host_bytes
+
     ! Raw images (unnormalised, in real space) as normalised, cropped, unshifted spectra on the host, the noise region
-    ! the box's where l_region. A refusal stops
-    subroutine crop_batch( self, n, imgs, l_region, planes )
+    ! the box's where l_region; others: those of the other region, from the same images sent once. A refusal stops
+    subroutine crop_batch( self, n, imgs, l_region, planes, others )
         class(gpu_ptcl_flow), intent(inout) :: self
         integer,              intent(in)    :: n
         class(image),         intent(inout) :: imgs(n)
         logical,              intent(in)    :: l_region(n)
         complex,              intent(inout) :: planes(:,:,:)
+        complex, optional,    intent(inout) :: others(:,:,:)
         character(len=:), allocatable :: message
         real,             allocatable :: raw(:,:,:)
         integer :: status
         if( .not. self%loaded ) THROW_HARD('no pass is loaded on the particles'' devices; gpu_ptcl_flow%crop_batch')
         call self%raw_batch(n, imgs, raw)
-        call self%prep%crop(n, raw, l_region, planes, status, message)
+        call self%prep%crop(n, raw, l_region, planes, status, message, others)
         if( status /= 0 )then
             message = 'the preparation''s device refused a batch''s crop: '//message
             THROW_HARD(message)

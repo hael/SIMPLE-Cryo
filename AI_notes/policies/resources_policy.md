@@ -34,7 +34,10 @@ Estimates on fixed layouts only report. The survey probes the GPU only when plan
 lane's host share under a plan, otherwise half the cluster memory per task when given, otherwise
 physical memory divided by twice the process count. Under a crop, both CPU and GPU parts keep
 particle spectra in that buffer. Charge them during state assembly too, since lanes retain them
-between parts. Only the whole-run caps of `flex_tree`
+between parts. In 2D they are a spare host term (`DEMAND_SPARE`): a pass without them reads its
+particles again, so no layout loses a lane to them and no node is refused for them. The matcher gives
+them what the lane's share has beyond the part's charge (`part_charge_bytes`), and none where that is
+too little. Only the whole-run caps of `flex_tree`
 (`tree_cores`, `tree_memcap`) still depend on the queue name.
 
 ## The parts
@@ -50,7 +53,7 @@ between parts. Only the whole-run caps of `flex_tree`
 | `allocation_record` | Carry the allocation as text in the resident lane's JOB. |
 | `simple_resource_records` | Write the `RESOURCES` bench records. |
 | `qsys_lanes` | Describe the controller's lanes as data independent of the GPU and workload. |
-| `simple_qsys_process_pool` | Lend the process's resident lanes to each queue until program end. Grow by missing lanes, leave surplus lanes idle, then drop retained particle spectra and return freed heap at rest. PIDs persist. |
+| `simple_qsys_process_pool` | Lend the process's resident lanes to each queue until program end. Grow by missing lanes, leave surplus lanes idle, then have the lanes rest: they return freed heap and drop retained particle spectra, except those of a `refine2D` run (`particle_read_path_policy.md`). PIDs persist. |
 
 `simple_defs_resources` owns host reserve, safety factors, headroom, parts per lane and minimum team.
 `gpu_runtime_reserve` in `simple_gpu_budget` owns the per-process reserve of 4 GiB on shared memory
@@ -118,6 +121,12 @@ and the startup reconstructions run passes of their own, limited by the device's
 with its own memory gets no such limit. Charge as held at the start only what the process holds beside
 the GPU library's buffers (`host_bytes_held`), since the unified footprint contains them. A FLEX master
 solves on the host and has no device terms. Its plan charges the whole footprint.
+
+A 2D lane is charged what its process holds when a pass starts (`refine2D_lane_held_bytes`): the
+process with its project, and on a card with its own memory the GPU library's host memory
+(`gpu_library_host_bytes`). Its GPU part is also charged the batch on its way to the card
+(`ptcl_upload_host_bytes`). The 3D parts' plan leaves these three out. Both charge the reader's window
+(`prefetch_held_bytes`).
 
 | Device | Admission and charge |
 | --- | --- |

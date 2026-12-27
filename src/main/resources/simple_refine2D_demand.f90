@@ -6,33 +6,43 @@ use simple_defs,                   only: logfhandle
 use simple_error,                  only: simple_exception
 use simple_string_utils,           only: int2str, bytes2str
 use simple_parameters,             only: parameters
-use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_PTCL
+use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_SPARE
 implicit none
 #include "simple_local_flags.inc"
 
-public :: refine2D_part_demand, refine2D_master_demand
+public :: refine2D_part_demand, refine2D_master_demand, refine2D_lane_held_bytes
 public :: plan_refine2D, plan_refine2D_allowed, admit_refine2D, adopt_refine2D_layout, refine2D_exchange_room
 public :: chunks_side_by_side, chunks_allowed
 private
+
+! what a part's process holds before its first pass, its project and builder among it: 0.33 GB at 16,905 particles and
+! 0.39 GB at 57,970 were measured
+integer(int64), parameter :: LANE_START_BYTES   = 320000000_int64
+integer(int64), parameter :: LANE_PROJECT_BYTES = 1500_int64 ! more for each of the project's particles
 
 contains
 
     ! A part's pass over nptcls particles at nthr threads: the matcher's context with the classes' sums, its batch,
     ! the block kernel of a table, the shift maps of a pass that centres and the slot it publishes the classes' sums
-    ! from (a private one on files); held: what the process holds when the pass starts. On the GPU route (l_gpu) the
+    ! from (a private one on files); held: what the process holds when the pass starts, without the spectra it keeps
+    ! between its passes: those of a cropped pass are a spare term, for without room it reads its particles again and
+    ! no layout is given up for them. On the GPU route (l_gpu) the
     ! particles are prepared, scored and summed on the device: its references and work, a batch held there with its
     ! in-plane rows, the class sums resident and a batch's work in them, and on the host the sums as they come back;
     ! gpu_cache: the MLX cache limit, where one is set
     subroutine refine2D_part_demand( params, nptcls, nthr, l_gpu, gpu_cache, held, d )
         use simple_matcher_memory,     only: matcher_memory_terms, matcher_block_kernel_bytes, matcher_shiftmap_bytes
+        use simple_defs,               only: BATCHTHRSZ
         use simple_matcher_ptcl_batch, only: crop_particles2D
+        use simple_ptcl_spectra,       only: ptcl_spectra_bytes
+        use simple_stack_read_session, only: prefetch_held_bytes
         class(parameters), intent(in)    :: params
         integer,           intent(in)    :: nptcls, nthr
         logical,           intent(in)    :: l_gpu
         integer(int64),    intent(in)    :: gpu_cache, held
         class(demand),     intent(inout) :: d
         integer(int64) :: fixed, per_ptcl
-        integer        :: box_sums
+        integer        :: box_sums, batch
         logical        :: l_dense
         call d%new('part')
         if( held > 0_int64 ) call d%add_host('held at start', held, DEMAND_FIXED)
@@ -40,6 +50,13 @@ contains
         call matcher_memory_terms(params, params%ncls, nptcls, nthr, box_sums, fixed, per_ptcl)
         call d%add_host('matcher context and class sums', fixed, DEMAND_FIXED)
         call d%add_host('matcher batch', per_ptcl, DEMAND_PER_PTCL)
+        ! a pass of several batches reads ahead of the one in hand
+        batch = min(nptcls, nthr * BATCHTHRSZ)
+        if( nptcls > batch ) call d%add_host('prefetch window', &
+            &prefetch_held_bytes(2_int64 * int(batch, int64) * 4_int64 * int(params%box, int64)**2), DEMAND_FIXED)
+        ! of both noise regions where the pass centres, as the matcher opens them
+        if( crop_particles2D(params) ) call d%add_host('particle buffer', &
+            &ptcl_spectra_bytes(params%box_crop, nptcls, nptcls, params%l_centring), DEMAND_SPARE)
         if( trim(params%restore_cavgs) == 'yes' ) call d%add_host('class-sum contribution slot', &
             &contribution_slot_bytes(params%ncls, params%box_crop), DEMAND_FIXED)
         if( params%l_prob_align_mode )then
@@ -54,7 +71,8 @@ contains
     ! A GPU part's terms, on the widest band of a pass (from params%kfromto(1) to the cropped box's edge): the
     ! matching device's references resident and its work in flight within the most it takes, a batch's particles
     ! held there with the in-plane rows of their classes, the class sums of box_sums pixels resident and a batch's
-    ! planes in them; on the host the sums as the device hands them over and as the averager takes them
+    ! planes in them; on the host a batch as it goes up, and the sums as the device hands them over and as the
+    ! averager takes them
     subroutine gpu_part_device( params, box_sums, d )
         use simple_math_ft,            only: fdim
         use simple_polarft_calc,       only: match_resident_bytes, match_work_bytes
@@ -63,6 +81,7 @@ contains
         use simple_cavg_sum_device,    only: cavg_sum_resident_bytes, cavg_sum_grid_bytes, cavg_sum_plane_bytes
         use simple_eul_prob_tab_utils, only: disk_radius_px
         use simple_gpu_budget,         only: gpu_work_charge
+        use simple_matcher_gpu_ptcls,  only: ptcl_upload_host_bytes
         class(parameters), intent(in)    :: params
         integer,           intent(in)    :: box_sums
         class(demand),     intent(inout) :: d
@@ -81,8 +100,20 @@ contains
         call d%add_device('GPU class sums', cavg_sum_resident_bytes(params%ncls, box_sums) + &
             &cavg_sum_grid_bytes(params%ncls, box_sums), DEMAND_FIXED)
         call d%add_device('GPU class sums'' batch', cavg_sum_plane_bytes(box_sums), DEMAND_PER_PTCL)
+        call d%add_host('batch to the GPU', ptcl_upload_host_bytes(params%box, params%box_crop, params%l_centring), &
+            &DEMAND_PER_PTCL)
         call d%add_host('class sums from the GPU', 2_int64 * cavg_sum_grid_bytes(params%ncls, box_sums), DEMAND_FIXED)
     end subroutine gpu_part_device
+
+    ! What a lane of a 2D run over nptcls particles holds when a pass starts, without its spectra: its process with the
+    ! project, and on the GPU route (l_gpu) the device's library (shares_host: the device's memory is the host's)
+    integer(int64) function refine2D_lane_held_bytes( nptcls, l_gpu, shares_host ) result( held )
+        use simple_gpu_budget, only: gpu_library_host_bytes
+        integer, intent(in) :: nptcls
+        logical, intent(in) :: l_gpu, shares_host
+        held = LANE_START_BYTES + LANE_PROJECT_BYTES * int(max(0, nptcls), int64)
+        if( l_gpu ) held = held + gpu_library_host_bytes(shares_host)
+    end function refine2D_lane_held_bytes
 
     ! The master of a 2D run beside its parts: what the process holds (held bytes), the sigma2 commit over the
     ! particles and the classes' sums and references of its assembly at nthr threads, which reads the parts' sums one
@@ -185,7 +216,8 @@ contains
                     if( .not. lanes_sums_fit(params, allowed, nlanes, batch, why_sums) ) cycle
                 endif
                 l_tried = .true.
-                call planned_demands(params, nptcls_part, lane_team, l_gpu, allowed%cores(), held, part_cpu, part_gpu, master)
+                call planned_demands(params, nptcls_part, lane_team, l_gpu, allowed%shares_host(), allowed%cores(), held, &
+                    &part_cpu, part_gpu, master)
                 call plan%new(allowed, nlanes, part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, nptcls_part, &
                     &l_gpu, team, batch_most=batch)
                 if( plan%fits() ) exit
@@ -259,8 +291,8 @@ contains
         call survey%new(look_gpu=.false.)
         call allowed%new(survey, params%ncpus, 0)
         nptcls_part = max(1, (max(1, params%nptcls) + plan%parts() - 1) / max(1, plan%parts()))
-        call planned_demands(params, nptcls_part, plan%lane_threads(), plan%on_gpu(), plan%master_threads(), &
-            &survey%own_host_bytes(), part_cpu, part_gpu, master)
+        call planned_demands(params, nptcls_part, plan%lane_threads(), plan%on_gpu(), plan%shares_host(), &
+            &plan%master_threads(), survey%own_host_bytes(), part_cpu, part_gpu, master)
         nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, &
             &waiting=survey%waiting_bytes())
         why = ''
@@ -299,7 +331,8 @@ contains
         nlanes      = max(1, min(params%ncunits, params%nparts))
         nptcls_part = max(1, (max(1, params%nptcls) + params%nparts - 1) / max(1, params%nparts))
         team        = max(1, params%nthr)
-        call planned_demands(params, nptcls_part, team, trim(params%mlx) /= 'no', max(1, nthr_master), &
+        ! the device is not looked at: as one with its own memory, whose library takes more of the host's
+        call planned_demands(params, nptcls_part, team, trim(params%mlx) /= 'no', .false., max(1, nthr_master), &
             &survey%own_host_bytes(), part_cpu, part_gpu, master)
         call given%new(allowed, nlanes, part_gpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, nptcls_part, &
             &.false., team)
@@ -314,15 +347,18 @@ contains
     end function refine2D_exchange_room
 
     ! a part's demand on a CPU lane and on a GPU lane (the CPU lane's again where the run has no GPU, l_gpu false) at
-    ! nptcls_part particles and team threads, and the master's at nthr_master threads, for the plan
-    subroutine planned_demands( params, nptcls_part, team, l_gpu, nthr_master, held, part_cpu, part_gpu, master )
+    ! nptcls_part particles and team threads, each with what its lane holds, and the master's at nthr_master threads
+    ! with its own held bytes, for the plan; shares_host: the device's memory is the host's
+    subroutine planned_demands( params, nptcls_part, team, l_gpu, shares_host, nthr_master, held, part_cpu, part_gpu, master )
         class(parameters), intent(in)    :: params
         integer,           intent(in)    :: nptcls_part, team, nthr_master
-        logical,           intent(in)    :: l_gpu
+        logical,           intent(in)    :: l_gpu, shares_host
         integer(int64),    intent(in)    :: held
         class(demand),     intent(inout) :: part_cpu, part_gpu, master
-        call refine2D_part_demand(params, nptcls_part, team, .false., 0_int64, 0_int64, part_cpu)
-        call refine2D_part_demand(params, nptcls_part, team, l_gpu, 0_int64, 0_int64, part_gpu)
+        call refine2D_part_demand(params, nptcls_part, team, .false., 0_int64, &
+            &refine2D_lane_held_bytes(params%nptcls, .false., shares_host), part_cpu)
+        call refine2D_part_demand(params, nptcls_part, team, l_gpu, 0_int64, &
+            &refine2D_lane_held_bytes(params%nptcls, l_gpu, shares_host), part_gpu)
         call refine2D_master_demand(params, nthr_master, held, master)
     end subroutine planned_demands
 

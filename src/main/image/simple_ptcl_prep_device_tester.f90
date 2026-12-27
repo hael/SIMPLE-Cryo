@@ -398,12 +398,22 @@ contains
         ! bit for bit; an uncropped pass refuses, since its observation tapers the raw image
         subroutine test_spectra_route
             class(gpu_array), allocatable :: spft, sctf, sobs
-            complex,          allocatable :: kept(:,:,:), pfts2(:,:,:), planes2(:,:,:)
+            complex,          allocatable :: kept(:,:,:), pfts2(:,:,:), planes2(:,:,:), first(:,:,:), other(:,:,:), other2(:,:,:)
             real,             allocatable :: ctfs2(:,:,:), powers2(:,:)
             integer(int64) :: raw_bytes
             allocate(kept(r+1,pc%nc,pc%n), pfts2(pc%pftsz,nk,pc%n), planes2(r+1,pc%nc,pc%n), ctfs2(pc%pftsz,nk,pc%n), powers2(nk,pc%n))
             call device%crop(pc%n, pc%imgs, pc%region == 1, kept, status, message)
             call assert_int(0, status, 'the device crops the batch; '//label)
+            raw_bytes = traffic%bytes_sent(GPU_SENT_IMAGES)
+            ! both noise regions from one upload are the two crops made apart
+            allocate(first, other, other2, mold=kept)
+            call device%crop(pc%n, pc%imgs, pc%region == 1, first, status, message, others=other)
+            call assert_int(0, status, 'the device crops the batch in both regions; '//label)
+            call assert_true(traffic%bytes_sent(GPU_SENT_IMAGES) - raw_bytes == int(pc%n, int64) * 4_int64 * int(pc%box, int64)**2, &
+                &'the images go up once for them; '//label)
+            call device%crop(pc%n, pc%imgs, pc%region /= 1, other2, status, message)
+            call assert_true(all(first == kept) .and. all(other == other2), &
+                &'and each crop is the one made alone, bit for bit; '//label)
             raw_bytes = traffic%bytes_sent(GPU_SENT_IMAGES)
             call device%prepare_spectra(pc%n, kept, pc%scalars, .true., spft, sctf, sobs, powers2, status, message)
             if( pc%nc == pc%box )then

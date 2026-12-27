@@ -398,7 +398,7 @@ contains
     ! at a time; without it neither has one
     subroutine test_refine2D_terms()
         use simple_parameters,      only: parameters
-        use simple_refine2D_demand, only: refine2D_part_demand, refine2D_master_demand
+        use simple_refine2D_demand, only: refine2D_part_demand, refine2D_master_demand, refine2D_lane_held_bytes
         integer(int64),    parameter   :: SUMS = 52704000_int64, TABLE = 236192_int64, PLANE = 147132_int64, ROW = 48032_int64
         integer(int64),    parameter   :: MEASURED_PEAK = 920846300_int64
         class(parameters), allocatable :: params
@@ -413,6 +413,13 @@ contains
         call assert_true(term_bytes(part, 'GPU in-plane rows') == ROW, 'a particle''s in-plane row')
         call assert_true(term_bytes(part, 'class sums from the GPU') == 2_int64 * SUMS, 'the fetched sums twice on the host')
         call assert_true(term_bytes(part, 'GPU references') > 0_int64, 'the references are resident on the device')
+        ! a crop of 120 pixels is 61 by 120 complex, 58560 bytes: the pass centres and keeps two a particle, with slots
+        ! to spare within two hundredths and the slots' and particles' numbers; a raw image goes up beside its two crops
+        call assert_true(term_bytes(part, 'particle buffer') >= 2_int64 * 58560_int64 * 5918_int64, &
+            &'the spectra kept of both noise regions')
+        call assert_true(term_bytes(part, 'particle buffer') <= 2_int64 * 58560_int64 * 6300_int64, 'and little more')
+        call assert_true(term_bytes(part, 'batch to the GPU') == 4_int64 * 256_int64**2 + 2_int64 * 58560_int64, &
+            &'a particle on its way to the device')
         call assert_true(term_bytes(part, 'GPU work') > 0_int64, 'the match has work in flight')
         call assert_true(term_bytes(part, 'GPU held batch') >= 12_int64 * 100_int64 * 59_int64, &
             &'a held particle is at least its transform and transfer magnitudes')
@@ -440,8 +447,34 @@ contains
         call part%kill
         call master%kill
         params%restore_cavgs = 'yes'
+        ! two batches of fifty particles a thread are read ahead, four bytes a pixel; a part of one batch reads none
+        call refine2D_part_demand(params, 5918, 5, .true., 0_int64, 0_int64, part)
+        call assert_true(term_bytes(part, 'prefetch window') == 500_int64 * 4_int64 * 256_int64**2, 'the reader''s window')
+        call part%kill
+        call refine2D_part_demand(params, 250, 5, .true., 0_int64, 0_int64, part)
+        call assert_true(term_bytes(part, 'prefetch window') == 0_int64, 'no window beside a pass of one batch')
+        call part%kill
+        ! a pass that does not centre keeps one region's, an uncropped one or the stream's keeps none
+        params%l_centring = .false.
+        call refine2D_part_demand(params, 5918, 5, .true., 0_int64, 0_int64, part)
+        call assert_true(term_bytes(part, 'particle buffer') <= 58560_int64 * 6300_int64, 'the spectra of one noise region')
+        call part%kill
+        params%l_centring = .true.
+        params%stream2d   = 'yes'
+        call refine2D_part_demand(params, 5918, 5, .true., 0_int64, 0_int64, part)
+        call assert_true(term_bytes(part, 'particle buffer') == 0_int64, 'a pass on full-size particles keeps no spectra')
+        call part%kill
+        params%stream2d   = 'no'
+        ! what a lane holds: the device's library only on a card with its own memory
+        call assert_true(refine2D_lane_held_bytes(57970, .false., .false.) >= 385000000_int64, &
+            &'a process holds what was measured before its first pass')
+        call assert_true(refine2D_lane_held_bytes(57970, .true., .false.) >= 1130000000_int64, &
+            &'and with a card''s library what was measured after it')
+        call assert_true(refine2D_lane_held_bytes(57970, .true., .true.) == refine2D_lane_held_bytes(57970, .false., .true.), &
+            &'where the device shares the host''s memory its reserve has the library')
         ! a CPU part has none of them
         call refine2D_part_demand(params, 5918, 5, .false., 0_int64, 0_int64, part)
+        call assert_true(term_bytes(part, 'batch to the GPU') == 0_int64, 'a CPU part sends no batch')
         call assert_true(term_bytes(part, 'GPU class sums') == 0_int64, 'a CPU part has no class sums on the device')
         call assert_true(part%device_bytes(250) == 0_int64, 'nor any device demand')
         call part%kill
@@ -453,7 +486,8 @@ contains
     ! admission against less headroom admits fewer
     subroutine test_planned_refine2D()
         use simple_parameters,      only: parameters
-        use simple_refine2D_demand, only: plan_refine2D_allowed, refine2D_part_demand, refine2D_master_demand
+        use simple_refine2D_demand, only: plan_refine2D_allowed, refine2D_part_demand, refine2D_master_demand, &
+            &refine2D_lane_held_bytes
         use simple_defs_resources,  only: RES_SAFETY_PART, RES_SAFETY_MASTER
         integer(int64),    parameter   :: M5_MEM = 103079215104_int64, M5_GPU = 77800000000_int64, SMALL_CARD = 1200000000_int64
         class(parameters), allocatable :: params
@@ -544,9 +578,14 @@ contains
         call allowed%kill
         call described%kill
         ! a node whose headroom holds the master and two and a half CPU parts of ten threads: two lanes where the
-        ! cores give three (the headroom is the memory less a tenth of it)
+        ! cores give three (the headroom is the memory less a tenth of it). The parts' kept spectra, 4 GB in all, have no
+        ! room there and cost no lane
         params%mlx = 'no'
-        tight = master%host_bytes(0, 30) + 5_int64 * byte_charge(RES_SAFETY_PART, part_cpu%host_bytes(500, 10)) / 2_int64
+        call refine2D_part_demand(params, (params%nptcls + 2) / 3, 10, .false., 0_int64, &
+            &refine2D_lane_held_bytes(params%nptcls, .false., .false.), part_cpu)
+        tight = master%host_bytes(0, 30) + 5_int64 * part_charge_bytes(part_cpu, 500, 10, RES_SAFETY_PART, .false.) / 2_int64
+        call assert_true(part_cpu%spare_host_bytes() > part_charge_bytes(part_cpu, 500, 10, RES_SAFETY_PART, .false.) / 2_int64, &
+            &'2D small memory: a lane''s spectra exceed what the node has left a lane')
         call described%new_described(30, 10_int64 * tight / 9_int64, 0_int64, 0, 0_int64, .false.)
         call allowed%new(described, 0, -1)
         call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan)

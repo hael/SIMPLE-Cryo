@@ -76,8 +76,9 @@ abstract interface
     end subroutine prep_prepare_port
 
     ! The n raw images imgs (box, box, n), normalised in their noise regions (the second where l_region), as cropped,
-    ! unshifted transforms back on the host: planes (box_crop/2+1, box_crop, n), k from 0, then the negative ones
-    subroutine prep_crop_port( self, n, imgs, l_region, planes, status, message )
+    ! unshifted transforms back on the host: planes (box_crop/2+1, box_crop, n), k from 0, then the negative ones;
+    ! others: the same normalised in each image's other region
+    subroutine prep_crop_port( self, n, imgs, l_region, planes, status, message, others )
         import :: ptcl_prep_device
         class(ptcl_prep_device),       intent(inout) :: self
         integer,                       intent(in)    :: n
@@ -86,6 +87,7 @@ abstract interface
         complex,                       intent(inout) :: planes(:,:,:)
         integer,                       intent(out)   :: status
         character(len=:), allocatable, intent(out)   :: message
+        complex,          optional,    intent(inout) :: others(:,:,:)
     end subroutine prep_crop_port
 
     ! prepare from what crop made of the n images, bit for bit what prepare makes of the images themselves; only

@@ -75,8 +75,11 @@ Before its batch loop the pass reads the particles it has no spectrum of,
 normalises each in its noise region, transforms the full box and keeps the
 unshifted Fourier crop (`fill_pass_spectra`; on the GPU route the card makes
 the crops). The batches read nothing: each particle's alignment image is its
-kept crop, shifted, and the reconstruction's observation is the crop back in
-real space (`get_rec_observation`). The outputs are bit for bit those made from
+kept crop, shifted, and the reconstruction's observation, or in 2D the image the
+class sums take, is the crop back in real space (`get_rec_observation`,
+`build_batch_particles2D`). A 3D pass keeps spectra in any process; a 2D pass
+keeps them on a resident lane, on either route, except in the stream's pool,
+whose batches are full-size (`crop_particles2D`). The outputs are bit for bit those made from
 the images, and the store is about `(box/box_crop)^2` smaller than the images.
 One exception: the PCG reconstruction's own observation image transforms with
 several threads when `box_crop` is 200 or more, and a kept one is transformed on
@@ -96,9 +99,23 @@ A resident lane keeps its spectra for its next pass. A spectrum is taken again
 only if nothing it was made from has changed: the two boxes, the two noise
 masks and the route for the store; the particle's stack, place in it and noise
 region, and the stack file's name, inode, size and time of change for the
-particle. Anything else is made again, alone. The lane gives the store back when
-its run rests (REST) and when a pass cannot use it; a process that is no lane
-gives it back at the pass's end. The store has slots to spare, four times the
+particle. Anything else is made again, alone.
+
+A 2D pass that centres (`l_centring`) moves particles between the two noise
+regions from pass to pass, as their shifts settle. Its store keeps each
+particle's spectrum of both regions (`ptcl_spectra_key%l_both`), made from one
+read and one upload, so a particle that changes its region is held. Where both
+do not fit the budget it keeps one, as 3D does. The first pass that centres fills
+the store again: the passes before it kept one region.
+
+The lane gives the store back when a pass cannot use it and, after any run but
+one of `refine2D`, when its run rests (REST). Each stage of `solve2D` is a run,
+and the next takes the same particles at the same boxes, so a lane of `refine2D`
+keeps its store over the REST. It gives it back when the first part of the next
+run is another program's, or at a second REST without a part between, when the
+layout has left the lane out (`rest_kept_spectra`, `wake_kept_spectra`). A process
+that is no lane gives the store back at the pass's end; the end of a lane's
+process, by STOP or by an error, ends its store. The store has slots to spare, four times the
 square root of the pass's particles, since a part's count varies between
 samples. What is reused depends on the draw: every particle of a sticky sample
 (stages 1 and 2 of `solve3D`), nearly every one while the noise regions settle
@@ -115,7 +132,9 @@ it is the node's physical memory (`MemTotal` on Linux, `hw.memsize` on macOS)
 divided by twice the number of processes the node runs (`ptcl_buffer_budget`).
 The probabilistic pipeline first reserves its estimated alignment context
 (references, thread scratch, assignment state and the chosen batch's arrays)
-from this budget; the buffer or the kept spectra get the remainder. The
+from this budget; the buffer or the kept spectra get the remainder. On a planned
+2D lane they get what the lane's share has beyond all that its part is charged
+(`resources_policy.md`). The
 capacity planner reduces the preferred batch before allocation when necessary.
 The estimates cover dominant arrays; the other half of task memory remains
 available to project state, plans and the separate reconstruction/restoration phase.
@@ -128,8 +147,8 @@ either way.
 With `L_BENCH_GLOB`, every file of a reading pass reports the following for
 that pass: particle reading time, apart from preparation; stacks opened; read
 requests; bytes requested, read, prefetched and advised to the kernel;
-prefetched bytes used; and images copied from the buffer. The refine3D search
-file also reports the buffer's budget, its size and its outcome, and how many
+prefetched bytes used; and images copied from the buffer. The search files of
+refine3D and refine2D also report the buffer's budget, its size and its outcome, and how many
 spectra were kept from an earlier pass and how many were made.
 
 A gain is claimed only from the same case measured before and after.

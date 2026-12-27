@@ -12,6 +12,7 @@ contains
         call test_what_is_kept
         call test_sample_that_varies
         call test_route_that_asks
+        call test_both_regions
         call test_refusal_and_bytes
         call test_preparation_from_spectra
     end subroutine run_all_ptcl_spectra_tests
@@ -223,6 +224,98 @@ contains
         enddo
         call store%kill
     end subroutine test_route_that_asks
+
+    ! A store of both noise regions holds a particle that changes its region and gives the spectrum of the region announced;
+    ! a store of one makes it again. Its size function is what it allocates, and one kind of store does not pass for the other
+    subroutine test_both_regions()
+        use simple_syslib, only: del_file
+        integer, parameter :: PINDS(3) = [2, 5, 9]
+        type(ptcl_spectra)     :: store
+        type(ptcl_spectra_key) :: key
+        type(string)           :: names(1)
+        type(image)            :: img, other
+        complex                :: first(CROP/2+1,CROP,3), second(CROP/2+1,CROP,3), got(CROP/2+1,CROP,3)
+        logical                :: l_region(3), l_flip(3)
+        integer(int64)         :: need
+        integer                :: status, i
+        write(*,'(A)') 'test_both_regions'
+        names(1) = 'spectra_stack_regions.bin'
+        call write_bytes(names(1), 100)
+        key%box      = BOX
+        key%box_crop = CROP
+        key%l_device = .true.
+        key%l_both   = .true.
+        l_region     = [.false., .true., .false.]
+        l_flip       = [.true.,  .true., .false.]
+        do i = 1, 3
+            first(:,:,i)  = cmplx(real(i), 1.)
+            second(:,:,i) = cmplx(real(i), 2.)
+        enddo
+        need = ptcl_spectra_bytes(CROP, 3, 9, .true.)
+        call store%begin(key, PINDS, [1,1,1], PINDS, l_region, names, need, status)
+        call assert_int(SPECTRA_OK, status, 'the store of both regions fits its own size')
+        call assert_true(store%bytes() == need, 'which is what it allocates')
+        call assert_true(store%keeps_both(), 'and it says so')
+        ! first is each particle's announced region, second its other one
+        call store%put_planes(PINDS, first, second)
+        call store%begin(key, PINDS, [1,1,1], PINDS, l_flip, names, need, status)
+        call assert_int(3, store%held(), 'a particle that changed its region is held')
+        call store%get_planes(PINDS, got)
+        call assert_true(all(got(:,:,1) == second(:,:,1)), 'and gives the spectrum of its new region')
+        call assert_true(all(got(:,:,2:) == first(:,:,2:)), 'the others those of theirs')
+        call store%begin(key, PINDS, [1,1,1], PINDS, l_region, names, need, status)
+        call store%get_planes(PINDS, got)
+        call assert_true(all(got == first), 'and back')
+        key%l_both = .false.
+        call store%begin(key, PINDS, [1,1,1], PINDS, l_region, names, need, status)
+        call assert_int(0, store%held(), 'a store of one region takes nothing from one of both')
+        call store%put_planes(PINDS, first)
+        call store%begin(key, PINDS, [1,1,1], PINDS, l_flip, names, need, status)
+        call assert_int(2, store%held(), 'and makes a particle again that changed its region')
+        ! the host's: 2 was announced in the box's region, then in the molecule's
+        key%l_both   = .true.
+        key%l_device = .false.
+        call store%begin(key, PINDS, [1,1,1], PINDS, l_flip, names, need, status)
+        call fill_image((1.,0.), img)
+        call fill_image((2.,0.), other)
+        do i = 1, 3
+            call store%put(store%slot(PINDS(i)), img, other)
+        enddo
+        call store%begin(key, PINDS, [1,1,1], PINDS, l_region, names, need, status)
+        call assert_int(3, store%held(), 'the host''s spectra outlive a change of region too')
+        call assert_true(value_of(2) == (2.,0.), 'the one that changed gives the other region''s')
+        call assert_true(value_of(5) == (1.,0.) .and. value_of(9) == (1.,0.), 'the others the one put first')
+        call img%kill
+        call other%kill
+        call store%kill
+        call del_file(names(1))
+
+    contains
+
+        ! an image of the cropped box whose transform is val everywhere
+        subroutine fill_image( val, im )
+            complex,     intent(in)    :: val
+            type(image), intent(inout) :: im
+            complex(c_float_complex), pointer :: cmat(:,:,:)
+            call im%new([CROP,CROP,1], 1.)
+            call im%get_cmat_ptr(cmat)
+            cmat = val
+            call im%set_ft(.true.)
+        end subroutine fill_image
+
+        ! a sample of the spectrum the store gives for particle iptcl
+        complex function value_of( iptcl )
+            integer, intent(in) :: iptcl
+            type(image) :: im
+            complex(c_float_complex), pointer :: cmat(:,:,:)
+            call fill_image((0.,0.), im)
+            call store%get(store%slot(iptcl), im)
+            call im%get_cmat_ptr(cmat)
+            value_of = cmat(2,3,1)
+            call im%kill
+        end function value_of
+
+    end subroutine test_both_regions
 
     ! a store beyond its budget is empty and says so; the size function is what the store allocates
     subroutine test_refusal_and_bytes()

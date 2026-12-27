@@ -1102,6 +1102,15 @@ contains
         call final_rec_layout(params, child)
         call assert_int(10, child%get_iarg('nthr'), 'the threads that were given are the final''s')
         call assert_false(child%defined('ncpus'), 'which needs no cap beside them')
+        call assert_false(child%defined('ncunits'), 'nor a lane count where the run has none')
+        call child%kill
+        params%ncunits       = 2
+        call final_rec_layout(params, child)
+        call assert_int(2, child%get_iarg('ncunits'), 'three parts on the two lanes of the run')
+        call child%kill
+        params%ncunits       = 8
+        call final_rec_layout(params, child)
+        call assert_int(3, child%get_iarg('ncunits'), 'never more lanes than parts')
         call child%kill
         params%nparts        = 1
         params%nthr          = 30
@@ -1109,6 +1118,7 @@ contains
         call final_rec_layout(params, child)
         call assert_int(30, child%get_iarg('nthr'), 'without parts the final runs the threads of the run')
         call assert_false(child%defined('nparts'), 'and is given no parts')
+        call assert_false(child%defined('ncunits'), 'nor lanes')
         call child%kill
         deallocate(params, child)
     end subroutine test_final_layout

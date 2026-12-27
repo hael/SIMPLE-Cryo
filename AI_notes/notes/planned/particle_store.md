@@ -299,11 +299,13 @@ Phases 0 to 3 are read from this table by the run's fence. Phase 4's files in ml
 | `src/main/strategies/search/simple_strategy3D_matcher*.f90` | the 3D pass | 2, 3 |
 | `src/main/strategies/search/simple_matcher_gpu_ptcls.f90`, `src/main/strategies/search/simple_matcher_gpu_pass.f90` | the 2D pass from kept spectra; mixed batches; the card tier | 2, 3, 5 |
 | `src/main/exec/simple_private_exec_driver.f90` | the release at REST | 2 |
-| `src/main/image/simple_ptcl_prep_device.f90`, `src/main/image/mlx/simple_ptcl_prep_device_mlx.f90` | the upload; the card tier | 4, 5 |
+| `src/main/image/simple_ptcl_prep_device.f90`, `src/main/image/mlx/simple_ptcl_prep_device_mlx.f90` | both noise regions' crops from one upload; the upload; the card tier | 2, 4, 5 |
+| `src/main/mlx/simple_gpu_budget.f90`, `src/main/resources/simple_resource_demand.f90` | the host memory of the GPU's library, charged to a 2D lane; a spare host term | 2 |
 | `src/main/commanders/test/simple_commanders_test_class.f90` | registering a suite, if one is new | 1, 2, 3, 5 |
 | `AI_notes/policies/resources_policy.md`, `AI_notes/policies/2D/solve2D_policy.md`, `AI_notes/policies/3D/solve3D_policy.md`, `AI_notes/policies/3D/refine3D_policy.md`, `AI_notes/policies/particle_read_path_policy.md`, `AI_notes/policies/mlx_backend_policy.md`, `AI_notes/policies/test_environment_policy.md` | the contract as it lands | 1, 2, 3, 4, 5 |
 | `src/main/refine3D/simple_final_rec.f90`, `src/main/solve/simple_solve3D_reseed_tester.f90` | the final's `ncunits` and its test, taken from Phase 1 | 2 |
 | `docs/guides/project_workflows.md` | what a user sees of the part count | 1 |
+| `AI_notes/notes/README.md`, `AI_notes/notes/planned/particle_store_report.md` | the plan's row in the index; the run's report | 2 |
 | `AI_notes/specification/` | the generated map and indexes, by their two commands only | 1, 2, 3, 4, 5 |
 
 ## 11. Evidence
@@ -529,3 +531,88 @@ Mean wall seconds, GPU route:
 - On the CPU route the parts are 19 in both, and no difference stands out of the scatter.
 - Three runs are too few for a bar of 1 % on `solve2D`: the master's slow assemblies (up to 14 s a run) and a pause of
   about 7 s at the start or end of the process scatter the times. The next run asks for 20 %, which three seeds can show.
+
+### Phase 2
+
+The run's directory is `~/agent_runs/particle_store_2d` on the Blackwell host; paths below are under it.
+
+**2026-12-26. The base.** `4a9be1fc1`, mlx-fortran `bb8a7ce`, CUDA 13.0, GCC 15.3.0; fast gate 15 of 15
+(`scratch/logs/build_base.log`). Frozen as `scratch/keep/installs/base`.
+`solve2D mlx=yes nparts=0`, seeds 1 to 3, after a warm-up of each set, no outside process in any sample
+(`scratch/logs/queue_base.log`, `scratch/runs/b0_*`, `scratch/keep/tools/passes2d.py`):
+
+| Set | Wall, s | Mean | Preparing particles, s (slowest part, 30 passes) | Share of the wall | Mean the verdict asks for |
+| --- | --- | ---: | ---: | ---: | ---: |
+| PfCRT | 112.3, 112.8, 115.6 | 113.6 | 48.3, 48.0, 48.5 | 42 to 43 % | 90.9 or less |
+| EmbB | 259.6, 261.5, 274.1 | 265.1 | 119.4, 119.9, 119.9 | 44 to 46 % | 212.1 or less |
+
+Both shares are above the 20 % under which no store could pass. A pass prepares for 1.6 s of 2.6 on PfCRT and 4.0 s of 6.6 on EmbB.
+The verdict runs its own base in turn with the new build; the last column is an orientation, not the bar.
+
+**2026-12-26. The smallest 2D store, on the GPU route.** A 2D pass in a resident lane opens the store after its batch and its
+lane budget are cut, fills it once from the raw images and prepares every batch from it. Frozen as
+`scratch/keep/installs/store1`; its diff is `review/verdict_store1.diff`. The first build (`s1`) gave the base's output but did
+not serve as asked, and two things were changed before any verdict:
+
+- *The release at REST.* Each stage of `solve2D` is a run, and a lane dropped its store at each: five refills on PfCRT where the
+  lanes ask for one. Now a lane keeps its store over a REST. It gives it back at a second REST without a part between, or when
+  the next run's first part is no matcher's.
+- *Both noise regions.* A centring 2D pass changes a particle's noise region when its shift settles, and 14,065 of 16,905
+  spectra were made again in pass 7. The 2D store holds the spectrum of both regions, made from one upload, so a change of
+  region reads nothing and the values stay the base's to the bit. Where both do not fit the budget it holds one. 3D holds one,
+  its charge unchanged.
+
+Evidence that it is right: fast gate 15 of 15 (`scratch/logs/build_s2.log`); `2d_gpu` and `2ds_gpu` give the base's files (95 and
+98) and project; `test=gpu_route mlx=yes` 19 of 19 suites (`scratch/logs/gpu_route_s2.log`); the static gate passes. Records of
+a run on each set (`scratch/runs/rec_s2_pf2`, `rec_s2_em2`): raw images are read and sent in pass 1 and in pass 6, where the lanes
+change, and in no other pass. On real data the base does not repeat its own output to the bit, so identity rests on the two cases.
+
+Both records runs were the first of their install on the set, in which the alignment programs' first use costs about 5 s (PfCRT)
+and 8 s (EmbB), as in the base's own warm-up of EmbB. `pairs.sh` warms PfCRT alone; `store1` gets the warm-up of EmbB that the
+base had in `base.sh`, before the queue. The script and the rule are unchanged. The records runs' wall times were seen before the
+verdict: 93.1 and 198.9 s; nothing was changed after them.
+
+**2026-12-26. The verdict runs start** (`pairs.sh store1`, once; `verdict.py b1 n1`).
+
+**2026-12-26. The verdict: PASSED.** `scratch/logs/queue_verdict.log`, `scratch/runs/b1_*` and `n1_*`, no outside process in any sample.
+
+| Set | Base, s (seeds 1 to 3) | Mean | `store1`, s | Mean | Less time | Preparing, s | Matcher passes, s |
+| --- | --- | ---: | --- | ---: | ---: | --- | --- |
+| PfCRT | 115.6, 126.2, 114.3 | 118.7 | 95.9, 87.5, 88.8 | 90.7 | 23.6 % | 48.2 to 17.9 | 84.4 to 56.8 |
+| EmbB | 259.5, 268.8, 285.1 | 271.2 | 189.4, 190.9, 190.1 | 190.1 | 29.9 % | 119.7 to 43.5 | 207.4 to 137.1 |
+
+PfCRT's margin leans on the base's noise: its second run lost about 10 s in assembly and outside the iterations. Against the mean of the
+earlier base runs (113.6 s) the store is 20.1 % faster on PfCRT and 28.3 % on EmbB. The matcher's own time, which does not
+vary, fell by 33 and 34 %.
+
+**2026-12-27. Phase 2 finished.** The verdict's build passed; what follows was done after it. The final build is
+`scratch/keep/installs/s5`; `s4`, which the timings use, differs from it in one term of the memory charge.
+
+*Changed after the verdict.* The CPU route takes the store. A run of `refine2D` keeps its store over a REST and any other run gives
+it back, since 3D's boxes change between stages and its master needs the room for the final. The estimate of a 2D lane has what its
+process holds, the GPU library's host memory (0.8 GB on a card with its own memory), the batch on its way up and the reader's
+window. The store is a spare term: charged as fixed it refused a node of 8 GB that runs without it, which section 9 forbids. The
+matcher opens it with what the lane's share has beyond the part's charge.
+
+Files: those of the table's rows for Phase 2, the four policies `particle_read_path`, `resources`, `mlx_backend` and `solve2D`, and
+`AI_notes/notes/README.md`.
+
+| Exit | Evidence |
+| --- | --- |
+| Identity with the base, same lanes and batches | `2d`, `2ds`, `3d` on both routes, files and project (`scratch/logs/s4_id.log`); the four 2D cases on `s5` (`s5_queue.log`); 30 passes on the real PfCRT particles, one thread a part, `mlx=yes`, on `store1`: 154 files to the bit (`runs/det_*`) |
+| From pass 2 on no raw image read or sent while nothing changed | passes 1 and 6 alone, on PfCRT, EmbB and FlhB (`passes2d.py`). Pass 6 has two causes: the lanes change, and the search starts to centre, which moves every particle to the box's region; it is filled again with fixed lanes too |
+| Host memory within the charge | the largest measured of the estimate: GPU parts 1.03, CPU parts 1.00, under the safety factor of 1.10 (base 1.2 and 1.3, 2.8 in the first pass; `hostmem.py`) |
+| Wall time | the verdict above; again on `s4`: PfCRT 119.2 to 86.8 s, EmbB 264.1 to 203.4 s; FlhB seed 1 717.7 to 464.0 s |
+| CPU route no slower on PfCRT | 153.3, 151.1, 141.3 to 137.5, 133.7, 131.3 s |
+| Tests | fast gate 15 of 15, `test=gpu_route mlx=yes` 19 of 19 (`gpu_route_s5.log`), static gate; every planted error fails its check (`scratch/logs/plant.py`, `build_p1b.log`, `build_p2.log`, `build_p3.log`) |
+
+*The second pairs, as run.* The machine's security scan slowed the disk in three of the twelve runs (new EmbB 392.6 and 264.4 s, base
+PfCRT 196.7 s; assembly and JPEG 90 to 218 s, the matcher as always). With them the means are PfCRT 143.8 to 86.3 s and EmbB 266.3
+to 287.9 s. The numbers of the table have those three pairs run again in turn (`b3_`, `n3_`). FlhB's first base run, 1088 s, read
+its file from a cold disk and was run again.
+
+*Correction.* The mask does not change at stage 3 when `mskdiam` is given: the estimate is adopted only for `mskdiam=0`.
+
+*Meaning.* `solve2D` reads its particles once a layout, and its matching takes a third less time on the GPU with the same result.
+What is left of preparing is the kept spectra going up: 0.43 of 1.57 s a pass on PfCRT, 1.10 of 4.03 on EmbB, 2.65 of 9.98 on FlhB.
+Whether Phases 4 and 5 are worth that is the maintainer's decision; the report is `particle_store_report.md`.

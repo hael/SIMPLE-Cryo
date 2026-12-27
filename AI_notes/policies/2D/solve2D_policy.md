@@ -335,6 +335,9 @@ prior width for its next search, in pixels. In every table fill from stage 2 on
   3D rereads `prep_rec_observation_ptcl`), so a class sum or a reconstruction is
   the same whether the particle's record was kept or it was read again (the
   review's M2, 2026-11-03);
+- a resident lane keeps its particles' spectra over the passes and the stages, of
+  both masks' regions once the search centres (`particle_read_path_policy.md`):
+  a particle read once is not read again while its lane, stack and boxes stand;
 - the width: every coarse map's draw measures the standard deviation of the
   shift under its posterior at the physical temperature, about the mean, in the
   particle's axes (`shiftmap_draw`); it travels with the candidate

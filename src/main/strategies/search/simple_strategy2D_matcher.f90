@@ -12,7 +12,8 @@ use simple_qsys_funs,                 only: qsys_declare_part_finished
 use simple_syslib,                    only: get_peak_rss_bytes, get_node_mem_in_use_bytes, memory_sample, get_current_footprint_bytes
 use simple_memory_monitor,            only: mem_span_begin, mem_span_end
 use simple_matcher_ptcl_io,           only: ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since, &
-    &write_ptcl_read_bench_context, ptcl_read_session
+    &write_ptcl_read_bench_context, ptcl_read_session, release_pass_buffer, drop_kept_spectra, &
+    &pass_buffer_status_name, pass_buffer_bytes, pass_spectra, BUFFER_OFF
 use simple_master_layout,             only: ptcl_buffer_budget
 use simple_allocation_record,         only: allocation_record
 use simple_eul_prob_tab_utils,        only: prob_readout, prob_readout_fname, write_prob_readout, PROB_READOUT_2D_DENSE, &
@@ -24,7 +25,7 @@ use simple_matcher_pftc_prep,         only: prep_pftc4align2D
 use simple_matcher_smpl_and_lplims,   only: set_bp_range2d, sample_ptcls4update2D, refine2D_requires_full_assignment, &
     refine2D_blends_carryover, master_draws_sample2D, sample_ptcls4prob2D
 use simple_matcher_ptcl_batch,        only: alloc_ptcl_imgs, build_batch_particles2D, clean_batch_particles2D, &
-    &write_sigma2_bench_context, write_sigma2_bench_timings, crop_particles2D, check_pass_team
+    &write_sigma2_bench_context, write_sigma2_bench_timings, crop_particles2D, check_pass_team, fill_pass_spectra
 use simple_imgarr_utils,              only: alloc_imgarr
 use simple_strategy2D_greedy,         only: strategy2D_greedy
 use simple_strategy2D_greedy_smpl,    only: strategy2D_greedy_smpl
@@ -44,7 +45,7 @@ use simple_gpu_array_device,          only: gpu_array
 use simple_cavg_sum_device,           only: cavg_sum_setup
 use simple_gpu_device,                only: release_gpu_cache
 use simple_part_exchange,             only: part_exchange
-use simple_qsys_resident_lane,        only: resident_job_exchange
+use simple_qsys_resident_lane,        only: resident_job_exchange, in_resident_lane
 implicit none
 
 public :: refine2D_exec
@@ -106,9 +107,12 @@ contains
         integer                 :: neff_nglob, neff_rank0
         integer                 :: batchsz_max, batchsz, nbatches, batch_start, batch_end, ithr, nthr_team
         real(dp)                :: t_region, t_ptcl
-        type(ptcl_read_counts)  :: reads0, reads_srch
+        type(ptcl_read_counts)  :: reads0, reads_srch, reads_fill
         type(ptcl_read_session) :: reads
         integer(int64)          :: pipeline_bytes, pipeline_budget, fixed_bytes, particle_bytes
+        integer(int64)          :: buffer_budget, buffer_bytes
+        integer                 :: buffer_status, nspectra_made, nspectra_kept
+        real(dp)                :: rt_fill_spectra
         integer(int64)          :: gpu_cache_active, gpu_cache_left
         real(dp)                :: rt_startup, rt_alloc_ptcl_imgs2D, rt_prep_pftc_refs2D
         real(dp)                :: rt_build_batch_particles2D, rt_align, rt_cavg, rt_tot
@@ -119,12 +123,14 @@ contains
         real(dp)                :: ts_search, wall_search, ts_sums, wall_sums
         integer(timer_int_kind) :: t_startup, t_alloc_ptcl_imgs2D, t_prep_pftc_refs2D
         integer(timer_int_kind) :: t_build_batch_particles2D, t_align, t_cavg, t_tot, t_sigma2_write, t_fill_tab, t_assign
+        integer(timer_int_kind) :: t_fill_spectra
         p_ptr => params
         b_ptr => build
         call check_pass_team('refine2D_exec')
         call init_ctrl()
-        ! a resident lane runs many passes: its part's peak is the pass's, not the process's
-        held_start = max(0_int64, get_current_footprint_bytes())
+        ! a resident lane runs many passes: its part's peak is the pass's, not the process's; the spectra it kept
+        ! count as the pass's own
+        held_start = max(0_int64, get_current_footprint_bytes() - pass_spectra%bytes())
         if( p_ptr%l_distr_worker ) call mem_span_begin
         if( ctrl%do_bench )then
             t_startup = tic()
@@ -181,9 +187,10 @@ contains
         ! after the loads: a pass whose search is on the GPU holds its particles and its class sums there
         l_card = allocated(gpu_pass%ptcls)
         allocate(strategy2Dsrch(batchsz_max))
-        if( ctrl%do_bench ) reads0 = ptcl_read_counts_now()
         call reads%new(p_ptr)
         call reads%expect(pinds(1:nptcls2update))
+        call open_kept_spectra()
+        if( ctrl%do_bench ) reads0 = ptcl_read_counts_now()
         rt_align = 0.0
         rt_cavg  = 0.0
         rt_cavg_interp_splat = 0.0
@@ -273,6 +280,7 @@ contains
             if( ctrl%do_bench ) fill_prof = eulprob_obj_part%get_fill_profile()
         endif
         call reads%kill
+        call release_pass_buffer
         ts_search = sum(ts_thr)
         deallocate(ts_thr)
         if( ctrl%do_bench ) reads_srch = ptcl_read_counts_since(reads0)
@@ -528,6 +536,45 @@ contains
             if( ctrl%do_bench ) rt_assign = rt_assign + toc(t_assign)
         end subroutine pipeline_batch
 
+        ! A cropped pass of a resident lane takes its particles' spectra from the store the lane keeps and reads only the
+        ! particles it has none of; its batches then read nothing. Any other pass gives the store back. The store gets what
+        ! the alignment context leaves of the budget, after the batches are cut
+        subroutine open_kept_spectra()
+            use simple_resource_demand, only: demand
+            use simple_resource_plan,   only: part_charge_bytes
+            use simple_defs_resources,  only: RES_SAFETY_PART
+            type(demand)   :: d
+            integer(int64) :: needed
+            nspectra_made = 0
+            nspectra_kept = 0
+            buffer_status = BUFFER_OFF
+            needed        = pipeline_bytes
+            if( l_alloc )then
+                ! a planned lane's share holds all that its part is charged
+                call pass_demand(d)
+                needed = max(needed, part_charge_bytes(d, batchsz_max, p_ptr%nthr, RES_SAFETY_PART, gpu_pass%budget%shares_host()))
+                call d%kill
+            endif
+            buffer_budget = max(0_int64, pipeline_budget - needed)
+            if( ctrl%do_bench )then
+                t_fill_spectra = tic()
+                reads_fill     = ptcl_read_counts_now()
+            endif
+            if( ctrl%l_crop_sums .and. in_resident_lane() )then
+                ! a pass that centres moves particles between the noise regions from one pass to the next
+                buffer_status = fill_pass_spectra(p_ptr, b_ptr, reads, nptcls2update, pinds, buffer_budget, nspectra_made, &
+                    &gpu_pass%ptcls, l_both=p_ptr%l_centring)
+                nspectra_kept = pass_spectra%held()
+            else
+                call drop_kept_spectra
+            endif
+            buffer_bytes = pass_buffer_bytes()
+            if( ctrl%do_bench )then
+                rt_fill_spectra = toc(t_fill_spectra)
+                reads_fill      = ptcl_read_counts_since(reads_fill)
+            endif
+        end subroutine open_kept_spectra
+
         subroutine build_batch_particles_local()
             if( ctrl%do_bench ) t_build_batch_particles2D = tic()
             ! particles of a pass on the GPU go there once (an unallocated flow is an absent argument)
@@ -758,12 +805,19 @@ contains
             endif
             call gpu_pass%traffic%write_bench(fnr, 'match2D', wall=real(rt_tot, real64))
             call write_sigma2_bench_context(fnr, 'match2D', nptcls2update)
+            write(fnr,'(a,i0)') 'match2D particle buffer budget (bytes): ', buffer_budget
+            write(fnr,'(a,i0)') 'match2D particle buffer (bytes)     : ', buffer_bytes
+            write(fnr,'(a,a)')  'match2D particle buffer             : ', pass_buffer_status_name(buffer_status)
+            write(fnr,'(a,i0)') 'match2D spectra kept from earlier    : ', nspectra_kept
+            write(fnr,'(a,i0)') 'match2D spectra made in this pass    : ', nspectra_made
+            call write_ptcl_read_bench_context(fnr, 'match2D buffer fill', reads_fill)
             call write_ptcl_read_bench_context(fnr, 'match2D search', reads_srch)
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** TIMINGS (s) ***'
             write(fnr,'(a,1x,f0.2)') 'match2D startup/setup               :', rt_startup
             write(fnr,'(a,1x,f0.2)') 'match2D particle allocation         :', rt_alloc_ptcl_imgs2D
             write(fnr,'(a,1x,f0.2)') 'match2D reference preparation       :', rt_prep_pftc_refs2D
+            write(fnr,'(a,1x,f0.2)') 'match2D particle buffer fill        :', rt_fill_spectra
             write(fnr,'(a,1x,f0.2)') 'match2D particle reading            :', reads_srch%rt_read
             write(fnr,'(a,1x,f0.2)') 'match2D particle preparation        :', &
                 &rt_build_batch_particles2D - reads_srch%rt_read
@@ -783,7 +837,7 @@ contains
             call write_sigma2_bench_timings(fnr, 'match2D', rt_sigma2_write)
             write(fnr,'(a,1x,f0.2)') 'match2D total time                  :', rt_tot
             write(fnr,'(a,1x,f0.2)') 'match2D % accounted for             :', &
-                ((rt_startup + rt_alloc_ptcl_imgs2D + rt_prep_pftc_refs2D + rt_build_batch_particles2D + &
+                ((rt_startup + rt_alloc_ptcl_imgs2D + rt_prep_pftc_refs2D + rt_fill_spectra + rt_build_batch_particles2D + &
                   rt_fill_tab + rt_assign + rt_align + rt_cavg + rt_contrib_convert + rt_contrib_publish + &
                   rt_sigma2_write) / rt_tot) * 100.
             write(fnr,'(a)') ''
@@ -800,16 +854,24 @@ contains
             if( p_ptr%l_distr_worker ) call write_part_resources(which_iter)
         end subroutine maybe_write_bench
 
+        ! the demand of the pass in hand. A process whose first pass this is has not loaded all it holds from then on
+        subroutine pass_demand( d )
+            use simple_refine2D_demand, only: refine2D_part_demand, refine2D_lane_held_bytes
+            use simple_resource_demand, only: demand
+            type(demand), intent(inout) :: d
+            call refine2D_part_demand(p_ptr, nptcls2update, p_ptr%nthr, l_card, 0_int64, &
+                &max(held_start, refine2D_lane_held_bytes(p_ptr%nptcls, l_card, gpu_pass%budget%shares_host())), d)
+        end subroutine pass_demand
+
         ! A part's RESOURCES record: the demand of its pass beside the pass's measured peak and MLX's, with the
         ! allocation a planned part read
         subroutine write_part_resources( which_iter )
-            use simple_refine2D_demand,  only: refine2D_part_demand
             use simple_resource_demand,  only: demand
             use simple_resource_records, only: write_resources_record, measured_kind
             use simple_defs_resources,   only: RES_SAFETY_PART
             integer, intent(in) :: which_iter
             type(demand) :: d
-            call refine2D_part_demand(p_ptr, nptcls2update, p_ptr%nthr, l_card, 0_int64, held_start, d)
+            call pass_demand(d)
             if( l_alloc )then
                 call write_resources_record(d, which_iter, batchsz_max, p_ptr%nthr, trim(ctrl%refine_flag)//'/'//&
                     &int2str(p_ptr%box_crop), pass_sample%interval, measured_kind(pass_sample, .false.), RES_SAFETY_PART,&

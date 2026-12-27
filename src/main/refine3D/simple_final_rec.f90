@@ -409,7 +409,7 @@ contains
 
     ! The layout keys of a final's command line. Its parts are separate processes, which need nthr on their command
     ! line: the threads that were given, or 0 for a count that was left out, so that the final divides the cores over
-    ! its parts as the refinement did, under the same cap
+    ! its parts as the refinement did, under the same cap. As many of its parts run at once as the refinement's
     subroutine final_rec_layout( params, child_cline )
         class(parameters), intent(in)    :: params
         class(cmdline),    intent(inout) :: child_cline
@@ -419,7 +419,10 @@ contains
         else if( params%nthr > 1 .or. params%nparts > 1 )then
             call child_cline%set('nthr', params%nthr)
         endif
-        if( params%nparts > 1 ) call child_cline%set('nparts', params%nparts)
+        if( params%nparts > 1 )then
+            call child_cline%set('nparts', params%nparts)
+            if( params%ncunits > 0 ) call child_cline%set('ncunits', min(params%ncunits, params%nparts))
+        endif
     end subroutine final_rec_layout
 
     ! The final reconstruction's automsk, from the command line of the refinement it continues

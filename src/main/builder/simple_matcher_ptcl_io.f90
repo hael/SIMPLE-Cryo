@@ -3,7 +3,8 @@ module simple_matcher_ptcl_io
 use simple_pftc_srch_api
 use simple_builder,                only: builder
 use simple_stack_read_session,     only: stack_read_session, stack_read_counts
-use simple_ptcl_spectra,           only: ptcl_spectra, ptcl_spectra_key, SPECTRA_OVER_BUDGET, SPECTRA_NO_MEMORY
+use simple_ptcl_spectra,           only: ptcl_spectra, ptcl_spectra_key, ptcl_spectra_bytes, SPECTRA_OVER_BUDGET, &
+    &SPECTRA_NO_MEMORY
 use simple_qsys_resident_lane,     only: in_resident_lane
 use simple_syslib,                 only: get_peak_rss_bytes, get_node_mem_in_use_bytes
 use simple_image_slab,             only: image_slab, SLAB_OK, SLAB_OVER_BUDGET, SLAB_NO_MEMORY
@@ -20,7 +21,7 @@ public :: rec_state_half, rec_obs_oris, rec_obs_arrays, read_rec_obs_batch
 public :: ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since
 public :: write_ptcl_read_bench_context, write_mem_bench_context
 public :: fill_pass_buffer, release_pass_buffer, pass_buffer_status_name, pass_buffer_bytes
-public :: open_spectra, spectra_open, drop_kept_spectra, take_records, get_rec_observation, pass_spectra
+public :: open_spectra, spectra_open, drop_kept_spectra, rest_kept_spectra, wake_kept_spectra, take_records, get_rec_observation, pass_spectra
 public :: BUFFER_FILLED, BUFFER_OFF, BUFFER_OVER_BUDGET, BUFFER_NO_MEMORY, BUFFER_SPECTRA
 public :: pass_team
 public :: imgbatch_bytes, pass_buffer_need_bytes, run_all_matcher_ptcl_io_tests
@@ -58,7 +59,7 @@ type(ptcl_read_counts) :: read_totals
 ! it by the batches of the same process, the search's and the reconstruction's.
 ! A cropped polar 3D pass keeps each particle's normalized, cropped, unshifted spectrum instead: the search shifts
 ! it, the reconstruction's observation (prep_rec_observation) is its inverse transform. A resident lane keeps the
-! spectra for its next pass, until its master has no more parts for it.
+! spectra for its next pass, the next run's too, until a run cannot use them or has no part for the lane.
 type(image_slab) :: pass_slab
 integer, allocatable :: pass_slot(:) ! slab slot of particle p at pass_slot(p - pass_lo + 1), 0 when absent
 integer            :: pass_lo      = 0
@@ -66,6 +67,8 @@ integer            :: pass_box     = 0
 logical            :: l_pass_ready = .false.
 type(ptcl_spectra) :: pass_spectra
 logical            :: l_pass_spectra = .false. ! the pass in hand prepares from them
+logical            :: l_lane_rested  = .false. ! the lane's run is over and no part of another has come since
+logical            :: l_lane_2D      = .false. ! the lane's run has parts of refine2D
 
 ! The particle images of one pass (a search, a reconstruction, a probability table), read through a
 ! stack read session. One per pass: new before its first batch, kill after its last. After each batch
@@ -388,13 +391,14 @@ contains
 
     ! A cropped pass begins on its particles pinds(1:n): the spectra the process kept that still hold are taken, the
     ! others' slots are empty for the caller to put (pass_spectra). l_region: the box's noise region, by particle;
-    ! l_device: a device makes and takes them. BUFFER_SPECTRA, or BUFFER_OFF (no budget or no particle),
+    ! l_device: a device makes and takes them; l_both: of both noise regions, where the budget holds them, for a run whose
+    ! particles change theirs. BUFFER_SPECTRA, or BUFFER_OFF (no budget or no particle),
     ! BUFFER_OVER_BUDGET or BUFFER_NO_MEMORY with nothing kept and every batch read from the stacks.
-    integer function open_spectra( params, build, n, pinds, l_region, l_device, budget ) result( status )
+    integer function open_spectra( params, build, n, pinds, l_region, l_device, l_both, budget ) result( status )
         class(parameters), intent(in)    :: params
         class(builder),    intent(inout) :: build
         integer,           intent(in)    :: n, pinds(n)
-        logical,           intent(in)    :: l_region(n), l_device
+        logical,           intent(in)    :: l_region(n), l_device, l_both
         integer(int64),    intent(in)    :: budget
         type(ptcl_spectra_key) :: key
         type(string), allocatable :: names(:)
@@ -412,6 +416,7 @@ contains
         key%box_crop = params%box_crop
         key%msk      = [params%msk, params%msk_box]
         key%l_device = l_device
+        if( l_both ) key%l_both = ptcl_spectra_bytes(params%box_crop, n, maxval(pinds), .true.) <= budget
         allocate(stk(n), place(n), names(build%spproj%get_nstks()))
         do i = 1, n
             call build%spproj%map_ptcl_ind2stk_ind(params%oritype, pinds(i), stk(i), place(i))
@@ -440,6 +445,26 @@ contains
         call pass_spectra%kill
         l_pass_spectra = .false.
     end subroutine drop_kept_spectra
+
+    ! A resident lane's run is over. After a run of refine2D the spectra stay, since the next stage's passes take those
+    ! that still hold; any other run's are given back, and so are those of a lane without a part since its last rest,
+    ! which is out of the layout
+    subroutine rest_kept_spectra
+        if( l_lane_rested .or. .not. l_lane_2D ) call drop_kept_spectra
+        l_lane_rested = .true.
+    end subroutine rest_kept_spectra
+
+    ! a part comes to a resident lane, of refine2D (l_2D) or of another program: the first of another program's run
+    ! cannot use the spectra kept, which are given back
+    subroutine wake_kept_spectra( l_2D )
+        logical, intent(in) :: l_2D
+        if( l_lane_rested )then
+            if( .not. l_2D ) call drop_kept_spectra
+            l_lane_2D = .false.
+        endif
+        l_lane_2D     = l_lane_2D .or. l_2D
+        l_lane_rested = .false.
+    end subroutine wake_kept_spectra
 
     ! Does the pass keep the spectrum of every one of these particles, made on the route that asks (l_device: a
     ! device); when it does, the particles count as images from the buffer and the caller takes their spectra

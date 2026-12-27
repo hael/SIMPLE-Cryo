@@ -612,7 +612,8 @@ the insertion and, in a 2D pass, the class sums) and the arrays they leave on th
   unshifted cropped image, tapered, transformed) and returns the particle's power a shell (4 bytes a shell), from
   which the calculator has its norms without the transform.
   Under a crop the preparation runs in two halves: `crop` normalises, transforms and hands the unshifted crop to
-  the host, once a particle and noise region, and `prepare_spectra` starts a batch from the kept crops. Shift,
+  the host, once a particle and noise region, and `prepare_spectra` starts a batch from the kept crops. Asked for
+  `others`, `crop` makes both regions' crops from one upload of the raw images. Shift,
   sign and everything after it are the same kernels on the same coefficients, so both ways agree bit for bit
   (`test=lib_polar_matching suite=particle_preparation_matrix mlx=yes`). No card memory stays between passes for
   it.

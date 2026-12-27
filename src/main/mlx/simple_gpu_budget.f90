@@ -10,13 +10,16 @@ use simple_defs,                   only: GIB
 implicit none
 
 public :: gpu_budget, gpu_runtime_reserve, gpu_cache_cap, gpu_cache_threshold, gpu_work_charge, gpu_share_count, gpu_share_bytes
-public :: gpu_plan_bytes
+public :: gpu_plan_bytes, gpu_library_host_bytes
 private
 
 ! what a part's runtime takes of the device beside MLX's arrays: of memory the device shares with the host, and of a
 ! card's own, where a part's context was measured at 0.4 to 0.7 GiB
 integer(int64), parameter :: RUNTIME_RESERVE_HOST = 4_int64 * GIB
 integer(int64), parameter :: RUNTIME_RESERVE_OWN  = 1_int64 * GIB
+! what loading the GPU's library adds to a process's host memory where the card has its own: a lane of refine2D held 0.72 to
+! 0.75 GB more at its second pass than before it had opened the card (MLX on CUDA 13.0)
+integer(int64), parameter :: LIBRARY_HOST_OWN     = 800000000_int64
 integer(int64), parameter :: TILE_CAP             = 1_int64 * GIB  ! a tile's arrays are never larger
 integer(int64), parameter :: TILE_FLOOR           = GIB / 16_int64 ! nor smaller: a share too small still gets a tile
 integer(int64), parameter :: GPU_WORK_CAP         = 4_int64 * GIB  ! the work of a match in flight is never larger
@@ -61,6 +64,13 @@ contains
         logical, intent(in) :: shares_host
         gpu_runtime_reserve = merge(RUNTIME_RESERVE_HOST, RUNTIME_RESERVE_OWN, shares_host)
     end function gpu_runtime_reserve
+
+    ! What a process that uses the device holds of the host's memory for the device's library, beside MLX's arrays: nothing
+    ! more where the device shares the host's memory, whose reserve has it
+    pure integer(int64) function gpu_library_host_bytes( shares_host )
+        logical, intent(in) :: shares_host
+        gpu_library_host_bytes = merge(0_int64, LIBRARY_HOST_OWN, shares_host)
+    end function gpu_library_host_bytes
 
     ! The processes that share one device: those of nparts parts that run at once (nconcurrent: the lanes or computing
     ! units; below 1, all of them), or the nconcurrent whole runs side by side of which one without parts is one

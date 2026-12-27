@@ -11998,6 +11998,7 @@ Public symbols:
 - `gpu_budget` — type
 - `gpu_cache_cap` — function
 - `gpu_cache_threshold` — function
+- `gpu_library_host_bytes` — function
 - `gpu_plan_bytes` — function
 - `gpu_runtime_reserve` — function
 - `gpu_share_bytes` — function
@@ -16264,6 +16265,7 @@ Uses:
 
 Public symbols:
 - `gpu_ptcl_flow` — type
+- `ptcl_upload_host_bytes` — function
 
 Private symbols:
 - `add_sums` — subroutine
@@ -16399,6 +16401,9 @@ Private symbols:
 - `polarize_batch_particles3D` — subroutine
 - `prep_cart_batch_of_build` — subroutine
 
+Local symbols (enclosing procedure scope):
+- `fill_pass_spectra::crop_in_region` — subroutine
+
 ---
 ## Module: simple_matcher_ptcl_io
 
@@ -16443,10 +16448,12 @@ Public symbols:
 - `rec_obs_oris` — subroutine
 - `rec_state_half` — subroutine
 - `release_pass_buffer` — subroutine
+- `rest_kept_spectra` — subroutine
 - `run_all_matcher_ptcl_io_tests` — subroutine
 - `run_all_matcher_ptcl_io_tests` — subroutine
 - `spectra_open` — function
 - `take_records` — function
+- `wake_kept_spectra` — subroutine
 - `write_mem_bench_context` — subroutine
 - `write_ptcl_read_bench_context` — subroutine
 
@@ -16461,9 +16468,11 @@ Private symbols:
 - `read_ptcl_batch` — subroutine
 - `release_slab` — subroutine
 - `test_imgbatch_bytes` — subroutine
+- `test_spectra_between_runs` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `read_ptcl_batch::read_particles` — subroutine
+- `test_spectra_between_runs::keep_one` — subroutine
 
 ---
 ## Module: simple_matcher_refvol_utils
@@ -23683,6 +23692,7 @@ Public symbols:
 - `run_all_ptcl_spectra_tests` — subroutine
 
 Private symbols:
+- `at_region` — function
 - `begin` — subroutine
 - `bytes` — function
 - `exists` — function
@@ -23690,6 +23700,7 @@ Private symbols:
 - `get_planes` — subroutine
 - `has` — function
 - `held` — function
+- `keeps_both` — function
 - `kill` — subroutine
 - `look_at_stacks` — subroutine
 - `mark` — subroutine
@@ -23700,6 +23711,7 @@ Private symbols:
 - `slot` — function
 - `slot_bytes` — function
 - `slots_for` — function
+- `test_both_regions` — subroutine
 - `test_preparation_from_spectra` — subroutine
 - `test_refusal_and_bytes` — subroutine
 - `test_route_that_asks` — subroutine
@@ -23709,6 +23721,8 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `begin::stays` — function
+- `test_both_regions::fill_image` — subroutine
+- `test_both_regions::value_of` — function
 - `test_preparation_from_spectra::prepare_one` — subroutine
 - `test_what_is_kept::check_content` — subroutine
 - `test_what_is_kept::pass` — subroutine
@@ -26142,6 +26156,7 @@ Uses:
 - `simple_error`
 - `simple_eul_prob_tab_utils`
 - `simple_gpu_budget`
+- `simple_matcher_gpu_ptcls`
 - `simple_matcher_memory`
 - `simple_matcher_ptcl_batch`
 - `simple_math_ft`
@@ -26151,10 +26166,12 @@ Uses:
 - `simple_pftc_device`
 - `simple_polarft_calc`
 - `simple_ptcl_prep_device`
+- `simple_ptcl_spectra`
 - `simple_refine3d_demand`
 - `simple_resource_demand`
 - `simple_resource_plan`
 - `simple_sigma2_state`
+- `simple_stack_read_session`
 - `simple_string_utils`
 
 Public symbols:
@@ -26165,6 +26182,7 @@ Public symbols:
 - `plan_refine2D` — subroutine
 - `plan_refine2D_allowed` — subroutine
 - `refine2D_exchange_room` — function
+- `refine2D_lane_held_bytes` — function
 - `refine2D_master_demand` — subroutine
 - `refine2D_part_demand` — subroutine
 
@@ -27010,6 +27028,8 @@ Private symbols:
 - `role_name` — function
 - `scaled` — function
 - `spare_bytes` — function
+- `spare_host_bytes` — function
+- `sum_spare` — function
 - `sum_terms` — function
 - `term` — subroutine
 
@@ -27069,6 +27089,7 @@ Public symbols:
 - `choose_exchange_carrier` — subroutine
 - `exchange_in_memory` — function
 - `most_lanes` — function
+- `part_charge_bytes` — function
 - `resource_plan` — type
 - `run_all_resource_plan_tests` — subroutine
 - `run_all_resource_plan_tests` — subroutine
@@ -27105,6 +27126,7 @@ Private symbols:
 - `plan_most` — subroutine
 - `refine2D_case` — subroutine
 - `refuse` — subroutine
+- `shares_host` — function
 - `term_bytes` — function
 - `test_admission` — subroutine
 - `test_admission_master_device` — subroutine
@@ -29962,6 +29984,7 @@ Uses:
 - `simple_qsys_resident_lane`
 - `simple_refine2d_demand`
 - `simple_resource_demand`
+- `simple_resource_plan`
 - `simple_resource_records`
 - `simple_shiftmap_srch`
 - `simple_strategy2d`
@@ -29996,6 +30019,8 @@ Local symbols (enclosing procedure scope):
 - `refine2D_exec::maybe_write_bench` — subroutine
 - `refine2D_exec::open_gpu_pass` — subroutine
 - `refine2D_exec::open_gpu_route2D` — subroutine
+- `refine2D_exec::open_kept_spectra` — subroutine
+- `refine2D_exec::pass_demand` — subroutine
 - `refine2D_exec::pipeline_batch` — subroutine
 - `refine2D_exec::prepare_alignment_references` — subroutine
 - `refine2D_exec::prepare_batches` — subroutine

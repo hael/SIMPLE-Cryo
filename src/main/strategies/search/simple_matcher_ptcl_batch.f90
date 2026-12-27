@@ -369,9 +369,10 @@ contains
     end subroutine polarize_batch_particles3D
 
     ! The spectra of a cropped pass's particles pinds: those the process kept that still hold stay, the others are made
-    ! from their raw images, read once through reads, on the card with ptcls. nmade: the particles read.
+    ! from their raw images, read once through reads, on the card with ptcls; l_both (absent: no): of both noise regions,
+    ! so that a particle that changes its region is not read again. nmade: the particles read.
     ! BUFFER_SPECTRA, or open_spectra's refusal with every batch read from the stacks
-    integer function fill_pass_spectra( params, build, reads, n, pinds, budget, nmade, ptcls ) result( status )
+    integer function fill_pass_spectra( params, build, reads, n, pinds, budget, nmade, ptcls, l_both ) result( status )
         use simple_imgarr_utils, only: alloc_imgarr, dealloc_imgarr
         class(parameters),              intent(in)    :: params
         class(builder),                 intent(inout) :: build
@@ -380,17 +381,21 @@ contains
         integer(int64),                 intent(in)    :: budget
         integer,                        intent(out)   :: nmade
         class(gpu_ptcl_flow), optional, intent(inout) :: ptcls
-        type(image), allocatable :: specs(:)
-        complex,     allocatable :: planes(:,:,:)
+        logical,              optional, intent(in)    :: l_both
+        type(image), allocatable :: specs(:), specs_other(:), raws(:)
+        complex,     allocatable :: planes(:,:,:), others(:,:,:)
         logical,     allocatable :: l_region(:), l_make(:), l_region_make(:)
         integer,     allocatable :: make(:)
         integer :: i, i0, i1, nb, ithr
+        logical :: l_two
         nmade = 0
+        l_two = .false.
+        if( present(l_both) ) l_two = l_both
         allocate(l_region(n), l_make(n))
         do i = 1, n
             l_region(i) = ptcl_on_disk(params, build, pinds(i))
         enddo
-        status = open_spectra(params, build, n, pinds, l_region, present(ptcls), budget)
+        status = open_spectra(params, build, n, pinds, l_region, present(ptcls), l_two, budget)
         if( status /= BUFFER_SPECTRA ) return
         do i = 1, n
             ! the observation's mask, for the reconstructions of this process
@@ -405,30 +410,56 @@ contains
         nb = min(nmade, size(build%imgbatch))
         if( present(ptcls) )then
             allocate(planes(params%box_crop/2+1,params%box_crop,nb))
+            ! unallocated: an absent argument
+            if( pass_spectra%keeps_both() ) allocate(others(params%box_crop/2+1,params%box_crop,nb))
         else
             call alloc_imgarr(pass_team(), [params%box_crop, params%box_crop, 1], params%smpd_crop, specs)
+            if( pass_spectra%keeps_both() )then
+                call alloc_imgarr(pass_team(), [params%box_crop, params%box_crop, 1], params%smpd_crop, specs_other)
+                call alloc_imgarr(pass_team(), [params%box, params%box, 1], params%smpd, raws)
+            endif
         endif
         do i0 = 1, nmade, nb
             i1 = min(nmade, i0 + nb - 1)
             call reads%read(params, build, nmade, make, [i0,i1])
             if( present(ptcls) )then
-                call ptcls%crop_batch(i1-i0+1, build%imgbatch(:i1-i0+1), l_region_make(i0:i1), planes)
-                call pass_spectra%put_planes(make(i0:i1), planes)
+                call ptcls%crop_batch(i1-i0+1, build%imgbatch(:i1-i0+1), l_region_make(i0:i1), planes, others)
+                call pass_spectra%put_planes(make(i0:i1), planes, others)
                 cycle
             endif
             !$omp parallel do default(shared) private(i,ithr) schedule(static) proc_bind(close)
             do i = i0, i1
                 ithr = omp_get_thread_num() + 1
-                if( l_region_make(i) )then
-                    call build%imgbatch(i-i0+1)%norm_noise_fft_clip_shift(build%lmsk_box, specs(ithr), [0.,0.])
+                if( allocated(raws) )then
+                    ! the crop normalises and transforms its input in place
+                    call raws(ithr)%copy_fast(build%imgbatch(i-i0+1))
+                    call crop_in_region(l_region_make(i),       build%imgbatch(i-i0+1), specs(ithr))
+                    call crop_in_region(.not. l_region_make(i), raws(ithr),             specs_other(ithr))
+                    call pass_spectra%put(pass_spectra%slot(make(i)), specs(ithr), specs_other(ithr))
                 else
-                    call build%imgbatch(i-i0+1)%norm_noise_fft_clip_shift(build%lmsk, specs(ithr), [0.,0.])
+                    call crop_in_region(l_region_make(i), build%imgbatch(i-i0+1), specs(ithr))
+                    call pass_spectra%put(pass_spectra%slot(make(i)), specs(ithr))
                 endif
-                call pass_spectra%put(pass_spectra%slot(make(i)), specs(ithr))
             enddo
             !$omp end parallel do
         enddo
-        if( allocated(specs) ) call dealloc_imgarr(specs)
+        call dealloc_imgarr(specs)
+        call dealloc_imgarr(specs_other)
+        call dealloc_imgarr(raws)
+
+    contains
+
+        ! the cropped, unshifted spectrum of a raw image normalised in the box's region (l_box) or the molecule's
+        subroutine crop_in_region( l_box, raw, spec )
+            logical,      intent(in)    :: l_box
+            class(image), intent(inout) :: raw, spec
+            if( l_box )then
+                call raw%norm_noise_fft_clip_shift(build%lmsk_box, spec, [0.,0.])
+            else
+                call raw%norm_noise_fft_clip_shift(build%lmsk, spec, [0.,0.])
+            endif
+        end subroutine crop_in_region
+
     end function fill_pass_spectra
 
     ! Do the 2D table and the 2D matcher make the cache's Fourier-cropped particle in memory from the full-size read
@@ -458,12 +489,13 @@ contains
         class(gpu_ptcl_flow), optional, intent(inout) :: ptcls     ! present: the particles are prepared on the card and stay there
         type(image), allocatable :: crop_work(:)
         integer :: iptcl_batch, iptcl, ithr, pdim_interp(3), nthr_team, ihalf
-        logical :: l_keep_raw, l_crop_mem
+        logical :: l_keep_raw, l_crop_mem, l_spectra
+        l_spectra = spectra_open()
         if( present(ptcls) )then
-            ! the raw images go up once: the polar transforms and the observations stay on the card
-            call reads%read(params, build, nptcls_here, pinds, [1,nptcls_here])
+            ! the kept spectra or the raw images go up once: the polar transforms and the observations stay on the card
+            if( .not. l_spectra ) call reads%read(params, build, nptcls_here, pinds, [1,nptcls_here])
             call build%pftc%reallocate_ptcls(nptcls_here, pinds)
-            call polarize_batch_on_card(params, build, nptcls_here, pinds, .false., build%imgbatch(:nptcls_here), ptcls)
+            call polarize_batch_on_card(params, build, nptcls_here, pinds, l_spectra, build%imgbatch(:nptcls_here), ptcls)
             return
         endif
         l_keep_raw = present(ptcl_imgs)
@@ -472,7 +504,8 @@ contains
         ! told cavger_init_online to expect cropped particles; made here from the full-size read
         l_crop_mem = .false.
         if( present(crop_sums) ) l_crop_mem = crop_sums
-        call reads%read(params, build, nptcls_here, pinds, [1,nptcls_here])
+        if( l_spectra .and. .not. l_crop_mem ) THROW_HARD('kept spectra are cropped particles; build_batch_particles2D')
+        if( .not. l_spectra ) call reads%read(params, build, nptcls_here, pinds, [1,nptcls_here])
         call build%pftc%reallocate_ptcls(nptcls_here, pinds)
         pdim_interp = build%pftc%get_pdim_interp()
         call ptcl_match_imgs_pad(1)%memoize4polarize_oversamp(pdim_interp)
@@ -496,7 +529,11 @@ contains
                 ! the cropped particle: noise-normalized, Fourier-cropped, unshifted, real space; kept for the sums
                 ! before a copy is prepared for alignment
                 call build%note_obs_mask(iptcl, ptcl_on_disk(params, build, iptcl))
-                if( l_keep_raw )then
+                if( l_spectra )then
+                    call pass_spectra%get(pass_spectra%slot(iptcl), crop_work(ithr))
+                    call crop_work(ithr)%ifft
+                    if( l_keep_raw ) call ptcl_imgs(iptcl_batch)%copy_fast(crop_work(ithr))
+                else if( l_keep_raw )then
                     if( ptcl_on_disk(params, build, iptcl) )then
                         call build%imgbatch(iptcl_batch)%norm_noise_fft_clip_shift(build%lmsk_box, ptcl_imgs(iptcl_batch), [0.,0.])
                     else
