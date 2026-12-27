@@ -239,7 +239,8 @@ contains
             if( trim(self%ctrl%refine_mode) /= 'prob_neigh' .or. trim(self%params%prob_neigh_mode) == 'state' )&
                 &self%fixed_bytes = self%fixed_bytes + matcher_block_kernel_bytes(self%params, nthreads)
             ! a pass that centres: the shift maps, and the dense fill's rows of them
-            self%fixed_bytes = self%fixed_bytes + matcher_shiftmap_bytes(self%params, nthreads, trim(self%ctrl%refine_mode) /= 'prob_neigh')
+            self%fixed_bytes = self%fixed_bytes + matcher_shiftmap_bytes(self%params, nthreads,&
+                &matcher_map_rows(self%params, trim(self%ctrl%refine_mode)))
             preferred   = self%batchsz_max
             self%batchsz_max = matcher_batch_capacity(self%nptcls2update, preferred, nthreads, self%pipeline_budget, &
                 &self%fixed_bytes, self%particle_bytes)

@@ -278,7 +278,7 @@ contains
         do p = 1, self%pftsz
             ring(:,p) = real([sin(real(p - 1, dp) * self%dang), -cos(real(p - 1, dp) * self%dang)], sp)
         enddo
-        axy    = real(DTWOPI / real(self%cftc%get_box(), dp), sp)
+        axy    = real(DTWOPI / real(self%pftc%get_shift_box(), dp), sp)
         l_held = self%pftc%ptcls_held()
         if( l_held )then
             ! the particles a device prepared and holds: taken where they are, by their places there

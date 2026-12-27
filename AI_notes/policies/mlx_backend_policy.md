@@ -20,19 +20,24 @@ pair where it is below the drawn one. The fill has two routes, extensions of one
 
 | Route | Type | Rows and pool | Shift search of the pooled pairs |
 | --- | --- | --- | --- |
-| CPU (the default) | `eul_prob_fill_blocks` | `score_block_posterior`, blocks of 16 particles on the host's threads; the pool on the host | the joint in-plane screen on the polar shift map's lattice (`shiftrows_copies`, `shiftrows_joint_inpl_screen`), then gradient searches in the best cells |
+| CPU (the default) | `eul_prob_fill_blocks` | `score_block_posterior`, blocks of 16 particles on the host's threads; the pool on the host | the joint in-plane screen on the GPU route's lattices and bands (`shiftrows_copies`, `shiftrows_joint_inpl_screen`), then gradient searches in the best cells |
 | GPU | `eul_prob_fill_flow` | the calculator's matching device, a tile of 64 particles of one half at a time | the device: a screen on a hexagonal lattice of shifts at every second rotation, then a quadratic fit of the best pairs |
 
-*The GPU route's search is its own.* The lattice is hexagonal with a spacing of 0.36 of the wavelength of the
+*One screen for both routes of the 3D tables, each its own refinement.* The lattice is hexagonal with a spacing of 0.36 of the wavelength of the
 screen's last shell, at most 96 shifts, the shell lowered (never below half the band) until the shifts fit
 (`match_shift_lattices`, constants `PFTC_SCREEN_*` in `simple_defs_pftc.f90`). A particle searches the window of
 the shift range, the disk of its shift prior (on half the band), or, not yet centred under a prior, the host's
 centring lattice first and then the window about the centre found. Of each state's screened pairs the best
 (`projs_ns` over the states) are fitted: the loss at nine nodes half a lattice step apart at five to fifteen
 rotations about the mode, a least-squares quadratic stepped at most 0.75 of a node step, two Newton steps of at most
-half a step at three rotations, and the loss there (`PFTC_FIT_*`). The CPU route is not its definition: the
-double-precision reference of the tests is (section 6), and against the CPU route the search is judged by rule:
-a particle's best loss worse by more than one nat for at most 1 % of particles and for fewer than better.
+half a step at three rotations, and the loss there (`PFTC_FIT_*`). The CPU's fill of the dense 3D table, which also
+makes the seeds of `cont_view` in the neighbourhood table's `state` mode, screens on the same lattices
+(`setup_shiftrows` with a lattice of `match_shift_lattices`), at every rotation, and refines the best by gradient
+searches within a lattice step. A screen on a coarser band ranks the pairs worse and measures wider shifts, which
+sends particles back to the disk; on a polar lattice, whose cells grow with the radius, it also favours far shifts.
+The 2D tables and the neighbourhood table's other modes still screen on the polar map of half the band on the CPU.
+The definition of the fits is the double-precision reference of the tests (section 6); against each other the routes
+are held by rule: on the window the best pairs are a nat apart for few particles, and the refined directions agree.
 
 *Several states.* The dense table's rule for a state that falls behind (refine3D policy, the states' probe) is one
 rule for both routes, its size and margin in `simple_defs_pftc.f90` and the port; the table holds the margin
@@ -534,6 +539,9 @@ section of the reference transform an evaluation (`refine3D_policy.md`, continuo
   (after the reference volumes are read), `load_device_ptcls` a batch's particles, `eval_many` evaluates a set of
   poses on the device or, without one, on the team. A refusal after the route is taken falls back to the host
   with a warning under `mlx=auto` and stops under `mlx=yes`.
+- *Pixels.* A shift is in the particles' own pixels on both routes: its phase is taken over their box
+  (`polarft_calc%get_shift_box`), never over the box the references are cropped to. The suite `continuous_view` holds
+  the device against the host on cropped references too.
 - *The lanes and the loop on the device.* `pftc_view_lane` holds one solve's box, start and seed;
   `fill_batch_views` begins the lanes on the team, `solve_view_lanes` hands them all to the device
   (`polarft_cont_calc%solve_many`, the port's `solve`), and the team ends them. The device runs a solve's whole

@@ -27,6 +27,9 @@ real,             parameter :: MSKDIAM      = 60.
 real,             parameter :: TRS          = 5.
 real,             parameter :: LP_LOW       = 8.
 real,             parameter :: LP_FULL      = 2.7
+! references cropped as a stage crops them, and a limit inside their Nyquist
+integer,          parameter :: BOX_CROPPED  = 48
+real,             parameter :: LP_CROPPED   = 4.
 character(len=*), parameter :: PHANTOM_FILE = 'polarft_cont_phantom.mrc'
 integer,          parameter :: NBLOBS       = 4
 real,             parameter :: CTRS(3,NBLOBS) = reshape([&
@@ -109,6 +112,7 @@ contains
         character(len=*), intent(in) :: key
         call write_phantom()
         call test_view_device(require_gpu=key == 'yes')
+        call test_view_device(require_gpu=key == 'yes', l_crop=.true.)
         call test_view_pipeline(1, 'geom', require_gpu=key == 'yes')
         call test_view_pipeline(3, 'geom', require_gpu=key == 'yes')
         call test_view_pipeline(3, 'state', require_gpu=key == 'yes')
@@ -142,7 +146,7 @@ contains
 
     ! the unmasked phantom as the KB bank of nspace spiral directions (even half) and as the B-spline references of one
     ! state (both halves), the polar grid of lp, one particle slot (odd: of the odd half, its sigma2 rising), unit sigma2
-    subroutine build_fixture( b, p, pcont, lp, nspace, nthr, odd, nptcls, nstates )
+    subroutine build_fixture( b, p, pcont, lp, nspace, nthr, odd, nptcls, nstates, box_crop )
         class(builder),    target,   intent(inout) :: b
         class(parameters), target,   intent(inout) :: p
         class(polarft_cont_calc),    intent(inout) :: pcont
@@ -150,7 +154,7 @@ contains
         integer,                     intent(in)    :: nspace
         integer,           optional, intent(in)    :: nthr
         logical,           optional, intent(in)    :: odd
-        integer,           optional, intent(in)    :: nptcls, nstates
+        integer,           optional, intent(in)    :: nptcls, nstates, box_crop
         class(cmdline), allocatable :: cline
         real,           allocatable :: rmat(:,:,:)
         logical :: l_odd
@@ -171,12 +175,13 @@ contains
         call cline%set('objfun',    'euclid')
         call cline%set('mirr_proj', 'no')
         if( present(nthr) ) call cline%set('nthr', nthr)
+        if( present(box_crop) ) call cline%set('box_crop', box_crop)
         call cline%check
         call b%init_params_and_build_strategy3D_tbox(cline, p)
         call set_bp_range3D(p, b, cline)
         if( present(nstates) ) p%nstates = nstates
         call b%pftc%new(p, p%nspace*p%nstates, [1,np], p%kfromto)
-        call b%vol%read(p%vols(1))
+        call b%vol%read_and_crop(p%vols(1), p%smpd, p%box_crop, p%smpd_crop)
         call b%vol_pad%new([p%box_croppd, p%box_croppd, p%box_croppd], p%smpd_crop, wthreads=.false.)
         call b%vol%pad_fft(b%vol_pad)
         call b%vol_pad%expand_cmat()
@@ -190,7 +195,7 @@ contains
         enddo
         call b%pftc%memoize_refs
         rmat = b%vol%get_rmat()
-        call b%cftc%new(p%nstates, p%box, 1)
+        call b%cftc%new(p%nstates, p%box_crop, 1)
         call b%cftc%set_ref(1, .true.,  rmat)
         call b%cftc%set_ref(1, .false., rmat)
         if( p%nstates > 1 )then
@@ -1044,11 +1049,12 @@ contains
 
     ! Three states (the middle one empty), particles of both halves at different scales, poses at and away from the
     ! particles' reference: eval_many on the GPU agrees with the host's evaluations and not with another entry's
-    subroutine test_view_device(require_gpu)
+    subroutine test_view_device(require_gpu, l_crop)
         use simple_gpu_budget,  only: gpu_budget
         use simple_gpu_device,  only: gpu_session
         use simple_gpu_traffic, only: gpu_traffic
-        logical, intent(in) :: require_gpu
+        logical,           intent(in) :: require_gpu
+        logical, optional, intent(in) :: l_crop ! cropped references: a shift stays in the particles' own pixels
         class(builder),    allocatable, target :: b
         class(parameters), allocatable, target :: p
         complex(sp),       allocatable         :: pft(:,:)
@@ -1065,13 +1071,20 @@ contains
         integer        :: isolve(NALL), nevh(NALL)
         integer        :: i, j, kfromto(2)
         integer(int64) :: c0, c1, crate
-        logical        :: on_gpu
-        write(*,'(A)') 'test_view_device'
+        logical        :: on_gpu, l_cropped
+        l_cropped = .false.
+        if( present(l_crop) ) l_cropped = l_crop
+        write(*,'(A,L1)') 'test_view_device, cropped references: ', l_cropped
         ! NTIME covers every combination of the poses' patterns (period 420) over more than one call of the device's
         ! kernel (TILE_MAX entries); the host's evaluations and solves below are only compared with the device's
         if( .not. view_device_built(require_gpu) ) return
         allocate(b, p)
-        call build_fixture(b, p, pcont, LP_FULL, 2, nptcls=NP, nstates=NSTATES)
+        if( l_cropped )then
+            call build_fixture(b, p, pcont, LP_CROPPED, 2, nptcls=NP, nstates=NSTATES, box_crop=BOX_CROPPED)
+            call assert_true(b%cftc%get_box() < b%pftc%get_shift_box(), 'the references are cropped, the particles are not')
+        else
+            call build_fixture(b, p, pcont, LP_FULL, 2, nptcls=NP, nstates=NSTATES)
+        endif
         rref = real(euler2m(REF_EULER), dp)
         call set_truth_particle(b, pcont, rref)
         ! each particle at its own scale, so that a pose read against another slot shows

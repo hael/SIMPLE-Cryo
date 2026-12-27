@@ -7,7 +7,7 @@ use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use, intrinsic :: iso_fortran_env, only: int64
 use omp_lib,                       only: omp_get_max_threads, omp_get_wtime
 use simple_defs,                   only: sp, dp, nthr_glob, SHC_INPL_TRSHWDTH
-use simple_defs_pftc,              only: PFTC_DIST_VALID_BELOW, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF,&
+use simple_defs_pftc,              only: PFTC_DIST_VALID_BELOW, PFTC_MAP_DISK, PFTC_MAP_WINDOW, PFTC_NMAPS, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF,&
     &PFTC_PAIR_WIDTH
 use simple_error,                  only: simple_exception
 use simple_eul_prob_tab,           only: eul_prob_tab, eul_prob_fill_base, seeded_window_refine
@@ -16,10 +16,10 @@ use simple_eul_prob_tab_utils,     only: update_joint_inpl_screen_best, eulprob_
     &shift_needs_disk, disk_radius_px, insert_pose_loss, prob_rnd_scope
 use simple_ori,                    only: ori
 use simple_ori_utils,              only: euler_about_cell
-use simple_pftc_device,            only: pftc_state_probe, pftc_states_behind
+use simple_pftc_device,            only: pftc_shift_lattice, pftc_state_probe, pftc_states_behind
 use simple_pftc_shsrch_grad,       only: pftc_shsrch_grad
-use simple_polarft_calc,           only: SHERRSQ, SHIFTMAP_JOINT_INPL_SCREEN, SHIFTMAP_WINDOW, SHIFTMAP_CENTRE, NSHIFTMAPS, shift_ptcl2ref, shift_ref2ptcl,&
-    &PFTC_BLOCK_NB
+use simple_polarft_calc,           only: SHERRSQ, SHIFTMAP_JOINT_INPL_SCREEN, SHIFTMAP_WINDOW, SHIFTMAP_CENTRE, NSHIFTMAPS, shift_ptcl2ref,&
+    &shift_ref2ptcl, match_shift_lattices, PFTC_BLOCK_NB
 use simple_srch_sort_loc,          only: minnloc
 use simple_strategy3D_alloc,       only: closest_direction
 use simple_type_defs,              only: OBJFUN_EUCLID
@@ -99,6 +99,7 @@ type, abstract, extends(eul_prob_fill_base) :: eul_prob_fill
     real(dp)                               :: prior_w = 0.d0, radius_disk = 0.d0
     real                                   :: step_map(NSHIFTMAPS) = 0.
     integer                                :: k_joint_inpl_screen  = 0
+    integer                                :: k_window             = 0 ! the window's last shell
     integer                                :: k_centre             = 0 ! the centring disk's last shell, 0 without one
     logical                                :: l_map                = .false.
   contains
@@ -181,9 +182,10 @@ contains
         class(eul_prob_fill), intent(inout) :: self
         class(eul_prob_tab),  intent(inout) :: tab
         integer,              intent(in)    :: i_first, i_last
-        integer  :: i, ithr, kfromto_loc(2)
-        real     :: lims(2,2), lims_init(2,2), lims_disk(2,2)
-        real(dp) :: sigma_px
+        integer                  :: i, ithr, kfromto_loc(2)
+        type(pftc_shift_lattice) :: lattices(PFTC_NMAPS)
+        real                     :: lims(2,2), lims_init(2,2), lims_disk(2,2)
+        real(dp)                 :: sigma_px
         if( i_first < 1 .or. i_last > tab%nptcls .or. i_last < i_first )then
             THROW_HARD('invalid particle range in eul_prob_tab%fill_tab_range')
         endif
@@ -201,6 +203,7 @@ contains
         self%l_map       = tab%p_ptr%l_centring
         self%prior_w     = 0.d0
         self%k_joint_inpl_screen     = 0
+        self%k_window                = 0
         self%step_map    = 0.
         if( .not. tab%l_model_set ) THROW_HARD('the iteration model is set by the caller before the fill (set_iteration_model); eul_prob_tab%fill_tab_range')
         ! the keyed draws of this fill: the in-plane draw of every scored reference on the calculator
@@ -270,17 +273,26 @@ contains
                 if( self%l_post ) THROW_HARD('prob_post_diag=yes is not implemented for the polar shift map (shift_sigma)')
                 sigma_px         = real(tab%p_ptr%shift_sigma, dp) / real(tab%p_ptr%smpd, dp)
                 self%radius_disk = real(disk_radius_px(tab%p_ptr%shift_sigma, tab%p_ptr%smpd, tab%p_ptr%box), dp)
-                call tab%b_ptr%pftc%setup_shiftmaps(sigma_px, self%radius_disk, real(tab%p_ptr%trs, dp), self%prior_w, self%k_joint_inpl_screen,&
-                    &self%k_centre)
+                if( tab%l_centre_first )then
+                    call tab%b_ptr%pftc%setup_shiftmaps(sigma_px, self%radius_disk, real(tab%p_ptr%trs, dp), self%prior_w,&
+                        &self%k_joint_inpl_screen, self%k_centre)
+                else
+                    self%k_centre = 0
+                    call tab%b_ptr%pftc%setup_shiftmaps(sigma_px, self%radius_disk, real(tab%p_ptr%trs, dp), self%prior_w,&
+                        &self%k_joint_inpl_screen)
+                endif
                 ! the joint in-plane screen of the maps as rows of the particle's shifted copies
                 if( self%k_centre > 0 ) call tab%b_ptr%pftc%setup_shiftrows(SHIFTMAP_CENTRE)
-                call tab%b_ptr%pftc%setup_shiftrows(SHIFTMAP_JOINT_INPL_SCREEN)
-                call tab%b_ptr%pftc%setup_shiftrows(SHIFTMAP_WINDOW)
-                ! each map's radial step: the box the refinement starts in and stays in, about the coarse optimum
-                self%step_map(SHIFTMAP_JOINT_INPL_SCREEN) = real(norm2(tab%b_ptr%pftc%shiftmap_shift(SHIFTMAP_JOINT_INPL_SCREEN, 2, 1) -&
-                    &tab%b_ptr%pftc%shiftmap_shift(SHIFTMAP_JOINT_INPL_SCREEN, 1, 1)))
-                self%step_map(SHIFTMAP_WINDOW) = real(norm2(tab%b_ptr%pftc%shiftmap_shift(SHIFTMAP_WINDOW, 2, 1) -&
-                    &tab%b_ptr%pftc%shiftmap_shift(SHIFTMAP_WINDOW, 1, 1)))
+                ! the disk and the window on the matching device's lattices and bands
+                call match_shift_lattices(tab%b_ptr%pftc%get_kfromto(), tab%p_ptr%box, tab%p_ptr%box_crop, tab%b_ptr%pftc%get_pftsz(),&
+                    &tab%p_ptr%trs, real(self%radius_disk), lattices)
+                call tab%b_ptr%pftc%setup_shiftrows(SHIFTMAP_JOINT_INPL_SCREEN, lattices(PFTC_MAP_DISK))
+                call tab%b_ptr%pftc%setup_shiftrows(SHIFTMAP_WINDOW,            lattices(PFTC_MAP_WINDOW))
+                self%k_joint_inpl_screen = lattices(PFTC_MAP_DISK)%kstop
+                self%k_window            = lattices(PFTC_MAP_WINDOW)%kstop
+                ! each lattice's step: the box the refinement starts in and stays in, about the coarse optimum
+                self%step_map(SHIFTMAP_JOINT_INPL_SCREEN) = lattices(PFTC_MAP_DISK)%step
+                self%step_map(SHIFTMAP_WINDOW)            = lattices(PFTC_MAP_WINDOW)%step
                 ! the disk's own search object: the refinement box clamps to the object's limits
                 lims_disk(:,1) = -real(self%radius_disk)
                 lims_disk(:,2) =  real(self%radius_disk)
@@ -487,9 +499,10 @@ contains
         candidates%imap        = SHIFTMAP_WINDOW
         candidates%prior_w_map = 0.d0
         candidates%centre      = 0.
-        k_band                 = self%k_joint_inpl_screen
+        k_band                 = self%k_window
         if( l_disk )then
             candidates%imap = SHIFTMAP_JOINT_INPL_SCREEN
+            k_band          = self%k_joint_inpl_screen
             if( l_prior )then
                 candidates%prior_w_map = self%prior_w
                 if( self%k_centre > 0 )then
@@ -632,7 +645,7 @@ contains
         if( cnorm > cmax ) candidates%centre = candidates%centre * (cmax / cnorm)
         candidates%imap   = SHIFTMAP_WINDOW
         candidates%temp_s = real(tab%p_ptr%prob_beta, dp) * real(posterior_temperature(&
-            &tab%b_ptr%pftc%wsqsum_ptcl_band(iptcl_loc, self%k_joint_inpl_screen), tab%b_ptr%pftc%get_pftsz()), dp)
+            &tab%b_ptr%pftc%wsqsum_ptcl_band(iptcl_loc, self%k_window), tab%b_ptr%pftc%get_pftsz()), dp)
     end subroutine window_about_centre
 
     ! the window's shifts, screened from the particle's centre, counted from its stored shift
@@ -724,15 +737,17 @@ contains
                 &disk_radius=merge(real(self%radius_disk), 0., l_disk),&
                 &origin_corr=eulprob_corr_switch(max(0., self%dmins_blk((kwork-1)*tab%nrefs+ri_loc,ilane)), OBJFUN_EUCLID))
             dist_loc = eulprob_dist_switch(cxy(1), tab%p_ptr%cc_objfun)
-            if( .not. l_cont_refined .and. .not. (dist_loc < self%rows_batch(ri_loc,i_loc)%dist) ) cycle
-            self%rows_batch(ri_loc,i_loc) = prob_dense_entry(dist_loc, irot_loc)
+            if( .not. tab%l_keep_fits )then
+                if( .not. l_cont_refined .and. .not. (dist_loc < self%rows_batch(ri_loc,i_loc)%dist) ) cycle
+                self%rows_batch(ri_loc,i_loc) = prob_dense_entry(dist_loc, irot_loc)
+            endif
             xcell = real(cxy(2:3), dp)
             self%nrefined_batch(i_loc) = self%nrefined_batch(i_loc) + 1
             ! the pose's loss for the insertion: the data term with the map's prior on the increment at the physical
             ! temperature
             loss_pose = insert_pose_loss(dist_loc, xcell, self%prior_w, tab%temps(i_loc))
             self%refined_batch(self%nrefined_batch(i_loc),i_loc) = prob_refined_entry(i_loc, ri_loc, real(xcell(1)), real(xcell(2)), loss_pose,&
-                &slot%scr_sdev(ri_loc))
+                &slot%scr_sdev(ri_loc), dist_loc, irot_loc)
         enddo
         self%ts_refine(ithr_loc) = self%ts_refine(ithr_loc) + (omp_get_wtime() - t0)
     end subroutine refine

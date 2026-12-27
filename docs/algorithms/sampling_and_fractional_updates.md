@@ -236,7 +236,8 @@ particle.
 Neighborhood variants (`prob_neigh`) restrict which references are scored
 for each particle: a stochastic subset (`shc`, `snhc`), the projection
 directions within `athres_cont` of the previous one (`geom`), or
-the best `npeaks` coarse cells pooled across states (`state`); the cells are
+the best `npeaks` coarse cells pooled across states (`state`, or every direction
+where the poses are refined continuously afterwards); the cells are
 defined in [refine3D](refine3d.md). The assignment is the same in every
 case.
 

@@ -353,7 +353,9 @@ type :: prob_refined_entry
     real    :: x
     real    :: y
     real    :: loss
-    real    :: sdev ! the shift's posterior width from the coarse map (px; below zero: none)
+    real    :: sdev      ! the shift's posterior width from the coarse map (px; below zero: none)
+    real    :: dist = 0. ! the refined distance and in-plane rotation, where the row keeps its drawn ones
+    integer :: inpl = 0
 end type prob_refined_entry
 
 ! Per-particle statistics of the pose posterior over a dense table row (prob_post_diag=yes): the mode

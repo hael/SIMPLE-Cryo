@@ -28,7 +28,7 @@ use simple_strategy3D_srch,    only: strategy3D_srch, strategy3D_spec, view_solv
 use simple_strategy3D_alloc,   only: closest_direction
 use simple_eul_prob_tab_utils, only: nearest_cone_views
 use simple_eul_prob_fill_flow, only: flow_batch
-use simple_defs_pftc,          only: PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH
+use simple_defs_pftc,          only: PFTC_MAP_WINDOW, PFTC_MAP_DISK, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF, PFTC_PAIR_WIDTH, PFTC_NPAIR
 implicit none
 
 public :: eul_prob_tab_neigh, neigh_match_form, NEIGH_MATCH_NONE, NEIGH_MATCH_WALK
@@ -168,7 +168,10 @@ contains
             call fill_tab_match_range(self, i_first, i_last)
             return
         endif
-        ! the polar shift map lives in the dense fill; this fill's increments are the window search's
+        if( self%p_ptr%l_cont_view .and. self%p_ptr%l_doshift .and. self%p_ptr%l_centring )then
+            call fill_tab_blocks_range(self, i_first, i_last)
+            return
+        endif
         ! Search paths
         select case(trim(self%p_ptr%prob_neigh_mode))
             case('shc','snhc')
@@ -223,7 +226,7 @@ contains
         if( form == NEIGH_MATCH_WALK )then
             call self%b_ptr%pftc%load_matcher(self%nrefs, irefs, self%p_ptr%nspace, self%nstates, 0, 0, 0., 0., status, message)
         else
-            nper = min(self%p_ptr%nspace, max(1, self%p_ptr%npeaks_inpl))
+            nper = fits_per_state(self)
             call self%b_ptr%pftc%load_matcher(self%nrefs, irefs, self%p_ptr%nspace, self%nstates, nper, nper * self%nstates,&
                 &self%p_ptr%shift_sigma / self%p_ptr%smpd, disk_radius_px(self%p_ptr%shift_sigma, self%p_ptr%smpd, self%p_ptr%box),&
                 &status, message)
@@ -232,11 +235,98 @@ contains
         if( status == 0 ) self%match_form = form
     end subroutine load_match
 
+    ! the refined pairs a particle and state
+    pure integer function fits_per_state( self ) result( nper )
+        class(eul_prob_tab_neigh), intent(in) :: self
+        nper = min(self%p_ptr%nspace, max(1, self%p_ptr%npeaks_inpl))
+    end function fits_per_state
+
+    ! The CPU route's fill of the continuous view solve's image-scored seeds: the matching device's rule by the dense
+    ! fill's stages. Every reference of every state is scored, each state's pool screened over the shifts, its best
+    ! screened pairs fitted, and every fitted pair kept as a candidate
+    subroutine fill_tab_blocks_range( self, i_first, i_last )
+        class(eul_prob_tab_neigh), intent(inout) :: self
+        integer,                   intent(in)    :: i_first, i_last
+        real,    allocatable :: dists(:,:), pairs(:,:,:)
+        integer, allocatable :: irots(:,:)
+        integer :: i, ithr, l, nteam, ncap, nfit
+        ncap                = fits_per_state(self) * self%nstates
+        nteam               = omp_get_max_threads()
+        self%projs_ns_model = ncap
+        self%state_cut      = 0.
+        self%l_centre_first = .false.
+        self%l_keep_fits    = .true.
+        call self%eul_prob_tab%fill_tab_range(i_first, i_last)
+        self%seed_has_sh(i_first:i_last) = .false.
+        self%fill_profile%nscored = self%fill_profile%nscored + int(i_last - i_first + 1, int64) * int(self%nrefs, int64)
+        if( allocated(self%view_grid_state) ) deallocate(self%view_grid_state)
+        allocate(self%view_grid_state(i_first:i_last), source=0)
+        allocate(dists(self%nrefs,nteam), irots(self%nrefs,nteam), pairs(PFTC_NPAIR,ncap,nteam))
+        !$omp parallel do default(shared) private(i,ithr,l,nfit) proc_bind(close) schedule(static)
+        do i = i_first, i_last
+            ithr = omp_get_thread_num() + 1
+            do l = 1, self%nrefs
+                dists(l,ithr) = self%batch_rows(l,i)%dist
+                irots(l,ithr) = self%batch_rows(l,i)%inpl
+            enddo
+            nfit = self%batch_nrefined(i)
+            do l = 1, nfit
+                pairs(PFTC_PAIR_REF,l,ithr)   = real(self%batch_refined(l,i)%ri)
+                pairs(PFTC_PAIR_LOSS,l,ithr)  = self%batch_refined(l,i)%dist
+                pairs(PFTC_PAIR_ROT,l,ithr)   = real(self%batch_refined(l,i)%inpl)
+                pairs(PFTC_PAIR_X,l,ithr)     = self%batch_refined(l,i)%x
+                pairs(PFTC_PAIR_Y,l,ithr)     = self%batch_refined(l,i)%y
+                pairs(PFTC_PAIR_WIDTH,l,ithr) = self%batch_refined(l,i)%sdev
+            enddo
+            call keep_matched(self, i, ithr, dists(:,ithr), irots(:,ithr), pairs(:,:nfit,ithr))
+        enddo
+        !$omp end parallel do
+        deallocate(self%batch_rows, self%batch_refined, self%batch_nrefined, dists, irots, pairs)
+    end subroutine fill_tab_blocks_range
+
+    ! A matched particle's candidates, on either route: the refined pairs that beat their drawn rows and the drawn
+    ! rows of weight in its posterior; under the continuous view solve every refined pair and nothing else, as its seeds
+    subroutine keep_matched( self, i, ithr, dists, irots, pairs )
+        class(eul_prob_tab_neigh), intent(inout) :: self
+        integer,                   intent(in)    :: i, ithr, irots(:)
+        real,                      intent(in)    :: dists(:), pairs(:,:)
+        logical :: fitted(self%nrefs), l_view
+        real    :: best, beta
+        integer :: l, ri
+        l_view = self%p_ptr%l_cont_view
+        if( l_view )then
+            ! the state of the least drawn row, for the readout of the states the view solves change
+            self%view_grid_state(i) = self%ref_state(minloc(dists(:self%nrefs), dim=1))
+            if( .not. (self%temps(i) > 0.) .or. .not. ieee_is_finite(self%temps(i)) ) return
+        endif
+        beta   = min(1., self%p_ptr%prob_beta)
+        fitted = .false.
+        best   = minval(dists(:self%nrefs))
+        do l = 1, size(pairs,2)
+            if( nint(pairs(PFTC_PAIR_REF,l)) >= 1 ) best = min(best, pairs(PFTC_PAIR_LOSS,l))
+        enddo
+        do l = 1, size(pairs,2)
+            ri = nint(pairs(PFTC_PAIR_REF,l))
+            if( ri < 1 .or. ri > self%nrefs ) cycle
+            ! the view solve starts from a refined pair whatever its row drew; a candidate must beat its row
+            if( .not. l_view .and. .not. (pairs(PFTC_PAIR_LOSS,l) < dists(ri)) ) cycle
+            fitted(ri) = .true.
+            call self%candidate_buffers(ithr)%append(i, prob_candidate(iref=self%ref_full(ri), inpl=nint(pairs(PFTC_PAIR_ROT,l)),&
+                &dist=pairs(PFTC_PAIR_LOSS,l), x=pairs(PFTC_PAIR_X,l), y=pairs(PFTC_PAIR_Y,l), has_sh=.true.,&
+                &sdev=pairs(PFTC_PAIR_WIDTH,l)))
+        enddo
+        if( l_view ) return
+        do ri = 1, self%nrefs
+            if( fitted(ri) ) cycle
+            if( .not. (beta * self%temps(i) * (dists(ri) - best) <= NEIGH_MATCH_ROW_CUT) ) cycle
+            call self%candidate_buffers(ithr)%append(i, prob_candidate(iref=self%ref_full(ri), inpl=irots(ri), dist=dists(ri)))
+        enddo
+    end subroutine keep_matched
+
     ! The fill of particles i_first:i_last on the matching device. Every reference of every state is scored there
     ! with its keyed draw; in the cone mode a reference outside the particle's cone gets no row. The stochastic
     ! modes then walk the keyed order on the host, with its stop rule, over those rows. The other modes take each
-    ! state's refined pairs: a particle's candidates are the pairs that beat their rows and the drawn rows of
-    ! weight in its posterior; under the continuous view solve every refined pair and nothing else, as its seeds
+    ! state's refined pairs (keep_matched)
     subroutine fill_tab_match_range( self, i_first, i_last )
         class(eul_prob_tab_neigh), intent(inout) :: self
         integer,                   intent(in)    :: i_first, i_last
@@ -244,10 +334,9 @@ contains
         type(ori),         allocatable :: o_thr(:)
         integer,           allocatable :: kinds(:), order(:,:), kept(:,:)
         real(dp),          allocatable :: priors(:)
-        logical,           allocatable :: fitted(:,:)
         real(dp) :: t0, prior_w
-        real     :: shsig, cone, lowest, best, beta
-        integer  :: i, j, k, l, ri, ithr, np, nteam, nfull, nbound, nmin, nper, ncap, prev_state, prev_proj, iprev, nkept
+        real     :: shsig, cone, lowest
+        integer  :: i, j, k, ri, ithr, np, nteam, nfull, nbound, nmin, nper, ncap, prev_state, prev_proj, iprev, nkept
         logical  :: l_walk, l_geom, l_shc, l_stop, l_disk, l_view, l_short
         t0 = omp_get_wtime()
         if( .not. self%l_model_set ) THROW_HARD('the iteration model is set by the caller before the fill; eul_prob_tab_neigh%fill_tab_match_range')
@@ -263,7 +352,7 @@ contains
         nteam   = omp_get_max_threads()
         nfull   = self%p_ptr%nstates * self%p_ptr%nspace
         nper    = 0
-        if( .not. l_walk ) nper = min(self%p_ptr%nspace, max(1, self%p_ptr%npeaks_inpl))
+        if( .not. l_walk ) nper = fits_per_state(self)
         ncap    = nper * self%nstates
         prior_w = 0.d0
         if( .not. l_walk ) prior_w = 1.d0 / (2.d0 * (real(self%p_ptr%shift_sigma, dp) / real(self%p_ptr%smpd, dp))**2)
@@ -310,14 +399,9 @@ contains
         nbound = nfull
         if( l_walk .and. .not. l_shc ) nbound = max(2, min(nfull, nint(real(nfull) * (1. - extremal_decay(self%p_ptr%extr_iter,&
             &self%p_ptr%extr_lim)))))
-        beta = min(1., self%p_ptr%prob_beta)
-        if( l_walk )then
-            allocate(order(nfull,nteam), kept(self%nrefs+1,nteam))
-        else
-            allocate(fitted(self%nrefs,nteam))
-        endif
+        if( l_walk ) allocate(order(nfull,nteam), kept(self%nrefs+1,nteam))
         l_short = .false.
-        !$omp parallel do default(shared) private(i,j,k,l,ri,ithr,prev_state,prev_proj,iprev,nkept,l_stop,lowest,best)&
+        !$omp parallel do default(shared) private(i,j,k,ri,ithr,prev_state,prev_proj,iprev,nkept,l_stop,lowest)&
         !$omp proc_bind(close) schedule(static) reduction(.or.:l_short)
         do j = 1, np
             ithr = omp_get_thread_num() + 1
@@ -345,33 +429,7 @@ contains
                 enddo
                 cycle
             endif
-            if( l_view )then
-                ! the state of the least drawn row, for the readout of the states the view solves change
-                self%view_grid_state(i) = self%ref_state(minloc(batch%dists(:,j), dim=1))
-                if( .not. (self%temps(i) > 0.) .or. .not. ieee_is_finite(self%temps(i)) ) cycle
-            endif
-            fitted(:,ithr) = .false.
-            best = minval(batch%dists(:,j))
-            do l = 1, ncap
-                if( nint(batch%pairs(PFTC_PAIR_REF,l,j)) >= 1 ) best = min(best, batch%pairs(PFTC_PAIR_LOSS,l,j))
-            enddo
-            do l = 1, ncap
-                ri = nint(batch%pairs(PFTC_PAIR_REF,l,j))
-                if( ri < 1 .or. ri > self%nrefs ) cycle
-                ! the view solve starts from a refined pair whatever its row drew; a candidate must beat its row
-                if( .not. l_view .and. .not. (batch%pairs(PFTC_PAIR_LOSS,l,j) < batch%dists(ri,j)) ) cycle
-                fitted(ri,ithr) = .true.
-                call self%candidate_buffers(ithr)%append(i, prob_candidate(iref=batch%irefs(ri), inpl=nint(batch%pairs(PFTC_PAIR_ROT,l,j)),&
-                    &dist=batch%pairs(PFTC_PAIR_LOSS,l,j), x=batch%pairs(PFTC_PAIR_X,l,j), y=batch%pairs(PFTC_PAIR_Y,l,j), has_sh=.true.,&
-                    &sdev=batch%pairs(PFTC_PAIR_WIDTH,l,j)))
-            enddo
-            if( l_view ) cycle
-            do ri = 1, self%nrefs
-                if( fitted(ri,ithr) ) cycle
-                if( .not. (beta * self%temps(i) * (batch%dists(ri,j) - best) <= NEIGH_MATCH_ROW_CUT) ) cycle
-                call self%candidate_buffers(ithr)%append(i, prob_candidate(iref=batch%irefs(ri), inpl=batch%irots(ri,j),&
-                    &dist=batch%dists(ri,j)))
-            enddo
+            call keep_matched(self, i, ithr, batch%dists(:,j), batch%irots(:,j), batch%pairs(:,:,j))
         enddo
         !$omp end parallel do
         do ithr = 1, nteam
@@ -2316,7 +2374,7 @@ contains
                         &disk_radius=disk_radius_px(self%p_ptr%shift_sigma, self%p_ptr%smpd, self%p_ptr%box),&
                         &origin_corr=origin_best(eval_slot))
                     dist = eulprob_dist_switch(refined_shift(1), self%p_ptr%cc_objfun)
-                    if( self%p_ptr%l_cont_view .or. l_cont_refined .or. dist < ew%evaluated_ref_dists(eval_slot,ithr) )then
+                    if( l_cont_refined .or. dist < ew%evaluated_ref_dists(eval_slot,ithr) )then
                         call record_sparse_eval(self, i, ithr, ri, dist, irot, refined_shift(2), refined_shift(3), .true.,&
                             &scr_sdev(eval_slot))
                     endif
@@ -2344,7 +2402,7 @@ contains
                     call gso%minimize_in_cell(irot, xy_start, step_win, refined_shift, l_cont_refined,&
                         &origin_corr=origin_best(eval_slot))
                     dist = eulprob_dist_switch(refined_shift(1), self%p_ptr%cc_objfun)
-                    if( self%p_ptr%l_cont_view .or. l_cont_refined .or. dist < ew%evaluated_ref_dists(eval_slot,ithr) )then
+                    if( l_cont_refined .or. dist < ew%evaluated_ref_dists(eval_slot,ithr) )then
                         call record_sparse_eval(self, i, ithr, ri, dist, irot, refined_shift(2), refined_shift(3), .true., sdev)
                     endif
                     cycle

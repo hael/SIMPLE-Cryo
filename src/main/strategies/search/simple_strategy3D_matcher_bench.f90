@@ -16,7 +16,7 @@ contains
         logical :: l_neigh
         l_neigh = trim(self%ctrl%refine_mode) == 'prob_neigh'
         call refine3D_part_demand(self%params, self%nptcls2update, self%batchsz_max, self%nbatches, self%nthr_team, self%ctrl%do_pipeline .and. &
-            &(.not. l_neigh .or. trim(self%params%prob_neigh_mode) == 'state'), .not. l_neigh, self%ctrl%do_keep_spectra, &
+            &(.not. l_neigh .or. trim(self%params%prob_neigh_mode) == 'state'), matcher_map_rows(self%params, trim(self%ctrl%refine_mode)), self%ctrl%do_keep_spectra, &
             &self%gpu_pass%on_gpu(), gpu_cache, max(0_int64, held), self%gpu_pass%l_particles, d)
     end subroutine pass_demand
 

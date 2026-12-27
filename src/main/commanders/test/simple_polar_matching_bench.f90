@@ -30,7 +30,7 @@ public :: PMB_SHSRCH, PMB_SHSRCH_NREC, PMB_JOINT_INPL_SCREEN_MAP, PMB_JOINT_INPL
 public :: PMB_NKINDS
 public :: pmb_fill_result, PMB_ROUTE_3D_DENSE, PMB_ROUTE_3D_NEIGH, PMB_ROUTE_2D_DENSE, PMB_ROUTE_2D_SPARSE, PMB_NROUTES
 public :: PMB_ROUTE_2D_DENSE_CARD, PMB_ROUTE_2D_SPARSE_CARD
-public :: PMB_ROUTE_3D_SEEDED, PMB_ROUTE_3D_NOSHIFT, PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM
+public :: PMB_ROUTE_3D_SEEDED, PMB_ROUTE_3D_NOSHIFT, PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM, PMB_ROUTE_3D_VIEW
 public :: PMB_NDIFF, PMB_DIFF_NAMES, pmb_route_name, kill_fill_result, compare_fill_results
 public :: pmb_fill_closeness, fill_results_closeness
 public :: polar_neigh_bench, pnb_pass, PNB_PATH_REPS, PNB_PATH_MEMBERS, PNB_PATH_CONE, PNB_NPATHS
@@ -74,7 +74,8 @@ integer,          parameter :: PMB_ROUTE_3D_STATE       = 7  ! refine=prob_neigh
 integer,          parameter :: PMB_ROUTE_3D_GEOM        = 8  ! refine=prob_neigh prob_neigh_mode=geom: the cones about the previous direction
 integer,          parameter :: PMB_ROUTE_2D_DENSE_CARD  = 9  ! the dense 2D table filled on the matching device (its stand-in unless a device is given)
 integer,          parameter :: PMB_ROUTE_2D_SPARSE_CARD = 10 ! the sparse 2D table filled on the matching device
-integer,          parameter :: PMB_NROUTES              = 10
+integer,          parameter :: PMB_ROUTE_3D_VIEW        = 11 ! the state mode's seeds of the continuous view solve (cont_view), without the solves
+integer,          parameter :: PMB_NROUTES              = 11
 ! the matching device of the harness's calculator: none (the CPU route), its stand-in on the host, or the GPU's
 integer,          parameter :: PMB_DEVICE_NONE = 0, PMB_DEVICE_MATCH_HOST = 3, PMB_DEVICE_MATCH_GPU = 4
 ! the small harness: the same molecule and box in Angstrom on a coarse grid, matched to a low resolution
@@ -423,6 +424,11 @@ contains
                     else
                         call cline%set('prob_neigh_mode', 'geom')
                     endif
+                case(PMB_ROUTE_3D_VIEW)
+                    call cline%set('oritype', 'ptcl3D')
+                    call cline%set('refine',  'prob_neigh')
+                    call cline%set('nspace_sub', real(nspace))
+                    call cline%set('prob_neigh_mode', 'state')
                 case(PMB_ROUTE_2D_DENSE, PMB_ROUTE_2D_DENSE_CARD)
                     call cline%set('oritype', 'ptcl2D')
                     call cline%set('refine',  'prob')
@@ -434,6 +440,8 @@ contains
             end select
         endif
         call self%params%new(cline, silent=.true.)
+        ! the key is a refine3D search's alone
+        if( self%fill_route == PMB_ROUTE_3D_VIEW ) self%params%l_cont_view = .true.
         ! the shell range of set_bp_range at an explicit lp
         self%kfromto(1) = max(2, calc_fourier_index(self%params%hp, self%params%box, self%params%smpd))
         self%kfromto(2) = calc_fourier_index(self%params%lp, self%params%box, self%params%smpd)
@@ -736,7 +744,7 @@ contains
             call self%build%spproj%os_ptcl2D%copy(self%build%spproj%os_ptcl3D, is_ptcl=.true.)
             call self%build%pgrpsyms%new('c1')
             call self%build%build_eulspace(self%params)
-            if( any(self%fill_route == [PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM]) ) call build_fill_subspaces
+            if( any(self%fill_route == [PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM, PMB_ROUTE_3D_VIEW]) ) call build_fill_subspaces
         end subroutine build_fill_toolbox
 
         ! The fill harness's particles planted: each a reference of its half and state, shifted in its own axes
@@ -2011,7 +2019,7 @@ contains
         call kill_fill_result(res)
         select case(self%fill_route)
             case(PMB_ROUTE_3D_DENSE, PMB_ROUTE_3D_NEIGH, PMB_ROUTE_3D_SEEDED, PMB_ROUTE_3D_NOSHIFT, PMB_ROUTE_3D_STATE,&
-                &PMB_ROUTE_3D_GEOM)
+                &PMB_ROUTE_3D_GEOM, PMB_ROUTE_3D_VIEW)
                 self%build%spproj_field => self%build%spproj%os_ptcl3D
             case DEFAULT
                 self%build%spproj_field => self%build%spproj%os_ptcl2D
@@ -2063,7 +2071,7 @@ contains
                     res%nscreened = res%nscreened + tab3D%fill_profile%joint_inpl_screens
                     call tab3D%kill
                     deallocate(tab3D)
-                case(PMB_ROUTE_3D_NEIGH, PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM)
+                case(PMB_ROUTE_3D_NEIGH, PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM, PMB_ROUTE_3D_VIEW)
                     allocate(tabnb)
                     call tabnb%new_neigh_pipeline(self%params, self%build, pinds)
                     call tabnb%set_iteration_model(0, sigma2_model)
@@ -2075,7 +2083,14 @@ contains
                         last = min(nloc, first + batchsz - 1)
                         call tabnb%fill_tab_range(first, last)
                         call gather_buffers(tabnb%candidate_buffers, .true.)
-                        call tabnb%assign_batch(first, last)
+                        if( self%fill_route == PMB_ROUTE_3D_VIEW )then
+                            ! no view solver here: the seeds are what the route is compared by
+                            do i = 1,size(tabnb%candidate_buffers)
+                                call tabnb%candidate_buffers(i)%kill
+                            enddo
+                        else
+                            call tabnb%assign_batch(first, last)
+                        endif
                         first = last + 1
                     enddo
                     call tabnb%close_assignment
@@ -2438,6 +2453,8 @@ contains
                 name = '3D_neigh_state'
             case(PMB_ROUTE_3D_GEOM)
                 name = '3D_neigh_geom'
+            case(PMB_ROUTE_3D_VIEW)
+                name = '3D_neigh_view'
             case(PMB_ROUTE_2D_DENSE)
                 name = '2D_dense'
             case(PMB_ROUTE_2D_SPARSE)

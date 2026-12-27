@@ -7,6 +7,7 @@
 ! cost is tabled against the coarse grid.
 submodule (simple_polarft_calc) simple_polarft_shiftmap_tester
 use simple_rnd,                    only: rnd_scope_key, RND_PROG_REFINE3D, RND_PASS_ALIGN
+use simple_defs_pftc,              only: PFTC_MAP_DISK, PFTC_MAP_WINDOW
 use simple_linalg,                 only: SGEMM_ONE_THREAD_MNK
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_polar_shiftmap,         only: shiftmap_ndirections
@@ -1048,9 +1049,10 @@ contains
         complex(sp),         allocatable :: refs(:,:,:,:), ptcls(:,:,:)
         real(sp),            allocatable :: ctfs(:,:,:)
         real(dp),            parameter   :: RADIUS_PX = 7.d0, RADIUS_WIN = 5.d0
-        real(dp)       :: prior_w
-        integer        :: kfromto(2), k_joint_inpl_screen, k_centre, nthreads
-        integer(int64) :: expected
+        type(pftc_shift_lattice) :: lattices(PFTC_NMAPS)
+        real(dp)                 :: prior_w
+        integer                  :: kfromto(2), k_joint_inpl_screen, k_centre, nthreads
+        integer(int64)           :: expected
         write(*,'(A)') 'test_work_bytes'
         allocate(p, pftc)
         call make_pftc_kernel(p, pftc, 'euclid', 2, 64, 1.0, 48.0, 6.0, 48, 1, 1, sigma2, refs, ptcls, ctfs, kfromto)
@@ -1064,8 +1066,9 @@ contains
         call pftc%setup_shiftmaps(10.d0, RADIUS_PX, RADIUS_WIN, prior_w, k_joint_inpl_screen, k_centre)
         call assert_true(k_centre > 0, 'the window''s radius gives a centring band below the joint in-plane screen''s')
         call pftc%setup_shiftrows(SHIFTMAP_CENTRE)
-        call pftc%setup_shiftrows(SHIFTMAP_JOINT_INPL_SCREEN)
-        call pftc%setup_shiftrows(SHIFTMAP_WINDOW)
+        call match_shift_lattices(pftc%kfromto, pftc%ldim(1), p%box_crop, pftc%pftsz, real(RADIUS_WIN), real(RADIUS_PX), lattices)
+        call pftc%setup_shiftrows(SHIFTMAP_JOINT_INPL_SCREEN, lattices(PFTC_MAP_DISK))
+        call pftc%setup_shiftrows(SHIFTMAP_WINDOW,            lattices(PFTC_MAP_WINDOW))
         expected = shiftmap_work_bytes(pftc%pftsz, pftc%kfromto, pftc%ldim(1), RADIUS_PX, RADIUS_WIN, nthreads, .true.)
         call assert_true(work_held(pftc) == expected, 'three maps with their rows are estimated to the byte')
         call pftc%kill_shiftmap

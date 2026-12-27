@@ -18,10 +18,13 @@ contains
     ! The rows of map imap: the lattice's distinct shifts (the origin once, then each radius past it in every
     ! direction, in the particle's axes), the measures of their map cells, and the per-thread work of the memo
     ! workspace's team. Outside a parallel region, after setup_shiftmaps; kept while no map is built anew
-    module subroutine setup_shiftrows( self, imap )
+    ! With a lattice its shifts and its band take the place of the map's, and the screens of the host and of the
+    ! matching device run on one definition
+    module subroutine setup_shiftrows( self, imap, lattice )
         use simple_rnd, only: has_global_seed
-        class(polarft_calc), intent(inout) :: self
-        integer,             intent(in)    :: imap
+        class(polarft_calc),                intent(inout) :: self
+        integer,                            intent(in)    :: imap
+        type(pftc_shift_lattice), optional, intent(in)    :: lattice
         integer        :: nrho, nalpha, ir, ia, m, nsh, nkb, kb(2), nthreads, ithr, n1, npad
         integer(c_int) :: plan_flags
         real(dp)       :: s(2)
@@ -42,7 +45,9 @@ contains
                 &[int(self%nrots,c_int)], 1_c_int, int(self%nrots,c_int), plan_flags)
             if( .not. c_associated(self%plan_rows_half) ) THROW_HARD('FFTW failed to plan the rows'' half tile')
         endif
-        if( self%srgeom(imap)%nsh > 0 .and. self%srgeom(imap)%map_builds == self%sm_builds ) return
+        if( self%srgeom(imap)%nsh > 0 .and. self%srgeom(imap)%map_builds == self%sm_builds )then
+            if( self%srgeom(imap)%l_lattice .eqv. present(lattice) ) return
+        endif
         call kill_one_shiftrows(self, imap)
         nrho   = self%shiftmap(imap)%get_nrho()
         nalpha = self%shiftmap(imap)%get_nalpha()
@@ -54,6 +59,11 @@ contains
             endif
         enddo
         nsh = 1 + (nrho - 1) * nalpha
+        if( present(lattice) )then
+            if( lattice%nsh < 1 ) THROW_HARD('a lattice without shifts; setup_shiftrows')
+            nsh   = lattice%nsh
+            kb(2) = lattice%kstop
+        endif
         nkb = kb(2) - kb(1) + 1
         n1  = self%pftsz + 1
         associate( geo => self%srgeom(imap) )
@@ -61,11 +71,23 @@ contains
             geo%nkb    = nkb
             geo%nrho   = nrho
             geo%nalpha = nalpha
+            geo%kstop  = kb(2)
+            geo%l_lattice = present(lattice)
             allocate(geo%sh(2,nsh), geo%rho2(nsh), geo%logarea(nsh), geo%logmult(nsh))
-            geo%sh(:,1)    = 0.
-            geo%rho2(1)    = 0.d0
-            geo%logarea(1) = self%shiftmap(imap)%get_log_area(1)
-            geo%logmult(1) = log(real(nalpha, dp))
+            if( present(lattice) )then
+                nrho        = 0 ! no map's cells
+                geo%sh      = lattice%sh
+                geo%logarea = real(lattice%logarea, dp)
+                geo%logmult = real(lattice%logmult, dp)
+                do m = 1, nsh
+                    geo%rho2(m) = real(geo%sh(1,m),dp)**2 + real(geo%sh(2,m),dp)**2
+                enddo
+            else
+                geo%sh(:,1)    = 0.
+                geo%rho2(1)    = 0.d0
+                geo%logarea(1) = self%shiftmap(imap)%get_log_area(1)
+                geo%logmult(1) = log(real(nalpha, dp))
+            endif
             do ir = 2, nrho
                 do ia = 1, nalpha
                     m = 1 + (ir - 2) * nalpha + ia
@@ -235,6 +257,7 @@ contains
         ncells     = 0
         nrots_coin = 0
         call check_shiftrows(self, imap)
+        if( self%srgeom(imap)%l_lattice ) THROW_HARD('the rows are of a lattice, not of the map; shiftrows_agreement')
         ithr   = omp_get_thread_num() + 1
         wk     => self%srwork(ithr,imap)
         nalpha = self%srgeom(imap)%nalpha
@@ -324,9 +347,7 @@ contains
     real(sp) function band_rnorm( self, imap, iptcl ) result( rnorm )
         class(polarft_calc), intent(in) :: self
         integer,             intent(in) :: imap, iptcl
-        integer :: kb(2)
-        kb    = self%shiftmap(imap)%get_kfromto()
-        rnorm = real(1.d0 / (self%wsqsum_ptcl_band(iptcl, kb(2)) * real(2 * self%nrots, dp)), sp)
+        rnorm = real(1.d0 / (self%wsqsum_ptcl_band(iptcl, self%srgeom(imap)%kstop) * real(2 * self%nrots, dp)), sp)
     end function band_rnorm
 
     ! the tile's width for nt references: the block kernel's, or half of it for a short last tile

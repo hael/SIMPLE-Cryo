@@ -7,7 +7,7 @@ use simple_compute_route,          only: gpu_route_built
 use simple_gpu_device,             only: gpu_device
 use simple_polar_matching_bench,   only: polar_matching_bench, pmb_fill_result, compare_fill_results, kill_fill_result, &
     &pmb_fill_closeness, fill_results_closeness, PMB_ROUTE_3D_DENSE, PMB_NDIFF, PMB_DEVICE_MATCH_HOST, PMB_DEVICE_MATCH_GPU,&
-    &PMB_ROUTE_3D_NEIGH, PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM
+    &PMB_ROUTE_3D_NEIGH, PMB_ROUTE_3D_STATE, PMB_ROUTE_3D_GEOM, PMB_ROUTE_3D_VIEW
 use simple_pftc_device,            only: pftc_state_probe
 use simple_test_utils,             only: assert_true, assert_int
 implicit none
@@ -35,6 +35,7 @@ contains
         call test_states_behind(1, NSPACE_FLOW_FAST, 6)
         call test_neigh_match(PMB_ROUTE_3D_NEIGH, 'snhc', 1, NSPACE_FLOW_FAST, 6, .false.)
         call test_neigh_match(PMB_ROUTE_3D_STATE, '', 1, NSPACE_FLOW_FAST, 6, .false.)
+        call test_view_seeds(1, NSPACE_FLOW_FAST, 6)
     end subroutine run_all_eul_prob_fill_tests
 
     ! the nightly matrix: one, two and three states on the stand-in, and on the GPU where this process can use one
@@ -53,8 +54,57 @@ contains
             call test_neigh_match(PMB_ROUTE_3D_NEIGH, 'snhc', nstates, NSPACE_FLOW, NPTCLS_FLOW, .true.)
             call test_neigh_match(PMB_ROUTE_3D_STATE, '',     nstates, NSPACE_FLOW, NPTCLS_FLOW, .true.)
             call test_neigh_match(PMB_ROUTE_3D_GEOM,  '',     nstates, NSPACE_FLOW, NPTCLS_FLOW, .true.)
+            call test_view_seeds(nstates, NSPACE_FLOW, NPTCLS_FLOW)
         enddo
     end subroutine run_all_eul_prob_fill_matrix_tests
+
+    ! The image-scored seeds of the continuous view solve are chosen by one rule on both routes: the host's fill and
+    ! the matching device's stand-in refine npeaks_inpl directions a particle and state, the same ones but for the
+    ! screens' different lattices, and both find the planted reference. The host's fill is the same at a team
+    subroutine test_view_seeds( nstates, nspace, nptcls )
+        integer, intent(in) :: nstates, nspace, nptcls
+        integer,                     parameter           :: NFIT   = 10  ! npeaks_inpl's default
+        real,                        parameter           :: SHARED = 0.8 ! of the refined directions, on both routes
+        class(polar_matching_bench), allocatable, target :: bench
+        type(pmb_fill_result) :: cpu, team, dev
+        character(len=48)     :: label
+        integer               :: i, is, i1, i2, itrue, nwrong(2), nboth, nall, ntrue(2), ndiff(PMB_NDIFF)
+        write(label,'(I0,A,I0,A)') nstates, ' state(s), ', nptcls, ' particles'
+        write(*,'(A)') 'test_view_seeds: '//trim(label)
+        allocate(bench)
+        call bench%new(nspace, nstates, nptcls, NTHR_TEAM, .true., .false., .false., 0, fills_route=PMB_ROUTE_3D_VIEW,&
+            &device=PMB_DEVICE_MATCH_HOST, small=.true., planted=.true.)
+        call bench%run_fill(1, nptcls, 1, cpu)
+        call bench%run_fill(NTHR_TEAM, max(1, nptcls/2), 1, team)
+        call bench%run_fill(1, nptcls, 1, dev, l_flow=.true.)
+        call bench%kill
+        nwrong = 0; nboth = 0; nall = 0; ntrue = 0
+        do i = 1, nptcls
+            do is = 1, nstates
+                i1 = (is - 1) * nspace + 1
+                i2 = is * nspace
+                if( count(cpu%inpls(i1:i2,i) > 0) /= NFIT ) nwrong(1) = nwrong(1) + 1
+                if( count(dev%inpls(i1:i2,i) > 0) /= NFIT ) nwrong(2) = nwrong(2) + 1
+                nboth = nboth + count(cpu%inpls(i1:i2,i) > 0 .and. dev%inpls(i1:i2,i) > 0)
+                nall  = nall  + NFIT
+            enddo
+            itrue = 1 + mod(7 * i, cpu%nrefs)
+            if( cpu%inpls(itrue,i) > 0 ) ntrue(1) = ntrue(1) + 1
+            if( dev%inpls(itrue,i) > 0 ) ntrue(2) = ntrue(2) + 1
+        enddo
+        write(*,'(A,I0,A,I0,A,I0,A,I0)') '    refined on both routes ', nboth, ' of ', nall, '; the planted reference refined: host ',&
+            &ntrue(1), ', device ', ntrue(2)
+        call assert_int(0, nwrong(1), 'the host refines npeaks_inpl directions a particle and state; '//trim(label))
+        call assert_int(0, nwrong(2), 'and so does the matching device; '//trim(label))
+        call assert_true(real(nboth) >= SHARED * real(nall), 'the two routes refine the same directions; '//trim(label))
+        call assert_true(abs(ntrue(1) - ntrue(2)) <= 1, 'the planted reference is refined on both alike; '//trim(label))
+        call compare_fill_results(cpu, team, ndiff)
+        call assert_true(all(ndiff == 0), 'the host''s seeds are the same at a team and in two batches; '//trim(label))
+        call kill_fill_result(cpu)
+        call kill_fill_result(team)
+        call kill_fill_result(dev)
+        deallocate(bench)
+    end subroutine test_view_seeds
 
     ! A neighbourhood route's fill on the matching device (walk: a stochastic mode without shifts; otherwise the
     ! state or the cone mode on the map path). On the stand-in against the host's fill: the stochastic modes keep
@@ -183,10 +233,9 @@ contains
 
     ! The fill on the matching device's stand-in against the block fill, on the small harness with planted
     ! particles. A row no search touched is the block fill's: its loss within float32, its drawn rotation but for
-    ! the changed-draw rule. The searches differ by design and synthetic particles do not judge a shift search's
-    ! losses: the best pair must be the planted reference for no fewer particles than the block fill's, and on the
-    ! window worse by a nat for no more particles than better. The counts by kind are printed (the disk's lattice
-    ! is coarser than the block fill's). A loss times the particle's temperature is in nats
+    ! the changed-draw rule. Both screen the same pairs on the same lattices and bands, and refine them by different
+    ! means: on the window the best pairs are a nat apart, either way, for few particles, and the planted reference is
+    ! the best pair equally often. The counts by kind are printed. A loss times the particle's temperature is in nats
     subroutine test_flow_fill_standin( nstates, nspace, nptcls, l_judge )
         integer, intent(in) :: nstates, nspace, nptcls
         logical, intent(in) :: l_judge ! the particles are many enough for the counts to be compared
@@ -251,8 +300,8 @@ contains
             &'a row no search touched has the block fill''s drawn rotation but for the changed-draw rule; '//trim(label))
         call assert_true(dble(worst) <= CLOSE_TOL, 'and its loss within float32; '//trim(label))
         if( l_judge )then
-            call assert_true(nworse(1) <= nbetter(1), 'on the window the best pair is worse by a nat for no more particles than better; '//trim(label))
-            call assert_true(ntrue(2) >= ntrue(1), 'the best pair is the planted reference for no fewer particles than the block fill''s; '//trim(label))
+            call assert_true(6 * (nworse(1) + nbetter(1)) <= nkind(1), 'on the window the best pairs are a nat apart for few particles; '//trim(label))
+            call assert_true(16 * abs(ntrue(2) - ntrue(1)) <= nptcls, 'the best pair is the planted reference equally often; '//trim(label))
         endif
         call kill_fill_result(res_cpu)
         call kill_fill_result(res_flow)

@@ -50,17 +50,19 @@ type :: eul_prob_tab
     logical                                :: post_slots_identical = .false. ! the two reference slots hold the same sections (header)
     logical                                :: post_has_halves      = .false. ! the real halves are loaded beside the references (header)
     integer                                :: post_ref_offset      = 0       ! the diagnostic model's first reference minus one: the full production model's size nspace*nstates (not nrefs, which counts the active states only)
-    integer                                :: nptcls                         ! size of pinds array
-    integer                                :: nstates                        ! states number
-    integer                                :: nrefs                          ! reference number
-    type(prob_fill_profile)                :: fill_profile                   ! accumulated cost record of fill_tab_range (bench file)
-    type(prob_insert_table)                :: insert_tab                     ! the weighted insertion's extra poses of the assignment (topk > 1)
-    type(prob_insert_cone)                 :: insert_cone                    ! the weighted insertion's cone about the committed pose (set_insert_cone; unset: no extras)
-    type(rnd_key)                          :: rnd_scope                      ! the keyed draws' scope of the iteration (prob_rnd_scope), taken at every fill and assignment
-    integer                                :: projs_ns_model     = 0         ! the iteration's refined-reference budget (calc_num2sample), set by the fill's caller
-    real                                   :: sigma2_prior_model = 0.        ! the iteration's shift prior variance per axis (shift_prior_sigma2), set by the fill's caller
-    logical                                :: l_model_set        = .false.   ! set_iteration_model called
+    integer                                :: nptcls       ! size of pinds array
+    integer                                :: nstates      ! states number
+    integer                                :: nrefs        ! reference number
+    type(prob_fill_profile)                :: fill_profile ! accumulated cost record of fill_tab_range (bench file)
+    type(prob_insert_table)                :: insert_tab   ! the weighted insertion's extra poses of the assignment (topk > 1)
+    type(prob_insert_cone)                 :: insert_cone  ! the weighted insertion's cone about the committed pose (set_insert_cone; unset: no extras)
+    type(rnd_key)                          :: rnd_scope    ! the keyed draws' scope of the iteration (prob_rnd_scope), taken at every fill and assignment
+    integer                                :: projs_ns_model     = 0                   ! the iteration's refined-reference budget (calc_num2sample), set by the fill's caller
+    real                                   :: sigma2_prior_model = 0.                  ! the iteration's shift prior variance per axis (shift_prior_sigma2), set by the fill's caller
+    logical                                :: l_model_set        = .false.             ! set_iteration_model called
     real                                   :: state_cut          = PFTC_STATE_CUT_NATS ! the dense fill's margin in nats behind which a state is screened no further than its probe (0: none)
+    logical                                :: l_centre_first     = .true.              ! a particle not yet centred is screened on the centring lattice before its window
+    logical                                :: l_keep_fits        = .false.             ! the block fill keeps every fitted pair, and the rows their drawn entries
     ! the batch's rows, kept by the fill for the batch's own selection
     type(prob_dense_entry),    allocatable :: batch_rows(:,:)         ! (nrefs, i_first:i_last) the batch's rows
     type(prob_refined_entry),  allocatable :: batch_refined(:,:)      ! (max(1,projs_ns), i_first:i_last) its refined entries

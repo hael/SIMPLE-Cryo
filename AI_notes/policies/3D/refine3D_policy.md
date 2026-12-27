@@ -518,12 +518,14 @@ before evaluating candidates:
   shift seed. It is consequently also the zero-shift default for this mode.
 
 *What each compute route scores in these modes* (`mlx`, [MLX backend policy](../mlx_backend_policy.md)). The
-loss, the temperatures, the keyed draws and the assignment are the same on both routes; what differs is which
-pairs are scored and how a shift is searched.
+loss, the temperatures, the keyed draws and the assignment are the same on both routes, and so are the pairs, the
+lattices and the bands of the dense table and of the `state` mode under `cont_view`: there the routes differ only in
+how the best screened pairs are refined. In the other rows of the table they differ in which pairs are scored.
 
 | Mode | CPU route | GPU route (the matching device) |
 | --- | --- | --- |
-| `state`, shifts on the map path | every state's subspace representatives; then the members of the pooled cells (the top `npeaks` cells a state and the previous cell); each state's best `npeaks_inpl` refined in their cells | every reference of every state, with its keyed draw; each state's pool screened on the hexagonal lattice and its best `npeaks_inpl` fitted. No cell is left out by a coarse stage |
+| `state` under `cont_view`, shifts on the map path (stages 6 to 8 of `solve3D`) | the dense table's stages (`fill_tab_blocks_range`): every direction of every state scored, each state's pool screened, its best `npeaks_inpl` refined; `npeaks` does not act | the same pairs, screened on the same lattice and band, the best `npeaks_inpl` fitted; both routes keep the candidates by one rule (`keep_matched`) |
+| `state`, shifts on the map path, without `cont_view` | every state's subspace representatives; then the members of the pooled cells (the top `npeaks` cells a state and the previous cell); each state's best `npeaks_inpl` refined in their cells | every reference of every state, with its keyed draw; each state's pool screened on the hexagonal lattice and its best `npeaks_inpl` fitted. No cell is left out by a coarse stage |
 | `geom`, shifts on the map path, without `cont_view` | the references inside the particle's cone, as above | the same references: one outside the cone gets no row and no place in the pool; screen and fit as above |
 | `shc`, `snhc` without shifts | the references the keyed walk reaches before its stop rule, one at a time | every reference scored at once, with its least loss; the host walks the same keyed order with the same stop rule over those rows and keeps the same references |
 | `shc`, `snhc` with shifts; `state` and `geom` with `shift_sigma=0`; any mode with `objfun=cc`; `geom` under `cont_view` (it scores nothing: its seeds are geometric) | as described above | the CPU route's code |
@@ -714,6 +716,11 @@ dense (`process_particle_with_map`) and neighbourhood (`refine_best_neighbors`) 
   (`SHIFTMAP_WINDOW`, radius `trs`, no prior), the stage's search object, so the
   previous reference's seed, its shifted-particle bank and the 5 x 5 lattice at
   every rotation retire wherever the key runs (Phase 4); `shift_sigma=0` keeps them;
+- the lattices of the two screens, where the pairs are screened in blocks (the dense table, and the `state` mode
+  under `cont_view`): the matching device's hexagonal lattices of shifts (`match_shift_lattices`), not the radii
+  and angles of the coarse maps. The disk screens on half the band; the window on the band `match_screen_shell`
+  gives for its radius, since half the band ranks its candidates too coarsely. The first centring's step
+  (`SHIFTMAP_CENTRE`), the 2D tables and the fills that search one pair at a time keep the coarse maps;
 - the first centring in the dense table (2026-12-13): a particle not yet centred (the sentinel) is screened
   in two steps where the stage has a centring band, the band whose lattice step (a quarter of its
   wavelength) is the window's radius, `ceiling(box / (4 trs))`, when that is below the screen's
@@ -1375,8 +1382,9 @@ spacing. The solver also needs a padded B-spline reference for each state and ha
   increment; the same seeds serve every active state. When a local angular bound contains no grid
   direction, its nearest direction is the one seed. A
   particle-specific mirror cone keeps its strict cutoff.
-- **Image-scored seeds.** `prob_neigh_mode=state` scores the coarse bank and
-  uses the ordinary per-state neighborhood and shift search. The seeds of an
+- **Image-scored seeds.** `prob_neigh_mode=state` scores every direction and
+  screens and refines each state's best as the dense table does, on either
+  route; without shifts it scores the coarse bank. The seeds of an
   active state are up to `topk` of its best shift-refined entries; with fixed
   shifts, its best image-scored entries.
 - **One solve per state.** One seed per active state is solved. It is a keyed

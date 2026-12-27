@@ -108,6 +108,8 @@ end type shiftmap_cache
 type shiftrows_geom
     integer               :: nsh    = 0, nkb = 0    ! distinct shifts; shells of the map's band (kfromto(1)..kstop)
     integer               :: nrho   = 0, nalpha = 0 ! the map's lattice the shifts were taken from
+    integer               :: kstop     = 0          ! the band's last shell
+    logical               :: l_lattice = .false.    ! the shifts and the band are a given lattice's, not the map's
     real(sp), allocatable :: sh(:,:)                ! (2, nsh) the shifts, in pixels
     real(dp), allocatable :: rho2(:)                ! (nsh) their squared magnitudes
     real(dp), allocatable :: logarea(:)             ! (nsh) the log area of one of the map's cells at the shift
@@ -292,6 +294,7 @@ type :: polarft_calc
     procedure          :: get_pdim_interp
     procedure          :: get_pdim_srch
     procedure          :: get_kfromto
+    procedure          :: get_shift_box
     procedure          :: get_pftsz
     procedure          :: get_rot
     procedure          :: get_roind
@@ -562,6 +565,10 @@ interface
         class(polarft_calc), intent(in) :: self
         integer :: kfromto(2)
     end function get_kfromto
+
+    module pure integer function get_shift_box(self)
+        class(polarft_calc), intent(in) :: self
+    end function get_shift_box
 
     module pure integer function get_pftsz(self)
         class(polarft_calc), intent(in) :: self
@@ -1278,9 +1285,10 @@ interface
 
     ! ===== SHIFT ROWS: simple_polarft_shiftrows.f90
 
-    module subroutine setup_shiftrows( self, imap )
-        class(polarft_calc), intent(inout) :: self
-        integer,             intent(in)    :: imap
+    module subroutine setup_shiftrows( self, imap, lattice )
+        class(polarft_calc),                intent(inout) :: self
+        integer,                            intent(in)    :: imap
+        type(pftc_shift_lattice), optional, intent(in)    :: lattice
     end subroutine setup_shiftrows
 
     module subroutine kill_shiftrows( self )

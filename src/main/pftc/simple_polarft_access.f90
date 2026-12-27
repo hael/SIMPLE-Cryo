@@ -49,6 +49,12 @@ contains
         kfromto = [self%kfromto(1),self%kfromto(2)]
     end function get_kfromto
 
+    ! the box of a shift's phase, 2 pi a pixel over it: the particles' own box, whatever the references are cropped to
+    module pure integer function get_shift_box(self)
+        class(polarft_calc), intent(in) :: self
+        get_shift_box = self%ldim(1)
+    end function get_shift_box
+
     module pure integer function get_pftsz(self)
         class(polarft_calc), intent(in) :: self
         get_pftsz = self%pftsz

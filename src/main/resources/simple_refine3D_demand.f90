@@ -610,6 +610,7 @@ contains
         &held, part_cpu, part_gpu, master, assembly )
         use simple_defs,            only: BATCHTHRSZ
         use simple_rec_trail_store, only: rec_trail_half_bytes
+        use simple_matcher_memory,  only: matcher_map_rows
         class(parameters), intent(in)    :: params
         integer,           intent(in)    :: nptcls_part, team, nlanes
         logical,           intent(in)    :: l_gpu, l_master_gpu, l_lanes
@@ -619,20 +620,21 @@ contains
         class(demand),     intent(inout) :: part_cpu, part_gpu, master, assembly
         integer(int64) :: chains, held_cpu, held_gpu
         integer        :: batch, nbatches, nchains
-        logical        :: l_neigh
+        logical        :: l_neigh, l_rows
         batch    = max(1, min(nptcls_part, team * BATCHTHRSZ))
         nbatches = (nptcls_part + batch - 1) / batch
         l_neigh  = trim(params%refine) == 'prob_neigh'
+        l_rows   = matcher_map_rows(params, trim(params%refine))
         held_cpu = 0_int64
         held_gpu = 0_int64
         if( l_process )then
             held_cpu = lane_held_bytes(params%nptcls, .false., shares_host)
             held_gpu = lane_held_bytes(params%nptcls, l_gpu, shares_host)
         endif
-        call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, .not. l_neigh, .not. l_neigh, &
+        call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, .not. l_neigh, l_rows, &
             &params%box_crop < params%box, .false., 0_int64, held_cpu, .false., part_cpu)
         ! a GPU part matches, prepares and inserts on the card, from the spectra its host memory keeps
-        call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, .not. l_neigh, .not. l_neigh, &
+        call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, .not. l_neigh, l_rows, &
             &params%box_crop < params%box, l_gpu, 0_int64, held_gpu, l_gpu, part_gpu)
         call refine3D_master_demand(params, params%nptcls, l_master_gpu, params%l_trail_rec, .false., held, master)
         call assembly%new('state assembly')

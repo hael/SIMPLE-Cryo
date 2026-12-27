@@ -105,7 +105,10 @@ One iteration:
    - `prob_neigh`: the table is restricted, per particle, to a neighborhood,
      and the particle draws from the posterior over the candidates it scored.
      In `state` mode (the default) the coarse representatives are scored and
-     the best `npeaks` cells, pooled across states, form the neighborhood;
+     the best `npeaks` cells, pooled across states, form the neighborhood
+     (where the drawn pose is then refined continuously, as in the last stages
+     of `solve3D`, every direction is scored and the most likely ones are
+     searched, as in `prob`);
      in `geom` mode it is every direction within `athres_cont` (default 10
      degrees, the bound of `cont`) of the previous one, the same for every
      state; the cells only prefilter that cone. The `shc` and `snhc` modes use no cells: they

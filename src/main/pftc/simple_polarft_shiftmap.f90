@@ -11,6 +11,7 @@
 ! the shell products as interleaved reals (2 nrots x shells) times the Bessel-weighted shell weights (shells x
 ! magnitudes); a call's shape depends only on the map, so a pair's map depends on neither the team nor its neighbours.
 submodule (simple_polarft_calc) simple_polarft_shiftmap
+use simple_defs_pftc,      only: PFTC_SCREEN_SPACING, PFTC_SCREEN_MIN_SHIFTS
 use simple_linalg,         only: sgemm, SGEMM_ONE_THREAD_MNK
 use simple_polar_shiftmap, only: shiftmap_harmonic_order, shiftmap_ndirections
 use simple_math,           only: exp_neg_array, sum_compensated, cumsum_compensated
@@ -174,20 +175,22 @@ contains
         real(dp), intent(in) :: radius_px, radius_win
         logical,  intent(in) :: l_rows
         integer(int64) :: nbytes
-        integer        :: k_joint, k_centre
-        k_joint = joint_screen_band(kfromto)
-        nbytes  = map_work_bytes(k_joint, radius_px) + map_work_bytes(k_joint, radius_win)
+        integer        :: k_joint, k_centre, k_window
+        k_joint  = joint_screen_band(kfromto)
+        k_window = match_screen_shell(kfromto, box, real(radius_win))
+        nbytes   = map_work_bytes(k_joint, radius_px, k_joint) + map_work_bytes(k_joint, radius_win, k_window)
         if( l_rows )then
             k_centre = centre_band(kfromto, box, radius_win)
-            if( k_centre < k_joint ) nbytes = nbytes + map_work_bytes(k_centre, radius_px)
+            if( k_centre < k_joint ) nbytes = nbytes + map_work_bytes(k_centre, radius_px, 0)
         endif
         nbytes = int(max(1,nthreads),int64) * nbytes
 
     contains
 
-        ! one thread's work of one map: new_shiftmap's arrays and, with rows, setup_shiftrows'
-        pure integer(int64) function map_work_bytes( kstop, radius ) result( b )
-            integer,  intent(in) :: kstop
+        ! one thread's work of one map: new_shiftmap's arrays and, with rows, setup_shiftrows': those of the matching
+        ! device's lattice on the band ending at klat, or the map's own (klat 0)
+        pure integer(int64) function map_work_bytes( kstop, radius, klat ) result( b )
+            integer,  intent(in) :: kstop, klat
             real(dp), intent(in) :: radius
             real(dp)       :: step
             integer(int64) :: nrots, nkb, nr, na, nh, nm, nsh, npad, n1
@@ -208,6 +211,10 @@ contains
                 &4_int64*nm + 8_int64*nrots*na + 4_int64*na*nrots*nr + 16_int64*na*nr + 8_int64*nh*nrots*nr + 4_int64*na*nrots*nr
             if( .not. l_rows ) return
             nsh  = 1_int64 + (nr - 1_int64) * na
+            if( klat > 0 )then
+                nkb = int(klat - kfromto(1) + 1,int64)
+                nsh = int(max(PFTC_SCREEN_MIN_SHIFTS, hex_shift_count(PFTC_SCREEN_SPACING * real(box) / real(klat), real(radius))),int64)
+            endif
             npad = int(PFTC_BLOCK_NB,int64) * ((nsh + int(PFTC_BLOCK_NB,int64) - 1_int64) / int(PFTC_BLOCK_NB,int64))
             n1   = int(pftsz + 1,int64)
             ! copies, bank, rtile, rowv and roww, acc
