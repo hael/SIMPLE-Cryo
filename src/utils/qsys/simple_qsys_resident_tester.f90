@@ -11,7 +11,7 @@ use simple_defs,                   only: CWD_GLOB
 use simple_qsys_resident_frame,    only: DECODE_BAD_SIZE, DECODE_BAD_KIND, DECODE_BAD_FIELD
 use simple_defs_qsys,              only: RESIDENT_MAX_COMMAND_CHARS, RESIDENT_MAX_COMMAND_ARGS, RESIDENT_SHUTDOWN_DEADLINE_MS,&
     &RESIDENT_FRAME_JOB, RESIDENT_FRAME_REST, RESIDENT_FRAME_STOP, RESIDENT_JOB_OK, RESIDENT_JOB_REJECTED, RESIDENT_JOB_UNDECLARED,&
-    &RESIDENT_ORPHAN_EXIT_CODE, RESIDENT_PART_LOG_FBODY
+    &RESIDENT_ORPHAN_EXIT_CODE, RESIDENT_PART_LOG_FBODY, RESIDENT_FRAME_RESTED
 use simple_string_utils,           only: int2str, int2str_pad, posix_quote
 use simple_syslib,                 only: self_exe_path, allowed_cpus, cpu_list, file_exists, exec_cmdline, simple_getcwd,&
     &get_process_id, simple_mkdir, simple_rmdir, simple_chmod, del_file
@@ -41,6 +41,8 @@ integer, parameter :: NDEALT      = 3     ! the dealt jobs of a round: lane 1 ta
 integer, parameter :: IDLE_MS     = 300   ! how long a free lane is watched for a job that is not its own
 integer, parameter :: WAIT_MS     = 60000 ! the longest the supervisor waits for one event of a case
 integer, parameter :: MARKER_US   = 10000 ! between two looks for a marker
+integer, parameter :: REST_US     = 20000 ! how long a fixture lane takes to rest
+integer, parameter :: REST_OUT_MS = 50    ! the wait for lanes that do not answer a run's end
 ! the exchange cases: a part's contribution, its two fields, and the masters' scenarios
 integer, parameter :: PX_FAMILY = 9, PX_NELEM = 4096, PX_F_VAL = 1, PX_F_N = 2
 integer, parameter :: PX_CARRIERS = 1, PX_ONE_PASS = 2, PX_FAMILIES = 3
@@ -87,6 +89,7 @@ contains
         call test_schedule_without_lanes()
         call test_repeated_stop()
         call test_layout_of_the_pool()
+        call test_rest_is_answered()
         call test_forget()
         call test_allowed_cpus()
         call test_even_lanes()
@@ -201,6 +204,10 @@ contains
         call a%new_stop()
         call assert_int(DECODE_OK, b%decode(a%encode()), 'STOP decodes')
         call assert_int(RESIDENT_FRAME_STOP, b%get_kind(), 'as STOP')
+        call a%new_rested()
+        call assert_int(DECODE_OK, b%decode(a%encode()), 'RESTED decodes')
+        call assert_int(RESIDENT_FRAME_RESTED, b%get_kind(), 'as RESTED')
+        call assert_int(DECODE_BAD_SIZE, b%decode(a%encode()//'x'), 'and not with a byte more')
         call assert_int(DECODE_BAD_KIND, b%decode(transfer(99, 'abcd')), 'an unknown kind does not decode')
         call assert_int(DECODE_BAD_SIZE, b%decode('ab'), 'nor a payload shorter than a kind')
         call a%kill()
@@ -336,7 +343,7 @@ contains
         call pool%set_layout(NLANES, ok, nthr=3)
         call assert_false(ok, 'the layout does not change while a lane runs a part')
         call assert_int(1, pool%get_nlanes(), 'and stays what it was')
-        call pool%rest()
+        call pool%rest(0)
         do i = 1, NLANES
             call lane_in(i)%new(int(lane_ends(1,i)), -1, RESIDENT_MAX_FRAME_BYTES)
         enddo
@@ -352,6 +359,44 @@ contains
         call assert_false(pool%runs(argv), 'from another')
         call close_fake(pool, lane_ends, lane_out)
     end subroutine test_layout_of_the_pool
+
+    ! a run's end takes the idle lanes' answers before it returns; one that does not come ends the wait at its time
+    ! and is taken when it comes, the lane working meanwhile; an answer to no REST fails the lane
+    subroutine test_rest_is_answered()
+        type(qsys_resident)       :: pool
+        type(framed_pipe)         :: lane_out(NLANES)
+        type(qsys_resident_frame) :: rested, done
+        integer(c_int)            :: lane_ends(2, NLANES)
+        integer(int64)            :: t0
+        integer                   :: i, kind, ilane
+        write(*,'(A)') 'test_rest_is_answered'
+        call fake_pool(pool, lane_ends, lane_out)
+        call rested%new_rested()
+        do i = 1, NLANES
+            call assert_int(SEND_OK, lane_out(i)%send_frame(rested%encode()), 'lane '//int2str(i)//' answers')
+        enddo
+        t0 = monotonic_ns()
+        call pool%rest(WAIT_MS)
+        call assert_true(monotonic_ns() - t0 < int(WAIT_MS, int64) * 500000_int64, 'a run''s end returns once every lane answered')
+        call assert_true(all(pool%slots(:)%nresting == 0), 'with every answer taken')
+        t0 = monotonic_ns()
+        call pool%rest(REST_OUT_MS)
+        call assert_true(monotonic_ns() - t0 >= int(REST_OUT_MS, int64) * 1000000_int64, 'it waits its time for lanes that do not')
+        call assert_true(all(pool%slots(:)%nresting == 1), 'which owe their answers')
+        call assert_true(pool%dispatch(1, 1_int64, 1, '', 'prg=x', .false., 0_int64), 'a lane that owes one takes a part')
+        call assert_int(SEND_OK, lane_out(1)%send_frame(rested%encode()), 'answers late')
+        call send_done(lane_out(1), 1_int64, 1)
+        call pool%wait_event(0, kind, ilane, done)
+        call assert_true(kind == RESIDENT_EVENT_DONE .and. ilane == 1, 'and its DONE is accepted after the late answer')
+        call assert_int(0, pool%slots(1)%nresting, 'which is taken')
+        call assert_int(SEND_OK, lane_out(1)%send_frame(rested%encode()), 'a lane answers a REST it was not sent')
+        call pool%wait_event(0, kind, ilane, done)
+        call assert_true(kind == RESIDENT_EVENT_FAILED .and. ilane == 1, 'and is failed')
+        call assert_true(index(pool%get_failure(), 'answered a REST it was not sent') > 0, 'for that reason')
+        call rested%kill()
+        call done%kill()
+        call close_fake(pool, lane_ends, lane_out)
+    end subroutine test_rest_is_answered
 
     ! a pool that is forgotten closes its pipes, sends nothing and signals no process: the lane's process lives on
     subroutine test_forget()
@@ -495,9 +540,12 @@ contains
         call lane%kill()
     end function serve_resident_fixture_lane
 
-    ! what a run leaves in the lane goes at REST
+    ! what a run leaves in the lane goes at REST, which takes a while: a marker once it is done
     subroutine fixture_rest()
+        integer(c_int) :: rc
         njobs_since_rest = 0
+        rc = c_usleep(REST_US)
+        call put_marker(fixture_dir(), 'rested_'//int2str(get_process_id()), 'rested')
     end subroutine fixture_rest
 
     ! a fixture part: an enter marker (pass, part, range, pid, time), a wait while the part is held, an exit marker,
@@ -956,7 +1004,8 @@ contains
     end subroutine case_idle_eof
 
     ! runs on one pool, of two lanes, then one, three, one and three: a lane started once keeps its process, only the
-    ! missing lane is started, and each run's parts come after the REST of the run before. Lane 3 is killed while run 4
+    ! missing lane is started, each run's parts come after the REST of the run before, and a run's end returns when
+    ! its idle lanes have rested. Lane 3 is killed while run 4
     ! leaves it idle: the run does not fail, and run 5 replaces that lane alone. Every lane ends on STOP
     subroutine case_lanes_outlive_runs()
         integer, parameter :: LAYOUTS(5) = [2, 1, 3, 1, 3], NSPAWNED(5) = [2, 2, 3, 3, 4], VICTIM = 3
@@ -965,6 +1014,7 @@ contains
         type(string)              :: cwd_saved, root
         integer                   :: nfail0, irun, i, kind, ilane, state, code, pids(3), part, itry, rc
         logical                   :: ok
+        character(len=:), allocatable :: rested
         write(*,'(A)') 'case_lanes_outlive_runs'
         nfail0 = tests_failed
         pids   = 0
@@ -1006,7 +1056,13 @@ contains
                 call assert_int(pids(i), marker_int(root, 'enter_'//int2str(part), 5), 'in the lane''s process')
                 call assert_int(1, marker_int(root, 'since_rest_'//int2str(part), 1), 'which rested since the run before')
             enddo
-            call pool%rest()
+            call pool%rest(WAIT_MS)
+            do i = 1, pool%get_nstarted()
+                if( .not. pool%is_idle(i) ) cycle
+                rested = root%to_char()//'/rested_'//int2str(pool%get_lane_pid(i))
+                call assert_true(file_exists(rested), 'run '//int2str(irun)//': lane '//int2str(i)//' had rested at the run''s end')
+                call del_file(rested)
+            enddo
         enddo
         call assert_int(3, pool%get_nstarted(), 'three lanes are there at the end')
         call assert_true(pool%get_idle_footprint() > 0_int64, 'the waiting lanes'' memory is read')
@@ -1544,7 +1600,7 @@ contains
                 call px_pass(.true., PX_FAM_NELEM(ifam), 'fam'//int2str(ifam), .false., family=PX_FAM_SEQ(ifam))
                 call put_marker(self%ctl, 'fam'//int2str(ifam)//'_backing', int2str(int(pool%get_exchange_bytes())))
             enddo
-            call pool%rest()
+            call pool%rest(WAIT_MS)
             call put_marker(self%ctl, 'fam_rested', int2str(exchange_mappings(get_process_id())))
         else
             call px_pass(.true., PX_NELEM, 'pass1', .false.)
@@ -1559,7 +1615,7 @@ contains
             call ctrl%schedule_resident(pool, job, ok, failure)
             call put_marker(self%ctl, 'pass6', trim(merge('ok  ', 'fail', ok))//' '//int2str(lane_mappings()))
             call put_marker(self%ctl, 'before_rest', int2str(exchange_mappings(get_process_id())))
-            call pool%rest()
+            call pool%rest(WAIT_MS)
             call put_marker(self%ctl, 'rested', int2str(exchange_mappings(get_process_id())))
         endif
         call pool%kill()

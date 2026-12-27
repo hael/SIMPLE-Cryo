@@ -6,6 +6,7 @@ module simple_qsys_process_pool
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_error,                  only: simple_exception
 use simple_string,                 only: string
+use simple_defs_qsys,              only: RESIDENT_REST_TIMEOUT_MS
 use simple_qsys_resident,          only: qsys_resident
 implicit none
 
@@ -67,9 +68,9 @@ contains
         if( allocated(process_pool) ) process_pool_exchange_resident = process_pool%get_exchange_resident()
     end function process_pool_exchange_resident
 
-    ! a run is over: its lanes give back what it left them and wait for the next one
+    ! a run is over: its lanes give back what it left them and wait for the next one; they have when this returns
     subroutine rest_process_pool
-        if( allocated(process_pool) ) call process_pool%rest
+        if( allocated(process_pool) ) call process_pool%rest(RESIDENT_REST_TIMEOUT_MS)
     end subroutine rest_process_pool
 
     ! the program's end: every lane is stopped and reaped; harmless without a pool and when repeated

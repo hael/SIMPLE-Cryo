@@ -30,7 +30,7 @@ private
 
 integer, parameter :: LANE_EXIT_OK      = 0 ! STOP, or the master closed the JOB pipe while the lane was idle
 integer, parameter :: LANE_EXIT_USAGE   = 2 ! no '--resident <lane> <master pid>', or no channel
-integer, parameter :: LANE_EXIT_CHANNEL = 3 ! a truncated, malformed or unexpected frame, or a DONE that could not be sent
+integer, parameter :: LANE_EXIT_CHANNEL = 3 ! a truncated, malformed or unexpected frame, or a DONE or RESTED that could not be sent
 
 ! the allocation record of the JOB this lane process runs: a part reaches its JOB only through its process
 character(len=:),    allocatable, save :: job_alloc
@@ -128,7 +128,7 @@ contains
     end subroutine new
 
     ! receives JOB frames until STOP or EOF, runs each with handler and answers DONE; between two runs a REST has rest
-    ! drop what the jobs kept and gives the freed memory back, unanswered. The lane's exit status
+    ! drop what the jobs kept and gives the freed memory back, answered by RESTED once that is done. The lane's exit status
     integer function serve( self, handler, rest ) result( status )
         class(qsys_resident_lane), intent(inout) :: self
         procedure(resident_job_handler)          :: handler
@@ -156,6 +156,8 @@ contains
             if( job%get_kind() == RESIDENT_FRAME_REST )then
                 call rest()
                 rc = rest_heap()
+                call done%new_rested()
+                if( self%chan%send_frame(done%encode()) /= SEND_OK ) exit
                 cycle
             endif
             if( job%get_kind() /= RESIDENT_FRAME_JOB ) exit

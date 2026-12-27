@@ -2,8 +2,8 @@
 ! A lane is a process started with two pipes and a socket, tracked from its spawn. dispatch sends an idle lane one JOB
 ! (a shared exchange's descriptor first, on the socket); wait_event returns the next accepted DONE, once for its pass and
 ! part, or a lane's failure, after the complete frames before it. set_layout says how many lanes take parts and starts
-! only those missing; rest ends a run and retires the exchange's backing, which the pool owns. terminate sends SIGTERM
-! to every lane and SIGKILL after a grace; kill stops idle lanes in order.
+! only those missing; rest ends a run, retires the exchange's backing, which the pool owns, and waits for the idle
+! lanes' RESTED. terminate sends SIGTERM to every lane and SIGKILL after a grace; kill stops idle lanes in order.
 module simple_qsys_resident
 use, intrinsic :: iso_c_binding,   only: c_int, c_short
 use, intrinsic :: iso_fortran_env, only: int64
@@ -11,7 +11,8 @@ use simple_posix,                  only: c_close, c_kill, c_getpid, c_usleep, SI
 use simple_string,                 only: string
 use simple_string_utils,           only: int2str
 use simple_defs_qsys,              only: RESIDENT_MAX_FRAME_BYTES, RESIDENT_TERM_GRACE_MS, RESIDENT_READY_TIMEOUT_MS,&
-    &RESIDENT_SEND_TIMEOUT_MS, RESIDENT_FRAME_READY, RESIDENT_FRAME_DONE, RESIDENT_MAX_LOG_CHARS, RESIDENT_MAX_ALLOC_CHARS
+    &RESIDENT_SEND_TIMEOUT_MS, RESIDENT_FRAME_READY, RESIDENT_FRAME_DONE, RESIDENT_MAX_LOG_CHARS, RESIDENT_MAX_ALLOC_CHARS,&
+    &RESIDENT_FRAME_RESTED, RESIDENT_POLL_MS
 use simple_framed_pipe,            only: framed_pipe, FRAME_OK, FRAME_NONE, FRAME_EOF, FRAME_TRUNCATED, FRAME_BAD_LENGTH,&
     &SEND_OK, SEND_CLOSED
 use simple_qsys_resident_frame,    only: qsys_resident_frame, DECODE_OK
@@ -35,11 +36,12 @@ integer, parameter :: REAP_SLICE_US = 10000 ! between two looks at lanes that ar
 type :: resident_slot
     integer                       :: pid        = -1
     integer                       :: fd_to      = -1      ! the master writes JOB and STOP here
-    integer                       :: fd_from    = -1      ! the master reads READY and DONE here
+    integer                       :: fd_from    = -1      ! the master reads READY, DONE and RESTED here
     integer                       :: fd_x       = -1      ! the master sends a JOB's shared exchange here
     integer                       :: state      = SLOT_NONE
     integer                       :: part       = 0       ! the part it runs
     integer(int64)                :: pass_id    = 0_int64 ! the pass of that part
+    integer                       :: nresting   = 0       ! the RESTs it was sent and has not answered
     integer                       :: exit_state = 0       ! once reaped: 1 exited with exit_code, 2 killed by signal exit_code
     integer                       :: exit_code  = 0
     logical                       :: l_reaped   = .false.
@@ -467,19 +469,50 @@ contains
     end subroutine get_lane_exit
 
     ! a run is over: the shared backing is retired, every idle lane gives its freed memory back to the system and
-    ! waits for the next run. A lane that cannot be told is failed, which the next pass reports
-    subroutine rest( self )
+    ! waits for the next run. Returns when each has answered, or after timeout_ms, so that the node's memory is settled
+    ! for whoever reads it next. A lane that cannot be told is failed, which the next pass reports
+    subroutine rest( self, timeout_ms )
         class(qsys_resident), intent(inout) :: self
+        integer,              intent(in)    :: timeout_ms
         type(qsys_resident_frame) :: rest_frame
-        integer                   :: i
+        type(c_pollfd), allocatable :: fds(:)
+        integer,        allocatable :: map(:)
+        integer(int64) :: t_end
+        integer        :: i, n, nready, left_ms
         call self%backing%kill()
         if( .not. allocated(self%slots) ) return
         call rest_frame%new_rest()
         do i = 1, size(self%slots)
             if( self%slots(i)%state /= SLOT_IDLE ) cycle
-            if( self%slots(i)%chan%send_frame(rest_frame%encode()) /= SEND_OK ) call self%fail_slot(i, 'is gone while idle')
+            if( self%slots(i)%chan%send_frame(rest_frame%encode()) == SEND_OK )then
+                self%slots(i)%nresting = self%slots(i)%nresting + 1
+            else
+                call self%fail_slot(i, 'is gone while idle')
+            endif
         enddo
         call rest_frame%kill()
+        t_end = monotonic_ns() + int(timeout_ms, int64) * 1000000_int64
+        allocate(fds(size(self%slots)), map(size(self%slots)))
+        do
+            n = 0
+            do i = 1, size(self%slots)
+                if( self%slots(i)%state /= SLOT_IDLE .or. self%slots(i)%nresting < 1 ) cycle
+                n = n + 1
+                fds(n)%fd = int(self%slots(i)%fd_from, c_int)
+                map(n)    = i
+            enddo
+            if( n == 0 ) exit
+            left_ms = int((t_end - monotonic_ns()) / 1000000_int64)
+            if( left_ms <= 0 ) exit
+            call poll_fds(fds, n, min(left_ms, RESIDENT_POLL_MS), nready)
+            do i = 1, n
+                if( iand(fds(i)%revents, ior(ior(POLLIN, POLLHUP), ior(POLLERR, POLLNVAL))) /= 0_c_short )then
+                    call self%drain(map(i))
+                endif
+            enddo
+            ! a lane that ended while another process still holds its pipe sends no end of file
+            if( nready <= 0 ) call self%check_alive()
+        enddo
     end subroutine rest
 
     ! In a forked child: the lanes and the shared backing are the parent's. This process's copies of the pipes,
@@ -603,6 +636,7 @@ contains
         self%slots(ilane)%fd_from = int(from_lane(1))
         self%slots(ilane)%fd_x    = int(xsock(1))
         self%slots(ilane)%state   = SLOT_STARTING
+        self%slots(ilane)%nresting = 0
         rc = fd_set_nonblock(to_lane(2),   1_c_int)
         rc = fd_set_nonblock(from_lane(1), 1_c_int)
         call self%slots(ilane)%chan%new(int(from_lane(1)), int(to_lane(2)), RESIDENT_MAX_FRAME_BYTES, no_sigpipe=.true.)
@@ -682,8 +716,16 @@ contains
                         call self%fail_slot(ilane, 'sent a malformed frame')
                         return
                     endif
+                    if( frame%get_kind() == RESIDENT_FRAME_RESTED )then
+                        if( self%slots(ilane)%nresting < 1 )then
+                            call self%fail_slot(ilane, 'answered a REST it was not sent')
+                            return
+                        endif
+                        self%slots(ilane)%nresting = self%slots(ilane)%nresting - 1
+                        cycle
+                    endif
                     if( frame%get_kind() /= RESIDENT_FRAME_DONE )then
-                        call self%fail_slot(ilane, 'sent a frame other than DONE')
+                        call self%fail_slot(ilane, 'sent a frame other than DONE or RESTED')
                         return
                     endif
                     if( self%slots(ilane)%state == SLOT_BUSY .and. frame%get_pass_id() == self%slots(ilane)%pass_id&

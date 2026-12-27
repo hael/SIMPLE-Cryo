@@ -387,3 +387,4 @@ Timed on a free M5 afterwards, the planned TRPV1 run takes 80.3 and 80.9 s on tw
 88 s in section 14. Two other runs took 89.7 and 89.3 s on one lane of 30: the second stage's plan saw 39.7 and 39.9 GB
 where the others saw 63.8 to 64.1 GB, because the lanes of the first stage had not yet given their memory back when
 the node was surveyed. The grant order was timed in the same block (`particle_store.md`): the cache first stays.
+The lanes now answer a run's end and the pool waits for them: six runs of six then planned two lanes.

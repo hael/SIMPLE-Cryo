@@ -61,9 +61,15 @@ no time below is a timing).
   cache 6.3 GB less. The particle records are `a6b183cc` in all eight runs.
 - The lane charged 0.7 GB more costs TRPV1 no lane: the plan gives two lanes of 15 where it sees the machine
   (63.8 to 64.1 GB). In two of the four runs with the cache first, the plan of the second stage saw 39.7 and 39.9 GB
-  and gave one lane of 30 for its five iterations (89.7 and 89.3 s). The lanes of the stage before are told to rest and
-  do not answer, so the next stage's survey can read the node's memory in use before they have given theirs back and
-  their footprint after. This is in origin's version too and is not mended here.
+  and gave one lane of 30 for its five iterations (89.7 and 89.3 s). The lanes of the stage before were told to rest and
+  did not answer, so the next stage's survey could read the node's memory in use before they had given theirs back and
+  their footprint after. Origin's version has this too.
+- Mended the same day: a lane answers REST with RESTED once it has given its memory back, and the pool's `rest` waits
+  for the idle lanes' answers (`RESIDENT_REST_TIMEOUT_MS`, 10 s; a late answer is taken when it comes). Six planned
+  TRPV1 runs of six then gave two lanes of 15, the plan seeing 63.6 to 63.8 GB, records `a6b183cc`. The wait is 26 to
+  44 ms, four times a run. With the wait cut out, three checks of `qsys resident` and the new check of the
+  `resident lanes` cases fail. The six runs took 84.5 to 86.6 s with a system indexing service on three cores, so
+  they are no timing.
 - Not run: Debug, a build without MLX, Linux, CUDA, several states, a queue system.
 
 ## The decision of 2026-12-26

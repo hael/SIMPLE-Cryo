@@ -49,7 +49,7 @@ share (`ptcl_store_budget`, "The particle store" below). Only the whole-run caps
 | `allocation_record` | Carry the allocation as text in the resident lane's JOB. |
 | `simple_resource_records` | Write the `RESOURCES` bench records. |
 | `qsys_lanes` | Describe the controller's lanes as data independent of the GPU and workload. |
-| `simple_qsys_process_pool` | Lend the process's resident lanes to each queue until program end. Grow by missing lanes, leave surplus lanes idle, then have the lanes rest: they return freed heap and drop retained particle spectra, except those of a `refine2D` run (`particle_read_path_policy.md`). PIDs persist. |
+| `simple_qsys_process_pool` | Lend the process's resident lanes to each queue until program end. Grow by missing lanes, leave surplus lanes idle, then have the lanes rest: they return freed heap and drop retained particle spectra, except those of a `refine2D` run (`particle_read_path_policy.md`), and answer when they have. The pool waits for the answers, at most 10 s, so the next survey reads settled memory. PIDs persist. |
 
 `simple_defs_resources` owns host reserve, safety factors, headroom, parts per lane and minimum team.
 `gpu_runtime_reserve` in `simple_gpu_budget` owns the per-process reserve of 4 GiB on shared memory
