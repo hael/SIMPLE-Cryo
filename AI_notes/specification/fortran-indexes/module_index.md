@@ -716,6 +716,7 @@ Private symbols:
 - `new` — subroutine
 - `read_part` — subroutine
 - `read_text` — subroutine
+- `store_bytes` — function
 - `to_text` — function
 
 ---
@@ -5305,6 +5306,7 @@ Uses:
 - `simple_stream_watcher`
 - `simple_string_tester`
 - `simple_sym_tester`
+- `simple_symanalyzer`
 - `simple_syslib_tester`
 - `simple_test_dispatch_tester`
 - `simple_test_mask_metrics_fixture_tester`
@@ -7609,6 +7611,7 @@ Private symbols:
 - `test_flow_fill_standin` — subroutine
 - `test_neigh_match` — subroutine
 - `test_states_behind` — subroutine
+- `test_view_seeds` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `test_neigh_match::new_bench` — subroutine
@@ -7902,13 +7905,16 @@ Private symbols:
 - `estimate_shift_seed` — subroutine
 - `eval_ws` — type
 - `fill_batch_views` — subroutine
+- `fill_tab_blocks_range` — subroutine
 - `fill_tab_match_range` — subroutine
 - `fill_tab_neigh_range` — subroutine
 - `fill_tab_stoch_range` — subroutine
 - `fill_tab_subspace_range` — subroutine
+- `fits_per_state` — function
 - `get_particle_context` — subroutine
 - `init_eval_stoch_ws` — subroutine
 - `init_eval_subspace_ws` — subroutine
+- `keep_matched` — subroutine
 - `kill_batch_views` — subroutine
 - `kill_neigh` — subroutine
 - `load_match` — subroutine
@@ -16094,6 +16100,7 @@ Public symbols:
 - `master_threads` — function
 - `ptcl_buffer_budget` — function
 - `ptcl_buffer_share` — function
+- `ptcl_store_budget` — function
 - `set_master_threads` — subroutine
 
 ---
@@ -16300,6 +16307,7 @@ Public symbols:
 - `matcher_card_batch` — function
 - `matcher_card_most` — function
 - `matcher_cut_batch` — function
+- `matcher_map_rows` — function
 - `matcher_memory_terms` — subroutine
 - `matcher_shiftmap_bytes` — function
 
@@ -16388,6 +16396,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `fill_pass_spectra::crop_in_region` — subroutine
+- `fill_pass_spectra::expect_others` — subroutine
 
 ---
 ## Module: simple_matcher_ptcl_io
@@ -16418,6 +16427,7 @@ Public symbols:
 - `killimgbatch` — subroutine
 - `open_spectra` — function
 - `pass_buffer_bytes` — function
+- `pass_buffer_fit` — function
 - `pass_buffer_need_bytes` — function
 - `pass_buffer_status_name` — function
 - `pass_team` — function
@@ -16436,7 +16446,7 @@ Public symbols:
 - `rest_kept_spectra` — subroutine
 - `run_all_matcher_ptcl_io_tests` — subroutine
 - `run_all_matcher_ptcl_io_tests` — subroutine
-- `spectra_open` — function
+- `spectra_hold` — function
 - `take_records` — function
 - `wake_kept_spectra` — subroutine
 - `write_mem_bench_context` — subroutine
@@ -16452,6 +16462,7 @@ Private symbols:
 - `read_imgbatch_3` — subroutine
 - `read_ptcl_batch` — subroutine
 - `release_slab` — subroutine
+- `test_buffer_in_part` — subroutine
 - `test_imgbatch_bytes` — subroutine
 - `test_spectra_between_runs` — subroutine
 
@@ -21690,6 +21701,8 @@ Private symbols:
 - `get_roind` — function
 - `get_rot` — function
 - `get_rot` — function
+- `get_shift_box` — function
+- `get_shift_box` — function
 - `get_shiftmap_profile` — subroutine
 - `get_shiftmap_profile` — subroutine
 - `get_shiftrows_profile` — subroutine
@@ -23666,6 +23679,7 @@ Uses:
 Public symbols:
 - `ptcl_spectra` — type
 - `ptcl_spectra_bytes` — function
+- `ptcl_spectra_fit` — function
 - `ptcl_spectra_key` — type
 - `run_all_ptcl_spectra_tests` — subroutine
 - `run_all_ptcl_spectra_tests` — subroutine
@@ -24210,6 +24224,7 @@ Files:
 
 Uses:
 - `iso_fortran_env`
+- `simple_defs_qsys`
 - `simple_error`
 - `simple_qsys_resident`
 - `simple_string`
@@ -24388,6 +24403,7 @@ Private symbols:
 - `test_last_done_then_hangup` — subroutine
 - `test_layout_of_the_pool` — subroutine
 - `test_repeated_stop` — subroutine
+- `test_rest_is_answered` — subroutine
 - `test_schedule_without_lanes` — subroutine
 - `wait_event` — subroutine
 
@@ -24444,6 +24460,7 @@ Private symbols:
 - `new_job` — subroutine
 - `new_ready` — subroutine
 - `new_rest` — subroutine
+- `new_rested` — subroutine
 - `new_stop` — subroutine
 
 ---
@@ -26161,7 +26178,6 @@ Public symbols:
 - `plan_refine2D` — subroutine
 - `plan_refine2D_allowed` — subroutine
 - `refine2D_exchange_room` — function
-- `refine2D_lane_held_bytes` — function
 - `refine2D_master_demand` — subroutine
 - `refine2D_part_demand` — subroutine
 
@@ -26295,6 +26311,7 @@ Uses:
 - `simple_error`
 - `simple_eul_prob_tab_utils`
 - `simple_gpu_budget`
+- `simple_matcher_gpu_ptcls`
 - `simple_matcher_memory`
 - `simple_matcher_ptcl_io`
 - `simple_math_ft`
@@ -26356,6 +26373,7 @@ Private symbols:
 - `volume_bytes` — function
 
 Local symbols (enclosing procedure scope):
+- `plan_allowed::plan_lanes` — subroutine
 - `plan_starts_allowed::rounds` — function
 
 ---
@@ -26575,12 +26593,14 @@ Uses:
 - `simple_defs`
 - `simple_error`
 - `simple_fileio`
+- `simple_oris`
 - `simple_parameters`
 - `simple_qsys_ctrl`
 - `simple_qsys_env`
 - `simple_qsys_resident_lane`
 - `simple_refine3d_demand`
 - `simple_resource_plan`
+- `simple_sp_project`
 - `simple_string`
 - `simple_string_utils`
 - `simple_syslib`
@@ -26591,6 +26611,7 @@ Public symbols:
 
 Private symbols:
 - `restore_layout_keys` — subroutine
+- `selected_ptcls` — function
 - `set_text` — subroutine
 
 ---
@@ -26986,12 +27007,14 @@ Files:
 
 Uses:
 - `iso_fortran_env`
+- `simple_gpu_budget`
 
 Public symbols:
 - `byte_charge` — function
 - `byte_product` — function
 - `byte_sum` — function
 - `demand` — type
+- `lane_held_bytes` — function
 
 Private symbols:
 - `add_demand` — subroutine
@@ -27089,11 +27112,13 @@ Private symbols:
 - `fits` — function
 - `gb` — function
 - `gpu_lanes` — function
+- `grant_spare` — subroutine
 - `headroom_bytes` — function
 - `hold_exchange` — function
 - `kill` — subroutine
 - `lane_device_bytes` — function
 - `lane_host_bytes` — function
+- `lane_store_bytes` — function
 - `lane_threads` — function
 - `lanes` — function
 - `make_case` — subroutine
@@ -27106,9 +27131,11 @@ Private symbols:
 - `refine2D_case` — subroutine
 - `refuse` — subroutine
 - `shares_host` — function
+- `store_whole` — function
 - `term_bytes` — function
 - `test_admission` — subroutine
 - `test_admission_master_device` — subroutine
+- `test_admission_released` — subroutine
 - `test_admission_sequence` — subroutine
 - `test_allocation_records` — subroutine
 - `test_capacity_overflow` — subroutine
@@ -27126,6 +27153,7 @@ Private symbols:
 - `test_match_work_cap` — subroutine
 - `test_model_cube_fit` — subroutine
 - `test_nu_bank_fit` — subroutine
+- `test_particle_store` — subroutine
 - `test_pcg_fit_agreement` — subroutine
 - `test_pcg_fit_limits` — subroutine
 - `test_pcg_measured_peaks` — subroutine
@@ -27133,6 +27161,7 @@ Private symbols:
 - `test_planned_children` — subroutine
 - `test_planned_iteration` — subroutine
 - `test_planned_large_refine2D` — subroutine
+- `test_planned_particle_counts` — subroutine
 - `test_planned_refine2D` — subroutine
 - `test_planned_starts` — subroutine
 - `test_planned_states` — subroutine
@@ -27141,6 +27170,7 @@ Private symbols:
 - `test_sharers` — subroutine
 - `test_sizes` — subroutine
 - `test_state_demand` — subroutine
+- `test_store_budget` — subroutine
 - `test_survey` — subroutine
 - `why_not` — function
 
@@ -29957,6 +29987,7 @@ Uses:
 - `simple_matcher_ptcl_io`
 - `simple_matcher_smpl_and_lplims`
 - `simple_memory_monitor`
+- `simple_node`
 - `simple_part_exchange`
 - `simple_pftc_srch_api`
 - `simple_qsys_funs`
@@ -29991,6 +30022,7 @@ Local symbols (enclosing procedure scope):
 - `refine2D_exec::batch_residuals_on_card` — subroutine
 - `refine2D_exec::begin_pipeline` — subroutine
 - `refine2D_exec::build_batch_particles_local` — subroutine
+- `refine2D_exec::card_shares_host` — function
 - `refine2D_exec::cleanup_search_state` — subroutine
 - `refine2D_exec::compute_neigh_frac` — subroutine
 - `refine2D_exec::ensure_even_odd_partition` — subroutine
@@ -30663,11 +30695,13 @@ Uses:
 - `simple_matcher_refvol_utils`
 - `simple_matcher_smpl_and_lplims`
 - `simple_memory_monitor`
+- `simple_node`
 - `simple_pftc_srch_api`
 - `simple_qsys_funs`
 - `simple_rec3d_exec`
 - `simple_refine3d_demand`
 - `simple_resource_demand`
+- `simple_resource_plan`
 - `simple_resource_records`
 - `simple_shiftmap_srch`
 - `simple_state_weight_set`
@@ -30721,6 +30755,8 @@ Private symbols:
 - `new` — subroutine
 - `on_disk_classic` — function
 - `on_disk_classic` — function
+- `pass_demand` — subroutine
+- `pass_demand` — subroutine
 - `pipeline_batch` — subroutine
 - `pipeline_batch` — subroutine
 - `prepare_particles_batches` — subroutine
@@ -30749,6 +30785,9 @@ Private symbols:
 - `write_part_resources` — subroutine
 - `write_part_resources` — subroutine
 - `write_partial_recs` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `prepare_search::set_store_budget` — subroutine
 
 ---
 ## Module: simple_strategy3D_pftc
@@ -33011,23 +33050,31 @@ Local symbols (enclosing procedure scope):
 
 Files:
 - `main/volume/simple_symanalyzer.f90`
+- `main/volume/simple_symanalyzer_tester.f90`
 
 Uses:
 - `simple_core_module_api`
+- `simple_estimate_ssnr`
 - `simple_image`
 - `simple_parameters`
 - `simple_projector`
 - `simple_simple_volinterp`
+- `simple_test_utils`
 - `simple_volpft_symsrch`
 
 Public symbols:
 - `print_subgroups` — subroutine
+- `run_all_symanalyzer_tests` — subroutine
+- `run_all_symanalyzer_tests` — subroutine
 - `symmetrize_map` — subroutine
+- `symmetry_mate_corrs` — function
 - `symmetry_tester` — subroutine
 
 Private symbols:
 - `eval_point_groups` — subroutine
+- `log_symmetry_agreement` — subroutine
 - `sym_stats` — type
+- `test_symmetry_mate_corrs` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `eval_point_groups::find_symaxis` — subroutine
@@ -35662,10 +35709,6 @@ Files:
 
 Uses:
 - `simple_core_module_api`
-- `simple_opt_factory`
-- `simple_opt_spec`
-- `simple_optimizer`
-- `simple_parameters`
 - `simple_projector`
 - `simple_test_utils`
 - `simple_volpft_corrcalc`
@@ -35676,13 +35719,17 @@ Public symbols:
 - `run_all_volpft_symsrch_tests` — subroutine
 - `volpft_srch4symaxis` — subroutine
 - `volpft_symsrch_init` — subroutine
+- `volpft_symsrch_kill` — subroutine
 
 Private symbols:
-- `opt4openMP` — type
+- `axis_rotmat` — function
+- `refine_symaxis` — subroutine
 - `test_distinct_scored_candidates` — subroutine
-- `volpft_symsrch_costfun` — function
-- `volpft_symsrch_kill` — subroutine
+- `test_refined_frame` — subroutine
 - `volpft_symsrch_scorefun` — function
+
+Local symbols (enclosing procedure scope):
+- `test_refined_frame::frame_displacement` — function
 
 ---
 ## Module: simple_volume_shape_tester
