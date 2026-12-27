@@ -1,7 +1,9 @@
 # One particle store for 2D and 3D, from thousands of particles to millions
 
-**Planned, 2026-12-25.** Written against `aba3dc8bb`, revised the same day for `f15d9159c`. Nothing built. Section 4
-holds the decisions: 7, 9 and 10 ruled by the maintainer on 2026-12-25, 8 open until Phase 5. Depends on:
+**Planned, 2026-12-25.** Written against `aba3dc8bb`, revised the same day for `f15d9159c`. Revised 2026-12-26:
+Phase 0 is measured, Phase 1 was built and dropped, and the next run builds the 2D store alone ("The decision of
+2026-12-26" below). Section 4 holds the decisions of 2026-12-25: 9 and 10 stand, 7 is withdrawn, 8 is open until Phase 5.
+Depends on:
 
 - the kept spectra of 3D (`ptcl_spectra`, validated: yes, in production on both routes);
 - resident lanes (validated: yes, the local backend);
@@ -11,9 +13,37 @@ holds the decisions: 7, 9 and 10 ruled by the maintainer on 2026-12-25, 8 open u
 It touches the matcher and the resource estimators. [part_exchange.md](part_exchange.md) edits the same strategies:
 run one after the other, not side by side.
 
-**Runs.** Phases 0 to 3 are one unattended run, `particle_store`, on the Blackwell host. Phase 4 starts in mlx-fortran
-and is a run there; Phase 5 needs Phase 4. Both are planned from the numbers of Phase 3, since the store takes away
-most of what they would speed up. The M5 half of each phase is the maintainer's and holds up no phase.
+**Runs.** The run `particle_store` on the Blackwell host did Phases 0 and 1 and ended there. The next run,
+`particle_store_2d`, does Phase 2 as the decision below shortens it. Phase 3 waits for the maintainer. Phase 4 starts in
+mlx-fortran and is a run there; Phase 5 needs Phase 4. Both are planned from the numbers of Phase 3, since the store
+takes away most of what they would speed up. The M5 half of each phase is the maintainer's and holds up no phase.
+
+## The decision of 2026-12-26
+
+The maintainer's, after Phase 1. Where it differs from sections 4, 8 and 9, it holds.
+
+Phase 1 gave one part count to a whole run and no speed worth having (section 12). It is dropped, and decision 7 with it:
+every stage plans its own count, as before. In 2D the store does not need it: `solve2D mlx=yes` changes its lanes once,
+after 6 of 36 iterations (19 to 13 on PfCRT, 19 to 14 on EmbB), so a store should be filled again about once. That is read
+from the logs and not tested. In 3D one heavy step would hold a whole run to few lanes, with several states above all: a
+short run of two states on PfCRT got 2 parts.
+
+**The goal of the next run is a measured speedup of `solve2D mlx=yes`.**
+
+1. It starts from the current master. Phase 1 is not ported. One part of it is taken, the correction of a defect:
+   `final_rec_layout` hands `ncunits` to the final reconstruction, with its test.
+2. The new base is timed first, `solve2D mlx=yes` on PfCRT and EmbB, seeds 1 to 3. The times of section 12 are of an older
+   master and are no bar.
+3. Then the smallest working 2D store, reusing the one 3D has, timed the same way.
+4. If the mean wall time is not at least 20 % below the new base's on both sets, the run stops and reports. It does not finish
+   or polish the store.
+5. If it is, the run completes Phase 2 with its identity, memory and test checks, then stops. No Phase 3.
+
+- Identity in Phase 2 is with the new base, since there is no Phase 1 to compare with.
+- 2D already holds more host memory than its charge in the base (section 12). The estimate is corrected and the numbers
+  reported; that alone is no reason to stop.
+- Runs of several states need the card's memory for their references. Before Phase 5 is started, its verdict also has to
+  require that such runs lose no lanes to particles held on the card.
 
 ## 1. The requirement
 
@@ -113,7 +143,8 @@ Fixed by the code or by a measurement:
 
 Ruled by the maintainer, 2026-12-25:
 
-7. **One part count throughout, for every job with `nparts=0`**: `refine2D`, `solve2D`, `refine3D`, `refine3D_auto`
+7. *Withdrawn 2026-12-26.* **One part count throughout, for every job with `nparts=0`**:
+   `refine2D`, `solve2D`, `refine3D`, `refine3D_auto`
    and `solve3D`. This replaces the rule that each stage plans its own count. PfCRT goes from 19 parts to 13 after
    stage 1, which moves the particles between lanes and empties most of a store.
 9. **A fixed working set in 2D above `nsample` (200,000) waits.** It changes results (section 6) and belongs to
@@ -125,7 +156,7 @@ Open:
 8. **Fewer lanes for a larger store on the card?** Six to thirteen parts ran equally fast here, and each lane costs a
    runtime reserve of 1 GiB. Decided with Phase 5, on two data sets.
 
-How 7 is carried out (proposed; a default the maintainer may veto):
+How 7 was carried out in Phase 1 (withdrawn with it):
 
 - The program that owns the run chooses the count once, before its first part, from the demands of all its stages, and
   hands it to every stage and step, the sigma2 bootstrap and the final averages or volumes included. The lanes, their
@@ -187,7 +218,7 @@ them matters.
 | Phase | Kind | Deliverable |
 | --- | --- | --- |
 | 0 | measurement | the base's times, bytes and spread; the lanes each stage fits |
-| 1 | rounding changes | one part count throughout (decision 7) |
+| 1 | rounding changes | one part count throughout (decision 7); built and dropped, 2026-12-26 |
 | 2 | identical | 2D takes the store; it outlives a stage |
 | 3 | identical | a store smaller than its pass |
 | 4 | identical | the page-locked upload, in mlx-fortran and SIMPLE |
@@ -271,6 +302,7 @@ Phases 0 to 3 are read from this table by the run's fence. Phase 4's files in ml
 | `src/main/image/simple_ptcl_prep_device.f90`, `src/main/image/mlx/simple_ptcl_prep_device_mlx.f90` | the upload; the card tier | 4, 5 |
 | `src/main/commanders/test/simple_commanders_test_class.f90` | registering a suite, if one is new | 1, 2, 3, 5 |
 | `AI_notes/policies/resources_policy.md`, `AI_notes/policies/2D/solve2D_policy.md`, `AI_notes/policies/3D/solve3D_policy.md`, `AI_notes/policies/3D/refine3D_policy.md`, `AI_notes/policies/particle_read_path_policy.md`, `AI_notes/policies/mlx_backend_policy.md`, `AI_notes/policies/test_environment_policy.md` | the contract as it lands | 1, 2, 3, 4, 5 |
+| `src/main/refine3D/simple_final_rec.f90`, `src/main/solve/simple_solve3D_reseed_tester.f90` | the final's `ncunits` and its test, taken from Phase 1 | 2 |
 | `docs/guides/project_workflows.md` | what a user sees of the part count | 1 |
 | `AI_notes/specification/` | the generated map and indexes, by their two commands only | 1, 2, 3, 4, 5 |
 
@@ -281,4 +313,219 @@ two patched sources, its build script and its runs are in `~/agent_runs/prep_pro
 
 ## 12. Progress
 
-None.
+The run's directory is `~/agent_runs/particle_store` on the Blackwell host.
+
+### Phase 0
+
+**Frozen before the runs they judge (2026-12-25 15:07).**
+
+- *Identity outputs.* What `simple_exec test=identity` compares for a one-thread workflow, with its exclusions: in the
+  run directory `*.mrc`, `*.mrcs`, `*.box`, `*.bin`, `solve3D_manifest.txt` and `*.simple`, and `*.simple` beside it. A
+  pattern a program writes nothing for is not an output of that case. A file that differs between the two base runs
+  is described and left out; nothing else is.
+- *Identity cases.* 2,114 PfCRT particles in pairs (both halves), `nparts=4 nthr=1 ncpus=1`, seed 1, `mlx=no` and `yes`:
+  `solve2D ncls=20`; the same with `nsample=1000`; `solve3D nsample=1000` with the keys of the PfCRT runs.
+- *The count for 3D.* The rule of section 4, applied to means of the wall time of `run.txt` over seeds 1 to 3, the base
+  and the counts interleaved within each seed. "The fewest lanes of any stage" is read per set, from the base's own
+  records, the children's plan included, before the first run at a count.
+- *A slowdown of the master (added 2026-12-25 17:50, after the 2D runs and before any timed 3D run or the repeat).* In
+  most runs of the base some iterations' class-average assembly and JPEG take several times their usual time, while the
+  parts' pass does not change and no outside process shows. EmbB `solve2D mlx=yes` seed 1 had it for ten iterations:
+  333 s, about 56 s of it this, against 265 and 263 s. The run is repeated once and both are reported. If the repeat is
+  free of it, Phase 1's bar takes the repeat in place of the first run, which makes the bar stricter; if not, the first
+  run stays. The rule of the 3D count is not touched by this: every one of its runs counts as it was measured.
+- *The build and the machine.* PfCRT `solve2D` within 15 % of 119 to 121 s (`mlx=yes`) and 151 to 168 s (`mlx=no`).
+
+**The build.** `e36fe75be` (the code of `f15d9159c`), mlx-fortran `bb8a7ce`, CUDA 13.0, GCC 15.3.0, 48 cores, 251 GiB,
+RTX PRO 5000 Blackwell. Fast gate 15 of 15 (`scratch/logs/build_base.log`). Frozen as `scratch/keep/installs/base`.
+All paths here are under the run's directory.
+
+**The planner on large particles** (box 336, 200 classes, 751,729 particles, `mlx=yes`; `scratch/logs/plan_large_336.txt`):
+
+| Cropped box | Card | Batch charged whole | Batch charged cut |
+| ---: | --- | --- | --- |
+| 336 | 46.4 GiB free | refused | 1 lane of 96, batch 1,860 |
+| 336 | 8 GiB | refused | refused: 24.7 GB charged at a batch of 1,627 |
+| 168 | 46.4 GiB free | 9 lanes of 10, batch 500 | the same |
+| 168 | 8 GiB | refused | refused: 13.3 GB charged at a batch of 4,800 |
+
+On the 8 GiB card the cut follows the work share alone, not the charge. Of the 24.7 GB, by hand from the size functions,
+the held batch in flight is 3.7, the match's work 4.3, the planes 1.9, the in-plane rows 0.8 and the sums 0.6; with the
+safety factor that is 12.4, and the allowance for MLX's cache is about as much again.
+
+**The lanes of each stage** (`mlx=yes`, seed 1, a copy of the base that also writes the plan of an 8 GiB card and the
+reason of every spectrum it makes; `scratch/probe_out`, `scratch/runs/probe_*`). Lanes x threads; the batch is 50 a
+thread. No batch was cut in the four runs, and at every stage, on both cards, the plan is the same with the batch charged
+whole and cut: on these sets Phase 1's correction of the 3D charge changes no lane count.
+
+| Run | Cropped box, search | Here | 8 GiB card |
+| --- | --- | ---: | ---: |
+| PfCRT 2D | 120, stage 1 | 19 x 5 | 3 x 32 |
+| | 120, from stage 2 | 13 x 7 | 1 x 96 |
+| EmbB 2D | 100, stage 1 | 19 x 5 | 4 x 24 |
+| | 100, from stage 2 | 14 x 6 | 2 x 48 |
+| PfCRT 3D | the children, 300 | 7 x 13 | 1 x 96 |
+| | 88 and 100, `prob_neigh` | 19 x 5 | 5 x 19, 3 x 32 |
+| | 108 and 120, `prob` | 10 x 9, 8 x 12 | 1 x 96 |
+| | 130, `prob`, 2,500 directions | 4 x 24 | refused |
+| | 140, 150, 160, `prob_neigh` | 6 x 16, 5 x 19, 4 x 24 | refused |
+| EmbB 3D | the children, 256 | 10 x 9 | 1 x 96 |
+| | 88 and 100, `prob_neigh` | 19 x 5 | 4 x 24, 3 x 32 |
+| | 100 and 104, `prob` | 9 x 10 | 1 x 96 |
+| | 112, `prob`, 2,500 directions | 4 x 24 | refused |
+| | 120, `prob_neigh` | 6 x 16 | 1 x 96 |
+| | 128, `prob_neigh` | 5 x 19 | refused |
+
+**One pass, by stage** (medians over the parts and passes; the same runs, `scratch/keep/tools/analyze.py`). In 2D a pass
+reads and sends every raw image.
+
+| Run | Cropped box | Pass, s | Preparing, s | Raw read and sent, MB | Spectra sent, MB | Spectra fetched, MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PfCRT 2D | 120 | 2.2 to 2.6 | 1.3 to 1.4 | 6,086 | 0 | 0 |
+| EmbB 2D | 100 | 5.7 to 7.2 | 3.3 to 3.5 | 15,200 | 0 | 0 |
+| PfCRT 3D | 88, 100 | 1.3, 1.8 | 0.4, 0.6 | 0 | 532, 685 | 0 |
+| | 108, 120, 130 | 2.0, 2.2, 7.1 | 0.5, 0.6, 0.7 | 862, 440, 162 | 798, 983, 1,152 | 114, 72, 31 |
+| | 140, 150, 160 | 3.9, 4.6, 5.6 | 0.7, 0.8, 0.9 | 5 to 7 | 1,335 to 1,740 | 1 to 2 |
+| EmbB 3D | 88, 100 | 1.0, 1.4 | 0.2, 0.3 | 0 | 317, 408 | 0 |
+| | 100, 104 (`prob`) | 1.4, 1.5 | 0.3 | 231, 189 | 408, 441 | 36, 32 |
+| | 112, 120, 128 | 5.2, 3.2, 3.5 | 0.45 | 2,370 to 2,430 | 511 to 666 | 473 to 601 |
+
+**Why a spectrum is made** (3D; a visit is one particle in one pass; `scratch/logs/spectra_pf3.txt`, `spectra_em3.txt`):
+
+| Set | Visits | Held | New to its lane | Not in the lane's last pass | New box | New noise region | Released at a stage end |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PfCRT | 1,880,144 | 1,671,498 (89 %) | 74,564 | 14,691 | 45,041 | 74,350 | 0 |
+| EmbB | 1,001,000 | 577,830 (58 %) | 111,438 | 262,159 | 21,265 | 27,443 | 865 |
+
+Each remade spectrum is counted once, under the first reason that holds, from left to right. A particle is new to its
+lane when that process never had it: the first pass, a stage that changes the lanes and so the parts' ranges, or a draw.
+Slots, stack and mask were never the reason. EmbB draws freely from box 112 on: there 6 to 9 % of the visits find their
+spectrum, and most of the others were on the same lane in an earlier pass.
+
+**The final reconstruction runs every part at once (a defect of the base, found by the counts).** `final_rec_layout`
+(`simple_final_rec.f90`) hands the final `nparts` and `nthr` but not `ncunits`, so the final starts as many lanes as it has
+parts. A planned run of the base has one part a lane and does not notice; `nparts=8 ncunits=4` as given would. At the counts
+8 and 12 on PfCRT and 12 on EmbB the final failed: 8 lanes at box 300 leave each 2.67 GB of the card for a lattice of 2.76.
+A count above the children's lanes (7 on PfCRT, 10 on EmbB) therefore needs `ncunits` handed over, which is Phase 1's to
+do. For the measurement only the scratch build got that line, before the three runs were repeated and before seeds 2 and 3;
+the failed runs are kept (`scratch/runs/over_cnt*`), and the rule is unchanged.
+
+**The count for 3D: the fewest lanes of any stage.** Applied as frozen, by `scratch/keep/tools/rule.py`
+(`scratch/logs/rule.txt`). `solve3D mlx=yes`, wall seconds of seeds 1, 2, 3; the fewest lanes are 4 on both sets, at 2,500
+directions, in every run of the base. The bar is the base's mean plus its range.
+
+| Set | Count | Seeds 1, 2, 3 | Mean | Bar | Verdict | Seconds a pass |
+| --- | --- | --- | ---: | ---: | --- | ---: |
+| PfCRT | base, a plan a stage | 622, 682, 628 | 644 | 704 | | 5.64 |
+| | 4 | 579, 639, 604 | 607 | | passes | 5.50 |
+| | 8 | 764, 808, 724 | 766 | | fails | 6.81 |
+| | 12 | 932, 842, 942 | 905 | | fails | 7.98 |
+| EmbB | base, a plan a stage | 505, 540, 555 | 533 | 583 | | 4.93 |
+| | 4 | 522, 504, 478 | 501 | | passes | 4.71 |
+| | 8 | 571, 588, 538 | 566 | | passes | 5.37 |
+| | 12 | 595, 626, 604 | 608 | | fails | 5.90 |
+
+- 4 would pass without the range too: its means are 36 and 32 s below the base's. That is no measured gain: three seeds,
+  and part of it is fewer passes (331 against 342, 319 against 324).
+- The maps agree at every count: FSC=0.143 of the final base pair 3.88 or 3.93 A on PfCRT and 3.61 or 3.66 on EmbB.
+- 8 and 12 are slow where a stage has fewer lanes than parts. A lane then runs its parts in turn, and today its store holds
+  the spectra of one part only, so every pass reads and sends every raw image: on PfCRT at 8, 6,043 MB a pass at boxes
+  130 and 160, where the base has 162 and 5. Section 4's "its store holds those of all of them" is not what the base does.
+- "The fewest lanes" is known only from the plans of all stages, so the controllers must plan them all before the first.
+- Not covered: a node or a set where the fewest lanes are 1 or 2. In 2D on PfCRT two parts were slow (section 2).
+- The runs at 4 of seed 1, and EmbB at 8 of seed 1, are from the scratch build before the final's `ncunits` line. They
+  have as many lanes as parts, so the line changes nothing there.
+
+**The same passes on the CPU route** (`mlx=no`, always 19 lanes of 5; medians, seconds; seed 1, PfCRT 3D seed 3):
+
+| Run | Pass, by stage | Preparing |
+| --- | --- | --- |
+| PfCRT 2D | 1.9, 5.1, 3.3, 4.8 | 0.7 to 0.8 |
+| EmbB 2D | 4.5, 23.3, 12.3, 20.0 | 1.5 to 1.9 |
+| PfCRT 3D, boxes 88 to 160 | 1.4, 1.7, 10.5, 11.2, 55.1, 16.2, 18.8, 22.8 | 0.3 to 0.9 |
+| EmbB 3D, boxes 88 to 128 | 1.1, 1.5, 5.9, 7.3, 33.1, 8.6, 9.8 | 0.2 to 0.4 |
+
+**The charge of a 3D part against its measured MLX peak**, GB a lane (the charge holds the safety factor and the cache
+allowance). PfCRT, boxes 88 to 160: 0.5, 0.8, 3.0, 3.8, 8.4, 5.4, 6.5, 8.7 against 0.3, 0.6, 0.9, 1.0, 2.9, 1.7, 2.1, 2.6.
+EmbB, 88 to 128: 0.5, 0.8, 3.1, 3.3, 7.5, 5.1, 5.9 against 0.3, 0.6, 0.5, 0.8, 2.9, 1.4, 1.8. In 2D the measured host
+memory is above its charge in every stage but the last: up to 1.96 GB a lane against 1.75 on PfCRT and 1.92 against 1.75 on
+EmbB. Phase 2, whose exit asks for the memory within the charge, meets this in the base.
+
+**The base's spread, frozen for Phase 1 (2026-12-26 03:50)**, `nparts=0`, seeds 1, 2, 3 (`scratch/keep/tools/spread.py`,
+`scratch/logs/spread.txt`). A mean of Phase 1 is no worse than mean plus range (classes: mean less range). Resolution is the
+mean over the populated classes in 2D and FSC=0.143 of the final base pair in 3D, both in A.
+
+| Workflow | Wall, s | Mean, range | Resolution: mean, range | Classes: mean, range |
+| --- | --- | ---: | ---: | ---: |
+| PfCRT 2D, `mlx=yes` | 116.5, 115.4, 116.8 | 116.2, 1.4 | 18.83, 4.75 | 66.3, 9 |
+| PfCRT 2D, `mlx=no` | 145.1, 145.6, 145.2 | 145.3, 0.5 | 18.29, 5.28 | 68.0, 3 |
+| EmbB 2D, `mlx=yes` | 273.7, 265.2, 263.2 | 267.4, 10.5 | 22.52, 1.48 | 198.3, 1 |
+| EmbB 2D, `mlx=no` | 542.0, 545.0, 547.1 | 544.7, 5.1 | 18.95, 2.11 | 199.0, 3 |
+| PfCRT 3D, `mlx=yes` | 621.9, 681.8, 627.7 | 643.8, 59.9 | 3.90, 0.05 | |
+| EmbB 3D, `mlx=yes` | 505.4, 539.5, 555.3 | 533.4, 49.9 | 3.63, 0.05 | |
+| PfCRT 3D, `mlx=no` | 2,355.7, 2,225.4, 2,080.9 | 2,220.7, 274.8 | 3.91, 0.05 | |
+| EmbB 3D, `mlx=no` | 1,218.2 (seed 1 only) | no range | 3.61 | |
+
+- EmbB 2D `mlx=yes` seed 1 is the repeat, as decided above. The first run took 333.5 s with 192 classes at 21.91 A; with it
+  the wall mean is 287.3, the range 70.3. The repeat has three slow iterations (20 to 22, about 8 s), not ten.
+- Two CPU runs of PfCRT 3D had a security scan at about 1.2 threads beside them in 22 and 18 % of the samples. The table has
+  their repeats, without it: 2,355.7 and 2,225.4 s against 2,350.3 and 2,211.3.
+- The ranges of PfCRT 2D's wall time are 1 % and less. A miss by a second or two there is within what three seeds can show
+  by chance; it is still a miss, and is reported as one.
+- PfCRT `solve2D` is inside the 15 % window set for the build and the machine.
+
+**For Phase 3, the share served against the share held: 2 points a pass, over its parts.** Calculated, not measured, in place
+of the guessed 5: where the draw does not depend on what is held, the smallest pass here (10,010 particles) has a standard
+deviation of 0.5 points. In 2D without sampling every particle is visited and the two shares are equal.
+
+**What else was checked, and found.**
+
+- *Identity: every declared output is the same between two runs of the base*, in all six cases. The final `input.simple`
+  differs in bytes, only by the time in its job history; it stays in the gate, compared segment by segment with the
+  history's date and time left out (`scratch/keep/tools/compare.sh`, `projcmp.sh`; reports `scratch/logs/cmp_*.txt`). Two
+  different runs do compare as different. `*.mrcs`, `*.box` and, in 2D, the manifest are not written in these cases. The
+  references of Phases 2 to 5 are in `scratch/keep/identity`.
+- *`test=gpu_route mlx=yes`* passes (`scratch/tests/gpu_route_base/log`). `solve2D nparts=0` is complete in every run above.
+- *3D through the shared cut:* two parts of 96 threads at box 300, one at a time, cut 4,800 to 2,459 and end; two of 48 at
+  once are not cut (batch 2,099). `scratch/tests/cut3d*`.
+- *`mlx=no` against `mlx=yes`*, one `refine3D` pass from the same start: FSC=0.143 at 4.20 and 4.25 A, orientation overlap
+  0.63 and 0.58, the same direction for 12,353 of 16,905 particles (73 %). Each route agrees with itself in both layouts.
+  Whole runs end at the same resolution, the CPU route with less overlap (0.88 against 0.91 on PfCRT). This is the base,
+  recorded and not judged.
+- *The plan counts deselected particles* (state 0), so the parts' ranges and charges are larger than the work.
+
+**Exit.** The table: above. The identity gate: met. The count for 3D: taken by the frozen rule. The spread: frozen; EmbB 3D
+on the CPU has one seed, as planned, so Phase 1 can report it but not judge it.
+
+**Decisions made in this phase.** The project file stays in the identity gate through a comparison without date and time.
+One repeat replaces EmbB's disturbed run, which makes the bar stricter. The scratch build got the final's `ncunits` line and
+three runs were repeated. The share in Phase 3 is 2 points.
+
+**What it means.** One part count for a `solve3D` run is possible at no loss here, if it is the fewest lanes of any stage. Counts
+of 8 and 12 cost 6 to 41 %, because a lane with several parts keeps the spectra of one. In 2D preparation is half of a GPU pass and
+every pass sends every raw image, so the store of Phase 2 has that to gain; in 3D it is gained already where the draw is
+sticky, and EmbB's free draws from box 112 on are what is left.
+
+Files changed: this note. Not run: the Mac half of anything, which this run cannot reach.
+
+### Phase 1
+
+**2026-12-26. Built, stopped at its last exit item, and dropped by the maintainer.** Nothing of it is in the tree. The diff
+against `e36fe75be` is `review/full_after_1.diff` in the run's directory, with the runs and logs under `scratch/`. It conflicts
+with the master of 2026-12-26 in the three planner modules of `src/main/resources/` and in the resources policy.
+
+One count for a whole run worked in all five programs, and a fixed `nparts` gave the base's bytes. Four of the 18 bars frozen
+in Phase 0 were missed, all in 2D. The base, run again beside it, missed two of the same four, and a third by 0.03 s.
+Mean wall seconds, GPU route:
+
+| Workflow | Pairs | Parts, base and new | Base | New |
+| --- | ---: | --- | ---: | ---: |
+| PfCRT 2D | 6 | 19 then 13; 14 | 118.3 | 119.6 |
+| EmbB 2D | 6 | 19 then 14; 14 | 276.2 | 252.7 |
+| PfCRT 3D | 3 | 19 to 4 by stage; 4 | 641.1 | 653.5 |
+| EmbB 3D | 3 | 19 to 4 by stage; 5 | 534.6 | 512.4 |
+
+- EmbB 2D is the one gain outside the scatter: every new run was faster than every base run.
+- On the CPU route the parts are 19 in both, and no difference stands out of the scatter.
+- Three runs are too few for a bar of 1 % on `solve2D`: the master's slow assemblies (up to 14 s a run) and a pause of
+  about 7 s at the start or end of the process scatter the times. The next run asks for 20 %, which three seeds can show.
