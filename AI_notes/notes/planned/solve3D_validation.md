@@ -19,8 +19,8 @@ earlier ones) and one line in section 11.
 | Kind (section 5) | baseline |
 | Code | the head of `master` at the start; the commit is recorded, not pinned |
 | Machine | dell |
-| Arms | `cpu`: `mlx=no` |
-| Sets and seeds | the table of section 2 |
+| Arms | `cpu`: `mlx=no`, defaults; `cpu_nu`: the same with `automsk=nu envfsc=yes`; for `PfCRT_valid` also `gpu` and `gpu_nu`, `mlx=yes` (asked for by the maintainer, 2026-12-26) |
+| Sets and seeds | the table of section 2, with five seeds for `msp1_valid` and `ApoF_valid` |
 | Budget | 48 h of wall time (guessed; the qualification of section 6 prices it) |
 
 ## 2. The sets
@@ -41,6 +41,8 @@ the consensus poses in `ground_truth/`, and a `README.txt` with its three comman
 
 - The project of `msp1_valid` is `msp1.simple` and its old root is `/simple_dataset_package/msp1`; the other six
   carry the name of their folder.
+- The maintainer's own runs of `PfCRT_valid` used `automsk=nu envfsc=yes`, which its README leaves out. Both act from
+  stage 7. A run of this set with the defaults is not judged by a limit that comes from runs with them.
 - The PfCRT reference comes from 20 runs, the others from 10.
 - The reference is a consensus of SIMPLE's own runs on the same images: agreement with it shows that a run found
   the usual solution, not that the solution is true.
