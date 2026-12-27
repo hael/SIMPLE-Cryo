@@ -6,19 +6,14 @@ use simple_defs,                   only: logfhandle
 use simple_error,                  only: simple_exception
 use simple_string_utils,           only: int2str, bytes2str
 use simple_parameters,             only: parameters
-use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_SPARE
+use simple_resource_demand,        only: demand, lane_held_bytes, DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_SPARE
 implicit none
 #include "simple_local_flags.inc"
 
-public :: refine2D_part_demand, refine2D_master_demand, refine2D_lane_held_bytes
+public :: refine2D_part_demand, refine2D_master_demand
 public :: plan_refine2D, plan_refine2D_allowed, admit_refine2D, adopt_refine2D_layout, refine2D_exchange_room
 public :: chunks_side_by_side, chunks_allowed
 private
-
-! what a part's process holds before its first pass, its project and builder among it: 0.33 GB at 16,905 particles and
-! 0.39 GB at 57,970 were measured
-integer(int64), parameter :: LANE_START_BYTES   = 320000000_int64
-integer(int64), parameter :: LANE_PROJECT_BYTES = 1500_int64 ! more for each of the project's particles
 
 contains
 
@@ -105,16 +100,6 @@ contains
         call d%add_host('class sums from the GPU', 2_int64 * cavg_sum_grid_bytes(params%ncls, box_sums), DEMAND_FIXED)
     end subroutine gpu_part_device
 
-    ! What a lane of a 2D run over nptcls particles holds when a pass starts, without its spectra: its process with the
-    ! project, and on the GPU route (l_gpu) the device's library (shares_host: the device's memory is the host's)
-    integer(int64) function refine2D_lane_held_bytes( nptcls, l_gpu, shares_host ) result( held )
-        use simple_gpu_budget, only: gpu_library_host_bytes
-        integer, intent(in) :: nptcls
-        logical, intent(in) :: l_gpu, shares_host
-        held = LANE_START_BYTES + LANE_PROJECT_BYTES * int(max(0, nptcls), int64)
-        if( l_gpu ) held = held + gpu_library_host_bytes(shares_host)
-    end function refine2D_lane_held_bytes
-
     ! The master of a 2D run beside its parts: what the process holds (held bytes), the sigma2 commit over the
     ! particles and the classes' sums and references of its assembly at nthr threads, which reads the parts' sums one
     ! slot at a time (a private one on files). It has no step on the device
@@ -149,35 +134,39 @@ contains
         call layout%kill
     end function contribution_slot_bytes
 
-    ! the plan of a 2D run on this node under the caps ncpus and ngpus of params, on the route its mlx key names
-    subroutine plan_refine2D( params, plan )
+    ! the plan of a 2D run of nactive selected particles on this node under the caps ncpus and ngpus of params, on the
+    ! route its mlx key names
+    subroutine plan_refine2D( params, nactive, plan )
         use simple_node,            only: node, allowance
         use simple_resource_plan,   only: resource_plan
         use simple_refine3D_demand, only: looks_at_gpu
         class(parameters),    intent(in)    :: params
+        integer,              intent(in)    :: nactive
         class(resource_plan), intent(inout) :: plan
         type(node)      :: survey
         type(allowance) :: allowed
         call survey%new(look_gpu=looks_at_gpu(params))
         call allowed%new(survey, params%ncpus, params%ngpus)
-        call plan_refine2D_allowed(params, allowed, survey%own_host_bytes(), plan, survey%gpu_why_not())
+        call plan_refine2D_allowed(params, allowed, survey%own_host_bytes(), nactive, plan, survey%gpu_why_not())
         call allowed%kill
         call survey%kill
     end subroutine plan_refine2D
 
-    ! The plan under an allowance whose master holds held bytes. The route is the mlx key's, for every lane: no the
+    ! The plan under an allowance whose master holds held bytes, for a run of nactive selected particles: a record that
+    ! is not selected is never read. The route is the mlx key's, for every lane: no the
     ! CPU; yes the GPU, and no plan where the allowance has none (why_no_gpu says why) or it holds no part; auto the
     ! GPU where the allowance has one that holds a part, the CPU otherwise. A lane's team is nthr where the command
     ! line gives it, the cores divided evenly over the lanes otherwise. The lanes are the most that fit, from one
     ! per team down, each charged a pass over its part of the particles at its team; on the GPU a lane's work share
     ! holds a batch of its class sums (lanes_sums_fit)
-    subroutine plan_refine2D_allowed( params, allowed, held, plan, why_no_gpu )
+    subroutine plan_refine2D_allowed( params, allowed, held, nactive, plan, why_no_gpu )
         use simple_node,           only: allowance
         use simple_resource_plan,  only: resource_plan, most_lanes, PLAN_NO_GPU, PLAN_NO_MEMORY
         use simple_defs_resources, only: RES_SAFETY_PART, RES_SAFETY_MASTER, RES_PARTS_PER_LANE
         class(parameters),          intent(in)    :: params
         class(allowance),           intent(in)    :: allowed
         integer(int64),             intent(in)    :: held
+        integer,                    intent(in)    :: nactive
         class(resource_plan),       intent(inout) :: plan
         character(len=*), optional, intent(in)    :: why_no_gpu
         type(demand) :: part_cpu, part_gpu, master
@@ -199,7 +188,7 @@ contains
         call master%new('master')
         team = 0
         if( .not. params%l_nthr_absent ) team = params%nthr
-        nptcls_part = max(1, params%nptcls)
+        nptcls_part = max(1, nactive)
         why_sums    = ''
         ! an allowance without a core
         if( most_lanes(allowed, team) < 1 ) call plan%new(allowed, 0, part_cpu, part_gpu, master, 1., 1., nptcls_part, l_gpu)
@@ -207,7 +196,7 @@ contains
             l_tried = .false.
             do nlanes = most_lanes(allowed, team), 1, -1
                 nparts      = RES_PARTS_PER_LANE * nlanes
-                nptcls_part = max(1, (max(1, params%nptcls) + nparts - 1) / nparts)
+                nptcls_part = max(1, (max(1, nactive) + nparts - 1) / nparts)
                 lane_team   = allowed%team(nlanes)
                 if( team > 0 ) lane_team = team
                 batch = huge(batch)
@@ -275,13 +264,14 @@ contains
         call budget%kill
     end function lanes_sums_fit
 
-    ! the lanes an iteration admits against the node's headroom now, at the iteration's demands; 0 when none fits,
-    ! with why naming the charged estimates, the headroom and the largest term
-    integer function admit_refine2D( params, plan, why ) result( nadmitted )
+    ! the lanes an iteration over nactive selected particles admits against the node's headroom now, at the iteration's
+    ! demands; 0 when none fits, with why naming the charged estimates, the headroom and the largest term
+    integer function admit_refine2D( params, nactive, plan, why ) result( nadmitted )
         use simple_node,           only: node, allowance
         use simple_resource_plan,  only: resource_plan
         use simple_defs_resources, only: RES_SAFETY_PART, RES_SAFETY_MASTER
         class(parameters),             intent(in)    :: params
+        integer,                       intent(in)    :: nactive
         class(resource_plan),          intent(inout) :: plan
         character(len=:), allocatable, intent(out)   :: why
         type(node)      :: survey
@@ -290,7 +280,7 @@ contains
         integer         :: nptcls_part
         call survey%new(look_gpu=.false.)
         call allowed%new(survey, params%ncpus, 0)
-        nptcls_part = max(1, (max(1, params%nptcls) + plan%parts() - 1) / max(1, plan%parts()))
+        nptcls_part = max(1, (max(1, nactive) + plan%parts() - 1) / max(1, plan%parts()))
         call planned_demands(params, nptcls_part, plan%lane_threads(), plan%on_gpu(), plan%shares_host(), &
             &plan%master_threads(), survey%own_host_bytes(), part_cpu, part_gpu, master)
         nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, &
@@ -308,14 +298,15 @@ contains
     end function admit_refine2D
 
     ! The host bytes a shared exchange of the parts' class sums may take without displacing a lane: the room of a
-    ! planned layout; else the room beside the given layout (nparts on ncunits lanes of nthr threads, the master at
-    ! nthr_master) on the headroom now, its lanes charged the GPU route's host terms, which hold the CPU route's
-    integer(int64) function refine2D_exchange_room( params, nthr_master, plan ) result( room )
+    ! planned layout; else the room beside the given layout (nparts on ncunits lanes of nthr threads, nactive selected
+    ! particles, the master at nthr_master) on the headroom now, its lanes charged the GPU route's host terms, which
+    ! hold the CPU route's
+    integer(int64) function refine2D_exchange_room( params, nactive, nthr_master, plan ) result( room )
         use simple_node,           only: node, allowance
         use simple_resource_plan,  only: resource_plan
         use simple_defs_resources, only: RES_SAFETY_PART, RES_SAFETY_MASTER
         class(parameters),              intent(in) :: params
-        integer,                        intent(in) :: nthr_master
+        integer,                        intent(in) :: nactive, nthr_master
         class(resource_plan), optional, intent(in) :: plan
         type(node)          :: survey
         type(allowance)     :: allowed
@@ -329,7 +320,7 @@ contains
         call survey%new(look_gpu=.false.)
         call allowed%new(survey, params%ncpus, 0)
         nlanes      = max(1, min(params%ncunits, params%nparts))
-        nptcls_part = max(1, (max(1, params%nptcls) + params%nparts - 1) / max(1, params%nparts))
+        nptcls_part = max(1, (max(1, nactive) + params%nparts - 1) / max(1, params%nparts))
         team        = max(1, params%nthr)
         ! the device is not looked at: as one with its own memory, whose library takes more of the host's
         call planned_demands(params, nptcls_part, team, trim(params%mlx) /= 'no', .false., max(1, nthr_master), &
@@ -356,9 +347,9 @@ contains
         integer(int64),    intent(in)    :: held
         class(demand),     intent(inout) :: part_cpu, part_gpu, master
         call refine2D_part_demand(params, nptcls_part, team, .false., 0_int64, &
-            &refine2D_lane_held_bytes(params%nptcls, .false., shares_host), part_cpu)
+            &lane_held_bytes(params%nptcls, .false., shares_host), part_cpu)
         call refine2D_part_demand(params, nptcls_part, team, l_gpu, 0_int64, &
-            &refine2D_lane_held_bytes(params%nptcls, l_gpu, shares_host), part_gpu)
+            &lane_held_bytes(params%nptcls, l_gpu, shares_host), part_gpu)
         call refine2D_master_demand(params, nthr_master, held, master)
     end subroutine planned_demands
 
@@ -374,7 +365,8 @@ contains
         type(resource_plan) :: plan
         mlx_given  = trim(params%mlx)
         params%mlx = 'no'
-        call plan_refine2D(params, plan)
+        ! no project is in hand here: every record counts
+        call plan_refine2D(params, params%nptcls, plan)
         params%mlx = mlx_given
         if( .not. plan%fits() )then
             why = plan%why_not()

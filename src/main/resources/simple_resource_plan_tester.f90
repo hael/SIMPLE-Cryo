@@ -3,9 +3,9 @@ submodule (simple_resource_plan) simple_resource_plan_tester
 use simple_core_module_api
 use simple_test_utils
 use simple_node,            only: node
-use simple_master_layout,   only: run_master_threads => master_threads, ptcl_buffer_share
+use simple_master_layout,   only: run_master_threads => master_threads, ptcl_buffer_share, ptcl_store_budget
 use simple_syslib,          only: get_node_mem_total_bytes
-use simple_resource_demand, only: DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_PER_THREAD, DEMAND_SPARE
+use simple_resource_demand, only: lane_held_bytes, DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_PER_THREAD, DEMAND_SPARE
 implicit none
 
 integer(int64), parameter :: GB = 1000000000_int64
@@ -309,6 +309,9 @@ contains
         call test_planned_children
         call test_children_layout
         call test_admission
+        call test_particle_store
+        call test_store_budget
+        call test_planned_particle_counts
         call test_exchange_room
         call test_pcg_fit_limits
         call test_model_cube_fit
@@ -316,6 +319,7 @@ contains
         call test_children_pcg_card
         call test_children_insert_band
         call test_admission_master_device
+        call test_admission_released
         call test_pcg_fit_agreement
         call test_pcg_measured_peaks
         call test_sharers
@@ -398,7 +402,7 @@ contains
     ! at a time; without it neither has one
     subroutine test_refine2D_terms()
         use simple_parameters,      only: parameters
-        use simple_refine2D_demand, only: refine2D_part_demand, refine2D_master_demand, refine2D_lane_held_bytes
+        use simple_refine2D_demand, only: refine2D_part_demand, refine2D_master_demand
         integer(int64),    parameter   :: SUMS = 52704000_int64, TABLE = 236192_int64, PLANE = 147132_int64, ROW = 48032_int64
         integer(int64),    parameter   :: MEASURED_PEAK = 920846300_int64
         class(parameters), allocatable :: params
@@ -466,11 +470,11 @@ contains
         call part%kill
         params%stream2d   = 'no'
         ! what a lane holds: the device's library only on a card with its own memory
-        call assert_true(refine2D_lane_held_bytes(57970, .false., .false.) >= 385000000_int64, &
+        call assert_true(lane_held_bytes(57970, .false., .false.) >= 385000000_int64, &
             &'a process holds what was measured before its first pass')
-        call assert_true(refine2D_lane_held_bytes(57970, .true., .false.) >= 1130000000_int64, &
+        call assert_true(lane_held_bytes(57970, .true., .false.) >= 1130000000_int64, &
             &'and with a card''s library what was measured after it')
-        call assert_true(refine2D_lane_held_bytes(57970, .true., .true.) == refine2D_lane_held_bytes(57970, .false., .true.), &
+        call assert_true(lane_held_bytes(57970, .true., .true.) == lane_held_bytes(57970, .false., .true.), &
             &'where the device shares the host''s memory its reserve has the library')
         ! a CPU part has none of them
         call refine2D_part_demand(params, 5918, 5, .false., 0_int64, 0_int64, part)
@@ -486,14 +490,13 @@ contains
     ! admission against less headroom admits fewer
     subroutine test_planned_refine2D()
         use simple_parameters,      only: parameters
-        use simple_refine2D_demand, only: plan_refine2D_allowed, refine2D_part_demand, refine2D_master_demand, &
-            &refine2D_lane_held_bytes
+        use simple_refine2D_demand, only: plan_refine2D_allowed, refine2D_part_demand, refine2D_master_demand
         use simple_defs_resources,  only: RES_SAFETY_PART, RES_SAFETY_MASTER
         integer(int64),    parameter   :: M5_MEM = 103079215104_int64, M5_GPU = 77800000000_int64, SMALL_CARD = 1200000000_int64
         class(parameters), allocatable :: params
         type(node)          :: described
         type(allowance)     :: allowed
-        type(resource_plan) :: plan
+        type(resource_plan) :: plan, half
         type(demand)        :: part_cpu, part_gpu, master
         integer(int64)      :: cards(3), tight
         character(len=4)    :: keys(3)
@@ -510,7 +513,7 @@ contains
             do icard = 1, 3
                 call described%new_described(30, M5_MEM, 0_int64, merge(1, 0, cards(icard) > 0_int64), cards(icard), unified(icard))
                 call allowed%new(described, 0, -1)
-                call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan, described%gpu_why_not())
+                call plan_refine2D_allowed(params, allowed, 2_int64 * GB, params%nptcls, plan, described%gpu_why_not())
                 if( plan%fits() )then
                     write(*,'(A)') 'mlx='//trim(keys(ikey))//' '//plan%describe()
                 else
@@ -544,7 +547,7 @@ contains
         params%mlx = 'yes'
         call described%new_described(30, M5_MEM, 0_int64, 1, 6_int64 * (1073741824_int64 + 300000000_int64), .false.)
         call allowed%new(described, 0, -1)
-        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan)
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, params%nptcls, plan)
         write(*,'(A)') 'tight card '//plan%describe()//' '//plan%why_not()
         call assert_true(plan%gpu_lanes() < 6, '2D: a card whose sixth share is below the class sums'' charge has fewer than six lanes')
         call plan%kill
@@ -556,7 +559,15 @@ contains
         params%l_nthr_absent = .false.
         call described%new_described(30, M5_MEM, 0_int64, 1, M5_GPU, .true.)
         call allowed%new(described, 0, -1)
-        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan)
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, params%nptcls, plan)
+        ! half the records selected: the same lanes, half the particles a part and a store of half the size
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, params%nptcls / 2, half)
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, params%nptcls, plan)
+        call assert_int(plan%lanes(), half%lanes(), '2D: half the records selected plan the same lanes')
+        call assert_true(10_int64 * half%store_need > 4_int64 * plan%store_need .and. &
+            &10_int64 * half%store_need < 6_int64 * plan%store_need, '2D: whose stores are of the selected particles, half the size')
+        call assert_true(half%charged - half%store < plan%charged - plan%store, '2D: and whose lanes are charged less')
+        call half%kill
         write(*,'(A)') 'nthr=10 '//plan%describe()
         call assert_true(plan%fits(), '2D nthr=10: the node holds the pass')
         call assert_int(3, plan%lanes(), '2D nthr=10: three lanes')
@@ -568,7 +579,8 @@ contains
         call refine2D_master_demand(params, 30, 2_int64 * GB, master)
         nadmitted = plan%admit(allowed%host_bytes(), part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER)
         call assert_int(3, nadmitted, '2D: the whole headroom admits the three lanes')
-        tight = master%host_bytes(0, 30) + 2_int64 * plan%charged + plan%charged / 2_int64
+        ! a part without the store it was granted
+        tight = master%host_bytes(0, 30) + 5_int64 * (plan%charged - plan%store) / 2_int64
         nadmitted = plan%admit(tight, part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER)
         call assert_int(2, nadmitted, '2D: a headroom of the master and two and a half parts admits two lanes')
         call assert_true(part_gpu%device_bytes(500) > part_gpu%device_bytes(250), 'a GPU part''s device demand grows with its batch')
@@ -582,13 +594,13 @@ contains
         ! room there and cost no lane
         params%mlx = 'no'
         call refine2D_part_demand(params, (params%nptcls + 2) / 3, 10, .false., 0_int64, &
-            &refine2D_lane_held_bytes(params%nptcls, .false., .false.), part_cpu)
+            &lane_held_bytes(params%nptcls, .false., .false.), part_cpu)
         tight = master%host_bytes(0, 30) + 5_int64 * part_charge_bytes(part_cpu, 500, 10, RES_SAFETY_PART, .false.) / 2_int64
         call assert_true(part_cpu%spare_host_bytes() > part_charge_bytes(part_cpu, 500, 10, RES_SAFETY_PART, .false.) / 2_int64, &
             &'2D small memory: a lane''s spectra exceed what the node has left a lane')
         call described%new_described(30, 10_int64 * tight / 9_int64, 0_int64, 0, 0_int64, .false.)
         call allowed%new(described, 0, -1)
-        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan)
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, params%nptcls, plan)
         write(*,'(A)') 'small memory '//plan%describe()
         call assert_true(plan%fits(), '2D: a small node holds a pass')
         call assert_int(2, plan%lanes(), '2D: the memory holds two lanes where the cores give three')
@@ -636,7 +648,7 @@ contains
         params%mlx           = 'yes'
         call described%new_described(112, NODE_MEM, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
-        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, plan)
+        call plan_refine2D_allowed(params, allowed, 2_int64 * GB, params%nptcls, plan)
         write(*,'(A)') 'large particles '//plan%describe()//' '//plan%why_not()
         call assert_true(plan%fits(), '2D: the card holds a part of large particles at its cut batch')
         call assert_int(1, plan%gpu_lanes(), '2D: one lane of the whole team')
@@ -730,7 +742,7 @@ contains
         call survey%kill
         call assert_int(nprocs, run_master_threads(0), 'no ncpus: the master takes every processor')
         call assert_int(min(2, nprocs), run_master_threads(2), 'ncpus=2 caps the master''s team')
-        call alloc%new(.false., 4, 3_int64 * GB, 0_int64, 0_int64, 0, 64)
+        call alloc%new(.false., 4, 3_int64 * GB, 3_int64 * GB, 0_int64, 0_int64, 0, 64)
         call assert_true(ptcl_buffer_share(4, 'slurm', 8192, alloc) == 3_int64 * GB, 'a planned part takes its lane''s share')
         call alloc%kill
         call assert_true(ptcl_buffer_share(4, 'slurm', 8192) == 4_int64 * 1024_int64**3, 'a cluster part half its task''s memory')
@@ -925,7 +937,7 @@ contains
             do icard = 1, 3
                 call described%new_described(112, 256_int64 * GB, 0_int64, merge(1, 0, cards(icard) > 0_int64), cards(icard), .false.)
                 call allowed%new(described, 0, -1)
-                call plan_allowed(params, allowed, 2_int64 * GB, .false., .false., plan, described%gpu_why_not())
+                call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .false., .false., plan, described%gpu_why_not())
                 if( plan%fits() )then
                     write(*,'(A)') 'mlx='//trim(keys(ikey))//' '//plan%describe()
                 else
@@ -957,7 +969,7 @@ contains
         params%l_nthr_absent = .false.
         call described%new_described(112, 256_int64 * GB, 0_int64, 0, 0_int64, .false.)
         call allowed%new(described, 0, -1)
-        call plan_allowed(params, allowed, 2_int64 * GB, .false., .false., plan)
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .false., .false., plan)
         write(*,'(A)') 'nthr=10 '//plan%describe()
         call assert_true(plan%fits(), 'nthr=10: the workstation holds the iteration')
         call assert_int(11, plan%lanes(), 'nthr=10: eleven lanes')
@@ -1022,7 +1034,7 @@ contains
             type(allowance) :: allowed
             call described%new_described(ncores, host_gb * GB, 0_int64, merge(1, 0, card_gb > 0), card_gb * GB, .false.)
             call allowed%new(described, 0, -1)
-            call plan_starts_allowed(params, allowed, GB / 10_int64, nstarts, plan)
+            call plan_starts_allowed(params, allowed, GB / 10_int64, params%nptcls, nstarts, plan)
             call assert_true(plan%fits() .eqv. (nlanes > 0), what//': side by side or not')
             if( nlanes < 1 .or. .not. plan%fits() ) return
             call assert_int(nlanes, plan%lanes(), what//': the lanes')
@@ -1063,7 +1075,7 @@ contains
         params%l_nthr_absent = .true.
         call described%new_described(112, 256_int64 * GB, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
-        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan, described%gpu_why_not())
         write(*,'(A)') 'children '//plan%describe()
         call assert_true(plan%fits(), 'the card holds the children''s reconstruction')
         call assert_int(plan%lanes(), plan%gpu_lanes(), 'every child lane is on the GPU')
@@ -1075,7 +1087,7 @@ contains
         params%smpd      = 1.035
         params%box_crop  = 160
         params%smpd_crop = params%smpd * params%box / params%box_crop
-        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan, described%gpu_why_not())
         call assert_true(rec_insert_work_bytes(300) == 2757418752_int64, 'native box 300 includes the full fold output')
         call assert_int(7, plan%gpu_lanes(), 'native box 300 on a 47.8 GiB card fits seven simultaneous insertions')
         ! at a box of 384 the full band's lattice is beyond the work share's cap, whatever the card
@@ -1207,6 +1219,214 @@ contains
         call master%kill
         call allowed%kill
     end subroutine test_admission
+
+    ! A part's particle store is a spare host term: no lane is given up for it, it is granted what the headroom leaves
+    ! each lane up to all of its particles, the part's record carries it, and an admission keeps the lanes and shrinks
+    ! the stores; no lane only where one does not fit with an empty store
+    subroutine test_particle_store()
+        integer(int64), parameter :: STORE = 30_int64 * GB
+        type(resource_plan)     :: plan
+        type(allowance)         :: allowed
+        type(demand)            :: part, master
+        type(allocation_record) :: rec
+        integer(int64)          :: without, bare
+        integer                 :: n
+        write(*,'(A)') 'test_particle_store'
+        call make_case(96, 256_int64 * GB, 0_int64, 0, 0_int64, .false., 0, -1, allowed, part, master)
+        without = part%host_bytes(400, 5)
+        call part%add_host('particle store', STORE, DEMAND_SPARE)
+        call assert_true(part%host_bytes(400, 5) == without + STORE, 'a spare host term is in the host bytes in full')
+        call assert_true(part%spare_host_bytes() == STORE, 'it is the spare host bytes')
+        call assert_true(part_charge_bytes(part, 400, 5, 1.0, .false.) == without, 'and in no part''s charge')
+        call assert_true(part%largest_term(400, 5) /= 'particle store', 'and never the largest charged term')
+        ! eleven lanes of 20.4 GB and a master of 4 GB in 230.4 GB: the stores share the 2 GB left
+        call plan_most(plan, allowed, part, master, .false.)
+        call assert_int(11, plan%lanes(), 'the store costs no lane: eleven as without it')
+        bare = plan%charged - plan%store
+        call assert_true(bare == without, 'a lane''s charge without its store is the part''s host bytes')
+        call assert_true(plan%store == (allowed%host_bytes() - 4_int64 * GB) / 11_int64 - bare, &
+            &'each store is granted an even part of what the headroom leaves')
+        call assert_true(plan%store > 0_int64 .and. plan%store < STORE, 'here a part of the particles')
+        call assert_false(plan%store_whole(), 'and the plan says its stores are not whole')
+        call assert_true(plan%charged_master + 11_int64 * plan%charged <= allowed%host_bytes(), 'the charges stay in the headroom')
+        call plan%allocation(rec)
+        call assert_true(rec%store_bytes() == plan%lane_store_bytes(), 'the part''s record carries its store')
+        call assert_true(rec%store_bytes() >= plan%store .and. rec%store_bytes() < STORE, 'the grant and its share of the room')
+        call assert_true(index(plan%describe(), 'particle store') > 0, 'the plan''s line names the store: '//plan%describe())
+        call rec%kill
+        ! four lanes hold every particle of their parts
+        call plan%new(allowed, 4, part, part, master, 1.0, 1.0, 1000, .false.)
+        call assert_true(plan%fits() .and. plan%store_whole(), 'four lanes keep every particle')
+        call assert_true(plan%store == STORE, 'each store is the whole one')
+        ! their team of 24 has a batch of 1000: 21 GB a lane without its store
+        bare = plan%charged - plan%store
+        ! an admission keeps the lanes: (100 - 4) / 4 = 24 GB a lane, 3 GB of it the store
+        n = plan%admit(100_int64 * GB, part, part, master, 1.0, 1.0)
+        call assert_int(4, n, '100 GB of headroom admits the four lanes with smaller stores')
+        call assert_true(plan%store == 24_int64 * GB - bare, 'each store is what a lane''s even share leaves')
+        call plan%allocation(rec)
+        call assert_true(rec%store_bytes() == plan%store, 'and the record carries no more than the store')
+        call rec%kill
+        n = plan%admit(4_int64 * GB + 4_int64 * bare, part, part, master, 1.0, 1.0)
+        call assert_int(4, n, 'a headroom of the bare charges admits the four lanes')
+        call assert_true(plan%store == 0_int64, 'with empty stores')
+        n = plan%admit(4_int64 * GB + 4_int64 * bare - 1_int64, part, part, master, 1.0, 1.0)
+        call assert_int(3, n, 'one byte less admits three')
+        n = plan%admit(10_int64 * GB, part, part, master, 1.0, 1.0)
+        call assert_int(0, n, 'a headroom below one bare part admits none')
+        call assert_true(index(plan%why_not(), 'no lane fits the headroom of 10.0 GB') > 0 .and. &
+            &index(plan%why_not(), 'charged 21.0 GB') > 0, 'and says what one lane was charged: '//plan%why_not())
+        call plan%kill
+        call part%kill
+        call master%kill
+        call allowed%kill
+    end subroutine test_particle_store
+
+    ! A pass's store takes what its process's share has beyond the pass. A planned part's takes what its record grants
+    ! when its demand is as planned, less by what its demand has grown, never more than the grant and never below zero;
+    ! on shared memory its charge has the cache limit of its record, not the cap of its device demand
+    subroutine test_store_budget()
+        use simple_gpu_budget, only: gpu_cache_cap
+        integer(int64), parameter :: STORE = 30_int64 * GB
+        type(resource_plan)     :: plan
+        type(allowance)         :: allowed
+        type(demand)            :: part, master
+        type(allocation_record) :: rec
+        integer(int64)          :: real_charge, grown, dev, cap
+        write(*,'(A)') 'test_store_budget'
+        call assert_true(ptcl_store_budget(10_int64 * GB, 3_int64 * GB) == 7_int64 * GB, 'no plan: the share less the pass')
+        call assert_true(ptcl_store_budget(3_int64 * GB, 10_int64 * GB) == 0_int64, 'no plan: nothing where the pass has it all')
+        ! eleven lanes on the host, their stores a part of the particles
+        call make_case(96, 256_int64 * GB, 0_int64, 0, 0_int64, .false., 0, -1, allowed, part, master)
+        call part%add_host('particle store', STORE, DEMAND_SPARE)
+        call plan_most(plan, allowed, part, master, .false.)
+        call plan%allocation(rec)
+        real_charge = part_charge_bytes(part, plan%batch, plan%team, 1.0, .false.)
+        call assert_true(rec%store_bytes() > 0_int64 .and. rec%store_bytes() < STORE, 'the plan grants a part of the store')
+        call assert_true(ptcl_store_budget(rec%host_bytes(), 0_int64, rec, real_charge) == rec%store_bytes(), &
+            &'a part whose demand is the plan''s takes the store of its record')
+        grown = rec%store_bytes() / 4_int64
+        call assert_true(ptcl_store_budget(rec%host_bytes(), 0_int64, rec, real_charge + grown) == rec%store_bytes() - grown, &
+            &'a demand that has grown leaves the store that much less')
+        call assert_true(ptcl_store_budget(rec%host_bytes(), 0_int64, rec, real_charge - GB) == rec%store_bytes(), &
+            &'a smaller demand gives it no more than its grant')
+        call assert_true(ptcl_store_budget(rec%host_bytes(), real_charge + grown, rec, real_charge) == rec%store_bytes() - grown, &
+            &'and so do the bytes its pass needs above its charge')
+        call assert_true(ptcl_store_budget(rec%host_bytes(), 0_int64, rec, rec%host_bytes() + GB) == 0_int64, &
+            &'a demand above the share leaves no store')
+        call rec%kill
+        call plan%kill
+        call allowed%kill
+        call part%kill
+        call master%kill
+        ! five GPU lanes on 64 GB of shared memory: the plan charges a lane's cache at a part of its cap
+        call make_case(30, 64_int64 * GB, 0_int64, 1, 64_int64 * GB, .true., 0, -1, allowed, part, master)
+        call part%add_device('work', 8_int64 * GB, DEMAND_FIXED)
+        call part%add_host('particle store', STORE, DEMAND_SPARE)
+        call plan_most(plan, allowed, part, master, .true.)
+        call assert_true(plan%fits() .and. plan%gpu_lanes() > 0, 'shared memory: GPU lanes fit')
+        call plan%allocation(rec)
+        dev = part%device_bytes(plan%batch)
+        cap = gpu_cache_cap(dev)
+        write(*,'(A,3(1X,F0.2))') '    shared memory: cache cap, cache of the record, store of the record (GB)', &
+            &real(cap) / 1.e9, real(rec%cache_bytes()) / 1.e9, real(rec%store_bytes()) / 1.e9
+        call assert_true(part_charge_bytes(part, plan%batch, plan%team, 1.0, .true.) == &
+            &part%host_bytes(plan%batch, plan%team) - STORE + dev + cap, 'shared memory: a charge has the cache at its cap')
+        call assert_true(part_charge_bytes(part, plan%batch, plan%team, 1.0, .true., cap / 2_int64) == &
+            &part%host_bytes(plan%batch, plan%team) - STORE + dev + cap / 2_int64, 'or at the limit it is given')
+        call assert_true(part_charge_bytes(part, plan%batch, plan%team, 1.0, .true., 0_int64) == &
+            &part_charge_bytes(part, plan%batch, plan%team, 1.0, .true.), 'a limit of zero is none')
+        call assert_true(part_charge_bytes(part, plan%batch, plan%team, 1.0, .false., cap / 2_int64) == &
+            &part%host_bytes(plan%batch, plan%team) - STORE, 'a device of its own memory charges the host none of it')
+        call assert_true(rec%store_bytes() > 0_int64 .and. rec%cache_bytes() == cap, &
+            &'shared memory: a store is granted beside a cache that is whole')
+        real_charge = part_charge_bytes(part, plan%batch, plan%team, 1.0, .true., rec%cache_bytes())
+        call assert_true(ptcl_store_budget(rec%host_bytes(), 0_int64, rec, real_charge) == rec%store_bytes(), &
+            &'shared memory: a part whose demand is the plan''s takes the store of its record')
+        ! a record whose cache is half the cap: the charge at the cap would take that half off its store
+        grown = rec%store_bytes()
+        call rec%kill
+        call rec%new(.true., plan%team, real_charge - cap / 2_int64 + grown, grown, plan%device_share, cap / 2_int64, 1, plan%batch)
+        real_charge = part_charge_bytes(part, plan%batch, plan%team, 1.0, .true., rec%cache_bytes())
+        call assert_true(ptcl_store_budget(rec%host_bytes(), 0_int64, rec, real_charge) == grown, &
+            &'shared memory: a part charged the cache of its record keeps its store')
+        call assert_true(ptcl_store_budget(rec%host_bytes(), 0_int64, rec, part_charge_bytes(part, plan%batch, plan%team, &
+            &1.0, .true.)) == grown - cap / 2_int64, 'which a charge at the cap would cut')
+        call rec%kill
+        call plan%kill
+        call allowed%kill
+        call part%kill
+        call master%kill
+    end subroutine test_store_budget
+
+    ! A refine3D plan counts the selected particles, not the records, and no count of them refuses it: a workstation
+    ! that holds every particle of 16,832 selected ones plans the same lanes for two million, their stores holding a
+    ! part of them
+    subroutine test_planned_particle_counts()
+        use simple_parameters,      only: parameters
+        use simple_refine3D_demand, only: plan_allowed
+        integer,           parameter   :: NRECORDS = 2000000, NSELECTED = 16832
+        class(parameters), allocatable :: params
+        type(node)          :: described
+        type(allowance)     :: allowed
+        type(resource_plan) :: few, many
+        integer(int64)      :: per_ptcl
+        write(*,'(A)') 'test_planned_particle_counts'
+        allocate(params)
+        params%nptcls        = NRECORDS
+        params%nspace        = 5000
+        params%box           = 300
+        params%smpd          = 1.035
+        params%box_crop      = 160
+        params%box_croppd    = 320
+        params%smpd_crop     = 1.940625
+        params%pftsz         = 132
+        params%kfromto       = [2,78]
+        params%msk_crop      = 41.2
+        params%trs           = 8.
+        params%shift_sigma   = 3.
+        params%fromp         = 1
+        params%top           = params%nptcls
+        params%pgrp          = 'c1'
+        params%refine        = 'prob_neigh'
+        params%mlx           = 'no'
+        params%l_nthr_absent = .true.
+        call described%new_described(112, 256_int64 * GB, 0_int64, 0, 0_int64, .false.)
+        call allowed%new(described, 0, -1)
+        call plan_allowed(params, allowed, 2_int64 * GB, NSELECTED, .false., .false., few)
+        write(*,'(A)') 'selected of two million records '//few%describe()
+        call assert_true(few%fits() .and. few%store_whole(), 'the selected particles of a large project are all kept')
+        call assert_true(few%store < GB, 'in a store of their size, not of the records''')
+        call plan_allowed(params, allowed, 2_int64 * GB, NRECORDS, .false., .false., many)
+        write(*,'(A)') 'two million selected            '//many%describe()//' '//many%why_not()
+        call assert_true(many%fits(), 'two million selected particles have a plan')
+        call assert_int(few%lanes(), many%lanes(), 'of the same lanes')
+        call assert_false(many%store_whole(), 'whose stores hold a part of them')
+        ! what a lane still holds for each particle of its part: its records, no image
+        per_ptcl = ((many%charged - many%store) - (few%charged - few%store)) / &
+            &int((NRECORDS - NSELECTED) / many%lanes(), int64)
+        write(*,'(A,I0)') '    charged bytes a particle beside the store: ', per_ptcl
+        call assert_true(per_ptcl >= 0_int64 .and. per_ptcl < 1024_int64, &
+            &'and a lane''s charge without its store grows by less than a kilobyte a particle')
+        call assert_true(many%charged_master + int(many%lanes(), int64) * many%charged <= allowed%host_bytes(), &
+            &'within the headroom')
+        ! a lane's process holds the project: the same selected particles of a project of their own size charge it less
+        call many%kill
+        params%nptcls = NSELECTED
+        params%top    = NSELECTED
+        call plan_allowed(params, allowed, 2_int64 * GB, NSELECTED, .false., .false., many)
+        call assert_int(few%lanes(), many%lanes(), 'a project of the selected particles alone has the same lanes')
+        call assert_true((few%charged - few%store) - (many%charged - many%store) >= &
+            &lane_held_bytes(NRECORDS, .false., .false.) - lane_held_bytes(NSELECTED, .false., .false.), &
+            &'and a lane is charged the records of two million less')
+        call assert_true(many%charged - many%store >= lane_held_bytes(NSELECTED, .false., .false.), &
+            &'a lane''s charge has what its process holds at a pass''s start')
+        call few%kill
+        call many%kill
+        call allowed%kill
+        call described%kill
+        deallocate(params)
+    end subroutine test_planned_particle_counts
 
     ! the room of a shared exchange beside the admitted lanes and the master: the carrier is shared memory for a
     ! backing that fits it exactly and files for one byte more, without lanes or without repetition; held, it comes
@@ -1411,13 +1631,13 @@ contains
         call described%new_described(112, 256_int64 * GB, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
         params%mlx = 'auto'
-        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan, described%gpu_why_not())
         call assert_true(plan%fits(), 'mlx=auto: the children plan beside a master on the host: '//plan%why_not())
         call assert_true(plan%gpu_lanes() >= 1 .and. plan%gpu_lanes() == plan%lanes(), 'mlx=auto: every lane is on the GPU')
         plan_auto = plan%describe()
         call plan%kill
         params%mlx = 'yes'
-        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan, described%gpu_why_not())
         if( plan%fits() ) write(*,'(A)') 'children on 8 GiB '//plan%describe()
         call assert_true(plan%fits(), 'mlx=yes: a card whose share cannot hold the PCG still plans: '//plan%why_not())
         call assert_char(plan_auto, plan%describe(), 'mlx=yes: the plan of mlx=auto, the master charged its host PCG')
@@ -1451,7 +1671,7 @@ contains
         params%l_nthr_absent = .true.
         call described%new_described(112, 256_int64 * GB, 0_int64, 1, CARD, .false.)
         call allowed%new(described, 0, -1)
-        call plan_allowed(params, allowed, 2_int64 * GB, .true., .false., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan, described%gpu_why_not())
         if( plan%fits() )then
             write(*,'(A)') 'children at 384 '//plan%describe()
             call budget%new(CARD, -1_int64, plan%gpu_lanes(), .false.)
@@ -1464,6 +1684,79 @@ contains
         call allowed%kill
         call described%kill
     end subroutine test_children_insert_band
+
+    ! Lanes whose parts are passes, on unified memory: 20.5 GB of host, 1 GB of device and 1 GB of cache each beside a
+    ! master of 4 GB, 20 GB of device and 10 GB of spare cache. Between their parts they hold nothing, so the master's
+    ! device steps count beside no lane; and a lane is kept with a smaller cache, down to the floor at an admission and
+    ! to the part of it the caller names at the plan
+    subroutine test_admission_released()
+        use simple_gpu_budget, only: gpu_cache_cap
+        integer(int64), parameter :: BARE = 21500000000_int64, MASTER_HOST = 4000000000_int64
+        type(resource_plan)     :: plan
+        type(allowance)         :: allowed
+        type(demand)            :: part, master
+        type(allocation_record) :: rec
+        integer(int64)          :: floor_bytes, room
+        integer                 :: n
+        write(*,'(A)') 'test_admission_released'
+        floor_bytes = gpu_cache_cap(0_int64)
+        call make_case(30, 103079215104_int64, 0_int64, 1, 77800000000_int64, .true., 0, -1, allowed, part, master)
+        call master%add_device('PCG device', 20_int64 * GB, DEMAND_FIXED)
+        call master%add_device('PCG MLX cache', 10_int64 * GB, DEMAND_SPARE)
+        call plan_most(plan, allowed, part, master, .true.)
+        call assert_int(3, plan%lanes(), 'the M5 plans three lanes')
+        ! the master's device steps beside lanes that hold nothing meanwhile
+        n = plan%admit(49_int64 * GB, part, part, master, 1.0, 1.0)
+        call assert_int(1, n, 'lanes that keep their host bytes: 49 GB admits one beside the master''s device work')
+        n = plan%admit(49_int64 * GB, part, part, master, 1.0, 1.0, released=.true.)
+        call assert_int(2, n, 'lanes that give them back: 49 GB admits two, the master and both whole')
+        call assert_true(plan%master_cache_bytes() == 10_int64 * GB, 'and the master''s cache is whole')
+        n = plan%admit(49_int64 * GB - 1_int64, part, part, master, 1.0, 1.0, released=.true.)
+        call assert_int(1, n, 'a byte less admits one')
+        n = plan%admit(30_int64 * GB, part, part, master, 1.0, 1.0, released=.true.)
+        call assert_int(1, n, '30 GB admits one lane')
+        call assert_true(plan%master_cache_bytes() == 6_int64 * GB, 'and leaves the master 6 GB of cache beside its device work')
+        ! a lane kept with a smaller cache at an admission
+        n = plan%admit(70_int64 * GB, part, part, master, 1.0, 1.0, released=.true.)
+        call assert_int(2, n, 'whole caches: 70 GB admits two of the three lanes')
+        n = plan%admit(70_int64 * GB, part, part, master, 1.0, 1.0, cache_least=0., released=.true.)
+        call assert_int(3, n, 'caches at what the room leaves: 70 GB admits the three')
+        call plan%allocation(rec)
+        call assert_true(rec%cache_bytes() == GB / 2_int64, 'each with half a GB of cache')
+        call assert_true(plan%charged_master + 3_int64 * plan%charged == 70_int64 * GB, 'the charges are the headroom')
+        room = MASTER_HOST + 3_int64 * (BARE + floor_bytes)
+        n = plan%admit(room, part, part, master, 1.0, 1.0, cache_least=0., released=.true.)
+        call assert_int(3, n, 'the three lanes are kept down to the cache''s floor')
+        call plan%allocation(rec)
+        call assert_true(rec%cache_bytes() == floor_bytes, 'each cache at its floor')
+        n = plan%admit(room - 1_int64, part, part, master, 1.0, 1.0, cache_least=0., released=.true.)
+        call assert_int(2, n, 'a byte less admits two')
+        call plan%allocation(rec)
+        call assert_true(rec%cache_bytes() == GB, 'whose caches are whole again')
+        call rec%kill
+        call plan%kill
+        call part%kill
+        call master%kill
+        call allowed%kill
+        ! at the plan: three lanes miss a headroom half a GB short of their whole caches, and fit with the part of
+        ! them the caller allows
+        call make_case(30, 100_int64 * GB, 19_int64 * GB, 1, 77800000000_int64, .true., 0, -1, allowed, part, master)
+        room = allowed%host_bytes()
+        call assert_true(room < MASTER_HOST + 3_int64 * (BARE + GB) .and. room >= MASTER_HOST + 3_int64 * (BARE + GB / 2_int64), &
+            &'the headroom is between three lanes with half and with whole caches')
+        call plan%new(allowed, 3, part, part, master, 1.0, 1.0, 1000, .true.)
+        call assert_false(plan%fits(), 'three lanes with whole caches do not fit')
+        call plan%new(allowed, 3, part, part, master, 1.0, 1.0, 1000, .true., cache_least=0.5)
+        call assert_true(plan%fits(), 'with at least half of each cache they do')
+        call assert_true(plan%cache_limit == (room - MASTER_HOST) / 3_int64 - BARE, 'each cache is what the room leaves')
+        call assert_true(plan%cache_limit >= GB / 2_int64 .and. plan%cache_limit < GB, 'between half and whole')
+        call plan%new(allowed, 3, part, part, master, 1.0, 1.0, 1000, .true., cache_least=0.9)
+        call assert_false(plan%fits(), 'with nine tenths of each cache they do not')
+        call plan%kill
+        call part%kill
+        call master%kill
+        call allowed%kill
+    end subroutine test_admission_released
 
     ! On unified memory the master's device work is host memory, taken in turn with the lanes': 4 GB of host and 20 GB of
     ! device beside lanes of 20.5 GB of host and 2 GB of device. 60 GB of headroom admits one lane (44.5 GB), not two
@@ -1778,8 +2071,8 @@ contains
         params%l_trail_rec = .true.
         call described%new_described(30, 256_int64 * GB, 0_int64, 1, 83500000000_int64, .true.)
         call allowed%new(described, 0, -1)
-        call plan_allowed(params, allowed, 2_int64 * GB, .false., .false., by_master, described%gpu_why_not())
-        call plan_allowed(params, allowed, 2_int64 * GB, .false., .true., by_lanes, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .false., .false., by_master, described%gpu_why_not())
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .false., .true., by_lanes, described%gpu_why_not())
         write(*,'(A)') 'by the master: '//by_master%describe()
         write(*,'(A)') 'by the lanes:  '//by_lanes%describe()
         call assert_true(by_master%fits() .and. by_lanes%fits(), 'the M5 holds the three states either way')
@@ -1841,7 +2134,7 @@ contains
         ! 45.77 GB in use and a tenth of the memory kept back leave 47 GB
         call described%new_described(30, MEM, 45770000000_int64, 1, 83500000000_int64, .true.)
         call allowed%new(described, 0, -1)
-        call plan_allowed(params, allowed, 281000000_int64, .false., .true., plan, described%gpu_why_not())
+        call plan_allowed(params, allowed, 281000000_int64, params%nptcls, .false., .true., plan, described%gpu_why_not())
         if( plan%fits() )then
             write(*,'(A)') 'three states: '//plan%describe()
         else

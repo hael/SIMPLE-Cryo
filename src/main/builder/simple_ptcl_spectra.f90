@@ -13,7 +13,8 @@ use simple_string,                 only: string
 use simple_syslib,                 only: simple_file_stat
 implicit none
 
-public :: ptcl_spectra, ptcl_spectra_key, ptcl_spectra_bytes, SPECTRA_OK, SPECTRA_OVER_BUDGET, SPECTRA_NO_MEMORY
+public :: ptcl_spectra, ptcl_spectra_key, ptcl_spectra_bytes, ptcl_spectra_fit
+public :: SPECTRA_OK, SPECTRA_OVER_BUDGET, SPECTRA_NO_MEMORY
 public :: run_all_ptcl_spectra_tests
 private
 #include "simple_local_flags.inc"
@@ -97,6 +98,27 @@ contains
         if( present(l_both) ) l_two = l_both
         ptcl_spectra_bytes = slot_bytes(box_crop, slots_for(n), top, l_two)
     end function ptcl_spectra_bytes
+
+    ! the most of n particles, their indices reaching top, whose store at the cropped box takes at most budget bytes
+    pure integer function ptcl_spectra_fit( box_crop, n, top, budget ) result( nfit )
+        integer,        intent(in) :: box_crop, n, top
+        integer(int64), intent(in) :: budget
+        integer :: lo, mid
+        nfit = max(0, n)
+        if( nfit < 1 ) return
+        if( ptcl_spectra_bytes(box_crop, nfit, top) <= budget ) return
+        ! the bytes grow with the count: the last count within the budget
+        lo = 0
+        do while( nfit - lo > 1 )
+            mid = lo + (nfit - lo) / 2
+            if( ptcl_spectra_bytes(box_crop, mid, top) <= budget )then
+                lo = mid
+            else
+                nfit = mid
+            endif
+        end do
+        nfit = lo
+    end function ptcl_spectra_fit
 
     ! A pass begins on particles pinds, whose stacks, places in them and noise regions are stk, place and l_region;
     ! names are the files of all stacks. A spectrum stays where all it was made from is what it was; every other

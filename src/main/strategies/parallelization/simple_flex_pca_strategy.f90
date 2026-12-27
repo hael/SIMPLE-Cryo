@@ -563,10 +563,10 @@ contains
                 self%rounds%gpu_shares = rec%gpu_lanes()
                 self%rounds%cache_cap = rec%cache_bytes()
                 self%rounds%device_cap = rec%device_bytes()
-                call expected%new(.true.,params%nthr,rec%host_bytes(),rec%device_bytes(),rec%cache_bytes(), &
-                    &rec%gpu_lanes(),MAXIMGBATCHSZ)
+                call expected%new(.true.,params%nthr,rec%host_bytes(),rec%store_bytes(),rec%device_bytes(), &
+                    &rec%cache_bytes(),rec%gpu_lanes(),MAXIMGBATCHSZ)
             else
-                call expected%new(.false.,params%nthr,rec%host_bytes(),0_int64,0_int64,0,MAXIMGBATCHSZ)
+                call expected%new(.false.,params%nthr,rec%host_bytes(),rec%store_bytes(),0_int64,0_int64,0,MAXIMGBATCHSZ)
             endif
             if( rec%to_text() /= expected%to_text() ) THROW_HARD('FLEX worker team or limits disagree with the JOB')
             write(logfhandle,'(A,/,A)') '>>> FLEX_PCA JOB received',rec%to_text()

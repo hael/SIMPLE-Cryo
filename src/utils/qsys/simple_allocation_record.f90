@@ -1,4 +1,4 @@
-!@descr: a part's allocation: its route, threads, host and device shares, GPU lanes admitted, batch, MLX cache limit
+!@descr: a part's allocation: its route, threads, host and device shares, particle store, GPU lanes, batch, cache limit
 ! The plan writes it as text in its lane table, a resident lane's JOB carries it, and the part reads it back
 ! (read_part) and echoes it. Every part of a run has the same record.
 module simple_allocation_record
@@ -12,6 +12,7 @@ type :: allocation_record
     private
     logical        :: l_gpu      = .false. ! the run's parts are on the GPU
     integer(int64) :: host       = 0       ! host bytes of the part
+    integer(int64) :: store      = 0       ! of them, the most its particle store takes
     integer(int64) :: device     = 0       ! device bytes of the part, 0 on the CPU
     integer(int64) :: cache      = 0       ! the MLX cache limit, 0 on the CPU
     integer        :: nthr       = 0
@@ -24,6 +25,7 @@ type :: allocation_record
     procedure :: read_text
     procedure :: read_part
     procedure :: host_bytes
+    procedure :: store_bytes
     procedure :: device_bytes
     procedure :: cache_bytes
     procedure :: gpu_lanes
@@ -34,15 +36,16 @@ end type allocation_record
 
 contains
 
-    subroutine new( self, l_gpu, nthr, host, device, cache, ngpu_lanes, batch )
+    subroutine new( self, l_gpu, nthr, host, store, device, cache, ngpu_lanes, batch )
         class(allocation_record), intent(inout) :: self
         logical,                  intent(in)    :: l_gpu
         integer,                  intent(in)    :: nthr, ngpu_lanes, batch
-        integer(int64),           intent(in)    :: host, device, cache
+        integer(int64),           intent(in)    :: host, store, device, cache
         call self%kill
         self%l_gpu      = l_gpu
         self%nthr       = nthr
         self%host       = host
+        self%store      = store
         self%device     = device
         self%cache      = cache
         self%ngpu_lanes = ngpu_lanes
@@ -57,7 +60,8 @@ contains
         character(len=:), allocatable :: txt
         character(len=*), parameter   :: NL = new_line('a')
         txt = 'GPU: '//trim(merge('yes', 'no ', self%l_gpu))//NL//'threads: '//int2str(self%nthr)//NL// &
-            &'host bytes: '//int64_str(self%host)//NL//'device bytes: '//int64_str(self%device)//NL// &
+            &'host bytes: '//int64_str(self%host)//NL//'particle store bytes: '//int64_str(self%store)//NL// &
+            &'device bytes: '//int64_str(self%device)//NL// &
             &'MLX cache limit: '//int64_str(self%cache)//NL//'GPU lanes: '//int2str(self%ngpu_lanes)//NL// &
             &'batch: '//int2str(self%batch)
     end function to_text
@@ -91,6 +95,7 @@ contains
                 case('GPU');             self%l_gpu = v == 'yes'
                 case('threads');         read(v,*) self%nthr
                 case('host bytes');      read(v,*) self%host
+                case('particle store bytes'); read(v,*) self%store
                 case('device bytes');    read(v,*) self%device
                 case('MLX cache limit'); read(v,*) self%cache
                 case('GPU lanes');       read(v,*) self%ngpu_lanes
@@ -98,7 +103,7 @@ contains
                 case DEFAULT;            nfound = nfound - 1
             end select
         end do
-        if( nfound == 7 )then
+        if( nfound == 8 )then
             status = 0
             self%exists = .true.
         endif
@@ -117,6 +122,11 @@ contains
         class(allocation_record), intent(in) :: self
         host_bytes = self%host
     end function host_bytes
+
+    integer(int64) function store_bytes( self )
+        class(allocation_record), intent(in) :: self
+        store_bytes = self%store
+    end function store_bytes
 
     integer(int64) function device_bytes( self )
         class(allocation_record), intent(in) :: self
@@ -148,6 +158,7 @@ contains
         class(allocation_record), intent(inout) :: self
         self%l_gpu      = .false.
         self%host       = 0
+        self%store      = 0
         self%device     = 0
         self%cache      = 0
         self%nthr       = 0

@@ -14,7 +14,7 @@ use simple_string,                 only: string
 use simple_map_reduce,             only: runs_side_by_side
 implicit none
 
-public :: master_threads, set_master_threads, ptcl_buffer_budget, ptcl_buffer_share
+public :: master_threads, set_master_threads, ptcl_buffer_budget, ptcl_buffer_share, ptcl_store_budget
 private
 
 contains
@@ -93,5 +93,19 @@ contains
         if( nparts > 1 ) nprocs = nparts + 1
         budget = max(0_int64, get_node_mem_total_bytes()) / int(2 * nprocs, int64)
     end function ptcl_buffer_share
+
+    ! The bytes a pass's particle store may take of its process's share (ptcl_buffer_budget): what the share has beyond
+    ! needed, the bytes of the pass that the store must leave. A planned part (alloc, its record) takes no more than
+    ! its plan granted it, and leaves charged, what its pass is charged at the demand as it is now
+    integer(int64) function ptcl_store_budget( share, needed, alloc, charged ) result( budget )
+        integer(int64),                     intent(in) :: share, needed
+        class(allocation_record), optional, intent(in) :: alloc
+        integer(int64),           optional, intent(in) :: charged
+        integer(int64) :: leave
+        leave = max(0_int64, needed)
+        if( present(charged) ) leave = max(leave, charged)
+        budget = max(0_int64, share - leave)
+        if( present(alloc) ) budget = min(budget, max(0_int64, alloc%store_bytes()))
+    end function ptcl_store_budget
 
 end module simple_master_layout

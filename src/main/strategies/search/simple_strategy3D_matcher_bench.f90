@@ -5,9 +5,23 @@ implicit none
 
 contains
 
+    ! the demand of the pass in hand at the band of its parameters, with the MLX cache limit gpu_cache as a device term
+    ! where it is above 0, the process holding held bytes when the pass starts
+    module subroutine pass_demand( self, gpu_cache, held, d )
+        use simple_refine3D_demand, only: refine3D_part_demand
+        use simple_resource_demand, only: demand
+        class(strategy3D_matcher), target, intent(inout) :: self
+        integer(int64),                    intent(in)    :: gpu_cache, held
+        class(demand),                     intent(inout) :: d
+        logical :: l_neigh
+        l_neigh = trim(self%ctrl%refine_mode) == 'prob_neigh'
+        call refine3D_part_demand(self%params, self%nptcls2update, self%batchsz_max, self%nbatches, self%nthr_team, self%ctrl%do_pipeline .and. &
+            &(.not. l_neigh .or. trim(self%params%prob_neigh_mode) == 'state'), .not. l_neigh, self%ctrl%do_keep_spectra, &
+            &self%gpu_pass%on_gpu(), gpu_cache, max(0_int64, held), self%gpu_pass%l_particles, d)
+    end subroutine pass_demand
+
     ! the part's RESOURCES record: its iteration's demand beside its process's peak, before the master may go on
     module subroutine write_part_resources( self )
-        use simple_refine3D_demand,  only: refine3D_part_demand
         use simple_resource_records, only: write_resources_record, measured_kind, write_resources_cores
         use simple_resource_demand,  only: demand
         use simple_defs_resources,   only: RES_SAFETY_PART
@@ -15,18 +29,14 @@ contains
         type(demand)   :: d
         integer(int64) :: cache, measured
         integer        :: band_cmd(2)
-        logical        :: l_neigh
         character(len=:), allocatable :: kind
         ! the device terms are those the plan charges a GPU part (gpu_part_device), the measurement beside them;
         ! the cache is the one the part's budget set
         cache   = self%gpu_pass%budget%cache_bytes()
-        l_neigh = trim(self%ctrl%refine_mode) == 'prob_neigh'
         ! the estimate at the band the pass allocated for, the command's band restored after
         band_cmd       = self%params%kfromto
         self%params%kfromto  = self%band_used
-        call refine3D_part_demand(self%params, self%nptcls2update, self%batchsz_max, self%nbatches, self%nthr_team, self%ctrl%do_pipeline .and. &
-            &(.not. l_neigh .or. trim(self%params%prob_neigh_mode) == 'state'), .not. l_neigh, self%ctrl%do_keep_spectra, &
-            &self%gpu_pass%on_gpu(), cache, max(0_int64, self%held_start), self%gpu_pass%l_particles, d)
+        call self%pass_demand(cache, self%held_start, d)
         self%params%kfromto = band_cmd
         ! the pass's interval peak where the system keeps one (Linux), else the monitor's lifetime peak
         if( self%pass_sample%kind /= 0 )then

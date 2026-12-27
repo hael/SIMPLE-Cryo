@@ -55,7 +55,7 @@ contains
         call cline%set('prg',   'refine3D')
         call cline%set('mkdir', 'no')
         call params%new(cline)
-        if( run_takes_lanes(params) ) call plan_refine3D_starts(params, nruns, plan)
+        if( run_takes_lanes(params) ) call plan_refine3D_starts(params, selected_ptcls(params), nruns, plan)
         l_ran = plan%fits()
         if( l_ran )then
             params%nparts        = plan%lanes()
@@ -97,6 +97,19 @@ contains
         nthr_glob = nthr_glob_saved
         !$ call omp_set_num_threads(nthr_saved)
     end subroutine run_refine3D_starts
+
+    ! the selected particles of the project the runs start from: the records of the searched field that hold a state
+    integer function selected_ptcls( params ) result( n )
+        use simple_oris,       only: oris
+        use simple_sp_project, only: sp_project
+        class(parameters), intent(in) :: params
+        type(sp_project) :: spproj
+        class(oris), pointer :: field
+        call spproj%read_segment(params%oritype, params%projfile)
+        call spproj%ptr2oritype(params%oritype, field)
+        n = field%count_state_gt_zero()
+        call spproj%kill
+    end function selected_ptcls
 
     ! the layout keys of cline as given has them, absent where given has none
     subroutine restore_layout_keys( given, cline )

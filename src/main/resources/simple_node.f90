@@ -291,13 +291,17 @@ contains
     end subroutine kill
 
     ! what this process holds now beside the GPU library's buffers and the pool's exchange backing, which it maps for
-    ! the parts and the node charges once (bytes); 0 when it could not be read
+    ! the parts and the node charges once (bytes); 0 when it could not be read. Never above its resident set: a
+    ! footprint counts device memory the library has given back until the system takes it
     integer(int64) function host_bytes_held()
         use simple_gpu_device,        only: gpu_bytes_in_footprint
         use simple_qsys_process_pool, only: process_pool_exchange_resident
-        use simple_syslib,            only: get_current_footprint_bytes
+        use simple_syslib,            only: get_current_footprint_bytes, get_current_rss_bytes
+        integer(int64) :: resident
         host_bytes_held = max(0_int64, get_current_footprint_bytes() - gpu_bytes_in_footprint() - &
             &process_pool_exchange_resident())
+        resident = get_current_rss_bytes()
+        if( resident > 0_int64 ) host_bytes_held = min(host_bytes_held, resident)
     end function host_bytes_held
 
     ! ---------------- allowance ----------------

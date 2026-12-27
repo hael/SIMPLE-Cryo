@@ -8,6 +8,7 @@ contains
     ! The pass's start on the caller's params, build and cline: what it does by its mode, its allocation record, the
     ! halves, the band its references travel with, and its sample
     module subroutine new( self, params, build, cline, which_iter, l_write_partial_recs )
+        use simple_node, only: host_bytes_held
         class(strategy3D_matcher), target, intent(inout) :: self
         class(parameters),         target, intent(inout) :: params
         class(builder),            target, intent(inout) :: build
@@ -32,6 +33,7 @@ contains
         self%cart_ref_bytes = 0_int64
         ! what the process holds beside the spectra it kept, which the pass counts as its own buffer
         self%held_start = max(0_int64, get_current_footprint_bytes() - pass_spectra%bytes())
+        self%held_host  = max(0_int64, host_bytes_held() - pass_spectra%bytes())
         ! a resident lane runs many passes: its part's peak is the pass's, not the process's
         if( self%params%l_distr_worker ) call mem_span_begin
         call self%init_ctrl()

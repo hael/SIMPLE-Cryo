@@ -7,10 +7,15 @@ implicit none
 
 public :: byte_sum, byte_product, byte_charge
 public :: demand, DEMAND_FIXED, DEMAND_PER_PTCL, DEMAND_PER_THREAD, DEMAND_SPARE
+public :: lane_held_bytes
 private
 
-integer, parameter :: DEMAND_FIXED = 1, DEMAND_PER_PTCL = 2, DEMAND_PER_THREAD = 3, DEMAND_SPARE = 4
-integer, parameter :: NAME_LEN = 40
+integer,        parameter :: DEMAND_FIXED = 1, DEMAND_PER_PTCL = 2, DEMAND_PER_THREAD = 3, DEMAND_SPARE = 4
+! what a part's process holds before its first pass, its project and builder among it: 0.33 GB at 16,905 particles and
+! 0.39 GB at 57,970 were measured
+integer(int64), parameter :: LANE_START_BYTES   = 320000000_int64
+integer(int64), parameter :: LANE_PROJECT_BYTES = 1500_int64 ! more for each of the project's particles
+integer,        parameter :: NAME_LEN           = 40
 
 type :: demand
     private
@@ -49,6 +54,17 @@ contains
         allocate(self%names(0), self%bytes(0), self%scaling(0), self%on_device(0))
         self%exists = .true.
     end subroutine new
+
+    ! What a lane of a run on a project of nptcls particles holds when a pass starts, without its particle store: its
+    ! process with the project, and on the GPU route (l_gpu) the device's library (shares_host: the device's memory is
+    ! the host's)
+    integer(int64) function lane_held_bytes( nptcls, l_gpu, shares_host ) result( held )
+        use simple_gpu_budget, only: gpu_library_host_bytes
+        integer, intent(in) :: nptcls
+        logical, intent(in) :: l_gpu, shares_host
+        held = LANE_START_BYTES + LANE_PROJECT_BYTES * int(max(0, nptcls), int64)
+        if( l_gpu ) held = held + gpu_library_host_bytes(shares_host)
+    end function lane_held_bytes
 
     ! a host term of nbytes, fixed, per batch particle, per thread or spare
     subroutine add_host( self, name, nbytes, scaling )

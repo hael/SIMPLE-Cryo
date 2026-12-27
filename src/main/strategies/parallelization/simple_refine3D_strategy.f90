@@ -2094,7 +2094,7 @@ contains
         ! init project
         call build%init_params_and_build_spproj(cline, params)
         ! a planned layout resolves the run's parts, units, threads and route before anything reads them
-        if( params%nparts == 0 ) call apply_plan(self, params, cline)
+        if( params%nparts == 0 ) call apply_plan(self, params, build, cline)
         call check_followup_request(params)
         ! sanity check
         fall_over = .false.
@@ -2321,18 +2321,19 @@ contains
     ! a planned layout (nparts=0): the plan on this node under the caps sets the run's parts, units (one per lane),
     ! the lanes' threads (nthr where given) and the route of its mlx key on params and on the command line the parts
     ! and children inherit; the master takes every core of the allowance: it computes only while no lane does
-    subroutine apply_plan( self, params, cline )
+    subroutine apply_plan( self, params, build, cline )
         use simple_refine3D_demand,  only: plan_refine3D
         use simple_resource_records, only: write_resources_plan
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(inout) :: params
+        type(builder),                  intent(in)    :: build
         class(cmdline),                 intent(inout) :: cline
         character(len=:), allocatable :: why
         allocate(self%plan)
         ! the plan charges its lanes a state's assembly where they may make one: several states, none selected, on
         ! lanes that are resident (no script=yes); an iteration's handshake can still leave the assembly to the master
-        call plan_refine3D(params, params%nstates > 1 .and. .not. params%l_state_defined .and. &
-            &trim(params%script) /= 'yes', self%plan)
+        call plan_refine3D(params, build%spproj_field%count_state_gt_zero(), params%nstates > 1 .and. &
+            &.not. params%l_state_defined .and. trim(params%script) /= 'yes', self%plan)
         if( .not. self%plan%fits() )then
             why = self%plan%why_not()
             THROW_HARD(why)
@@ -2363,13 +2364,16 @@ contains
     end subroutine apply_plan
 
     ! the lanes of an iteration: as many as its demands fit in the node's headroom now, never more than at the
-    ! start; none stops the run with the estimates, the headroom and the largest term
-    subroutine admit_lanes( self, params )
+    ! start, their particle stores holding what the room leaves; where one lane with an empty store does not fit, the
+    ! run stops with the estimates, the headroom and the largest term
+    subroutine admit_lanes( self, params, build )
         use simple_refine3D_demand, only: admit_refine3D
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
+        type(builder),                  intent(in)    :: build
         character(len=:), allocatable :: why
-        if( admit_refine3D(params, self%plan, self%plan%assembling() > 0, why) < 1 )then
+        if( admit_refine3D(params, build%spproj_field%count_state_gt_zero(), self%plan, self%plan%assembling() > 0, &
+            &why) < 1 )then
             THROW_HARD(why)
         endif
     end subroutine admit_lanes
@@ -2391,16 +2395,17 @@ contains
     ! The iteration's pass of the parts' raw contributions, after the admission: in shared memory where the parts run on
     ! resident lanes, the run repeats the pass (more than one iteration) and its backing fits the room beside the lanes
     ! and the master, or the pool holds it from an earlier pass; on files otherwise, under the parts' raw names
-    subroutine begin_iteration_parts( self, params )
+    subroutine begin_iteration_parts( self, params, build )
         use simple_refine3D_demand, only: refine3D_exchange_room
         use simple_resource_plan,   only: choose_exchange_carrier
         use simple_shared_memory,   only: shared_memory
         use simple_rec3D_exec,      only: rec_parts_bytes
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
+        type(builder),                  intent(in)    :: build
         type(shared_memory), pointer :: backing
-        call choose_exchange_carrier(self%qenv, rec_parts_bytes(params), refine3D_exchange_room(params, self%plan), &
-            &params%maxits > 1, backing, self%plan)
+        call choose_exchange_carrier(self%qenv, rec_parts_bytes(params), refine3D_exchange_room(params, &
+            &build%spproj_field%count_state_gt_zero(), self%plan), params%maxits > 1, backing, self%plan)
         call begin_rec_parts(params, self%rec_parts, backing)
     end subroutine begin_iteration_parts
 
@@ -2476,8 +2481,8 @@ contains
         call update_iteration_job_descr(self, params, cline, iter)
         ! a planned layout admits the lanes this iteration's demands fit in the headroom now; the carrier of the parts'
         ! raw contributions follows the admission, and the lanes' shares follow both
-        if( allocated(self%plan) ) call admit_lanes(self, params)
-        if( iteration_reconstructs(params) ) call begin_iteration_parts(self, params)
+        if( allocated(self%plan) ) call admit_lanes(self, params, build)
+        if( iteration_reconstructs(params) ) call begin_iteration_parts(self, params, build)
         if( allocated(self%plan) ) call fill_planned_lanes(self, iter)
         if( sigma_update_enabled(params) )then
             if( L_BENCH_GLOB ) self%bench%t_sigma_prep = tic()

@@ -105,6 +105,7 @@ type :: strategy3D_matcher
     logical                                :: l_alloc
     integer                                :: band_used(2)
     integer(int64)                         :: held_start       ! the process's footprint when the pass starts
+    integer(int64)                         :: held_host        ! what it holds of the host's memory then
     logical                                :: has_been_searched
     logical                                :: l_map_classic
     ! benchmarking
@@ -152,6 +153,7 @@ type :: strategy3D_matcher
     procedure, private :: close_search
     procedure, private :: release_alignment
     procedure, private :: finish
+    procedure, private :: pass_demand
     procedure, private :: write_part_resources
     procedure, private :: write_bench_file
     procedure, private :: init_ctrl
@@ -208,6 +210,12 @@ interface
     module subroutine kill( self )
         class(strategy3D_matcher), target, intent(inout) :: self
     end subroutine kill
+    module subroutine pass_demand( self, gpu_cache, held, d )
+        use simple_resource_demand, only: demand
+        class(strategy3D_matcher), target, intent(inout) :: self
+        integer(int64),                    intent(in)    :: gpu_cache, held
+        class(demand),                     intent(inout) :: d
+    end subroutine pass_demand
     module subroutine write_part_resources( self )
         class(strategy3D_matcher), target, intent(inout) :: self
     end subroutine write_part_resources

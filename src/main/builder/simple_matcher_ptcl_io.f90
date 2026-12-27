@@ -3,8 +3,8 @@ module simple_matcher_ptcl_io
 use simple_pftc_srch_api
 use simple_builder,                only: builder
 use simple_stack_read_session,     only: stack_read_session, stack_read_counts
-use simple_ptcl_spectra,           only: ptcl_spectra, ptcl_spectra_key, ptcl_spectra_bytes, SPECTRA_OVER_BUDGET, &
-    &SPECTRA_NO_MEMORY
+use simple_ptcl_spectra,           only: ptcl_spectra, ptcl_spectra_key, ptcl_spectra_bytes, ptcl_spectra_fit, &
+    &SPECTRA_OVER_BUDGET, SPECTRA_NO_MEMORY
 use simple_qsys_resident_lane,     only: in_resident_lane
 use simple_syslib,                 only: get_peak_rss_bytes, get_node_mem_in_use_bytes
 use simple_image_slab,             only: image_slab, SLAB_OK, SLAB_OVER_BUDGET, SLAB_NO_MEMORY
@@ -21,15 +21,16 @@ public :: rec_state_half, rec_obs_oris, rec_obs_arrays, read_rec_obs_batch
 public :: ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since
 public :: write_ptcl_read_bench_context, write_mem_bench_context
 public :: fill_pass_buffer, release_pass_buffer, pass_buffer_status_name, pass_buffer_bytes
-public :: open_spectra, spectra_open, drop_kept_spectra, rest_kept_spectra, wake_kept_spectra, take_records, get_rec_observation, pass_spectra
-public :: BUFFER_FILLED, BUFFER_OFF, BUFFER_OVER_BUDGET, BUFFER_NO_MEMORY, BUFFER_SPECTRA
+public :: open_spectra, spectra_hold, drop_kept_spectra, rest_kept_spectra, wake_kept_spectra, take_records, get_rec_observation, pass_spectra
+public :: BUFFER_FILLED, BUFFER_OFF, BUFFER_OVER_BUDGET, BUFFER_NO_MEMORY, BUFFER_SPECTRA, BUFFER_PART
 public :: pass_team
-public :: imgbatch_bytes, pass_buffer_need_bytes, run_all_matcher_ptcl_io_tests
+public :: imgbatch_bytes, pass_buffer_need_bytes, pass_buffer_fit, run_all_matcher_ptcl_io_tests
 private
 
-! outcomes of filling the particle buffer, or of opening the kept spectra
+! outcomes of filling the particle buffer, or of opening the kept spectra; BUFFER_PART: the budget holds the first
+! particles of the pass, the others are read a batch at a time
 integer, parameter :: BUFFER_FILLED  = 0, BUFFER_OFF = 1, BUFFER_OVER_BUDGET = 2, BUFFER_NO_MEMORY = 3
-integer, parameter :: BUFFER_SPECTRA = 4
+integer, parameter :: BUFFER_SPECTRA = 4, BUFFER_PART = 5
 
 interface read_imgbatch
     module procedure read_imgbatch_1
@@ -55,8 +56,9 @@ end type ptcl_read_counts
 
 type(ptcl_read_counts) :: read_totals
 
-! The particle buffer of one search pass: its share's images, read once into an immutable slab and copied from
-! it by the batches of the same process, the search's and the reconstruction's.
+! The particle buffer of one search pass: its share's images, as many of the first as its budget holds, read once
+! into an immutable slab and copied from it by the batches of the same process, the search's and the reconstruction's;
+! a batch with a particle outside it is read from the stacks.
 ! A cropped polar 3D pass keeps each particle's normalized, cropped, unshifted spectrum instead: the search shifts
 ! it, the reconstruction's observation (prep_rec_observation) is its inverse transform. A resident lane keeps the
 ! spectra for its next pass, the next run's too, until a run cannot use them or has no part for the lane.
@@ -332,16 +334,16 @@ contains
 
     end subroutine read_ptcl_batch
 
-    ! Reads the pass's share pinds(1:n) once, in order through reads, into the particle buffer; then every
-    ! batch of these particles is copied from it. Returns BUFFER_FILLED, or BUFFER_OFF (no budget or no particle),
-    ! BUFFER_OVER_BUDGET or BUFFER_NO_MEMORY with the buffer left empty and the batches read from the stacks.
+    ! Reads the first of pinds(1:n) that budget holds into the particle buffer, once and in order through reads. Returns
+    ! BUFFER_FILLED (all of them) or BUFFER_PART (reads then expects the others); with the buffer left empty BUFFER_OFF
+    ! (no budget or no particle), BUFFER_OVER_BUDGET (not one particle) or BUFFER_NO_MEMORY
     integer function fill_pass_buffer( params, build, reads, n, pinds, budget ) result( status )
         class(parameters),        intent(in)    :: params
         class(builder),           intent(inout) :: build
         class(ptcl_read_session), intent(inout) :: reads
         integer,                  intent(in)    :: n, pinds(n)
         integer(int64),           intent(in)    :: budget
-        integer :: slab_status, i, k, nb, ldim(3)
+        integer :: slab_status, i, k, nb, ldim(3), nheld
         call release_slab
         call drop_kept_spectra
         status = BUFFER_OFF
@@ -350,7 +352,12 @@ contains
         if( .not. allocated(build%imgbatch) ) THROW_HARD('the image batch is not allocated; fill_pass_buffer')
         ldim = build%imgbatch(1)%get_ldim()
         if( ldim(1) /= params%box ) THROW_HARD('the image batch is not at the particle box; fill_pass_buffer')
-        call pass_slab%new(params%box, n, budget, slab_status)
+        nheld = pass_buffer_fit(params%box, n, maxval(pinds) - minval(pinds) + 1, budget)
+        if( nheld < 1 )then
+            status = BUFFER_OVER_BUDGET
+            return
+        endif
+        call pass_slab%new(params%box, nheld, budget, slab_status)
         select case(slab_status)
             case(SLAB_OVER_BUDGET)
                 status = BUFFER_OVER_BUDGET
@@ -362,9 +369,9 @@ contains
         pass_lo = minval(pinds)
         allocate(pass_slot(maxval(pinds) - pass_lo + 1), source=0)
         nb = size(build%imgbatch)
-        do i = 1, n, nb
-            call reads%read(params, build, n, pinds, [i, min(n, i + nb - 1)])
-            do k = i, min(n, i + nb - 1)
+        do i = 1, nheld, nb
+            call reads%read(params, build, nheld, pinds(1:nheld), [i, min(nheld, i + nb - 1)])
+            do k = i, min(nheld, i + nb - 1)
                 call pass_slab%put(k, build%imgbatch(k - i + 1))
                 pass_slot(pinds(k) - pass_lo + 1) = k
             end do
@@ -372,6 +379,9 @@ contains
         call pass_slab%seal
         pass_box     = params%box
         l_pass_ready = .true.
+        if( nheld == n ) return
+        status = BUFFER_PART
+        call reads%expect(pinds(nheld+1:n))
     end function fill_pass_buffer
 
     ! the pass's end: its images go, and its spectra where no resident lane may run a next pass on them
@@ -389,11 +399,12 @@ contains
         l_pass_ready = .false.
     end subroutine release_slab
 
-    ! A cropped pass begins on its particles pinds(1:n): the spectra the process kept that still hold are taken, the
-    ! others' slots are empty for the caller to put (pass_spectra). l_region: the box's noise region, by particle;
-    ! l_device: a device makes and takes them; l_both: of both noise regions, where the budget holds them, for a run whose
-    ! particles change theirs. BUFFER_SPECTRA, or BUFFER_OFF (no budget or no particle),
-    ! BUFFER_OVER_BUDGET or BUFFER_NO_MEMORY with nothing kept and every batch read from the stacks.
+    ! A cropped pass begins on the first of its particles pinds(1:n) that budget holds: the spectra the process kept that
+    ! still hold are taken, the others' slots are empty for the caller to put (pass_spectra). l_region: the box's noise
+    ! region, by particle; l_device: a device makes and takes them; l_both: of both noise regions, where the budget holds
+    ! those of every particle, for a run whose particles change theirs. BUFFER_SPECTRA (all of them) or BUFFER_PART, or
+    ! BUFFER_OFF (no budget or no particle), BUFFER_OVER_BUDGET or BUFFER_NO_MEMORY with nothing kept and every batch
+    ! read from the stacks.
     integer function open_spectra( params, build, n, pinds, l_region, l_device, l_both, budget ) result( status )
         class(parameters), intent(in)    :: params
         class(builder),    intent(inout) :: build
@@ -403,7 +414,7 @@ contains
         type(ptcl_spectra_key) :: key
         type(string), allocatable :: names(:)
         integer,      allocatable :: stk(:), place(:)
-        integer :: i, spectra_status
+        integer :: i, spectra_status, nheld
         call release_slab
         l_pass_spectra = .false.
         status         = BUFFER_OFF
@@ -412,6 +423,13 @@ contains
             return
         endif
         if( params%box_crop >= params%box ) THROW_HARD('kept spectra are cropped; open_spectra')
+        ! the first particles of the pass that the budget holds
+        nheld = ptcl_spectra_fit(params%box_crop, n, maxval(pinds), budget)
+        if( nheld < 1 )then
+            call pass_spectra%kill
+            status = BUFFER_OVER_BUDGET
+            return
+        endif
         key%box      = params%box
         key%box_crop = params%box_crop
         key%msk      = [params%msk, params%msk_box]
@@ -422,7 +440,8 @@ contains
             call build%spproj%map_ptcl_ind2stk_ind(params%oritype, pinds(i), stk(i), place(i))
             if( names(stk(i))%strlen() == 0 ) names(stk(i)) = build%spproj%os_stk%get_str(stk(i), 'stk')
         end do
-        call pass_spectra%begin(key, pinds, stk, place, l_region, names, budget, spectra_status)
+        call pass_spectra%begin(key, pinds(1:nheld), stk(1:nheld), place(1:nheld), l_region(1:nheld), names, budget, &
+            &spectra_status)
         call names(:)%kill
         select case(spectra_status)
             case(SPECTRA_OVER_BUDGET)
@@ -430,15 +449,23 @@ contains
             case(SPECTRA_NO_MEMORY)
                 status = BUFFER_NO_MEMORY
             case default
-                status         = BUFFER_SPECTRA
+                status         = merge(BUFFER_SPECTRA, BUFFER_PART, nheld == n)
                 l_pass_spectra = .true.
         end select
     end function open_spectra
 
-    ! does the pass in hand prepare its particles from kept spectra
-    logical function spectra_open()
-        spectra_open = l_pass_spectra
-    end function spectra_open
+    ! does the pass in hand prepare every one of these particles from a kept spectrum; a batch with one outside the
+    ! store is read from the stacks
+    logical function spectra_hold( pinds )
+        integer, intent(in) :: pinds(:)
+        integer :: i
+        spectra_hold = .false.
+        if( .not. l_pass_spectra ) return
+        do i = 1, size(pinds)
+            if( .not. pass_spectra%has(pinds(i)) ) return
+        end do
+        spectra_hold = .true.
+    end function spectra_hold
 
     ! the spectra a process keeps between its passes are given back
     subroutine drop_kept_spectra
@@ -501,6 +528,13 @@ contains
         imgbatch_bytes = 8_int64 * int(box / 2 + 1, int64) * int(box, int64) * int(max(0, n), int64)
     end function imgbatch_bytes
 
+    ! the most of n particles at the box, their indices spanning span, that a particle buffer of budget bytes holds
+    pure integer function pass_buffer_fit( box, n, span, budget ) result( nfit )
+        integer,        intent(in) :: box, n, span
+        integer(int64), intent(in) :: budget
+        nfit = int(max(0_int64, min(int(n, int64), (budget - 4_int64 * int(span, int64)) / (4_int64 * int(box, int64)**2))))
+    end function pass_buffer_fit
+
     ! the bytes a pass buffer of n particles at the box holds whose indices span span particles: the slab and the slot
     ! table
     integer(int64) function pass_buffer_need_bytes( box, n, span )
@@ -516,6 +550,7 @@ contains
             case(BUFFER_SPECTRA);     name = 'cropped spectra'
             case(BUFFER_OFF);         name = 'off, batch reads'
             case(BUFFER_OVER_BUDGET); name = 'over budget, batch reads'
+            case(BUFFER_PART);        name = 'filled in part, the rest in batch reads'
             case default;             name = 'allocation failed, batch reads'
         end select
     end function pass_buffer_status_name

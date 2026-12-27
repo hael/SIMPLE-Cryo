@@ -132,9 +132,10 @@ it is the node's physical memory (`MemTotal` on Linux, `hw.memsize` on macOS)
 divided by twice the number of processes the node runs (`ptcl_buffer_budget`).
 The probabilistic pipeline first reserves its estimated alignment context
 (references, thread scratch, assignment state and the chosen batch's arrays)
-from this budget; the buffer or the kept spectra get the remainder. On a planned
-2D lane they get what the lane's share has beyond all that its part is charged
-(`resources_policy.md`). The
+from this budget; the buffer or the kept spectra get the remainder. A planned
+part, in 2D as in 3D, takes the smaller of its plan's grant and what its share
+has beyond all that its pass is charged (`resources_policy.md`, "The particle
+store"). The
 capacity planner reduces the preferred batch before allocation when necessary.
 The estimates cover dominant arrays; the other half of task memory remains
 available to project state, plans and the separate reconstruction/restoration phase.

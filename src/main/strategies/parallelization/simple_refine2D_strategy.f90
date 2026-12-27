@@ -324,7 +324,7 @@ contains
         call params%new(cline)
         call build%build_spproj(params, cline, wthreads=.true.)
         ! a planned layout resolves the run's parts, units, threads and route before anything reads them
-        if( params%nparts == 0 ) call apply_plan(self, params, cline)
+        if( params%nparts == 0 ) call apply_plan(self, params, build, cline)
         call build%build_general_tbox(params, cline, do3d=.false.)
         call build%build_strategy2D_tbox(params)
         if( build%spproj%get_nptcls() == 0 ) THROW_HARD('no particles found!')
@@ -365,17 +365,18 @@ contains
     ! A planned layout (nparts=0): the plan on this node under the caps sets the run's parts, units (one per lane),
     ! the lanes' threads (nthr where given) and the route of its mlx key on params and on the command line the parts
     ! and the sigma2 bootstrap inherit; the master takes every core of the allowance, as it computes while no lane does
-    subroutine apply_plan( self, params, cline )
+    subroutine apply_plan( self, params, build, cline )
         use simple_refine2D_demand,  only: plan_refine2D
         use simple_refine3D_demand,  only: looks_at_gpu
         use simple_resource_records, only: write_resources_plan, write_resources_survey
         !$ use omp_lib,              only: omp_set_num_threads
         class(refine2D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(inout) :: params
+        type(builder),                  intent(in)    :: build
         class(cmdline),                 intent(inout) :: cline
         character(len=:), allocatable :: why
         allocate(self%plan)
-        call plan_refine2D(params, self%plan)
+        call plan_refine2D(params, build%spproj_field%count_state_gt_zero(), self%plan)
         if( .not. self%plan%fits() )then
             why = self%plan%why_not()
             THROW_HARD(why)
@@ -404,12 +405,13 @@ contains
 
     ! the lanes of an iteration: as many as its demands fit in the node's headroom now, never more than at the
     ! start; none stops the run with the estimates, the headroom and the largest term
-    subroutine admit_lanes( self, params )
+    subroutine admit_lanes( self, params, build )
         use simple_refine2D_demand, only: admit_refine2D
         class(refine2D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
+        type(builder),                  intent(in)    :: build
         character(len=:), allocatable :: why
-        if( admit_refine2D(params, self%plan, why) < 1 )then
+        if( admit_refine2D(params, build%spproj_field%count_state_gt_zero(), self%plan, why) < 1 )then
             THROW_HARD(why)
         endif
     end subroutine admit_lanes
@@ -428,16 +430,18 @@ contains
     ! The iteration's pass of the parts' class-sum contributions, after the admission: in shared memory where the parts
     ! run on resident lanes, the run repeats the pass (more than one iteration) and its backing fits the room beside the
     ! lanes and the master, or the pool holds it from an earlier pass; on files otherwise, under the parts' names
-    subroutine begin_iteration_cavgs( self, params )
+    subroutine begin_iteration_cavgs( self, params, build )
         use simple_refine2D_demand, only: refine2D_exchange_room
         use simple_resource_plan,   only: choose_exchange_carrier
         use simple_shared_memory,   only: shared_memory
         use simple_cavg_sums,       only: begin_contributions, contributions_bytes
         class(refine2D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
+        type(builder),                  intent(in)    :: build
         type(shared_memory), pointer :: backing
         call choose_exchange_carrier(self%qenv, contributions_bytes(params%nparts, params%ncls, params%box_crop), &
-            &refine2D_exchange_room(params, self%nthr_master, self%plan), params%maxits > 1, backing, self%plan)
+            &refine2D_exchange_room(params, build%spproj_field%count_state_gt_zero(), self%nthr_master, self%plan), &
+            &params%maxits > 1, backing, self%plan)
         call begin_contributions(self%cavg_parts, params%nparts, params%ncls, params%box_crop, backing)
     end subroutine begin_iteration_cavgs
 
@@ -462,8 +466,8 @@ contains
         call self%conv%print_iteration(params%which_iter)
         ! a planned layout admits the lanes this iteration's demands fit in the headroom now; the carrier of the parts'
         ! class sums follows the admission, and the lanes' shares follow both
-        if( allocated(self%plan) ) call admit_lanes(self, params)
-        if( trim(params%restore_cavgs) == 'yes' ) call begin_iteration_cavgs(self, params)
+        if( allocated(self%plan) ) call admit_lanes(self, params, build)
+        if( trim(params%restore_cavgs) == 'yes' ) call begin_iteration_cavgs(self, params, build)
         if( allocated(self%plan) ) call fill_planned_lanes(self, params%which_iter)
         ! Update job description
         call cline%set('nparts',     params%nparts)

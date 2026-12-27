@@ -28,7 +28,9 @@ type :: resource_plan
     integer(int64)                :: room           = 0       ! host bytes the last admission left beside every charge
     integer(int64)                :: device_share   = 0       ! device bytes of each lane on the GPU, its MLX cache limit included
     integer(int64)                :: cache_limit    = 0       ! the MLX cache limit of each lane on the GPU
-    integer(int64)                :: charged        = 0       ! a lane's charged host estimate (and device on shared memory)
+    integer(int64)                :: charged        = 0       ! a lane's charged host estimate (and device on shared memory), its particle store included
+    integer(int64)                :: store          = 0       ! of a lane's charge, the particle store it is granted
+    integer(int64)                :: store_need     = 0       ! the store that holds every particle of a part; 0: the demand names none
     integer(int64)                :: charged_master = 0       ! the master's host estimate and, on shared memory, what its device steps take beyond the lanes'
     integer(int64)                :: master_cache   = -1      ! the MLX cache limit of the master's device steps on shared memory; -1 none
     integer(int64)                :: charged_device = 0       ! a lane's charged device demand on the GPU, its cache limit included
@@ -64,6 +66,8 @@ type :: resource_plan
     procedure :: master_threads
     procedure :: headroom_bytes
     procedure :: lane_host_bytes
+    procedure :: lane_store_bytes
+    procedure :: store_whole
     procedure :: lane_device_bytes
     procedure :: master_cache_bytes
     procedure :: exchange_room
@@ -77,6 +81,7 @@ type :: resource_plan
     procedure :: describe
     procedure :: kill
     procedure, private :: charges
+    procedure, private :: grant_spare
     procedure, private :: charge_master
 end type resource_plan
 
@@ -114,7 +119,7 @@ contains
     ! states after their parts, at_once of them at a time, each at the demand assembly: a lane is then charged the
     ! larger of its part and its assembly
     subroutine new( self, allowed, nlanes, part_cpu, part_gpu, master, s_part, s_master, nptcls_part, l_gpu_route, team, &
-        &assembly, at_once, batch_capacity, serial_device, batch_most )
+        &assembly, at_once, batch_capacity, serial_device, batch_most, cache_least, released )
         use simple_defs_resources, only: RES_PARTS_PER_LANE
         use simple_defs,           only: BATCHTHRSZ
         use simple_gpu_budget,     only: gpu_runtime_reserve
@@ -131,8 +136,12 @@ contains
         integer,       optional, intent(in)    :: at_once, batch_capacity
         logical,       optional, intent(in)    :: serial_device
         integer,       optional, intent(in)    :: batch_most
-        integer(int64) :: avail, reserve
-        logical        :: l_gpu
+        real,          optional, intent(in)    :: cache_least ! the lanes may be planned with this much of their caches
+        logical,       optional, intent(in)    :: released    ! a lane gives its part's memory back, all but its store
+        integer(int64) :: avail, reserve, cache_spare, cache, kept
+        integer        :: itry
+        real           :: frac
+        logical        :: l_gpu, l_fits, l_host_kept
         call self%kill
         self%exists   = .true.
         self%ncores   = allowed%cores()
@@ -182,11 +191,33 @@ contains
             endif
         endif
         if( present(at_once) ) self%at_once = max(1, min(at_once, nlanes))
-        call self%charges(nlanes, part_cpu, part_gpu, master, s_part, s_master, self%charged, self%charged_device, &
-            &self%cache_limit, assembly)
-        call self%charge_master(self%headroom, nlanes, self%charged, self%charged_device, master, s_master, &
-            &self%charged_master, self%master_cache)
-        avail = self%headroom - self%charged_master
+        ! between its parts a lane keeps its host bytes, or with released its particle store alone; one that assembles
+        ! keeps them
+        l_host_kept = .true.
+        if( present(released) ) l_host_kept = .not. released
+        if( present(assembly) ) l_host_kept = .true.
+        ! the lanes' caches whole; where they do not fit so and the caller allows it, at what the room leaves above
+        ! that part of them
+        do itry = 1, 2
+            frac = 1.
+            if( itry == 2 ) frac = cache_least
+            call self%charges(nlanes, part_cpu, part_gpu, master, s_part, s_master, frac, self%charged, self%charged_device, &
+                &self%cache_limit, cache_spare, self%store_need, assembly)
+            if( itry == 2 )then
+                call self%grant_spare(self%headroom, nlanes, master, s_master, cache_spare, .true., l_host_kept, &
+                    &self%charged, self%charged_device, cache)
+                self%cache_limit = self%cache_limit + cache
+            endif
+            call self%grant_spare(self%headroom, nlanes, master, s_master, self%store_need, .false., l_host_kept, &
+                &self%charged, self%charged_device, self%store)
+            kept = self%store
+            if( l_host_kept ) kept = self%charged - self%charged_device
+            call self%charge_master(self%headroom, nlanes, self%charged, kept, master, s_master, self%charged_master, &
+                &self%master_cache)
+            avail  = self%headroom - self%charged_master
+            l_fits = .not. (avail < 0 .or. self%charged > avail/nlanes .or. max(self%charged,self%charged_master) == huge(avail))
+            if( l_fits .or. .not. present(cache_least) ) exit
+        end do
         if( l_gpu )then
             ! every GPU lane's device share holds its charged device demand and its cache
             if( self%device_total / int(nlanes, int64) - reserve < self%charged_device )then
@@ -198,7 +229,7 @@ contains
                 return
             endif
         endif
-        if( avail < 0 .or. self%charged > avail/nlanes .or. max(self%charged,self%charged_master) == huge(avail) )then
+        if( .not. l_fits )then
             self%status = PLAN_NO_MEMORY
             self%why    = 'no layout of '//int2str(nlanes)//' lanes fits the headroom: a part is charged '// &
                 &gb(self%charged)//' GB ('
@@ -233,39 +264,85 @@ contains
         self%why    = why
     end subroutine refuse
 
-    ! the lanes an iteration admits against the current headroom (host bytes) at its charged demands; never more than
-    ! at the start. Returns the number admitted, 0 when none fits. assembly: a state's assembly on a lane, where the
-    ! layout's lanes assemble. waiting: the waiting pool's aggregate credit in headroom
-    integer function admit( self, headroom, part_cpu, part_gpu, master, s_part, s_master, assembly, waiting )
+    ! the lanes an iteration admits against the current headroom (host bytes) at its charged demands, never more than
+    ! at the start; 0 when none fits even with an empty particle store (why_not says what one lane was charged).
+    ! assembly: a state's assembly on a lane, where the lanes assemble. waiting: the waiting pool's credit in headroom
+    integer function admit( self, headroom, part_cpu, part_gpu, master, s_part, s_master, assembly, waiting, cache_least, &
+        &released )
         class(resource_plan),     intent(inout) :: self
         integer(int64),           intent(in)    :: headroom
         class(demand),            intent(in)    :: part_cpu, part_gpu, master
         real,                     intent(in)    :: s_part, s_master
         class(demand),  optional, intent(in)    :: assembly
         integer(int64), optional, intent(in)    :: waiting
-        integer(int64) :: charged, charged_master, charged_device, cache_limit, master_cache
+        real,           optional, intent(in)    :: cache_least ! a lane is kept with this much of its cache, or its floor
+        logical,        optional, intent(in)    :: released    ! a lane gives its part's memory back, all but its store
+        integer(int64) :: charged, charged_master, charged_device, cache_limit, cache_spare, cache, master_cache, store, store_need, kept
+        integer        :: itry
+        logical        :: l_fits, l_host_kept
+        real           :: frac
         self%headroom = headroom
-        master_cache = -1_int64
+        l_host_kept    = .true.
+        if( present(released) ) l_host_kept = .not. released
+        if( present(assembly) ) l_host_kept = .true.
+        master_cache   = -1_int64
+        store          = 0_int64
+        charged        = 0_int64
+        charged_master = 0_int64
+        l_fits         = .false.
         admit = self%nlanes
         do while( admit > 0 )
             ! Only the full wave can reuse the whole pool. The survey cannot separate the idle lanes' share.
             if( admit < self%nlanes .and. present(waiting) )then
                 self%headroom = max(0_int64, headroom - max(0_int64, waiting))
             endif
-            ! Fewer concurrent assemblies may each use a larger share of a unified device.
-            call self%charges(admit, part_cpu, part_gpu, master, s_part, s_master, charged, charged_device, &
-                &cache_limit, assembly)
-            call self%charge_master(self%headroom, admit, charged, charged_device, master, s_master, charged_master, master_cache)
-            if( self%headroom >= charged_master .and. max(charged,charged_master) < huge(headroom) )then
-                if( charged <= (self%headroom-charged_master)/admit ) exit
-            endif
+            ! the lanes' caches whole first; then, where the caller allows it, at what the room leaves above that part
+            do itry = 1, 2
+                frac = 1.
+                if( itry == 2 ) frac = cache_least
+                ! Fewer concurrent assemblies may each use a larger share of a unified device.
+                call self%charges(admit, part_cpu, part_gpu, master, s_part, s_master, frac, charged, charged_device, &
+                    &cache_limit, cache_spare, store_need, assembly)
+                if( itry == 2 )then
+                    call self%grant_spare(self%headroom, admit, master, s_master, cache_spare, .true., l_host_kept, &
+                        &charged, charged_device, cache)
+                    cache_limit = cache_limit + cache
+                endif
+                call self%grant_spare(self%headroom, admit, master, s_master, store_need, .false., l_host_kept, &
+                    &charged, charged_device, store)
+                ! between its parts a lane keeps its host bytes, or with released its particle store and what the
+                ! idle lanes hold now
+                kept = charged - charged_device
+                if( .not. l_host_kept )then
+                    kept = store
+                    if( present(waiting) .and. admit == self%nlanes ) kept = kept + max(0_int64, waiting) / admit
+                endif
+                call self%charge_master(self%headroom, admit, charged, kept, master, s_master, charged_master, master_cache)
+                if( self%headroom >= charged_master .and. max(charged,charged_master) < huge(headroom) )then
+                    l_fits = charged <= (self%headroom-charged_master)/admit
+                endif
+                if( l_fits .or. .not. present(cache_least) ) exit
+            end do
+            if( l_fits ) exit
             admit = admit - 1
         end do
         self%nadmitted    = admit
         self%master_cache = master_cache
         self%room         = 0_int64
-        if( admit < 1 ) return
+        if( admit < 1 )then
+            ! what one lane was charged, for the caller's report
+            self%why = 'no lane fits the headroom of '//gb(self%headroom)//' GB: a part is charged '//gb(charged)//' GB ('
+            if( self%l_gpu )then
+                self%why = self%why//part_gpu%largest_term(self%batch, self%team)
+            else
+                self%why = self%why//part_cpu%largest_term(self%batch, self%team)
+            endif
+            self%why = self%why//' the largest term) beside the master''s '//gb(charged_master)//' GB'
+            return
+        endif
         self%charged        = charged
+        self%store          = store
+        self%store_need     = store_need
         self%charged_master = charged_master
         self%charged_device = charged_device
         self%cache_limit    = cache_limit
@@ -274,42 +351,84 @@ contains
 
     ! The host bytes a part is charged at a batch of nptcls and nthr threads: its estimate without its spare terms, which
     ! take what its lane's share has beside this, and with l_shared, where the device's memory is the host's, its
-    ! device demand and cache limit
-    integer(int64) function part_charge_bytes( part, nptcls, nthr, s_part, l_shared ) result( charged )
+    ! device demand and its cache limit: cache_limit where the plan set one, the cap of its device demand otherwise
+    integer(int64) function part_charge_bytes( part, nptcls, nthr, s_part, l_shared, cache_limit ) result( charged )
         use simple_gpu_budget, only: gpu_cache_cap
-        class(demand), intent(in) :: part
-        integer,       intent(in) :: nptcls, nthr
-        real,          intent(in) :: s_part
-        logical,       intent(in) :: l_shared
-        integer(int64) :: dev
+        class(demand),            intent(in) :: part
+        integer,                  intent(in) :: nptcls, nthr
+        real,                     intent(in) :: s_part
+        logical,                  intent(in) :: l_shared
+        integer(int64), optional, intent(in) :: cache_limit
+        integer(int64) :: dev, cache
         charged = byte_charge(s_part, part%host_bytes(nptcls, nthr) - part%spare_host_bytes())
         if( .not. l_shared ) return
-        dev     = part%device_bytes(nptcls)
-        charged = byte_sum(charged, byte_sum(byte_charge(s_part, dev), gpu_cache_cap(dev)))
+        dev   = part%device_bytes(nptcls)
+        cache = gpu_cache_cap(dev)
+        if( present(cache_limit) )then
+            if( cache_limit > 0_int64 ) cache = cache_limit
+        endif
+        charged = byte_sum(charged, byte_sum(byte_charge(s_part, dev), cache))
     end function part_charge_bytes
+
+    ! A spare term of each of nlanes lanes, its particle store or with l_device its cache above the floor: what the
+    ! headroom leaves beside their charged estimates and the master without its cache, up to need. A lane's spare
+    ! terms come before the master's cache, and charged takes them in
+    subroutine grant_spare( self, headroom, nlanes, master, s_master, need, l_device, l_host_kept, charged, charged_device, &
+        &granted )
+        class(resource_plan), intent(in)    :: self
+        integer(int64),       intent(in)    :: headroom, need
+        integer,              intent(in)    :: nlanes
+        class(demand),        intent(in)    :: master
+        real,                 intent(in)    :: s_master
+        logical,              intent(in)    :: l_device
+        logical,              intent(in)    :: l_host_kept ! a lane keeps its host bytes while the master has the device
+        integer(int64),       intent(inout) :: charged, charged_device
+        integer(int64),       intent(out)   :: granted
+        integer(int64) :: least, unused, kept
+        granted = 0_int64
+        if( need < 1_int64 .or. nlanes < 1 .or. charged == huge(charged) ) return
+        kept = 0_int64
+        if( l_host_kept ) kept = charged - charged_device
+        ! no headroom leaves the master's cache nothing
+        call self%charge_master(0_int64, nlanes, charged, kept, master, s_master, least, unused)
+        if( least == huge(least) .or. least > headroom ) return
+        granted = max(0_int64, min(need, (headroom - least) / int(nlanes, int64) - charged))
+        charged = charged + granted
+        if( l_device ) charged_device = charged_device + granted
+    end subroutine grant_spare
 
     ! The charged estimates at the route, batch and team chosen, one evaluation for the start and its admissions: a
     ! lane's host bytes, on the GPU with its device demand and cache limit where the memory is shared. Where the
     ! nlanes lanes assemble (assembly), a lane's charge is the larger of its part and its assembly: the assembly's
     ! host bytes and, where the memory is shared, an even part of what the lanes at once take of their device shares
-    subroutine charges( self, nlanes, part_cpu, part_gpu, master, s_part, s_master, charged, charged_device, &
-        &cache_limit, assembly )
+    subroutine charges( self, nlanes, part_cpu, part_gpu, master, s_part, s_master, cache_frac, charged, charged_device, &
+        &cache_limit, cache_spare, store_need, assembly )
         use simple_gpu_budget, only: gpu_cache_cap, gpu_share_bytes
         class(resource_plan),    intent(in)  :: self
         integer,                 intent(in)  :: nlanes
         class(demand),           intent(in)  :: part_cpu, part_gpu, master
         real,                    intent(in)  :: s_part, s_master
+        real,                    intent(in)  :: cache_frac  ! the least of a lane's cache that is charged, of its cap
         integer(int64),          intent(out) :: charged, charged_device, cache_limit
+        integer(int64),          intent(out) :: cache_spare ! of a lane's cache, what is not charged: granted from the room
+        integer(int64),          intent(out) :: store_need  ! the part's spare host bytes, charged: its particle store whole
         class(demand), optional, intent(in)  :: assembly
         integer(int64) :: dev_part, asm, dev_asm
         integer        :: concurrent
         charged_device = 0_int64
         cache_limit    = 0_int64
+        cache_spare    = 0_int64
+        store_need     = byte_charge(s_part, merge(part_gpu%spare_host_bytes(), part_cpu%spare_host_bytes(), self%l_gpu))
         if( self%l_gpu )then
             dev_part       = part_gpu%device_bytes(self%batch)
             cache_limit    = gpu_cache_cap(dev_part)
+            ! where the memory is shared a cache above its floor (the cap of no demand) may be left to the room
+            if( self%l_shared .and. cache_frac < 1. )then
+                cache_spare = cache_limit - max(gpu_cache_cap(0_int64), int(real(cache_frac, real64) * real(cache_limit, real64), int64))
+                cache_limit = cache_limit - cache_spare
+            endif
             charged_device = byte_sum(byte_charge(s_part, dev_part), cache_limit)
-            charged        = part_charge_bytes(part_gpu, self%batch, self%team, s_part, self%l_shared)
+            charged        = part_charge_bytes(part_gpu, self%batch, self%team, s_part, self%l_shared, cache_limit)
         else
             charged = part_charge_bytes(part_cpu, self%batch, self%team, s_part, .false.)
         endif
@@ -325,31 +444,30 @@ contains
         charged = max(charged, asm)
     end subroutine charges
 
-    ! What the master is charged beside nlanes lanes of charged bytes each, charged_device of them the device's: its
-    ! host bytes and, where the memory is shared, what its device steps take beyond the lanes' device bytes. The two
-    ! never hold the device at once: the master closes its pass before the parts start, and a lane gives its buffers
-    ! back after its part. cache: the spare bytes of the master's device steps, what the headroom leaves up to all of
-    ! them, which its pass takes as its limit; -1 (no limit) where the device has its own memory
-    subroutine charge_master( self, headroom, nlanes, charged, charged_device, master, s_master, charged_master, cache )
+    ! What the master is charged beside nlanes lanes of charged bytes each: its host bytes and, where the memory is
+    ! shared, what its device steps take beyond what the lanes give back. The two never work at once: a lane holds kept
+    ! bytes while the master has the device. cache: the spare bytes of the master's device steps, what the headroom
+    ! leaves up to all of them, which its pass takes as its limit; -1 (no limit) where the device has its own memory
+    subroutine charge_master( self, headroom, nlanes, charged, kept, master, s_master, charged_master, cache )
         class(resource_plan), intent(in)  :: self
-        integer(int64),       intent(in)  :: headroom, charged, charged_device
+        integer(int64),       intent(in)  :: headroom, charged, kept
         integer,              intent(in)  :: nlanes
         class(demand),        intent(in)  :: master
         real,                 intent(in)  :: s_master
         integer(int64),       intent(out) :: charged_master, cache
-        integer(int64) :: need, lanes, lanes_device, taken
+        integer(int64) :: need, lanes, lanes_kept, taken
         charged_master = byte_charge(s_master, master%host_bytes(self%master_batch, self%ncores))
         cache          = -1_int64
         if( .not. self%l_unified ) return
-        need         = byte_charge(s_master, master%device_bytes(self%master_batch) - master%spare_bytes())
-        lanes        = byte_product(charged, int(nlanes, int64))
-        lanes_device = byte_product(charged_device, int(nlanes, int64))
-        ! while the master holds the device: its own bytes and the lanes' beside theirs on the device; a saturated
-        ! sum leaves the cache nothing
+        need       = byte_charge(s_master, master%device_bytes(self%master_batch) - master%spare_bytes())
+        lanes      = byte_product(charged, int(nlanes, int64))
+        lanes_kept = byte_product(max(0_int64, min(kept, charged)), int(nlanes, int64))
+        ! while the master holds the device: its own bytes and what the lanes keep; a saturated sum leaves the cache
+        ! nothing
         taken = lanes
-        if( lanes < huge(lanes) ) taken = byte_sum(byte_sum(charged_master, lanes - lanes_device), need)
+        if( lanes < huge(lanes) ) taken = byte_sum(byte_sum(charged_master, lanes_kept), need)
         cache = max(0_int64, min(master%spare_bytes(), headroom - taken))
-        charged_master = byte_sum(charged_master, max(0_int64, byte_sum(need, cache) - lanes_device))
+        if( lanes < huge(lanes) ) charged_master = byte_sum(charged_master, max(0_int64, byte_sum(need, cache) - (lanes - lanes_kept)))
     end subroutine charge_master
 
     logical function fits( self )
@@ -409,6 +527,21 @@ contains
         if( self%nadmitted < 1 ) return
         lane_host_bytes = self%charged + max(0_int64, self%room - self%exchange) / int(self%nadmitted, int64)
     end function lane_host_bytes
+
+    ! the most a lane's particle store takes: what it is granted and its share of what the plan leaves; the lane's whole
+    ! host share where the demand names no store
+    integer(int64) function lane_store_bytes( self )
+        class(resource_plan), intent(in) :: self
+        lane_store_bytes = self%lane_host_bytes()
+        if( self%nadmitted < 1 .or. self%store_need < 1_int64 ) return
+        lane_store_bytes = self%store + max(0_int64, self%room - self%exchange) / int(self%nadmitted, int64)
+    end function lane_store_bytes
+
+    ! whether a lane's store holds every particle of its part
+    logical function store_whole( self )
+        class(resource_plan), intent(in) :: self
+        store_whole = self%store >= self%store_need
+    end function store_whole
 
     ! the host bytes beside the admitted lanes' and the master's charged estimates that a shared exchange may take
     ! without displacing a lane, on the headroom of the last admission
@@ -470,10 +603,10 @@ contains
         class(resource_plan),     intent(in)    :: self
         class(allocation_record), intent(inout) :: rec
         if( self%l_gpu )then
-            call rec%new(.true., self%team, self%lane_host_bytes(), self%device_share, self%cache_limit, self%nadmitted,&
-                &self%batch)
+            call rec%new(.true., self%team, self%lane_host_bytes(), self%lane_store_bytes(), self%device_share, &
+                &self%cache_limit, self%nadmitted, self%batch)
         else
-            call rec%new(.false., self%team, self%lane_host_bytes(), 0_int64, 0_int64, 0, self%batch)
+            call rec%new(.false., self%team, self%lane_host_bytes(), self%lane_store_bytes(), 0_int64, 0_int64, 0, self%batch)
         endif
     end subroutine allocation
 
@@ -505,6 +638,8 @@ contains
             line = line//', assembly by the master'
         endif
         if( self%exchange > 0_int64 ) line = line//', exchange '//gb(self%exchange)//' GB in shared memory'
+        if( self%store_need > 0_int64 ) line = line//', particle store '//gb(self%store)//'/'//gb(self%store_need)// &
+            &' GB a lane'
     end function describe
 
     subroutine kill( self )
@@ -514,6 +649,8 @@ contains
         self%device_share   = 0
         self%cache_limit    = 0
         self%charged        = 0
+        self%store          = 0
+        self%store_need     = 0
         self%charged_master = 0
         self%master_cache   = -1
         self%charged_device = 0

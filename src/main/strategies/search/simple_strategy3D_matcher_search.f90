@@ -41,12 +41,10 @@ contains
             self%t_fill     = tic()
             self%reads_fill = ptcl_read_counts_now()
         endif
-        ! the alignment context takes its estimated share of the budget first; the buffer gets the remainder
-        self%buffer_budget = self%pipeline_budget
-        if( self%ctrl%do_pipeline ) self%buffer_budget = max(0_int64,self%buffer_budget-self%pipeline_bytes)
         self%nspectra_made = 0
         ! Cartesian references in the process have their slots prepared from the raw images beside the polar particles
         if( self%build%cftc%has_refs() ) self%ctrl%do_keep_spectra = .false.
+        call set_store_budget
         if( self%ctrl%do_keep_spectra )then
             self%buffer_status = fill_pass_spectra(self%params, self%build, self%reads, self%nptcls2update, self%pinds, &
                 &self%buffer_budget, self%nspectra_made, self%gpu_pass%ptcls)
@@ -59,6 +57,35 @@ contains
             self%reads_fill = ptcl_read_counts_since(self%reads_fill)
             self%reads0     = ptcl_read_counts_now()
         endif
+
+    contains
+
+        ! the alignment context takes its estimated share of the budget first and the store the remainder; a planned
+        ! part's store takes no more than its plan grants it and leaves what the pass is charged as it stands
+        subroutine set_store_budget
+            use simple_master_layout,   only: ptcl_store_budget
+            use simple_resource_demand, only: demand, lane_held_bytes
+            use simple_resource_plan,   only: part_charge_bytes
+            use simple_defs_resources,  only: RES_SAFETY_PART
+            type(demand)   :: d
+            integer(int64) :: needed, charged, held
+            logical        :: l_shared
+            needed = 0_int64
+            if( self%ctrl%do_pipeline ) needed = self%pipeline_bytes
+            if( .not. self%l_alloc )then
+                self%buffer_budget = ptcl_store_budget(self%pipeline_budget, needed)
+                return
+            endif
+            l_shared = .false.
+            if( self%gpu_pass%on_gpu() ) l_shared = self%gpu_pass%budget%shares_host()
+            ! a process whose first pass this is has not loaded all it holds from then on
+            held = max(self%held_host, lane_held_bytes(self%build%spproj_field%get_noris(), self%gpu_pass%on_gpu(), l_shared))
+            call self%pass_demand(0_int64, held, d)
+            charged = part_charge_bytes(d, self%batchsz_max, self%nthr_team, RES_SAFETY_PART, l_shared, self%alloc%cache_bytes())
+            call d%kill
+            self%buffer_budget = ptcl_store_budget(self%pipeline_budget, needed, self%alloc, charged)
+        end subroutine set_store_budget
+
     end subroutine prepare_search
 
     ! The batches: each prepared, its rows filled and drawn from under the pipeline, then one strategy object a

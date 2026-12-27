@@ -3,7 +3,7 @@ module simple_matcher_ptcl_batch
 use simple_pftc_srch_api
 use simple_builder,                only: builder
 use simple_matcher_ptcl_io,        only: prepimgbatch, ptcl_read_session, killimgbatch, pass_team, &
-    &open_spectra, spectra_open, pass_spectra, BUFFER_SPECTRA
+    &open_spectra, spectra_hold, pass_spectra, BUFFER_SPECTRA, BUFFER_PART
 use simple_matcher_gpu_ptcls,      only: gpu_ptcl_flow
 use simple_gpu_array_device,       only: gpu_array
 !$ use omp_lib,                    only: omp_get_max_threads
@@ -169,7 +169,8 @@ contains
     ! holds the references a Cartesian pass or the in-matcher continuous pass read; refine3D_exec is
     ! the only caller) and the polar particles unless the
     ! pass is Cartesian (l_cart_refine). The Cartesian slots are prepared first, from copies,
-    ! because the polar preparation normalizes the images in place. A pass on kept spectra reads nothing here.
+    ! because the polar preparation normalizes the images in place. A batch whose spectra are all kept reads nothing
+    ! here.
     subroutine build_batch_particles3D( params, build, nptcls_here, pinds_here, tmp_imgs, tmp_imgs_pad, reads, ptcls )
         class(parameters),              intent(in)    :: params
         class(builder),                 intent(inout) :: build
@@ -181,7 +182,7 @@ contains
         logical :: l_polar, l_cart, l_spectra
         l_polar   = .not. params%l_cart_refine
         l_cart    = build%cftc%has_refs()
-        l_spectra = spectra_open()
+        l_spectra = spectra_hold(pinds_here)
         if( l_cart .and. l_spectra ) THROW_HARD('the Cartesian slots are prepared from the raw images; build_batch_particles3D')
         if( l_polar ) call build%pftc%reallocate_ptcls(nptcls_here, pinds_here)
         if( .not. l_spectra ) call reads%read(params, build, nptcls_here, pinds_here, [1,nptcls_here])
@@ -368,10 +369,11 @@ contains
         call build%pftc%memoize_ptcls
     end subroutine polarize_batch_particles3D
 
-    ! The spectra of a cropped pass's particles pinds: those the process kept that still hold stay, the others are made
-    ! from their raw images, read once through reads, on the card with ptcls; l_both (absent: no): of both noise regions,
-    ! so that a particle that changes its region is not read again. nmade: the particles read.
-    ! BUFFER_SPECTRA, or open_spectra's refusal with every batch read from the stacks
+    ! The spectra of a cropped pass's particles pinds, the first ones that budget holds: those the process kept that
+    ! still hold stay, the others are made from their raw images, read once through reads, on the card with ptcls;
+    ! l_both (absent: no): of both noise regions, so that a particle that changes its region is not read again.
+    ! nmade: the particles read. BUFFER_SPECTRA (all of them), BUFFER_PART (reads then expects the others), or
+    ! open_spectra's refusal with every batch read from the stacks
     integer function fill_pass_spectra( params, build, reads, n, pinds, budget, nmade, ptcls, l_both ) result( status )
         use simple_imgarr_utils, only: alloc_imgarr, dealloc_imgarr
         class(parameters),              intent(in)    :: params
@@ -396,8 +398,10 @@ contains
             l_region(i) = ptcl_on_disk(params, build, pinds(i))
         enddo
         status = open_spectra(params, build, n, pinds, l_region, present(ptcls), l_two, budget)
-        if( status /= BUFFER_SPECTRA ) return
+        if( status /= BUFFER_SPECTRA .and. status /= BUFFER_PART ) return
         do i = 1, n
+            l_make(i) = pass_spectra%slot(pinds(i)) > 0
+            if( .not. l_make(i) ) cycle
             ! the observation's mask, for the reconstructions of this process
             call build%note_obs_mask(pinds(i), l_region(i))
             l_make(i) = .not. pass_spectra%has(pinds(i))
@@ -405,7 +409,10 @@ contains
         make          = pack(pinds,    l_make)
         l_region_make = pack(l_region, l_make)
         nmade         = size(make)
-        if( nmade == 0 ) return
+        if( nmade == 0 )then
+            call expect_others
+            return
+        endif
         call reads%expect(make)
         nb = min(nmade, size(build%imgbatch))
         if( present(ptcls) )then
@@ -446,8 +453,18 @@ contains
         call dealloc_imgarr(specs)
         call dealloc_imgarr(specs_other)
         call dealloc_imgarr(raws)
+        call expect_others
 
     contains
+
+        ! the batches of the particles outside the store are read in the pass's order
+        subroutine expect_others
+            integer, allocatable :: outside(:)
+            integer :: j
+            if( status /= BUFFER_PART ) return
+            outside = pack(pinds, [(pass_spectra%slot(pinds(j)) == 0, j = 1, n)])
+            if( size(outside) > 0 ) call reads%expect(outside)
+        end subroutine expect_others
 
         ! the cropped, unshifted spectrum of a raw image normalised in the box's region (l_box) or the molecule's
         subroutine crop_in_region( l_box, raw, spec )
@@ -490,7 +507,7 @@ contains
         type(image), allocatable :: crop_work(:)
         integer :: iptcl_batch, iptcl, ithr, pdim_interp(3), nthr_team, ihalf
         logical :: l_keep_raw, l_crop_mem, l_spectra
-        l_spectra = spectra_open()
+        l_spectra = spectra_hold(pinds)
         if( present(ptcls) )then
             ! the kept spectra or the raw images go up once: the polar transforms and the observations stay on the card
             if( .not. l_spectra ) call reads%read(params, build, nptcls_here, pinds, [1,nptcls_here])

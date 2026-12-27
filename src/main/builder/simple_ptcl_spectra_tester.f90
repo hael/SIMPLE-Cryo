@@ -324,7 +324,7 @@ contains
         type(string)           :: names(1)
         integer, parameter :: PINDS(3) = [4, 9, 40]
         integer(int64) :: need, held
-        integer        :: status
+        integer        :: status, n, nfit
         write(*,'(A)') 'test_refusal_and_bytes'
         names(1)     = 'no_such_stack.bin'
         key%box      = BOX
@@ -339,6 +339,18 @@ contains
         call assert_int(SPECTRA_OVER_BUDGET, status, 'a store beyond its budget is refused')
         call assert_false(store%exists(), 'and holds nothing')
         call store%kill
+        ! the most particles a budget holds: the last count whose store is within it
+        call assert_int(3, ptcl_spectra_fit(CROP, 3, 40, need), 'a budget of the store''s size holds its particles')
+        call assert_int(2, ptcl_spectra_fit(CROP, 3, 40, need - 1_int64), 'one byte less holds one particle fewer')
+        call assert_int(0, ptcl_spectra_fit(CROP, 3, 40, ptcl_spectra_bytes(CROP, 1, 40) - 1_int64), &
+            &'a budget below one particle''s store holds none')
+        do n = 500, 4000, 3500
+            nfit = ptcl_spectra_fit(CROP, n, 2 * n, ptcl_spectra_bytes(CROP, n, 2 * n) / 3_int64)
+            call assert_true(nfit > 0 .and. nfit < n, 'a third of a store''s bytes holds a part of its particles')
+            call assert_true(ptcl_spectra_bytes(CROP, nfit, 2 * n) <= ptcl_spectra_bytes(CROP, n, 2 * n) / 3_int64 .and. &
+                &ptcl_spectra_bytes(CROP, nfit + 1, 2 * n) > ptcl_spectra_bytes(CROP, n, 2 * n) / 3_int64, &
+                &'the last count within the budget')
+        end do
     end subroutine test_refusal_and_bytes
 
     ! Kept spectra give what the images give, bit for bit: the shifted alignment transform with and without the

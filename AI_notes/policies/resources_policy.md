@@ -32,12 +32,8 @@ Estimates on fixed layouts only report. The survey probes the GPU only when plan
 `master_threads` gives the master all allowed cores, including view sampling before the first
 `solve3D` stage. Reconstruction uses up to 32 (`rec3D_master_nthr`). `ptcl_buffer_share` takes the
 lane's host share under a plan, otherwise half the cluster memory per task when given, otherwise
-physical memory divided by twice the process count. Under a crop, both CPU and GPU parts keep
-particle spectra in that buffer. Charge them during state assembly too, since lanes retain them
-between parts. In 2D they are a spare host term (`DEMAND_SPARE`): a pass without them reads its
-particles again, so no layout loses a lane to them and no node is refused for them. The matcher gives
-them what the lane's share has beyond the part's charge (`part_charge_bytes`), and none where that is
-too little. Only the whole-run caps of `flex_tree`
+physical memory divided by twice the process count. A part's particle store takes its bytes of that
+share (`ptcl_store_budget`, "The particle store" below). Only the whole-run caps of `flex_tree`
 (`tree_cores`, `tree_memcap`) still depend on the queue name.
 
 ## The parts
@@ -122,11 +118,11 @@ with its own memory gets no such limit. Charge as held at the start only what th
 the GPU library's buffers (`host_bytes_held`), since the unified footprint contains them. A FLEX master
 solves on the host and has no device terms. Its plan charges the whole footprint.
 
-A 2D lane is charged what its process holds when a pass starts (`refine2D_lane_held_bytes`): the
+A lane, in 2D as in 3D, is charged what its process holds when a pass starts (`lane_held_bytes`): the
 process with its project, and on a card with its own memory the GPU library's host memory
-(`gpu_library_host_bytes`). Its GPU part is also charged the batch on its way to the card
-(`ptcl_upload_host_bytes`). The 3D parts' plan leaves these three out. Both charge the reader's window
-(`prefetch_held_bytes`).
+(`gpu_library_host_bytes`). A GPU part that prepares its particles on the card is also charged the
+batch on its way there (`ptcl_upload_host_bytes`). Both charge the reader's window
+(`prefetch_held_bytes`). A `solve3D` start is one process, whose held bytes its master's demand has.
 
 | Device | Admission and charge |
 | --- | --- |
@@ -150,15 +146,56 @@ count and, for GPU assembly, the limit from `rec_device_sharers`. On unified mem
 device share for each candidate count and spread the concurrent assemblies' device charge over the admitted lanes.
 Report whether the master assembles or how many lanes assemble together.
 
+### The particle store
+
+One store serves 2D and 3D, on the CPU and GPU routes alike: a part keeps its particles in host
+memory, as cropped spectra under a crop and as raw images without one, and reads from the stacks what
+it does not keep. The store changes where a particle comes from, never its value.
+
+- It is spare memory (`DEMAND_SPARE`). A demand's host bytes include it and a part's charge leaves it
+  out (`part_charge_bytes`), so no layout loses a lane to it and no node is refused for it. No particle
+  count refuses a plan or stops an iteration.
+- A plan counts the selected particles (state above 0), in 2D as in 3D: an unselected record is never
+  read. What a lane's process holds of the project counts every record (`lane_held_bytes`, the one
+  size both plans charge a lane at a pass's start).
+- The plan sizes the store and the JOB carries the grant: each lane gets what the headroom leaves
+  beside every charged term and the master without its cache, up to all of its part's particles
+  (`grant_spare`, `store_bytes`). The lanes are the most that fit; the stores take what is left.
+- The matcher takes the smaller of the grant and what its share has beyond its pass as it stands
+  (`ptcl_store_budget`): its charge at the demand of the pass in hand, with what the process held at
+  the pass's start and, on unified memory, the cache limit of its JOB. A part without a plan takes what
+  its share has beyond its alignment context.
+- A store too small for the pass holds the first particles that fit and the pass reads the others a
+  batch at a time (`BUFFER_PART`); a batch is served from the store only when it holds every particle
+  of it.
+- A 2D pass that centres keeps both noise regions when both fit, and a 2D lane keeps its store over a
+  stage's end; a 3D lane's store is dropped when its lanes rest.
+
+On unified memory a lane's MLX cache is granted before its store, and both before the master's cache.
+Starts of `solve3D` run side by side only where each holds all of its particles, in turn otherwise.
+
+A refine3D part is a pass: between its parts a lane holds its particle store and nothing else of it
+(`released`), which the survey's reading of the waiting lanes shows. On unified memory the master's
+device steps are therefore charged beside the lanes' stores, not beside their host bytes, and its cache
+takes that room. A lane that assembles keeps its host bytes, as do the lanes of the 2D and FLEX plans.
+A refine3D lane's MLX cache above its floor is spare on unified memory: the plan keeps a lane with at
+least `RES_CACHE_PLAN_FRAC` of its cap, an admission down to the floor, and the lane takes the limit
+from its JOB. A card with
+its own memory charges the cap whole. What the master holds at a survey is never above its resident
+set (`host_bytes_held`): the footprint counts device memory the library gave back until the system
+takes it.
+
 Fix one part per initial lane for the run. Before each refinement iteration's sigma2 preparation,
 re-estimate against current headroom. Admit at most the initial count and feed remaining parts to
 free lanes. The full layout can reuse the waiting pool's memory. For a reduced wave, withhold
 the survey's entire waiting pool credit once. The survey reports an aggregate, so it cannot
 identify the bytes held by the inactive lanes. Use this reduced headroom for the fit, master
-cache, exchange and lane shares. If none fit, report the headroom tested, charges and largest term
-and stop before dispatch.
-Each JOB carries the route, team, host and device shares, admitted GPU count, batch and cache ceiling.
-Parts read their buffer and device budgets from it and echo the allocation in their records.
+cache, exchange and lane shares. An admission keeps every lane that fits without its store and, for
+refine3D on unified memory, with its cache at the floor, and shrinks both to the room. If one lane with an empty store does not fit, report the headroom
+tested, what the lane and the master were charged and the largest term, and stop before dispatch.
+Each JOB carries the route, team, host and device shares, the store's grant, admitted GPU count, batch
+and cache ceiling. Parts read their store and device budgets from it and echo the allocation in their
+records.
 
 Parts hand their sums to the master through one exchange a producing pass (`simple_part_exchange`): a shared backing
 the process pool keeps, or files. After the admission `choose_exchange_carrier` takes the carrier from the layout's

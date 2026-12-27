@@ -18,6 +18,54 @@ run one after the other, not side by side.
 mlx-fortran and is a run there; Phase 5 needs Phase 4. Both are planned from the numbers of Phase 3, since the store
 takes away most of what they would speed up. The M5 half of each phase is the maintainer's and holds up no phase.
 
+## The policy of 2026-12-27
+
+Agreed with the maintainer after the 2D store (this note's Phase 2, sized by the matcher) met the 3D planner's store
+(`refine_after_prediction_test_report.md`, sections 13 and 14, granted by the plan). Where it differs from the sections
+below, it holds; the contract is in `resources_policy.md`, "The particle store".
+
+1. One store for 2D and 3D, in host memory: cropped spectra under a crop, raw images without one.
+2. It is spare memory: a demand's host bytes include it and a part's charge leaves it out.
+3. The plan sizes it and the JOB carries the grant; the matcher takes the smaller of the grant and what its share has
+   beyond its pass as it stands.
+4. It fills in part: the first particles of the pass that fit, the others read a batch at a time. Decision 4 of
+   section 4 said the same; the 2D store of Phase 2 was whole or empty.
+5. Selected particles only, in 2D as in 3D.
+6. Both noise regions in 2D when centring, and kept over a stage's end in 2D only.
+7. One size for what a lane holds at a pass's start, charged by both plans. This closes the open point of the Phase 2
+   report (the 3D plan left it out, with the batch on its way to the card).
+
+**What changed in the code.** `ptcl_store_budget` (`simple_master_layout`) is the one rule, called by both matchers.
+`part_charge_bytes` takes the cache limit of the part's JOB. `lane_held_bytes` moved to `simple_resource_demand` and the
+3D part demand has it, with a card part's upload. The 2D plan's entries take the selected count as the 3D ones do. The
+3D matcher got a `pass_demand` like 2D's.
+
+**Checked on the M5, 2026-12-27** (Release, gfortran 15.3 of Pixi, MLX; the machine was shared with another run, so
+no time below is a timing).
+
+- `unit_parallel suite=resource_plan` 802 of 802, 36 of them new (`test_store_budget`, the selected count in the 2D
+  plan, a lane's held bytes in the 3D plan). With four violations planted (the charge dropped from the rule, the cache
+  limit ignored, the held bytes left out of the 3D plan, the 2D plan counting records) 14 assertions fail. Fast gate 15
+  of 15, static gate passes, no warning.
+- 3D, planned, `mlx=yes`: the particle records of TRPV1 `refine3D_auto` (`a6b183cc`) and of bgal `solve3D` in c1
+  (`c9e06959`) are those of before the merge, with stores whole, in part and empty within the TRPV1 run.
+- 2D, `solve2D ncls=100 mlx=yes nparts=0` on streptavidin (11,402 records, 6,821 selected at the end): the particle
+  records are identical between origin's `af76b90e4` and this version (`0a8774f4`), both with every store whole (13,642
+  spectra made, 190,988 taken from the stores). With the store cut to 30 MB a lane in a scratch build all 180 passes
+  fill in part (26,334 made, 122,886 taken, the rest read per batch) and the records are identical again.
+- The order of the grants on unified memory, timed on a free M5 with the planned TRPV1 `refine3D_auto` (23,504
+  particles, three timed pairs in turn after a warm-up each): with the lane's cache granted first, 80.3 and 80.9 s on
+  two lanes of 15 threads; with the store granted first in a scratch build, 91.7, 91.6 and 92.6 s on the same two
+  lanes. The cache first is 11 s faster and stays. On these two lanes the cache takes all the spare memory and the
+  store gets nothing after a stage's first iteration (0.0 of 3.4 GB a lane); store first fills it and leaves the
+  cache 6.3 GB less. The particle records are `a6b183cc` in all eight runs.
+- The lane charged 0.7 GB more costs TRPV1 no lane: the plan gives two lanes of 15 where it sees the machine
+  (63.8 to 64.1 GB). In two of the four runs with the cache first, the plan of the second stage saw 39.7 and 39.9 GB
+  and gave one lane of 30 for its five iterations (89.7 and 89.3 s). The lanes of the stage before are told to rest and
+  do not answer, so the next stage's survey can read the node's memory in use before they have given theirs back and
+  their footprint after. This is in origin's version too and is not mended here.
+- Not run: Debug, a build without MLX, Linux, CUDA, several states, a queue system.
+
 ## The decision of 2026-12-26
 
 The maintainer's, after Phase 1. Where it differs from sections 4, 8 and 9, it holds.

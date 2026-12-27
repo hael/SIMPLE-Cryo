@@ -14,7 +14,7 @@ use simple_memory_monitor,            only: mem_span_begin, mem_span_end
 use simple_matcher_ptcl_io,           only: ptcl_read_counts, ptcl_read_counts_now, ptcl_read_counts_since, &
     &write_ptcl_read_bench_context, ptcl_read_session, release_pass_buffer, drop_kept_spectra, &
     &pass_buffer_status_name, pass_buffer_bytes, pass_spectra, BUFFER_OFF
-use simple_master_layout,             only: ptcl_buffer_budget
+use simple_master_layout,             only: ptcl_buffer_budget, ptcl_store_budget
 use simple_allocation_record,         only: allocation_record
 use simple_eul_prob_tab_utils,        only: prob_readout, prob_readout_fname, write_prob_readout, PROB_READOUT_2D_DENSE, &
     &prob_fill_profile, write_fill_profile_bench, &
@@ -76,6 +76,7 @@ contains
     ! the class averager for the strategy to restore. l_frac: whether this iteration blends carried class sums
     subroutine refine2D_exec( params, build, cline, which_iter, l_frac )
         use simple_decay_funs, only: extremal_decay2D
+        use simple_node,       only: host_bytes_held
         class(parameters), target, intent(inout) :: params
         class(builder),    target, intent(inout) :: build
         class(cmdline),            intent(inout) :: cline
@@ -103,6 +104,7 @@ contains
         logical                 :: l_match_step, l_rows_step ! the pass's steps with a form on the card
         type(memory_sample)     :: pass_sample ! a part's resident-set peak over its pass
         integer(int64)          :: held_start  ! what the process holds when its pass starts
+        integer(int64)          :: held_host   ! and of the host's memory, without the GPU library's buffers
         integer                 :: iptcl, fnr, iptcl_map, iptcl_batch, ibatch, nptcls2update, inpl_mmax
         integer                 :: neff_nglob, neff_rank0
         integer                 :: batchsz_max, batchsz, nbatches, batch_start, batch_end, ithr, nthr_team
@@ -131,6 +133,7 @@ contains
         ! a resident lane runs many passes: its part's peak is the pass's, not the process's; the spectra it kept
         ! count as the pass's own
         held_start = max(0_int64, get_current_footprint_bytes() - pass_spectra%bytes())
+        held_host  = max(0_int64, host_bytes_held() - pass_spectra%bytes())
         if( p_ptr%l_distr_worker ) call mem_span_begin
         if( ctrl%do_bench )then
             t_startup = tic()
@@ -537,25 +540,27 @@ contains
         end subroutine pipeline_batch
 
         ! A cropped pass of a resident lane takes its particles' spectra from the store the lane keeps and reads only the
-        ! particles it has none of; its batches then read nothing. Any other pass gives the store back. The store gets what
-        ! the alignment context leaves of the budget, after the batches are cut
+        ! particles it has none of. Any other pass gives the store back. The store gets what the alignment context leaves
+        ! of the budget, after the batches are cut; a planned part's takes no more than its plan grants it and leaves
+        ! what the pass is charged as it stands
         subroutine open_kept_spectra()
             use simple_resource_demand, only: demand
             use simple_resource_plan,   only: part_charge_bytes
             use simple_defs_resources,  only: RES_SAFETY_PART
             type(demand)   :: d
-            integer(int64) :: needed
+            integer(int64) :: charged
             nspectra_made = 0
             nspectra_kept = 0
             buffer_status = BUFFER_OFF
-            needed        = pipeline_bytes
             if( l_alloc )then
-                ! a planned lane's share holds all that its part is charged
-                call pass_demand(d)
-                needed = max(needed, part_charge_bytes(d, batchsz_max, p_ptr%nthr, RES_SAFETY_PART, gpu_pass%budget%shares_host()))
+                ! the library's buffers are the device terms' where the memory is shared, not the process's
+                call pass_demand(held_host, d)
+                charged = part_charge_bytes(d, batchsz_max, p_ptr%nthr, RES_SAFETY_PART, card_shares_host(), alloc%cache_bytes())
                 call d%kill
+                buffer_budget = ptcl_store_budget(pipeline_budget, pipeline_bytes, alloc, charged)
+            else
+                buffer_budget = ptcl_store_budget(pipeline_budget, pipeline_bytes)
             endif
-            buffer_budget = max(0_int64, pipeline_budget - needed)
             if( ctrl%do_bench )then
                 t_fill_spectra = tic()
                 reads_fill     = ptcl_read_counts_now()
@@ -854,13 +859,21 @@ contains
             if( p_ptr%l_distr_worker ) call write_part_resources(which_iter)
         end subroutine maybe_write_bench
 
-        ! the demand of the pass in hand. A process whose first pass this is has not loaded all it holds from then on
-        subroutine pass_demand( d )
-            use simple_refine2D_demand, only: refine2D_part_demand, refine2D_lane_held_bytes
-            use simple_resource_demand, only: demand
-            type(demand), intent(inout) :: d
+        ! is the pass on a card whose memory is the host's
+        logical function card_shares_host()
+            card_shares_host = .false.
+            if( l_card ) card_shares_host = gpu_pass%budget%shares_host()
+        end function card_shares_host
+
+        ! the demand of the pass in hand, its process holding held bytes at its start, or what a lane holds from its
+        ! first pass on where that is more: a process whose first pass this is has not loaded all of it
+        subroutine pass_demand( held, d )
+            use simple_refine2D_demand, only: refine2D_part_demand
+            use simple_resource_demand, only: demand, lane_held_bytes
+            integer(int64), intent(in)    :: held
+            type(demand),   intent(inout) :: d
             call refine2D_part_demand(p_ptr, nptcls2update, p_ptr%nthr, l_card, 0_int64, &
-                &max(held_start, refine2D_lane_held_bytes(p_ptr%nptcls, l_card, gpu_pass%budget%shares_host())), d)
+                &max(held, lane_held_bytes(p_ptr%nptcls, l_card, card_shares_host())), d)
         end subroutine pass_demand
 
         ! A part's RESOURCES record: the demand of its pass beside the pass's measured peak and MLX's, with the
@@ -871,7 +884,7 @@ contains
             use simple_defs_resources,   only: RES_SAFETY_PART
             integer, intent(in) :: which_iter
             type(demand) :: d
-            call pass_demand(d)
+            call pass_demand(held_start, d)
             if( l_alloc )then
                 call write_resources_record(d, which_iter, batchsz_max, p_ptr%nthr, trim(ctrl%refine_flag)//'/'//&
                     &int2str(p_ptr%box_crop), pass_sample%interval, measured_kind(pass_sample, .false.), RES_SAFETY_PART,&
