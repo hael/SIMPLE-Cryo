@@ -1,35 +1,31 @@
 !@descr: symmetry search using polar volume representation
 module simple_volpft_symsrch
 use simple_core_module_api
-use simple_opt_spec,        only: opt_spec
 use simple_volpft_corrcalc, only: volpft_corrcalc
-use simple_optimizer,       only: optimizer
 implicit none
 
 public :: volpft_symsrch_init, volpft_srch4symaxis
 public :: run_all_volpft_symsrch_tests
 ! Public for tester-submodule linkage on gfortran before 16.
-public :: fill_symaxis_candidates
+public :: fill_symaxis_candidates, volpft_symsrch_kill
 private
 #include "simple_local_flags.inc"
 
-integer, parameter :: NPROJ = 1000
-integer, parameter :: NBEST = 10
+integer, parameter :: NPROJ      = 1000 ! axis directions of the grid, on the whole sphere
+integer, parameter :: NBEST      = 10   ! grid directions refined
+integer, parameter :: NINPL      = 72   ! in-plane angles tried on each refined direction
+integer, parameter :: MAXEVALS   = 600  ! score evaluations one local refinement may spend
+real,    parameter :: STEP_START = 4.   ! first step of the local refinement in degrees, above half the grid spacing
+real,    parameter :: STEP_STOP  = 0.05 ! the refinement ends when its step is below this
 
-type opt4openMP
-    type(opt_spec)            :: ospec             ! optimizer specification object
-    class(optimizer), pointer :: opt_obj => null() ! optimizer object
-end type opt4openMP
-
-type(opt4openMP), allocatable :: opt_symaxes(:)   ! parallel optimisation, symmetry axes
-real,             allocatable :: sym_rmats(:,:,:) ! symmetry operations rotation matrices
-type(volpft_corrcalc) :: vpftc             ! corr calculator
-type(ori)             :: saxis_glob        ! best symaxis solution found so far
-integer               :: nrestarts     = 3 ! simplex restarts (randomized bounds)
-integer               :: nsym          = 0 ! # symmetry ops
-integer               :: nspace        = 0 ! # complex vectors in vpftc
-integer               :: nspace_nonred = 0 ! # nonredundant complex vectors in vpftc
-integer               :: kfromto(2)        ! Fourier index range
+real, allocatable :: sym_rmats(:,:,:) ! symmetry operations rotation matrices
+type(volpft_corrcalc) :: vpftc                    ! corr calculator
+type(ori)             :: saxis_glob               ! best symaxis solution found so far
+integer               :: nsym          = 0        ! # symmetry ops
+integer               :: nspace        = 0        ! # complex vectors in vpftc
+integer               :: nspace_nonred = 0        ! # nonredundant complex vectors in vpftc
+integer               :: kfromto(2)               ! Fourier index range
+logical               :: l_inpl_matters = .false. ! the score depends on the rotation about the axis
 
 interface
     module subroutine run_all_volpft_symsrch_tests()
@@ -38,20 +34,14 @@ end interface
 
 contains
 
-    subroutine volpft_symsrch_init( params, vol, pgrp, hp, lp, nrestarts_in )
-        use simple_parameters,  only: parameters
-        use simple_projector,   only: projector
-        use simple_opt_factory, only: opt_factory
-        class(parameters), intent(in) :: params
-        class(projector),  intent(in) :: vol
-        character(len=*),  intent(in) :: pgrp
-        real,              intent(in) :: hp, lp
-        integer, optional, intent(in) :: nrestarts_in
-        type(opt_factory) :: ofac
-        type(ori)         :: o
-        type(sym)         :: symobj
-        integer           :: isym, ithr
-        real              :: lims(3,2)
+    subroutine volpft_symsrch_init( vol, pgrp, hp, lp )
+        use simple_projector, only: projector
+        class(projector), intent(in) :: vol
+        character(len=*), intent(in) :: pgrp
+        real,             intent(in) :: hp, lp
+        type(ori) :: o
+        type(sym) :: symobj
+        integer   :: isym
         call volpft_symsrch_kill
         ! create the correlator
         call vpftc%new(vol, hp, lp, KBALPHA)
@@ -61,6 +51,8 @@ contains
         ! create the symmetry object
         call symobj%new(pgrp)
         nsym = symobj%get_nsym()
+        ! a cyclic group is unchanged by a rotation about its axis: only the axis direction is searched
+        l_inpl_matters = .not. symobj%is_circular()
         ! allocate
         allocate(sym_rmats(nsym,3,3), source=0.0)
         ! extract the rotation matrices for the symops
@@ -68,46 +60,25 @@ contains
             call symobj%get_symori(isym, o)
             sym_rmats(isym,:,:) = o%get_mat()
         end do
-        ! set nrestarts
-        nrestarts = 3
-        if( present(nrestarts_in) ) nrestarts = nrestarts_in
-        ! make optimizer specs
-        lims      = 0.
-        lims(1,2) = 359.99
-        lims(2,2) = 90. ! only northern hemisphere
-        lims(3,2) = 359.99
-        ! make parallel optimiser struct
-        allocate(opt_symaxes(nthr_glob))
-        do ithr=1,nthr_glob
-            ! optimiser spec
-            call opt_symaxes(ithr)%ospec%specify("simplex",ndim=3,limits=lims,nrestarts=nrestarts,maxits=30)
-            ! point to costfun
-            call opt_symaxes(ithr)%ospec%set_costfun(volpft_symsrch_costfun)
-            ! generate optimizer object with the factory
-            call ofac%new(opt_symaxes(ithr)%ospec, opt_symaxes(ithr)%opt_obj)
-        end do
         ! create global symaxis
         call saxis_glob%new(is_ptcl=.false.)
         call o%kill
         call symobj%kill
     end subroutine volpft_symsrch_init
 
+    ! The frame of the point group in the volume: a grid of axis directions, then for the NBEST best directions the
+    ! angle about the axis and a local refinement of all three angles. No random number is drawn, so the same
+    ! volume gives the same frame on any number of threads
     subroutine volpft_srch4symaxis( symaxis_best )
         class(ori), intent(inout) :: symaxis_best
-        real,      allocatable :: rmats(:,:,:), corrs(:)
-        integer,   allocatable :: order(:)
-        class(*),  pointer     :: fun_self => null()
-        type(ori), target      :: dummyobject ! a dummy object for minimizer, could be any type
+        real,    allocatable :: rmats(:,:,:), corrs(:)
+        integer, allocatable :: order(:)
         type(oris) :: espace, cand_axes
-        integer    :: fromto(2), ntot, iproj
-        integer    :: istop, ithr, iloc
-        real       :: eul(3), cost, rmat(3,3)
-        ! dummy association
-        fun_self => dummyobject
+        integer    :: fromto(2), iproj, istop, iloc
+        real       :: eul(3), rmat(3,3), corr
         ! set range
         fromto(1) = 1
         fromto(2) = NPROJ
-        ntot      = fromto(2) - fromto(1) + 1
         ! projection directions in discrete search
         call espace%new(NPROJ, is_ptcl=.false.)
         call espace%spiral
@@ -139,15 +110,18 @@ contains
         order = cand_axes%order()
         ! determine end of range
         istop = min(fromto(2) - fromto(1) + 1,NBEST)
-        !$omp parallel do schedule(static) default(shared) private(iloc,ithr,cost) proc_bind(close)
+        !$omp parallel do schedule(static) default(shared) private(iloc,rmat,corr) proc_bind(close)
         do iloc=1,istop
-            ithr = omp_get_thread_num() + 1
-            opt_symaxes(ithr)%ospec%x = cand_axes%get_euler(order(iloc))
-            call opt_symaxes(ithr)%opt_obj%minimize(opt_symaxes(ithr)%ospec, fun_self, cost)
-            call cand_axes%set_euler(order(iloc), opt_symaxes(ithr)%ospec%x)
-            call cand_axes%set(order(iloc), 'corr', -cost)
+            rmat = rmats(order(iloc),:,:)
+            call refine_symaxis(rmat, corr)
+            rmats(order(iloc),:,:) = rmat
+            corrs(order(iloc))     = corr
         end do
         !$omp end parallel do
+        do iloc=1,istop
+            call cand_axes%set_euler(order(iloc), m2euler(rmats(order(iloc),:,:)))
+            call cand_axes%set(order(iloc), 'corr', corrs(order(iloc)))
+        end do
         ! order the local optima according to correlation
         order = cand_axes%order()
         ! update global symaxis
@@ -157,6 +131,63 @@ contains
         call espace%kill
         call cand_axes%kill
     end subroutine volpft_srch4symaxis
+
+    ! Refines one grid frame. The grid holds no rotation about the axis, so that angle is scanned first where the
+    ! group depends on it. Then steps of one size about the three axes are tried in turn, each better frame is
+    ! taken, and the step is halved when none of the six improves the score
+    subroutine refine_symaxis( rmat, corr )
+        real, intent(inout) :: rmat(3,3)
+        real, intent(out)   :: corr
+        real    :: rmat_try(3,3), rmat_best(3,3), corr_try, step
+        integer :: inpl, iax, isgn, nevals
+        logical :: l_improved
+        corr      = volpft_symsrch_scorefun(rmat)
+        rmat_best = rmat
+        if( l_inpl_matters )then
+            do inpl = 1, NINPL - 1
+                rmat_try = matmul(axis_rotmat(real(inpl) * 360. / real(NINPL), 3), rmat)
+                corr_try = volpft_symsrch_scorefun(rmat_try)
+                if( corr_try > corr )then
+                    corr      = corr_try
+                    rmat_best = rmat_try
+                endif
+            end do
+        endif
+        rmat   = rmat_best
+        step   = STEP_START
+        nevals = 0
+        do while( step >= STEP_STOP .and. nevals < MAXEVALS )
+            l_improved = .false.
+            do iax = 1, 3
+                do isgn = -1, 1, 2
+                    rmat_try = matmul(axis_rotmat(real(isgn) * step, iax), rmat)
+                    corr_try = volpft_symsrch_scorefun(rmat_try)
+                    nevals   = nevals + 1
+                    if( corr_try > corr )then
+                        corr       = corr_try
+                        rmat       = rmat_try
+                        l_improved = .true.
+                    endif
+                end do
+            end do
+            if( .not. l_improved ) step = step / 2.
+        end do
+    end subroutine refine_symaxis
+
+    ! the rotation by ang degrees about x, y or z (iax 1, 2 or 3); the sense of rotation is not fixed
+    pure function axis_rotmat( ang, iax ) result( rmat )
+        real,    intent(in) :: ang
+        integer, intent(in) :: iax
+        real :: rmat(3,3)
+        select case(iax)
+            case(1)
+                rmat = euler2m([90., ang, 270.])
+            case(2)
+                rmat = euler2m([0., ang, 0.])
+            case default
+                rmat = euler2m([ang, 0., 0.])
+        end select
+    end function axis_rotmat
 
     subroutine fill_symaxis_candidates( espace, fromto, corrs, cand_axes )
         class(oris), intent(in)    :: espace
@@ -175,15 +206,6 @@ contains
         enddo
         call symaxis%kill
     end subroutine fill_symaxis_candidates
-
-    function volpft_symsrch_costfun( fun_self, vec, D ) result( cost )
-        class(*), intent(inout) :: fun_self
-        integer,  intent(in)    :: D
-        real,     intent(in)    :: vec(D)
-        real :: cost, rmat(3,3)
-        rmat = euler2m(vec(1:3))
-        cost = -volpft_symsrch_scorefun(rmat)
-    end function volpft_symsrch_costfun
 
     function volpft_symsrch_scorefun( rmat_symaxis ) result( cc )
         real, intent(in) :: rmat_symaxis(3,3)
@@ -214,18 +236,7 @@ contains
     end function volpft_symsrch_scorefun
 
     subroutine volpft_symsrch_kill
-        integer :: ithr
-        if( allocated(sym_rmats)   ) deallocate(sym_rmats)
-        if( allocated(opt_symaxes) )then
-            do ithr=1,size(opt_symaxes)
-                call opt_symaxes(ithr)%ospec%kill
-                if( associated(opt_symaxes(ithr)%opt_obj) )then
-                    call opt_symaxes(ithr)%opt_obj%kill
-                    deallocate(opt_symaxes(ithr)%opt_obj)
-                endif
-            end do
-            deallocate(opt_symaxes)
-        endif
+        if( allocated(sym_rmats) ) deallocate(sym_rmats)
         call vpftc%kill
         call saxis_glob%kill
     end subroutine volpft_symsrch_kill

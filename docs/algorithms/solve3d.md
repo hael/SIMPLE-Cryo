@@ -196,11 +196,26 @@ T_g &= \text{samples rotated by }M_g R_{\mathrm{axis}},
 $$
 
 over 1000 spiral directions on the northern hemisphere at a low-pass of at
-least 12 A, followed by simplex refinement of the 10 best from three restarts.
+least 12 A. For the 10 best directions the rotation about the axis is then
+scanned in steps of 5 degrees, unless the group is cyclic and does not depend
+on it, and all three angles are refined in steps that start at 4 degrees and
+are halved whenever no step improves the score, down to 0.05 degrees. The
+search draws no random numbers, so one map always gives the same frame.
 The map is symmetrized by averaging its mates in the found frame, the
 orientations are transformed into that frame and reduced to the asymmetric
 unit, and a symmetric reconstruction becomes the next reference. In
 multi-state runs each state finds and applies its own axis.
+
+The symmetry can only be imposed on a map that already has it. The log
+therefore reports, on a line that starts with `SYMMETRY AGREEMENT`, the mean
+Fourier shell correlation of the map with its symmetry mates at the low-pass
+limit of the search, and the resolution down to which that correlation stays
+above 0.5. A value below 0.5 comes with a warning: the stages in the starting
+group have not resolved the map well enough, and the symmetrized map blends
+copies that do not coincide. The symmetric stages cannot take such a blend
+apart, and its half-map resolution still looks normal, so treat the result of
+a run with this warning as unreliable and run it again; a new run starts from
+other random orientations.
 
 ## Multi-state modes
 

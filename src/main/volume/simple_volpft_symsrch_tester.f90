@@ -1,4 +1,4 @@
-!@descr: regression of the coarse candidates retained by the polar volume symmetry-axis search
+!@descr: tests of the polar volume symmetry-axis search: the grid candidates it keeps and the frame it returns
 submodule (simple_volpft_symsrch) simple_volpft_symsrch_tester
 use simple_test_utils, only: assert_int, assert_real, assert_true
 implicit none
@@ -8,6 +8,8 @@ contains
     module subroutine run_all_volpft_symsrch_tests()
         write(*,'(A)') '**** running all symmetry-axis candidate tests ****'
         call test_distinct_scored_candidates()
+        call test_refined_frame('d2')
+        call test_refined_frame('c3')
     end subroutine run_all_volpft_symsrch_tests
 
     subroutine test_distinct_scored_candidates()
@@ -45,5 +47,99 @@ contains
         call espace%kill
         deallocate(espace, candidates, ranked)
     end subroutine test_distinct_scored_candidates
+
+    ! A volume of Gaussian blobs with the symmetry of pgrp in a known frame, far from the grid's frames. The search
+    ! has to return a frame in which the group's operations carry the blobs onto each other, and the same frame
+    ! on one thread as on a team
+    subroutine test_refined_frame( pgrp )
+        use simple_projector, only: projector
+        !$ use omp_lib,       only: omp_get_max_threads, omp_set_num_threads
+        character(len=*), intent(in) :: pgrp
+        integer, parameter :: BOX = 48, NBLOBS = 5
+        real,    parameter :: SMPD = 2., SIGMA = 1.8, HP = 40., LP = 10.
+        ! pixels: a quarter of a degree at the outermost blob
+        real, parameter :: MAXDISP = 0.05
+        ! blob centres in pixels in the frame of the group, at five radii and off every axis
+        real,             parameter   :: CENTRES(3,NBLOBS) = reshape([9.,2.,3., -3.,7.,5., 4.,-6.,8., 2.,3.,-11., -7.,-4.,-2.],&
+            &[3,NBLOBS])
+        real,             parameter   :: FRAME_EUL(3) = [37., 58., 11.]
+        class(projector), allocatable :: vol
+        real,             allocatable :: pos(:,:), ops(:,:,:)
+        real,             pointer     :: rmat_ptr(:,:,:)
+        type(sym) :: symobj
+        type(ori) :: o, symaxis
+        real      :: frame(3,3), found(3,3), x(3), eul_serial(3), eul_team(3), disp
+        integer   :: nops, isym, iblob, npos, i, j, k, ipos, previous
+        write(*,'(A)') 'test_refined_frame '//pgrp
+        call symobj%new(pgrp)
+        nops = symobj%get_nsym()
+        npos = nops * NBLOBS
+        allocate(ops(3,3,nops), pos(3,npos))
+        frame = euler2m(FRAME_EUL)
+        do isym = 1, nops
+            call symobj%get_symori(isym, o)
+            ops(:,:,isym) = o%get_mat()
+            do iblob = 1, NBLOBS
+                pos(:,(isym-1)*NBLOBS+iblob) = matmul(transpose(frame), matmul(ops(:,:,isym), CENTRES(:,iblob)))
+            enddo
+        enddo
+        allocate(vol)
+        call vol%new([BOX,BOX,BOX], SMPD)
+        call vol%get_rmat_ptr(rmat_ptr)
+        do k = 1, BOX
+            do j = 1, BOX
+                do i = 1, BOX
+                    x = real([i,j,k] - (BOX/2 + 1))
+                    rmat_ptr(i,j,k) = 0.
+                    do ipos = 1, npos
+                        rmat_ptr(i,j,k) = rmat_ptr(i,j,k) + exp(-sum((x - pos(:,ipos))**2) / (2. * SIGMA**2))
+                    enddo
+                enddo
+            enddo
+        enddo
+        previous = 1
+        !$ previous = omp_get_max_threads()
+        !$ call omp_set_num_threads(1)
+        call volpft_symsrch_init(vol, pgrp, HP, LP)
+        call volpft_srch4symaxis(symaxis)
+        eul_serial = symaxis%get_euler()
+        !$ call omp_set_num_threads(4)
+        call volpft_srch4symaxis(symaxis)
+        eul_team = symaxis%get_euler()
+        !$ call omp_set_num_threads(previous)
+        call assert_true(all(eul_serial == eul_team), pgrp//': a team of four finds the frame one thread finds')
+        found = symaxis%get_mat()
+        ! the frame's sense is a convention of the search: one of the two has to carry the blobs onto each other
+        disp = min(frame_displacement(found), frame_displacement(transpose(found)))
+        call assert_real(0., disp, MAXDISP, pgrp//': the group in the found frame carries each blob onto a blob')
+        call volpft_symsrch_kill
+        call vol%kill_expanded
+        call vol%kill
+        call symobj%kill
+        call o%kill
+        call symaxis%kill
+        deallocate(vol, pos, ops)
+
+    contains
+
+        ! the largest distance, over the operations and the blobs, from a moved blob to the nearest blob
+        real function frame_displacement( rmat ) result( dmax )
+            real, intent(in) :: rmat(3,3)
+            real    :: moved(3), dmin
+            integer :: iop, ip, jp
+            dmax = 0.
+            do iop = 1, nops
+                do ip = 1, npos
+                    moved = matmul(transpose(rmat), matmul(ops(:,:,iop), matmul(rmat, pos(:,ip))))
+                    dmin  = huge(dmin)
+                    do jp = 1, npos
+                        dmin = min(dmin, sqrt(sum((moved - pos(:,jp))**2)))
+                    enddo
+                    dmax = max(dmax, dmin)
+                enddo
+            enddo
+        end function frame_displacement
+
+    end subroutine test_refined_frame
 
 end submodule simple_volpft_symsrch_tester

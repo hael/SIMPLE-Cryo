@@ -8,6 +8,9 @@ use simple_simple_volinterp, only: rotvol_slim, rotvol
 implicit none
 
 public :: symmetrize_map, symmetry_tester, print_subgroups
+public :: run_all_symanalyzer_tests
+! Public for tester-submodule linkage on gfortran before 16.
+public :: symmetry_mate_corrs
 private
 #include "simple_local_flags.inc"
 
@@ -18,6 +21,7 @@ real,    parameter :: ZSCORE_LBOUND_PEAK = 1.0
 real,    parameter :: ZSCORE_LBOUND_C1   = 2.9
 integer, parameter :: MAXKMIT            = 20
 integer, parameter :: NCLS               = 4
+real,    parameter :: MATE_FSC_AGREE     = 0.5 ! mean FSC with the symmetry mates from which a shell has the symmetry
 integer :: nsym       ! total number of symmetries considered
 integer :: kfromto(2) ! Fourier index range
 
@@ -25,6 +29,11 @@ type sym_stats
     character(len=:), allocatable :: str
     real                          :: cc
 end type sym_stats
+
+interface
+    module subroutine run_all_symanalyzer_tests()
+    end subroutine run_all_symanalyzer_tests
+end interface
 
 contains
 
@@ -51,7 +60,7 @@ contains
             sym_rmats(isym,:,:) = o%get_mat()
         end do
         ! init search object
-        call volpft_symsrch_init(params, vol_in, params%pgrp, params%hp, params%lp)
+        call volpft_symsrch_init(vol_in, params%pgrp, params%hp, params%lp)
         ! identify the symmetry axis
         call volpft_srch4symaxis(symaxis)
         ! get the rotation matrix for the symaxis
@@ -88,6 +97,7 @@ contains
             call vol_out%add_workshare(rovol)
         end do
         call vol_out%div(real(nsym))
+        call log_symmetry_agreement(vol_asym_aligned2axis, vol_out, trim(params%pgrp), 0.5 * params%mskdiam / smpd, params%lp)
         ! destruct
         call vol_pad%kill_expanded
         call vol_pad%kill
@@ -97,6 +107,50 @@ contains
         call o%kill
         call symobj%kill
     end subroutine symmetrize_map
+
+    ! Logs how far a map in the frame of its point group agrees with its symmetry mates inside the mask of radius
+    ! msk pixels, and warns when it does not at lp, the low-pass limit of the axis search: the symmetrized map then
+    ! blends copies that do not coincide, which a later refinement under the symmetry cannot take apart
+    subroutine log_symmetry_agreement( vol_aligned, vol_sym, pgrp, msk, lp )
+        use simple_estimate_ssnr, only: get_resolution_at_fsc
+        class(image),     intent(in) :: vol_aligned, vol_sym
+        character(len=*), intent(in) :: pgrp
+        real,             intent(in) :: msk, lp
+        real, allocatable :: corrs(:), mates(:), res(:)
+        type(image) :: map, symmap
+        integer     :: klp
+        real        :: res_agree
+        if( nsym < 2 ) return
+        call map%copy(vol_aligned)
+        call symmap%copy(vol_sym)
+        call map%mask3D_soft(msk)
+        call symmap%mask3D_soft(msk)
+        call map%fft
+        call symmap%fft
+        res = map%get_res()
+        allocate(corrs(map%get_filtsz()), source=0.)
+        call map%fsc(symmap, corrs)
+        mates = symmetry_mate_corrs(corrs, nsym)
+        klp   = max(1, min(size(mates), map%get_find(lp)))
+        call get_resolution_at_fsc(mates, res, MATE_FSC_AGREE, res_agree)
+        write(logfhandle,'(A,A,A,F5.2,A,F5.1,A,F5.1,A)') '>>> SYMMETRY AGREEMENT  FSC of the map with its ', pgrp, &
+            &' mates ', mates(klp), ' at ', res(klp), ' A, 0.5 at ', res_agree, ' A'
+        if( mates(klp) < MATE_FSC_AGREE )then
+            THROW_WARN('the map does not show the symmetry '//pgrp//' at the low-pass limit of the axis search')
+        endif
+        call map%kill
+        call symmap%kill
+    end subroutine log_symmetry_agreement
+
+    ! The mean FSC of a map with its nsym_grp - 1 symmetry mates, from its FSC with its average over the group. That
+    ! average is the map's projection onto what the group leaves unchanged, so the squared FSC is the share of the
+    ! map's power in a shell that has the symmetry, and the map itself holds 1/nsym_grp of the average
+    pure function symmetry_mate_corrs( corrs, nsym_grp ) result( mates )
+        real,    intent(in) :: corrs(:)
+        integer, intent(in) :: nsym_grp
+        real :: mates(size(corrs))
+        mates = (real(nsym_grp) * corrs**2 - 1.) / real(nsym_grp - 1)
+    end function symmetry_mate_corrs
 
     subroutine print_subgroups
         type(sym_stats), allocatable :: pgrps(:)
@@ -336,7 +390,7 @@ contains
 
         subroutine find_symaxis( pgrp )
             character(len=*), intent(in) :: pgrp
-            call volpft_symsrch_init(params, vol_in, pgrp, hp, lp)
+            call volpft_symsrch_init(vol_in, pgrp, hp, lp)
             call volpft_srch4symaxis(symaxis)
             call vol_in%ifft ! return in real-space
             ! get the rotation matrix for the symaxis

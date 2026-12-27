@@ -960,6 +960,24 @@ class Fourier ring correlations of very few particles) once left the band empty,
 stopped on undefined scores; the polar volume correlator now refuses a band
 without a shell above the origin (2026-10-15).
 
+The search is deterministic. A spiral grid of axis directions is scored
+without rotation about the axis; for the ten best directions that rotation
+is scanned (not for a cyclic group, which does not depend on it) and the
+three angles are refined by steps that are halved when none improves the
+score. It draws no random numbers, so a map gives the same frame on any
+number of threads (`unit_reconstruction`, suite `symmetry_axis_search`).
+
+`symmetrize_map` then logs how far the map in the found frame agrees with
+its symmetry mates (`SYMMETRY AGREEMENT`): the mean FSC of the map with its
+mates, `(n F^2 - 1)/(n - 1)` for `n` operations and the FSC `F` of the map
+with its symmetrized copy, at the shell of the search's low-pass, and the
+resolution down to which it stays above 0.5. Below 0.5 at that shell it
+warns. The stages in `pgrp_start` have then not produced a map with the
+symmetry; the symmetrized map blends copies that do not coincide, and the
+stages under `pgrp` cannot separate them, because a refinement under a point
+group cannot move its frame. The half-map FSC does not show it. The run
+continues: no recovery is implemented.
+
 After symmetry handling, the selected maps are injected back into the staged
 `refine3D` command line and reference-section files are invalidated.
 

@@ -544,7 +544,7 @@ contains
         ! mask volume
         call build%vol%mask3D_soft(params%msk_crop)
         ! init search object
-        call volpft_symsrch_init(params, build%vol, params%pgrp, params%hp, params%lp)
+        call volpft_symsrch_init(build%vol, params%pgrp, params%hp, params%lp)
         ! search
         call volpft_srch4symaxis(symaxis)
         call symaxis4write%new(1, is_ptcl=.false.)
