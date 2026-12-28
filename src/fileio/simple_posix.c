@@ -2738,6 +2738,15 @@ int simple_tcp_bind(int fd, int port)
     return bind(fd, (struct sockaddr *)&addr, sizeof(addr));
 }
 
+/* Subtract before rounding: across a second boundary the nanosecond field can
+ * decrease. Round the remaining fraction up so poll cannot time out early. */
+int simple_poll_remaining_ms(int64_t start_ns, int64_t now_ns, int timeout_ms)
+{
+    if (timeout_ms <= 0 || start_ns < 0 || now_ns < start_ns) return 0;
+    int64_t left_ns = (int64_t)timeout_ms * 1000000 - (now_ns - start_ns);
+    return left_ns > 0 ? (int)((left_ns + 999999) / 1000000) : 0;
+}
+
 int simple_tcp_connect(int fd, const char *ip, int port, int timeout_ms)
 {
     struct sockaddr_in addr = tcp_address(port);
@@ -2761,12 +2770,12 @@ int simple_tcp_connect(int fd, const char *ip, int port, int timeout_ms)
     if (err == EINPROGRESS || err == EINTR) {
         struct pollfd pfd = {fd, POLLOUT, 0};
         socklen_t len = sizeof(err);
-        int64_t deadline = start + (int64_t)timeout_ms * 1000000;
         for (;;) {
             int64_t now = simple_monotonic_ns();
             if (now < 0) { err = errno; break; }
-            if (now >= deadline) { err = ETIMEDOUT; break; }
-            int ready = poll(&pfd, 1, (int)((deadline - now + 999999) / 1000000));
+            int left = simple_poll_remaining_ms(start, now, timeout_ms);
+            if (left == 0) { err = ETIMEDOUT; break; }
+            int ready = poll(&pfd, 1, left);
             if (ready < 0 && errno == EINTR) continue;
             if (ready < 0) err = errno;
             else if (ready == 0) err = ETIMEDOUT;
@@ -2932,13 +2941,15 @@ int simple_recv_fd(int sock, int64_t key1, int64_t key2, int timeout_ms, int64_t
     struct pollfd        pfd;
     union { char buf[CMSG_SPACE(4 * sizeof(int))]; struct cmsghdr align; } control;
     struct cmsghdr      *c;
-    struct timespec      t0, t1;
+    int64_t              start, now;
     ssize_t              n;
     int                  fds[4], nfds, i, fd, left, flags;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
+    start = simple_monotonic_ns();
+    if (start < 0) return -errno;
     for (;;) {
-        clock_gettime(CLOCK_MONOTONIC, &t1);
-        left = timeout_ms - (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+        now = simple_monotonic_ns();
+        if (now < 0) return -errno;
+        left = simple_poll_remaining_ms(start, now, timeout_ms);
         if (left <= 0) return -ETIMEDOUT;
         pfd.fd      = sock;
         pfd.events  = POLLIN;

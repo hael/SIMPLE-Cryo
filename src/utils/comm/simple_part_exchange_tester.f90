@@ -38,6 +38,7 @@ contains
         call test_planted_faults_shared()
         call test_two_masters_one_backing()
         call test_shared_resident()
+        call test_descriptor_timeout()
     end subroutine run_all_part_exchange_tests
 
     ! what a process holds of a backing: the pages it touches count from then on (Linux's count runs up to 64 pages
@@ -641,5 +642,18 @@ contains
         write(funit, pos=off + 1_int64) int(v, int32)
         close(funit)
     end subroutine poke_i4
+
+    subroutine test_descriptor_timeout()
+        use simple_posix, only: c_poll_remaining_ms
+        integer(int64), parameter :: START_NS = 900000000_int64
+        integer,        parameter :: WAIT_MS  = 10000
+        write(*,'(A)') 'test_descriptor_timeout'
+        ! A retry across a second boundary can have a smaller nanosecond field than the start.
+        call assert_int(850, c_poll_remaining_ms(START_NS, 10050200000_int64, WAIT_MS), '849.8 ms left needs an 850 ms poll')
+        call assert_int(1, c_poll_remaining_ms(START_NS, 10899000000_int64, WAIT_MS), 'one whole millisecond stays one')
+        call assert_int(1, c_poll_remaining_ms(START_NS, 10899500000_int64, WAIT_MS), 'the final half millisecond still polls')
+        call assert_int(0, c_poll_remaining_ms(START_NS, 10900000000_int64, WAIT_MS), 'no poll at the deadline')
+        call assert_int(0, c_poll_remaining_ms(START_NS, 11000000000_int64, WAIT_MS), 'no negative poll after the deadline')
+    end subroutine test_descriptor_timeout
 
 end module simple_part_exchange_tester

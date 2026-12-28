@@ -7,7 +7,7 @@
 module simple_qsys_resident
 use, intrinsic :: iso_c_binding,   only: c_int, c_short
 use, intrinsic :: iso_fortran_env, only: int64
-use simple_posix,                  only: c_close, c_kill, c_getpid, c_usleep, SIGTERM, SIGKILL
+use simple_posix,                  only: c_close, c_kill, c_getpid, c_usleep, c_poll_remaining_ms, SIGTERM, SIGKILL
 use simple_string,                 only: string
 use simple_string_utils,           only: int2str
 use simple_defs_qsys,              only: RESIDENT_MAX_FRAME_BYTES, RESIDENT_TERM_GRACE_MS, RESIDENT_READY_TIMEOUT_MS,&
@@ -477,7 +477,7 @@ contains
         type(qsys_resident_frame) :: rest_frame
         type(c_pollfd), allocatable :: fds(:)
         integer,        allocatable :: map(:)
-        integer(int64) :: t_end
+        integer(int64) :: start_ns
         integer        :: i, n, nready, left_ms
         call self%backing%kill()
         if( .not. allocated(self%slots) ) return
@@ -491,7 +491,7 @@ contains
             endif
         enddo
         call rest_frame%kill()
-        t_end = monotonic_ns() + int(timeout_ms, int64) * 1000000_int64
+        start_ns = monotonic_ns()
         allocate(fds(size(self%slots)), map(size(self%slots)))
         do
             n = 0
@@ -502,7 +502,7 @@ contains
                 map(n)    = i
             enddo
             if( n == 0 ) exit
-            left_ms = ms_until(t_end)
+            left_ms = c_poll_remaining_ms(start_ns, monotonic_ns(), timeout_ms)
             if( left_ms <= 0 ) exit
             call poll_fds(fds, n, min(left_ms, RESIDENT_POLL_MS), nready)
             do i = 1, n
@@ -644,12 +644,6 @@ contains
         ok = .true.
     end function spawn_slot
 
-    ! the milliseconds until t_end (monotonic_ns), rounded up: cut to whole ones, a wait would end before its time
-    integer function ms_until( t_end )
-        integer(int64), intent(in) :: t_end
-        ms_until = int((max(0_int64, t_end - monotonic_ns()) + 999999_int64) / 1000000_int64)
-    end function ms_until
-
     ! every starting lane's READY (its lane number and its pid) within timeout_ms
     logical function await_ready( self, timeout_ms ) result( ok )
         class(qsys_resident), intent(inout) :: self
@@ -658,10 +652,10 @@ contains
         type(c_pollfd),   allocatable :: fds(:)
         integer,          allocatable :: map(:)
         character(len=:), allocatable :: payload
-        integer(int64) :: t_end
+        integer(int64) :: start_ns
         integer        :: i, n, nready, status, left_ms
         ok    = .false.
-        t_end = monotonic_ns() + int(timeout_ms, int64) * 1000000_int64
+        start_ns = monotonic_ns()
         allocate(fds(size(self%slots)), map(size(self%slots)))
         do
             n = 0
@@ -675,7 +669,7 @@ contains
                 ok = .true.
                 return
             endif
-            left_ms = ms_until(t_end)
+            left_ms = c_poll_remaining_ms(start_ns, monotonic_ns(), timeout_ms)
             if( left_ms <= 0 )then
                 self%failure = 'lane '//int2str(map(1))//' (pid '//int2str(self%slots(map(1))%pid)//') sent no READY within '//&
                     &int2str(timeout_ms / 1000)//' s'

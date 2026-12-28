@@ -5,7 +5,7 @@ implicit none
 
 public :: c_pid_t, c_getpid, c_fork, c_execv, c_setsid, c_kill, c_exit, c_perror, c_signal, sig_ign, c_child_exited
 public :: SIGINT, SIGTERM, SIGKILL, SIGHUP, EAGAIN, EWOULDBLOCK, EINTR, EPIPE
-public :: c_usleep, c_pipe, c_close, c_read, c_write, c_dup2, c_open_log
+public :: c_usleep, c_pipe, c_close, c_read, c_write, c_dup2, c_open_log, c_poll_remaining_ms
 public :: process_sample, c_process_samples
 public :: c_socket, c_connect, c_bind, c_listen, c_accept, c_send, c_server_ips
 public :: c_pthread_t, c_pthread_create, c_pthread_join, c_pthread_cancel, c_thread_finished, c_run_worker_script
@@ -259,6 +259,14 @@ interface
         type(c_pthread_mutex_t), intent(in) :: mutex
         integer(c_int) :: rc
     end function c_pthread_mutex_unlock
+
+    ! Monotonic clock readings in nanoseconds. A partial millisecond still needs a poll.
+    function c_poll_remaining_ms(start_ns, now_ns, timeout_ms) result(left) bind(c, name="simple_poll_remaining_ms")
+        import :: c_int64_t, c_int
+        integer(c_int64_t), value :: start_ns, now_ns
+        integer(c_int),     value :: timeout_ms
+        integer(c_int) :: left
+    end function c_poll_remaining_ms
 
 end interface
 
