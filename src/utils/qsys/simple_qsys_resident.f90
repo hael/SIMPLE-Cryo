@@ -901,10 +901,4 @@ contains
         if( self%slots(ilane)%state /= SLOT_GONE ) self%slots(ilane)%state = SLOT_FAILED
     end subroutine close_slot
 
-    ! the whole milliseconds until t_end, rounded up: rounded down, a wait would end up to 1 ms before its time
-    integer function ms_until( t_end )
-        integer(int64), intent(in) :: t_end
-        ms_until = int((t_end - monotonic_ns() + 999999_int64) / 1000000_int64)
-    end function ms_until
-
 end module simple_qsys_resident
