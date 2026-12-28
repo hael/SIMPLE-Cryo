@@ -402,15 +402,17 @@ contains
     ! A cropped pass begins on the first of its particles pinds(1:n) that budget holds: the spectra the process kept that
     ! still hold are taken, the others' slots are empty for the caller to put (pass_spectra). l_region: the box's noise
     ! region, by particle; l_device: a device makes and takes them; l_both: of both noise regions, where the budget holds
-    ! those of every particle, for a run whose particles change theirs. BUFFER_SPECTRA (all of them) or BUFFER_PART, or
-    ! BUFFER_OFF (no budget or no particle), BUFFER_OVER_BUDGET or BUFFER_NO_MEMORY with nothing kept and every batch
-    ! read from the stacks.
-    integer function open_spectra( params, build, n, pinds, l_region, l_device, l_both, budget ) result( status )
+    ! those of every particle, for a run whose particles change theirs; nroom: the particles its passes draw from, whose
+    ! spectra stay while a pass leaves them out, where the budget holds them all. BUFFER_SPECTRA (all of the pass) or
+    ! BUFFER_PART, or BUFFER_OFF (no budget or no particle), BUFFER_OVER_BUDGET or BUFFER_NO_MEMORY with nothing kept
+    ! and every batch read from the stacks.
+    integer function open_spectra( params, build, n, pinds, l_region, l_device, l_both, budget, nroom ) result( status )
         class(parameters), intent(in)    :: params
         class(builder),    intent(inout) :: build
         integer,           intent(in)    :: n, pinds(n)
         logical,           intent(in)    :: l_region(n), l_device, l_both
         integer(int64),    intent(in)    :: budget
+        integer, optional, intent(in)    :: nroom
         type(ptcl_spectra_key) :: key
         type(string), allocatable :: names(:)
         integer,      allocatable :: stk(:), place(:)
@@ -441,7 +443,7 @@ contains
             if( names(stk(i))%strlen() == 0 ) names(stk(i)) = build%spproj%os_stk%get_str(stk(i), 'stk')
         end do
         call pass_spectra%begin(key, pinds(1:nheld), stk(1:nheld), place(1:nheld), l_region(1:nheld), names, budget, &
-            &spectra_status)
+            &spectra_status, nroom)
         call names(:)%kill
         select case(spectra_status)
             case(SPECTRA_OVER_BUDGET)

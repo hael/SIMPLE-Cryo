@@ -21,11 +21,11 @@ contains
     ! the block kernel of a table, the shift maps of a pass that centres and the slot it publishes the classes' sums
     ! from (a private one on files); held: what the process holds when the pass starts, without the spectra it keeps
     ! between its passes: those of a cropped pass are a spare term, for without room it reads its particles again and
-    ! no layout is given up for them. On the GPU route (l_gpu) the
-    ! particles are prepared, scored and summed on the device: its references and work, a batch held there with its
-    ! in-plane rows, the class sums resident and a batch's work in them, and on the host the sums as they come back;
-    ! gpu_cache: the MLX cache limit, where one is set
-    subroutine refine2D_part_demand( params, nptcls, nthr, l_gpu, gpu_cache, held, d )
+    ! no layout is given up for them. nstore: the particles the store has room for, where they are more than the pass's.
+    ! On the GPU route (l_gpu) the particles are prepared, scored and summed on the device: its references and work, a
+    ! batch held there with its in-plane rows, the class sums resident and a batch's work in them, and on the host the
+    ! sums as they come back; gpu_cache: the MLX cache limit, where one is set
+    subroutine refine2D_part_demand( params, nptcls, nthr, l_gpu, gpu_cache, held, d, nstore )
         use simple_matcher_memory,     only: matcher_memory_terms, matcher_block_kernel_bytes, matcher_shiftmap_bytes
         use simple_defs,               only: BATCHTHRSZ
         use simple_matcher_ptcl_batch, only: crop_particles2D
@@ -36,8 +36,9 @@ contains
         logical,           intent(in)    :: l_gpu
         integer(int64),    intent(in)    :: gpu_cache, held
         class(demand),     intent(inout) :: d
+        integer, optional, intent(in)    :: nstore
         integer(int64) :: fixed, per_ptcl
-        integer        :: box_sums, batch
+        integer        :: box_sums, batch, nkept
         logical        :: l_dense
         call d%new('part')
         if( held > 0_int64 ) call d%add_host('held at start', held, DEMAND_FIXED)
@@ -49,9 +50,11 @@ contains
         batch = min(nptcls, nthr * BATCHTHRSZ)
         if( nptcls > batch ) call d%add_host('prefetch window', &
             &prefetch_held_bytes(2_int64 * int(batch, int64) * 4_int64 * int(params%box, int64)**2), DEMAND_FIXED)
+        nkept = nptcls
+        if( present(nstore) ) nkept = max(nptcls, nstore)
         ! of both noise regions where the pass centres, as the matcher opens them
         if( crop_particles2D(params) ) call d%add_host('particle buffer', &
-            &ptcl_spectra_bytes(params%box_crop, nptcls, nptcls, params%l_centring), DEMAND_SPARE)
+            &ptcl_spectra_bytes(params%box_crop, nkept, nkept, params%l_centring), DEMAND_SPARE)
         if( trim(params%restore_cavgs) == 'yes' ) call d%add_host('class-sum contribution slot', &
             &contribution_slot_bytes(params%ncls, params%box_crop), DEMAND_FIXED)
         if( params%l_prob_align_mode )then

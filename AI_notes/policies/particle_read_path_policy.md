@@ -116,8 +116,18 @@ run is another program's, or at a second REST without a part between, when the
 layout has left the lane out (`rest_kept_spectra`, `wake_kept_spectra`). A process
 that is no lane gives the store back at the pass's end; the end of a lane's
 process, by STOP or by an error, ends its store. The store has slots to spare, four times the
-square root of the pass's particles, since a part's count varies between
-samples. What is reused depends on the draw: every particle of a sticky sample
+square root of the particles it is made for, since a part's count varies between
+samples.
+
+A 2D pass on a sample asks for room for all the selected particles of its part
+(`nroom`), since the next sample prefers those this one left out. Where the budget holds
+them, a spectrum stays while its particle sits passes out, and a part reads each
+particle once while its lane, stack, boxes and route stand. A stack seen to have
+changed takes all its spectra along, those of particles out of the pass too. A
+lane that runs several parts takes the slots of particles that sit out only when
+a pass has no other. Where the budget does not hold the part, the store is that
+of the pass alone, or of the first of its particles that fit. 3D asks for no such room, and its plan charges the pass's
+spectra: what it reuses depends on the draw, every particle of a sticky sample
 (stages 1 and 2 of `solve3D`), nearly every one while the noise regions settle
 (stages 3 and 4), and after that only what two draws share.
 

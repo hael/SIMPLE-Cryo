@@ -132,8 +132,8 @@ contains
         call init_ctrl()
         ! a resident lane runs many passes: its part's peak is the pass's, not the process's; the spectra it kept
         ! count as the pass's own
-        held_start = max(0_int64, get_current_footprint_bytes() - pass_spectra%bytes())
-        held_host  = max(0_int64, host_bytes_held() - pass_spectra%bytes())
+        held_start = max(0_int64, get_current_footprint_bytes() - pass_spectra%used_bytes())
+        held_host  = max(0_int64, host_bytes_held() - pass_spectra%used_bytes())
         if( p_ptr%l_distr_worker ) call mem_span_begin
         if( ctrl%do_bench )then
             t_startup = tic()
@@ -542,7 +542,8 @@ contains
         ! A cropped pass of a resident lane takes its particles' spectra from the store the lane keeps and reads only the
         ! particles it has none of. Any other pass gives the store back. The store gets what the alignment context leaves
         ! of the budget, after the batches are cut; a planned part's takes no more than its plan grants it and leaves
-        ! what the pass is charged as it stands
+        ! what the pass is charged as it stands. A pass on a sample asks for room for all the particles of its part that
+        ! a sample can take, since the next one prefers those this one left out
         subroutine open_kept_spectra()
             use simple_resource_demand, only: demand
             use simple_resource_plan,   only: part_charge_bytes
@@ -568,7 +569,7 @@ contains
             if( ctrl%l_crop_sums .and. in_resident_lane() )then
                 ! a pass that centres moves particles between the noise regions from one pass to the next
                 buffer_status = fill_pass_spectra(p_ptr, b_ptr, reads, nptcls2update, pinds, buffer_budget, nspectra_made, &
-                    &gpu_pass%ptcls, l_both=p_ptr%l_centring)
+                    &gpu_pass%ptcls, l_both=p_ptr%l_centring, nroom=nselected_of_part())
                 nspectra_kept = pass_spectra%held()
             else
                 call drop_kept_spectra
@@ -579,6 +580,15 @@ contains
                 reads_fill      = ptcl_read_counts_since(reads_fill)
             endif
         end subroutine open_kept_spectra
+
+        ! the particles of the part that a sample can take, as the plan counts them
+        integer function nselected_of_part()
+            integer :: i
+            nselected_of_part = 0
+            do i = p_ptr%fromp, p_ptr%top
+                if( b_ptr%spproj_field%get_state(i) > 0 ) nselected_of_part = nselected_of_part + 1
+            enddo
+        end function nselected_of_part
 
         subroutine build_batch_particles_local()
             if( ctrl%do_bench ) t_build_batch_particles2D = tic()
@@ -873,7 +883,7 @@ contains
             integer(int64), intent(in)    :: held
             type(demand),   intent(inout) :: d
             call refine2D_part_demand(p_ptr, nptcls2update, p_ptr%nthr, l_card, 0_int64, &
-                &max(held, lane_held_bytes(p_ptr%nptcls, l_card, card_shares_host())), d)
+                &max(held, lane_held_bytes(p_ptr%nptcls, l_card, card_shares_host())), d, nstore=pass_spectra%room())
         end subroutine pass_demand
 
         ! A part's RESOURCES record: the demand of its pass beside the pass's measured peak and MLX's, with the

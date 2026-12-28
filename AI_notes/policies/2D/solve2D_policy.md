@@ -337,7 +337,9 @@ prior width for its next search, in pixels. In every table fill from stage 2 on
   review's M2, 2026-11-03);
 - a resident lane keeps its particles' spectra over the passes and the stages, of
   both masks' regions once the search centres (`particle_read_path_policy.md`):
-  a particle read once is not read again while its lane, stack and boxes stand;
+  a particle read once is not read again while its lane, stack, boxes and route
+  stand. Under `nsample` that holds where the lane's share has room for all of its
+  part's particles; with less, only those of the last pass are kept;
 - the width: every coarse map's draw measures the standard deviation of the
   shift under its posterior at the physical temperature, about the mean, in the
   particle's axes (`shiftmap_draw`); it travels with the candidate

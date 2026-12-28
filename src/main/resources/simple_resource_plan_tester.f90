@@ -406,7 +406,7 @@ contains
         integer(int64),    parameter   :: SUMS = 52704000_int64, TABLE = 236192_int64, PLANE = 147132_int64, ROW = 48032_int64
         integer(int64),    parameter   :: MEASURED_PEAK = 920846300_int64
         class(parameters), allocatable :: params
-        type(demand) :: part, master
+        type(demand) :: part, master, sampled
         write(*,'(A)') 'test_refine2D_terms'
         allocate(params)
         call refine2D_case(params)
@@ -451,6 +451,17 @@ contains
         call part%kill
         call master%kill
         params%restore_cavgs = 'yes'
+        ! a pass on a sample of its part: the store has room for the part's particles, the rest is the pass's
+        call refine2D_part_demand(params, 5918, 5, .true., 0_int64, 0_int64, part)
+        call refine2D_part_demand(params, 2500, 5, .true., 0_int64, 0_int64, sampled, nstore=5918)
+        call assert_true(term_bytes(sampled, 'particle buffer') == term_bytes(part, 'particle buffer'), &
+            &'a sample''s store is charged for all it has room for')
+        call sampled%kill
+        call refine2D_part_demand(params, 5918, 5, .true., 0_int64, 0_int64, sampled, nstore=2500)
+        call assert_true(term_bytes(sampled, 'particle buffer') == term_bytes(part, 'particle buffer'), &
+            &'and never for less than the pass')
+        call sampled%kill
+        call part%kill
         ! two batches of fifty particles a thread are read ahead, four bytes a pixel; a part of one batch reads none
         call refine2D_part_demand(params, 5918, 5, .true., 0_int64, 0_int64, part)
         call assert_true(term_bytes(part, 'prefetch window') == 500_int64 * 4_int64 * 256_int64**2, 'the reader''s window')

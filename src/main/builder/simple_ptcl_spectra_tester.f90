@@ -11,6 +11,7 @@ contains
         write(*,'(A)') '**** running all particle spectra tests ****'
         call test_what_is_kept
         call test_sample_that_varies
+        call test_particles_that_sit_out
         call test_route_that_asks
         call test_both_regions
         call test_refusal_and_bytes
@@ -196,6 +197,93 @@ contains
         call store%kill
         call del_file(names(1))
     end subroutine test_sample_that_varies
+
+    ! A store with room for all its passes draw from keeps the particles a pass leaves out and reads each once; one without
+    ! keeps those of its last pass. A stack that changed takes its particles along whether they were in the pass or not
+    subroutine test_particles_that_sit_out()
+        use simple_syslib, only: del_file
+        integer, parameter :: A(3) = [3, 5, 9], B(3) = [8, 12, 14] ! particles past 8 are in the second stack
+        integer, parameter :: NPART = 6, NLANE = 12, NSET = 10
+        type(ptcl_spectra)     :: store
+        type(ptcl_spectra_key) :: key
+        type(string)           :: names(NSTK)
+        integer(int64)         :: narrow
+        integer                :: sets(NSET,3), i
+        write(*,'(A)') 'test_particles_that_sit_out'
+        names(1) = 'spectra_stack_out_1.bin'
+        names(2) = 'spectra_stack_out_2.bin'
+        call write_bytes(names(1), 100)
+        call write_bytes(names(2), 100)
+        key%box      = BOX
+        key%box_crop = CROP
+        call pass(A, NPART, huge(1_int64), 0, 'the first sample')
+        call assert_int(NPART, store%room(), 'the store has room for the part')
+        call assert_true(store%used_bytes() > 0_int64 .and. store%used_bytes() < store%bytes(), 'and has not used it all')
+        call pass(B, NPART, huge(1_int64), 0, 'a sample that shares none')
+        call assert_int(0, store%slot(3), 'a particle that sits out has no slot in the pass')
+        call pass(A, NPART, huge(1_int64), 3, 'the first sample again')
+        call pass(B, NPART, huge(1_int64), 3, 'and the second')
+        ! the second stack changes: seen by a pass with 12 and 14, it is gone for 9, which sat that pass out
+        call write_bytes(names(2), 101)
+        call pass(B, NPART, huge(1_int64), 1, 'a stack that changed')
+        call pass(A, NPART, huge(1_int64), 2, 'its particle that sat out the pass that saw it')
+        ! it changes while no particle of it is in a pass
+        call write_bytes(names(2), 102)
+        call pass([3, 8], NPART, huge(1_int64), 2, 'a pass without the changed stack')
+        call pass(A, NPART, huge(1_int64), 2, 'the first pass that has it again')
+        call store%kill
+        call assert_int(0, store%room(), 'a killed store has no room')
+        call assert_true(store%used_bytes() == 0_int64, 'and uses nothing')
+        ! no room: a budget for a sample alone
+        narrow = ptcl_spectra_bytes(CROP, 3, maxval(B))
+        call pass(A, NPART, narrow, 0, 'a sample in a small budget')
+        call assert_int(3, store%room(), 'the store has room for the sample')
+        call pass(B, NPART, narrow, 0, 'the other in a small budget')
+        call pass(A, NPART, narrow, 0, 'the first again, which was given up')
+        call store%kill
+        ! a lane of several parts: 26 slots for three sets of 10, so the third takes the slots of four that sit out
+        do i = 1, NSET
+            sets(i,:) = [100 + i, 200 + i, 300 + i]
+        enddo
+        do i = 1, 3
+            call pass(sets(:,i), NLANE, huge(1_int64), 0, 'a set of its own')
+        enddo
+        call pass(sets(:,1), NLANE, huge(1_int64), NSET - 4, 'the set that gave up four slots')
+        call store%kill
+        call del_file(names(1))
+        call del_file(names(2))
+
+    contains
+
+        ! one pass on p: nkept spectra are there at its start, the others are put, and each particle finds its own
+        subroutine pass( p, nroom, budget, nkept, what )
+            integer,          intent(in) :: p(:), nroom, nkept
+            integer(int64),   intent(in) :: budget
+            character(len=*), intent(in) :: what
+            type(image) :: img, want
+            integer     :: ip, status
+            logical     :: l_own
+            call store%begin(key, p, merge(1, 2, p <= 8), p, [(.false., ip=1,size(p))], names, budget, status, nroom)
+            call assert_int(SPECTRA_OK, status, 'the store takes the pass: '//what)
+            call assert_int(nkept, store%held(), 'the spectra a pass finds: '//what)
+            do ip = 1, size(p)
+                if( store%has(p(ip)) ) cycle
+                call mark(img, CROP, p(ip))
+                call store%put(store%slot(p(ip)), img)
+            enddo
+            l_own = .true.
+            do ip = 1, size(p)
+                call mark(want, CROP, p(ip))
+                call img%new([CROP,CROP,1], 1.)
+                call store%get(store%slot(p(ip)), img)
+                l_own = l_own .and. all(img%get_cmat() == want%get_cmat())
+            enddo
+            call assert_true(l_own, 'every particle finds its own spectrum: '//what)
+            call img%kill
+            call want%kill
+        end subroutine pass
+
+    end subroutine test_particles_that_sit_out
 
     ! A spectrum serves the route that made it alone: a device's transforms have another phase origin than the host's
     subroutine test_route_that_asks()

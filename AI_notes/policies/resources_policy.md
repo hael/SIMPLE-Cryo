@@ -165,6 +165,10 @@ it does not keep. The store changes where a particle comes from, never its value
   (`ptcl_store_budget`): its charge at the demand of the pass in hand, with what the process held at
   the pass's start and, on unified memory, the cache limit of its JOB. A part without a plan takes what
   its share has beyond its alignment context.
+- A 2D pass on a sample (`nsample`) asks for room for all the selected particles of its part (`nroom`),
+  the count the plan sizes the store for. Where the budget holds them, the spectra of those that sit a
+  pass out stay for the next, and the part's record names them all (`nstore`). Where it does not, the
+  store is that of the pass. 3D asks for no such room.
 - A store too small for the pass holds the first particles that fit and the pass reads the others a
   batch at a time (`BUFFER_PART`); a batch is served from the store only when it holds every particle
   of it.

@@ -1,9 +1,9 @@
 !@descr: ptcl_spectra: the cropped, noise-normalized, unshifted transforms of a pass's particles, kept between passes
-! A particle's preparation depends on the pass's shifts, transfer signs and masks only after its Fourier crop. The
-! spectra up to there are kept in host memory, a slot a particle, under what they were made from: the particle's
-! stack, its place in it, the stack's file and the noise region, the two boxes, the noise masks and the route. begin
-! says for a new pass which particles are held; the others get empty slots, which the pass's batches put. A store
-! may keep each particle's spectrum of either noise region: one that changes its region is then held as well.
+! A particle's preparation depends on the pass's shifts, transfer signs and masks only after its Fourier crop. Up to there
+! it is kept in host memory, a slot a particle, under what it was made from: the stack, its file and the place in it, the
+! noise region, the boxes, the masks and the route. begin says for a new pass which particles are held; its batches put
+! the others. With room for more than the pass, those that sit it out stay. A store may keep each particle's spectrum of
+! either noise region: one that changes its region is then held as well.
 module simple_ptcl_spectra
 use, intrinsic :: iso_c_binding,   only: c_float_complex
 use, intrinsic :: iso_fortran_env, only: int64
@@ -45,8 +45,10 @@ type :: ptcl_spectra
     integer,                  allocatable :: slot_of(:)    ! by particle, to the largest index of the pass
     type(string),             allocatable :: names(:)      ! by stack: its file when last looked at
     integer(int64),           allocatable :: stamp(:,:)    ! by stack: that file's inode, bytes and time; -1 never looked at
-    real                                  :: smpd  = 0.    ! the spectra's sampling, as their crop computed it
-    integer                               :: nheld = 0     ! the pass's particles that were there at its start
+    real                                  :: smpd   = 0.   ! the spectra's sampling, as their crop computed it
+    integer                               :: nheld  = 0    ! the pass's particles that were there at its start
+    integer                               :: nroom  = 0    ! the particles it was made for, the pass's or more
+    integer                               :: ndealt = 0    ! the last slot dealt to a particle: none after it was written
   contains
     procedure          :: begin
     procedure          :: slot
@@ -59,7 +61,9 @@ type :: ptcl_spectra
     procedure          :: put_planes
     procedure          :: get_planes
     procedure          :: held
+    procedure          :: room
     procedure          :: bytes
+    procedure          :: used_bytes
     procedure          :: exists
     procedure          :: kill
     procedure, private :: look_at_stacks
@@ -122,9 +126,10 @@ contains
 
     ! A pass begins on particles pinds, whose stacks, places in them and noise regions are stk, place and l_region;
     ! names are the files of all stacks. A spectrum stays where all it was made from is what it was; every other
-    ! slot is emptied and dealt to the particles that have none. SPECTRA_OK, or the store is empty: more than budget
-    ! bytes, or no memory
-    subroutine begin( self, key, pinds, stk, place, l_region, names, budget, status )
+    ! slot is emptied and dealt to the particles that have none. nroom: the particles the passes draw from; where budget
+    ! holds them all, a spectrum also stays while its particle sits passes out, until a pass has no other slot.
+    ! SPECTRA_OK, or the store is empty: more than budget bytes, or no memory
+    subroutine begin( self, key, pinds, stk, place, l_region, names, budget, status, nroom )
         class(ptcl_spectra),    intent(inout) :: self
         type(ptcl_spectra_key), intent(in)    :: key
         integer,                intent(in)    :: pinds(:), stk(:), place(:)
@@ -132,9 +137,10 @@ contains
         type(string),           intent(in)    :: names(:)
         integer(int64),         intent(in)    :: budget
         integer,                intent(out)   :: status
+        integer, optional,      intent(in)    :: nroom
         logical, allocatable :: l_changed(:)
         integer, allocatable :: at(:)
-        integer :: i, k, n, nslots, ierr
+        integer :: i, k, n, nmost, nslots, nfree, ierr
         logical :: l_same
         n = size(pinds)
         if( n < 1 .or. modulo(key%box_crop, 2) /= 0 ) THROW_HARD('the store takes particles of an even cropped box; begin')
@@ -145,9 +151,13 @@ contains
         endif
         l_same = allocated(self%spec) .and. key%box == self%key%box .and. key%box_crop == self%key%box_crop .and. &
             &all(key%msk == self%key%msk) .and. (key%l_device .eqv. self%key%l_device) .and. (key%l_both .eqv. self%key%l_both)
-        nslots = slots_for(n)
-        ! too few slots, or many more than the pass needs: made anew
-        if( l_same ) l_same = size(self%ptcl) >= n .and. size(self%ptcl) <= slots_for(nslots)
+        nmost = n
+        if( present(nroom) )then
+            if( ptcl_spectra_bytes(key%box_crop, max(n, nroom), maxval(pinds), key%l_both) <= budget ) nmost = max(n, nroom)
+        endif
+        nslots = slots_for(nmost)
+        ! too few slots, or many more than are needed: made anew
+        if( l_same ) l_same = size(self%ptcl) >= nmost .and. size(self%ptcl) <= slots_for(nslots)
         if( .not. l_same )then
             call self%kill
             allocate(self%spec(key%box_crop/2+1,key%box_crop,nslots,merge(2,1,key%l_both)), stat=ierr)
@@ -159,6 +169,7 @@ contains
             allocate(self%l_region(nslots), self%l_put(nslots), source=.false.)
             self%key = key
         endif
+        self%nroom = nmost
         call self%look_at_stacks(stk, names, l_changed)
         ! at(p): particle p's place in the pass
         allocate(at(maxval(pinds)), source=0)
@@ -173,10 +184,19 @@ contains
                 self%slot_of(self%ptcl(k)) = k
                 self%l_region(k)           = l_region(at(self%ptcl(k)))
                 self%nheld = self%nheld + 1
-            else
+            else if( .not. waits(k) )then
                 self%ptcl(k)  = 0
                 self%l_put(k) = .false.
             endif
+        enddo
+        ! particles that sit the pass out give up their slots only as far as its own need them
+        nfree = count(self%ptcl == 0)
+        do k = 1, size(self%ptcl)
+            if( nfree >= n - self%nheld ) exit
+            if( self%ptcl(k) == 0 .or. in_pass(k) ) cycle
+            self%ptcl(k)  = 0
+            self%l_put(k) = .false.
+            nfree         = nfree + 1
         enddo
         k = 0
         do i = 1, n
@@ -190,20 +210,37 @@ contains
             self%place(k)          = place(i)
             self%l_region(k)       = l_region(i)
             self%slot_of(pinds(i)) = k
+            self%ndealt            = max(self%ndealt, k)
         enddo
         status = SPECTRA_OK
 
     contains
+
+        ! whether slot k's particle is one of the pass's
+        pure logical function in_pass( k )
+            integer, intent(in) :: k
+            in_pass = .false.
+            if( self%ptcl(k) < 1 .or. self%ptcl(k) > size(at) ) return
+            in_pass = at(self%ptcl(k)) > 0
+        end function in_pass
+
+        ! whether slot k's spectrum is kept for a later pass: there is room, and its stack was not seen to change. The
+        ! pass that takes it compares the rest
+        pure logical function waits( k )
+            integer, intent(in) :: k
+            waits = .false.
+            if( nmost == n .or. .not. self%l_put(k) .or. in_pass(k) ) return
+            if( self%stk(k) > size(l_changed) ) return
+            waits = .not. l_changed(self%stk(k))
+        end function waits
 
         ! whether slot k's spectrum is one of the pass's and made from what it would be made from now
         logical function stays( k )
             integer, intent(in) :: k
             integer :: i
             stays = .false.
-            if( .not. self%l_put(k) ) return
-            if( self%ptcl(k) > size(at) ) return
+            if( .not. self%l_put(k) .or. .not. in_pass(k) ) return
             i = at(self%ptcl(k))
-            if( i == 0 ) return
             if( self%stk(k) /= stk(i) .or. self%place(k) /= place(i) ) return
             if( .not. self%key%l_both .and. (self%l_region(k) .neqv. l_region(i)) ) return
             stays = .not. l_changed(stk(i))
@@ -212,7 +249,7 @@ contains
     end subroutine begin
 
     ! the files of the pass's stacks looked at: l_changed where one has another name, inode, size or time than when it
-    ! was last looked at, or never was, or cannot be looked at
+    ! was last looked at, or never was, or cannot be looked at; the other stacks wait for a pass that has them
     subroutine look_at_stacks( self, stk, names, l_changed )
         class(ptcl_spectra),  intent(inout) :: self
         integer,              intent(in)    :: stk(:)
@@ -229,7 +266,7 @@ contains
             allocate(self%names(size(names)))
             allocate(self%stamp(NSTAMP,size(names)), source=-1_int64)
         endif
-        allocate(l_changed(size(names)), source=.true.)
+        allocate(l_changed(size(names)), source=.false.)
         allocate(l_used(size(names)),    source=.false.)
         do i = 1, size(stk)
             l_used(stk(i)) = .true.
@@ -237,7 +274,8 @@ contains
         do i = 1, size(names)
             if( .not. l_used(i) ) cycle
             call simple_file_stat(names(i)%to_char(), ierr, status_of_file)
-            now = -1_int64
+            now          = -1_int64
+            l_changed(i) = .true.
             if( ierr == 0 ) now = [status_of_file(STAT_INODE), status_of_file(STAT_BYTES), status_of_file(STAT_MTIME)]
             if( ierr == 0 .and. self%stamp(1,i) >= 0_int64 )then
                 l_changed(i) = any(now /= self%stamp(:,i)) .or. names(i)%to_char() /= self%names(i)%to_char()
@@ -383,12 +421,25 @@ contains
         held = self%nheld
     end function held
 
+    ! the particles the store has room for: the pass's, or all that the passes draw from
+    pure integer function room( self )
+        class(ptcl_spectra), intent(in) :: self
+        room = self%nroom
+    end function room
+
     integer(int64) function bytes( self )
         class(ptcl_spectra), intent(in) :: self
         bytes = 0_int64
         if( allocated(self%spec) ) bytes = slot_bytes(self%key%box_crop, size(self%ptcl), size(self%slot_of), &
             &self%key%l_both)
     end function bytes
+
+    ! the bytes of the slots that were ever dealt: memory allocated and never written is not yet the process's
+    integer(int64) function used_bytes( self )
+        class(ptcl_spectra), intent(in) :: self
+        used_bytes = 0_int64
+        if( allocated(self%spec) ) used_bytes = slot_bytes(self%key%box_crop, self%ndealt, size(self%slot_of), self%key%l_both)
+    end function used_bytes
 
     logical function exists( self )
         class(ptcl_spectra), intent(in) :: self
@@ -410,9 +461,11 @@ contains
             deallocate(self%names)
         endif
         if( allocated(self%stamp) ) deallocate(self%stamp)
-        self%key   = none
-        self%smpd  = 0.
-        self%nheld = 0
+        self%key    = none
+        self%smpd   = 0.
+        self%nheld  = 0
+        self%nroom  = 0
+        self%ndealt = 0
     end subroutine kill
 
 end module simple_ptcl_spectra

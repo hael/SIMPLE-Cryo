@@ -371,10 +371,11 @@ contains
 
     ! The spectra of a cropped pass's particles pinds, the first ones that budget holds: those the process kept that
     ! still hold stay, the others are made from their raw images, read once through reads, on the card with ptcls;
-    ! l_both (absent: no): of both noise regions, so that a particle that changes its region is not read again.
+    ! l_both (absent: no): of both noise regions, so that a particle that changes its region is not read again;
+    ! nroom (absent: the pass's): the particles the passes draw from, which stay where the budget holds them all.
     ! nmade: the particles read. BUFFER_SPECTRA (all of them), BUFFER_PART (reads then expects the others), or
     ! open_spectra's refusal with every batch read from the stacks
-    integer function fill_pass_spectra( params, build, reads, n, pinds, budget, nmade, ptcls, l_both ) result( status )
+    integer function fill_pass_spectra( params, build, reads, n, pinds, budget, nmade, ptcls, l_both, nroom ) result( status )
         use simple_imgarr_utils, only: alloc_imgarr, dealloc_imgarr
         class(parameters),              intent(in)    :: params
         class(builder),                 intent(inout) :: build
@@ -384,6 +385,7 @@ contains
         integer,                        intent(out)   :: nmade
         class(gpu_ptcl_flow), optional, intent(inout) :: ptcls
         logical,              optional, intent(in)    :: l_both
+        integer,              optional, intent(in)    :: nroom
         type(image), allocatable :: specs(:), specs_other(:), raws(:)
         complex,     allocatable :: planes(:,:,:), others(:,:,:)
         logical,     allocatable :: l_region(:), l_make(:), l_region_make(:)
@@ -397,7 +399,7 @@ contains
         do i = 1, n
             l_region(i) = ptcl_on_disk(params, build, pinds(i))
         enddo
-        status = open_spectra(params, build, n, pinds, l_region, present(ptcls), l_two, budget)
+        status = open_spectra(params, build, n, pinds, l_region, present(ptcls), l_two, budget, nroom)
         if( status /= BUFFER_SPECTRA .and. status /= BUFFER_PART ) return
         do i = 1, n
             l_make(i) = pass_spectra%slot(pinds(i)) > 0

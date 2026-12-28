@@ -670,3 +670,42 @@ its file from a cold disk and was run again.
 *Meaning.* `solve2D` reads its particles once a layout, and its matching takes a third less time on the GPU with the same result.
 What is left of preparing is the kept spectra going up: 0.43 of 1.57 s a pass on PfCRT, 1.10 of 4.03 on EmbB, 2.65 of 9.98 on FlhB.
 Whether Phases 4 and 5 are worth that is the maintainer's decision; the report is `particle_store_report.md`.
+
+### After Phase 2: a 2D store with room for the whole part
+
+**2026-12-27. Built and measured.** Asked for by the maintainer after a benchmark of
+`af76b90e4` on TAT (463,070 particles, box 208, `ncls=150 mskdiam=150`): above `nsample` a pass takes 200,000 particles and the next
+prefers those left out, while the store emptied every slot whose particle was not in the pass. Every pass from 6 on read raw images.
+
+*What changed.* `begin` takes `nroom`, the particles the passes draw from. The 2D matcher gives its part's count. Where the budget
+holds them all, a spectrum stays while its particle sits passes out, and a stack seen to have changed takes along those too. Where
+it does not, the store is that of the pass, as before: a fixed share of a part is still Phase 3. The layouts do not change, since
+the plan charged the whole part's store already; the part's record now does as well (`nstore`). 3D does not ask for room.
+
+*Identity.* PfCRT, `ncls=20 nsample=5000 nparts=4 nthr=1`, seed 1, against the committed code: every output the same to the bit,
+162 files on the CPU and 161 on the GPU, the project file left out. The two builds must have the same mlx-fortran: `main` moved
+from `bb8a7ce` to `f3f95cd` (batched 2D inverse FFTs) during the work, and with it the GPU outputs differ from pass 1 on.
+
+*Time.* TAT, `mlx=yes nparts=0`, both builds on `f3f95cd`, one warm-up each, then in turn. RTX PRO 5000 (48 GB), 56 cores, 251 GB.
+
+| | Seeds 1, 2, 3, s | Mean, s | Pass 10 to 30, s | Particles made, passes 6 to 30 | Raw read, GB a run |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Committed | 911, 900, 901 | 904 | 26.4 | 3.91 million | 1,314 |
+| With room | 674, 682, 683 | 680 | 16.6 | 463,070 | 277 |
+
+24.8 % less time. The parts' host peak is the same (69 GB), since the last pass held a store of all particles already.
+
+*Tests.* Fast gate 15 of 15, `test=unit_parallel` and the static gate pass; the new checks fail with the old rule planted, and with
+the changed stack ignored. `test=gpu_route mlx=yes` fails one check of `network device` (the volume's gradients), and so does the
+committed code on `f3f95cd`; whether it fails on `bb8a7ce` was not run.
+
+*Carried onto the policy of 2026-12-27, 2026-12-28.* The plan's grant, the store filled in part and the count of selected particles
+stand as they are. `nroom` counts the part's selected particles, as the plan does: counting records, a project with unselected ones
+could ask for more than its grant and get the store of the pass. PfCRT against `29e4daae6`, both on `f3f95cd`, `nthr=1`, seed 1:
+class averages and particle records are the same to the bit on the CPU and the GPU, and on a planned layout with 11,000 of 16,905
+particles selected; the spectra made fall from 135,124 to 21,905, from 135,124 to 38,810 and from 111,193 to 16,000. With the store
+cut in a scratch build to a part of the pass, and to the pass without the part, the class averages are the same too. TAT was not
+timed again: the times above are of `af76b90e4`, before the policy.
+
+*Open.* The last pass is `greedy`, which has no GPU route: it cannot take the card's spectra and reads every particle again (62 s).
+The CPU route's time, macOS and Metal, and a budget too small for the part were not measured. 3D's free draws may gain the same way.
