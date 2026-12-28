@@ -1098,6 +1098,30 @@ check. For particle stage 1, all random starts and their selection share one
 timing. `BENCH/SOLVE3D_BENCH.txt` lists the particle stages that ran and their
 total. Add-on registration and final reconstruction have separate benchmark entries.
 
+`scripts/tools/fetch_bench_dirs.sh [-n] [HOST:]PROJECT [LOCAL_DEST]` uses rsync to
+collect the contents of each numbered `N_solve3D/BENCH/` under the project root.
+The run number stays in the path. Use a separate destination for each dataset
+and machine. A repeated fetch leaves local files absent from the source in place.
+
+`scripts/tools/plot_solve3d_timings.py` uses the benchmark reader in
+`plot_refine3d_bench.py` to compare single-state runs. The system directory
+holds CPU, GPU (or Blackwell) and/or M5 folders, optionally with dated suffixes.
+Each configuration contributes all its runs (at least two), with counts
+reported separately when they differ. An explicit `--repeats N` requires N
+runs in every configuration. Each run needs one top-level solve3D record and
+all runs must have matching stage range, particle count,
+sample size and box across runs. Folder names identify the configurations.
+Check the run settings and the provenance of the representative maps separately.
+
+Sum setup, starting state, registration and the successive particle-stage
+wall times within each run. Count the parent stage once, including all its
+starts. Final adds the final reconstruction phase. These sums estimate when
+stages finish, before any downstream stream delays. The plots and summary
+use the mean and sample standard deviation across runs at each milestone.
+The detailed and compact layouts use the same scale within a system and
+leave unrun stage columns blank. The per-run CSV retains the difference
+between the total and the summed phases including the epilogue.
+
 `scripts/tools/calc_avg_exec_time.pl` summarises the logs of repeated runs, for
 example `SOLVE3D_OUTPUT_RESTART*`: the mean and population standard deviation of
 each log's closing `**** Execution time` line and of its highest `>>> ITERATION`

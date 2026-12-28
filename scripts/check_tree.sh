@@ -12,6 +12,7 @@
 #   test_command_reference.py     the generator of the site's program pages, on a small registry
 #   test_default_audit.py         the values the generator of the UI's defaults resolves
 #   test_push_review.py           the Review-before-push line: the list of unpushed commits and the two git hooks
+#   test_solve3d_timings.py       the stage timing tables for repeated solve3D runs
 #   house/check.py all            the checks shared with XEMA and mlx-fortran (scripts/house/) and SIMPLE's own
 #                                 (scripts/checks/); --list names them, scripts/simple_check.py is the same by hand
 # Warn about untracked sources, pages and scripts, then run test_autodetect_gcc.py with stand-in drivers.
@@ -27,6 +28,7 @@ gate_run -m unittest discover -s scripts/tests -p test_stop_hook.py
 gate_run -m unittest discover -s scripts/tests -p test_command_reference.py
 gate_run -m unittest discover -s scripts/tests -p test_default_audit.py
 gate_run -m unittest discover -s scripts/tests -p test_push_review.py
+gate_run -m unittest discover -s scripts/tests -p test_solve3d_timings.py
 gate_run scripts/house/check.py all
 gate_untracked src production
 if ! command -v cmake >/dev/null 2>&1; then

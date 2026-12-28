@@ -136,7 +136,7 @@ def section_kind(title: str) -> str:
         return "record"
     if title == "BENCHMARK CONTEXT":
         return "context"
-    if title.endswith("TIMINGS (S)"):
+    if title.endswith("TIMINGS (S)") or title == "PARTICLE STAGE WALL TIMES (S)":
         return "seconds"
     if title.startswith("RELATIVE TIMINGS"):
         return "percent"

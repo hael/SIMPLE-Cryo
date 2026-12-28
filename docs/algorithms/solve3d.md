@@ -63,6 +63,28 @@ refinement, stage outputs, and any symmetry work. For a multi-start run,
 particle stage 1 includes all starts and their selection. The final
 all-particle reconstruction runs after the last timed stage.
 The particle-stage breakdown and its total also appear in `BENCH/SOLVE3D_BENCH.txt`.
+To collect reports across repeats, run `fetch_bench_dirs.sh host:/data/PorF ./bench/CPU/PorF`.
+This keeps each run's `N_solve3D/BENCH/` directory. Choose a separate destination
+for each machine and dataset. Omit `host:` for local runs or add `-n` to preview the transfer.
+
+To plot repeated single-state runs, put the configurations under one system
+directory, for example `bench/PorF/CPU`, `bench/PorF/GPU` and `bench/PorF/M5`.
+The system name must match the rendering metadata. With Matplotlib, NumPy
+and Pillow installed, one command produces both layouts.
+
+```bash
+plot_solve3d_timings.py bench/PorF manuscript/PorF/stages/publication_rendered -o figures
+```
+
+The render directory supplies `render_settings.json` and the transparent
+`raw/recvol_state01_stageNN_pproc.png` and `raw/rec_final_state01_pproc.png`
+images at a common scale. The detailed plot shows cumulative and individual
+stage times. The compact figure puts cumulative minutes below each map.
+Both show means and sample standard deviations over all runs in each configuration.
+Counts can differ and must be at least two per configuration. Set `--repeats N`
+to require exactly N runs in every configuration. The two CSVs give the
+individual measurements and summary statistics. Elapsed time includes setup
+and ends at stage completion or final reconstruction, before the epilogue.
 
 **Bandwidth.** The ladder follows the size of the molecule. Its two ends come
 from the mask diameter,
