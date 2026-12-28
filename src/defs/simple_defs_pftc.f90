@@ -43,8 +43,9 @@ real(sp), parameter :: PFTC_SCREEN_SPACING        = 0.36
 integer,  parameter :: PFTC_SCREEN_MAX_SHIFTS     = 96
 integer,  parameter :: PFTC_SCREEN_MIN_SHIFTS     = 7
 integer,  parameter :: PFTC_SCREEN_ROT_STRIDE     = 2
-! the fit of a screened pair: nine nodes this fraction of the lattice's spacing apart at up to three fives of grid
-! rotations, a quadratic whose step stays within its reach of a node, then passes of one bounded step each
+! the fit of a screened pair, from the best grid rotation of the whole band at the screen's shift: nine nodes this
+! fraction of the lattice's spacing apart at up to three fives of grid rotations about it, a quadratic whose step
+! stays within its reach of a node, then passes of one bounded step each
 real(sp), parameter :: PFTC_FIT_NODE_STEP         = 0.5
 real(sp), parameter :: PFTC_FIT_QUAD_REACH        = 0.75
 real(sp), parameter :: PFTC_FIT_STEP_REACH        = 0.5

@@ -188,8 +188,9 @@ contains
             &'a window particle''s shifts are searched at the host''s classes, its best by the drawn loss; '//trim(label))
         if( l_judge )then
             call assert_true(nworse(1) <= nbetter(1), 'on the window the best entry is worse by a nat for no more particles than better; '//trim(label))
-            ! the sparse fills search the same classes: their finds differ by the searches alone
-            call assert_true(ntrue(2) + merge(CHANGED_SMALL, 0, l_sparse) >= ntrue(1),&
+            ! the sparse fills search the same classes: their finds differ by the searches alone, by a sixteenth of the
+            ! particles at most
+            call assert_true(ntrue(2) + merge(cpu%nptcls / 16, 0, l_sparse) >= ntrue(1),&
                 &'the best entry is the planted class for no fewer particles than the host''s; '//trim(label))
         endif
         call kill_fill_result(cpu)

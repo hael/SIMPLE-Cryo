@@ -914,8 +914,10 @@ character(len=*), parameter :: INPL_ROWS_SRC = &
     &'rows[i] = sum*z[5];'//NL
 
 ! ---------------------------------------------------------------- the fit of a pair at full band by direct sums
-! One: nine nodes of step h at five rotations NG times over, the best node's rotation, a least-squares quadratic over the nine. Two, NPASS times:
-! value, slope and curvature at three rotations, one bounded step from the best. Then the value at the end. The shift stays within rad.
+! Zero: the value at every grid rotation at the screen's shift, ten a pass: the fit starts from the best, which the screen's
+! narrower band need not find. One: nine nodes of step h at five rotations NG times over about it, the best node's rotation, a
+! least-squares quadratic over the nine. Two, NPASS times: value, slope and curvature at three rotations, one bounded step from
+! the best. Then the value at the end. The shift stays within rad.
 character(len=*), parameter :: FIT_SRC = &
     &'const uint PF = dims[1], NK = dims[2], NROT = 2 * dims[1], R = dims[8], PN = dims[16];'//NL// &
     &'const uint e = threadgroup_position_in_grid.x, qc = e / PN;'//NL// &
@@ -935,6 +937,33 @@ character(len=*), parameter :: FIT_SRC = &
     &'int jc = int(res[P*8+2]);'//NL// &
     &'threadgroup float T[8][50];'//NL// &
     &'float fin = 0.0f;'//NL// &
+    &'{'//NL// &
+    &'  float best0 = INFINITY; int b0 = jc;'//NL// &
+    &'  for (int j0 = 0; j0 < int(NROT); j0 += 10) {'//NL// &
+    &'    float a[10];'//NL// &
+    &'    for (uint d = 0; d < 10; ++d) a[d] = 0.0f;'//NL// &
+    &'    for (uint n = lid; n < N; n += nth) {'//NL// &
+    &'      uint phi = n % PF, k0 = n - phi;'//NL// &
+    &'      float2 z = X[n]; float w = W[n];'//NL// &
+    &'      float c0, sn0 = metal::sincos(dot(A[n], s), c0);'//NL// &
+    &'      float2 v = float2(z.x*c0 + z.y*sn0, z.y*c0 - z.x*sn0);'//NL// &
+    &'      int t = int(phi) - j0; if (t < 0) t += int(NROT);'//NL// &
+    &'      for (uint d = 0; d < 10; ++d) {'//NL// &
+    &'        bool f = t >= int(PF); float2 g = G[k0 + uint(f ? t - int(PF) : t)]; if (f) g.y = -g.y;'//NL// &
+    &'        a[d] += w * dot(g, g) + v.x*g.x + v.y*g.y;'//NL// &
+    &'        t = t == 0 ? int(NROT) - 1 : t - 1;'//NL// &
+    &'      }'//NL// &
+    &'    }'//NL// &
+    &'    for (uint d = 0; d < 10; ++d) { float t = simd_sum(a[d]); if (thread_index_in_simdgroup == 0) T[sg][d] = t; }'//NL// &
+    &'    threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
+    &'    for (int d = 0; d < 10 && j0 + d < int(NROT); ++d) {'//NL// &
+    &'      float m = 0.0f; for (uint g = 0; g < nsg; ++g) m += T[g][d];'//NL// &
+    &'      if (m < best0) { best0 = m; b0 = j0 + d; }'//NL// &
+    &'    }'//NL// &
+    &'    threadgroup_barrier(mem_flags::mem_threadgroup);'//NL// &
+    &'  }'//NL// &
+    &'  jc = b0;'//NL// &
+    &'}'//NL// &
     &'float best1 = INFINITY; int bj = jc; float b9[9];'//NL// &
     &'const int half_w = (5 * int(NG) - 1) / 2;'//NL// &
     &'for (int ig = 0; ig < int(NG); ++ig) {'//NL// &

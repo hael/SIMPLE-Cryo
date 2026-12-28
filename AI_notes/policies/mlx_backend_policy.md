@@ -28,16 +28,20 @@ screen's last shell, at most 96 shifts, the shell lowered (never below half the 
 (`match_shift_lattices`, constants `PFTC_SCREEN_*` in `simple_defs_pftc.f90`). A particle searches the window of
 the shift range, the disk of its shift prior (on half the band), or, not yet centred under a prior, the host's
 centring lattice first and then the window about the centre found. Of each state's screened pairs the best
-(`projs_ns` over the states) are fitted: the loss at nine nodes half a lattice step apart at five to fifteen
-rotations about the mode, a least-squares quadratic stepped at most 0.75 of a node step, two Newton steps of at most
-half a step at three rotations, and the loss there (`PFTC_FIT_*`). The CPU's fill of the dense 3D table, which also
+(`projs_ns` over the states) are fitted on the whole band. The fit starts from the best of all grid rotations at
+the screen's shift, as the CPU's gradient search does: a screen on half the band need not find the whole band's
+rotation, and a fit held to the screen's rotation lost a fifth of its pairs on real data. Then the loss at nine nodes
+half a lattice step apart at five to fifteen rotations about that rotation, a least-squares quadratic stepped at most
+0.75 of a node step, two Newton steps of at most half a step at three rotations, and the loss there (`PFTC_FIT_*`).
+The CPU's fill of the dense 3D table, which also
 makes the seeds of `cont_view` in the neighbourhood table's `state` mode, screens on the same lattices
 (`setup_shiftrows` with a lattice of `match_shift_lattices`), at every rotation, and refines the best by gradient
 searches within a lattice step. A screen on a coarser band ranks the pairs worse and measures wider shifts, which
 sends particles back to the disk; on a polar lattice, whose cells grow with the radius, it also favours far shifts.
 The 2D tables and the neighbourhood table's other modes still screen on the polar map of half the band on the CPU.
 The definition of the fits is the double-precision reference of the tests (section 6); against each other the routes
-are held by rule: on the window the best pairs are a nat apart for few particles, and the refined directions agree.
+are held by rule: on the window the best pairs are a nat apart for few particles, on the disk the device's best pair
+is worse by a nat for few, and the refined directions agree.
 
 *Several states.* The dense table's rule for a state that falls behind (refine3D policy, the states' probe) is one
 rule for both routes, its size and margin in `simple_defs_pftc.f90` and the port; the table holds the margin

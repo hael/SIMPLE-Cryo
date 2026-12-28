@@ -508,11 +508,13 @@ contains
         curv  = curv / wsq
     end subroutine loss_slope
 
-    ! The fit of a screened pair on the whole band, from the particle's shift s0 and grid rotation irot0. First nine
-    ! shifts half a lattice spacing apart about s0 at five rotations nfives times over: the rotation of the least
-    ! value keeps its nine, a least-squares quadratic through them gives a step held to its reach of the best of the
-    ! nine. Then passes of one step each: the loss's slope and curvature at three rotations, the step of the least
-    ! predicted loss, held to its reach. The shift stays within radius. loss is the loss at the end
+    ! The fit of a screened pair on the whole band, from the particle's shift s0 and grid rotation irot0. First the
+    ! grid rotation of the least loss at s0, the first of equals: the screen's band is narrower and its rotation
+    ! need not be the whole band's. Then nine shifts half a lattice spacing apart about s0 at five rotations nfives
+    ! times over about that rotation: the rotation of the least value keeps its nine, a least-squares quadratic
+    ! through them gives a step held to its reach of the best of the nine. Then passes of one step each: the loss's
+    ! slope and curvature at three rotations, the step of the least predicted loss, held to its reach. The shift
+    ! stays within radius. loss is the loss at the end
     subroutine fit( self, iref, i, step, radius, nfives, s0, irot0, loss, irot, shift )
         class(pftc_reference), intent(in)  :: self
         integer,               intent(in)  :: iref, i, nfives, irot0
@@ -525,6 +527,14 @@ contains
         h     = real(PFTC_FIT_NODE_STEP, dp) * step
         s     = s0
         jc    = irot0 - 1
+        best1 = huge(best1)
+        do j = 0, self%nrots - 1
+            lo = self%loss(iref, i, j + 1, [0._dp,0._dp], s, self%kfromto(2))
+            if( lo < best1 )then
+                best1 = lo
+                jc    = j
+            endif
+        enddo
         best1 = huge(best1)
         bj    = jc
         b9    = 0._dp

@@ -568,7 +568,7 @@ contains
     contains
 
         ! the fit's first rotations in fives: half a period of the highest angular order of the band up to kstop to
-        ! either side of the screen's rotation
+        ! either side of the rotation the fit starts from, the whole band's best at the screen's shift
         pure integer function fives( kstop )
             integer, intent(in) :: kstop
             real :: band

@@ -234,8 +234,10 @@ contains
     ! The fill on the matching device's stand-in against the block fill, on the small harness with planted
     ! particles. A row no search touched is the block fill's: its loss within float32, its drawn rotation but for
     ! the changed-draw rule. Both screen the same pairs on the same lattices and bands, and refine them by different
-    ! means: on the window the best pairs are a nat apart, either way, for few particles, and the planted reference is
-    ! the best pair equally often. The counts by kind are printed. A loss times the particle's temperature is in nats
+    ! means, each from the whole band's best rotation at the screen's shift: on the window the best pairs are a nat
+    ! apart, either way, for few particles; on the disk, whose screen has half the band, this fill's best pair is
+    ! worse by a nat for few; and the planted reference is the best pair equally often. The counts by kind are
+    ! printed. A loss times the particle's temperature is in nats
     subroutine test_flow_fill_standin( nstates, nspace, nptcls, l_judge )
         integer, intent(in) :: nstates, nspace, nptcls
         logical, intent(in) :: l_judge ! the particles are many enough for the counts to be compared
@@ -301,6 +303,7 @@ contains
         call assert_true(dble(worst) <= CLOSE_TOL, 'and its loss within float32; '//trim(label))
         if( l_judge )then
             call assert_true(6 * (nworse(1) + nbetter(1)) <= nkind(1), 'on the window the best pairs are a nat apart for few particles; '//trim(label))
+            call assert_true(6 * nworse(2) <= nkind(2), 'on the disk the best pair is worse by a nat for few particles; '//trim(label))
             call assert_true(16 * abs(ntrue(2) - ntrue(1)) <= nptcls, 'the best pair is the planted reference equally often; '//trim(label))
         endif
         call kill_fill_result(res_cpu)
