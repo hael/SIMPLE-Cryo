@@ -1194,6 +1194,30 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
   solves of a 20-seed profile, the pair fraction within 5 degrees at 0.48-0.50 in every failure while the map passed;
   the maintainer had it removed rather than chase it.
 
+**`simulated_workflow suite=1jxy`** (run by hand, `simple_exec test=simulated_workflow suite=1jxy`; not registered)
+
+- Claim: 240 beta-galactosidase particles (D2) in 24 movies go through the same chain as 6vxx, with `solve3D` both in
+  shared memory and over two parts, and every particle's recovered rotation is the planted one.
+- Fixture: the 1JYX atoms are turned onto their own two-fold axes (27.29 degrees from the PDB's) before the map is made,
+  so that the truth, with its fiducial orbits, is D2 in one frame, the one `solve3D` uses; picking keeps the program's
+  `moldiam_max` (the protein is 181 Å long, beyond the 180 Å mask); `nstarts=1`, since with several starts whether they
+  run side by side or in turn depends on the memory free at the time.
+- Checks, for each `solve3D`: the final map written; the registered comparison of the poses with the planted ones
+  (`compare_orientations`, a frame and hand per half, angles to the closest D2 mate) registers; median error at most 2
+  degrees; fraction within 5 degrees at least 0.90; at least 0.95 of the matched particles scored; the control (every
+  other particle turned in plane by +12 degrees, the rest by -12) fails the median ceiling. Also at least 96 extracted
+  particles, and the parts of the distributed run. The map is not docked or compared.
+- Reports: p95 and maximum error, the same per half, the hands and the angle between the halves' frames, pick recall,
+  ties and duplicates, the pair errors and their shuffled control; every particle's error in `pose_errors_<tag>.txt`.
+- Profiles (Mac, one thread, both runs of each seed): 20 seeds on `8bad7e45c`, 20 on `45b0c7c8f` with three starts and
+  10 with one start, 2026-12-23 to 28: median error 0.19 degrees (spread 0.01), worst 0.22; fraction within 5 degrees
+  1.00, worst 0.978; every matched particle scored; pick recall 0.71-0.84; the halves' frames equal; the control at
+  12.0 degrees. The limits are set far from both the worst run and the control.
+- Identity: seed offset 0 run twice gives the same `metrics.tsv`, per-particle errors, maps, FSC files and poses; what
+  differs is timings, the manifest's run id and digests over the stacks' absolute paths.
+- Cost: 1300-1600 s, three runs at once on 10 cores and 16 GB; five at once drove the machine into swap. The lanes
+  start from `$SIMPLE_PATH/bin`, which must be the build under test.
+
 **`single_workflow_fcc`, `single_workflow_alloy`, `single_workflow_wurtzite`**
 
 - Claim: a simulated Pt (face-centred cubic), random-site Pt/Ni (face-centred cubic), or CdSe (wurtzite) nanoparticle goes through

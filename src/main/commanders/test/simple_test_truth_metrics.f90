@@ -30,10 +30,204 @@ public :: sym_pair_pose_error, published_final_fsc_matches, final_record_field
 public :: match_states, adjusted_rand_index, mapped_accuracy, accuracy_null, collapsed_accuracy, population_errors
 public :: match_maps, rot_angle, carry_pose, group_errors, group_operators, axis_operator, discrimination
 public :: finite_min, offdiag, maps_distinct, state_recalls, farthest_truth_error
+public :: canonical_frame, canonical_poses, report_truth_poses
 private
 #include "simple_local_flags.inc"
 
 contains
+
+    ! The rotation whose columns are a molecule's symmetry axes, taken as its point group's canonical x, y and z: the
+    ! principal axes of its atoms with unit weights. They are the three two-fold axes of a D2 molecule; the axis of a Cn
+    ! molecule (n > 2) is the one whose moment differs from the other two, and goes to z. C1 has no axes: the identity.
+    ! A pose comparison fits a free frame only where the group leaves one (all of it in C1, the rotation about z in Cn,
+    ! none in D2), so a truth whose molecule is not on the canonical axes is carried onto them first.
+    function canonical_frame( xyz, pgrp ) result( p )
+        use simple_linalg, only: jacobi, eigsrt
+        real,             intent(in) :: xyz(:,:) ! (natoms,3)
+        character(len=*), intent(in) :: pgrp
+        real     :: p(3,3)
+        real(dp) :: centre(3), cov(3,3), d(3), v(3,3), x(3)
+        integer  :: i, nrot
+        p = 0.
+        do i = 1, 3
+            p(i,i) = 1.
+        enddo
+        if( trim(pgrp) == 'c1' ) return
+        if( size(xyz,2) /= 3 .or. size(xyz,1) < 3 ) THROW_HARD('canonical_frame needs atom coordinates')
+        centre = sum(real(xyz,dp), dim=1) / real(size(xyz,1), dp)
+        cov    = 0._dp
+        do i = 1, size(xyz,1)
+            x   = real(xyz(i,:), dp) - centre
+            cov = cov + spread(x, 2, 3) * spread(x, 1, 3)
+        enddo
+        call jacobi(cov, 3, 3, d, v, nrot)
+        call eigsrt(d, v, 3, 3) ! descending moments
+        select case(pgrp(1:1))
+            case('d')
+                if( trim(pgrp) /= 'd2' ) THROW_HARD('canonical_frame: only D2 is resolved by principal axes, not '//trim(pgrp))
+                p = real(v)
+            case('c')
+                if( trim(pgrp) == 'c2' ) THROW_HARD('canonical_frame: principal axes do not single out a C2 axis')
+                if( d(1) - d(2) > d(2) - d(3) )then
+                    p = real(v(:,[2,3,1]))
+                else
+                    p = real(v)
+                endif
+            case default
+                THROW_HARD('canonical_frame: no principal-axis frame for '//trim(pgrp))
+        end select
+        ! a proper rotation
+        if( p(1,1)*(p(2,2)*p(3,3)-p(2,3)*p(3,2)) - p(1,2)*(p(2,1)*p(3,3)-p(2,3)*p(3,1)) + &
+            &p(1,3)*(p(2,1)*p(3,2)-p(2,2)*p(3,1)) < 0. ) p(:,1) = -p(:,1)
+    end function canonical_frame
+
+    ! Poses of a volume V carried to the volume V(P x) whose axes are canonical: the projector samples a pose R at
+    ! R^T k, so the canonical volume shows under R P what V shows under R
+    subroutine canonical_poses( truth, p, canon )
+        use simple_ori_utils, only: euler2m, m2euler
+        class(oris), intent(in)    :: truth
+        real,        intent(in)    :: p(3,3)
+        class(oris), intent(inout) :: canon
+        integer :: i
+        call canon%copy(truth)
+        do i = 1, truth%get_noris()
+            call canon%set_euler(i, m2euler(matmul(euler2m(truth%get_euler(i)), p)))
+        enddo
+    end subroutine canonical_poses
+
+    ! Every particle's rotation against its planted one, registered by the library's compare_orientations (a frame
+    ! and hand per half, angles to the closest mate of the group), as report rows named tag_*. rows(i) is the truth
+    ! row of candidate row i (0: no unique planted match); nplanted counts every planted particle, picked or not.
+    ! The control turns every other scored particle by +12 and the rest by -12 degrees in plane: no common frame
+    ! absorbs it. angles returns each candidate row's error in degrees (negative: not scored). With the limits the
+    ! comparison is a gate: it registers, the pooled median error is at most max_median, the pooled fraction within 5
+    ! degrees at least min_frac5, the scored share of the matched particles at least min_scored, and the control
+    ! fails the median ceiling (or is refused); every other row stays a report.
+    subroutine report_truth_poses( gate, tag, candidate, truth, rows, pgrp, nplanted, angles, max_median, min_frac5, &
+        &min_scored )
+        use simple_sym,            only: sym
+        use simple_ptcl_consensus, only: compare_orientations, deviation_stats
+        use simple_defs_consensus, only: orientation_comparison, angle_summary, COMPARE_SCORED
+        class(test_gate),  intent(inout) :: gate
+        character(len=*),  intent(in)    :: tag, pgrp
+        class(oris),       intent(in)    :: candidate, truth
+        integer,           intent(in)    :: rows(:), nplanted
+        real, allocatable, intent(out)   :: angles(:)
+        real, optional,    intent(in)    :: max_median, min_frac5, min_scored
+        character(len=*), parameter :: HALF(0:1)   = ['even', 'odd ']
+        real,             parameter :: CONTROL_DEG = 12.
+        type(oris)                   :: ref, trial
+        type(sym)                    :: group
+        type(orientation_comparison) :: fit, control
+        type(angle_summary)          :: stats
+        character(len=256)           :: msg
+        real, allocatable :: ops(:,:,:)
+        integer :: i, h, n, nscored, halves(size(rows))
+        real    :: euls(3), drift, q0(3,3), q1(3,3), share
+        logical :: l_gated
+        n = candidate%get_noris()
+        if( size(rows) /= n ) THROW_HARD('report_truth_poses: one truth row per candidate row')
+        l_gated = present(max_median) .and. present(min_frac5) .and. present(min_scored)
+        if( (present(max_median) .or. present(min_frac5) .or. present(min_scored)) .and. .not. l_gated ) &
+            &THROW_HARD('report_truth_poses: the three limits come together')
+        halves = candidate%get_all_asint('eo')
+        call ref%new(n, is_ptcl=.true.)
+        do i = 1, n
+            call ref%set_state(i, 0)
+            if( rows(i) <= 0 ) cycle
+            call ref%set_state(i, 1)
+            call ref%set(i, 'updatecnt', 1)
+            call ref%set(i, 'eo',     halves(i))
+            call ref%set(i, 'stkind', candidate%get_int(i, 'stkind'))
+            call ref%set(i, 'indstk', candidate%get_int(i, 'indstk'))
+            call ref%set_euler(i, truth%get_euler(rows(i)))
+        enddo
+        call group%new(pgrp)
+        call gate%report(tag//'_matched', real(count(rows > 0)))
+        call compare_orientations(ref, candidate, group, fit, msg)
+        if( l_gated )then
+            call gate%check(tag//'_registered', len_trim(msg) == 0)
+        else
+            call gate%report(tag//'_registered', merge(1., 0., len_trim(msg) == 0))
+        endif
+        if( len_trim(msg) /= 0 )then
+            write(logfhandle,'(a)') '>>> '//tag//' registration refused: '//trim(msg)
+            allocate(angles(n), source=-1.)
+        else
+            angles  = real(fit%angles)
+            nscored = count(fit%outcome == COMPARE_SCORED)
+            call gate%report(tag//'_scored', real(nscored))
+            call gate%report(tag//'_coverage_of_planted', real(nscored) / real(max(1, nplanted)))
+            share = real(nscored) / real(max(1, count(rows > 0)))
+            if( l_gated )then
+                call gate%metric(tag//'_coverage_of_matched', share, min_scored, share >= min_scored)
+            else
+                call gate%report(tag//'_coverage_of_matched', share)
+            endif
+            call summarise(tag, fit%outcome == COMPARE_SCORED, l_gated)
+            do h = 0, 1
+                call summarise(tag//'_'//trim(HALF(h)), fit%outcome == COMPARE_SCORED .and. halves == h, .false.)
+                call gate%report(tag//'_'//trim(HALF(h))//'_hand', real(fit%frames(h,1)%hand))
+            enddo
+            ! the two halves' fitted frames, up to the group: an independent rotation of one half shows here
+            ops   = group_operators(pgrp)
+            q0    = real(fit%frames(0,1)%q)
+            q1    = real(fit%frames(1,1)%q)
+            drift = huge(1.)
+            do i = 1, size(ops,3)
+                drift = min(drift, rot_angle(q0, matmul(q1, ops(:,:,i))))
+            enddo
+            call gate%report(tag//'_half_frame_difference_deg', drift)
+            ! the negative control: the same particles, alternately turned in plane by +-CONTROL_DEG
+            call trial%copy(candidate)
+            nscored = 0
+            do i = 1, n
+                if( fit%outcome(i) /= COMPARE_SCORED ) cycle
+                nscored = nscored + 1
+                euls    = candidate%get_euler(i)
+                euls(3) = modulo(euls(3) + merge(CONTROL_DEG, -CONTROL_DEG, mod(nscored, 2) == 0), 360.)
+                call trial%set_euler(i, euls)
+            enddo
+            call compare_orientations(ref, trial, group, control, msg)
+            call gate%report(tag//'_control_registered', merge(1., 0., len_trim(msg) == 0))
+            if( len_trim(msg) == 0 )then
+                call deviation_stats(pack(control%angles, control%outcome == COMPARE_SCORED), stats)
+                call gate%report(tag//'_control_median_deg', real(stats%median))
+                if( l_gated ) call gate%check(tag//'_control_rejected', real(stats%median) > max_median)
+            else
+                ! a control the library cannot register is rejected
+                if( l_gated ) call gate%check(tag//'_control_rejected', .true.)
+            endif
+            call trial%kill
+        endif
+        call group%kill
+        call ref%kill
+
+    contains
+
+        subroutine summarise( name, scored, l_limits )
+            character(len=*), intent(in) :: name
+            logical,          intent(in) :: scored(:), l_limits
+            real :: med, frac5
+            if( count(scored) < 1 )then
+                if( l_limits ) call gate%check(name//'_scored_any', .false.)
+                return
+            endif
+            call deviation_stats(pack(fit%angles, scored), stats)
+            med   = real(stats%median)
+            frac5 = real(count(scored .and. fit%angles < 5._dp)) / real(count(scored))
+            if( l_limits )then
+                call gate%metric(name//'_median_deg', med,   max_median, med <= max_median, upper=.true.)
+                call gate%metric(name//'_frac5',      frac5, min_frac5,  frac5 >= min_frac5)
+            else
+                call gate%report(name//'_median_deg', med)
+                call gate%report(name//'_frac5',      frac5)
+            endif
+            call gate%report(name//'_p95_deg', real(stats%p95))
+            call gate%report(name//'_max_deg', real(stats%maximum))
+        end subroutine summarise
+
+    end subroutine report_truth_poses
 
     ! A2 on a published final record: valid; its four columns equal independent shell sums (the halves, times the
     ! mask, with their phases drawn by the record's keys beyond its onset, and the correction formula) and the

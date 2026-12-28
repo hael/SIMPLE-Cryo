@@ -33,8 +33,53 @@ contains
         call test_frame_rule()
         call test_group_error()
         call test_sym_pair_pose_error()
+        call test_canonical_frame()
         call test_nonfinite()
     end subroutine run_all_truth_metrics_tests
+
+    ! The principal-axis frame of a tilted D2 orbit is the tilt up to a signed permutation of the axes, and proper;
+    ! a tilted C3 orbit's axis goes to z; C1 is the identity; a pose is carried to the canonical volume as R P
+    subroutine test_canonical_frame()
+        use simple_test_truth_metrics, only: canonical_frame, canonical_poses
+        real, parameter :: BASE(3) = [30., 20., 10.], TWO_PI = 6.2831853
+        real       :: q(3,3), p(3,3), qp(3,3), xyz(12,3), ring(6,3), euls(3)
+        integer    :: i, k
+        type(oris) :: truth, canon
+        write(*,'(A)') 'test_canonical_frame'
+        q = matmul(axis_operator([0.,1.,0.], 27.29), axis_operator([1.,0.,0.], 11.))
+        ! the D2 orbits of a point and of its double, and the opposite of the second, all tilted by q
+        k = 0
+        do i = 1, 2
+            xyz(k+1,:) = matmul(q, real(i) * [ BASE(1),  BASE(2),  BASE(3)])
+            xyz(k+2,:) = matmul(q, real(i) * [ BASE(1), -BASE(2), -BASE(3)])
+            xyz(k+3,:) = matmul(q, real(i) * [-BASE(1),  BASE(2), -BASE(3)])
+            xyz(k+4,:) = matmul(q, real(i) * [-BASE(1), -BASE(2),  BASE(3)])
+            k = k + 4
+        enddo
+        xyz(9:12,:) = -xyz(5:8,:)
+        p  = canonical_frame(xyz, 'd2')
+        qp = matmul(transpose(q), p)
+        call assert_true(all(abs(abs(qp) - nint(abs(qp))) < 1.e-4), 'D2: the frame is the tilt up to a signed permutation')
+        call assert_real(1., p(1,1)*(p(2,2)*p(3,3)-p(2,3)*p(3,2)) - p(1,2)*(p(2,1)*p(3,3)-p(2,3)*p(3,1)) + &
+            &p(1,3)*(p(2,1)*p(3,2)-p(2,2)*p(3,1)), 1.e-4, 'D2: the frame is a proper rotation')
+        ! a C3 ring above and below its plane, tilted by q: the axis q(:,3) goes to z
+        do i = 1, 3
+            ring(i,:)   = matmul(q, [40.*cos(TWO_PI*real(i)/3.), 40.*sin(TWO_PI*real(i)/3.),  25.])
+            ring(i+3,:) = matmul(q, [40.*cos(TWO_PI*real(i)/3.), 40.*sin(TWO_PI*real(i)/3.), -25.])
+        enddo
+        p = canonical_frame(ring, 'c3')
+        call assert_real(1., abs(dot_product(p(:,3), q(:,3))), 1.e-4, 'C3: the symmetry axis goes to z')
+        call assert_true(all(abs(canonical_frame(ring, 'c1') - reshape([1.,0.,0.,0.,1.,0.,0.,0.,1.],[3,3])) < 1.e-6), &
+            &'C1: the identity')
+        ! the carry is the right product R P
+        call truth%new(1, is_ptcl=.false.)
+        euls = [33., 71., 145.]
+        call truth%set_euler(1, euls)
+        call canonical_poses(truth, q, canon)
+        call assert_true(all(abs(euler2m(canon%get_euler(1)) - matmul(euler2m(euls), q)) < 1.e-4), 'the carry is R P')
+        call truth%kill
+        call canon%kill
+    end subroutine test_canonical_frame
 
     subroutine run_all_truth_docking_tests()
         write(*,'(A)') '**** running all truth docking tests ****'
