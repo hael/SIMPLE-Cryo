@@ -502,7 +502,7 @@ contains
                 map(n)    = i
             enddo
             if( n == 0 ) exit
-            left_ms = int((t_end - monotonic_ns()) / 1000000_int64)
+            left_ms = ms_until(t_end)
             if( left_ms <= 0 ) exit
             call poll_fds(fds, n, min(left_ms, RESIDENT_POLL_MS), nready)
             do i = 1, n
@@ -644,6 +644,12 @@ contains
         ok = .true.
     end function spawn_slot
 
+    ! the milliseconds until t_end (monotonic_ns), rounded up: cut to whole ones, a wait would end before its time
+    integer function ms_until( t_end )
+        integer(int64), intent(in) :: t_end
+        ms_until = int((max(0_int64, t_end - monotonic_ns()) + 999999_int64) / 1000000_int64)
+    end function ms_until
+
     ! every starting lane's READY (its lane number and its pid) within timeout_ms
     logical function await_ready( self, timeout_ms ) result( ok )
         class(qsys_resident), intent(inout) :: self
@@ -669,7 +675,7 @@ contains
                 ok = .true.
                 return
             endif
-            left_ms = int((t_end - monotonic_ns()) / 1000000_int64)
+            left_ms = ms_until(t_end)
             if( left_ms <= 0 )then
                 self%failure = 'lane '//int2str(map(1))//' (pid '//int2str(self%slots(map(1))%pid)//') sent no READY within '//&
                     &int2str(timeout_ms / 1000)//' s'
