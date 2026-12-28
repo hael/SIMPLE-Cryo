@@ -140,7 +140,7 @@ contains
         class(oris), pointer :: ptcl_field, cls_field
         integer  :: pops(p_ptr%ncls)
         real(dp) :: corrs(p_ptr%ncls)
-        real     :: frc05, frc0143
+        real     :: res0143(p_ptr%ncls), frc05
         integer  :: iptcl, icls, pop, nptcls
         logical  :: covered_only
         covered_only = consensus_coverage()
@@ -178,11 +178,10 @@ contains
         call cls_field%new(p_ptr%ncls, is_ptcl=.false.)
         do icls=1,p_ptr%ncls
             pop = pops(icls)
-            call b_ptr%clsfrcs%estimate_res(icls, frc05, frc0143)
-            call ptcl_field%set_field2single('class', icls, 'res', frc0143)
+            call b_ptr%clsfrcs%estimate_res(icls, frc05, res0143(icls))
             call cls_field%set(icls, 'class',     icls)
             call cls_field%set(icls, 'pop',       pop)
-            call cls_field%set(icls, 'res',       frc0143)
+            call cls_field%set(icls, 'res',       res0143(icls))
             call cls_field%set(icls, 'corr',      corrs(icls))
             if( pop > 0 )then
                 call cls_field%set(icls, 'state', 1.0) ! needs to be default val if no selection has been done
@@ -190,6 +189,14 @@ contains
                 call cls_field%set(icls, 'state', 0.0) ! exclusion
             endif
         end do
+        ! every particle of a class, whatever its state, takes the resolution of its class
+        !$omp parallel do default(shared) private(iptcl,icls) schedule(static) proc_bind(close)
+        do iptcl=1,nptcls
+            icls = ptcl_field%get_class(iptcl)
+            if( icls<1 .or. icls>p_ptr%ncls )cycle
+            call ptcl_field%set(iptcl, 'res', res0143(icls))
+        enddo
+        !$omp end parallel do
     end subroutine cavger_gen2Dclassdoc
 
     ! Calculators

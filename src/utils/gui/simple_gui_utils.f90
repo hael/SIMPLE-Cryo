@@ -64,8 +64,10 @@ contains
         call find_ldim_nptcls(mrcfile, ldim_stk, ncls_here)
         xtiles = floor(sqrt(real(ncls_here)))
         ytiles = ceiling(real(ncls_here) / real(xtiles))
-        call img%new([ldim_stk(1), ldim_stk(1), 1], smpd)
-        call img_pad%new([JPEG_DIM, JPEG_DIM, 1], smpd)
+        ! single-threaded: a team per transform of so small an image costs more than the transform, and a barrier
+        ! waits a scheduler slice when another process holds one of the cores
+        call img%new([ldim_stk(1), ldim_stk(1), 1], smpd, wthreads=.false.)
+        call img_pad%new([JPEG_DIM, JPEG_DIM, 1], smpd, wthreads=.false.)
         call img_jpeg%new([xtiles * JPEG_DIM, ytiles * JPEG_DIM, 1], smpd)
         call stkio_r%open(mrcfile, smpd, 'read', bufsz=ncls_here)
         call stkio_r%read_whole
