@@ -19869,6 +19869,7 @@ Private symbols:
 - `read_often` — subroutine
 - `reference_sums` — subroutine
 - `run_pass` — subroutine
+- `test_descriptor_timeout` — subroutine
 - `test_layout` — subroutine
 - `test_layout_of` — function
 - `test_planted_faults_files` — subroutine
@@ -22317,6 +22318,7 @@ Public symbols:
 - `c_open_log` — function
 - `c_perror` — subroutine
 - `c_pipe` — function
+- `c_poll_remaining_ms` — function
 - `c_process_samples` — function
 - `c_pthread_cancel` — function
 - `c_pthread_create` — function
@@ -23700,22 +23702,28 @@ Private symbols:
 - `put` — subroutine
 - `put_planes` — subroutine
 - `region` — function
+- `room` — function
 - `serves` — function
 - `slot` — function
 - `slot_bytes` — function
 - `slots_for` — function
 - `test_both_regions` — subroutine
+- `test_particles_that_sit_out` — subroutine
 - `test_preparation_from_spectra` — subroutine
 - `test_refusal_and_bytes` — subroutine
 - `test_route_that_asks` — subroutine
 - `test_sample_that_varies` — subroutine
 - `test_what_is_kept` — subroutine
+- `used_bytes` — function
 - `write_bytes` — subroutine
 
 Local symbols (enclosing procedure scope):
+- `begin::in_pass` — function
 - `begin::stays` — function
+- `begin::waits` — function
 - `test_both_regions::fill_image` — subroutine
 - `test_both_regions::value_of` — function
+- `test_particles_that_sit_out::pass` — subroutine
 - `test_preparation_from_spectra::prepare_one` — subroutine
 - `test_what_is_kept::check_content` — subroutine
 - `test_what_is_kept::pass` — subroutine
@@ -30028,6 +30036,7 @@ Local symbols (enclosing procedure scope):
 - `refine2D_exec::ensure_even_odd_partition` — subroutine
 - `refine2D_exec::init_ctrl` — subroutine
 - `refine2D_exec::maybe_write_bench` — subroutine
+- `refine2D_exec::nselected_of_part` — function
 - `refine2D_exec::open_gpu_pass` — subroutine
 - `refine2D_exec::open_gpu_route2D` — subroutine
 - `refine2D_exec::open_kept_spectra` — subroutine
