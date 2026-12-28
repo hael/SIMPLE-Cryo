@@ -395,7 +395,7 @@ contains
                 if( l_antialiasing )then
                     antialw = self_in%hannw()
                     !$omp parallel do collapse(3) schedule(static) default(shared)&
-                    !$omp private(h,k,l,w,phys_out,phys_in) proc_bind(close)
+                    !$omp private(h,k,l,w,phys_out,phys_in) proc_bind(close) if(self_in%wthreads)
                     do h=lims(1,1),lims(1,2)
                         do k=lims(2,1),lims(2,2)
                             do l=lims(3,1),lims(3,2)
@@ -411,7 +411,7 @@ contains
                     deallocate(antialw)
                 else
                     !$omp parallel do collapse(3) schedule(static) default(shared)&
-                    !$omp private(h,k,l,phys_out,phys_in) proc_bind(close)
+                    !$omp private(h,k,l,phys_out,phys_in) proc_bind(close) if(self_in%wthreads)
                     do h=lims(1,1),lims(1,2)
                         do k=lims(2,1),lims(2,2)
                             do l=lims(3,1),lims(3,2)
