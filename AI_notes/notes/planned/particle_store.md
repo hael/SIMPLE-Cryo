@@ -704,8 +704,14 @@ stand as they are. `nroom` counts the part's selected particles, as the plan doe
 could ask for more than its grant and get the store of the pass. PfCRT against `29e4daae6`, both on `f3f95cd`, `nthr=1`, seed 1:
 class averages and particle records are the same to the bit on the CPU and the GPU, and on a planned layout with 11,000 of 16,905
 particles selected; the spectra made fall from 135,124 to 21,905, from 135,124 to 38,810 and from 111,193 to 16,000. With the store
-cut in a scratch build to a part of the pass, and to the pass without the part, the class averages are the same too. TAT was not
-timed again: the times above are of `af76b90e4`, before the policy.
+cut in a scratch build to a part of the pass, and to the pass without the part, the class averages are the same too.
+
+*TAT on the policy, 2026-12-28.* `a173f0d70` against the same tree with the seven store files of before, `mlx=yes nparts=0`, one
+warm-up, seeds 1 and 2 in turn, on the machine above: 898 and 901 s without the room, 670 and 687 s with it, 24.6 % less (means 900
+and 678). Passes 10 to 30 take 16.2 s in place of 26.3, passes 6 to 30 make 463,070 spectra in place of 3.91 million, and a run reads
+277 GB of raw images in place of 1,314. The plan gave every lane the store of its whole part (22 lanes at 1.0 GB, then 14 at 3.0 GB)
+and the parts' host peak stays at 69 GB. The last pass took 72.8 s in place of 62.7, cause not looked for. A system security scan
+read the disks for part of the time.
 
 *Open.* The last pass is `greedy`, which has no GPU route: it cannot take the card's spectra and reads every particle again (62 s).
 The CPU route's time, macOS and Metal, and a budget too small for the part were not measured. 3D's free draws may gain the same way.
