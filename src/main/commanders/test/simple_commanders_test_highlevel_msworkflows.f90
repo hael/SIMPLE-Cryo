@@ -49,8 +49,8 @@
 ! on the conformational states (a chain rotated by 10 degrees, low SNR, a small second state), a
 ! robustness profile. labels_identical reports the populations and the mutual correlations of the
 ! maps (nothing to recover); every labels variant reports them. cont_view= and pose_policy= given to the
-! test reach refine3D_states in every form of the states and consensus routes; without them it runs its
-! defaults (the continuous view solve, the global policy).
+! test reach refine3D_states in the states and consensus routes, cont_view= also solve3D in the shc route;
+! without them the programs run their defaults (the continuous view solve, the global policy).
 submodule (simple_commanders_test_highlevel) simple_commanders_test_highlevel_msworkflows
 use simple_test_gate,          only: test_gate
 use simple_test_state_fixture, only: state_fixture, FIX_SEARCH, FIX_KNOWN
@@ -198,7 +198,7 @@ character(len=*), parameter :: SUITES = 'assignment, ptcl_consensus, labels, cav
 ! halves imported as 2*NCAVGS particles and solved by particle solve3D nstates=3
 real             :: cavgs_prob_athres  = 0.
 ! cont_view= and pose_policy= passed to the test are passed on to refine3D_states by every form of the states and
-! consensus routes (blank: not given, refine3D_states takes its own default)
+! consensus routes, cont_view= also to the multi-state solve3D (blank: not given, the program takes its own default)
 character(len=6) :: states_cont_view   = ''
 character(len=6) :: states_pose_policy = ''
 ! mlx= passed to the test is passed on to every program of the routes that aligns in 3D (blank: not given)
@@ -1179,9 +1179,15 @@ contains
                 call fix%build
                 projfile = fix%project_fname()
                 call run_solve3D(fix, projfile, nstates_run, nthr, .false.)
-                ! stages 1-2 shc over 500 and 1 000 directions, 3-4 prob over 1 000, 5 prob at the cap
-                call check_path(tag, ['shc       ', 'shc       ', 'prob      ', 'prob      '], [500, 1000, 1000, 2500], &
-                    &nstates_run, gate)
+                ! stages 1-2 shc over 500 and 1 000 directions, 3-4 prob over 1 000, 5 the state neighborhood with
+                ! continuous views over 1 000; prob at the cap in its place with cont_view=no
+                if( states_cont_view == 'no' )then
+                    call check_path(tag, ['shc       ', 'shc       ', 'prob      ', 'prob      '], &
+                        &[500, 1000, 1000, 2500], nstates_run, gate)
+                else
+                    call check_path(tag, ['shc       ', 'shc       ', 'prob      ', 'prob_neigh'], &
+                        &[500, 1000, 1000, 1000], nstates_run, gate)
+                endif
                 call evaluate(fix, projfile, tag, l_control, gate, gated=kind == 'compositional', de_novo=.true., &
                     &resolved_floor=SHC_RESOLVED_FLOOR)
             case('states')
@@ -1416,6 +1422,7 @@ contains
         if( nstates_run == 1 ) call cl%set('gold_std_stage', GOLD_STD_3D)
         if( l_cavg_ini_ext ) call cl%set('cavg_ini_ext', 'yes')
         if( len_trim(mlx_routes) > 0 ) call cl%set('mlx', trim(mlx_routes))
+        if( nstates_run > 1 .and. len_trim(states_cont_view) > 0 ) call cl%set('cont_view', trim(states_cont_view))
         call xsolve%execute(cl)
         call cl%kill
         deallocate(xsolve, cl)

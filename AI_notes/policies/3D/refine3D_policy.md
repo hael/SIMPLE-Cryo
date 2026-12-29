@@ -529,7 +529,7 @@ how the best screened pairs are refined. In the other rows of the table they dif
 
 | Mode | CPU route | GPU route (the matching device) |
 | --- | --- | --- |
-| `state` under `cont_view`, shifts on the map path (stages 6 to 8 of `solve3D`) | the dense table's stages (`fill_tab_blocks_range`): every direction of every state scored, each state's pool screened, its best `npeaks_inpl` refined; `npeaks` does not act | the same pairs, screened on the same lattice and band, the best `npeaks_inpl` fitted; both routes keep the candidates by one rule (`keep_matched`) |
+| `state` under `cont_view`, shifts on the map path (`solve3D` from stage 6, from stage 5 with several states) | the dense table's stages (`fill_tab_blocks_range`): every direction of every state scored, each state's pool screened, its best `npeaks_inpl` refined; `npeaks` does not act | the same pairs, screened on the same lattice and band, the best `npeaks_inpl` fitted; both routes keep the candidates by one rule (`keep_matched`) |
 | `state`, shifts on the map path, without `cont_view` | every state's subspace representatives; then the members of the pooled cells (the top `npeaks` cells a state and the previous cell); each state's best `npeaks_inpl` refined in their cells | every reference of every state, with its keyed draw; each state's pool screened on the hexagonal lattice and its best `npeaks_inpl` fitted. No cell is left out by a coarse stage |
 | `geom`, shifts on the map path, without `cont_view` | the references inside the particle's cone, as above | the same references: one outside the cone gets no row and no place in the pool; screen and fit as above |
 | `shc`, `snhc` without shifts | the references the keyed walk reaches before its stop rule, one at a time | every reference scored at once, with its least loss; the host walks the same keyed order with the same stop rule over those rows and keeps the same references |
@@ -1448,7 +1448,8 @@ spacing. The solver also needs a padded B-spline reference for each state and ha
   particle with no evaluated solution keeps its incoming pose.
 - **Workflows.** Particle `refine3D_states` maps `pose_policy=local` to
   `geom` and `global` to `state`. Particle `solve3D` forwards the solver
-  on eligible neighborhood stages from stage 6. The `refine3D_auto` sweep
+  on eligible neighborhood stages from stage 6, and from stage 5 in a
+  multi-state run (solve3D policy, section 6). The `refine3D_auto` sweep
   refines each state as its own single-state child. Particle search rejects
   `cont_view` with `objfun=cc`, a refinement other than `prob_neigh`, or a
   stochastic neighborhood mode. Outside these particle workflows other

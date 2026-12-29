@@ -28,8 +28,7 @@ use simple_sigma2_state_file,                      only: sigma2_state_header, si
     &SIGMA2_STATE_FNAME
 use simple_ptcl_layout,                            only: ptcl_layout_digest
 use simple_solve3D_addon_report,                   only: solve3D_addon_report, ADDON_REPORT_FNAME
-use simple_defs_solve3D,                           only: CAVGS_SIGMA2_STATE_FNAME, INI3D_STAGE_SUFFIX, STARTS_DEFAULT, STARTS_MAX, &
-    &PROB_NEIGH_REFINE_STAGE
+use simple_defs_solve3D,                           only: CAVGS_SIGMA2_STATE_FNAME, INI3D_STAGE_SUFFIX, STARTS_DEFAULT, STARTS_MAX
 use simple_solve3D_starts,                         only: solve3D_starts
 use simple_timer,                                  only: clock_count, clock_seconds_since
 implicit none
@@ -908,6 +907,7 @@ contains
         real                   :: lprange(2)
         integer                :: state, istage, start_stage, nptcls2update, noris, nstates_on_cline
         integer                :: nstates_in_project, last_stage, pose_init_iter
+        integer                :: neigh_stage         ! first neighborhood stage of a run that solves views continuously
         logical                :: l_cavg_ini_ext, l_vol_ini_ext, l_user_nstages, l_user_lpstop, l_run_final_rec
         logical                :: l_state_continue
         logical                :: l_cont_view_default ! cont_view was not given: the run takes the default
@@ -1035,15 +1035,16 @@ contains
         l_user_nstages = cline%defined('nstages')
         l_user_lpstop  = cline%defined('lpstop')
         if( nstates_on_cline > 1 .and. .not. l_addon )then
-            ! Independent multi-state starts end before the first prob_neigh stage by default.
+            ! Independent multi-state starts end by default at the stage that makes their final labels.
             if( .not. l_user_nstages ) call cline%set('nstages', solve3D_independent_nstages_default())
             if( .not. l_user_lpstop  ) call cline%set('lpstop',  solve3D_independent_lpstop_default())
         endif
         ! the default yields to a run without a state or geom neighborhood stage; the add-on follows its manifest
+        neigh_stage = solve3D_neigh_stage(nstates_on_cline, .true., .false.)
         if( l_cont_view_default )then
             l_view_stage = .not. l_addon
             if( cline%defined('nstages') )then
-                if( cline%get_iarg('nstages') < PROB_NEIGH_REFINE_STAGE ) l_view_stage = .false.
+                if( cline%get_iarg('nstages') < neigh_stage ) l_view_stage = .false.
             endif
             if( cline%defined('refine') )then
                 if( cline%get_carg('refine') /= 'prob_neigh' ) l_view_stage = .false.
@@ -1058,8 +1059,8 @@ contains
             endif
         endif
         if( cline%defined('nstages') )then
-            if( cline%get_carg('cont_view') /= 'no' .and. cline%get_iarg('nstages') < PROB_NEIGH_REFINE_STAGE ) &
-                &THROW_HARD('solve3D cont_view needs a particle neighborhood stage: set nstages >= '//int2str(PROB_NEIGH_REFINE_STAGE))
+            if( cline%get_carg('cont_view') /= 'no' .and. cline%get_iarg('nstages') < neigh_stage ) &
+                &THROW_HARD('solve3D cont_view needs a particle neighborhood stage: set nstages >= '//int2str(neigh_stage))
         endif
         ! spherical support, except a requested automsk=density or nu from solve3D_automsk_stage()
         if( cline%defined('automsk') )then

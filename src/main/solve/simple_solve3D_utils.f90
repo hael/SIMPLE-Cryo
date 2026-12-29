@@ -60,6 +60,11 @@ interface
         logical, intent(in) :: cavgs
     end function solve3D_stage_nspace
 
+    module pure integer function solve3D_neigh_stage( nstates, l_cont_view, l_cavgs ) result( istage )
+        integer, intent(in) :: nstates
+        logical, intent(in) :: l_cont_view, l_cavgs
+    end function solve3D_neigh_stage
+
     module function solve3D_rec_fbody() result(fbody)
         character(len=15) :: fbody
     end function solve3D_rec_fbody

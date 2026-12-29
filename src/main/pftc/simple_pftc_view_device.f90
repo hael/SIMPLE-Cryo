@@ -3,10 +3,12 @@
 ! arrays of default kinds: no name of a calculator and none of a GPU library appears here. An entry is one
 ! evaluation: a particle slot, a reference and the pose's geometry; its result is VIEW_NSUMS sums a shell.
 module simple_pftc_view_device
-use simple_gpu_array_device, only: gpu_array
+use, intrinsic :: iso_fortran_env, only: int64
+use simple_gpu_array_device,       only: gpu_array
 implicit none
 
 public :: pftc_view_device, VIEW_NGEOM, VIEW_NSUMS, VIEW_NLANE, VIEW_NSOL
+public :: view_ref_window, view_refs_bytes, view_ptcls_bytes
 private
 
 ! an entry's geometry: the frame's rows (9), the two tilt directions (6), the cosine and sine of the in-plane
@@ -96,6 +98,25 @@ abstract interface
 end interface
 
 contains
+
+    ! the half-width of the window of a reference's lattice, padded by padf, that holds every tap of the shells up to
+    ! kto: a tap lies within one lattice point of a sample's nearest one
+    pure integer function view_ref_window( padf, kto ) result( lw )
+        integer, intent(in) :: padf, kto
+        lw = padf * kto + 1
+    end function view_ref_window
+
+    ! the bytes nrefs references of the window lw keep on a device: one complex a point of the half cube
+    pure integer(int64) function view_refs_bytes( lw, nrefs ) result( nbytes )
+        integer, intent(in) :: lw, nrefs
+        nbytes = 8_int64 * (int(lw,int64) + 1_int64) * (2_int64 * int(lw,int64) + 1_int64)**2 * int(nrefs,int64)
+    end function view_refs_bytes
+
+    ! the bytes the n particles of a batch keep on a device: a complex and a transfer function a sample
+    pure integer(int64) function view_ptcls_bytes( pftsz, nk, n ) result( nbytes )
+        integer, intent(in) :: pftsz, nk, n
+        nbytes = 12_int64 * int(pftsz,int64) * int(nk,int64) * int(n,int64)
+    end function view_ptcls_bytes
 
     ! load_ptcls from particles a device left on the GPU: pft and ctf hold n particles on nkh shells from kfrom, of
     ! which the first nk are the band. A device without that form refuses

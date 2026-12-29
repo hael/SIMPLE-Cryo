@@ -462,11 +462,39 @@ contains
         call assert_string_eq('lm', cline_refine3D%get_carg('cont_view'), 'multi-state neighborhood stage uses the view solver')
         call assert_int(600, cline_refine3D%get_iarg('nspace'), 'view stage uses the requested bank')
         call assert_int(600, cline_refine3D%get_iarg('nspace_sub'), 'every view direction is a seed cell')
+        ! several states' particles enter the neighborhood at stage 5, on the bank of the view solve
         call set_cline_refine3D(params, 5, 1, .false.)
+        call assert_string_eq('prob_neigh', cline_refine3D%get_carg('refine'), 'multi-state stage 5 searches the neighborhood')
+        call assert_string_eq('state', cline_refine3D%get_carg('prob_neigh_mode'), 'of every state')
+        call assert_string_eq('lm', cline_refine3D%get_carg('cont_view'), 'and solves the views continuously')
+        call assert_int(600, cline_refine3D%get_iarg('nspace'), 'multi-state stage 5 uses the requested bank')
+        call assert_int(600, cline_refine3D%get_iarg('nspace_sub'), 'with every direction a seed cell')
+        call set_cline_refine3D(params, 4, 1, .false.)
+        call assert_string_eq('prob', cline_refine3D%get_carg('refine'), 'multi-state stage 4 stays global')
         call assert_false(cline_refine3D%defined('cont_view'), 'global prob stage clears the view solver')
+        call assert_false(cline_refine3D%defined('prob_neigh_mode'), 'and the neighborhood mode')
+        call assert_int(1000, cline_refine3D%get_iarg('nspace'), 'on its scheduled directions')
         call set_cline_refine3D(params, 7, 1, .true.)
         call assert_false(cline_refine3D%defined('cont_view'), 'class average stage uses its scheduled discrete bank')
+        call set_cline_refine3D(params, 5, 1, .true.)
+        call assert_string_eq('prob', cline_refine3D%get_carg('refine'), 'multi-state class averages keep prob at stage 5')
+        call assert_int(2500, cline_refine3D%get_iarg('nspace'), 'on the scheduled directions')
+        ! one state keeps its schedule
+        params%nstates = 1
+        call set_cline_refine3D(params, 5, 1, .false.)
+        call assert_string_eq('prob', cline_refine3D%get_carg('refine'), 'one state keeps prob at stage 5')
+        call assert_false(cline_refine3D%defined('cont_view'), 'without the view solver')
+        call assert_int(2500, cline_refine3D%get_iarg('nspace'), 'on 2500 directions')
+        call set_cline_refine3D(params, 6, 1, .false.)
+        call assert_string_eq('lm', cline_refine3D%get_carg('cont_view'), 'and solves its views from stage 6')
+        ! the discrete search of several states keeps prob at stage 5
+        params%nstates = 2
         params%cont_view = 'no'
+        call set_cline_refine3D(params, 5, 1, .false.)
+        call assert_string_eq('prob', cline_refine3D%get_carg('refine'), 'cont_view=no: multi-state stage 5 stays global')
+        call assert_int(2500, cline_refine3D%get_iarg('nspace'), 'on 2500 directions')
+        call set_cline_refine3D(params, 6, 1, .false.)
+        call assert_string_eq('prob_neigh', cline_refine3D%get_carg('refine'), 'and enters the neighborhood at stage 6')
         params%nstates = 1
         call set_cline_refine3D(params, 7, 1, .true.)
         call assert_true(cline_refine3D%defined('lp'), 'class-average route retains its scheduled matching band')

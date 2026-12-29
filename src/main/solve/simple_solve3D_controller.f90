@@ -1,6 +1,6 @@
 !@descr: stage schedule and per-stage refine3D configuration of solve3D de novo map determination
 submodule(simple_solve3D_utils) simple_solve3D_controller
-use simple_defs_solve3D, only: PROB_NEIGH_REFINE_STAGE
+use simple_defs_solve3D, only: MULTI_VIEW_REFINE_STAGE, PROB_NEIGH_REFINE_STAGE
 implicit none
 #include "simple_local_flags.inc"
 
@@ -23,7 +23,7 @@ integer,          parameter :: ML_REG_START_STAGE    = 3   ! first stage with ml
 integer,          parameter :: SYMSRCH_STAGE         = 4   ! search symmetry axis after this stage (3 until 2026-10-17)
 integer,          parameter :: NOSYMSRCH_STAGE       = 3   ! its counterpart in a run that searches no axis
 integer,          parameter :: VOL_SUPPLIED_STAGE    = NOSYMSRCH_STAGE + 1 ! first stage for supplied volumes
-integer,          parameter :: PROB_REFINE_STAGE     = 3   ! prob refinement stages 3-5
+integer,          parameter :: PROB_REFINE_STAGE     = 3   ! first prob stage; solve3D_neigh_stage ends them
 integer,          parameter :: STICKY_LAST_STAGE     = 4   ! single state holds its sticky subset through this stage, free from the next
 integer,          parameter :: TRAILREC_STAGE_SINGLE = STICKY_LAST_STAGE + 1 ! single state trails from the first freely sampled stage
 integer,          parameter :: NU_FILTER_STAGE       = 5   ! switch on staged NU filtering (6 until 2026-10-18)
@@ -74,6 +74,16 @@ contains
         if( cavgs .and. istage <= CAVGS_EARLY_NSTAGES ) n = NSPACE_CAVGS_EARLY
         if( nstates > 1 ) n = min(n, NSPACE_MULTI_MAX)
     end function solve3D_stage_nspace
+
+    ! The first stage that searches the state neighborhood. Several states' particles whose views are solved
+    ! continuously (l_cont_view) enter it a stage early: the search still scores every direction of every state, on a
+    ! bank of params%nspace directions a state, and the solve gives the angular resolution the larger bank stored
+    module pure integer function solve3D_neigh_stage( nstates, l_cont_view, l_cavgs ) result( istage )
+        integer, intent(in) :: nstates
+        logical, intent(in) :: l_cont_view, l_cavgs
+        istage = PROB_NEIGH_REFINE_STAGE
+        if( nstates > 1 .and. l_cont_view .and. .not. l_cavgs ) istage = MULTI_VIEW_REFINE_STAGE
+    end function solve3D_neigh_stage
 
     module function solve3D_rec_fbody() result(fbody)
         character(len=15) :: fbody
@@ -327,7 +337,7 @@ contains
         call init_refine3D_iteration( cfg )
         call set_refine3D_update_policy( cfg, params )
         call set_refine3D_symmetry_policy( cfg, params, istage )
-        call set_refine3D_mode_policy( cfg, params, istage )
+        call set_refine3D_mode_policy( cfg, params, istage, l_cavgs )
         call set_refine3D_balance_policy( cfg, params )
         call set_refine3D_gauref_policy( cfg, params, istage, l_cavgs )
         call set_refine3D_trailrec_policy( cfg, params, istage )
@@ -370,10 +380,13 @@ contains
         endif
     end subroutine set_refine3D_symmetry_policy
 
-    subroutine set_refine3D_mode_policy( cfg, params, istage )
+    subroutine set_refine3D_mode_policy( cfg, params, istage, l_cavgs )
         type(refine3D_stage_cfg), intent(inout) :: cfg
         class(parameters),        intent(in)    :: params
         integer,                  intent(in)    :: istage
+        logical,                  intent(in)    :: l_cavgs
+        integer :: neigh_stage
+        neigh_stage         = solve3D_neigh_stage(params%nstates, params%cont_view /= 'no', l_cavgs)
         cfg%prob_neigh_mode = ''
         if( l_refine3D_mode_override )then
             cfg%refine = refine3D_mode_override
@@ -382,12 +395,13 @@ contains
             endif
         else if( params%nstates > 1 )then
             ! independent multi-state, from particles and from class averages alike: shc before the
-            ! prob stages; prob_neigh from the same stage as single state, so the default five-stage
-            ! run assigns its states in prob stages 3-5 (prob_neigh at stage 5 lost states, 2026-10-21)
+            ! prob stages. The default five-stage particle run ends in the state neighborhood with
+            ! continuous views; the discrete neighborhood lost states at stage 5 (2026-10-21), so
+            ! cont_view=no and class averages keep prob there
             if( istage < PROB_REFINE_STAGE )then
                 cfg%refine           = 'shc'
                 cfg%prob_neigh_mode  = ''
-            else if( istage < PROB_NEIGH_REFINE_STAGE )then
+            else if( istage < neigh_stage )then
                 cfg%refine = 'prob'
             else
                 cfg%refine           = 'prob_neigh'
@@ -397,7 +411,7 @@ contains
             if( istage < PROB_REFINE_STAGE )then
                 cfg%refine           = 'prob_neigh'
                 cfg%prob_neigh_mode  = PROB_NEIGH_MODE_EARLY
-            else if( istage < PROB_NEIGH_REFINE_STAGE )then
+            else if( istage < neigh_stage )then
                 cfg%refine = 'prob'
             else
                 cfg%refine           = 'prob_neigh'
@@ -573,7 +587,8 @@ contains
                     case('shc','snhc')
                         cfg%inspace_sub = 0
                     case DEFAULT
-                        cfg%l_cont_view = params%cont_view /= 'no' .and. .not. l_cavgs .and. istage >= PROB_NEIGH_REFINE_STAGE
+                        cfg%l_cont_view = params%cont_view /= 'no' .and. .not. l_cavgs
+                        if( istage < solve3D_neigh_stage(params%nstates, cfg%l_cont_view, l_cavgs) ) cfg%l_cont_view = .false.
                         if( cfg%l_cont_view )then
                             cfg%inspace = params%nspace
                             cfg%inspace_sub = cfg%inspace

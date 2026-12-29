@@ -12,8 +12,10 @@ character(len=*), parameter :: FINAL_RESOLUTION_FBODY       = 'RESOLUTION_FINAL'
 ! fewest PCG iterations of a final's cold solve
 integer,          parameter :: FINAL_REC_MAXITS_FLOOR       = 5
 
-! First particle stage using the state neighborhood.
+! First stage of the state neighborhood (solve3D_neigh_stage): of one state, of class averages and of the discrete search,
+! and of several states' particles whose views are solved continuously, on their one small bank in place of 2500 directions
 integer, parameter :: PROB_NEIGH_REFINE_STAGE = 6
+integer, parameter :: MULTI_VIEW_REFINE_STAGE = 5
 
 ! solve3D_cavgs
 character(len=*), parameter :: INI3D_STAGE_SUFFIX       = '_ini3D'

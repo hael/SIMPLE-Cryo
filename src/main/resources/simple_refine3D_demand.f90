@@ -55,7 +55,7 @@ contains
                 &prefetch_held_bytes(2_int64 * int(batchsz, int64) * 4_int64 * int(params%box, int64)**2), DEMAND_FIXED)
         endif
         call add_rec_part(params, params%box_crop, params%smpd_crop, nptcls, nthr, l_card, d)
-        if( l_gpu ) call gpu_part_device(params, l_card, d)
+        if( l_gpu ) call gpu_part_device(params, batchsz, l_card, d)
         if( gpu_cache > 0_int64 ) call d%add_device('MLX cache limit', gpu_cache, DEMAND_FIXED)
     end subroutine refine3D_part_demand
 
@@ -101,28 +101,40 @@ contains
 
     ! A GPU part's terms on the matching device, on the widest band of the pass (from params%kfromto(1) to the
     ! cropped box's edge): its references resident and its work in flight, as the device's load counts them and within
-    ! the most it takes; with l_card, a batch's particles held on the device, as the match makes room for them
-    subroutine gpu_part_device( params, l_card, d )
+    ! the most it takes. With l_card that work has a batch of batchsz particles held on the device in it: the load
+    ! takes them within the one work share, to which the part cuts its batch (matcher_gpu_pass%cut_batch). The solve of
+    ! continuous views keeps both halves of every state's reference and its own copy of the batch beside them
+    subroutine gpu_part_device( params, batchsz, l_card, d )
+        use simple_defs,               only: OSMPL_PAD_FAC
         use simple_math_ft,            only: fdim
         use simple_polarft_calc,       only: match_resident_bytes, match_work_bytes
         use simple_pftc_device,        only: pftc_match_flight_bytes
+        use simple_pftc_view_device,   only: view_ref_window, view_refs_bytes, view_ptcls_bytes
         use simple_ptcl_prep_device,   only: ptcl_prep_held_bytes
         use simple_eul_prob_tab_utils, only: disk_radius_px
         use simple_gpu_budget,         only: gpu_work_charge
         use simple_matcher_gpu_ptcls,  only: ptcl_upload_host_bytes
         class(parameters), intent(in)    :: params
+        integer,           intent(in)    :: batchsz
         logical,           intent(in)    :: l_card
         class(demand),     intent(inout) :: d
-        integer :: band(2)
-        real    :: radius_disk
+        integer(int64) :: work
+        integer        :: band(2)
+        real           :: radius_disk
         band        = [max(1, params%kfromto(1)), fdim(params%box_crop) - 1]
         radius_disk = disk_radius_px(params%shift_sigma, params%smpd, params%box)
         call d%add_device('GPU references', match_resident_bytes(params%pftsz, band, params%box, params%box_crop, &
             &params%msk_crop, params%trs, radius_disk, params%nspace, params%nstates), DEMAND_FIXED)
-        call d%add_device('GPU work', gpu_work_charge(match_work_bytes(params%pftsz, band, params%box, params%box_crop, &
-            &params%msk_crop, params%trs, radius_disk, params%nspace, params%nstates)), DEMAND_FIXED)
-        if( l_card ) call d%add_device('GPU held batch', pftc_match_flight_bytes(0_int64, 0_int64, 0, &
-            &ptcl_prep_held_bytes(params%pftsz, band(2) - band(1) + 1, 1)), DEMAND_PER_PTCL)
+        work = match_work_bytes(params%pftsz, band, params%box, params%box_crop, params%msk_crop, params%trs, radius_disk, &
+            &params%nspace, params%nstates)
+        if( l_card ) work = work + pftc_match_flight_bytes(0_int64, 0_int64, 0, &
+            &int(batchsz, int64) * ptcl_prep_held_bytes(params%pftsz, band(2) - band(1) + 1, 1))
+        call d%add_device('GPU work', gpu_work_charge(work), DEMAND_FIXED)
+        if( params%l_cont_view )then
+            call d%add_device('GPU view references', view_refs_bytes(view_ref_window(OSMPL_PAD_FAC, band(2)), &
+                &2 * max(1, params%nstates)), DEMAND_FIXED)
+            call d%add_device('GPU view particles', view_ptcls_bytes(params%pftsz, band(2) - band(1) + 1, 1), DEMAND_PER_PTCL)
+        endif
         if( l_card ) call d%add_host('batch to the GPU', ptcl_upload_host_bytes(params%box, params%box_crop, .false.), &
             &DEMAND_PER_PTCL)
     end subroutine gpu_part_device
@@ -607,7 +619,7 @@ contains
         &held, part_cpu, part_gpu, master, assembly )
         use simple_defs,            only: BATCHTHRSZ
         use simple_rec_trail_store, only: rec_trail_half_bytes
-        use simple_matcher_memory,  only: matcher_map_rows
+        use simple_matcher_memory,  only: matcher_block_work, matcher_map_rows
         class(parameters), intent(in)    :: params
         integer,           intent(in)    :: nptcls_part, team, nlanes
         logical,           intent(in)    :: l_gpu, l_master_gpu, l_lanes
@@ -617,10 +629,10 @@ contains
         class(demand),     intent(inout) :: part_cpu, part_gpu, master, assembly
         integer(int64) :: chains, held_cpu, held_gpu
         integer        :: batch, nbatches, nchains
-        logical        :: l_neigh, l_rows
+        logical        :: l_block, l_rows
         batch    = max(1, min(nptcls_part, team * BATCHTHRSZ))
         nbatches = (nptcls_part + batch - 1) / batch
-        l_neigh  = trim(params%refine) == 'prob_neigh'
+        l_block  = matcher_block_work(params, trim(params%refine))
         l_rows   = matcher_map_rows(params, trim(params%refine))
         held_cpu = 0_int64
         held_gpu = 0_int64
@@ -628,10 +640,10 @@ contains
             held_cpu = lane_held_bytes(params%nptcls, .false., shares_host)
             held_gpu = lane_held_bytes(params%nptcls, l_gpu, shares_host)
         endif
-        call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, .not. l_neigh, l_rows, &
+        call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, l_block, l_rows, &
             &params%box_crop < params%box, .false., 0_int64, held_cpu, .false., part_cpu)
         ! a GPU part matches, prepares and inserts on the card, from the spectra its host memory keeps
-        call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, .not. l_neigh, l_rows, &
+        call refine3D_part_demand(params, nptcls_part, batch, nbatches, team, l_block, l_rows, &
             &params%box_crop < params%box, l_gpu, 0_int64, held_gpu, l_gpu, part_gpu)
         call refine3D_master_demand(params, params%nptcls, l_master_gpu, params%l_trail_rec, .false., held, master)
         call assembly%new('state assembly')

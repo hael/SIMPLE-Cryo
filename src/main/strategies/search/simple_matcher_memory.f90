@@ -6,7 +6,7 @@ use simple_type_defs,              only: ptcl_ref
 implicit none
 private
 public :: matcher_memory_terms, matcher_batch_capacity, matcher_block_kernel_bytes, matcher_shiftmap_bytes, matcher_card_batch
-public :: matcher_card_most, matcher_cut_batch, matcher_map_rows
+public :: matcher_card_most, matcher_cut_batch, matcher_map_rows, matcher_block_work
 
 contains
 
@@ -70,6 +70,14 @@ contains
         nbytes = int(max(1,nthreads),int64) * (8_int64 * (n2k*nb*p1 + n2k*nr + 2_int64*nb*nr*p1) +&
             &8_int64 * (p1 - 1_int64) * nr * nb + 8_int64 * nb)
     end function matcher_block_kernel_bytes
+
+    ! whether a probabilistic pass scores with the block kernel and holds its work (matcher_block_kernel_bytes): the dense
+    ! table, and the neighbourhood table's state mode for its representatives. The matcher and its plan both ask here
+    pure logical function matcher_block_work( params, refine_mode ) result( l_block )
+        class(parameters), intent(in) :: params
+        character(len=*),  intent(in) :: refine_mode
+        l_block = refine_mode /= 'prob_neigh' .or. trim(params%prob_neigh_mode) == 'state'
+    end function matcher_block_work
 
     ! whether a pass that centres screens its shift maps by rows: the dense table's fill, which also makes the seeds of
     ! the continuous view solve

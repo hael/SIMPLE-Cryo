@@ -340,6 +340,7 @@ contains
         call test_lane_assembly_charge
         call test_planned_states
         call test_match_work_cap
+        call test_match_held_in_cap
         call test_admission_sequence
         call test_allocation_records
         call test_master_layout
@@ -2155,6 +2156,7 @@ contains
         use simple_polarft_calc,       only: match_work_bytes
         use simple_eul_prob_tab_utils, only: disk_radius_px
         integer(int64),    parameter   :: MEM = 103079215104_int64, MEASURED_PEAK = 7018083468_int64
+        integer(int64),    parameter   :: PTCL  = 12_int64 * 160_int64 * 63_int64 ! a held particle: shells 2 to 64
         integer,           parameter   :: BATCH = 1500
         class(parameters), allocatable :: params
         type(node)          :: described
@@ -2203,8 +2205,9 @@ contains
         params%nspace  = 500
         work = whole_work()
         call part_terms()
-        call assert_true(work < 4294967296_int64 .and. term_bytes(part, 'GPU work') == work, &
-            &'one state of 500 directions is charged its own work')
+        call assert_true(work + 3_int64 * BATCH * PTCL < 4294967296_int64, 'one state of 500 directions stays below the cap')
+        call assert_true(term_bytes(part, 'GPU work') == work + 3_int64 * BATCH * PTCL, &
+            &'and is charged its own work with its held batch three times in it')
         call plan%kill
         call part%kill
         call allowed%kill
@@ -2225,6 +2228,103 @@ contains
         end subroutine part_terms
 
     end subroutine test_match_work_cap
+
+    ! Stage 5 of a ribosome's solve3D: three states of 2500 directions at a box of 336 cropped to 240, one lane of 112
+    ! threads, on a card with 40.2 GB free. The batch of 5600 was charged beside the work's cap, a part 45.1 GB, and
+    ! the plan refused; the device takes the held batch within the cap, so the size of a batch adds nothing to it
+    subroutine test_match_held_in_cap()
+        use simple_parameters,      only: parameters
+        use simple_refine3D_demand, only: plan_allowed, refine3D_part_demand
+        integer(int64),    parameter   :: NODE_MEM = 270000000000_int64, CARD = 40200000000_int64
+        class(parameters), allocatable :: params
+        type(node)          :: described
+        type(allowance)     :: allowed
+        type(resource_plan) :: plan
+        type(demand)        :: small, large
+        write(*,'(A)') 'test_match_held_in_cap'
+        allocate(params)
+        params%nptcls        = 589179
+        params%update_frac   = 30000. / 589179.
+        params%l_update_frac = .true.
+        params%nspace        = 2500
+        params%nstates       = 3
+        params%box           = 336
+        params%smpd          = 1.464
+        params%box_crop      = 240
+        params%box_croppd    = 480
+        params%smpd_crop     = 2.0496
+        params%pftsz         = 288
+        params%kfromto       = [2,81]
+        params%msk_crop      = 88.
+        params%trs           = 5.855
+        params%shift_sigma   = 10.
+        params%fromp         = 1
+        params%top           = params%nptcls
+        params%pgrp          = 'c1'
+        params%refine        = 'prob'
+        params%mlx           = 'yes'
+        params%l_nthr_absent = .true.
+        call refine3D_part_demand(params, 30000, 3000, 10, 112, .true., .true., .true., .true., 0_int64, 0_int64, .true., small)
+        call refine3D_part_demand(params, 30000, 5600, 6,  112, .true., .true., .true., .true., 0_int64, 0_int64, .true., large)
+        call assert_true(term_bytes(large, 'GPU work') == 4294967296_int64, 'the held batch and the work are within the cap')
+        call assert_true(large%device_bytes(5600) == small%device_bytes(3000), 'no batch is charged beyond it')
+        call described%new_described(112, NODE_MEM, 0_int64, 1, CARD, .false.)
+        call allowed%new(described, 0, -1)
+        call plan_allowed(params, allowed, 4_int64 * GB, params%nptcls, .false., .true., plan, described%gpu_why_not())
+        write(*,'(A)') 'stage 5: '//plan%describe()//' '//plan%why_not()
+        call assert_true(plan%fits(), 'the card holds the part')
+        call assert_int(1, plan%gpu_lanes(), 'in one lane')
+        ! the same stage with continuous views on 1000 directions a state: the edge shell 120, padded twice
+        ! and one point more, is a window of 241 points: six half cubes of 8*242*483**2 bytes are charged, and
+        ! 12*288*119 bytes a particle of the batch (shells 2 to 120)
+        params%nspace          = 1000
+        params%refine          = 'prob_neigh'
+        params%prob_neigh_mode = 'state'
+        params%l_cont_view     = .true.
+        call refine3D_part_demand(params, 30000, 3000, 10, 112, .true., .true., .true., .true., 0_int64, 0_int64, .true., small)
+        call assert_true(term_bytes(small, 'GPU view references') == 6_int64 * 8_int64 * 242_int64 * 483_int64**2, &
+            &'the view solve is charged both halves of every state')
+        call assert_true(term_bytes(small, 'GPU view particles') == 12_int64 * 288_int64 * 119_int64, &
+            &'and its copy of the batch')
+        call plan_allowed(params, allowed, 4_int64 * GB, params%nptcls, .false., .true., plan, described%gpu_why_not())
+        write(*,'(A)') 'stage 5, continuous views: '//plan%describe()//' '//plan%why_not()
+        call assert_true(plan%fits(), 'the card holds the part that solves views')
+        call assert_true(small%device_bytes(5600) < large%device_bytes(5600), 'on less of it than 2500 directions take')
+        params%nthr          = 112
+        params%l_nthr_absent = .false.
+        call block_work('yes')
+        call block_work('no')
+        call plan%kill
+        call small%kill
+        call large%kill
+        call allowed%kill
+        call described%kill
+
+    contains
+
+        ! The plan charges the state mode, which scores its representatives with the block kernel, that kernel's work
+        ! on 112 threads and shells 2 to 81, and the geom mode none: a thread's 8*(160*16*289 + 160*32 + 2*16*32*289)
+        ! + 8*288*32*16 + 8*16 bytes. Nothing else tells the two modes' host memory apart in a pass without centring
+        subroutine block_work( mlx )
+            character(len=*), intent(in) :: mlx
+            integer(int64), parameter :: WORK = 112_int64 * 9506944_int64
+            type(resource_plan) :: state, geom
+            params%mlx = mlx
+            params%prob_neigh_mode = 'state'
+            call plan_allowed(params, allowed, 4_int64 * GB, params%nptcls, .false., .true., state, described%gpu_why_not())
+            params%prob_neigh_mode = 'geom'
+            call plan_allowed(params, allowed, 4_int64 * GB, params%nptcls, .false., .true., geom, described%gpu_why_not())
+            params%prob_neigh_mode = 'state'
+            write(*,'(A,2I14)') 'mlx='//mlx//', state and geom host bytes: ', state%charged, geom%charged
+            call assert_true(state%fits() .and. geom%fits(), 'mlx='//mlx//': the node holds either mode')
+            call assert_int(geom%lanes(), state%lanes(), 'mlx='//mlx//': in the same lanes')
+            call assert_true(state%charged - geom%charged >= WORK, 'mlx='//mlx//': the state mode is charged its block work')
+            call assert_true(state%charged - geom%charged < 2_int64 * WORK, 'mlx='//mlx//': and no more than its safety factor on it')
+            call state%kill
+            call geom%kill
+        end subroutine block_work
+
+    end subroutine test_match_held_in_cap
 
     ! An iteration's admissions on the M5's three GPU lanes beside the master's 20 GB of device work, each against the
     ! headroom handed to it (never the start's): full, reduced, full, none. The parts and the lanes stay; the lane

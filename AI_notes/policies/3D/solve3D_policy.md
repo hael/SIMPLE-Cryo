@@ -61,9 +61,9 @@ for `solve3D`.
 
 The stage controller in `simple_solve3D_controller.f90` emits a concrete
 `refine3D` command line for each stage. The full particle workflow has eight
-stages. Independent multi-state startup defaults to five stages, so it stops
-after its `prob` stages 3-5, before the first `prob_neigh` stage (6); stage 5 is
-also its first NU-filtered stage.
+stages. Independent multi-state startup defaults to five stages: `prob` in
+stages 3 and 4, then the `state` neighborhood with continuous views in stage 5
+(section 6), which is also its first NU-filtered stage.
 
 Stage policy includes:
 
@@ -117,10 +117,12 @@ Stage policy includes:
     Multi-state runs hold no sticky subset, draw with no score in every stage and
     trail from stage 8 (`TRAILREC_STAGE_MULTI`)
   - multi-state particle runs use direct `shc` in stages 1-2, `prob` in
-    stages 3-5, and `prob_neigh` with `prob_neigh_mode=state` from stage 6
-    (`PROB_NEIGH_REFINE_STAGE`, the single-state switch), so the default
-    five-stage multi-state run uses no `prob_neigh`; the class-average route
-    switches at the same stage (section 6)
+    stages 3-4, and `prob_neigh` with `prob_neigh_mode=state` and
+    `cont_view=lm` from stage 5 (`MULTI_VIEW_REFINE_STAGE`). With
+    `cont_view=no`, and on the class-average route, `prob` runs through stage 5
+    and `prob_neigh` starts at stage 6 (`PROB_NEIGH_REFINE_STAGE`, the
+    single-state switch). `solve3D_neigh_stage` answers for all of them
+    (section 6)
 - the tempering of the draws is not a user input: every stage searches at
   `prob_beta` (the parameter's default, the stage command does not carry the
   key) and the last stage anneals to `prob_beta_end=1`, which the controller
@@ -128,7 +130,8 @@ Stage policy includes:
   multi-state run the same factor tempers the state, drawn with the direction,
   and the tail starts when no populated state gains (section 6)
 - the multi-state direction cap: with `nstates > 1` no stage exceeds 2,500
-  directions, so stages 7 and 8 (5,000 in single state) run at 2,500
+  directions, so stages 7 and 8 (5,000 in single state) run at 2,500; the
+  stages with continuous views run at `nspace` (default 1,000) instead
 - the multi-state stage-2 exit: stage 2 of a multi-state particle run (`shc`)
   also ends once the search scans more than 95% of the search space on
   average, whatever the state overlap (section 6)
@@ -157,18 +160,20 @@ Stage policy includes:
   "In-plane posterior insertion: removed from 3D"); every stage inserts each pose at its own angle with
   the table's pose weights
 
-Since 2026-12-11 particle runs search the neighborhood stages from stage 6 with
-the continuous view solve, `cont_view=lm` (refine3D policy), on a single coarse
+Since 2026-12-11 particle runs search the neighborhood stages, from stage 6 in
+single state and since 2026-12-29 from stage 5 in multi-state, with the
+continuous view solve, `cont_view=lm` (refine3D policy), on a single coarse
 grid of `nspace` directions per state (default 1,000); `cont_view=no` gives the
 discrete neighborhood search back. The controller chooses the neighborhood mode
 from the stage schedule. `exec_solve3D` sets the default and withdraws it from a
-run without such a stage: `nstages` below 6 (the five-stage default of an
-independent multi-state run included), a `refine` other than `prob_neigh`, or a
+run without such a stage: `nstages` below 6 in single state or below 5 in
+multi-state, a `refine` other than `prob_neigh`, or a
 `prob_neigh_mode` other than `state` or `geom`. A `cont_view=lm` given on the
 command line stops on those instead. Class-average initialization runs its own
 schedule without it. The manifest records the solver the run used and the bank
 size; `solve3D_addon` takes the solver from the manifest only, so an add-on to a
-base run without the record searches discretely, as that run did.
+base run without the record, or with `cont_view=no` in it (every five-stage
+multi-state run before 2026-12-29), searches discretely, as that run did.
 
 The downscaled particle cache is a 2D-only feature: `solve3D` rejects
 `cache=yes`, and each stage uses its own crop from the low-pass/downscaling
@@ -808,10 +813,21 @@ the parent particle workflow resumes. The multi-state run is intended for
 severe heterogeneity where early inspection is more valuable than committing
 to a longer refinement immediately. Its particle stages 1 and 2 use direct
 `refine=shc` rather than the probabilistic-neighborhood startup of the
-single-state run; stages 3 to 5 use `refine=prob`, and `refine=prob_neigh`
-with `prob_neigh_mode=state` starts at stage 6, the stage single-state runs
-switch at (`PROB_NEIGH_REFINE_STAGE`), so the default five-stage run never
-reaches it. From 2026-10-16 to 2026-10-21 stage 5 ran `prob_neigh`, because
+single-state run, and stages 3 and 4 use `refine=prob`. Stage 5, the last of
+the default run, uses `refine=prob_neigh` with `prob_neigh_mode=state` and
+`cont_view=lm` on `nspace` directions per state (default 1,000), in place of
+`prob` on 2,500 (ruling of 2026-12-29: 2,500 directions of every state cost too
+much time and GPU memory). The search still scores every direction of every
+state, so no state is left out of a particle's comparison, and one
+Levenberg-Marquardt solve per state restores the angular resolution the smaller
+grid gives up. The final assignment uses the same search. With `cont_view=no`
+stage 5 keeps `prob` on 2,500 directions and `prob_neigh` starts at stage 6, the
+stage single-state runs switch at (`PROB_NEIGH_REFINE_STAGE`). In five de
+novo runs of the simulated three-state test this stage 5 lost no state; whether
+it completes a separation that stage 4 left unfinished as well as `prob` did is
+open ([multistate_continuous_view.md](../../notes/planned/multistate_continuous_view.md)).
+
+The discrete neighborhood stays away from stage 5. From 2026-10-16 to 2026-10-21 stage 5 ran `prob_neigh`, because
 the dense `prob` table over 2,500 directions of every state was the most
 expensive stage of a multi-state run. That was a mistake (ruling of
 2026-10-21): stage 5 is where a multi-state run makes its final labels, and
@@ -819,12 +835,12 @@ there the neighbourhood search lost states. On a simulated two-state set the
 builds with `prob_neigh` at stage 5 drained a state during it or split the
 states too slowly, while the build of 2026-10-15 with `prob` at stage 5
 completed the separation there (accuracy 0.86 to 0.97). The class-average
-route (`solve3D_cavgs` with `nstates > 1`) shares this mode policy and
-switches at the same stage; its early stages keep their own class-average
-search schedule. The cap of 2,500 directions (`NSPACE_MULTI_MAX`) also limits every
-multi-state stage to 2,500 directions: stages 7 and 8, which run 5,000
-directions in single state, run 2,500 when a user extends a multi-state run
-to them.
+route (`solve3D_cavgs` with `nstates > 1`) has no particle images to solve
+views from: it keeps `prob` through stage 5 and switches at stage 6, and its
+early stages keep their own class-average search schedule. The cap of 2,500 directions (`NSPACE_MULTI_MAX`) also limits every
+multi-state stage to 2,500 directions: with `cont_view=no`, stages 7 and 8,
+which run 5,000 directions in single state, run 2,500 when a user extends a
+multi-state run to them.
 
 Stage 2 of a multi-state particle run ends by the multi-state convergence
 rule (every state's orientation overlap above 0.96 and the mean percentage of
@@ -875,9 +891,10 @@ stage.
 `prob` stages a particle's state is part of the posterior draw: one draw from
 its tempered posterior over every active state's block of its row, at the
 stage's `prob_beta`, so the state and the direction come from the same draw
-(refine3D policy, "Dense-table assignment"). From stage 6, when a run is
-extended to it, the neighbourhood table draws the same way over its pooled
-candidates. Before, the state was the
+(refine3D policy, "Dense-table assignment"). In the stages with continuous
+views the draw is over the states' solved views, one per state (refine3D
+policy, "Continuous view refinement"); the discrete neighbourhood table of a
+`cont_view=no` run draws over its pooled candidates. Before, the state was the
 particle's closest reference over all states and the direction one draw within
 it. The labels stay hard: one state per particle per iteration, one half-map,
 the weighted insertion's extras from the drawn state alone. The table's

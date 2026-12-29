@@ -10,7 +10,7 @@ use, intrinsic :: iso_fortran_env, only: int64
 use simple_core_module_api,        only: dp, sp, simple_exception, DTWOPI
 use simple_polarft_calc,           only: polarft_calc
 use simple_cartft_calc,            only: cartft_calc
-use simple_pftc_view_device,       only: pftc_view_device, VIEW_NGEOM, VIEW_NSUMS, VIEW_NLANE, VIEW_NSOL
+use simple_pftc_view_device,       only: pftc_view_device, view_ref_window, VIEW_NGEOM, VIEW_NSUMS, VIEW_NLANE, VIEW_NSOL
 use simple_gpu_array_device,       only: gpu_array
 !$ use omp_lib,                    only: omp_get_thread_num, omp_get_max_threads
 implicit none
@@ -211,8 +211,7 @@ contains
         call self%drop_device
         padf    = self%cftc%get_padf()
         nstates = self%cftc%get_nstates()
-        ! a tap lies within one lattice point of a sample's nearest one
-        lw      = padf * self%kfromto(2) + 1
+        lw      = view_ref_window(padf, self%kfromto(2))
         call device%check_refs(lw, 2*nstates, padf, status, message)
         if( status == 0 )then
             allocate(cube(0:lw,-lw:lw,-lw:lw,2*nstates), stat=status)

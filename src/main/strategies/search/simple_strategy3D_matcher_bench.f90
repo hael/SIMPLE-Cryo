@@ -13,11 +13,11 @@ contains
         class(strategy3D_matcher), target, intent(inout) :: self
         integer(int64),                    intent(in)    :: gpu_cache, held
         class(demand),                     intent(inout) :: d
-        logical :: l_neigh
-        l_neigh = trim(self%ctrl%refine_mode) == 'prob_neigh'
-        call refine3D_part_demand(self%params, self%nptcls2update, self%batchsz_max, self%nbatches, self%nthr_team, self%ctrl%do_pipeline .and. &
-            &(.not. l_neigh .or. trim(self%params%prob_neigh_mode) == 'state'), matcher_map_rows(self%params, trim(self%ctrl%refine_mode)), self%ctrl%do_keep_spectra, &
-            &self%gpu_pass%on_gpu(), gpu_cache, max(0_int64, held), self%gpu_pass%l_particles, d)
+        logical :: l_block, l_rows
+        l_block = self%ctrl%do_pipeline .and. matcher_block_work(self%params, trim(self%ctrl%refine_mode))
+        l_rows  = matcher_map_rows(self%params, trim(self%ctrl%refine_mode))
+        call refine3D_part_demand(self%params, self%nptcls2update, self%batchsz_max, self%nbatches, self%nthr_team, l_block, &
+            &l_rows, self%ctrl%do_keep_spectra, self%gpu_pass%on_gpu(), gpu_cache, max(0_int64, held), self%gpu_pass%l_particles, d)
     end subroutine pass_demand
 
     ! the part's RESOURCES record: its iteration's demand beside its process's peak, before the master may go on

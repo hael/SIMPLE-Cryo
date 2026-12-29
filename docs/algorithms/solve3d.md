@@ -55,6 +55,8 @@ mode, and sampling target:
 
 \* The bank of continuous refinement (`cont_view=lm`, the default; `nspace` sets
 it). With `cont_view=no`, stages 6 to 8 search 2500, 5000 and 5000 directions.
+The table is for one state. A run of several states uses this search a stage
+earlier, from stage 5.
 
 As each stage finishes, the run log reports its elapsed wall time in seconds.
 The labels `CLASS-AVERAGE STAGE` and `PARTICLE STAGE` distinguish stages that
@@ -125,7 +127,8 @@ the tempered posterior over the references it scored
 ([sampling](sampling_and_fractional_updates.md)). Stages 1 and 2 score the
 stochastic direct neighborhood (a random subset of directions up to the
 first that beats the current pose, the current pose among the candidates);
-stages 3 to 5 score the full probabilistic table; stages 6 to 8 search a
+stages 3 to 5 (3 and 4 with several states) score the full probabilistic
+table; the later stages search a
 particle's neighborhood on a bank of `nspace` directions per state (default
 1 000) and refine it continuously (`cont_view=lm`, the default): for each
 state one seed, drawn among its best `topk` candidates, is refined by a

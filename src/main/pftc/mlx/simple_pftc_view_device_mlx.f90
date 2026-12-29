@@ -12,7 +12,8 @@ use mlxf,                          only: mlx_array, mlx_custom_kernel, mlx_custo
     &mlx_from, mlx_take, &
     &mlx_default_device, mlx_active_memory, mlx_synchronize, mlx_last_error, &
     &mlx_slice, mlx_peak_memory, mlx_reset_peak_memory, mlx_cache_memory, MLX_DEVICES, MLX_DTYPES
-use simple_pftc_view_device,       only: pftc_view_device, VIEW_NGEOM, VIEW_NSUMS, VIEW_NLANE, VIEW_NSOL
+use simple_pftc_view_device,       only: pftc_view_device, view_refs_bytes, view_ptcls_bytes, VIEW_NGEOM, VIEW_NSUMS, VIEW_NLANE, &
+    &VIEW_NSOL
 use simple_gpu_array_device,       only: gpu_array
 use simple_gpu_array_mlx,          only: held_array
 use simple_gpu_kernel_text,        only: GPU_KERNEL_PLAIN
@@ -613,7 +614,7 @@ contains
             message = 'the references do not fit the kernel''s 32-bit index'
             return
         endif
-        nbytes = 8_int64 * (int(lw,int64) + 1_int64) * side**2 * nrefs
+        nbytes = view_refs_bytes(lw, nrefs)
         if( self%budget%largest_buffer() >= 0_int64 .and. nbytes > self%budget%largest_buffer() )then
             message = 'the references are larger than the device''s largest buffer'
             return
@@ -637,7 +638,7 @@ contains
         call self%check_refs(lw, nrefs, padf, status, message)
         call self%drop_refs
         if( status /= 0 ) return
-        nbytes = 8_int64 * size(cube, kind=int64)
+        nbytes = view_refs_bytes(lw, nrefs)
         t0 = omp_get_wtime()
         call c_f_pointer(c_loc(cube), parts, [2, lw + 1, 2*lw + 1, 2*lw + 1, nrefs])
         call mlx_from_checked(parts, self%cube, status)
@@ -683,7 +684,7 @@ contains
             message = 'a batch needs at least one rotation, shell and particle'
             return
         endif
-        nbytes = 12_int64 * int(pftsz, int64) * int(nk, int64) * int(n, int64)
+        nbytes = view_ptcls_bytes(pftsz, nk, n)
         tile   = int(min(int(TILE_MAX, int64), self%budget%tile_bytes() / (8_int64 * int(VIEW_NSUMS * nk, int64))))
         if( tile < 1 .or. 2_int64 * int(pftsz, int64) * int(nk, int64) * int(n, int64) > INDEX_MAX )then
             message = 'a tile of entries or the batch does not fit the device'
@@ -743,7 +744,7 @@ contains
             message = 'the holders are not a batch of this band on this device'
             return
         endif
-        nbytes = 12_int64 * int(pftsz, int64) * int(nk, int64) * int(n, int64)
+        nbytes = view_ptcls_bytes(pftsz, nk, n)
         tile   = int(min(int(TILE_MAX, int64), self%budget%tile_bytes() / (8_int64 * int(VIEW_NSUMS * nk, int64))))
         if( tile < 1 .or. 2_int64 * int(pftsz, int64) * int(nk, int64) * int(n, int64) > INDEX_MAX )then
             message = 'a tile of entries or the batch does not fit the device'
