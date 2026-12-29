@@ -52,7 +52,7 @@ Two facts of the stream bind the design:
 | --- | --- | --- | --- | --- |
 | 1 | [Profile p01 and p04](stream_preprocess_profile.md) | No profile of preprocessing on real movies was found in the notes | nothing | the x86 node; its last phase the M5 and the Blackwell |
 | 2 | The card in [cluster job placement](cluster_job_placement.md) | That plan places jobs by CPUs and memory and does not name the GPU. Sixteen independent jobs on one card need an owner of the card's memory | 1 for sizes; decision B | any |
-| 3a | [Motion correction and CTF in `prg=preprocess`](preprocess_on_card.md) | One worker retained frames through both steps | Isolate staging, transform, shift and patch costs before redesign. No deployment | M2 measured, M5 and Blackwell untested |
+| 3a | [Motion correction and CTF in `prg=preprocess`](preprocess_on_card.md) | One worker retained frames through both steps | The host code first: [preprocessing in batches](preprocess_batched.md), planned 2026-12-28. The card is tried again once it is accepted. No deployment | M2 measured, M5 and Blackwell untested |
 | 3b | Enable the route in p01 | Concurrent workers need a budget and a card owner | 2, 3a | Stream node with a qualified GPU |
 | 4 | The key through p03, p05 and p07 | The stages that start `solve2D` and `solve3D` jobs gain without new kernels. First check which passes over class averages have a form on the card | `solve2D` landed and qualified; 2 | M5, then Blackwell |
 | 5 | The 2D pool (p06) | A search of its own | `solve2D` landed | M5 |
