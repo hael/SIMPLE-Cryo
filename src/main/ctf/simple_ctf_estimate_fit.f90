@@ -61,6 +61,7 @@ type ctf_estimate_fit
     integer                       :: ldim_mic(3)     = 0           ! logical dimensions
     integer                       :: npix_msk        = 0           ! # pixels in non-redudant resolution mask
     logical                       :: exists          = .false.
+    integer                       :: grid_scores = 0, de_scores = 0, continuous_evals = 0
     ! benchmarking (L_BENCH_GLOB): wall seconds of the fit's steps
     real(dp)                      :: rt_setup = 0._dp, rt_tiles = 0._dp, rt_mean = 0._dp, rt_prep = 0._dp, rt_grid = 0._dp
     real(dp)                      :: rt_refine = 0._dp, rt_ctfres = 0._dp, rt_ice = 0._dp, rt_patch = 0._dp
@@ -100,6 +101,7 @@ type ctf_estimate_fit
     procedure, private :: pix2poly
     procedure          :: pix2polyvals
     ! benchmark record
+    procedure          :: bench_counts
     procedure          :: bench_timings
     procedure          :: get_npatches
     ! destructor
@@ -398,7 +400,7 @@ contains
         class(ctf_estimate_fit), intent(inout) :: self
         type(ctf_estimate_cost4Dcont) :: costcont_patch(self%npatches(1),self%npatches(2))
         real                          :: limits(2,2), cc, sumw, w, dist
-        integer                       :: pi,pj,i,j
+        integer                       :: pi,pj,i,j, evaluations, patch_evals
         integer(timer_int_kind)       :: t
         if( self%ntotpatch <= 0 ) return
         if( L_BENCH_GLOB ) t = tic()
@@ -406,7 +408,8 @@ contains
         limits(1,2) = max(self%df_lims(1),self%parms%dfy-1.)
         limits(2,1) = min(self%df_lims(2),self%parms%dfx+1.)
         limits(2,2) = min(self%df_lims(2),self%parms%dfy+1.)
-        !$omp parallel do collapse(2) default(shared) private(pi,pj,cc,sumw,i,j,w,dist) &
+        patch_evals = 0
+        !$omp parallel do collapse(2) default(shared) private(pi,pj,cc,sumw,i,j,w,dist,evaluations) reduction(+:patch_evals) &
         !$omp schedule(static) proc_bind(close)
         do pi=1,self%npatches(1)
             do pj=1,self%npatches(2)
@@ -439,12 +442,14 @@ contains
                 call costcont_patch(pi,pj)%init(self%pspec_patch(pi,pj), self%parms_patch(pi,pj),&
                     &self%inds_msk, 2, limits, self%astigtol)
                 ! optimization
-                call costcont_patch(pi,pj)%minimize(self%parms_patch(pi,pj), cc)
+                call costcont_patch(pi,pj)%minimize(self%parms_patch(pi,pj), cc, evaluations)
+                patch_evals = patch_evals + evaluations
                 ! cleanup
                 call costcont_patch(pi,pj)%kill
             enddo
         enddo
         !$omp end parallel do
+        self%continuous_evals = self%continuous_evals + patch_evals
         call self%fit_polynomial
         if( L_BENCH_GLOB ) self%rt_patch = toc(t)
     end subroutine fit_patches
@@ -663,6 +668,9 @@ contains
             ! being dropped by single-precision rounding of the quotient
             nphases = max(1, floor((self%phshift_lims(2)-self%phshift_lims(1))/self%phshift_step + 1.e-4)+1)
         endif
+        self%grid_scores = NSTEPS * nphases
+        self%de_scores = 0
+        self%continuous_evals = 0
         !$omp parallel do default(shared) private(i,iph,phase,phase_cost) schedule(static) proc_bind(close)
         do i = 1,NSTEPS
             call ctfcosts(i)%init(self%pspec, self%flims1d, self%freslims1d,&
@@ -713,7 +721,8 @@ contains
     ! 2D search over whole spectrum
     subroutine refine( self )
         class(ctf_estimate_fit), intent(inout) :: self
-        real :: limits(2,4), half_range
+        real    :: limits(2,4), half_range
+        integer :: evaluations
         ! re-init limits for local search
         half_range  = 2.*max(self%astigtol, self%df_step)
         limits      = 0.
@@ -729,7 +738,8 @@ contains
         else
             call self%cost2D%init(self%pspec,self%parms,self%inds_msk,3,limits(:,1:3),self%astigtol, TOL)
         endif
-        call self%cost2D%minimize(self%parms, self%cc_fit)
+        call self%cost2D%minimize(self%parms, self%cc_fit, evaluations)
+        self%de_scores = self%de_scores + evaluations
         call self%cost2D%kill
         call self%tfun%apply_convention(self%parms%dfx,self%parms%dfy,self%parms%angast)
         ! refined solution
@@ -746,7 +756,8 @@ contains
         else
             call self%costcont%init(self%pspec, self%parms, self%inds_msk, 3, limits(:,1:3), self%astigtol)
         endif
-        call self%costcont%minimize(self%parms, self%cc_fit)
+        call self%costcont%minimize(self%parms, self%cc_fit, evaluations)
+        self%continuous_evals = self%continuous_evals + evaluations
         call self%costcont%kill
         call self%tfun%apply_convention(self%parms%dfx,self%parms%dfy,self%parms%angast)
     end subroutine refine
@@ -1490,6 +1501,15 @@ contains
     end subroutine write_doc
 
     ! DESTRUCTOR
+
+    subroutine bench_counts( self, fnr, prefix )
+        class(ctf_estimate_fit), intent(in) :: self
+        integer,                 intent(in) :: fnr
+        character(len=*),        intent(in) :: prefix
+        write(fnr,'(a,i0)') prefix//' grid scores                 : ', self%grid_scores
+        write(fnr,'(a,i0)') prefix//' DE scores                   : ', self%de_scores
+        write(fnr,'(a,i0)') prefix//' continuous evaluations      : ', self%continuous_evals
+    end subroutine bench_counts
 
     ! The fit's part of a micrograph's benchmark record; rt_sum is what the written steps add up to
     subroutine bench_timings( self, fnr, prefix, rt_sum )

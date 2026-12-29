@@ -8,7 +8,10 @@ The detail of the 3D programs is on [their own page](solve3D_gpu_status.md), and
 program: data that stays on the card between steps is what made `solve3D` fast. The 3D particle flow is on the card, 2D is in
 a run on the M5, and nothing before the particles is. No stream stage uses the card: no source of the stream names the key
 `mlx`. Next is the [profile of the stream's preprocessing](stream_preprocess_profile.md), then a decision on how stream jobs
-share a card, then the port of motion correction and CTF estimation.
+share a card for deployment. The [standalone preprocessing plan](preprocess_on_card.md) of 2026-12-26
+lets one worker test motion correction and CTF estimation independently of that placement decision.
+The private M2 experiment stopped on 2026-12-28 after all five preliminary Metal lists lost to all-core CPU.
+Existing CUDA qualification work still precedes integration of shared changes.
 
 ## 1. The flows
 
@@ -18,7 +21,7 @@ share a card, then the port of motion correction and CTF estimation.
 | Particles, 2D | prepare, match, class sums | Unattended run on the M5 | [plan](solve2D_on_card.md) |
 | Particles, after a student's prediction | the alignment over the shift disk against the class student's candidate classes, or the pose student's cone | On the card under `mlx` in the run `students_card` (2026-12-26, on master as `703dfa05c`): both alignments through the matching device (the pose student's 40 to 50 times shorter, the class student's 6 to 21 times), and the pose student's teacher rows. The students' network has its device and a tested forward pass; prediction through it missed the 30 % rule (20 to 22 % on the pose student's forward pass) and stays on the host; both students train on it under `mlx` (the loss, the gradient and Adam on the card; a training 32 to 70 % shorter). The three-seed block: every map of the validators within one FSC shell of the host's or its range; outside the host's range, the device's alignment leaves streptavidin's in-plane median 0.6 deg and its direction median 0.35 deg higher. `prob_neigh_mode=hhcnn`, the shortlist as the search's neighbourhood, was built, read and removed on 2026-12-26 ([record](../rejected/pose_shortlist_neighbourhood.md)); which refinement follows the prediction is the [test plan](refine_after_prediction_test.md)'s question. Not verified: CUDA, Linux, parts on a cluster. Numbers and what is open in [the students on the card](students_on_card.md) and its [report](students_on_card_report.md) | [purpose](polar_student_future_directions.md#what-the-students-are-for), [after prediction](polar_student_future_directions.md#5-after-prediction-the-shortlist-as-the-neighbourhood-the-view-solve-as-the-refinement) |
 | Heterogeneity | FLEX PCA fit | Shared-memory fit and distributed workers pass on Metal; master solve and full verdict open | [shared](flex_fit_gpu_report.md), [distributed](flex_distributed_gpu.md) |
-| Micrographs | movie, motion, CTF; later pick, extract | Not started; the profile's records are in place, its timed runs are next | [profile](stream_preprocess_profile.md) |
+| Micrographs | movie, motion, CTF, later pick and extract | Resident prototype stopped. Retain the benchmarks and keep preprocessing on CPU. | [profile](stream_preprocess_profile.md), [one preprocessing worker](preprocess_on_card.md) |
 | Volumes and the rest | docking, symmetry search, class-average processing, student training, SINGLE | Not started; not profiled for this purpose | none |
 
 ## 2. The stream, stage by stage
@@ -49,7 +52,8 @@ Two facts of the stream bind the design:
 | --- | --- | --- | --- | --- |
 | 1 | [Profile p01 and p04](stream_preprocess_profile.md) | No profile of preprocessing on real movies was found in the notes | nothing | the x86 node; its last phase the M5 and the Blackwell |
 | 2 | The card in [cluster job placement](cluster_job_placement.md) | That plan places jobs by CPUs and memory and does not name the GPU. Sixteen independent jobs on one card need an owner of the card's memory | 1 for sizes; decision B | any |
-| 3 | Motion correction and CTF on the card | Expected to be p01's cost; step 1 says whether it is | 1, 2 | M5, then Blackwell |
+| 3a | [Motion correction and CTF in `prg=preprocess`](preprocess_on_card.md) | One worker retained frames through both steps | Isolate staging, transform, shift and patch costs before redesign. No deployment | M2 measured, M5 and Blackwell untested |
+| 3b | Enable the route in p01 | Concurrent workers need a budget and a card owner | 2, 3a | Stream node with a qualified GPU |
 | 4 | The key through p03, p05 and p07 | The stages that start `solve2D` and `solve3D` jobs gain without new kernels. First check which passes over class averages have a form on the card | `solve2D` landed and qualified; 2 | M5, then Blackwell |
 | 5 | The 2D pool (p06) | A search of its own | `solve2D` landed | M5 |
 | 6 | Picking and extraction (p04) | Order against 5 set by step 1's numbers | 1, 2 | M5 |

@@ -39,6 +39,7 @@ type ctf_estimate_cost2D
     class(ctfparams), pointer :: parms             ! For microscope characteristics
     integer,          pointer :: inds(:,:)         ! Mask indices
     type(opt_spec)            :: ospec             ! optimizer specification
+    integer                   :: scores = 0
     type(opt_de)              :: diffevol          ! DE optimizer
     type(ctf)                 :: tfun              ! Transfer function
     real                      :: astigtol   = 0.05 ! Astigmatic tolerance
@@ -213,11 +214,13 @@ contains
     ! 2D DISCRETE ROUTINES
 
     !  Optimization routine
-    subroutine minimize( self, parms, cc )
+    subroutine minimize( self, parms, cc, scores )
         class(ctf_estimate_cost2D), intent(inout) :: self
         class(ctfparams),           intent(inout) :: parms
         real,                       intent(out)   :: cc
+        integer,                    intent(out)   :: scores
         real :: cost_here
+        self%scores = 0
         self%parms%dfx     = parms%dfx
         self%parms%dfy     = parms%dfy
         self%parms%angast  = parms%angast
@@ -237,6 +240,7 @@ contains
         end select
         call self%diffevol%new(self%ospec)
         call self%diffevol%minimize(self%ospec, self, cost_here)
+        scores = self%scores
         ! report
         cc = -cost_here
         parms%dfx = self%ospec%x(1)
@@ -302,6 +306,8 @@ contains
         real     :: ang, spaFreqSq
         real(dp) :: ctf_sqsum,dotproduct,tval,corr,fpen,rn
         integer  :: h,mh,k,mk, i,j, l
+        ! Count spectrum scores only. The optimizer also counts rejected astigmatism proposals.
+        self%scores = self%scores + 1
         ! initialize, it assumes that the reference(img) ins zero mean and
         ! unit variance over the resolution range
         call self%tfun%init(dfx, dfy, angast)
@@ -521,10 +527,11 @@ contains
     end subroutine fdf
 
     !  Optimization routine
-    subroutine minimize4Dcont( self, parms, cc )
+    subroutine minimize4Dcont( self, parms, cc, evaluations )
         class(ctf_estimate_cost4Dcont), intent(inout) :: self
         class(ctfparams),               intent(inout) :: parms
         real,                           intent(out)   :: cc
+        integer,                        intent(out)   :: evaluations
         real :: cost_here
         self%parms%dfx     = parms%dfx
         self%parms%dfy     = parms%dfy
@@ -544,6 +551,7 @@ contains
         end select
         self%ospec%x_8 = real(self%ospec%x,dp)
         call self%opt_obj%minimize(self%ospec, self, cost_here)
+        evaluations = self%ospec%nevals
         ! report
         cc = -real(cost_here)
         parms%dfx = self%ospec%x(1)

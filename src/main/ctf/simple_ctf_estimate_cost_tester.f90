@@ -20,10 +20,30 @@ contains
 
     module subroutine run_all_ctf_estimate_cost_tests()
         write(*,'(A)') '**** running all continuous CTF cost tests ****'
+        call test_de_scores()
         call test_cont_curvature_oracle()
         call test_cont_isotropic_start()
         call test_cont_solver_comparison()
     end subroutine run_all_ctf_estimate_cost_tests
+
+    subroutine test_de_scores()
+        class(image),    allocatable, target :: pspec
+        type(ctfparams), target              :: parms
+        integer,         allocatable, target :: inds(:,:)
+        type(ctf_estimate_cost2D) :: cost
+        real                      :: limits(2,3), value
+        allocate(pspec)
+        call build_spectrum(pspec, inds, TRUE_DFX, TRUE_DFX, TRUE_ANGAST, 0., .false.)
+        call set_parms(parms, TRUE_DFX, TRUE_DFX, TRUE_ANGAST, 0., .false.)
+        call fit_limits(3, TRUE_ANGAST, 0., limits)
+        call cost%init(pspec, parms, inds, 3, limits, CASTIGTOL, 1.e-5)
+        value = cost%cost2D(3, [TRUE_DFX, TRUE_DFY, TRUE_ANGAST])
+        call assert_true(value == 1. .and. cost%scores == 0, 'rejecting excessive astigmatism skips the spectrum')
+        value = cost%cost2D(3, [TRUE_DFX, TRUE_DFX, TRUE_ANGAST])
+        call assert_true(value < 1. .and. cost%scores == 1, 'one feasible proposal scores one spectrum')
+        call cost%kill
+        call pspec%kill
+    end subroutine test_de_scores
 
     ! the fit's pixel set and a synthetic spectrum of the model at (dfx, dfy, angast, phshift): zero_residual gives
     ! the model scaled to the norm sqrt(n), else the fit's normalisation (zero mean, unit variance over the pixels)
@@ -170,6 +190,7 @@ contains
     ! isotropic truth and start (dfx = dfy): the angle has no gradient or curvature; under 'lm' the defocus improves
     ! and the angle does not move (ANGLE_KEEP_TOL)
     subroutine test_cont_isotropic_start()
+        integer :: evaluations
         class(image),    allocatable, target :: pspec
         type(ctfparams), target              :: parms
         integer,         allocatable, target :: inds(:,:)
@@ -182,10 +203,10 @@ contains
         call fit_limits(3, TRUE_ANGAST, 0., limits)
         call cost%init(pspec, parms, inds, 3, limits, CASTIGTOL, solver='lm')
         err_before = max(abs(parms%dfx - TRUE_DFX), abs(parms%dfy - TRUE_DFX))
-        call cost%minimize(parms, cc)
+        call cost%minimize(parms, cc, evaluations)
         err_after  = max(abs(parms%dfx - TRUE_DFX), abs(parms%dfy - TRUE_DFX))
         write(*,'(A,2F10.6,A,F12.6,A,I0)') '  CTF isotropic start: dfx dfy ', parms%dfx, parms%dfy, ', angast ', &
-            &parms%angast, ', evaluations ', cost%ospec%nevals
+            &parms%angast, ', evaluations ', evaluations
         call assert_true(err_after < err_before, 'from an isotropic start the defocus improves')
         call assert_true(abs(parms%angast - TRUE_ANGAST) <= ANGLE_KEEP_TOL, 'from an isotropic start the angle does not move')
         call cost%kill
@@ -207,7 +228,7 @@ contains
         integer,          allocatable, target :: inds(:,:)
         type(ctf_estimate_cost4Dcont) :: cost
         real                          :: limits(2,3), cc, err_df, err_ang, sum_df, max_df, sum_ang
-        integer                       :: isolver, istart, nevals, niter, irep, ntimed
+        integer                       :: isolver, istart, nevals, niter, irep, ntimed, evaluations
         integer(kind=8)               :: c0, c1, crate, csum
         real(kind=8)                  :: times(NTIME*size(ASTART))
         write(*,'(A)') 'test_cont_solver_comparison'
@@ -228,7 +249,7 @@ contains
                     call fit_limits(3, parms%angast, 0., limits)
                     call cost%init(pspec, parms, inds, 3, limits, CASTIGTOL, solver=trim(SOLVERS(isolver)))
                     call system_clock(c0, crate)
-                    call cost%minimize(parms, cc)
+                    call cost%minimize(parms, cc, evaluations)
                     call system_clock(c1)
                     csum    = csum + (c1 - c0)
                     ntimed  = ntimed + 1
@@ -237,7 +258,9 @@ contains
                         call cost%kill
                         cycle
                     endif
-                    nevals  = nevals + cost%ospec%nevals
+                    call assert_true(evaluations > 0 .and. evaluations == cost%ospec%ngevals, &
+                        &'continuous CTF evaluations count each joint objective and gradient once')
+                    nevals  = nevals + evaluations
                     niter   = niter  + cost%ospec%niter
                     err_df  = max(abs(parms%dfx - TRUE_DFX), abs(parms%dfy - TRUE_DFY))
                     err_ang = abs(modulo(parms%angast - TRUE_ANGAST + 90., 180.) - 90.)

@@ -147,8 +147,8 @@
 | `simple_core_module_api` | main/apis/simple_core_api.f90 | 0 |
 | `simple_corrmat` | main/strategies/search/simple_corrmat.f90 | 2 |
 | `simple_ctf` | main/ctf/simple_ctf.f90 | 10 |
-| `simple_ctf_estimate_cost` | main/ctf/simple_ctf_estimate_cost.f90<br>main/ctf/simple_ctf_estimate_cost_tester.f90 | 26 |
-| `simple_ctf_estimate_fit` | main/ctf/simple_ctf_estimate_fit.f90 | 43 |
+| `simple_ctf_estimate_cost` | main/ctf/simple_ctf_estimate_cost.f90<br>main/ctf/simple_ctf_estimate_cost_tester.f90 | 27 |
+| `simple_ctf_estimate_fit` | main/ctf/simple_ctf_estimate_fit.f90 | 44 |
 | `simple_ctf_estimate_iter` | main/ctf/simple_ctf_estimate_iter.f90 | 4 |
 | `simple_ctf_estimate_strategy` | main/strategies/parallelization/simple_ctf_estimate_strategy.f90 | 16 |
 | `simple_ctf_tester` | main/ctf/simple_ctf_tester.f90 | 13 |

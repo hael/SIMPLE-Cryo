@@ -26,6 +26,7 @@ These guides each take you through one task, from start to finish.
 
 - [Setting up a machine with Claude Code](set_up_claude_code.md) — prepare a
   Linux box or a Mac on which Claude Code builds, tests and changes SIMPLE.
+- [Benchmark preprocessing](preprocess_bench.md) and compare motion, CTF and image outputs.
 - [Debugging Fortran](debug_fortran.md) and [useful GDB commands](gdb.md) —
   find a crash or a wrong result in a debug build.
 - [Useful Git commands](git.md) — the commands a contributor needs day to day.

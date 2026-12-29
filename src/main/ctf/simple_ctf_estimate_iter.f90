@@ -148,6 +148,7 @@ contains
             write(fnr,'(a,i0)')      PREFIX//' spectrum size               : ', params%pspecsz
             write(fnr,'(a,i0)')      PREFIX//' patches                     : ', ctffit%get_npatches()
             write(fnr,'(a,l1)')      PREFIX//' phase shift fitted          : ', ctfvars%l_fit_phshift
+            if( params%prg == 'preprocess' .and. params%stream == 'no' ) call ctffit%bench_counts(fnr, PREFIX)
             call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** TIMINGS (s) ***'

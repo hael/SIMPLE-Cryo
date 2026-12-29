@@ -6413,6 +6413,7 @@ Private symbols:
 - `test_cont_curvature_oracle` — subroutine
 - `test_cont_isotropic_start` — subroutine
 - `test_cont_solver_comparison` — subroutine
+- `test_de_scores` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `build_spectrum::in_fit` — function
@@ -6437,6 +6438,7 @@ Public symbols:
 - `ctf_estimate_fit` — type
 
 Private symbols:
+- `bench_counts` — subroutine
 - `bench_timings` — subroutine
 - `calc_ctfres` — subroutine
 - `calc_icefrac` — subroutine

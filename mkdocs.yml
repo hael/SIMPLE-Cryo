@@ -335,6 +335,7 @@ nav:
       - update_project: reference/update_project.md
   - Develop:
       - Setting up a machine with Claude Code: guides/set_up_claude_code.md
+      - Benchmark preprocessing: guides/preprocess_bench.md
       - Debugging Fortran: guides/debug_fortran.md
       - Useful GDB commands: guides/gdb.md
       - Useful Git commands: guides/git.md
