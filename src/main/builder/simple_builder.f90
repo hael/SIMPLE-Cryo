@@ -109,14 +109,31 @@ contains
         call self%build_strategy2D_tbox(params)
     end subroutine init_params_and_build_strategy2D_tbox
 
-    subroutine init_params_and_build_strategy3D_tbox( self, cline, params )
-        class(builder), target, intent(inout) :: self
-        class(cmdline),         intent(inout) :: cline
-        class(parameters),      intent(inout) :: params
+    ! seconds: the parameters, the project read, the general and the 3D toolbox
+    subroutine init_params_and_build_strategy3D_tbox( self, cline, params, seconds )
+        class(builder), target,   intent(inout) :: self
+        class(cmdline),           intent(inout) :: cline
+        class(parameters),        intent(inout) :: params
+        real(dp),       optional, intent(out)   :: seconds(4)
+        integer(timer_int_kind) :: t_step
+        if( present(seconds) ) t_step = tic()
         call params%new(cline)
+        if( present(seconds) )then
+            seconds(1) = toc(t_step)
+            t_step     = tic()
+        endif
         call self%build_spproj(params, cline)
+        if( present(seconds) )then
+            seconds(2) = toc(t_step)
+            t_step     = tic()
+        endif
         call self%build_general_tbox(params, cline, do3d=.true.)
+        if( present(seconds) )then
+            seconds(3) = toc(t_step)
+            t_step     = tic()
+        endif
         call self%build_strategy3D_tbox(params)
+        if( present(seconds) ) seconds(4) = toc(t_step)
     end subroutine init_params_and_build_strategy3D_tbox
 
     ! LOW-LEVEL BUILDERS

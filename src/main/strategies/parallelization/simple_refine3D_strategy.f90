@@ -84,6 +84,22 @@ type :: refine3D_bench_state
     real(dp)                   :: rt_sched      = 0.
     real(dp)                   :: rt_assemble   = 0.
     real(dp)                   :: rt_tot        = 0.
+    ! the distributed master's rows beside those: a scratch timer, the scheduler's and the assembly's steps, the
+    ! particle field's write and the join of the map writer, which ends the iteration
+    integer(timer_int_kind)    :: t_step        = 0
+    real(dp)                   :: rt_wait       = 0.
+    real(dp)                   :: rt_merge      = 0.
+    real(dp)                   :: rt_states     = 0.
+    real(dp)                   :: rt_heatmaps   = 0.
+    real(dp)                   :: rt_volumes    = 0.
+    real(dp)                   :: rt_exch_end   = 0.
+    real(dp)                   :: rt_register   = 0.
+    real(dp)                   :: rt_fsc_plot   = 0.
+    real(dp)                   :: rt_resfields  = 0.
+    real(dp)                   :: rt_conv       = 0.
+    real(dp)                   :: rt_lp_refresh = 0.
+    real(dp)                   :: rt_field      = 0.
+    real(dp)                   :: rt_join       = 0.
     type(reproj_model_timings) :: model ! the reprojection model's steps
     ! the canonical sigma2 store this iteration updated, and the rows its update replaced
     integer                    :: sigma2_nptcls        = 0
@@ -101,6 +117,25 @@ type :: refine3D_bench_state
     real,     allocatable      :: shc_median(:), shc_p90(:)
     real(dp), allocatable      :: shc_scans(:)
 end type refine3D_bench_state
+
+! a distributed run's start (distr_initialize), written with its first iteration's record, and its end (finalize_run
+! and the lanes' rest at cleanup), written with its last
+type :: refine3D_run_bench
+    real(dp) :: rt_params = 0.      ! parameters and the whole project read
+    real(dp) :: rt_plan   = 0.      ! the planned layout and the node's survey
+    real(dp) :: rt_cut    = 0.      ! the partition of the particles and the lanes
+    real(dp) :: rt_halves = 0.      ! the even/odd halves check
+    real(dp) :: rt_refs   = 0.      ! the start or continuation of the references and sigma2
+    real(dp) :: rt_sphere = 0.      ! the spherical start-up
+    real(dp) :: rt_start  = 0.      ! all of distr_initialize
+    real(dp) :: rt_trail  = 0.      ! the trailing chains' store
+    real(dp) :: rt_close  = 0.      ! the assembly lanes' close
+    real(dp) :: rt_write  = 0.      ! the whole project's write
+    real(dp) :: rt_rest   = 0.      ! the queue's cleanup and the lanes' rest
+    logical  :: l_rebuilt = .false. ! the spherical start-up reconstructed
+    logical  :: l_first   = .false. ! the run's start is still to be written
+    logical  :: l_last    = .false. ! the last iteration's record waits for the run's end
+end type refine3D_run_bench
 
 ! ======================================================================
 ! SHARED-MEMORY IMPLEMENTATION
@@ -128,6 +163,7 @@ end type refine3D_inmem_strategy
 
 type, extends(refine3D_strategy) :: refine3D_distr_strategy
     type(refine3D_bench_state), private     :: bench
+    type(refine3D_run_bench),   private     :: run_bench
     type(qsys_env)                          :: qenv
     type(chash)                             :: job_descr
     integer                                 :: nthr_master
@@ -680,7 +716,8 @@ contains
 
     ! Resolve the operational FSC before a master or worker can use one. A legacy
     ! or final curve is rebuilt with particle weights and a cold spherical PCG solve.
-    subroutine ensure_spherical_startup(params,cline,project,box,smpd,require_curve)
+    ! rebuilt: whether it reconstructed
+    subroutine ensure_spherical_startup(params,cline,project,box,smpd,require_curve,rebuilt)
         use simple_magic_boxes,      only: cropped_mask_radius
         use simple_rec3D_strategy,   only: run_rec3D
         use simple_sigma2_bootstrap, only: ensure_sigma2_for_iteration
@@ -690,12 +727,14 @@ contains
         integer,           intent(in)    :: box
         real,              intent(in)    :: smpd
         logical, optional, intent(in)    :: require_curve
+        logical, optional, intent(out)   :: rebuilt
         type(cmdline)    :: child
         integer          :: s
         real             :: radius
         logical          :: rebuild,rebuilt_sigma,need_curve
         type(string)     :: curve
         character(len=8) :: recorded, requested
+        if( present(rebuilt) ) rebuilt = .false.
         if( params%oritype /= 'ptcl3D' ) return
         need_curve = .not. cline%defined('lp') .or. params%continue == 'yes'
         if( present(require_curve) ) need_curve = need_curve .or. require_curve
@@ -716,6 +755,7 @@ contains
             rebuild = .true.
         enddo
         if( .not. rebuild ) return
+        if( present(rebuilt) ) rebuilt = .true.
         write(logfhandle,'(A)') '>>> STARTUP FSC: rebuilding from particles with spherical PCG support'
         child = cline
         call strip_refine3D_search_only_args(child)
@@ -1481,6 +1521,20 @@ contains
         bench%rt_sched    = 0.
         bench%rt_assemble = 0.
         bench%rt_tot      = 0.
+        bench%t_step        = 0
+        bench%rt_wait       = 0.
+        bench%rt_merge      = 0.
+        bench%rt_states     = 0.
+        bench%rt_heatmaps   = 0.
+        bench%rt_volumes    = 0.
+        bench%rt_exch_end   = 0.
+        bench%rt_register   = 0.
+        bench%rt_fsc_plot   = 0.
+        bench%rt_resfields  = 0.
+        bench%rt_conv       = 0.
+        bench%rt_lp_refresh = 0.
+        bench%rt_field      = 0.
+        bench%rt_join       = 0.
         bench%model       = reproj_model_timings()
         bench%sigma2_nptcls  = 0
         bench%sigma2_nshells = 0
@@ -1495,19 +1549,22 @@ contains
     ! Context of the sigma2 transaction for the strategy bench file: the committed store's
     ! dimensions and the active rows carrying the current sampling marker (updated this iteration)
 
-    subroutine write_strategy_bench_report( params, bench, execution_mode )
+    ! run: a distributed run's start, written with its first iteration, and its end, written with its last
+    subroutine write_strategy_bench_report( params, bench, execution_mode, run )
         use simple_matcher_ptcl_io, only: write_mem_bench_context
         use simple_bench_io,        only: open_bench_report
-        type(parameters),           intent(in) :: params
-        type(refine3D_bench_state), intent(in) :: bench
-        character(len=*),           intent(in) :: execution_mode
+        type(parameters),                   intent(in) :: params
+        type(refine3D_bench_state),         intent(in) :: bench
+        character(len=*),                   intent(in) :: execution_mode
+        type(refine3D_run_bench), optional, intent(in) :: run
         character(len=:), allocatable :: label
         integer  :: fnr, state
         real(dp) :: rt_accounted
         if( .not. L_BENCH_GLOB ) return
         rt_accounted = 0.
         if( bench%rt_tot > TINY )then
-            rt_accounted = 100. * (bench%rt_init + bench%rt_prob + bench%rt_sched + bench%rt_assemble) / bench%rt_tot
+            rt_accounted = 100. * (bench%rt_init + bench%rt_prob + bench%rt_sched + bench%rt_assemble + bench%rt_sigma +&
+                &bench%rt_field + bench%rt_join) / bench%rt_tot
         endif
         call open_bench_report(fnr, 'REFINE3D_STRATEGY', iter=params%which_iter)
         write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
@@ -1545,6 +1602,10 @@ contains
         write(fnr,'(a,1x,f0.3)') 'refine3D sample draw                :', bench%rt_prob
         write(fnr,'(a,1x,f0.3)') 'refine3D matcher/scheduler          :', bench%rt_sched
         write(fnr,'(a,1x,f0.3)') 'refine3D assembly/postprocess       :', bench%rt_assemble
+        if( trim(execution_mode) == 'distributed' )then
+            write(fnr,'(a,1x,f0.3)') 'refine3D particle field write       :', bench%rt_field
+            write(fnr,'(a,1x,f0.3)') 'refine3D map writer join            :', bench%rt_join
+        endif
         write(fnr,'(a,1x,f0.3)') 'refine3D total time                 :', bench%rt_tot
         write(fnr,'(a,1x,f0.3)') 'refine3D % accounted for            :', rt_accounted
         write(fnr,'(a)') ''
@@ -1556,6 +1617,43 @@ contains
         write(fnr,'(a,1x,f0.3)') 'refine3D model project              :', bench%model%project
         write(fnr,'(a,1x,f0.3)') 'refine3D model polar write          :', bench%model%polar_write
         write(fnr,'(a,1x,f0.3)') 'refine3D model Cartesian write      :', bench%model%cart_write
+        if( trim(execution_mode) == 'distributed' )then
+            write(fnr,'(a,1x,f0.3)') 'refine3D scheduler parts wait       :', bench%rt_wait
+            write(fnr,'(a,1x,f0.3)') 'refine3D scheduler merges           :', bench%rt_merge
+            write(fnr,'(a,1x,f0.3)') 'refine3D scheduler states write     :', bench%rt_states
+            write(fnr,'(a,1x,f0.3)') 'refine3D scheduler heat maps        :', bench%rt_heatmaps
+            write(fnr,'(a,1x,f0.3)') 'refine3D assembly volumes           :', bench%rt_volumes
+            write(fnr,'(a,1x,f0.3)') 'refine3D assembly exchange finish   :', bench%rt_exch_end
+            write(fnr,'(a,1x,f0.3)') 'refine3D assembly map registration  :', bench%rt_register
+            write(fnr,'(a,1x,f0.3)') 'refine3D assembly FSC plot          :', bench%rt_fsc_plot
+            write(fnr,'(a,1x,f0.3)') 'refine3D assembly resolution fields :', bench%rt_resfields
+            write(fnr,'(a,1x,f0.3)') 'refine3D assembly convergence report:', bench%rt_conv
+            write(fnr,'(a,1x,f0.3)') 'refine3D assembly matching limit    :', bench%rt_lp_refresh
+        endif
+        if( present(run) )then
+            if( run%l_first )then
+                write(fnr,'(a)') ''
+                write(fnr,'(a)') '*** RUN START TIMINGS (s) ***'
+                write(fnr,'(a,1x,f0.3)') 'refine3D run start parameters and project:', run%rt_params
+                write(fnr,'(a,1x,f0.3)') 'refine3D run start plan and survey  :', run%rt_plan
+                write(fnr,'(a,1x,f0.3)') 'refine3D run start partition        :', run%rt_cut
+                write(fnr,'(a,1x,f0.3)') 'refine3D run start halves check     :', run%rt_halves
+                write(fnr,'(a,1x,f0.3)') 'refine3D run start references       :', run%rt_refs
+                write(fnr,'(a,1x,f0.3)') 'refine3D run start spherical start-up:', run%rt_sphere
+                write(fnr,'(a,1x,i0)')   'refine3D run start spherical start-up rebuilt:', merge(1, 0, run%l_rebuilt)
+                write(fnr,'(a,1x,f0.3)') 'refine3D run start total            :', run%rt_start
+            endif
+            if( run%l_last )then
+                write(fnr,'(a)') ''
+                write(fnr,'(a)') '*** RUN END TIMINGS (s) ***'
+                write(fnr,'(a,1x,f0.3)') 'refine3D run end trailing store     :', run%rt_trail
+                write(fnr,'(a,1x,f0.3)') 'refine3D run end assembly lanes close:', run%rt_close
+                write(fnr,'(a,1x,f0.3)') 'refine3D run end project write      :', run%rt_write
+                write(fnr,'(a,1x,f0.3)') 'refine3D run end lanes rest         :', run%rt_rest
+                write(fnr,'(a,1x,f0.3)') 'refine3D run end total              :', run%rt_trail + run%rt_close + run%rt_write +&
+                    &run%rt_rest
+            endif
+        endif
         call fclose(fnr)
     end subroutine write_strategy_bench_report
 
@@ -2086,13 +2184,23 @@ contains
         type(parameters),               intent(inout) :: params
         type(builder),                  intent(inout) :: build
         type(cmdline),                  intent(inout) :: cline
-        logical :: fall_over, l_survey_gpu
+        integer(timer_int_kind) :: t_start, t_step
+        logical                 :: fall_over, l_survey_gpu
+        self%run_bench = refine3D_run_bench()
+        if( L_BENCH_GLOB )then
+            t_start = tic()
+            t_step  = t_start
+        endif
         ! deal with #threads for the master process
         call set_master_threads(cline, 'REFINE3D', self%nthr_master)
         ! Local options / flags
         self%l_multistates = cline%defined('nstates')
         ! init project
         call build%init_params_and_build_spproj(cline, params)
+        if( L_BENCH_GLOB )then
+            self%run_bench%rt_params = toc(t_step)
+            t_step = tic()
+        endif
         ! a planned layout resolves the run's parts, units, threads and route before anything reads them
         if( params%nparts == 0 ) call apply_plan(self, params, build, cline)
         call check_followup_request(params)
@@ -2113,6 +2221,7 @@ contains
         l_survey_gpu = .false.
         if( allocated(self%plan) ) l_survey_gpu = looks_at_gpu(params)
         call write_resources_survey(params%ncpus, params%ngpus, l_survey_gpu)
+        if( L_BENCH_GLOB ) self%run_bench%rt_plan = toc(t_step)
         ! the run's seed of the keyed draws (the probabilistic routes), before any part is scheduled: continue=yes
         ! reuses the recorded one
         if( params%l_prob_align_mode ) call adopt_run_seed(params, build)
@@ -2129,9 +2238,11 @@ contains
         ! set mkdir to no (to avoid nested directory structure in scheduled parts)
         call cline%set('mkdir', 'no')
         ! distributed environment: partitions balance the particles with state > 0
+        if( L_BENCH_GLOB ) t_step = tic()
         call self%qenv%new(params, params%nparts, l_active=build%spproj_field%included())
         ! a planned layout's lanes take the parts
         if( allocated(self%plan) ) call self%qenv%qscripts%set_lanes(self%lanes)
+        if( L_BENCH_GLOB ) self%run_bench%rt_cut = toc(t_step)
         ! prepare prototype command lines
         self%cline_rec3D = cline
         self%cline_commit_sigma2   = cline
@@ -2141,7 +2252,12 @@ contains
         call self%cline_rec3D%set( 'prg', 'reconstruct3D' )
         call self%cline_commit_sigma2%set(   'prg', 'commit_sigma2' )
         ! E/O PARTITIONING (required for consistent e/o reconstructions)
+        if( L_BENCH_GLOB ) t_step = tic()
         call ensure_field_halves(build%spproj, params%oritype, params%projfile)
+        if( L_BENCH_GLOB )then
+            self%run_bench%rt_halves = toc(t_step)
+            t_step = tic()
+        endif
         ! CONTINUE / STARTUP
         if( params%continue .eq. 'yes' )then
             call continue_distr_refinement(params, build, cline)
@@ -2155,7 +2271,13 @@ contains
             call start_shift_state(build%spproj_field, keeps_shift_state(params))
             call build%spproj%write_segment_inside(params%oritype)
         endif
-        call ensure_spherical_startup(params,cline,build%spproj,params%box_crop,params%smpd_crop)
+        if( L_BENCH_GLOB )then
+            self%run_bench%rt_refs = toc(t_step)
+            t_step = tic()
+        endif
+        call ensure_spherical_startup(params,cline,build%spproj,params%box_crop,params%smpd_crop,&
+            &rebuilt=self%run_bench%l_rebuilt)
+        if( L_BENCH_GLOB ) self%run_bench%rt_sphere = toc(t_step)
         ! prepare job description
         call cline%gen_job_descr(self%job_descr)
         call self%job_descr%set('prg', 'refine3D')
@@ -2168,6 +2290,8 @@ contains
         ! Keep consistent iteration counters
         if( .not.cline%defined('extr_iter') ) params%extr_iter = params%startit
         call start_trail_store(self, params)
+        if( L_BENCH_GLOB ) self%run_bench%rt_start = toc(t_start)
+        self%run_bench%l_first = .true.
     end subroutine distr_initialize
 
     ! continue=yes: the previous round's volumes are the references; from another directory its curves and trailing
@@ -2451,6 +2575,7 @@ contains
         type(memory_sample) :: smp, iter_span
         integer(int64)      :: iter_peak, iter_held
         integer(int64)      :: dev_peak, dev_cache
+        logical, allocatable :: l_sample(:)
         call begin_iteration_bench(self%bench)
         iter     = params%which_iter
         l_force_full_first = self%startup%begin_iteration(params, cline)
@@ -2471,7 +2596,9 @@ contains
             self%bench%rt_init = toc(self%bench%t_init)
             self%bench%t_prob  = tic()
         endif
-        call draw_iteration_sample(params, build, cline)
+        call draw_iteration_sample(params, build, cline, l_sample)
+        ! the parts are cut again over the sample: each searches an even share of it, its ranges fixed for the iteration
+        if( allocated(l_sample) ) call self%qenv%cut_parts(l_sample)
         call mem_report('sample.end', boundary=.true., sample=smp)
         iter_peak = max(iter_peak, smp%interval)
         if( L_BENCH_GLOB )then
@@ -2498,7 +2625,9 @@ contains
         ! reconstructions
         l_followup     = continuous_pass_follows(params)
         call run_iteration_parts(self, params, build, l_followup, smp, iter_peak)
+        if( L_BENCH_GLOB ) self%bench%t_step = tic()
         call write_projdir_heatmaps(params, build)
+        if( L_BENCH_GLOB ) self%bench%rt_heatmaps = toc(self%bench%t_step)
         call mem_report('merge.end', boundary=.true., sample=smp)
         iter_peak = max(iter_peak, smp%interval)
         ! assemble volumes, postprocess, automask
@@ -2519,15 +2648,25 @@ contains
                 ! no alignment documents, so the master's field would be
                 ! reported against itself (stale sampled flags, zero pose update)
             case DEFAULT
+                if( L_BENCH_GLOB ) self%bench%t_step = tic()
                 if( trim(params%volrec).eq.'yes' ) call refresh_resolution_fields_from_fsc(params, build)
+                if( L_BENCH_GLOB )then
+                    self%bench%rt_resfields = toc(self%bench%t_step)
+                    self%bench%t_step       = tic()
+                endif
                 converged = self%conv%check_conv3D(params, cline, build%spproj_field, params%msk)
-                if( L_BENCH_GLOB ) self%bench%frac_srch = self%conv%get('frac_srch')
+                if( L_BENCH_GLOB )then
+                    self%bench%rt_conv   = toc(self%bench%t_step)
+                    self%bench%frac_srch = self%conv%get('frac_srch')
+                endif
                 converged = converged .and. (iter >= params%startit + 2)
         end select
         ! after the report: under nonuniform_lpset the refresh replaces params%lp, the band this iteration matched
         if( trim(params%volrec).eq.'yes' )then
+            if( L_BENCH_GLOB ) self%bench%t_step = tic()
             call refresh_matching_lp_from_project(params, build, cline, l_memory=.true.)
             if( params%l_nonuniform_lpset .and. params%l_lpset ) call self%job_descr%set('lp', real2str(params%lp))
+            if( L_BENCH_GLOB ) self%bench%rt_lp_refresh = toc(self%bench%t_step)
         endif
         ! Force termination at requested number of iterations (maxits is run-length)
         if( (iter - params%startit + 1) >= params%maxits ) converged = .true.
@@ -2543,7 +2682,9 @@ contains
         endif
         call str%kill
         ! the iteration's particle field, once (its out segment went to the file before postprocessing)
+        if( L_BENCH_GLOB ) self%bench%t_step = tic()
         call build%spproj%write_segment_inside(params%oritype)
+        if( L_BENCH_GLOB ) self%bench%rt_field = toc(self%bench%t_step)
         if( l_force_full_first )then
             call self%startup%finish_iteration(params, cline)
             call self%job_descr%set('update_frac', real2str(params%update_frac))
@@ -2560,16 +2701,21 @@ contains
                 &dev_peak, dev_cache)
         endif
         if( L_BENCH_GLOB ) self%bench%rt_tot = toc(self%bench%t_tot)
+        ! a converged iteration is the run's last: its record waits for the run's end
+        self%run_bench%l_last = converged
     end subroutine distr_execute_iteration
 
     ! The iteration's sample, drawn by the master in its particle field and written before any part is scheduled: keyed
     ! in the probabilistic modes, one fractional-update sample otherwise, else the field as the model left it
-    subroutine draw_iteration_sample( params, build, cline )
+    ! l_sample: in the probabilistic modes the sample's rows with a state, as the parts reproduce it; else unallocated
+    subroutine draw_iteration_sample( params, build, cline, l_sample )
         use simple_eul_prob_tab_utils,      only: prob_insert_cone, insert_cone_from_fsc
         use simple_matcher_smpl_and_lplims, only: sample_ptcls4iter3D, master_draws_sample3D, sample_ptcls4prob3D
-        type(parameters), intent(inout) :: params
-        type(builder),    intent(inout) :: build
-        type(cmdline),    intent(inout) :: cline
+        type(parameters),     intent(inout) :: params
+        type(builder),        intent(inout) :: build
+        type(cmdline),        intent(inout) :: cline
+        logical, allocatable, intent(out)   :: l_sample(:)
+        logical, allocatable :: l_drawn(:)
         integer, allocatable :: pinds_smpl(:)
         type(prob_insert_cone) :: insert_cone
         real                   :: lp_cone
@@ -2579,6 +2725,14 @@ contains
             ! prints the disk set; the parts reproduce their share and run the pipeline (one scheduling phase)
             call sample_ptcls4prob3D(params, build, nptcls_smpl, pinds_smpl)
             call build%spproj%write_segment_inside(params%oritype)
+            if( allocated(pinds_smpl) ) deallocate(pinds_smpl)
+            call build%spproj_field%sample4update_reprod([1,params%nptcls], nptcls_smpl, pinds_smpl, allow_empty=.true.)
+            if( nptcls_smpl > 0 )then
+                allocate(l_drawn(params%nptcls), source=.false.)
+                l_drawn(pinds_smpl(:nptcls_smpl)) = .true.
+                l_sample = build%spproj_field%included()
+                l_sample = l_sample .and. l_drawn
+            endif
             if( allocated(pinds_smpl) ) deallocate(pinds_smpl)
             if( params%topk > 1 .and. .not. params%l_cont_view )then
                 ! the weighted insertion's cone of the iteration, reported here: the parts open the same cone from
@@ -2635,12 +2789,17 @@ contains
         if( l_followup ) call job_descr_pass%set('volrec', 'no')
         call mem_report('wait.begin', boundary=.true., sample=smp)
         iter_peak = max(iter_peak, smp%interval)
+        if( L_BENCH_GLOB ) self%bench%t_step = tic()
         ! the parts' raw contributions come from the pass that reconstructs: the continuous follow-up where one follows
         if( l_followup )then
             call self%qenv%gen_scripts_and_schedule_jobs( job_descr_pass, algnfbody=string(ALGN_FBODY), extra_params=params)
         else
             call self%qenv%gen_scripts_and_schedule_jobs( job_descr_pass, algnfbody=string(ALGN_FBODY), extra_params=params,&
                 &exchange=self%rec_parts)
+        endif
+        if( L_BENCH_GLOB )then
+            self%bench%rt_wait = toc(self%bench%t_step)
+            self%bench%t_step  = tic()
         endif
         call mem_report('wait.end.merge.begin', boundary=.true., sample=smp)
         iter_peak = max(iter_peak, smp%interval)
@@ -2655,6 +2814,7 @@ contains
             &params%oritype, ALGN_FBODY, write=l_followup)
         ! the spectra this iteration scored against, before its residual commit
         call report_sigma2_anchor(params, build, params%kfromto)
+        if( L_BENCH_GLOB ) self%bench%rt_merge = toc(self%bench%t_step)
         if( l_followup )then
             ! the continuous followup pass (C8, C19): refine=cont over the discrete pass's particle sample (the
             ! workers reproduce it from the merged project), from the poses it committed, against
@@ -2667,15 +2827,23 @@ contains
             call job_descr_pass%set('shift_sigma', '0')
             call mem_report('followup.wait.begin', boundary=.true., sample=smp)
             iter_peak = max(iter_peak, smp%interval)
+            if( L_BENCH_GLOB ) self%bench%t_step = tic()
             call self%qenv%gen_scripts_and_schedule_jobs( job_descr_pass, algnfbody=string(ALGN_FBODY), &
                 &extra_params=params, exchange=self%rec_parts)
+            if( L_BENCH_GLOB )then
+                self%bench%rt_wait = self%bench%rt_wait + toc(self%bench%t_step)
+                self%bench%t_step  = tic()
+            endif
             call mem_report('followup.wait.end.merge.begin', boundary=.true., sample=smp)
             iter_peak = max(iter_peak, smp%interval)
             call build%spproj%merge_algndocs(params%nptcls, params%nparts, params%oritype, ALGN_FBODY, write=.false.)
+            if( L_BENCH_GLOB ) self%bench%rt_merge = self%bench%rt_merge + toc(self%bench%t_step)
         endif
         ! every part published every state and half before anything reads them
         if( iteration_reconstructs(params) ) call self%rec_parts%seal()
+        if( L_BENCH_GLOB ) self%bench%t_step = tic()
         call write_iteration_states(params, build)
+        if( L_BENCH_GLOB ) self%bench%rt_states = toc(self%bench%t_step)
         call collect_shc_coverage(params, build, self%bench)
         call job_descr_pass%kill
     end subroutine run_iteration_parts
@@ -2702,6 +2870,7 @@ contains
                     t_recphase = tic()
                     call mem_report('assembly.begin', boundary=.true., sample=smp)
                     iter_peak = max(iter_peak, smp%interval)
+                    if( L_BENCH_GLOB ) self%bench%t_step = tic()
                     if( lanes_assemble(self, params, cline) )then
                         ! the lanes' devices are theirs: the master's pass records the model alone
                         rec_peak  = -1_int64
@@ -2721,14 +2890,21 @@ contains
                     endif
                     dev_peak = max(dev_peak, rec_peak)
                     if( rec_cache >= 0_int64 ) dev_cache = rec_cache
+                    if( L_BENCH_GLOB )then
+                        self%bench%rt_volumes = toc(self%bench%t_step)
+                        self%bench%t_step     = tic()
+                    endif
                     ! the parts' contributions are read and the states committed: the pass ends
                     call self%rec_parts%finish_pass()
+                    if( L_BENCH_GLOB ) self%bench%rt_exch_end = toc(self%bench%t_step)
                     call mem_report('assembly.end', boundary=.true., sample=smp)
                     iter_peak = max(iter_peak, smp%interval)
                     ! the lanes' assembly has its own line, from the scheduler
                     if( .not. self%l_lanes_assembled ) call report_rec_master_phase(params, t_recphase, rec3D_master_nthr(params))
                     if( trim(params%volrec).eq.'yes' )then
+                        if( L_BENCH_GLOB ) self%bench%t_step = tic()
                         call register_iteration_maps(self, params, build, cline, iter)
+                        if( L_BENCH_GLOB ) self%bench%rt_register = toc(self%bench%t_step)
                     endif
             end select
         endif
@@ -2744,8 +2920,9 @@ contains
         integer,                        intent(in)    :: iter
         integer, allocatable :: state_pops(:)
         logical, allocatable :: l_no_new_map(:)
-        type(string) :: vol, vol_iter, fsc_file
-        integer      :: state
+        type(string)            :: vol, vol_iter, fsc_file
+        integer                 :: state
+        integer(timer_int_kind) :: t_plot
         ! rename & add volumes to project & update job_descr
         call get_state_pops(params, build, state_pops)
         allocate(l_no_new_map(params%nstates), source=.false.)
@@ -2770,7 +2947,9 @@ contains
                     cycle
                 endif
                 call build%spproj%add_fsc2os_out(fsc_file, state, params%box_crop)
+                if( L_BENCH_GLOB ) t_plot = tic()
                 call plot_refine3D_state_fsc(params, state, iter)
+                if( L_BENCH_GLOB ) self%bench%rt_fsc_plot = self%bench%rt_fsc_plot + toc(t_plot)
                 if( trim(params%oritype).eq.'cls3D' )then
                     call build%spproj%add_vol2os_out(vol_iter, params%smpd_crop, state, 'vol_cavg')
                 else
@@ -2893,12 +3072,20 @@ contains
         deferred = trim(params%sigma_commit_deferred) == 'yes' .and. final_iteration
     end function canonical_sigma_commit_deferred
 
+    ! the iteration's maps are on disk; its record is written now, the last one at the run's end (distr_cleanup)
     subroutine distr_finalize_iteration(self, params, build)
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
         type(builder),                  intent(inout) :: build
+        if( L_BENCH_GLOB ) self%bench%t_step = tic()
         if( allocated(self%map_writer) ) call self%map_writer%join
-        call write_strategy_bench_report(params, self%bench, 'distributed')
+        if( L_BENCH_GLOB )then
+            self%bench%rt_join = toc(self%bench%t_step)
+            self%bench%rt_tot  = toc(self%bench%t_tot)
+        endif
+        if( self%run_bench%l_last ) return
+        call write_strategy_bench_report(params, self%bench, 'distributed', self%run_bench)
+        self%run_bench%l_first = .false.
     end subroutine distr_finalize_iteration
 
     subroutine distr_finalize_run(self, params, build, cline)
@@ -2906,8 +3093,18 @@ contains
         type(parameters),               intent(in)    :: params
         type(builder),                  intent(inout) :: build
         type(cmdline),                  intent(inout) :: cline
+        integer(timer_int_kind) :: t_step
+        if( L_BENCH_GLOB ) t_step = tic()
         call write_trail_store(self)
+        if( L_BENCH_GLOB )then
+            self%run_bench%rt_trail = toc(t_step)
+            t_step = tic()
+        endif
         call close_assembly_lanes(self, params)
+        if( L_BENCH_GLOB )then
+            self%run_bench%rt_close = toc(t_step)
+            t_step = tic()
+        endif
         if( trim(params%refine) == 'sigma' )then
             ! a residual-only sigma2 pass (refine=sigma) leaves the orientation
             ! field as it found it: the field on disk replaces the master's
@@ -2918,6 +3115,7 @@ contains
         endif
         ! safest to write the whole thing here as multiple fields updated
         call build%spproj%write
+        if( L_BENCH_GLOB ) self%run_bench%rt_write = toc(t_step)
         ! report last iteration on exit
         call cline%delete( 'startit' )
         call cline%set('endit', real(params%which_iter))
@@ -2928,10 +3126,17 @@ contains
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(in)    :: params
         type(qsys_lanes), pointer :: lanes_none
+        integer(timer_int_kind) :: t_rest
+        if( L_BENCH_GLOB ) t_rest = tic()
         call qsys_cleanup(params)
         call self%rec_parts%kill()
         ! gives the resident lanes back to the process, which keeps them for its next run
         call self%qenv%kill
+        if( L_BENCH_GLOB ) self%run_bench%rt_rest = toc(t_rest)
+        if( self%run_bench%l_last )then
+            call write_strategy_bench_report(params, self%bench, 'distributed', self%run_bench)
+            self%run_bench = refine3D_run_bench()
+        endif
         call self%job_descr%kill
         if( allocated(self%gpu_pass) )then
             call self%gpu_pass%kill

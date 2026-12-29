@@ -82,12 +82,17 @@ Strategy selection is command-line shaped:
 - distributed workers run the partition command path with `part` and `outfile`
 - the distributed master splits the rows into contiguous partitions that
   balance the particles with state > 0 (`qsys_env%new(..., l_active)`,
-  `split_nobjs_active`); with every row active this is the even split. The
-  master merges the partition documents by their own ranges (`merge_algndocs`),
-  so no consumer assumes a particular split
-- a worker whose partition samples nothing (fewer active particles than
-  partitions, or none of a class-balanced or probabilistic sample drawn over
-  the whole project) completes an empty transaction: its samplers accept an
+  `split_nobjs_active`); with every row active this is the even split. In the
+  probabilistic modes it cuts them again after each iteration's draw, over the
+  rows with a state sampled in the round (`qsys_env%cut_parts`, in place, the
+  rule `sample4update_reprod` follows), so that every partition searches an
+  even share of the sample; the ranges hold for the iteration, its continuous
+  follow-up included. The other modes keep the run's first split. The master
+  merges the partition documents by their own ranges (`merge_algndocs`), so no
+  consumer assumes a particular split
+- a worker whose partition samples nothing (fewer active or sampled particles
+  than partitions, or none of a class-balanced sample drawn over the whole
+  project) completes an empty transaction: its samplers accept an
   empty sample only when `part` is set (`allow_empty`), and it writes a
   sigma2 record file without rows, its range's orientations, zero PCG
   accumulators and `JOB_FINISHED`
@@ -2320,13 +2325,33 @@ strategy searched counts every reference of every state, an empty state's
 too, so its `frac` exceeds 100 while a state is empty. The parts' and the
 strategy's timings are written to the millisecond.
 
-On each iteration, the strategy report should stay simple: context plus one
-`TIMINGS (s)` section. Labels should include the coarse operation buckets
-setup, the sample draw, matcher/scheduler, assembly/postprocess, and
-total time, together with separately timed reprojection-model materialization
-and the sigma2 transaction (the candidate preparation and the commit). These
-measurements keep a per-iteration sigma update distinguishable from reference
-preparation.
+On each iteration, the strategy report holds its context and one `TIMINGS (s)`
+section of disjoint rows: setup (the reprojection model's materialization
+nested in it), the sample draw, matcher/scheduler (the sigma2 candidate
+preparation nested in it), assembly/postprocess, the sigma2 commit, the
+particle field write and the map writer's join, which ends the iteration;
+`total time` runs to the join and `% accounted for` sums those rows. Its
+`SPLIT TIMINGS (s)` give the model's steps and, for a distributed master, the
+scheduler's (the parts' wait, the merges of the readouts and documents, the
+states write, the heat maps) and the assembly's (the volumes, by the PCG
+master or the lanes, the exchange's finish, the map registration with the FSC
+plot in it, the resolution fields, the convergence report, the matching
+limit's refresh). A distributed run's first record adds `RUN START TIMINGS
+(s)` (parameters and the project read, the plan and survey, the partition, the
+halves check, the references, the spherical start-up and whether it rebuilt,
+the start's total) and its last `RUN END TIMINGS (s)` (the trailing store, the
+assembly lanes' close, the project write, the lanes' rest): the master writes
+that last record at its cleanup, after them. These measurements keep a
+per-iteration sigma update distinguishable from reference preparation and
+name every step between a stage's start and its end.
+
+A part's `REFINE3D` record splits its `startup/setup` into the halves check,
+the sample and the batches. A distributed part's record adds `BEFORE THE PASS
+(s)`: on a resident lane the JOB's exchange adoption and its command line up
+to the worker (from the lane's entry and adoption times), then the worker's
+parameters, project read, general toolbox and 3D toolbox. The teardown after
+the record is the rest of the lane's `entry_ns` to `return_ns` in
+`QSYS_RESIDENT_BENCH.txt`.
 
 ### 11.2 Run artifacts
 

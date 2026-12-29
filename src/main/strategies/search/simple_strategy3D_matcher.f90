@@ -125,6 +125,11 @@ type :: strategy3D_matcher
     integer                                :: nspectra_made    ! the pass's spectra made from raw images
     integer(timer_int_kind)                :: t_fill, t_cart_refs
     real(dp)                               :: rt_fill, rt_cart_refs
+    ! the start-up's halves check, sample and batches, and what the worker did before the pass
+    integer(timer_int_kind)                :: t_step
+    real(dp)                               :: rt_halves = 0., rt_sample = 0., rt_batches = 0.
+    real(dp)                               :: setup_secs(6) = 0.
+    logical                                :: l_setup       = .false.
     ! busy time of the search per thread, and the Cartesian solves' work per thread
     type(cartft_pose_work),    allocatable :: cont_work(:)
     real(dp),                  allocatable :: ts_thr(:)
@@ -276,8 +281,9 @@ end interface
 contains
 
     ! readout: the probabilistic assignment's readout record (the caller stores the state readout for the statistics
-    ! file); empty in the other modes
-    subroutine refine3D_exec( params, build, cline, which_iter, converged, l_write_partial_recs, readout )
+    ! file); empty in the other modes. setup_secs: a distributed part's seconds before the pass, for its record: the
+    ! JOB's exchange and command line on a resident lane, the worker's parameters, project read, general and 3D toolbox
+    subroutine refine3D_exec( params, build, cline, which_iter, converged, l_write_partial_recs, readout, setup_secs )
         class(parameters),  target,   intent(inout) :: params
         class(builder),     target,   intent(inout) :: build
         class(cmdline),     target,   intent(inout) :: cline
@@ -285,9 +291,14 @@ contains
         logical,                      intent(inout) :: converged
         logical,                      intent(in)    :: l_write_partial_recs
         type(prob_readout), optional, intent(out)   :: readout
+        real(dp),           optional, intent(in)    :: setup_secs(6)
         type(strategy3D_matcher), target :: pass
         converged = .false.
         call pass%new(params, build, cline, which_iter, l_write_partial_recs)
+        if( present(setup_secs) )then
+            pass%setup_secs = setup_secs
+            pass%l_setup    = .true.
+        endif
         if( pass%nptcls2update < 1 )then
             call pass%finish_empty
             converged = .true.

@@ -1120,7 +1120,14 @@ finishes. Timing starts at stage preparation and ends after the stage outputs,
 symmetry work and GUI update, including any class-average reseeding and collapse
 check. For particle stage 1, all random starts and their selection share one
 timing. `BENCH/SOLVE3D_BENCH.txt` lists the particle stages that ran and their
-total. Add-on registration and final reconstruction have separate benchmark entries.
+total, and each stage's steps (`PARTICLE STAGE STEPS (s)`: the command line with
+the sticky subset, the refine3D run, the stage volumes, states and symmetry, the
+project reads, the display reprojections, the GUI; stage 1 with several starts
+also the starts' set-up, their scoring and adoption, the reconstruction from the
+stage's poses, the low-pass volume and the starts' folders, its refine3D run being
+the starts' runs side by side). A refine3D run's own start and end are in its
+first and last strategy records (`refine3D_policy.md`, section 11.1). Add-on
+registration and final reconstruction have separate benchmark entries.
 
 `scripts/tools/fetch_bench_dirs.sh [-n] [HOST:]PROJECT [LOCAL_DEST]` uses rsync to
 collect the contents of each numbered `N_solve3D/BENCH/` under the project root.

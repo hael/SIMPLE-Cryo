@@ -370,7 +370,10 @@ first rows: the first partition spans all of them plus its share (HolJunk
 update 2: rows 1-53652, then 4127 new rows per partition). An interleaved
 selection gets boundaries that follow its active rows. With every row active,
 as on the restored union of the final reconstruction, the partitions are the
-even split.
+even split. In the probabilistic modes the refine3D master cuts the partitions
+again after each iteration's draw, the same way over the rows it sampled
+(`qsys_env%cut_parts`), so that each holds an equal share of the iteration's
+sample rather than of the cohort.
 
 No consumer assumes a particular split: the master merges the orientation
 documents by each document's own range (`merge_algndocs`), the sigma2 commit

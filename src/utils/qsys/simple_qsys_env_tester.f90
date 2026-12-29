@@ -1,9 +1,9 @@
 !@descr: unit tests for the queue-system environment's installation-path policy, queue selection, persistent-worker warm-up ownership and particle partitions (simple_qsys_env, simple_map_reduce, sp_project%update_compenv)
-! The installation path is runtime-local: a distributed run takes the environment's SIMPLE_PATH
-! (set by CTest) for its queue description and executable, never a simple_path a project carries; an empty project gets the minimum job time. Partitions given an active-particle mask
-! stay contiguous and balance the active particles (split_nobjs_active). The local queue, saved or named, runs its
-! parts on resident lanes unless only scripts are written; the lanes take nthr threads where given, the cores divided
-! evenly otherwise.
+! The installation path is runtime-local: a distributed run takes the environment's SIMPLE_PATH (set by CTest) for its
+! queue description and executable, never a simple_path a project carries; an empty project gets the minimum job time.
+! Partitions given an active-particle mask stay contiguous and balance it (split_nobjs_active), also when cut again in
+! place (cut_parts), where the controller dispatches the new ranges. The local queue, saved or named, runs its parts on
+! resident lanes unless only scripts are written; the lanes take nthr threads where given, the cores divided evenly else.
 submodule (simple_qsys_env) simple_qsys_env_tester
 use simple_sp_project, only: sp_project
 use simple_test_utils
@@ -20,6 +20,7 @@ contains
         call test_resident_selection()
         call test_active_balanced_split()
         call test_active_balanced_qsys_parts()
+        call test_cut_parts()
         call test_warmup_owner_lifetime()
         call test_forget_warmup_envs()
     end subroutine run_all_qsys_env_tests
@@ -373,6 +374,81 @@ contains
         call cline%kill
         call del_file(projfile)
     end subroutine test_active_balanced_qsys_parts
+
+    ! cut_parts over a sample that the run's first cut spread unevenly: every part gets an even share of it, the ranges
+    ! stay contiguous, disjoint and complete, the controller dispatches them, and the same sample gives the same ranges
+    subroutine test_cut_parts()
+        logical, allocatable :: l_active(:), l_sample(:)
+        integer, allocatable :: counts(:), first_cut(:,:)
+        type(cmdline)    :: cline
+        type(parameters) :: params
+        type(qsys_env), target :: qenv
+        type(sp_project) :: project
+        type(chash)      :: job_descr
+        type(string)     :: projfile, local_simple_path, line
+        integer          :: iostat, i, ipart
+        write(*,'(A)') 'test_cut_parts'
+        local_simple_path = simple_getenv('SIMPLE_PATH', iostat)
+        call assert_int(0, iostat, 'SIMPLE_PATH is set in the test environment')
+        if( iostat /= 0 ) return
+        projfile = 'test_qsys_env_cut.simple'
+        call del_file(projfile)
+        call project%projinfo%new(1, is_ptcl=.false.)
+        call project%projinfo%set(1, 'projname', 'test_qsys_env_cut')
+        call project%compenv%new(1, is_ptcl=.false.)
+        call cline%set('qsys_name', 'local')
+        call project%update_compenv(cline)
+        call project%write(projfile)
+        params%prg             = 'qsys_env_cut'
+        params%projfile        = projfile
+        params%qsys_name       = 'local'
+        params%nparts          = 3
+        params%ncunits         = 3
+        params%nptcls          = 60
+        params%nthr            = 1
+        params%worker_priority = 'normal'
+        params%worker_server   = ''
+        ! rows 11 to 60 active; the sample every fifth active row of 11 to 40 and every row of 41 to 60, 26 in all
+        allocate(l_active(60), source=.false.)
+        l_active(11:60) = .true.
+        allocate(l_sample(60), source=.false.)
+        l_sample(41:60) = .true.
+        do i = 11, 40, 5
+            l_sample(i) = .true.
+        end do
+        call qenv%new(params, 3, exec_bin=string('simple_exec'), l_active=l_active)
+        call assert_true(allocated(qenv%parts), 'the environment holds a partition table')
+        if( .not. allocated(qenv%parts) ) return
+        counts = active_counts(l_sample, qenv%parts)
+        call assert_true(maxval(counts) - minval(counts) > 1, 'the first cut spreads the sample unevenly')
+        call qenv%cut_parts(l_sample)
+        counts = active_counts(l_sample, qenv%parts)
+        call assert_int(count(l_sample), sum(counts), 'the cut parts hold the whole sample')
+        call assert_true(maxval(counts) - minval(counts) <= 1, 'every part holds an even share of the sample')
+        call assert_int(1, qenv%parts(1,1), 'the first part starts at the first row')
+        call assert_int(60, qenv%parts(3,2), 'the last part ends at the last row')
+        call assert_true(all(qenv%parts(2:3,1) == qenv%parts(1:2,2) + 1), 'the ranges are contiguous and disjoint')
+        ! the controller holds the ranges by pointer: the commands it dispatches carry the new ones
+        call job_descr%new(4)
+        call job_descr%set('prg', 'refine3D')
+        do ipart = 1, 3
+            line = qenv%qscripts%assignment_line(job_descr, ipart, 0)
+            line = ' '//line%to_char()//' '
+            call assert_true(line%has_substr(string(' fromp='//int2str(qenv%parts(ipart,1))//' ')), &
+                &'part '//int2str(ipart)//' is dispatched from its new first row')
+            call assert_true(line%has_substr(string(' top='//int2str(qenv%parts(ipart,2))//' ')), &
+                &'part '//int2str(ipart)//' is dispatched to its new last row')
+        end do
+        ! the same sample again (a sticky stage) gives the same ranges
+        first_cut = qenv%parts
+        call qenv%cut_parts(l_sample)
+        call assert_true(all(qenv%parts == first_cut), 'the same sample gives the same ranges')
+        call job_descr%kill
+        call qenv%kill
+        call project%kill
+        call cline%kill
+        call del_file(projfile)
+    end subroutine test_cut_parts
 
     function active_counts( l_active, parts ) result( counts )
         logical, intent(in) :: l_active(:)

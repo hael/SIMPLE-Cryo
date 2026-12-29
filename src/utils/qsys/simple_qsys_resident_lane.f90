@@ -23,7 +23,7 @@ use simple_syslib,                 only: fd_set_cloexec, parent_watchdog_start, 
 implicit none
 
 public :: qsys_resident_lane, resident_job_handler, resident_rest_handler, in_resident_lane, resident_job_allocation
-public :: resident_job_exchange
+public :: resident_job_exchange, resident_job_times
 public :: declare_resident_part_finished
 public :: LANE_EXIT_OK, LANE_EXIT_USAGE, LANE_EXIT_CHANNEL
 private
@@ -35,7 +35,10 @@ integer, parameter :: LANE_EXIT_CHANNEL = 3 ! a truncated, malformed or unexpect
 ! the allocation record of the JOB this lane process runs: a part reaches its JOB only through its process
 character(len=:),    allocatable, save :: job_alloc
 ! whether the part of the JOB this lane process runs declared itself finished
-logical,             save              :: job_declared = .false.
+logical,             save              :: job_declared   = .false.
+! the monotonic times (ns) the JOB this lane process runs entered the lane and had its exchange adopted; -1 outside one
+integer(int64),      save              :: job_entry_ns   = -1_int64
+integer(int64),      save              :: job_adopted_ns = -1_int64
 ! the exchange of the JOB this lane process runs and the backing it maps for it; files outside such a JOB
 type(shared_memory), target, save      :: job_backing
 type(part_exchange), target, save      :: job_exchange
@@ -171,14 +174,18 @@ contains
             gpu_cached = -1_int64
             job_alloc    = job%get_allocation()
             job_declared = .false.
+            job_entry_ns = t_entry
             if( .not. job%command_fits() )then
                 job_status = RESIDENT_JOB_REJECTED
             else if( .not. adopt_job_exchange(job) )then
                 job_status = RESIDENT_JOB_NO_EXCHANGE
             else
+                job_adopted_ns = monotonic_ns()
                 call handler(job, job_status, gpu_active, gpu_cached)
                 if( job_status == RESIDENT_JOB_OK .and. .not. job_declared ) job_status = RESIDENT_JOB_UNDECLARED
             endif
+            job_entry_ns   = -1_int64
+            job_adopted_ns = -1_int64
             call job_exchange%kill()
             call job_backing%kill()
             deallocate(job_alloc)
@@ -242,6 +249,14 @@ contains
         call job_exchange%adopt(text, backing, ok)
         if( .not. ok ) call job_backing%kill()
     end function adopt_job_exchange
+
+    ! the monotonic times (ns) the JOB this lane process runs entered the lane and had its exchange adopted; -1 outside
+    ! one, and t_adopted -1 before the adoption
+    subroutine resident_job_times( t_entry, t_adopted )
+        integer(int64), intent(out) :: t_entry, t_adopted
+        t_entry   = job_entry_ns
+        t_adopted = job_adopted_ns
+    end subroutine resident_job_times
 
     ! the allocation record, as text, of the part this resident lane runs; blank outside a part or without one
     function resident_job_allocation() result( alloc )

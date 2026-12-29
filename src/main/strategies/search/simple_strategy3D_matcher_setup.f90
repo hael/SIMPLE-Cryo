@@ -51,6 +51,7 @@ contains
             self%t_tot     = self%t_startup
         endif
         call self%ensure_even_odd_partition()
+        if( self%ctrl%do_bench ) self%rt_halves = toc(self%t_startup)
         self%has_been_searched = .not. self%build%spproj%is_virgin_field(self%params%oritype)
         ! the band limit of the pass travels with its references (6.6): a Cartesian pass reads
         ! its reference volumes here, before an empty partition's sigma2 output needs it
@@ -64,14 +65,18 @@ contains
         else
             call adopt_reprojection_model_range(self%params, self%build)
         endif
+        if( self%ctrl%do_bench ) self%t_step = tic()
         call self%sample_particles_for_update
+        if( self%ctrl%do_bench ) self%rt_sample = toc(self%t_step)
     end subroutine new
 
     ! the batches, the references with their sigma2 and GPU form, the memoized terms and the search's per-thread state
     module subroutine prepare_references( self )
         class(strategy3D_matcher), target, intent(inout) :: self
+        if( self%ctrl%do_bench ) self%t_step = tic()
         call self%prepare_particles_batches
         if( self%ctrl%do_bench )then
+            self%rt_batches = toc(self%t_step)
             ! the Cartesian reference read is reported as reference preparation
             self%rt_startup = toc(self%t_startup) - self%rt_cart_refs
             self%rt_build_batch_ptcls = 0.0

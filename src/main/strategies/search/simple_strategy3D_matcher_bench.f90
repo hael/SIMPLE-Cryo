@@ -155,6 +155,9 @@ contains
         write(self%fnr,'(a)') ''
         write(self%fnr,'(a)') '*** TIMINGS (s) ***'
         write(self%fnr,'(a,1x,f0.3)') 'match3D startup/setup              :', self%rt_startup
+        write(self%fnr,'(a,1x,f0.3)') 'match3D startup halves check       :', self%rt_halves
+        write(self%fnr,'(a,1x,f0.3)') 'match3D startup sample             :', self%rt_sample
+        write(self%fnr,'(a,1x,f0.3)') 'match3D startup batches            :', self%rt_batches
         write(self%fnr,'(a,1x,f0.3)') 'match3D particle buffer fill       :', self%rt_fill
         write(self%fnr,'(a,1x,f0.3)') 'match3D particle reading           :', self%reads_srch%rt_read
         write(self%fnr,'(a,1x,f0.3)') 'match3D particle preparation       :', &
@@ -179,6 +182,16 @@ contains
             &((self%rt_startup + self%rt_fill + self%rt_build_batch_ptcls + self%rt_alloc_ptcl_imgs + self%rt_prep_refs + self%rt_cart_refs + &
             &  self%rt_memoize_refs + self%rt_prep_orisrch + self%rt_fill_tab + self%rt_assign + self%rt_align + self%rt_projio + self%rt_rec + &
             &  self%rt_sigma2_write) / self%rt_tot) * 100.
+        if( self%l_setup )then
+            write(self%fnr,'(a)') ''
+            write(self%fnr,'(a)') '*** BEFORE THE PASS (s) ***'
+            write(self%fnr,'(a,1x,f0.3)') 'match3D lane exchange adoption     :', self%setup_secs(1)
+            write(self%fnr,'(a,1x,f0.3)') 'match3D lane command line          :', self%setup_secs(2)
+            write(self%fnr,'(a,1x,f0.3)') 'match3D worker parameters          :', self%setup_secs(3)
+            write(self%fnr,'(a,1x,f0.3)') 'match3D worker project read        :', self%setup_secs(4)
+            write(self%fnr,'(a,1x,f0.3)') 'match3D worker general toolbox     :', self%setup_secs(5)
+            write(self%fnr,'(a,1x,f0.3)') 'match3D worker 3D toolbox          :', self%setup_secs(6)
+        endif
         write(self%fnr,'(a)') ''
         write(self%fnr,'(a)') '*** THREAD-SECONDS (summed over threads; not wall time) ***'
         write(self%fnr,'(a,1x,f0.3)') 'match3D search                     :', self%ts_search

@@ -933,7 +933,13 @@ contains
         integer,          allocatable :: members_frz(:)                 ! its membership: state per frozen-project row, 0 outside
         character(len=*), parameter   :: ADDON_DIAG_DIR  = 'addon_diag' ! addon_diag=yes: the cohort-only map
         character(len=*), parameter   :: FROZEN_COPY_DIR = 'frozen'     ! the frozen project's copy
-        real(dp),         allocatable :: stage_seconds(:)
+        ! a stage's steps in the record, by index into its step names (write_solve3D_benchmark); 8 to 12 are stage 1's
+        ! with several starts
+        integer,  parameter   :: NSTAGE_STEPS = 12, STEP_CLINE = 1, STEP_RUN = 2, STEP_VOLUMES = 3, STEP_STATES = 4
+        integer,  parameter   :: STEP_READS = 5, STEP_REPROJ = 6, STEP_GUI = 7, STEP_STARTS_SETUP = 8
+        integer,  parameter   :: STEP_STARTS_SCORE = 9, STEP_STAGE_REC = 10, STEP_LOWPASS = 11, STEP_STARTS_END = 12
+        real(dp), allocatable :: stage_seconds(:)
+        real(dp), allocatable :: stage_steps(:,:)
         type(solve3D_manifest)  :: man_addon
         type(project_superset)  :: superset
         type(sp_project)        :: spproj_frz
@@ -942,7 +948,7 @@ contains
         type(string)            :: carry_ctx_fname, carry_bundle_fname, carry_members_fname, frozen_bundle_dir
         type(carried_bundle)    :: bundle_frz ! the frozen run's carried bundle (carried route)
         logical                 :: l_addon, l_cohort_chain_seeded, l_carried
-        integer(timer_int_kind) :: t_tot, t_phase, t_stage
+        integer(timer_int_kind) :: t_tot, t_phase, t_stage, t_step
         real(dp)                :: rt_setup, rt_start, rt_register, rt_final, rt_epilogue, rt_tot
         if( cline%defined('mskfile') ) THROW_HARD(mskfile_program_refusal('solve3D', .false., .false.))
         call check_plan_keys(cline)
@@ -1414,6 +1420,7 @@ contains
         call print_states(params, 0)
         l_sticky_prev = .false.
         allocate(stage_seconds(start_stage:nstages_refine3D))
+        allocate(stage_steps(NSTAGE_STEPS, start_stage:nstages_refine3D), source=0._dp)
         do istage = start_stage, nstages_refine3D
             ! solve3D_addon: the cohort's random poses are registered against
             ! the frozen references before the stage proper
@@ -1423,6 +1430,7 @@ contains
                 if( L_BENCH_GLOB ) rt_register = toc(t_phase)
             endif
             t_stage = clock_count()
+            if( L_BENCH_GLOB ) t_step = tic()
             ! Preparation of command line for refinement
             if( l_addon )then
                 call set_cline_refine3D(params, istage, start_stage, l_cavgs=.false., addon=addon_ctx)
@@ -1453,23 +1461,44 @@ contains
             call release_sticky_subset(spproj, params%projfile, l_sticky_prev)
             ! Executing the refinement with the above settings
             call flush(logfhandle)
+            if( L_BENCH_GLOB ) stage_steps(STEP_CLINE, istage) = toc(t_step)
             if( params%nstarts > 1 .and. istage == 1 )then
                 call exec_stage1_starts
             else
+                if( L_BENCH_GLOB ) t_step = tic()
                 call exec_refine3D(xrefine3D)
+                if( L_BENCH_GLOB )then
+                    stage_steps(STEP_RUN, istage) = toc(t_step)
+                    t_step = tic()
+                endif
                 call save_stage_volumes(params, istage, cline_refine3D%get_iarg('endit'), initializer=.false.)
+                if( L_BENCH_GLOB ) stage_steps(STEP_VOLUMES, istage) = toc(t_step)
             endif
+            if( L_BENCH_GLOB ) t_step = tic()
             call print_states(params, istage)
             ! Symmetrization
             if( istage == solve3D_symsrch_stage(l_srch4symaxis) )then
                 call symmetrize(params, istage, spproj, params%projfile, xrec3D)
             endif
+            if( L_BENCH_GLOB )then
+                stage_steps(STEP_STATES, istage) = toc(t_step)
+                t_step = tic()
+            endif
             ! update GUI
             call spproj%read_segment('cls3D',  params%projfile)
             call spproj%read_segment('ptcl3D', params%projfile)
             call spproj%read_segment('out',    params%projfile)
+            if( L_BENCH_GLOB )then
+                stage_steps(STEP_READS, istage) = toc(t_step)
+                t_step = tic()
+            endif
             call gen_ortho_reprojs4viz(params, spproj)
+            if( L_BENCH_GLOB )then
+                stage_steps(STEP_REPROJ, istage) = toc(t_step)
+                t_step = tic()
+            endif
             call gui_comm%add_metadata(spproj, oritype='cls3D', stage=istage)
+            if( L_BENCH_GLOB ) stage_steps(STEP_GUI, istage) = toc(t_step)
             stage_seconds(istage) = clock_seconds_since(t_stage)
             write(logfhandle,'(A,I0,A,F0.2)') '>>> SOLVE3D PARTICLE STAGE ', istage, ' WALL TIME (s): ', stage_seconds(istage)
             call flush(logfhandle)
@@ -1529,7 +1558,10 @@ contains
 
         subroutine write_solve3D_benchmark
             use simple_bench_io, only: open_bench_report
-            integer  :: fnr, s
+            character(len=*), parameter :: STEP_NAMES(NSTAGE_STEPS) = [character(len=36) :: 'command line', 'refine3D run',&
+                &'stage volumes', 'states and symmetry', 'project reads', 'display reprojections', 'GUI', 'starts set-up',&
+                &'starts scoring and adoption', 'reconstruction from the stage poses', 'low-pass volume', 'starts folders']
+            integer  :: fnr, s, i
             real(dp) :: rt_stages
             if( .not. L_BENCH_GLOB ) return
             rt_tot    = toc(t_tot)
@@ -1558,6 +1590,14 @@ contains
             write(fnr,'(/,a)') '*** PARTICLE STAGE WALL TIMES (s) ***'
             do s = start_stage, nstages_refine3D
                 write(fnr,'(a,i0,a,f0.2)') 'solve3D particle stage ', s, ' : ', stage_seconds(s)
+            enddo
+            ! every stage's steps; stage 1 with several starts also the starts' set-up, scoring and what follows them
+            write(fnr,'(/,a)') '*** PARTICLE STAGE STEPS (s) ***'
+            do s = start_stage, nstages_refine3D
+                do i = 1, NSTAGE_STEPS
+                    if( i >= STEP_STARTS_SETUP .and. .not. (params%nstarts > 1 .and. s == 1) ) cycle
+                    write(fnr,'(a,i0,a,a,a,f0.2)') 'solve3D stage ', s, ' ', trim(STEP_NAMES(i)), ' : ', stage_steps(i,s)
+                enddo
             enddo
             call fclose(fnr)
         end subroutine write_solve3D_benchmark
@@ -2297,10 +2337,12 @@ contains
         subroutine exec_stage1_starts
             use simple_vol_pproc_policy, only: write_lowpass_volume
             type(solve3D_starts), allocatable :: starts
-            type(string)  :: volume
-            type(cmdline) :: cline_noise
-            real          :: smpd1, lp1
-            integer       :: istart
+            type(string)            :: volume
+            type(cmdline)           :: cline_noise
+            real                    :: smpd1, lp1
+            integer                 :: istart
+            integer(timer_int_kind) :: t_start1
+            if( L_BENCH_GLOB ) t_start1 = tic()
             allocate(starts)
             call starts%new(params%nstarts, params%projfile)
             smpd1 = solve3D_stage_smpd_crop(params, 1)
@@ -2318,22 +2360,47 @@ contains
                 call starts%leave
             enddo
             call cline_noise%kill
+            if( L_BENCH_GLOB )then
+                stage_steps(STEP_STARTS_SETUP, 1) = toc(t_start1)
+                t_start1 = tic()
+            endif
             call starts%run(xrefine3D)
+            if( L_BENCH_GLOB )then
+                stage_steps(STEP_RUN, 1) = toc(t_start1)
+                t_start1 = tic()
+            endif
             call starts%score(lp1, params%mskdiam, params%smpd, trim(params%pgrp_start))
             call starts%adopt(cline_refine3D)
             call starts%write_report
+            if( L_BENCH_GLOB )then
+                stage_steps(STEP_STARTS_SCORE, 1) = toc(t_start1)
+                t_start1 = tic()
+            endif
             ! the snapshot validates the continuing start's reference set, which records its files' contents:
             ! it is taken before they are rebuilt
             call save_stage_volumes(params, 1, cline_refine3D%get_iarg('endit'), initializer=.false.)
+            if( L_BENCH_GLOB )then
+                stage_steps(STEP_VOLUMES, 1) = toc(t_start1)
+                t_start1 = tic()
+            endif
             call rec_stage_poses(params, 1, params%projfile, xrec3D, params%pgrp_start)
+            if( L_BENCH_GLOB )then
+                stage_steps(STEP_STAGE_REC, 1) = toc(t_start1)
+                t_start1 = tic()
+            endif
             volume = refine3D_state_vol_fname(1)
             call inject_refine3D_volume(params, 1, volume)
             call write_lowpass_volume(volume, lp1, refine3D_state_vol_fbody(1)//'_stage01'//PPROC_SUFFIX//MRC_EXT, &
                 &params%smpd, box=params%box)
+            if( L_BENCH_GLOB )then
+                stage_steps(STEP_LOWPASS, 1) = toc(t_start1)
+                t_start1 = tic()
+            endif
             call starts%remove_dirs
             call starts%kill
             deallocate(starts)
             call volume%kill
+            if( L_BENCH_GLOB ) stage_steps(STEP_STARTS_END, 1) = toc(t_start1)
         end subroutine exec_stage1_starts
 
         ! One sigma2 seed for every start: made before the run directory is copied for each, so no start seeds its own.

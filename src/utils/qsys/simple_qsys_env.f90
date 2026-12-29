@@ -52,6 +52,7 @@ type :: qsys_env
     logical,             private              :: l_resident      = .false. ! the parts run on resident lanes (the local queue)
   contains
     procedure :: new
+    procedure :: cut_parts
     procedure :: exists
     procedure :: gen_script
     procedure :: gen_scripts_and_schedule_jobs
@@ -353,6 +354,17 @@ contains
         end subroutine standard_exec_path
 
     end subroutine new
+
+    ! the parts cut again, over the particles of l_mask (split_mode even), in place: a controller holds the ranges by
+    ! pointer and reads them at dispatch. Contiguous, disjoint and complete, each with an even share of the mask
+    subroutine cut_parts( self, l_mask )
+        class(qsys_env), intent(inout) :: self
+        logical,         intent(in)    :: l_mask(:)
+        if( .not. allocated(self%parts) ) THROW_HARD('no partition to cut; cut_parts')
+        if( size(self%parts,1) /= self%nparts ) THROW_HARD('the parts are not a partition of the particles; cut_parts')
+        if( size(l_mask) /= self%parts(self%nparts,2) ) THROW_HARD('mask does not match the particle count; cut_parts')
+        self%parts(:,:) = split_nobjs_active(l_mask, self%nparts)
+    end subroutine cut_parts
 
     ! Callback invoked by qsys_ctrl when the worker server requests warm-up.
     subroutine persistent_worker_warmup_callback( worker_ids, n_worker_ids )

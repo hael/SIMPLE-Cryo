@@ -2076,13 +2076,17 @@ contains
         use simple_core_module_api
         use simple_strategy3D_matcher, only: refine3D_exec
         use simple_refine3D_strategy,  only: run_refine3D_state_assembly, run_refine3D_lane_close
-        use simple_qsys_resident_lane, only: in_resident_lane
+        use simple_qsys_resident_lane, only: in_resident_lane, resident_job_times
+        use simple_syslib,             only: monotonic_ns
         class(commander_refine3D_distr_worker), intent(inout) :: self
         class(cmdline),                         intent(inout) :: cline
         type(parameters) :: params
         type(builder)    :: build
+        integer(int64)   :: t_worker, t_entry, t_adopted
+        real(dp)         :: setup_secs(6)
         logical          :: converged
         logical          :: l_write_partial_recs
+        t_worker = monotonic_ns()
         ! a resident lane's JOB without a part is a state's assembly, or with no state either the stage's end for the lane
         if( .not. cline%defined('part') .and. in_resident_lane() )then
             if( cline%defined('state') )then
@@ -2096,12 +2100,19 @@ contains
         if( .not. cline%defined('part')    ) THROW_HARD('PART must be defined for distributed worker execution')
         if( .not. cline%defined('outfile') ) THROW_HARD('OUTFILE must be defined for distributed worker execution')
         ! Worker needs the alignment toolboxes
-        call build%init_params_and_build_strategy3D_tbox(cline, params)
+        call build%init_params_and_build_strategy3D_tbox(cline, params, seconds=setup_secs(3:6))
+        ! what came before the pass, for its record: on a resident lane the JOB's exchange and command line
+        setup_secs(1:2) = 0._dp
+        call resident_job_times(t_entry, t_adopted)
+        if( t_adopted >= t_entry .and. t_entry >= 0_int64 )then
+            setup_secs(1) = real(t_adopted - t_entry, dp) * 1.e-9_dp
+            setup_secs(2) = real(t_worker  - t_adopted, dp) * 1.e-9_dp
+        endif
         if( params%which_iter < 1 ) params%which_iter = max(1, params%startit)
         if( .not. cline%defined('extr_iter') ) params%extr_iter = params%which_iter
         call cline%set('which_iter', int2str(params%which_iter))
         l_write_partial_recs = trim(params%volrec) .eq. 'yes'
-        call refine3D_exec(params, build, cline, params%which_iter, converged, l_write_partial_recs)
+        call refine3D_exec(params, build, cline, params%which_iter, converged, l_write_partial_recs, setup_secs=setup_secs)
         call build%kill_strategy3D_tbox
         call build%kill_general_tbox
     end subroutine exec_refine3D_distr_worker
