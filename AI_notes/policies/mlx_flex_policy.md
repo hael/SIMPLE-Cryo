@@ -86,7 +86,9 @@ disables the insertion pair. A refused solver leaves insertion available.
 Before the first batch of each lattice, check the actual rank, packed slots,
 box, batch and sampling extents. A stage refused for size can be reconsidered
 on a later lattice. Use remaining resident room and the individual buffer limit.
-A negative limit means unknown. The matcher's batch cap does not bound the fit.
+A negative limit means unknown, as on every CUDA card: the memory share then
+bounds the fit alone, in the plan as in the pass. An unknown device size admits
+no lane. The matcher's batch cap does not bound the fit.
 
 - `flex_insert_fit` accounts for both slots, their running sums and tiles.
 - `flex_estep_fit` accounts for the resident models and scratch. Check sample

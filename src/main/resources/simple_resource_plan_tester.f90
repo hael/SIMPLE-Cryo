@@ -92,6 +92,18 @@ contains
         call plan_flex(params,allowed,pinds,eo,20,4,0,plan,worker,master)
         call assert_true(plan%fits() .and. plan%on_gpu() .and. master%device_bytes(500)>0, &
             &'rank twenty FLEX workers and master fit a discrete 24 GB card')
+        ! CUDA reports no buffer limit: the card's memory alone decides, as for a limit of the whole card
+        call described%new_described(24,192*GB,0_int64,1,24*GB,.false.,buffer=24*GB)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        i = plan%lanes()
+        call described%new_described(24,192*GB,0_int64,1,24*GB,.false.)
+        call allowed%new(described,0,-1)
+        call assert_true(allowed%largest_buffer_bytes()<0,'described card without a buffer limit')
+        call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%on_gpu() .and. master%device_bytes(500)>0, &
+            &'strict FLEX plans a card without a buffer limit')
+        call assert_int(i,plan%lanes(),'an unknown buffer limit adds no lanes')
         call allowed%new(described,0,0)
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_false(plan%fits(),'strict FLEX refuses when ngpus is zero')
@@ -232,7 +244,8 @@ contains
                 call assert_true(.not. flex_device_fits(gpu,biggest,card-1,biggest,2,unified),'device one byte short')
                 call assert_true(.not. flex_device_fits(gpu,biggest,card,biggest-1,2,unified),'buffer one byte short')
                 call assert_true(.not. flex_device_fits(gpu,biggest,-1_int64,biggest,2,unified),'unknown device')
-                call assert_true(.not. flex_device_fits(gpu,biggest,card,-1_int64,2,unified),'unknown allocation limit')
+                call assert_true(flex_device_fits(gpu,biggest,card,-1_int64,2,unified),'no separate buffer limit')
+                call assert_true(.not. flex_device_fits(gpu,biggest,card-1,-1_int64,2,unified),'device one byte short, no buffer limit')
                 call make_case(24,192*GB,0_int64,1,card,unified,0,-1,allowed,cpu,master)
                 call plan%new(allowed,2,cpu,gpu,master,1.,1.,7,.true.,team=12,batch_capacity=MAXIMGBATCHSZ)
                 call assert_true(plan%fits(),'two FLEX lanes fit exactly')

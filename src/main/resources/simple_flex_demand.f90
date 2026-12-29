@@ -91,7 +91,7 @@ contains
         type(flex_round_shape) :: shape, base
         type(demand)           :: d
         integer                :: n, team, halves(2), rows(2), band(2), split, i, box, nrows, nfirst, nlast
-        integer(int64)         :: largest, paired, device_peak, buffer_peak, solve_peak, solve_buffer, solve_room
+        integer(int64)         :: largest, paired, device_peak, buffer_peak, solve_peak, solve_room
         real                   :: smpd
         logical                :: ok, gpu, solve_ok, strict
         character(len=:), allocatable :: why
@@ -141,10 +141,9 @@ contains
             ! The same full-band bound covers both halves, the merge and the joint fit.
             solve_room = gpu_share_bytes(allowed%device_bytes(),1,allowed%shares_host())
             call flex_solve_fit(base%crop,rank,base%fit(1)%slots,solve_room,allowed%largest_buffer_bytes(), &
-                &solve_ok,solve_peak,solve_buffer)
+                &solve_ok,solve_peak)
             solve_peak = byte_sum(solve_peak,gpu_cache_cap(solve_peak))
-            solve_ok = solve_ok .and. solve_buffer > 0 .and. allowed%largest_buffer_bytes() > 0 .and. &
-                &byte_charge(RES_SAFETY_FLEX_MASTER,solve_peak) <= solve_room
+            solve_ok = solve_ok .and. byte_charge(RES_SAFETY_FLEX_MASTER,solve_peak) <= solve_room
             if( strict .and. .not.solve_ok )then
                 call plan%refuse(PLAN_NO_MEMORY,'mlx=yes master solve exceeds device, buffer or index limit')
                 return
@@ -285,7 +284,8 @@ contains
         call delivery%kill
     end function assembly_bytes
 
-    ! One limit per process and one per allocation. Unknown limits cannot admit more lanes.
+    ! One limit per process and one per allocation. A negative allocation limit is none (CUDA reports
+    ! none): the process's share, which holds its largest buffer, then bounds the lanes alone.
     logical function flex_device_fits( d, largest, device, buffer, lanes, unified )
         type(demand),   intent(in) :: d
         integer(int64), intent(in) :: largest, device, buffer
@@ -293,7 +293,8 @@ contains
         logical,        intent(in) :: unified
         integer(int64) :: n
         flex_device_fits = .false.
-        if( lanes < 1 .or. min(largest,device,buffer) < 1 .or. largest > buffer ) return
+        if( lanes < 1 .or. min(largest,device) < 1 ) return
+        if( buffer >= 0 .and. largest > buffer ) return
         n = d%device_bytes(MAXIMGBATCHSZ)
         if( n < largest ) return
         flex_device_fits = byte_sum(n,gpu_cache_cap(n)) <= gpu_share_bytes(device,lanes,unified)

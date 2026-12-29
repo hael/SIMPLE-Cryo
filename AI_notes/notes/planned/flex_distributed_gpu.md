@@ -208,7 +208,7 @@ borrows the latent arrays. Count their storage once and their file traffic separ
 | Master after DONE | Ordered part reader, packed copies, merge and PCG workspace via `flex_solve_fit`, then embedding, state inference and publication peaks |
 
 Use `gpu_share_bytes`, `gpu_runtime_reserve`, `gpu_cache_cap` and largest-buffer tests. No matcher work cap
-for resident sums. A negative limit means unknown. Never infer additional safe lanes from an unknown size.
+for resident sums. A negative buffer limit means none (CUDA): the memory share alone bounds the lanes. An unknown device size admits none.
 Separate overlapping allocations from successive peaks. Emit `RESOURCES` master and part records
 alongside FLEX timings, keyed by stage, iteration, part and PID. Include setup, list building, uploads,
 waits, write, barrier, fold and cleanup. Check every size at two shapes against actual storage.
@@ -547,7 +547,8 @@ provides dimensions and storage counts. The planner lives in `simple_flex_demand
 For Phase 2, supply the same dimensions **before** dispatch and use
 `batch_capacity=MAXIMGBATCHSZ` for both roles. Preserve the actual per-role team.
 Require a successful demand for each interval and check the largest allocation and
-per-process share separately. Unknown limits cannot justify additional GPU lanes.
+per-process share separately. An unknown device size admits no GPU lane. An unknown buffer limit
+leaves the share as the bound (corrected 2026-12-29: refusing it stopped every CUDA card).
 
 - Worker banks use the globally selected direction count. Packed and expanded host
   sums include both halves. The batch holds 500 slots even for a seven-row shard.
