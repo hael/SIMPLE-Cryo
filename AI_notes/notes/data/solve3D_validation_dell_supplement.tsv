@@ -1,0 +1,15 @@
+data set	particles	symmetry	box (px)	pixel (A)	options	CPU agreement	CPU resolution (A)	CPU time (min)	GPU agreement	GPU resolution (A)	GPU time (min)	speed-up	peak host memory (GiB)	peak GPU memory (GiB)
+streptavidin	5990	D2	128	1.072	defaults	0.934	2.92	10.5	0.897	2.74	5.5	1.90	8.0	4.4
+streptavidin	5990	D2	128	1.072	automsk=nu envfsc=yes	0.931	2.74	10.8	0.895	2.74	5.3	2.04	8.0	4.1
+β-galactosidase	4747	D2	256	1.275	defaults	0.997	3.47	10.8	0.995	3.47	6.2	1.73	14.2	11.4
+β-galactosidase	4747	D2	256	1.275	automsk=nu envfsc=yes	0.996	3.40	10.8	0.996	3.40	6.1	1.76	13.3	12.3
+PfCRT	16787	C1	300	1.035	defaults	0.855	3.98	40.8	0.814	4.03	18.6	2.20	14.2	12.9
+PfCRT	16787	C1	300	1.035	automsk=nu envfsc=yes	0.876	3.83	38.8	0.875	3.79	22.1	1.76	15.5	13.2
+embb	47116	C1	256	1.000	defaults	0.927	3.51	31.0	0.927	3.51	16.1	1.93	12.1	11.5
+embb	47116	C1	256	1.000	automsk=nu envfsc=yes	0.930	3.51	29.4	0.928	3.46	15.7	1.87	12.6	12.4
+exp_gate	97943	C1	288	0.822	defaults	0.940	3.43	31.6	0.935	3.48	18.9	1.68	13.2	13.3
+exp_gate	97943	C1	288	0.822	automsk=nu envfsc=yes	0.940	3.48	32.4	0.935	3.48	19.1	1.70	14.1	11.9
+msp1	126584	C1	288	1.073	defaults	0.968	3.36	40.7	0.967	3.36	24.4	1.67	13.0	12.1
+msp1	126584	C1	288	1.073	automsk=nu envfsc=yes	0.967	3.36	41.8	0.966	3.36	25.4	1.64	14.8	12.7
+apoferritin	200004	O	308	0.693	defaults	0.957	2.11	31.8	0.956	2.11	18.7	1.70	17.3	14.1
+apoferritin	200004	O	308	0.693	automsk=nu envfsc=yes	0.957	2.16	32.1	0.955	2.16	19.0	1.69	16.9	13.4

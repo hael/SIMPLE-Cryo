@@ -38,6 +38,9 @@ column is the card's peak memory over both GPU arms, in MiB.
 The host's peak was 17.7 GB (`ApoF_valid`, `cpu`). The 28 runs took 10.2 h. The CPU rows repeat `base3`'s seed 1
 to the last digit: the commits between the two builds do not change the host's route.
 
+The machine's specification and this table laid out for a paper's supplementary information, with the speed-up
+of the GPU route, are in `../data/solve3D_validation_dell_supplement.md` (and `.tsv`).
+
 Build and gate of `fafbaf592` on the dell (gfortran 15.3 of Pixi), Release and Debug: static gate passes, fast
 gate 15 of 15, `unit_reconstruction`, `unit_cart_align3D`, `unit_core`, `unit_pftc_align2D3D`, `unit_project`,
 `unit_heterogeneity` and `unit_parallel` pass. `gpu_route mlx=yes` fails one assertion of 3574 in both ("volume:
