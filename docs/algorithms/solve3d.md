@@ -196,11 +196,13 @@ T_g &= \text{samples rotated by }M_g R_{\mathrm{axis}},
 $$
 
 over 1000 spiral directions on the northern hemisphere at a low-pass of at
-least 12 A. For the 10 best directions the rotation about the axis is then
-scanned in steps of 5 degrees, unless the group is cyclic and does not depend
-on it, and all three angles are refined in steps that start at 4 degrees and
-are halved whenever no step improves the score, down to 0.05 degrees. The
-search draws no random numbers, so one map always gives the same frame.
+least 12 A. Each direction is scored at every rotation about the axis in
+steps of 5 degrees, unless the group is cyclic and does not depend on that
+rotation, so that every frame the group can take lies within a few degrees of
+a scored one. From the 10 best directions, each at its best rotation, all
+three angles are refined in steps that start at 4 degrees and are halved
+whenever no step improves the score, down to 0.05 degrees. The search draws
+no random numbers, so one map always gives the same frame.
 The map is symmetrized by averaging its mates in the found frame, the
 orientations are transformed into that frame and reduced to the asymmetric
 unit, and a symmetric reconstruction becomes the next reference. In

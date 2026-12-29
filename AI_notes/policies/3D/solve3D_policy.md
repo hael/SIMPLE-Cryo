@@ -960,12 +960,18 @@ class Fourier ring correlations of very few particles) once left the band empty,
 stopped on undefined scores; the polar volume correlator now refuses a band
 without a shell above the origin (2026-10-15).
 
-The search is deterministic. A spiral grid of axis directions is scored
-without rotation about the axis; for the ten best directions that rotation
-is scanned (not for a cyclic group, which does not depend on it) and the
-three angles are refined by steps that are halved when none improves the
-score. It draws no random numbers, so a map gives the same frame on any
-number of threads (`unit_reconstruction`, suite `symmetry_axis_search`).
+The search is deterministic. A spiral grid of axis directions is scored at
+every rotation about the axis, in steps of 5 degrees over one period of the
+group's own rotations about z; a cyclic group does not depend on that
+rotation and is scored once per direction. The ten best directions start,
+each from its best rotation, a refinement of the three angles by steps that
+are halved when none improves the score. No direction is ranked by its score
+at one rotation: for a group with several kinds of axes that score says
+little about the direction's best, and the ten best can then all lead to the
+frame of a subgroup. It draws no random numbers, so a map gives the same
+frame on any number of threads (`unit_reconstruction`, suite
+`symmetry_axis_search`; `lib_reconstruction`, suite `symmetry_axis_frames`,
+holds the frame that a ranking at one rotation misses).
 
 `symmetrize_map` then logs how far the map in the found frame agrees with
 its symmetry mates (`SYMMETRY AGREEMENT`): the mean FSC of the map with its

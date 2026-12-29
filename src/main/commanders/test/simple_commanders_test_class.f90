@@ -108,7 +108,7 @@ use simple_project_superset_tester,           only: run_all_project_superset_tes
 use simple_solve3D_addon_report_tester,       only: run_all_solve3D_addon_report_tests
 use simple_volpair_metrics_tester,            only: run_all_volpair_metrics_tests
 use simple_test_mask_metrics_fixture_tester,  only: run_all_mask_metrics_tests
-use simple_volpft_symsrch,                    only: run_all_volpft_symsrch_tests
+use simple_volpft_symsrch,                    only: run_all_volpft_symsrch_tests, run_all_volpft_symsrch_lib_tests
 use simple_symanalyzer,                       only: run_all_symanalyzer_tests
 use simple_fsc_tester,                        only: run_all_fsc_tests
 use simple_halfmap_diagnostics_tester,        only: run_all_halfmap_diagnostics_tests
@@ -792,6 +792,7 @@ contains
         call add_suite(s, n, 'wave projector teams',  run_all_wave_projector_lib_tests)
         call add_suite(s, n, 'dose series exposure errors', run_all_dose_series_lib_tests)
         call add_suite(s, n, 'batch accumulation teams', run_all_reconstructor_lib_tests)
+        call add_suite(s, n, 'symmetry axis frames',     run_all_volpft_symsrch_lib_tests)
     end subroutine suites_lib_reconstruction
 
     subroutine add_suite( s, n, name, proc, with_arg )

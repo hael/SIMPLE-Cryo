@@ -3,14 +3,32 @@ submodule (simple_volpft_symsrch) simple_volpft_symsrch_tester
 use simple_test_utils, only: assert_int, assert_real, assert_true
 implicit none
 
+! blob centres in pixels in the frame of the group, at five radii and off every axis
+real, parameter :: OFF_AXIS(3,5)   = reshape([9.,2.,3., -3.,7.,5., 4.,-6.,8., 2.,3.,-11., -7.,-4.,-2.], [3,5])
+! a blob on a fourfold axis of o, which the group carries onto an octahedron, and one off every axis
+real, parameter :: OCTAHEDRON(3,2) = reshape([11.,0.,0., 9.,2.,3.], [3,2])
+! Euler angles of a frame far from the grid's frames, and of one of o that is missed when the grid ranks its
+! directions at one angle about the axis
+real, parameter :: FAR_FRAME(3) = [37., 58., 11.], MISSED_FRAME(3) = [48., 137., 312.]
+! low-pass limits in A: the coarse one keeps a search short that scans the angle about the axis on every direction
+real, parameter :: LP_FINE = 10., LP_COARSE = 24.
+
 contains
 
+    ! the fast gate: the cyclic search on one thread and a team, and a team's search of a group that scans the angle
     module subroutine run_all_volpft_symsrch_tests()
         write(*,'(A)') '**** running all symmetry-axis candidate tests ****'
         call test_distinct_scored_candidates()
-        call test_refined_frame('d2')
-        call test_refined_frame('c3')
+        call test_refined_frame('c3', OFF_AXIS, FAR_FRAME, LP_FINE, .true.)
+        call test_refined_frame('d2', OFF_AXIS, FAR_FRAME, LP_COARSE, .false.)
     end subroutine run_all_volpft_symsrch_tests
+
+    ! the library tier: groups whose grid scans the angle about the axis, at the fine band, on one thread and a team
+    module subroutine run_all_volpft_symsrch_lib_tests()
+        write(*,'(A)') '**** running all symmetry-axis frame tests ****'
+        call test_refined_frame('d2', OFF_AXIS, FAR_FRAME, LP_FINE, .true.)
+        call test_refined_frame('o', OCTAHEDRON, MISSED_FRAME, LP_FINE, .true.)
+    end subroutine run_all_volpft_symsrch_lib_tests
 
     subroutine test_distinct_scored_candidates()
         integer, parameter :: NAXES = 24, NSCORED = 20
@@ -48,39 +66,37 @@ contains
         deallocate(espace, candidates, ranked)
     end subroutine test_distinct_scored_candidates
 
-    ! A volume of Gaussian blobs with the symmetry of pgrp in a known frame, far from the grid's frames. The search
-    ! has to return a frame in which the group's operations carry the blobs onto each other, and the same frame
-    ! on one thread as on a team
-    subroutine test_refined_frame( pgrp )
+    ! A volume of Gaussian blobs with the symmetry of pgrp in a known frame. A team of four has to return a frame in
+    ! which the group's operations carry the blobs onto each other, and with l_serial one thread the same frame
+    subroutine test_refined_frame( pgrp, centres, frame_eul, lp, l_serial )
         use simple_projector, only: projector
         !$ use omp_lib,       only: omp_get_max_threads, omp_set_num_threads
         character(len=*), intent(in) :: pgrp
-        integer, parameter :: BOX = 48, NBLOBS = 5
-        real,    parameter :: SMPD = 2., SIGMA = 1.8, HP = 40., LP = 10.
+        real,             intent(in) :: centres(:,:), frame_eul(3), lp
+        logical,          intent(in) :: l_serial
+        integer, parameter :: BOX = 48
+        real,    parameter :: SMPD = 2., SIGMA = 1.8, HP = 40.
         ! pixels: a quarter of a degree at the outermost blob
-        real, parameter :: MAXDISP = 0.05
-        ! blob centres in pixels in the frame of the group, at five radii and off every axis
-        real,             parameter   :: CENTRES(3,NBLOBS) = reshape([9.,2.,3., -3.,7.,5., 4.,-6.,8., 2.,3.,-11., -7.,-4.,-2.],&
-            &[3,NBLOBS])
-        real,             parameter   :: FRAME_EUL(3) = [37., 58., 11.]
+        real,             parameter   :: MAXDISP = 0.05
         class(projector), allocatable :: vol
         real,             allocatable :: pos(:,:), ops(:,:,:)
         real,             pointer     :: rmat_ptr(:,:,:)
         type(sym) :: symobj
         type(ori) :: o, symaxis
         real      :: frame(3,3), found(3,3), x(3), eul_serial(3), eul_team(3), disp
-        integer   :: nops, isym, iblob, npos, i, j, k, ipos, previous
+        integer   :: nops, nblobs, isym, iblob, npos, i, j, k, ipos, previous
         write(*,'(A)') 'test_refined_frame '//pgrp
         call symobj%new(pgrp)
-        nops = symobj%get_nsym()
-        npos = nops * NBLOBS
+        nops   = symobj%get_nsym()
+        nblobs = size(centres, 2)
+        npos   = nops * nblobs
         allocate(ops(3,3,nops), pos(3,npos))
-        frame = euler2m(FRAME_EUL)
+        frame = euler2m(frame_eul)
         do isym = 1, nops
             call symobj%get_symori(isym, o)
             ops(:,:,isym) = o%get_mat()
-            do iblob = 1, NBLOBS
-                pos(:,(isym-1)*NBLOBS+iblob) = matmul(transpose(frame), matmul(ops(:,:,isym), CENTRES(:,iblob)))
+            do iblob = 1, nblobs
+                pos(:,(isym-1)*nblobs+iblob) = matmul(transpose(frame), matmul(ops(:,:,isym), centres(:,iblob)))
             enddo
         enddo
         allocate(vol)
@@ -100,14 +116,18 @@ contains
         previous = 1
         !$ previous = omp_get_max_threads()
         !$ call omp_set_num_threads(1)
-        call volpft_symsrch_init(vol, pgrp, HP, LP)
-        call volpft_srch4symaxis(symaxis)
-        eul_serial = symaxis%get_euler()
+        call volpft_symsrch_init(vol, pgrp, HP, lp)
+        if( l_serial )then
+            call volpft_srch4symaxis(symaxis)
+            eul_serial = symaxis%get_euler()
+        endif
         !$ call omp_set_num_threads(4)
         call volpft_srch4symaxis(symaxis)
         eul_team = symaxis%get_euler()
         !$ call omp_set_num_threads(previous)
-        call assert_true(all(eul_serial == eul_team), pgrp//': a team of four finds the frame one thread finds')
+        if( l_serial )then
+            call assert_true(all(eul_serial == eul_team), pgrp//': a team of four finds the frame one thread finds')
+        endif
         found = symaxis%get_mat()
         ! the frame's sense is a convention of the search: one of the two has to carry the blobs onto each other
         disp = min(frame_displacement(found), frame_displacement(transpose(found)))
