@@ -15,13 +15,13 @@ earlier ones) and one line in section 11.
 
 | item | value |
 | --- | --- |
-| Question | first campaign: does the plan work, and what is the normal spread of each set on the CPU |
-| Kind (section 5) | baseline |
-| Code | the head of `master` at the start; the commit is recorded, not pinned |
+| Question | is `solve3D` robust on the dell, on both routes, at the head (`head1`, after the stopped baseline `base3`) |
+| Kind (section 5) | routes, one seed: the maintainer ruled on 2026-12-28 that the dell is a test of robustness on a small and different machine, not a benchmark, and wants no long repeats there |
+| Code | the head of `master` at the start (`fafbaf592`); the commit is recorded, not pinned |
 | Machine | dell |
-| Arms | `cpu`: `mlx=no`, defaults; `cpu_nu`: the same with `automsk=nu envfsc=yes`; for `PfCRT_valid` also `gpu` and `gpu_nu`, `mlx=yes` (asked for by the maintainer, 2026-12-26) |
-| Sets and seeds | the table of section 2, with five seeds for `msp1_valid` and `ApoF_valid` |
-| Budget | 48 h of wall time (guessed; the qualification of section 6 prices it) |
+| Arms | `cpu`: `mlx=no`, defaults; `gpu`: `mlx=yes`; `cpu_nu` and `gpu_nu`: the same with `automsk=nu envfsc=yes` |
+| Sets and seeds | the seven sets of section 2, seed 1 |
+| Budget | 10 h of wall time (priced from `base3`) |
 
 ## 2. The sets
 
@@ -276,8 +276,10 @@ proposals; decisions the agent took; what was not run; the commit message for th
 
 ## 11. Campaigns and limits
 
-Limits in force (from the last baseline campaign): none yet.
+Limits in force (from the last baseline campaign): none yet. No baseline has been completed: `base3` was stopped
+at two seeds a set, and one seed gives no spread.
 
 | campaign | commit, machine | question | answer | report |
 | --- | --- | --- | --- | --- |
-| none yet | | | | |
+| `base3`, 2026-12-27 | `bcd70d72b`, dell | the spread of each set on the CPU | stopped by the maintainer at 37 of 120 runs, all completed and registered; `streptav_valid` on the CPU is two to three shells coarser than on `59461bd98` (a lead) | `solve3D_validation_report.md` |
+| `head1`, 2026-12-28 | `fafbaf592`, dell | is `solve3D` robust on both routes | 28 of 28 runs completed and registered, seven sets, four arms, one seed; the routes agree except on `streptav_valid` and on `PfCRT_valid` with the defaults | `solve3D_validation_report.md` |
