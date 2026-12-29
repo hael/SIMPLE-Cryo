@@ -172,6 +172,15 @@ is refused with it:
 simple_exec prg=solve3D pgrp=c1 mskdiam=180 nparts=0
 ```
 
+To reconstruct a map from oriented particles on a workstation, let SIMPLE choose the parts and
+divide the cores evenly among them. Use `mlx=auto` to try the GPU and fall back to the CPU,
+`mlx=yes` to require GPU workers, or `mlx=no` for CPU workers.
+
+```shell
+simple_exec prg=reconstruct3D pgrp=c1 mskdiam=180 nparts=0 mlx=auto
+```
+
+Omit `nparts` to run in one process. You can leave out `nthr` in either case.
 
 ## Select a micrograph subset from an oriented project
 

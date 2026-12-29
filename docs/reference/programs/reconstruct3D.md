@@ -9,8 +9,7 @@ It works on a SIMPLE project. Run it in the folder that holds the project file, 
 ```text
 simple_exec prg=reconstruct3D \
   pgrp=<value> \
-  mskdiam=<number> \
-  nthr=<number>
+  mskdiam=<number>
 ```
 
 ## Required inputs
@@ -19,7 +18,12 @@ simple_exec prg=reconstruct3D \
 | --- | --- |
 | `pgrp` | Point-group symmetry of particle(cn\|dn\|t\|o\|i). |
 | `mskdiam` | Mask diameter (in A) for application of a soft-edged circular mask to remove background noise. |
-| `nthr` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
+
+## Common options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `nthr` | — | Threads per process. Omit or use 0 for the OpenMP team in one process or to divide cores evenly among local workers. Give a positive count per worker on a cluster. |
 
 ## Advanced options
 
@@ -67,7 +71,9 @@ simple_exec prg=reconstruct3D \
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `nparts` | `1` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
+| `nparts` | `1` | Reconstruction parts. Omit or use 1 to run in one process. Use 0 to plan local workers from the available cores and memory, or give a fixed count above 1. |
+| `ncpus` | `0` | CPU threads of the run. The CPU threads the whole run may use, its master and its parts together; 0 or absent: every processor of the node. |
+| `ngpus` | `-1` | GPUs of the run. The GPUs the run may use; absent: every usable one; 0: none, so that mlx=yes stops and mlx=auto takes the CPU route. |
 
 ## Developer options
 

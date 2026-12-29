@@ -235,7 +235,8 @@ contains
         class(resource_plan), intent(inout) :: plan
         type(node)      :: survey
         type(allowance) :: allowed
-        call survey%new(look_gpu=looks_at_gpu(params))
+        ! A reconstruction worker needs custom kernels for particle preparation and insertion.
+        call survey%new(look_gpu=looks_at_gpu(params), needs_kernels=.true.)
         call allowed%new(survey, params%ncpus, params%ngpus)
         call plan_allowed(params, allowed, survey%own_host_bytes(), params%nptcls, .true., .false., plan, &
             &survey%gpu_why_not())
@@ -243,12 +244,14 @@ contains
         call survey%kill
     end subroutine plan_children
 
-    ! A planned workflow (nparts=0): the one layout of its children that do not plan themselves (plan_children) becomes
-    ! the layout of params, reported under label; its refine3D runs keep nparts=0 and plan themselves
-    subroutine adopt_children_layout( params, label )
+    ! The native reconstruction layout for a workflow's children or a standalone reconstruction.
+    ! A reconstruction dispatching its own parts also takes the lanes and their allocation record.
+    subroutine adopt_children_layout( params, label, lanes )
+        use simple_qsys_lanes,    only: qsys_lanes
         use simple_resource_plan, only: resource_plan
-        class(parameters), intent(inout) :: params
-        character(len=*),  intent(in)    :: label
+        class(parameters),          intent(inout) :: params
+        character(len=*),           intent(in)    :: label
+        type(qsys_lanes), optional, intent(inout) :: lanes
         character(len=:), allocatable :: why
         type(resource_plan) :: plan
         call plan_children(params, plan)
@@ -263,7 +266,12 @@ contains
         ! the team decided here is the thread count from now on
         params%l_nthr_absent = .false.
         if( .not. plan%on_gpu() ) params%mlx = 'no'
-        write(logfhandle,'(A)') '>>> '//label//' CHILDREN '//plan%describe()
+        if( present(lanes) )then
+            call plan%fill_lanes(lanes)
+            write(logfhandle,'(A)') '>>> '//label//' '//plan%describe()
+        else
+            write(logfhandle,'(A)') '>>> '//label//' CHILDREN '//plan%describe()
+        endif
         call plan%kill
     end subroutine adopt_children_layout
 

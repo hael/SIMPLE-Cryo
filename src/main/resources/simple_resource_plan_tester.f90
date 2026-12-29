@@ -1152,10 +1152,12 @@ contains
     subroutine test_children_layout()
         use simple_cmdline,         only: cmdline
         use simple_parameters,      only: parameters
+        use simple_qsys_lanes,      only: qsys_lanes
         use simple_refine3D_demand, only: adopt_children_layout, hand_children_layout
         class(parameters), allocatable :: params
         class(cmdline),    allocatable :: child
-        integer :: given
+        type(qsys_lanes) :: lanes
+        integer          :: given
         write(*,'(A)') 'test_children_layout'
         do given = 0, 1
             allocate(params, child)
@@ -1170,7 +1172,18 @@ contains
             params%nthr          = 1
             params%l_nthr_absent = given == 0
             call child%set('nparts', 0)
-            call adopt_children_layout(params, 'TEST')
+            if( given == 0 )then
+                params%mlx = 'auto'
+                params%ngpus = 0
+                params%ncpus = 1
+                call adopt_children_layout(params, 'TEST', lanes)
+                call assert_int(1, lanes%admitted(), 'one CPU core admits one reconstruction part')
+                call assert_int(1, lanes%threads(), 'the part uses the available core without nthr')
+                call assert_true(len_trim(lanes%lane_record()) > 0, 'the reconstruction lane carries its allocation')
+                call lanes%kill
+            else
+                call adopt_children_layout(params, 'TEST')
+            endif
             call assert_true(params%nparts > 0, 'the run''s children have parts')
             call assert_int(params%nparts, params%ncunits, 'which all run at once')
             call assert_true(params%nthr > 0, 'with threads')

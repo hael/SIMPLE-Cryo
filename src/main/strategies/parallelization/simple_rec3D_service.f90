@@ -9,6 +9,7 @@ use simple_builder,          only: builder
 use simple_parameters,       only: parameters
 use simple_cmdline,          only: cmdline
 use simple_qsys_env,         only: qsys_env
+use simple_qsys_lanes,       only: qsys_lanes
 use simple_gpu_open,         only: parts_mlx_key
 use simple_refine3D_fnames,  only: refine3D_fsc_fname, refine3D_state_vol_fname
 use simple_rec3D_exec,       only: rec3D_worker_exec, begin_rec_parts, filter_rec_nonuniform_maps
@@ -66,10 +67,11 @@ end type rec3D_saved_params
 ! The service; the queue environment lives here when the dispatch is the queue
 type :: rec3D_service
     private
-    type(qsys_env), allocatable :: qenv
-    type(chash),    allocatable :: job_descr
-    integer                     :: dispatch = REC3D_DISPATCH_INPROC
-    logical                     :: exists   = .false.
+    type(qsys_env),   allocatable :: qenv
+    type(qsys_lanes), pointer     :: lanes => null()
+    type(chash),      allocatable :: job_descr
+    integer                       :: dispatch = REC3D_DISPATCH_INPROC
+    logical                       :: exists   = .false.
   contains
     procedure :: new
     procedure :: execute
@@ -81,21 +83,41 @@ contains
     ! For the queue dispatch, the partitions (balanced over the particles with state > 0) and the
     ! job description of cline
     subroutine new( self, params, build, cline, dispatch )
+        use simple_qsys_env,        only: project_queue
+        use simple_refine3D_demand, only: adopt_children_layout, hand_children_layout
         class(rec3D_service), intent(inout) :: self
         type(parameters),     intent(inout) :: params
         type(builder),        intent(inout) :: build
         class(cmdline),       intent(inout) :: cline
         integer,              intent(in)    :: dispatch
+        type(string) :: queue
         call self%kill
         self%dispatch    = dispatch
         select case(dispatch)
             case(REC3D_DISPATCH_INPROC)
             case(REC3D_DISPATCH_QUEUE)
+                if( params%nparts == 0 .or. params%l_nthr_absent )then
+                    queue = project_queue(params, build%spproj)
+                    if( queue /= 'local' .or. params%script == 'yes' )then
+                        if( params%nparts == 0 ) THROW_HARD('reconstruct3D nparts=0 requires local resident workers')
+                        THROW_HARD('reconstruct3D requires positive nthr outside the local resident queue')
+                    endif
+                endif
+                if( params%nparts == 0 )then
+                    allocate(self%lanes)
+                    call adopt_children_layout(params, 'RECONSTRUCT3D', self%lanes)
+                    call hand_children_layout(params, cline)
+                endif
                 allocate(self%qenv, self%job_descr)
                 call self%qenv%new(params, params%nparts, l_active=build%spproj_field%included())
                 call cline%gen_job_descr(self%job_descr)
                 ! one route for every part, decided here: a part receives yes or no, never auto
-                call self%job_descr%set('mlx', parts_mlx_key(params%mlx))
+                if( associated(self%lanes) )then
+                    call self%qenv%qscripts%set_lanes(self%lanes)
+                    call self%job_descr%set('mlx', parts_mlx_key(params%mlx, planned_gpu=params%mlx /= 'no'))
+                else
+                    call self%job_descr%set('mlx', parts_mlx_key(params%mlx))
+                endif
             case DEFAULT
                 THROW_HARD('unknown reconstruction dispatch; rec3D_service%new')
         end select
@@ -197,6 +219,10 @@ contains
         if( allocated(self%qenv) )then
             call self%qenv%kill
             deallocate(self%qenv)
+        endif
+        if( associated(self%lanes) )then
+            call self%lanes%kill
+            deallocate(self%lanes)
         endif
         if( allocated(self%job_descr) )then
             call self%job_descr%kill

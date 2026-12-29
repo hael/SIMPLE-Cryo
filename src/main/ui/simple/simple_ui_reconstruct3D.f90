@@ -103,10 +103,15 @@ contains
             &visibility=UI_VIS_STANDARD)
         ! computer controls
         call reconstruct3D%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
-        call reconstruct3D%add_input(UI_COMP, nparts, required_override=.false., &
-            &visibility=UI_VIS_ADVANCED)
-        call reconstruct3D%add_input(UI_COMP, nthr, &
-            &visibility=UI_VIS_STANDARD)
+        call reconstruct3D%add_input(UI_COMP, nparts, label_override='Reconstruction parts', &
+            &help_override='Omit or use 1 to run in one process. Use 0 to plan local workers from the available cores '//&
+            &'and memory, or give a fixed count above 1', required_override=.false., group="compute", visibility=UI_VIS_ADVANCED)
+        call reconstruct3D%add_input(UI_COMP, nthr, label_override='Threads per process', &
+            &help_override='Omit or use 0 for the OpenMP team in one process or to divide cores evenly among local '//&
+            &'workers. Give a positive count per worker on a cluster', required_override=.false., group="compute", &
+            &visibility=UI_VIS_STANDARD, preserve_default=.true.)
+        call reconstruct3D%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
+        call reconstruct3D%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
         ! add to ui_hash
         call add_ui_program('reconstruct3D', reconstruct3D, prgtab, UI_CATEGORY)
     end subroutine new_reconstruct3D

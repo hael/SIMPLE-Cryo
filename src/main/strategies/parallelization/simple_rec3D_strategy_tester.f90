@@ -1,6 +1,6 @@
 !@descr: unit test routines for the reconstruct3D strategy selection (simple_rec3D_strategy)
 ! Pins the parameter defaults the reconstruction relies on (maxits_rec=2, rtol<=0), the dynamic type the
-! factory returns for every branch (shared memory, the distributed master for nparts > 1, a worker part) and
+! factory returns for every branch (shared memory, planned or fixed parts, a worker part) and
 ! the worker's entries of the weighted insertion (topk > 1).
 submodule (simple_rec3D_strategy) simple_rec3D_strategy_tester
 use simple_reconstructor,      only: reconstructor, REC_LAMBDA
@@ -188,6 +188,10 @@ contains
         ! bare command line: shared memory
         strategy = create_rec3D_strategy(cline)
         call assert_int(KIND_INMEM, strategy_kind(strategy), 'default is the in-memory strategy')
+        deallocate(strategy)
+        call cline%set('nparts', 0)
+        strategy = create_rec3D_strategy(cline)
+        call assert_int(KIND_DISTR, strategy_kind(strategy), 'nparts = 0 asks the distributed master to plan the parts')
         deallocate(strategy)
         ! nparts > 1 without part: the distributed master
         call cline%set('nparts', 2)

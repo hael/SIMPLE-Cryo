@@ -230,6 +230,12 @@ contains
         call assert_registered_category('ptcl_consensus_report', 'heterogeneity', 'Heterogeneity Analysis', 65)
         call assert_registered_required_keys('ptcl_consensus_report', [character(len=8) :: 'projfile', 'infile'])
         call assert_registered_category('reconstruct3D', 'reconstruct3d', 'Reconstruct 3D Workflows', 68)
+        call assert_registered_required_keys('reconstruct3D', [character(len=7) :: 'pgrp', 'mskdiam'])
+        if( associated(registered_prg) )then
+            call assert_ui_param(registered_prg%comp_ctrls, 'nthr', 'reconstruct3D', expected_visibility=UI_VIS_STANDARD)
+            call assert_ui_param(registered_prg%comp_ctrls, 'ncpus', 'reconstruct3D', expected_visibility=UI_VIS_ADVANCED)
+            call assert_ui_param(registered_prg%comp_ctrls, 'ngpus', 'reconstruct3D', expected_visibility=UI_VIS_ADVANCED)
+        endif
         call assert_program_not_registered('bootstrap_rec3D')
         call assert_registered_category('reconstruct3D_wave', 'reconstruct3d', 'Reconstruct 3D Workflows', 68)
         call assert_registered_category('postprocess', 'postprocess', 'Post-processing', 69)

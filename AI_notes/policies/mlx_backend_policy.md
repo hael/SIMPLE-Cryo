@@ -131,6 +131,9 @@ that run them), read once by the pass's route (`compute_route`):
 | `yes` | refused at the parameters' check | the part stops with the reason | the part stops with the library's message | GPU route |
 | `auto` | CPU route, said in the log | CPU route, said in the log | CPU route, the library's message in the log (a shared-memory run; a distributed master hands its parts `yes` or `no`) | GPU route |
 
+An unsuccessful device probe leaves the allocator unavailable. Memory counters stay at -1 so
+that accounting for the host footprint cannot reopen the missing device during CPU fallback.
+
 *One route a run.* A distributed master decides the route of all its parts and hands each part `yes` or `no`,
 never `auto` (`parts_mlx_key`, `src/main/mlx/simple_gpu_open.f90`): `yes` and `no` as given; under `auto` the
 plan's choice where there is a plan (a plan without a GPU lane is `no` for the master too), otherwise one look of

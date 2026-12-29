@@ -15,7 +15,7 @@ The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers worker and m
   or its own probe. Every part gets the same `yes` or `no`. A part handed `yes` stops on refusal
   with the reason, including under a parent `auto`. A barrier waits for the slowest part.
 - Omit `nparts` for shared memory. A positive count fixes the partition. Explicit zero requests a plan
-  on the local resident backend where supported (`refine3D`, `refine3D_auto`, `solve3D`, `refine2D`, `solve2D`,
+  on the local resident backend where supported (`reconstruct3D`, `refine3D`, `refine3D_auto`, `solve3D`, `refine2D`, `solve2D`,
   and where a program's own policy says so). Reject `ncunits` with zero before pickup (`check_plan_keys`).
   For a fixed layout `ncunits` limits concurrency, otherwise all parts can run together.
 - Positive `nthr` fixes each part's team. Omitted or zero on local divides cores evenly among concurrent
@@ -217,6 +217,11 @@ and the pass repeats. A part's demand holds the slot it publishes
 from (`raw_part_slot_bytes`, `contribution_slot_bytes`, FLEX's `part slot`); the 3D master's holds the two it reads,
 the 2D and FLEX masters' one. On files a slot is a private mapping of the same size. What the process holds at the
 survey, which the master's demand charges, leaves the backing out (`process_pool_exchange_resident`).
+
+Standalone `reconstruct3D` with `nparts=0` uses the same native reconstruction estimate as `plan_children`,
+even for a crop. The service takes the layout and the lanes before partitioning, sends each worker
+its allocation and resolved route, and runs even a one-part plan on the local queue. Omitted
+`nparts` or an explicit one keeps the reconstruction in process.
 
 Each `solve3D` refinement stage gets `nparts=0` with the original team, route and caps and replans.
 At startup `plan_children` gives symmetry search, reconstructions, reprojection and the native final

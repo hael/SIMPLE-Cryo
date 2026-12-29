@@ -18,9 +18,12 @@ contains
     ! This node under the key: with a usable GPU the route is the GPU; without one, or in a build without MLX,
     ! mlx=auto is the CPU route and says why, and mlx=yes fails the test
     subroutine test_gpu_node( node_key )
+        use, intrinsic :: iso_fortran_env, only: int64
+        use simple_gpu_device,             only: gpu_memory_now
         character(len=*), intent(in) :: node_key
         type(compute_route) :: r
         type(gpu_device)    :: gpu
+        integer(int64)      :: peak, active, cached
         write(*,'(A)') '**** running the GPU node test (mlx='//trim(node_key)//') ****'
         call r%new(trim(node_key), gpu_route_built())
         if( r%needs_look() )then
@@ -29,6 +32,10 @@ contains
             call r%look(gpu%is_usable(), gpu%has_kernels(), .true., gpu%why_not())
             call assert_true(r%on_gpu() .eqv. (gpu%is_usable() .and. gpu%has_kernels()), 'the route follows the look at this node')
             call check_kernel_cache(gpu)
+            if( .not. gpu%is_usable() )then
+                call gpu_memory_now(peak, active, cached)
+                call assert_true(all([peak, active, cached] == -1_int64), 'an unavailable GPU has no allocator readings')
+            endif
             call gpu%kill
         endif
         write(*,'(A)') 'this node: '//r%describe()

@@ -86,14 +86,14 @@ contains
     ! Strategy selection
     ! --------------------------------------------------------------------
 
-    ! the distributed master when nparts > 1 is given without part, else this process (a worker part included)
+    ! The master chooses the split for nparts=0. One explicit part stays in this process.
     function create_rec3D_strategy(cline) result(strategy)
         class(cmdline), intent(in) :: cline
         class(rec3D_strategy), allocatable :: strategy
-        logical :: l_distr
-        l_distr = cline%defined('nparts') .and. .not. cline%defined('part')
-        if( l_distr ) l_distr = cline%get_iarg('nparts') > 1
-        if( l_distr )then
+        integer :: nparts
+        nparts = 1
+        if( cline%defined('nparts') .and. .not. cline%defined('part') ) nparts = cline%get_iarg('nparts')
+        if( nparts == 0 .or. nparts > 1 )then
             allocate(rec3D_distr_strategy :: strategy)
             if( L_VERBOSE_GLOB ) write(logfhandle,'(A)') '>>> DISTRIBUTED-MEMORY REC3D EXECUTION'
         else
@@ -180,13 +180,13 @@ contains
         if( fall_over ) THROW_HARD('No images found!')
         ! avoid nested directory structure for jobs
         call cline%set('mkdir', 'no')
+        ! Resolve the queue layout before changing the project's halves.
+        if( .not. allocated(self%service) ) allocate(self%service)
+        call self%service%new(params, build, cline, REC3D_DISPATCH_QUEUE)
         ! Even/odd partitioning
         call ensure_field_halves(build%spproj, params%oritype, params%projfile)
         ! Update eo flags in project
         call build%spproj%write_segment_inside(params%oritype)
-        ! the queue rounds: partitions balance the particles with state > 0
-        if( .not. allocated(self%service) ) allocate(self%service)
-        call self%service%new(params, build, cline, REC3D_DISPATCH_QUEUE)
     end subroutine distr_initialize
 
     ! the parts reconstruct their range of the sampled rows; the outputs are registered when the run
@@ -248,10 +248,12 @@ contains
 
     ! reconstruct3D on its own parameters and builder, built from cline by the strategy it selects
     subroutine run_rec3D( cline )
+        use simple_resource_plan, only: check_plan_keys
         class(cmdline), intent(inout) :: cline
         class(rec3D_strategy), allocatable :: strategy
         type(parameters) :: params
         type(builder)    :: build
+        call check_plan_keys(cline)
         if( .not. cline%defined('mkdir')       ) call cline%set('mkdir', 'yes')
         if( .not. cline%defined('trs')         ) call cline%set('trs', 5.) ! to assure that shifts are being used
         call cline%set('oritype', 'ptcl3D')

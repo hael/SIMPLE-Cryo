@@ -22,7 +22,7 @@ public :: gpu_memory_now, gpu_bytes_in_footprint
 private
 
 #ifdef USE_MLX
-! whether this process has looked at the GPU: every GPU step looks before its first other call into the library
+! Only a successful look permits calls into the allocator, even on a host with a GPU backend.
 logical, save :: l_looked                = .false.
 ! whether the GPU looked at keeps its buffers in the host's memory
 logical, save :: l_shares_host           = .false.
@@ -300,7 +300,7 @@ contains
 #endif
     end subroutine release_gpu_buffers
 
-    ! the library's peak since its last reset, active and cached bytes; -1 each without a look at the node
+    ! the library's peak since its last reset, active and cached bytes; -1 each without a usable GPU
     subroutine gpu_memory_now( peak, active, cached )
         integer(int64), intent(out) :: peak, active, cached
         peak   = -1_int64
@@ -315,7 +315,7 @@ contains
     end subroutine gpu_memory_now
 
     ! the bytes of this process's footprint that are the library's buffers, in use and cached: none where the GPU has
-    ! its own memory or was not looked at. A demand that charges the device's terms leaves them out of what is held
+    ! its own memory or is unavailable. A demand that charges the device's terms leaves them out of what is held
     integer(int64) function gpu_bytes_in_footprint()
 #ifdef USE_MLX
         integer(int64) :: peak, active, cached
@@ -330,8 +330,7 @@ contains
 
     ! THE SESSION OF A GPU STEP
 
-    ! the GPU selected after the default device in effect is saved; status 0, or message says why not (no look at
-    ! the node yet, a build without MLX, the selection refused)
+    ! the GPU selected after the default device in effect is saved; status 0, or message says why not
     subroutine new_session( self, status, message )
         class(gpu_session),            intent(inout) :: self
         integer,                       intent(out)   :: status
@@ -343,7 +342,7 @@ contains
         status  = 1
         message = 'built without MLX'
 #ifdef USE_MLX
-        message = 'no look at the node''s GPU before the session'
+        message = 'no successful GPU probe before the session'
         if( .not. l_looked ) return
         self%previous_device = mlx_default_device()
         call mlx_set_default_device(MLX_DEVICES%gpu, status=status)
@@ -482,9 +481,9 @@ contains
             self%max_working_set   = mlx_device_info_size(gpu, 'max_recommended_working_set_size')
         endif
         call gpu_usable(self%usable, self%kernels, self%full_products, self%why)
-        ! the look is counted whole: the process has spoken to the library
+        ! A failed probe still counts, but even reading memory counters can open the missing device.
         self%ncalls = 1
-        l_looked    = .true.
+        l_looked    = self%usable
         l_shares_host = self%shares_host_memory()
 #else
         self%backend      = 'none'
