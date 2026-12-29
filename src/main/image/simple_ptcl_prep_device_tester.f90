@@ -1,5 +1,6 @@
 !@descr: tests of the particle preparation on a device: the double-precision reference against the host's chain, the GPU device against the reference
 module simple_ptcl_prep_device_tester
+use, intrinsic :: iso_c_binding,     only: c_float_complex
 use, intrinsic :: iso_fortran_env,   only: int64
 use simple_defs,                     only: sp, dp, PI, COSMSKHALFWIDTH
 use simple_cartesian_fourier,        only: extract_native_fourier_plane
@@ -28,10 +29,10 @@ integer,        parameter :: PREP_SEED = 20261217
 real,           parameter :: SMPD = 1.2, SHIFT_THRESHOLD = 0.001
 ! relative rms of a particle's polar transform and observation: the reference against the host's float32 chain,
 ! and the device against the reference below the crop's last shell and on it; the transfer magnitude's largest
-! difference; a particle's power a shell, relative
+! difference; a particle's power a shell, relative; its crop against the host's float32 chain
 real(dp),       parameter :: HOST_PFT_TOL = 4.d-6, HOST_OBS_TOL = 3.d-5
 real(dp),       parameter :: DEV_PFT_TOL = 1.d-5, DEV_LAST_TOL = 4.d-6, DEV_OBS_TOL = 1.5d-6
-real(dp),       parameter :: DEV_CTF_TOL = 1.5d-4, DEV_POWER_TOL = 4.d-6
+real(dp),       parameter :: DEV_CTF_TOL = 1.5d-4, DEV_POWER_TOL = 4.d-6, DEV_CROP_TOL = 3.d-5
 ! the device's memory in the case that must cut a batch into chunks
 integer(int64), parameter :: SMALL_GPU_BYTES = 268435456_int64
 ! a transfer function's magnitude below which a coefficient's sign may fall either way in float32
@@ -404,6 +405,7 @@ contains
             allocate(kept(r+1,pc%nc,pc%n), pfts2(pc%pftsz,nk,pc%n), planes2(r+1,pc%nc,pc%n), ctfs2(pc%pftsz,nk,pc%n), powers2(nk,pc%n))
             call device%crop(pc%n, pc%imgs, pc%region == 1, kept, status, message)
             call assert_int(0, status, 'the device crops the batch; '//label)
+            call assert_true(worst_crop(kept) <= DEV_CROP_TOL, 'a crop is the host''s, its sign alternating with h + k; '//label)
             raw_bytes = traffic%bytes_sent(GPU_SENT_IMAGES)
             ! both noise regions from one upload are the two crops made apart
             allocate(first, other, other2, mold=kept)
@@ -433,6 +435,39 @@ contains
             call sctf%kill
             call sobs%kill
         end subroutine test_spectra_route
+
+        ! the largest relative difference of a particle's crop from the host's, whose phase origin is the box's centre
+        real(dp) function worst_crop( planes_dev )
+            complex, intent(in) :: planes_dev(:,:,:)
+            complex(c_float_complex), pointer :: cmat(:,:,:)
+            type(image) :: raw, cropped
+            real        :: rmat(pc%box,pc%box,1)
+            complex(dp) :: gap
+            real(dp)    :: num, den
+            integer     :: ip, h, k
+            worst_crop = 0._dp
+            call raw%new([pc%box,pc%box,1], SMPD)
+            call cropped%new([pc%nc,pc%nc,1], SMPD * real(pc%box) / real(pc%nc))
+            do ip = 1, pc%n
+                rmat(:,:,1) = pc%imgs(:,:,ip)
+                call raw%set_rmat(rmat, .false.)
+                call raw%norm_noise_fft_clip_shift(pc%lmsk(:,:,:,1+pc%region(ip)), cropped, [0.,0.])
+                call cropped%get_cmat_ptr(cmat)
+                num = 0._dp
+                den = 0._dp
+                do k = 1, pc%nc
+                    do h = 1, pc%nc/2 + 1
+                        gap = cmplx(cmat(h,k,1), kind=dp) - merge(-1, 1, modulo(h + k, 2) == 1) * cmplx(planes_dev(h,k,ip), kind=dp)
+                        num = num + abs(gap)**2
+                        den = den + abs(cmplx(cmat(h,k,1), kind=dp))**2
+                    enddo
+                enddo
+                worst_crop = max(worst_crop, sqrt(num / den))
+            enddo
+            call raw%kill
+            call cropped%kill
+            write(*,'(A,1X,ES9.2)') '    device''s crop against the host''s', worst_crop
+        end function worst_crop
 
     end subroutine test_device
 

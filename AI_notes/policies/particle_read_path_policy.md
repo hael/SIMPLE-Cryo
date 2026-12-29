@@ -87,9 +87,16 @@ one thread, so there the two may differ by rounding. A pass that also holds
 Cartesian references in its process (shared memory with `pose_cont=yes`) keeps
 the raw images, from which its Cartesian slots are prepared.
 
-The kept spectra serve only the route that made them (`ptcl_spectra%serves`,
-which `take_records` asks): the host and the card put a transform's phase origin
-at different places. A pass can prepare on one and insert on the other: a classic
+The host takes the kept spectra of either route, a card only those in its own form
+(`ptcl_spectra%serves`, which `take_records` asks). The two put a transform's
+phase origin at different places, the host at the box's centre and the card at its
+first pixel, so the sign alternates with h + k: `get` and `put` turn it where the
+store is in the card's form. A pass of the host keeps such a store, and what it adds
+gets the card's form. So the terminal `greedy` pass of `solve2D`, which has no route
+on the card, reads no image again that the passes before it kept. Its particles are then
+those the card cropped, equal to the host's within float32 rounding, not to the bit.
+The other way there is no exchange, and a pass can prepare on the host and insert on
+the card: a classic
 `shc` pass over several states that searches shifts, with `mlx=yes`, prepares on
 the host and inserts on the card. There the reconstruction reads its images
 again, once. Without shifts, as in the first two stages of `solve3D`, such a pass
@@ -97,7 +104,7 @@ prepares on the card too.
 
 A resident lane keeps its spectra for its next pass. A spectrum is taken again
 only if nothing it was made from has changed: the two boxes, the two noise
-masks and the route for the store; the particle's stack, place in it and noise
+masks and the store's form, which the host takes either way; the particle's stack, place in it and noise
 region, and the stack file's name, inode, size and time of change for the
 particle. Anything else is made again, alone.
 

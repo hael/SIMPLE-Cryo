@@ -58,11 +58,12 @@ Silent ones first.
   under the same one (`obs_on_box`). A kept spectrum, transformed back, is
   the reconstruction's observation bit for bit (`prep_rec_observation`): change both together.
 - A polar pass at a cropped box keeps spectra (`ptcl_spectra`), and its batches read no image. The host's
-  (`prepspec4align`) and the card's route (`crop`, `prepare_spectra`) each start from the kept crop, and a store
-  one route made never serves the other (`serves`): several states' `shc` with shifts under
-  `mlx=yes` prepares on the host and inserts on the card, so its reconstruction reads the images again; without
-  shifts it prepares on the card too. A process that holds Cartesian references
-  (shared memory with `pose_cont=yes`) keeps its raw images. A resident lane keeps the store between its jobs until REST.
+  (`prepspec4align`) and the card's route (`crop`, `prepare_spectra`) each start from the kept crop. The host
+  takes a store either route made (`turn_origin` moves the card's phase origin; equal within float32 rounding, not to
+  the bit), the card only its own (`serves`): several states' `shc` with shifts under `mlx=yes` prepares on the host and
+  inserts on the card, so its reconstruction reads the images again; without shifts it prepares on the card too.
+  A process that holds Cartesian references (shared memory with `pose_cont=yes`) keeps its raw images. A resident lane
+  keeps the store between its jobs until REST.
 - `refine=greedy` with shifts under `mlx=yes` (`objfun=euclid`, `shift_sigma > 0`, a particle pass) is searched on
   the card whole (`matcher_gpu_pass`, `l_poses`): `strategy3D_greedy` commits the pose of least loss that came back
   and draws nothing. The pose records no prior width of its shift, so a particle not yet centred stays so and the

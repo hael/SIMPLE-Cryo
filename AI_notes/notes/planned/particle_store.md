@@ -713,5 +713,40 @@ and 678). Passes 10 to 30 take 16.2 s in place of 26.3, passes 6 to 30 make 463,
 and the parts' host peak stays at 69 GB. The last pass took 72.8 s in place of 62.7, cause not looked for. A system security scan
 read the disks for part of the time.
 
-*Open.* The last pass is `greedy`, which has no GPU route: it cannot take the card's spectra and reads every particle again (62 s).
-The CPU route's time, macOS and Metal, and a budget too small for the part were not measured. 3D's free draws may gain the same way.
+*TAT on the CPU and the GPU, 2026-12-28.* `a173f0d70`, `nparts=0`, seeds 1, 2 and 3, the stack in the file cache throughout, on the
+machine above: 1647, 1657 and 1640 s with `mlx=no` (mean 1648), 670, 687 and 675 s with `mlx=yes` (mean 677), a factor of 2.43.
+
+### The last pass takes the card's spectra
+
+**2026-12-28. Built and measured.** The last pass is `greedy`, which has no GPU route. Its layout, masks and particles are those of the
+pass before, and its lanes held every spectrum; the store was emptied because another route had made it, and 80 GB were read again.
+
+*What changed.* A host pass keeps a store in the card's form and takes its spectra. The two forms differ by the phase origin, a sign
+alternating with h+k, which `turn_origin` applies on the way in and out. A card pass still takes only its own form. The host then
+works on what the card prepared: equal to its own within float32 rounding, no longer to the bit.
+
+*Results.* PfCRT, `ncls=20 nsample=5000 nparts=4 nthr=1`, seed 1: all files up to the last pass are the same to the bit. In the last
+pass classes, in-plane angles and the class resolutions compared are the same; the median shift gap is 2.4e-7 px, and 9 of 16,905 particles
+move by 0.001 to 0.08 px, where the shift search stops elsewhere on a flat optimum.
+
+*Time.* The last pass, `mlx=yes`, the stack in the file cache, one pair of runs each:
+
+| | Before, s | After, s | Read before, GB | Read after, GB |
+| --- | ---: | ---: | ---: | ---: |
+| PfCRT, two runs side by side | 20.0 | 15.0 | 6.1 | 0 |
+| TAT | 61.8 | 53.7 | 80.1 | 0 |
+
+The whole TAT run took 658 s in place of 664. The gain with the stack on a cold disk was not measured.
+
+*Tests.* Fast gate 15 of 15, `unit_parallel suite=particle_spectra` 273 of 273; the new checks fail with the sign left out and with the
+old rule planted. On an Apple M3 Pro (Metal) `gpu_route` passes 3,575 of 3,575 and the card's crop is the host's to 2.6e-7 (2.5e-7
+with CUDA). With CUDA `gpu_route` fails one check, the gradients of the `volume` network: block 3's gate biases differ by 3.2e-2 for a bound
+of 2e-2. With `MLX_ENABLE_TF32=0` the gap is 1.6e-6, so it is the card's reduced-precision products and not the gradient.
+
+*`solve2D` on Metal.* M3 Pro, 18 GB shared by the CPU and the GPU, one run each. With 5,000 PfCRT particles (`ncls=10 nsample=2000 nparts=2
+nthr=3`) the last pass keeps all of them and reads nothing. With all 16,905 (`ncls=20 nsample=5000 nparts=0`) `mlx=yes` takes 88 s and `mlx=no`
+91 s, with class resolutions alike, but the GPU lanes' store does not fit: the last pass got 0.1 of the 1.1 GB a lane, kept nothing and read
+6.2 GB. With `nparts=1` no pass uses the store.
+
+*Open.* On a machine short of memory the plan runs two GPU lanes with a store of 0.1 GB where one lane would have more room: which is
+faster was not measured. 3D's free draws may gain the same way.

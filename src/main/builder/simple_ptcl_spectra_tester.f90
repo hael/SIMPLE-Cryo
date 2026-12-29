@@ -13,6 +13,7 @@ contains
         call test_sample_that_varies
         call test_particles_that_sit_out
         call test_route_that_asks
+        call test_host_takes_a_devices
         call test_both_regions
         call test_refusal_and_bytes
         call test_preparation_from_spectra
@@ -285,7 +286,7 @@ contains
 
     end subroutine test_particles_that_sit_out
 
-    ! A spectrum serves the route that made it alone: a device's transforms have another phase origin than the host's
+    ! The host takes the spectra of either route, a device those in its own form alone
     subroutine test_route_that_asks()
         type(ptcl_spectra)     :: store
         type(ptcl_spectra_key) :: key
@@ -304,14 +305,112 @@ contains
             call store%begin(key, [4, 7], [1, 1], [4, 7], [.false., .false.], names, huge(1_int64), status)
             call store%put_planes([4], planes(:,:,:1))
             call assert_true( store%serves([4], l_device),       'the route that made a spectrum takes it')
-            call assert_false(store%serves([4], .not. l_device), 'the other route does not')
+            call assert_true( store%serves([4], .false.),        'and so does the host, whoever made it')
             call assert_false(store%serves([4, 7], l_device),    'nor does its own where one particle has none')
             call store%put_planes([7], planes(:,:,:1))
             call assert_true( store%serves([4, 7], l_device),       'all of the particles are there')
-            call assert_false(store%serves([4, 7], .not. l_device), 'and still not for the other route')
+            call assert_true( l_device .or. .not. store%serves([4, 7], .true.), 'a device takes none the host made')
         enddo
         call store%kill
     end subroutine test_route_that_asks
+
+    ! A pass of the host keeps the store a device filled and reads its own transforms from it; what it puts there a device
+    ! reads in its own form. The device's form is summed here: the transform about the first pixel, in the host's scale
+    subroutine test_host_takes_a_devices()
+        use simple_syslib, only: del_file
+        use simple_rnd,    only: ran3
+        integer, parameter :: PINDS(3) = [2, 5, 9]
+        real,    parameter :: TOL      = 1.e-6
+        type(ptcl_spectra)     :: store
+        type(ptcl_spectra_key) :: key
+        type(string)           :: names(1)
+        type(image)            :: img, got
+        complex                :: about_corner(CROP/2+1,CROP,3), planes(CROP/2+1,CROP,3)
+        real                   :: rmat(CROP,CROP,3), one(CROP,CROP,1)
+        integer                :: status, i, ix, iy
+        write(*,'(A)') 'test_host_takes_a_devices'
+        call set_fixed_seed(20261228)
+        names(1) = 'spectra_stack_device.bin'
+        call write_bytes(names(1), 100)
+        do i = 1, 3
+            do iy = 1, CROP
+                do ix = 1, CROP
+                    rmat(ix,iy,i) = ran3() - 0.5
+                enddo
+            enddo
+            about_corner(:,:,i) = transform_about_corner(rmat(:,:,i))
+        enddo
+        key%box      = BOX
+        key%box_crop = CROP
+        key%l_device = .true.
+        call store%begin(key, PINDS(:2), [1,1], PINDS(:2), [.false.,.false.], names, huge(1_int64), status)
+        call store%put_planes(PINDS(:2), about_corner(:,:,:2))
+        ! the host's pass, with one particle more
+        key%l_device = .false.
+        call store%begin(key, PINDS, [1,1,1], PINDS, [.false.,.false.,.false.], names, huge(1_int64), status)
+        call assert_int(2, store%held(), 'the host''s pass keeps what a device made')
+        call host_transform(3, img)
+        call store%put(store%slot(PINDS(3)), img)
+        call got%new([CROP,CROP,1], 1.)
+        do i = 1, 3
+            call host_transform(i, img)
+            call store%get(store%slot(PINDS(i)), got)
+            call assert_true(largest_gap(got%get_cmat(), img%get_cmat()) < TOL, 'the host reads its own transform of particle '//&
+                &achar(iachar('0') + i))
+        enddo
+        ! a device's pass again
+        key%l_device = .true.
+        call store%begin(key, PINDS, [1,1,1], PINDS, [.false.,.false.,.false.], names, huge(1_int64), status)
+        call assert_int(3, store%held(), 'a device''s next pass keeps all, the host''s among them')
+        call store%get_planes(PINDS, planes)
+        call assert_true(all(planes(:,:,:2) == about_corner(:,:,:2)), 'what it made is untouched')
+        call assert_true(maxval(abs(planes(:,:,3) - about_corner(:,:,3))) < TOL, 'and what the host put is in its form')
+        call img%kill
+        call got%kill
+        call store%kill
+        call del_file(names(1))
+
+    contains
+
+        ! the host's transform of particle ip
+        subroutine host_transform( ip, im )
+            integer,     intent(in)    :: ip
+            type(image), intent(inout) :: im
+            one(:,:,1) = rmat(:,:,ip)
+            call im%new([CROP,CROP,1], 1.)
+            call im%set_rmat(one, .false.)
+            call im%fft
+        end subroutine host_transform
+
+        real function largest_gap( a, b )
+            complex, intent(in) :: a(:,:,:), b(:,:,:)
+            largest_gap = maxval(abs(a - b))
+        end function largest_gap
+
+        ! the mean over the pixels of r times the wave (h,k) counted from the first pixel, summed in double
+        function transform_about_corner( r ) result( f )
+            use, intrinsic :: iso_fortran_env, only: real64
+            real, intent(in) :: r(CROP,CROP)
+            complex :: f(CROP/2+1,CROP)
+            real(real64), parameter :: TWOPI8 = 2._real64 * acos(-1._real64)
+            complex(real64) :: s
+            real(real64)    :: arg
+            integer         :: h, k, jx, jy
+            do k = 0, CROP - 1
+                do h = 0, CROP / 2
+                    s = (0._real64, 0._real64)
+                    do jy = 0, CROP - 1
+                        do jx = 0, CROP - 1
+                            arg = -TWOPI8 * real(modulo(h*jx + k*jy, CROP), real64) / real(CROP, real64)
+                            s   = s + real(r(jx+1,jy+1), real64) * cmplx(cos(arg), sin(arg), real64)
+                        enddo
+                    enddo
+                    f(h+1,k+1) = cmplx(s / real(CROP**2, real64))
+                enddo
+            enddo
+        end function transform_about_corner
+
+    end subroutine test_host_takes_a_devices
 
     ! A store of both noise regions holds a particle that changes its region and gives the spectrum of the region announced;
     ! a store of one makes it again. Its size function is what it allocates, and one kind of store does not pass for the other

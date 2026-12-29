@@ -25,7 +25,8 @@ integer, parameter :: NSTAMP = 3
 real,    parameter :: SPREAD = 4.                                     ! slots to spare, in square roots of the particles a pass has
 
 ! what every spectrum of a store shares: the particles' and the cropped box, the radii of the two noise masks in
-! pixels of the box, whether a device made them (its rounding is not the host's) and whether of both noise regions
+! pixels of the box, whether they are in a device's form (its phase origin and rounding are not the host's) and whether of
+! both noise regions
 type :: ptcl_spectra_key
     integer :: box = 0, box_crop = 0
     real    :: msk(2)   = 0.
@@ -127,7 +128,8 @@ contains
     ! A pass begins on particles pinds, whose stacks, places in them and noise regions are stk, place and l_region;
     ! names are the files of all stacks. A spectrum stays where all it was made from is what it was; every other
     ! slot is emptied and dealt to the particles that have none. nroom: the particles the passes draw from; where budget
-    ! holds them all, a spectrum also stays while its particle sits passes out, until a pass has no other slot.
+    ! holds them all, a spectrum also stays while its particle sits passes out, until a pass has no other slot. A pass of
+    ! the host takes a store in a device's form as it is, and what it puts there gets that form.
     ! SPECTRA_OK, or the store is empty: more than budget bytes, or no memory
     subroutine begin( self, key, pinds, stk, place, l_region, names, budget, status, nroom )
         class(ptcl_spectra),    intent(inout) :: self
@@ -150,7 +152,8 @@ contains
             return
         endif
         l_same = allocated(self%spec) .and. key%box == self%key%box .and. key%box_crop == self%key%box_crop .and. &
-            &all(key%msk == self%key%msk) .and. (key%l_device .eqv. self%key%l_device) .and. (key%l_both .eqv. self%key%l_both)
+            &all(key%msk == self%key%msk) .and. (self%key%l_device .or. .not. key%l_device) .and. &
+            &(key%l_both .eqv. self%key%l_both)
         nmost = n
         if( present(nroom) )then
             if( ptcl_spectra_bytes(key%box_crop, max(n, nroom), maxval(pinds), key%l_both) <= budget ) nmost = max(n, nroom)
@@ -306,14 +309,14 @@ contains
     end function has
 
     ! Whether every particle of pinds has a spectrum that the route asking, a device (l_device) or the host, can take:
-    ! the two put a transform's phase origin at different places, so neither reads what the other made
+    ! the host takes either form, a device its own alone
     pure logical function serves( self, pinds, l_device )
         class(ptcl_spectra), intent(in) :: self
         integer,             intent(in) :: pinds(:)
         logical,             intent(in) :: l_device
         integer :: i
         serves = .false.
-        if( self%key%l_device .neqv. l_device ) return
+        if( l_device .and. .not. self%key%l_device ) return
         do i = 1, size(pinds)
             if( .not. self%has(pinds(i)) ) return
         enddo
@@ -354,10 +357,12 @@ contains
         if( .not. img%is_ft() ) THROW_HARD('not a transform; put')
         call img%get_cmat_ptr(cmat)
         self%spec(:,:,k,self%at_region(k)) = cmat(:size(self%spec,1),:size(self%spec,2),1)
+        if( self%key%l_device ) call turn_origin(self%spec(:,:,k,self%at_region(k)))
         if( present(other) )then
             if( .not. other%is_ft() ) THROW_HARD('the other region''s is not a transform; put')
             call other%get_cmat_ptr(cmat)
             self%spec(:,:,k,3-self%at_region(k)) = cmat(:size(self%spec,1),:size(self%spec,2),1)
+            if( self%key%l_device ) call turn_origin(self%spec(:,:,k,3-self%at_region(k)))
         endif
         self%l_put(k) = .true.
         !$omp atomic write
@@ -370,14 +375,25 @@ contains
         integer,             intent(in)    :: k
         class(image),        intent(inout) :: img
         complex(c_float_complex), pointer :: cmat(:,:,:)
-        ! a device's transforms have another phase origin
-        if( self%key%l_device )   THROW_HARD('a device made the spectra; get')
         if( .not. self%l_put(k) ) THROW_HARD('the slot holds no spectrum; get')
         call img%get_cmat_ptr(cmat)
         cmat(:size(self%spec,1),:size(self%spec,2),1) = self%spec(:,:,k,self%at_region(k))
+        if( self%key%l_device ) call turn_origin(cmat(:size(self%spec,1),:size(self%spec,2),1))
         call img%set_smpd(self%smpd)
         call img%set_ft(.true.)
     end subroutine get
+
+    ! the transform of an even box between the host's form, its phase origin at the box's centre, and a device's, at its
+    ! first pixel: the sign alternates with h + k, either way
+    pure subroutine turn_origin( plane )
+        complex(c_float_complex), intent(inout) :: plane(:,:)
+        integer :: h, k
+        do k = 1, size(plane,2)
+            do h = 1 + modulo(k, 2), size(plane,1), 2
+                plane(h,k) = -plane(h,k)
+            enddo
+        enddo
+    end subroutine turn_origin
 
     ! the pass's particles pinds receive the spectra planes(:,:,i), as a device made them in the regions the pass announced,
     ! and in a store of both regions those of the other one, others(:,:,i)
