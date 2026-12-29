@@ -34,6 +34,10 @@ integer,           parameter :: STATE_REFINE_MAXITS = 5
 ! csb, 40 offsets 0:39, 2026-12-29: worst median 1.2324 (chain_flex_truth1), coverage .991,
 ! weighted delta .0510, chain delta .0787. The limits put each worst at about 70 %.
 type(pose_limits), parameter :: CHILD_LIMITS        = pose_limits(0.98, 1.75, 0.80, .true.)
+! The flex-initialized sweep's children start from flex's soft labels at SNR 0.1. csb, 40 offsets 0:39,
+! 2026-12-29, worst: median 1.990 (truth 1) and 1.860 (truth 2), coverage .978, half frames .636,
+! half-frame difference .523; perturbed medians >= 12.13, dropped coverage <= .501, mapping in every run.
+type(pose_limits), parameter :: INIT_LIMITS         = pose_limits(0.95, 2.85, 0.95, .true.)
 real,              parameter :: WEIGHTED_MARGIN = 0.075, SWEEP_MARGIN = 0.01, CHAIN_MARGIN = 0.12
 real,              parameter :: MAP_CORR_LP         = 8.0
 ! the focus mask of the hard state sweep and its direct runs, given by its name relative to the run directory:
@@ -944,8 +948,9 @@ contains
     ! The flex-initialized sweep: refine3D_auto m_estimator=flex nstates=3 without
     ! state= on a copy of the state=0/1 phantom whose consensus map is the truth mean. flex_pca labels the sweep's copy
     ! and publishes at most three states with soft weights, each refined by its child; the input stays byte-identical,
-    ! the merged parent's weight set validates, is no hard partition, every state with members is refined, its entries
-    ! name the child's files and two distinct child maps prefer the two truths. The correlations are reported (no profile).
+    ! the merged parent's weight set validates, is no hard partition, every state with members is refined and its entries
+    ! name the child's files. Each child's state maps onto one truth in both halves and its poses register against that
+    ! truth within INIT_LIMITS; the children's own FSC=0.143 resolutions are reported.
     subroutine run_flex_init_sweep( root, nthr, gate )
         use simple_refine3D_fnames, only: refine3D_state_sweep_fname
         class(string),   intent(in)    :: root
@@ -958,14 +963,13 @@ contains
         class(sp_project),              allocatable :: input, merged, work
         type(string),                   allocatable :: child_dirs(:), work_projfiles(:)
         integer,                        allocatable :: states(:), expected(:), labels(:)
-        real,                           allocatable :: corr(:,:)
         type(string)           :: truth_a, truth_b, truth_mean, truth_diff, phantom
         type(state_weight_set) :: wset
         type(string)           :: run_dir, projfile, sweep_dir, merged_projfile, map, fsc, merged_map, merged_fsc
         character(len=STDLEN)  :: message
         integer(int64)         :: checksum_before
-        real                   :: map_smpd, fsc05, fsc0143, best_score
-        integer                :: status, k, s, map_box, fsc_box, matched_a, matched_b
+        real                   :: map_smpd
+        integer                :: status, k, s, map_box, fsc_box
         logical                :: l_states, l_entries, l_soft
         run_dir  = root//'/flex_init'
         projfile = run_dir//'/phantom.simple'
@@ -1033,7 +1037,6 @@ contains
             call gate%check(TAG//': every state with members runs', l_states)
             call gate%report(TAG//': states refined', real(size(states)))
             if( l_states )then
-                allocate(corr(size(states),2), source=0.)
                 l_entries = .true.
                 do k = 1, size(states)
                     s = states(k)
@@ -1048,22 +1051,11 @@ contains
                     else
                         l_entries = .false.
                     endif
-                    call compare_to_truth(truth_a, map, FLEX_PHANTOM_MSKDIAM, corr(k,1), fsc05, fsc0143, corr_lp=MAP_CORR_LP)
-                    call compare_to_truth(truth_b, map, FLEX_PHANTOM_MSKDIAM, corr(k,2), fsc05, fsc0143, corr_lp=MAP_CORR_LP)
-                    call gate%report(TAG//': state'//int2str(s)//'_child_truth_a_correlation', corr(k,1))
-                    call gate%report(TAG//': state'//int2str(s)//'_child_truth_b_correlation', corr(k,2))
                     call gate%report(TAG//': state'//int2str(s)//'_child_fsc0143_resolution', &
                         &halfmap_resolution(fsc, fsc_box, map_smpd))
                     call work%kill
                 enddo
                 call gate%check(TAG//': each state''s map and FSC entries name its child''s files', l_entries)
-                call match_truth_maps(corr, matched_a, matched_b, best_score)
-                call gate%check(TAG//': two distinct child maps match the two truth modes', matched_a > 0 .and. matched_b > 0)
-                if( matched_a > 0 .and. matched_b > 0 )then
-                    call gate%check(TAG//': the mode-A child map prefers truth A', corr(matched_a,1) > corr(matched_a,2))
-                    call gate%check(TAG//': the mode-B child map prefers truth B', corr(matched_b,2) > corr(matched_b,1))
-                endif
-                deallocate(corr)
             endif
             call merged%kill
         endif
@@ -1218,11 +1210,7 @@ contains
         labels = parent%os_ptcl3D%get_all_asint('state')
         halves = parent%os_ptcl3D%get_all_asint('eo')
         call pose_state_mapping(truth_states_ab,labels,halves,mapping,ok,tag)
-        if( route=='init' )then
-            call gate%report(tag//'_mapping',merge(1.,0.,ok))
-        else
-            call gate%check(tag//'_mapping',ok .and. state>=1 .and. state<=2)
-        endif
+        call gate%check(tag//'_mapping',ok .and. state>=1 .and. state<=2)
         if( .not.ok .or. state<1 .or. state>2 ) return
         t = mapping(state)
         if( t<1 .or. t>2 ) return
@@ -1249,7 +1237,11 @@ contains
             call arm%poses%set_ori(i,pose)
         enddo
         call pose%kill
-        if( route/='init' ) allocate(limits,source=CHILD_LIMITS)
+        if( route=='init' )then
+            allocate(limits,source=INIT_LIMITS)
+        else
+            allocate(limits,source=CHILD_LIMITS)
+        endif
         call report_registered_poses(gate,tag,arm%poses,blob_truth,rows,count(truth_states_ab==t),'c1', &
             &angles=arm%errors,perturbed=arm%perturbed,relabelled=wrong,limits=limits, &
             &expected_half=[(count(truth_states_ab==t .and. halves==h),h=0,1)])

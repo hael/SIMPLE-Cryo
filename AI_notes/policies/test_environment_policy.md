@@ -1537,27 +1537,35 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
   its direct `state=X` run does and merges them into one project; the class-average state route runs
   end to end.
 - Checks: label accuracy at least 0.60 (one-to-one mapping) in both modes, the two maps matching
-  the two truths, the per-state refined maps' correlation; the state sweep, hard and weighted: every
-  state of the project in its own directory, each truth-matched child's map within
-  `STATE_REFINE_MARGIN` of the direct run of its state and mode, the merged parent's labels, its map
-  and FSC entries naming the children's files, its state weight set (weighted), the hard sweep's
-  relative focus mask (`mskfile`, which sets `automsk=file`) resolved against the entry directory in every
-  child, the input project unchanged;
-  the chain from each merged parent (`refine3D_auto refine=cont` without `state=`): every rebound reference record
-  valid for the merged parent and its state, the copies of the density envelopes of states 2 and up with their
-  originals' bytes, the hard sweep's finals measured in the density envelope and never in the focus mask,
-  every state refined, each truth-matched local map within `STATE_REFINE_MARGIN` of
-  the auto sweep's, the local merged parent's labels and weight set, its source unchanged;
-  the route's contract (projects, hand-back of the states, one map per state). Reported: each sweep
-  and chain child's FSC=0.143 resolution, the truth correlations of a state matched to no truth, the median
-  pose and shift differences of the weighted children on the rows two states share; the class-average
-  route's state accuracy, the number of planted states its maps match, and its poses, on three
-  beta-galactosidase states in exact views.
+  the two truths; every refined child (direct, sweep and chain, hard and weighted) judged by its particles,
+  not its map: the child's rows and halves are the parent's, its state maps onto one truth in both halves,
+  and its poses register against that truth (C1) with coverage at least 0.98, median error at most 1.75°
+  and each half frame and the half-frame difference at most 0.80°, while a ±12° perturbation fails the
+  median and dropping every second scored particle fails the coverage; the weighted child within 0.075°
+  of the hard one, the sweep within 0.01° of the direct run and the chain within 0.12° of the sweep
+  (median error on common rows); the state sweep, hard and weighted:
+  every state of the project in its own directory, the merged parent's labels, its map and FSC entries
+  naming the children's files, its state weight set (weighted), the hard sweep's relative focus mask
+  (`mskfile`, which sets `automsk=file`) resolved against the entry directory in every child, the input
+  project unchanged; the chain from each merged parent (`refine3D_auto refine=cont` without `state=`):
+  every rebound reference record valid for the merged parent and its state, the copies of the density
+  envelopes of states 2 and up with their originals' bytes, the hard sweep's finals measured in the
+  density envelope and never in the focus mask, every state refined, the local merged parent's labels and
+  weight set, its source unchanged; the flex-initialized sweep (`refine3D_auto m_estimator=flex nstates=3`
+  at SNR 0.1): soft weights, every state with members refined, its entries naming the child's files, and
+  each child judged by its poses as above with its own limits (coverage at least 0.95, median at most
+  2.85°, frames at most 0.95°); the route's contract (projects, hand-back of the states, one map per
+  state). Reported: each child's own FSC=0.143 resolution, the median pose and shift differences of the
+  weighted children on the rows two states share; the class-average route's state accuracy, the number
+  of planted states its maps match, and its poses, on three beta-galactosidase states in exact views.
 - Path: the distributed run's parts ran as worker jobs. Control: shuffled labels fail the floor; the
-  route's accuracy beside its shuffled-label null.
+  route's accuracy beside its shuffled-label null; the perturbed and dropped pose controls fail every
+  child's limits.
 - Profile (2026-10-19): label accuracy median 0.989, worst 0.907; the class-average route at the
   chance level (four runs deliver one state, one run's maps match a single planted state), a
-  finding left to the maintainer.
+  finding left to the maintainer. Pose profile (csb, offsets 0–39, 2026-12-29): worst known-pose child
+  median 1.23° and coverage 0.991; worst flex-initialized child median 1.99° and coverage 0.978; every
+  perturbed median at least 10.9°. Each limit puts its worst value at about 70 %.
 - Cost: 351 to 354 s at 8 threads (reserving 9 cores), up to 8.7 GiB, run directory up to 5.7 GiB, with the
   state sweep and its chain (2026-11-28, dell; 229 to 248 s and 3.0 GiB before the sweep).
 
