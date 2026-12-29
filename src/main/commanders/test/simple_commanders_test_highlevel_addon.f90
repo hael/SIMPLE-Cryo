@@ -171,7 +171,7 @@ contains
 
     ! solve3D_addon gate on symmetry-broken 6VXX particles: solve3D on a seeded selection of the
     !  first NBASE rows, then the add-on on all NPTCLS rows (same project basename). Gates frozen-input
-    !  integrity, manifests, cohort coverage and poses, union map vs truth and base; metrics.tsv.
+    !  integrity, manifests, cohort coverage, base and union poses against truth and each other; metrics.tsv.
     subroutine run_solve3D_addon_gate( nthr, metrics_file, all_ok )
         use simple_atoms,                  only: atoms
         use simple_molecule_data,          only: molecule_data
@@ -183,8 +183,8 @@ contains
         use simple_sigma2_files,           only: canonical_sigma2_consumable
         use simple_refine3D_fnames,        only: refine3D_state_vol_fname
         use simple_test_gate,              only: test_gate
-        use simple_test_truth_metrics,     only: dock_both_hands, compare_to_truth, pair_pose_error, add_gaussian_blob, &
-            &published_final_fsc_matches
+        use simple_test_truth_metrics,     only: pose_limits, volume_geometry_matches, pair_pose_error, &
+            &add_gaussian_blob, published_final_fsc_matches, report_registered_poses
         use simple_solve3D_addon_report,   only: solve3D_addon_report, ADDON_REPORT_FNAME
         use simple_frozen_accum,           only: carried_bundle
         use simple_image,                  only: image
@@ -219,41 +219,29 @@ contains
         integer,          parameter :: NCLS2D       = 10   ! class labels for class-balanced sampling
         integer,          parameter :: NPAIRS       = 20000
         integer,          parameter :: GATE_SEED    = 20260926
-        real,             parameter :: DOCK_HP      = 100.
-        real,             parameter :: DOCK_LP      = 20.
+        ! Linux 2026-12-22, two markers, offsets 0:19 at eight threads.
+        ! Median / spread / worst / closest control, in degrees:
+        ! base .3503/.0474/.6357/11.969, union .3121/.0392/.4193/11.992,
+        ! paired change -.0218/.0432/.0602/11.363. Both cover every expected row
+        ! (spread zero, dropped controls at most .501). Against the 12 degree
+        ! one-half fixture, drift was .327/.137/1.130 and .227/.152/.574.
+        ! csb, 40 offsets 0:39, 2026-12-29: worst base .5982, union .4173, union drift .5461,
+        ! paired change .0997 (floor rule: ceiling >= .153). The limits put each worst at about 70 %.
+        type(pose_limits), parameter :: BASE_LIMITS       = pose_limits(1., 0.85, 1.30, .false.)
+        type(pose_limits), parameter :: UNION_LIMITS      = pose_limits(1., 0.60, 0.80, .false.)
+        real,              parameter :: MAX_PAIRED_CHANGE = 0.16
         ! blob: amplitude relative to the map maximum, width and position in A
         real, parameter :: BLOB_AMP    = 1.5, BLOB_SIGMA = 11., BLOB_POS(3) = [45., 25., 30.]
-        ! floors: the map rows as before (worst observed run plus a margin, 0.05/0.03 corr, 1 A FSC). The
-        ! poses are held relative to the base alone: the frozen particles'
-        ! own pair pose error spreads 4.6-16.6 deg with the draw while the base map correlates at 0.93-0.95,
-        ! so an absolute cohort floor (15 deg, at the median) tested the base, not the add-on. The ceiling
-        ! of the cohort's excess over the frozen particles is the floor rule's. The first profile (the
-        ! excess derived from its absolute rows: median 3.2 deg, robust spread 1.1, worst 5.02) gave 6.5;
-        ! the test's own after-profile of 2026-10-18 (scratch/keep/profiles/phase5/after, 20 seed offsets
-        ! at 8 threads) spreads wider: median 3.38 deg, robust spread 2.14, worst 5.89, admissible from
-        ! 9.8; the control (the cohort's truth shuffled) gives median 23.9 deg, s 3.2, so at most 14.3.
-        ! On the merged code (2026-10-19, scratch/keep/profiles/phase8/main at 8 threads and t1_a at one
-        ! thread, 20 seed offsets each; both, since refactoring runs check
-        ! this entry at one thread) the excess is smaller: 8 threads median 0.49 deg, s 0.80, worst 1.80,
-        ! admissible from 2.88; one thread median 0.11, s 1.10, worst 2.16, admissible from 3.40; the control
-        ! gives median 28.6 and 28.5 deg (worst 26.3 and 24.7), so at most 21.4. The 10 deg ceiling stays
-        ! admissible on both. The union map: correlation worst 0.938 (8 threads) and 0.937 (one thread), s
-        ! 0.005, against the floor 0.9 (admissible to 0.933); its loss to the base map worst 0.005 and 0.002.
-        ! The maintainer's Mac measured 6.00 deg at one thread on the absolute excess this gate replaced
-        ! (2026-10-17, against 5.0); the relative gate has not been profiled there yet.
-        real, parameter :: MAX_POSE_ERR_EXCESS = 10.0 ! cohort-frozen above frozen-frozen
-        ! coverage and loss floors from five runs of 2026-09-26 (coverage 1.00, a correlation loss of at most 0.001,
-        ! the union FSC 4.83-5.03 A against the base 5.13-5.48 A), worst run plus a margin rather than the floor
-        ! rule; MIN_REPORT_CORR is the report's own DOCK_CORR_FLOOR, below which the report docks
-        real,              parameter   :: MIN_COVERAGE    = 0.9  ! cohort particles with updatecnt > 0
-        real,              parameter   :: MIN_UNION_CORR  = 0.9  ! docked union map vs truth
-        real,              parameter   :: MAX_CORR_LOSS   = 0.03 ! union map correlation below the base map's
-        real,              parameter   :: MAX_FSC_LOSS    = 1.0  ! union FSC=0.143 above the base map's (A)
-        real,              parameter   :: MIN_REPORT_CORR = 0.9  ! report: union vs base map up to the base FSC=0.143 resolution
+        ! Retain the independent cohort-versus-frozen pair gate (2026-10-19
+        ! Linux profile, admissible from 3.40 degrees, shuffled control above 24).
+        real,              parameter   :: MAX_POSE_ERR_EXCESS = 10.0 ! cohort-frozen above frozen-frozen
+        real,              parameter   :: MIN_COVERAGE        = 0.9  ! cohort particles with updatecnt > 0
+        real,              parameter   :: MIN_REPORT_CORR     = 0.9  ! report: union vs base map up to the base FSC=0.143 resolution
         class(cmdline),    allocatable :: cl
         class(sp_project), allocatable :: spproj, strict_proj, out_proj, frz_proj
         class(sp_project), allocatable :: pub_proj, mid_proj
         real,              allocatable :: frc(:)
+        real,              allocatable :: base_angles(:), union_angles(:), bad_union(:)
         integer,           allocatable :: frozen_inds(:), cohort_inds(:)
         logical,           allocatable :: l_frozen(:)
         type(commander_solve3D)            :: xsolve3D
@@ -272,12 +260,12 @@ contains
         type(string)                       :: mid_sigma, mid_vol
         type(image)                        :: img
         type(class_frcs)                   :: clsfrcs
-        type(string)                       :: frozen_sigma, frozen_vol, addon_vol, base_vol, cwd_here, truth_abs
+        type(string)                       :: frozen_sigma, frozen_vol, addon_vol, cwd_here, truth_abs
         character(len=STDLEN)              :: msg
         integer(int64)                     :: dig_proj0, dig_mid0
         type(test_gate)                    :: gate
         integer                            :: i, status, nf, nc, nposed, box_vol
-        real                               :: r, smpd_vol, corr_addon, corr_base, fsc_addon, fsc_base, err_cf, err_ff, coverage, err_ctrl
+        real                               :: r, smpd_vol, err_cf, err_ff, coverage, err_ctrl
         real                               :: frac_ff, frac_cf
         logical                            :: found, l_same, l_pub, l_frz_row
         allocate(cl, spproj, strict_proj, out_proj, frz_proj, pub_proj, mid_proj)
@@ -292,11 +280,15 @@ contains
         call simple_chdir(GATE_DIR, status)
         if( status /= 0 ) THROW_HARD('Could not enter '//GATE_DIR)
         call gate%new(metrics_file)
-        ! ---- the truth: 6VXX with an off-axis blob ----
+        ! ---- the truth: 6VXX with two unequal, off-axis markers ----
         mol = sars_cov2_spkgp_6vxx()
         call molecule%pdb2mrc(smpd=SMPD, volfile=string(TRUTH_VOL), mol=mol, center_pdb=.true., vol_dim=[BOX,BOX,BOX])
         call molecule%kill()
         call add_gaussian_blob(string(TRUTH_VOL), BLOB_POS, BLOB_SIGMA, BLOB_AMP)
+        ! A single marker left three competing orientations 120 degrees apart.
+        ! Place a smaller marker at a different height and azimuth. Its amplitude
+        ! is relative to the peak after inserting the first marker.
+        call add_gaussian_blob(string(TRUTH_VOL), [-40.,31.,-30.], 9., 0.70)
         truth_abs = simple_abspath(string(TRUTH_VOL))
         ! ---- particles ----
         call cl%set('prg',     'simulate_particles')
@@ -410,7 +402,7 @@ contains
         mid_proj_fname = simple_abspath(string(MID_DIR//'/'//PROJNAME//'.simple'), check_exists=.false.)
         call mid_proj%write(mid_proj_fname)
         call mid_proj%kill
-        call spproj%kill
+        ! Keep the input stack table to verify row identity after each solve.
         ! ---- the base run on the frozen project ----
         call simple_getcwd(cwd_here)
         call simple_chdir(string(STRICT_DIR), status)
@@ -441,7 +433,8 @@ contains
         call gate%check('base_manifest_valid_frozen_input', status == 0)
         call man_base%get_artifact('sigma2_state', 0, frozen_sigma, found)
         call frz_proj%get_vol('vol', 1, frozen_vol, smpd_vol, box_vol)
-        base_vol   = frozen_vol
+        call gate%check('base_map_geometry', volume_geometry_matches(truth_abs, frozen_vol, SMPD, BOX, 0.01))
+        call report_addon_poses(frz_proj, 'base_pose', l_frozen(:NBASE), BASE_LIMITS, base_angles)
         dig_proj0  = sigma2_state_digest_file(frozen_run_proj)
         ! ---- the first add-on: the frozen particles are read once, the first carried sums published ----
         call simple_chdir(string(MID_DIR), status)
@@ -583,6 +576,9 @@ contains
         coverage = real(nposed) / real(max(1,size(cohort_inds)))
         call gate%metric('cohort_coverage', coverage, MIN_COVERAGE, coverage >= MIN_COVERAGE)
         ! ---- poses against the truth ----
+        call report_addon_poses(out_proj, 'union_pose', [( .true., i=1,NPTCLS )], UNION_LIMITS, union_angles)
+        call spproj%kill
+        if( allocated(base_angles) .and. allocated(union_angles) ) call report_pose_change()
         err_ff = pair_pose_error(out_proj%os_ptcl3D, truth, frozen_inds, frozen_inds, NPAIRS, GATE_SEED + 1, frac_ff)
         err_cf = pair_pose_error(out_proj%os_ptcl3D, truth, cohort_inds, frozen_inds, NPAIRS, GATE_SEED + 1, frac_cf)
         call gate%report('frozen_frozen_pairs_within_5deg', frac_ff)
@@ -595,17 +591,8 @@ contains
         call shuffled_cohort_control(err_ctrl)
         call gate%report('control_shuffled_cohort_excess_deg', err_ctrl - err_ff)
         call gate%check('control_shuffled_cohort_fails_the_excess_ceiling', .not. (err_ctrl - err_ff <= MAX_POSE_ERR_EXCESS))
-        ! ---- maps against the truth ----
         call out_proj%get_vol('vol', 1, addon_vol, smpd_vol, box_vol)
-        call dock_and_compare(addon_vol, 'union', corr_addon, fsc_addon)
-        call dock_and_compare(base_vol,  'base',  corr_base,  fsc_base)
-        call gate%metric('union_map_truth_corr', corr_addon, MIN_UNION_CORR, corr_addon >= MIN_UNION_CORR)
-        call gate%report('base_map_truth_corr', corr_base)
-        call gate%metric('union_minus_base_corr', corr_addon - corr_base, -MAX_CORR_LOSS, &
-            &corr_addon - corr_base >= -MAX_CORR_LOSS)
-        call gate%metric('union_truth_fsc0143_A', fsc_addon, fsc_base + MAX_FSC_LOSS, &
-            &fsc_addon > 0. .and. fsc_addon <= fsc_base + MAX_FSC_LOSS, upper=.true.)
-        call gate%report('base_truth_fsc0143_A', fsc_base)
+        call gate%check('union_map_geometry', volume_geometry_matches(truth_abs, addon_vol, SMPD, BOX, 0.01))
         all_ok = all_ok .and. gate%passed()
         call gate%kill
         call out_proj%kill
@@ -615,20 +602,58 @@ contains
 
     contains
 
-        ! dock a map onto the truth in both hands and score it there; a missing
-        ! map scores correlation 0 and resolution -1 (fails its floors)
-        subroutine dock_and_compare( fname, tag, corr, fsc0143 )
-            class(string),    intent(in)  :: fname
-            character(len=*), intent(in)  :: tag
-            real,             intent(out) :: corr, fsc0143
-            real :: cc_direct, cc_mirror, fsc05
-            corr    = 0.
-            fsc0143 = -1.
-            if( .not. file_exists(fname) ) return
-            call dock_both_hands(truth_abs, fname, MSKDIAM, DOCK_HP, DOCK_LP, 'gate_'//tag, &
-                &string('gate_'//tag//'_docked.mrc'), cc_direct, cc_mirror)
-            call compare_to_truth(truth_abs, string('gate_'//tag//'_docked.mrc'), MSKDIAM, corr, fsc05, fsc0143)
-        end subroutine dock_and_compare
+        ! The simulation was split into stacks in its original order. Check the stack path and
+        ! physical image index against that input before using the simulation row as the truth.
+        subroutine report_addon_poses( project, tag, selected, limits, angles )
+            class(sp_project), intent(inout) :: project
+            character(len=*),  intent(in)    :: tag
+            logical,           intent(in)    :: selected(:)
+            type(pose_limits), intent(in)    :: limits
+            real, allocatable, intent(out)   :: angles(:)
+            integer :: j, rows(size(selected))
+            logical :: aligned
+            rows = [(j,j=1,size(selected))]
+            aligned = project%ptcl_rows_match(spproj,'ptcl3D',rows,msg)
+            call gate%check(tag//'_rows_aligned',aligned)
+            if( .not.aligned )then
+                write(logfhandle,'(a)') tag//' registration refused: '//trim(msg)
+                call gate%check(tag//'_registered',.false.)
+                return
+            endif
+            where( .not.selected ) rows = 0
+            if( size(selected)==NPTCLS )then
+                call report_registered_poses(gate,tag,project%os_ptcl3D,truth,rows,count(selected),'c1', &
+                    &angles,perturbed=bad_union,limits=limits)
+            else
+                call report_registered_poses(gate,tag,project%os_ptcl3D,truth,rows,count(selected),'c1',angles,limits=limits)
+            endif
+        end subroutine report_addon_poses
+
+        subroutine report_pose_change()
+            use simple_stat, only: median
+            logical :: common(NBASE)
+            real, allocatable :: frozen(:), cohort(:)
+            real :: change, control
+            common = base_angles >= 0. .and. union_angles(:NBASE) >= 0.
+            call gate%report('union_base_common_poses',real(count(common)))
+            call gate%check('union_base_all_frozen_poses',all(common .eqv. l_frozen(:NBASE)))
+            if( .not.any(common) ) return
+            change = median(pack(union_angles(:NBASE)-base_angles,common))
+            call gate%metric('union_base_paired_change_deg',change,MAX_PAIRED_CHANGE,change<=MAX_PAIRED_CHANGE,upper=.true.)
+            if( allocated(bad_union) )then
+                control = median(pack(bad_union(:NBASE)-base_angles,common))
+                call gate%report('control_union_base_paired_change_deg',control)
+                call gate%check('union_base_change_control_rejected',control>MAX_PAIRED_CHANGE)
+            else
+                call gate%check('union_base_change_control_rejected',.false.)
+            endif
+            ! Both subsets use the same union registration so a displaced cohort stays visible.
+            frozen = pack(union_angles(frozen_inds),union_angles(frozen_inds)>=0.)
+            cohort = pack(union_angles(cohort_inds),union_angles(cohort_inds)>=0.)
+            if( size(frozen)>0 .and. size(cohort)>0 )then
+                call gate%report('cohort_registered_excess_deg',median(cohort)-median(frozen))
+            endif
+        end subroutine report_pose_change
 
         ! the cohort-frozen pair pose error against a truth whose cohort rows are permuted among the
         ! cohort (the frozen rows kept): the error of an add-on that posed its particles at random

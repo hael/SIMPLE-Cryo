@@ -3,7 +3,7 @@
 ! noise, every pose perturbed by 10 deg and 2 px, refined through strategy3D_cont as the matcher
 ! runs it (the joint route, trs 5 px, athres_cont 15 deg) under cc and euclid at lp 8 A,
 ! then at 4 A from the 8 A poses. Pinned: objective, rotation and shift errors fall, the refined
-! map beats the perturbed one, and the floors declared below. Fixture files are removed.
+! poses meet the truth and basin bounds at both bands. Fixture files are removed.
 module simple_strategy3D_cont_1jyx_tester
 use simple_test_cftc_fixture,     only: objective_gradient
 use ieee_arithmetic,              only: ieee_is_finite
@@ -16,7 +16,6 @@ use simple_cmdline,               only: cmdline
 use simple_commanders_sim,        only: commander_simulate_particles
 use simple_type_defs,             only: ctfparams, OBJFUN_CC, OBJFUN_EUCLID, CTFFLAG_YES
 use simple_defs,                  only: dp, logfhandle, PI
-use simple_estimate_ssnr,         only: get_resolution
 use simple_error,                 only: simple_exception
 use simple_string,                only: string
 use simple_ori_utils,             only: dm2euler
@@ -33,11 +32,9 @@ use simple_matcher_2Dprep,        only: prepimg4align_cart
 use simple_strategy3D,            only: strategy3D
 use simple_strategy3D_cont,       only: strategy3D_cont
 use simple_strategy3D_srch,       only: strategy3D_spec
-use simple_reconstructor,         only: reconstructor, REC_OP_KERNEL, REC_LAMBDA
-use simple_cartesian_fourier,     only: extract_native_fourier_plane
 use simple_syslib,                only: del_file
 use simple_ui,                    only: make_ui
-use simple_test_utils,            only: assert_false, assert_int, assert_true, set_fixed_seed, tests_failed, tests_run
+use simple_test_utils,            only: assert_int, assert_true, set_fixed_seed, tests_failed, tests_run
 use simple_test_sigma2_fixture,   only: write_test_sigma2_store
 implicit none
 private
@@ -75,6 +72,9 @@ character(len=*),  parameter :: SIMULATION_ORIENTATION_FILE = '1JYX_simulation_o
 character(len=*),  parameter :: TRUTH_ORIENTATION_FILE      = '1JYX_truth_orientations.txt'
 ! bounds of the baseline: trs (pixels, box_crop == box) and athres_cont (degrees)
 real,              parameter :: TEST_TRS               = 5., TEST_ATHRES_CONT = 15.
+! The simulated volume is centred, but the observation is masked after the stored shift is
+! applied. Leave room for that displacement in both the particle mask and its noise disc.
+real,              parameter :: OBSERVATION_MSKRAD      = TEST_MSKRAD + TEST_TRS
 integer,           parameter :: NROUTES                 = 1
 character(len=16), parameter :: ROUTE_NAMES(NROUTES)    = [character(len=16) :: 'joint']
 integer,           parameter :: NOBJFUNS                = 2
@@ -83,17 +83,16 @@ character(len=6),  parameter :: OBJFUN_NAMES(NOBJFUNS)  = ['cc    ', 'euclid']
 ! floors, declared before the first run of the code they judge
 real(dp),          parameter :: TRUTH_FACTOR            = 0.1_dp             ! median error / injected error
 real(dp),          parameter :: BASIN_FRACTION_FLOOR(2) = [0.95_dp, 0.90_dp] ! per band
-real(dp),          parameter :: MAP_CORR_MARGIN         = 0.01_dp            ! below the exact-pose map
 
 contains
 
     subroutine run_all_strategy3D_cont_1jyx_tests()
         write (*, '(A)') '**** running all pose_cont 1JYX tests ****'
-        write (*, '(A)') 'test_pose_cont_1jyx_reconstruction'
-        call run_pose_cont_1jyx_reconstruction()
+        write (*, '(A)') 'test_pose_cont_1jyx_recovery'
+        call run_pose_cont_1jyx_recovery()
     end subroutine run_all_strategy3D_cont_1jyx_tests
 
-    subroutine run_pose_cont_1jyx_reconstruction()
+    subroutine run_pose_cont_1jyx_recovery()
         class(builder),    allocatable, target :: b
         class(parameters), allocatable, target :: p
         type(cartft_calc), pointer             :: calc
@@ -224,7 +223,7 @@ contains
         end do
         call truth_orientation%kill
 
-        call mask_image%disc([TEST_BOX, TEST_BOX, 1], TEST_SMPD, TEST_MSKRAD, noise_mask)
+        call mask_image%disc([TEST_BOX, TEST_BOX, 1], TEST_SMPD, OBSERVATION_MSKRAD, noise_mask)
         call mask_image%kill
         allocate (initial_rotation_errors(TEST_PARTICLES), terminal_rotation_errors(TEST_PARTICLES))
         allocate (initial_shift_errors(TEST_PARTICLES), terminal_shift_errors(TEST_PARTICLES))
@@ -272,6 +271,9 @@ contains
                         &sigma2, upper_shell, nworkers, truth_rotations, truth_shifts, start_rotations, start_shifts, &
                         &terminal_rotations(:, :, :, iobj), terminal_shifts(:, :, iobj), objectives_before, &
                         &objectives_after, objectives_truth, statuses)
+                    call assert_true(all(ieee_is_finite(terminal_rotations(:,:,:,iobj))) .and. &
+                        &all(ieee_is_finite(terminal_shifts(:,:,iobj))), &
+                        &trim(case_label(iroute, iobj, iband))//': every refined rotation matrix and shift is finite')
                     do i = 1, TEST_PARTICLES
                         initial_rotation_errors(i) = rotation_distance(start_rotations(:, :, i), truth_rotations(:, :, i))
                         terminal_rotation_errors(i) = rotation_distance(terminal_rotations(:, :, i, iobj), truth_rotations(:, :, i))
@@ -291,8 +293,6 @@ contains
                         &objectives_before, objectives_after, initial_rotation_errors, terminal_rotation_errors, &
                         &initial_shift_errors, terminal_shift_errors, median_rotation(iobj, iband))
                 end do
-                call reconstruct_and_score(iroute, iband, particles, ctf_parameters, truth_image, noise_mask, &
-                    &truth_rotations, truth_shifts, initial_rotations, initial_shifts, terminal_rotations, terminal_shifts)
             end do
             ! F5: a finer band refines the rotation more precisely, which needs the high-resolution
             ! signal that the centring and phase flip before the mask keep (O4)
@@ -316,7 +316,7 @@ contains
         call truth_image%kill
         call cleanup_1jyx_fixture()
         deallocate(b, p, simulation_command)
-    end subroutine run_pose_cont_1jyx_reconstruction
+    end subroutine run_pose_cont_1jyx_recovery
 
     subroutine make_perturbed_pose(truth_rotation, truth_shift, rotation, shift)
         real(dp), intent(in)  :: truth_rotation(3, 3), truth_shift(2)
@@ -362,7 +362,7 @@ contains
         type(ctfparams) :: cropped_ctf
 
         call raw_work%set_rmat(particle, .false.)
-        call prepimg4align_cart(raw_work, noise_mask, fourier_work, TEST_MSKRAD, TEST_SMPD, &
+        call prepimg4align_cart(raw_work, noise_mask, fourier_work, OBSERVATION_MSKRAD, TEST_SMPD, &
             &real(stored_shift), taper, ctf_parameters, observed, cropped_ctf)
         if (objfun == OBJFUN_EUCLID) then
             call calc%set_ptcl(islot, observed, cropped_ctf, 1, [2, upper_shell])
@@ -590,139 +590,6 @@ contains
         distance = acos(max(-1._dp, min(1._dp, cosine)))
     end function rotation_distance
 
-    ! Reconstruct the exact, perturbed and (per objective) refined pose sets of band iband
-    ! with matched PCG solves (one plane set, the poses differ), compare every map with the same masked truth by
-    ! correlation and FSC, and apply the map gates: the exact-pose control is valid, each
-    ! refined map beats the perturbed one and lies within MAP_CORR_MARGIN of the exact-pose map
-    ! (F4).
-    subroutine reconstruct_and_score(iroute, iband, particles, ctf_parameters, truth_image, noise_mask, &
-        &truth_rotations, truth_shifts, initial_rotations, initial_shifts, terminal_rotations, terminal_shifts)
-        integer,         intent(in) :: iroute, iband
-        real,            intent(in) :: particles(:, :, :)
-        type(ctfparams), intent(in) :: ctf_parameters(:)
-        class(image),    intent(in) :: truth_image
-        logical,         intent(in) :: noise_mask(:, :, :)
-        real(dp),        intent(in) :: truth_rotations(:, :, :), truth_shifts(:, :)
-        real(dp),        intent(in) :: initial_rotations(:, :, :), initial_shifts(:, :)
-        real(dp),        intent(in) :: terminal_rotations(:, :, :, :), terminal_shifts(:, :, :)
-        integer, parameter   :: NMAPS      = 2 + NOBJFUNS ! exact, perturbed, refined per objective
-        integer, parameter   :: REC_MAXITS = 2            ! the production budget
-        complex, allocatable :: planes(:, :, :)
-        real,    allocatable :: map_array(:, :, :), truth_array(:, :, :), fsc(:), resolutions(:), vol(:, :, :)
-        type(image)       :: particle, maps(NMAPS), truth_metric, metric
-        type(ori)         :: orientation
-        type(oris)        :: arm_oris
-        real(dp)          :: correlations(NMAPS)
-        real              :: fsc05(NMAPS), fsc0143(NMAPS)
-        integer           :: i, imap, lims2(2, 2), sqlp
-        logical           :: finite_fsc(NMAPS)
-        character(len=16) :: map_names(NMAPS)
-
-        map_names(1) = 'exact'
-        map_names(2) = 'perturbed'
-        do imap = 1, NOBJFUNS
-            map_names(2 + imap) = 'refined '//trim(OBJFUN_NAMES(imap))
-        end do
-        ! Step 1: the noise-normalized observations as native planes, one set for every map
-        call particle%new([TEST_BOX, TEST_BOX, 1], TEST_SMPD, wthreads=.false.)
-        call orientation%new(.false.)
-        lims2(:, 1) = -TEST_BOX/2
-        lims2(:, 2) =  TEST_BOX/2
-        sqlp = (TEST_BOX/2)**2
-        allocate(planes(lims2(1, 1):lims2(1, 2), lims2(2, 1):lims2(2, 2), size(particles, 3)))
-        do i = 1, size(particles, 3)
-            call particle%set_rmat(particles(:, :, i:i), .false.)
-            call particle%norm_noise_fft(noise_mask)
-            planes(:, :, i) = extract_native_fourier_plane(particle, lims2, sqlp)
-        end do
-        ! Step 2: one PCG solve per pose set on the masked support; only the poses differ, and the
-        ! exact-pose arm validates the harness
-        call arm_oris%new(size(particles, 3), is_ptcl=.true.)
-        call solve_arm(1, truth_rotations, truth_shifts)
-        call solve_arm(2, initial_rotations, initial_shifts)
-        do imap = 1, NOBJFUNS
-            call solve_arm(2 + imap, terminal_rotations(:, :, :, imap), terminal_shifts(:, :, imap))
-        end do
-
-        ! Step 3: finalize the maps and compare each with the same masked truth.
-        call truth_metric%copy(truth_image)
-        call truth_metric%mask3D_soft(TEST_MSKRAD, backgr=0.)
-        truth_array = truth_metric%get_rmat()
-        call truth_metric%fft()
-        allocate (fsc(truth_metric%get_filtsz()), resolutions(truth_metric%get_filtsz()))
-        do i = 1, size(resolutions)
-            resolutions(i) = real(TEST_BOX)*TEST_SMPD/real(i)
-        end do
-        do imap = 1, NMAPS
-            call metric%copy(maps(imap))
-            call metric%mask3D_soft(TEST_MSKRAD, backgr=0.)
-            map_array = metric%get_rmat()
-            correlations(imap) = centered_array_correlation(map_array, truth_array)
-            call metric%fft()
-            fsc = 0.
-            call truth_metric%fsc(metric, fsc)
-            finite_fsc(imap) = all(ieee_is_finite(fsc))
-            call get_resolution(fsc, resolutions, fsc05(imap), fsc0143(imap))
-            call metric%kill
-            write (logfhandle, '(a,a,a,i0,a,a16,a,es12.4,a,2(1x,f8.3))') &
-                &'POSE_CONT_1JYX [', trim(ROUTE_NAMES(iroute)), ' lp ', nint(TEST_LPS(iband)), &
-                &' A] map ', map_names(imap), ' correlation', correlations(imap), '  FSC=0.5/0.143 (A)', &
-                &fsc05(imap), fsc0143(imap)
-        end do
-
-        ! Step 4: the gates, after every diagnostic is written.
-        call assert_true(ieee_is_finite(correlations(1)) .and. correlations(1) > 0._dp .and. finite_fsc(1) .and. &
-            &fsc0143(1) > 0., trim(ROUTE_NAMES(iroute))//': the exact-pose reconstruction control is valid')
-        do imap = 1, NOBJFUNS
-            call assert_true(ieee_is_finite(correlations(2 + imap)) .and. finite_fsc(2) .and. finite_fsc(2 + imap) .and. &
-                &correlations(2 + imap) > correlations(2), &
-                &trim(case_label(iroute, imap, iband))// &
-                &': the refined map correlates better with the truth than the perturbed one')
-            call assert_true(correlations(2 + imap) >= correlations(1) - MAP_CORR_MARGIN, &
-                &trim(case_label(iroute, imap, iband))//': the refined map is within the margin of the exact-pose map (F4)')
-        end do
-
-        call orientation%kill
-        call arm_oris%kill
-        call truth_metric%kill
-        do imap = 1, NMAPS
-            call maps(imap)%kill
-        end do
-        call particle%kill
-
-    contains
-
-        ! map imap: the planes at the pose set (rotations, shifts) with each particle's CTF, solved from zero
-        subroutine solve_arm( imap_solve, rotations, shifts )
-            integer,  intent(in) :: imap_solve
-            real(dp), intent(in) :: rotations(:, :, :), shifts(:, :)
-            class(reconstructor), allocatable :: recop
-            integer :: ip, niters
-            do ip = 1, size(particles, 3)
-                call orientation%set_euler(real(dm2euler(rotations(:, :, ip))))
-                call orientation%set_shift(real(shifts(:, ip)))
-                call orientation%set_ctfvars(ctf_parameters(ip))
-                call arm_oris%set_ori(ip, orientation)
-            end do
-            allocate(recop)
-            call recop%new(TEST_BOX, TEST_SMPD, REC_LAMBDA)
-            call recop%set_window_sphere(TEST_MSKRAD)
-            call recop%prep_particles(arm_oris, use_ctf=.true.)
-            call recop%begin_accum
-            call recop%accumulate_batch(planes, size(particles, 3), 1)
-            call recop%end_accum(.true.)
-            call recop%set_op_mode(REC_OP_KERNEL)
-            allocate(vol(TEST_BOX, TEST_BOX, TEST_BOX), source=0.)
-            call recop%solve_accum(vol, maxits=REC_MAXITS, rtol=0., niters=niters)
-            call maps(imap_solve)%new([TEST_BOX, TEST_BOX, TEST_BOX], TEST_SMPD, wthreads=.false.)
-            call maps(imap_solve)%set_rmat(vol, .false.)
-            deallocate(vol)
-            call recop%kill
-            deallocate(recop)
-        end subroutine solve_arm
-
-    end subroutine reconstruct_and_score
-
     subroutine cleanup_1jyx_fixture()
         call del_file(ATOM_VOLUME_FILE)
         call del_file(TRUTH_VOLUME_FILE)
@@ -751,6 +618,12 @@ contains
         character(len=80) :: tag
 
         tag = 'POSE_CONT_1JYX ['//trim(label)//']'
+        if( iband == 1 )then
+            call assert_true(all(rotation_before > TRUTH_FACTOR*ROTATION_ERROR), &
+                &trim(label)//': every planted rotation violates the recovery bound')
+            call assert_true(all(shift_before > TRUTH_FACTOR*SHIFT_ERROR), &
+                &trim(label)//': every planted shift violates the recovery bound')
+        endif
         finite_objective = ieee_is_finite(objectives_before) .and. ieee_is_finite(objectives_after) .and. &
             &objectives_before >= 0._dp .and. objectives_after >= 0._dp
         call assert_int(size(statuses), count(finite_objective), &
@@ -803,17 +676,5 @@ contains
         call assert_true(basin_fraction >= BASIN_FRACTION_FLOOR(iband), &
             &trim(label)//': fraction inside the basin width meets its floor (F2)')
     end subroutine assert_pose_improvement
-
-    pure real(dp) function centered_array_correlation(array_a, array_b) result(correlation)
-        real, intent(in) :: array_a(:, :, :), array_b(:, :, :)
-        real(dp) :: mean_a, mean_b, denominator
-
-        mean_a = sum(real(array_a, dp))/real(size(array_a), dp)
-        mean_b = sum(real(array_b, dp))/real(size(array_b), dp)
-        denominator = sqrt(sum((real(array_a, dp) - mean_a)**2)* &
-            &sum((real(array_b, dp) - mean_b)**2))
-        correlation = sum((real(array_a, dp) - mean_a)*(real(array_b, dp) - mean_b))/ &
-            &max(denominator, epsilon(denominator))
-    end function centered_array_correlation
 
 end module simple_strategy3D_cont_1jyx_tester

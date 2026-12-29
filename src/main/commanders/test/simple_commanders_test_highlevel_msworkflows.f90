@@ -903,7 +903,6 @@ contains
         do iptcl = 1, ASSIGNMENT_NPTCLS
             call baseline%os_ptcl3D%set_state(iptcl, truth%get_state(iptcl))
         enddo
-        call truth%kill
         ! Fixed references in the same numerical scale and support as a production handoff: reconstruct
         ! each planted state once from its correctly labelled particles at their planted poses.
         projfile = simple_abspath(string('reconstruction_seed.simple'), check_exists=.false.)
@@ -966,7 +965,8 @@ contains
             call gate%check('assignment_'//trim(RUN_DIRS(irun))//'_one_map_per_state', &
                 &all([(file_exists(refine3D_state_vol_fname(s)), s = 1, NSTATES)]))
             allocate(result)
-            call result%read_segment('ptcl3D', projfile)
+            call result%read(projfile)
+            call report_assignment_poses('assignment_'//trim(RUN_DIRS(irun))//'_pose')
             if( mod(irun,2) == 1 )then
                 shared_states = nint(result%os_ptcl3D%get_all('state'))
                 do s = 1, NSTATES
@@ -974,7 +974,7 @@ contains
                         &string('rec_final_state'//int2str_pad(s, 2)//'.mrc'))
                 enddo
                 call evaluate(fix, projfile, 'assignment_'//trim(RUN_DIRS(irun)), .false., gate, gated=.true., &
-                    &max_rot_err=STATES_MAX_ROT_ERR, max_sh_err=STATES_MAX_SH_ERR, labels_gated=.true.)
+                    &labels_gated=.true., fixed_assignment=.true.)
             else
                 distributed_states = nint(result%os_ptcl3D%get_all('state'))
                 call gate%check('assignment_'//trim(RUN_DIRS(irun))//'_every_state_populated', &
@@ -989,6 +989,7 @@ contains
             if( status /= 0 ) THROW_HARD('could not return to the assignment directory')
             CWD_GLOB = here%to_char()
         enddo
+        call truth%kill
         call baseline%kill
         deallocate(baseline)
         call fix%kill
@@ -997,6 +998,88 @@ contains
         CWD_GLOB = root%to_char()
 
     contains
+
+        ! The assignment runs start in the planted frame. Keep the direct errors beside
+        ! the independently fitted ones so a rigid change of that frame remains visible.
+        subroutine report_assignment_poses( tag )
+            use simple_test_truth_metrics, only: pose_limits, pose_state_mapping, report_registered_poses, group_operators, group_errors
+            use simple_stat,               only: median
+            character(len=*), intent(in) :: tag
+            ! Linux, 20 offsets, 2026-12-21, shared and distributed. State order D2, C1, C2.
+            ! Median / spread / worst in degrees, and smallest perturbed median:
+            ! geom 1.683/.035/1.746/12.079, 1.671/.040/1.749/12.012, 1.676/.060/1.804/11.948
+            ! LM   .162/.0014/.168/11.995, .102/.0032/.109/11.853, .172/.0063/.192/11.912
+            ! Coverage always 1 (zero spread), dropped control <= .504. Frame displacement
+            ! and half drift worst .254, largest median + three spreads .256, planted drift 12.
+            ! csb, 40 offsets 0:39, 2026-12-29: worst geom 1.746/1.749/1.804, LM .173/.109/.193,
+            ! half drift .259, fixed-frame median 1.738; controls >= 11.85. The limits put each
+            ! worst at about 70 % of its ceiling so that seed spread alone never fails the test.
+            real, parameter :: MAX_MEDIAN(3,2) = reshape([2.6,2.6,2.6,0.25,0.16,0.28],[3,2])
+            real, parameter :: MAX_DRIFT       = 0.40
+            real, parameter :: MAX_FIXED_FRAME = 2.5
+            type(oris) :: trial
+            integer, parameter :: N = ASSIGNMENT_NPTCLS
+            integer            :: labels(N), raw(N), halves(N), rows(N), mapping(NSTATES), i, k, j, m
+            logical            :: aligned, ok, relabelled(N)
+            character(len=256) :: msg
+            character(len=:), allocatable :: name
+            real,             allocatable :: angles(:), ops(:,:,:), errors(:)
+            real :: direct(N), shifts(N), pooled(N), r(3,3,N), rt(3,3,N)
+            rows = [(i,i=1,N)]
+            aligned = result%ptcl_rows_match(baseline,'ptcl3D',rows,msg)
+            if( aligned )then
+                halves = result%os_ptcl3D%get_all_asint('eo')
+                aligned = all(halves==baseline%os_ptcl3D%get_all_asint('eo'))
+                if( .not.aligned ) msg = 'Particle halves changed'
+            endif
+            call gate%check(tag//'_rows_aligned',aligned)
+            if( .not.aligned )then
+                write(logfhandle,'(a)') tag//' registration refused: '//trim(msg)
+                return
+            endif
+            labels = truth%get_all_asint('state')
+            raw = result%os_ptcl3D%get_all_asint('state')
+            call pose_state_mapping(labels,raw,halves,mapping,ok)
+            call gate%check(tag//'_labels_resolved',ok)
+            if( .not.ok ) return
+            trial = result%os_ptcl3D
+            relabelled = .false.
+            do i = 1,N
+                if( raw(i) <= 0 ) cycle
+                relabelled(i) = mapping(raw(i)) /= labels(i)
+                call trial%set_state(i,merge(0,1,relabelled(i)))
+            enddo
+            m = 0
+            do k = 1,NSTATES
+                name = tag//'_state'//int2str(k)
+                rows = [(merge(i,0,labels(i)==k),i=1,N)]
+                call report_registered_poses(gate,name,trial,truth,rows,count(labels==k),trim(fix%pgrps(k)), &
+                    &angles,relabelled .and. labels==k,limits=pose_limits(1.,MAX_MEDIAN(k,isolver),MAX_DRIFT,.true.))
+                if( .not.allocated(angles) ) cycle
+                j = 0
+                do i = 1,N
+                    if( angles(i) < 0. ) cycle
+                    j = j+1
+                    r(:,:,j) = trial%get_mat(i)
+                    rt(:,:,j) = truth%get_mat(i)
+                    pooled(m+j) = angles(i)
+                    shifts(m+j) = norm2(trial%get_2Dshift(i)-truth%get_2Dshift(i))
+                enddo
+                ops = group_operators(trim(fix%pgrps(k)))
+                errors = group_errors(r(:,:,:j),rt(:,:,:j),ops)
+                direct(m+1:m+j) = errors
+                m = m+j
+            enddo
+            call trial%kill
+            call gate%report(tag//'_coverage',real(m)/real(N))
+            if( m == 0 ) return
+            call gate%report(tag//'_median_deg',median(pooled(:m)))
+            ! Preserve the original fixed-frame bounds without moving the origin by map docking.
+            call gate%metric(tag//'_fixed_frame_median_deg',median(direct(:m)),MAX_FIXED_FRAME, &
+                &median(direct(:m))<=MAX_FIXED_FRAME,upper=.true.)
+            call gate%metric(tag//'_fixed_frame_shift_px',median(shifts(:m)),STATES_MAX_SH_ERR, &
+                &median(shifts(:m))<=STATES_MAX_SH_ERR,upper=.true.)
+        end subroutine report_assignment_poses
 
         subroutine configure_assignment_cline( line, project, nthreads )
             class(cmdline), intent(inout) :: line
@@ -2123,14 +2206,16 @@ contains
 
     ! labels, maps (docked in both hands onto every truth), discrimination, poses and shifts of the
     ! finished run in the working directory against the truth; the controls
+    ! The default states route checks poses in the planted frame and tests the recovered maps for discrimination.
     subroutine evaluate( fix, projfile, tag, l_control, gate, gated, images_truth, nimages, images_are_particles, &
-        &max_rot_err, max_sh_err, labels_gated, de_novo, resolved_floor, label_floors )
+        &max_rot_err, max_sh_err, labels_gated, de_novo, resolved_floor, label_floors, fixed_assignment )
         use simple_sp_project,         only: sp_project
         use simple_rnd,                only: shuffle
         use simple_test_utils,         only: set_fixed_seed
         use simple_test_truth_metrics, only: match_states, adjusted_rand_index, mapped_accuracy, accuracy_null, &
             &collapsed_accuracy, population_errors, match_maps, discrimination, group_errors, group_operators, &
             &compare_to_truth, dock_both_hands, carry_pose, finite_min, offdiag, maps_distinct, state_recalls
+        use simple_test_truth_metrics, only: pose_limits, pose_state_mapping, report_registered_poses
         use simple_oris,               only: oris
         class(state_fixture), intent(in)    :: fix
         class(string),        intent(in)    :: projfile
@@ -2154,7 +2239,8 @@ contains
         ! the ceiling of the population error and the floor of the discrimination margin (negative:
         ! report the margin and check that the map differences agree with the truth); the states route's
         ! by default
-        real, optional, intent(in) :: label_floors(5)
+        real,    optional, intent(in) :: label_floors(5)
+        logical, optional, intent(in) :: fixed_assignment
         class(sp_project), allocatable, target :: proj
         class(oris),       pointer             :: os => null()
         type(image),       allocatable         :: docked(:), truths(:)
@@ -2168,8 +2254,12 @@ contains
         type(string) :: fname
         real         :: ari, acc, med_null, p999, poperr, ccd, ccm, corr, fsc05, fsc0143, shc(2), r(3,3), d(2)
         integer      :: ntrue, nest, k, e, i, n, nmask, ldim(3), nobs
-        logical      :: l_gated, l_labels, l_de_novo
+        logical      :: l_gated, l_labels, l_de_novo, fixed, gate_states
         real         :: rot_ceil, sh_ceil, recall, margin, lf(5)
+        ! Explicit solver or GPU settings select a separate, uncalibrated route.
+        gate_states = tag=='states' .and. states_cont_view=='' .and. states_pose_policy=='' .and. mlx_routes==''
+        fixed = gate_states
+        if( present(fixed_assignment) ) fixed = fixed .or. fixed_assignment
         l_gated = .false.
         if( present(gated) ) l_gated = gated
         l_de_novo = .false.
@@ -2207,6 +2297,15 @@ contains
         nest    = max(1, maxval(estates))
         write(logfhandle,'(a,i3,a,i3)') 'TRUE STATES ', ntrue, '; ESTIMATED STATES ', nest
         map = match_states(tstates, estates, ntrue, nest)
+        select case(tag)
+            case('labels','states','shc','consensus','labels_public')
+                ! In 6/20 labels runs both halves merged all dimers with trimers:
+                ! four left a state empty, two split the tetramers. Keep these scores diagnostic.
+                call compare_particle_poses()
+            case('cavgs')
+                ! cls3D has one pose per averaged image shared by both input halves.
+                call gate%report(tag//'_independent_particle_halves',0.)
+        end select
         acc = mapped_accuracy(tstates, estates, map)
         ari = adjusted_rand_index(tstates, estates)
         call accuracy_null(tstates, estates, ntrue, nest, NSHUFFLE, 20261018, med_null, p999)
@@ -2263,7 +2362,7 @@ contains
         do e = 1, nest
             write(logfhandle,'(8i8)') (count(estates == e .and. tstates == k), k = 1, ntrue)
         enddo
-        ! ---- maps: every estimated map docked in both hands onto every truth ----
+        ! The calibrated assignment and states routes recover a common planted frame.
         allocate(cc(nest,ntrue), eul(3,nest,ntrue), sh3(3,nest,ntrue), mirrored(nest,ntrue), has_map(nest))
         cc = 0.
         eul = 0.
@@ -2272,7 +2371,7 @@ contains
         do e = 1, nest
             fname = 'rec_final_state'//int2str_pad(e, 2)//'.mrc'
             has_map(e) = file_exists(fname)
-            if( .not. has_map(e) ) cycle
+            if( fixed .or. .not. has_map(e) ) cycle
             do k = 1, ntrue
                 call dock_both_hands(fix%truth_fname(k), fname, fix%mskdiam(), DOCK_HP, DOCK_LP, &
                     &'dock_e'//int2str(e)//'_t'//int2str(k), string(docked_fname(e, k)), ccd, ccm, &
@@ -2280,23 +2379,25 @@ contains
                 cc(e,k) = max(ccd, ccm)
             enddo
         enddo
-        write(logfhandle,'(a)') 'DOCKED MAP CORRELATIONS (rows: estimated maps; columns: truths)'
-        do e = 1, nest
-            write(logfhandle,'(8f8.3)') cc(e,:)
-        enddo
-        mapmaps = match_maps(cc)
         ! every populated state has a map (an emptied state keeps its number and loses its map)
         call gate%check(tag//'_every_populated_state_has_a_map', all(has_map .or. [(count(estates == e) == 0, e = 1, nest)]))
         call gate%report(tag//'_empty_states', real(count([(count(estates == e) == 0, e = 1, nest)])))
-        call gate%report(tag//'_map_mapping_agrees_with_label_mapping', merge(1., 0., all(mapmaps == map)))
-        ! the fit of every mapped map to its truth, in the truth's frame
-        do e = 1, nest
-            k = map(e)
-            if( k < 1 .or. .not. has_map(e) ) cycle
-            call compare_to_truth(fix%truth_fname(k), string(docked_fname(e, k)), fix%mskdiam(), corr, fsc05, fsc0143)
-            call gate%report(tag//'_map_corr_state'//int2str(k), corr)
-            call gate%report(tag//'_map_fsc0143_state'//int2str(k), fsc0143)
-        enddo
+        if( .not.fixed )then
+            write(logfhandle,'(a)') 'DOCKED MAP CORRELATIONS (rows: estimated maps; columns: truths)'
+            do e = 1, nest
+                write(logfhandle,'(8f8.3)') cc(e,:)
+            enddo
+            mapmaps = match_maps(cc)
+            call gate%report(tag//'_map_mapping_agrees_with_label_mapping', merge(1., 0., all(mapmaps == map)))
+            ! the fit of every mapped map to its truth, in the truth's frame
+            do e = 1, nest
+                k = map(e)
+                if( k < 1 .or. .not. has_map(e) ) cycle
+                call compare_to_truth(fix%truth_fname(k), string(docked_fname(e, k)), fix%mskdiam(), corr, fsc05, fsc0143)
+                call gate%report(tag//'_map_corr_state'//int2str(k), corr)
+                call gate%report(tag//'_map_fsc0143_state'//int2str(k), fsc0143)
+            enddo
+        endif
         ! the discrimination of the docked maps in the order of the truths they map onto, and the
         ! duplicated-maps control: every map replaced by the first one, then by their mean
         allocate(docked(ntrue), truths(ntrue), margins(ntrue), diffcorr(ntrue,ntrue))
@@ -2307,7 +2408,13 @@ contains
             call docked(k)%new(ldim, fix%smpd())
             e = findloc(map, k, dim=1)
             if( e > 0 ) l_mapped(k) = has_map(e)
-            if( l_mapped(k) ) call docked(k)%read(string(docked_fname(e, k)))
+            if( .not.l_mapped(k) ) cycle
+            if( fixed )then
+                ! Preserve independent detection of swapped or duplicate output densities.
+                call docked(k)%read(string('rec_final_state'//int2str_pad(e,2)//'.mrc'))
+            else
+                call docked(k)%read(string(docked_fname(e,k)))
+            endif
         enddo
         if( ntrue > 1 )then
             call discrimination(docked, truths, DIFF_FRAC, DIFF_DILATE, margins, diffcorr, nmask)
@@ -2351,43 +2458,7 @@ contains
                 call mean%kill
             endif
         endif
-        ! ---- poses and shifts of the particles in their right state, carried into the truth's frame ----
-        allocate(roterr(0), sherr(0))
-        do k = 1, ntrue
-            e = findloc(map, k, dim=1)
-            if( e < 1 ) cycle
-            if( .not. has_map(e) ) cycle
-            n = count(estates == e .and. tstates == k)
-            if( n == 0 ) cycle
-            allocate(rc(3,3,n), rt(3,3,n))
-            n = 0
-            do i = 1, nobs
-                if( estates(i) /= e .or. tstates(i) /= k ) cycle
-                n = n + 1
-                r = os%get_mat(i)
-                call carry_pose(r, os%get_2Dshift(i), mirrored(e,k), fix%box(), euler2m(eul(:,e,k)), &
-                    &sh3(:,e,k), rc(:,:,n), shc)
-                rt(:,:,n) = truth%get_mat(i)
-                d = shc - truth%get_2Dshift(i)
-                sherr = [sherr, sqrt(sum(d**2))]
-            enddo
-            ops    = group_operators(trim(fix%pgrps(k)))
-            roterr = [roterr, group_errors(rc, rt, ops)]
-            deallocate(rc, rt)
-        enddo
-        if( size(roterr) > 0 )then
-            if( l_gated )then
-                call gate%metric(tag//'_median_rotation_error_deg', median(roterr), rot_ceil, &
-                    &median(roterr) <= rot_ceil, upper=.true.)
-                call gate%metric(tag//'_median_shift_error_px', median(sherr), sh_ceil, &
-                    &median(sherr) <= sh_ceil, upper=.true.)
-            else
-                call gate%report(tag//'_median_rotation_error_deg', median(roterr))
-                call gate%report(tag//'_median_shift_error_px', median(sherr))
-            endif
-        else
-            call gate%check(tag//'_some_particle_in_its_state', .false.)
-        endif
+        if( gate_states .or. .not.fixed ) call score_particle_poses()
         do k = 1, ntrue
             call docked(k)%kill
             call truths(k)%kill
@@ -2399,6 +2470,108 @@ contains
         deallocate(proj)
 
     contains
+
+        ! The fixture imports its simulator stack in truth-document order and sets eo=mod(row,2).
+        subroutine compare_particle_poses()
+            type(oris)   :: trial
+            type(string) :: stack
+            integer      :: halves(nobs), rows(nobs), mapping(ntrue), j, state
+            logical      :: aligned, resolved, wrong(nobs)
+            character(len=:), allocatable :: name
+            ! Default states, Linux 2026-12-22, offsets 0:19 at eight threads (D2/C1/C2).
+            ! Median / robust spread / worst / closest perturbed median in degrees:
+            ! .18582/.00392/.19661/11.998, .14016/.00503/.14502/11.957, .38876/.02740/.48570/11.940.
+            ! Every planted row scored; dropped controls <= .502. Largest identity-frame bound .153
+            ! degrees, against the 12 degree one-half control. Both hands stayed original.
+            ! csb, 40 offsets 0:39, 2026-12-29: worst .1967/.1473/.4965, controls >= 11.93. The
+            ! ceilings put each worst at about 70 %.
+            real,              parameter   :: MAX_MEDIAN(3) = [0.28, 0.21, 0.72]
+            type(pose_limits), allocatable :: limits
+            aligned = proj%os_stk%get_noris()==1
+            if( aligned )then
+                stack = proj%os_stk%get_str(1,'stk')
+                aligned = stack==fix%stack_fname()
+            endif
+            halves = os%get_all_asint('eo')
+            do j=1,nobs
+                aligned = aligned .and. os%get_int(j,'stkind')==1 .and. os%get_int(j,'indstk')==j .and. halves(j)==mod(j,2)
+            enddo
+            if( gate_states )then
+                call gate%check(tag//'_pose_rows_aligned',aligned)
+            else
+                call gate%report(tag//'_pose_rows_aligned',merge(1.,0.,aligned))
+            endif
+            if( .not.aligned ) return
+            call pose_state_mapping(tstates,estates,halves,mapping,resolved,tag)
+            if( resolved ) resolved = size(map)==ntrue
+            if( resolved ) resolved = all(mapping==map)
+            if( gate_states )then
+                call gate%check(tag//'_pose_labels_resolved',resolved)
+            else
+                call gate%report(tag//'_pose_labels_resolved',merge(1.,0.,resolved))
+            endif
+            if( .not.resolved ) return
+            trial = os
+            wrong = .false.
+            do j=1,nobs
+                if( estates(j)<=0 ) cycle
+                wrong(j) = mapping(estates(j))/=tstates(j)
+                call trial%set_state(j,merge(0,1,wrong(j)))
+            enddo
+            do state=1,ntrue
+                name = tag//'_pose_state'//int2str(state)
+                rows = [(merge(j,0,tstates(j)==state),j=1,nobs)]
+                if( gate_states ) limits = pose_limits(1., MAX_MEDIAN(state), 0.16, .true.)
+                call report_registered_poses(gate,name,trial,truth,rows,count(tstates==state),trim(fix%pgrps(state)), &
+                    &relabelled=wrong .and. tstates==state, limits=limits)
+            enddo
+            call trial%kill
+        end subroutine compare_particle_poses
+
+        subroutine score_particle_poses()
+            ! Direct errors in the planted frame, or carried by the fitted map transform.
+            allocate(roterr(0), sherr(0))
+            do k = 1, ntrue
+                e = findloc(map, k, dim=1)
+                if( e < 1 ) cycle
+                if( .not. has_map(e) ) cycle
+                n = count(estates == e .and. tstates == k)
+                if( n == 0 ) cycle
+                allocate(rc(3,3,n), rt(3,3,n))
+                n = 0
+                do i = 1, nobs
+                    if( estates(i) /= e .or. tstates(i) /= k ) cycle
+                    n = n + 1
+                    r = os%get_mat(i)
+                    if( fixed )then
+                        rc(:,:,n) = r
+                        shc = os%get_2Dshift(i)
+                    else
+                        call carry_pose(r, os%get_2Dshift(i), mirrored(e,k), fix%box(), euler2m(eul(:,e,k)), &
+                            &sh3(:,e,k), rc(:,:,n), shc)
+                    endif
+                    rt(:,:,n) = truth%get_mat(i)
+                    d = shc - truth%get_2Dshift(i)
+                    sherr = [sherr, sqrt(sum(d**2))]
+                enddo
+                ops    = group_operators(trim(fix%pgrps(k)))
+                roterr = [roterr, group_errors(rc, rt, ops)]
+                deallocate(rc, rt)
+            enddo
+            if( size(roterr) > 0 )then
+                if( l_gated )then
+                    call gate%metric(tag//'_median_rotation_error_deg', median(roterr), rot_ceil, &
+                        &median(roterr) <= rot_ceil, upper=.true.)
+                    call gate%metric(tag//'_median_shift_error_px', median(sherr), sh_ceil, &
+                        &median(sherr) <= sh_ceil, upper=.true.)
+                else
+                    call gate%report(tag//'_median_rotation_error_deg', median(roterr))
+                    call gate%report(tag//'_median_shift_error_px', median(sherr))
+                endif
+            else
+                call gate%check(tag//'_some_particle_in_its_state', .false.)
+            endif
+        end subroutine score_particle_poses
 
         function docked_fname( ie, ik ) result( f )
             integer, intent(in) :: ie, ik

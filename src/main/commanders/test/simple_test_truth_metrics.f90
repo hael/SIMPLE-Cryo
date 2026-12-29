@@ -7,6 +7,7 @@
 module simple_test_truth_metrics
 use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use simple_defs,                   only: dp, logfhandle
+use simple_defs_consensus,         only: orientation_comparison, COMPARE_SCORED
 use simple_error,                  only: simple_exception
 use simple_string,                 only: string
 use simple_linalg,                 only: deg2rad, rad2deg
@@ -25,14 +26,21 @@ use simple_test_utils,             only: set_fixed_seed
 use simple_test_gate,              only: test_gate
 implicit none
 
+public :: canonical_frame, canonical_poses, report_truth_poses
+public :: volume_geometry_matches
+public :: pose_limits, pose_state_mapping, frame_difference, registered_poses, report_registered_poses
 public :: dock_both_hands, compare_to_truth, validate_reconstructed_volume, pair_pose_error, add_gaussian_blob
 public :: sym_pair_pose_error, published_final_fsc_matches, final_record_field
 public :: match_states, adjusted_rand_index, mapped_accuracy, accuracy_null, collapsed_accuracy, population_errors
 public :: match_maps, rot_angle, carry_pose, group_errors, group_operators, axis_operator, discrimination
 public :: finite_min, offdiag, maps_distinct, state_recalls, farthest_truth_error
-public :: canonical_frame, canonical_poses, report_truth_poses
 private
 #include "simple_local_flags.inc"
+
+type :: pose_limits
+    real    :: min_coverage, max_median, max_drift
+    logical :: fixed_frame
+end type pose_limits
 
 contains
 
@@ -228,6 +236,293 @@ contains
         end subroutine summarise
 
     end subroutine report_truth_poses
+
+    ! Each half must independently identify the same permutation as the pooled label checks.
+    subroutine pose_state_mapping( labels, raw, halves, mapping, ok, tag )
+        use simple_ptcl_consensus, only: label_mapping
+        integer, intent(in)  :: labels(:), raw(:), halves(:)
+        integer, intent(out) :: mapping(:)
+        logical, intent(out) :: ok
+        integer :: counts(size(mapping),size(mapping)), local(size(mapping)), i, h, n
+        character(len=*), optional, intent(in) :: tag
+        logical :: accepted
+        n = size(mapping)
+        mapping = 0
+        ok = .false.
+        if( size(raw)/=size(labels) .or. size(halves)/=size(labels) ) return
+        if( any(labels<1) .or. any(labels>n) .or. any(raw>n) ) return
+        if( any(halves<0) .or. any(halves>1) ) return
+        mapping = match_states(labels,raw,n,n)
+        if( present(tag) ) write(logfhandle,'(a,*(1x,i0))') tag//' pooled mapping:',mapping
+        ok = .true.
+        do h = 0, 1
+            counts = 0
+            do i = 1, size(labels)
+                if( halves(i)/=h .or. raw(i)<=0 ) cycle
+                counts(raw(i),labels(i)) = counts(raw(i),labels(i))+1
+            enddo
+            call label_mapping(counts,.false.,local,accepted,legacy=.false.)
+            if( present(tag) )then
+                ! An empty estimated state can have a partial mapping (zero);
+                ! a rejected candidate has no accepted permutation.
+                write(logfhandle,'(a,i0,a,l1,a,*(1x,i0))') tag//' half ',h,' accepted=',accepted,' candidate:',local
+                do i=1,n
+                    write(logfhandle,'(a,i0,a,i0,a,*(1x,i0))') tag//' half ',h,' estimated ',i,' truth counts:',counts(i,:)
+                enddo
+            endif
+            ok = ok .and. accepted .and. all(local==mapping)
+        enddo
+    end subroutine pose_state_mapping
+
+    ! Single-state fields in candidate order. Zero denotes no independent truth match.
+    ! Leave candidate search flags untouched, including the all-zero updatecnt convention.
+    subroutine registered_poses( candidate, truth, rows, pgrp, result, control, msg, control_msg )
+        use simple_sym,            only: sym
+        use simple_ptcl_consensus, only: compare_orientations
+        class(oris),                  intent(in)  :: candidate, truth
+        integer,                      intent(in)  :: rows(:)
+        character(len=*),             intent(in)  :: pgrp
+        type(orientation_comparison), intent(out) :: result, control
+        character(len=*),             intent(out) :: msg, control_msg
+        class(oris), allocatable :: ref
+        type(sym) :: group
+        integer   :: i, h, n, first(0:1), last(0:1), halves(size(rows))
+        real      :: angles(3)
+        n = candidate%get_noris()
+        control_msg = 'No reference fit'
+        msg = 'Invalid truth row mapping'
+        if( size(rows) /= n .or. n == 0 ) return
+        if( any(rows < 0) .or. any(rows > truth%get_noris()) ) return
+        halves = -1
+        do i = 1, n
+            if( rows(i) == 0 ) cycle
+            msg = 'Missing particle index or invalid half'
+            h = candidate%get_eo(i)
+            if( h < 0 .or. h > 1 ) return
+            if( candidate%get_int(i,'stkind') < 1 .or. candidate%get_int(i,'indstk') < 1 ) return
+            msg = 'Expected a single state'
+            if( candidate%get_state(i) > 1 ) return
+            msg = 'Nonfinite planted orientation'
+            if( .not.all(ieee_is_finite(truth%get_euler(rows(i)))) ) return
+            halves(i) = h
+        enddo
+        allocate(ref)
+        call ref%new(n, is_ptcl=.true.)
+        do i = 1, n
+            call ref%set_state(i, 0)
+            if( rows(i) == 0 ) cycle
+            call ref%set_state(i, 1)
+            call ref%set(i, 'updatecnt', 1)
+            call ref%set(i, 'stkind', candidate%get_int(i,'stkind'))
+            call ref%set(i, 'indstk', candidate%get_int(i,'indstk'))
+            call ref%set(i, 'eo', halves(i))
+            call ref%set_euler(i, truth%get_euler(rows(i)))
+        enddo
+        call group%new(pgrp)
+        call compare_orientations(ref, candidate, group, result, msg)
+        if( len_trim(msg) == 0 )then
+            ! Cycle measured truth rows in each half without drawing from the workflow RNG.
+            first = 0
+            last = 0
+            do i = 1, n
+                if( result%outcome(i) /= COMPARE_SCORED ) cycle
+                h = halves(i)
+                if( first(h) == 0 ) first(h) = i
+                if( last(h) > 0 ) call ref%set_euler(last(h),truth%get_euler(rows(i)))
+                last(h) = i
+            enddo
+            do h = 0, 1
+                if( first(h) == 0 ) cycle
+                angles = truth%get_euler(rows(first(h)))
+                call ref%set_euler(last(h),angles)
+            enddo
+            call compare_orientations(ref, candidate, group, control, control_msg)
+        endif
+        call group%kill
+        call ref%kill
+    end subroutine registered_poses
+
+    real function frame_difference( fit, ops ) result( angle )
+        type(orientation_comparison), intent(in) :: fit
+        real,                         intent(in) :: ops(:,:,:)
+        integer :: i
+        angle = huge(1.)
+        do i = 1, size(ops,3)
+            angle = min(angle,rot_angle(real(fit%frames(0,1)%q),matmul(real(fit%frames(1,1)%q),ops(:,:,i))))
+        enddo
+    end function frame_difference
+
+    ! Only routes with a complete, separated profile supply limits.
+    subroutine report_registered_poses( gate, tag, candidate, truth, rows, expected, pgrp, angles, relabelled, perturbed, limits, &
+        &unassigned_rejections, expected_half )
+        use simple_ptcl_consensus, only: deviation_stats
+        use simple_defs_consensus, only: angle_summary, COMPARE_REJECTED, COMPARE_UNMEASURED, COMPARE_RELABELLED
+        class(test_gate),                         intent(inout) :: gate
+        character(len=*),                         intent(in)    :: tag, pgrp
+        class(oris),                              intent(in)    :: candidate, truth
+        integer,                                  intent(in)    :: rows(:), expected
+        real,              allocatable, optional, intent(out)   :: angles(:)
+        logical,           optional,              intent(in)    :: relabelled(:)
+        real,              allocatable, optional, intent(out)   :: perturbed(:)
+        type(pose_limits), optional,              intent(in)    :: limits
+        integer,           optional,              intent(in)    :: unassigned_rejections
+        integer,           optional,              intent(in)    :: expected_half(0:1)
+        type(orientation_comparison) :: result, control
+        character(len=256)           :: msg, control_msg
+        character(len=*), parameter :: HALF(0:1) = ['even','odd ']
+        integer :: h, n, i, nrejected, halves(size(rows))
+        real, allocatable :: ops(:,:,:)
+        real    :: q(3,3,0:1), drift
+        logical :: mask(size(rows))
+        ! A caller may have identified rejections before half assignment. They cannot enter a half fit.
+        nrejected = 0
+        if( present(unassigned_rejections) ) nrejected = unassigned_rejections
+        if( expected < 1 .or. nrejected<0 .or. count(rows>0)+nrejected > expected ) THROW_HARD('Invalid planted population')
+        if( size(rows) /= candidate%get_noris() ) THROW_HARD('Pose and match counts differ')
+        halves = candidate%get_all_asint('eo')
+        if( present(expected_half) )then
+            if( sum(expected_half)+nrejected/=expected ) THROW_HARD('Inconsistent planted half populations')
+        endif
+        do h = 0, 1
+            if( present(expected_half) )then
+                n = count(rows>0 .and. halves==h)
+                if( expected_half(h)<n ) THROW_HARD('Half holds more rows than planted')
+                call gate%report(tag//'_'//trim(HALF(h))//'_expected',real(expected_half(h)))
+                call gate%report(tag//'_'//trim(HALF(h))//'_absent',real(expected_half(h)-n))
+            endif
+            call gate%report(tag//'_'//trim(HALF(h))//'_matched',real(count(rows>0 .and. halves==h)))
+        enddo
+        call gate%report(tag//'_absent', real(expected-count(rows>0)-nrejected))
+        if( present(unassigned_rejections) ) call gate%report(tag//'_rejected_without_half',real(nrejected))
+        call registered_poses(candidate, truth, rows, pgrp, result, control, msg, control_msg)
+        if( present(limits) )then
+            call gate%check(tag//'_registered',len_trim(msg)==0)
+        else
+            call gate%report(tag//'_registered',merge(1.,0.,len_trim(msg)==0))
+        endif
+        if( len_trim(msg) /= 0 )then
+            write(logfhandle,'(a)') tag//' registration refused: '//trim(msg)
+            return
+        endif
+        ! Recoding a heterogeneous state to a one-state slice makes wrong labels inactive.
+        ! Restore their original status without ever including them in the frame fit.
+        if( present(relabelled) )then
+            where( relabelled .and. result%outcome==COMPARE_REJECTED ) result%outcome = COMPARE_RELABELLED
+        endif
+        if( present(angles) ) angles = real(result%angles)
+        call report_angles(tag, result, result%outcome==COMPARE_SCORED, expected)
+        call gate%report(tag//'_rejected', real(count(result%outcome==COMPARE_REJECTED)+nrejected))
+        call gate%report(tag//'_unmeasured', real(count(result%outcome==COMPARE_UNMEASURED)))
+        call gate%report(tag//'_relabelled', real(count(result%outcome==COMPARE_RELABELLED)))
+        ops = group_operators(pgrp)
+        do h = 0, 1
+            mask = halves==h .and. result%outcome==COMPARE_SCORED
+            n = count(rows>0 .and. halves==h)
+            ! A planted fixture may know the original half even for a missing row.
+            if( present(expected_half) ) n = expected_half(h)
+            call report_angles(tag//'_'//trim(HALF(h)), result, mask, n)
+            call gate%report(tag//'_'//trim(HALF(h))//'_rejected',real(count(halves==h .and. result%outcome==COMPARE_REJECTED)))
+            call gate%report(tag//'_'//trim(HALF(h))//'_unmeasured',real(count(halves==h .and. result%outcome==COMPARE_UNMEASURED)))
+            if( present(relabelled) ) call gate%report(tag//'_'//trim(HALF(h))//'_relabelled', &
+                &real(count(halves==h .and. result%outcome==COMPARE_RELABELLED)))
+            q(:,:,h) = real(result%frames(h,1)%q)
+            call gate%report(tag//'_'//trim(HALF(h))//'_hand', real(result%frames(h,1)%hand))
+            call gate%report(tag//'_'//trim(HALF(h))//'_frame_deg', minval([(rot_angle(q(:,:,h),ops(:,:,i)),i=1,size(ops,3))]))
+        enddo
+        drift = frame_difference(result,ops)
+        if( present(limits) )then
+            call gate%metric(tag//'_half_frame_difference_deg',drift,limits%max_drift,drift<=limits%max_drift,upper=.true.)
+            if( limits%fixed_frame )then
+                call gate%check(tag//'_original_hand',all(result%frames(:,1)%hand==0))
+                do h = 0,1
+                    call gate%check(tag//'_'//trim(HALF(h))//'_original_frame', &
+                        &minval([(rot_angle(q(:,:,h),ops(:,:,i)),i=1,size(ops,3))]) <= limits%max_drift)
+                enddo
+            endif
+            if( len_trim(control_msg)==0 )then
+                call gate%check(tag//'_shuffle_rejected',control%summary%median>limits%max_median)
+            else
+                call gate%check(tag//'_shuffle_rejected',.true.)
+            endif
+        else
+            call gate%report(tag//'_half_frame_difference_deg',drift)
+        endif
+        call gate%report(tag//'_control_registered', merge(1.,0.,len_trim(control_msg)==0))
+        if( len_trim(control_msg) == 0 )then
+            call report_angles(tag//'_control', control, control%outcome==COMPARE_SCORED, expected)
+        else
+            write(logfhandle,'(a)') tag//' control registration refused: '//trim(control_msg)
+        endif
+        call measure_controls()
+    contains
+        ! The shuffle can refuse registration altogether. Give the angle and coverage
+        ! checks independent, measurable violations while preserving each half's labels.
+        subroutine measure_controls()
+            type(oris)                   :: trial
+            type(orientation_comparison) :: fit, unused
+            character(len=256)           :: reason, ignored
+            integer                      :: j, k, seen(0:1)
+            real                         :: euls(3)
+            trial = candidate
+            seen = 0
+            do j = 1,size(rows)
+                if( result%outcome(j) /= COMPARE_SCORED ) cycle
+                k = halves(j)
+                seen(k) = seen(k)+1
+                euls = candidate%get_euler(j)
+                euls(3) = modulo(euls(3)+merge(12.,-12.,mod(seen(k),2)==0),360.)
+                call trial%set_euler(j,euls)
+            enddo
+            call registered_poses(trial,truth,rows,pgrp,fit,unused,reason,ignored)
+            if( present(limits) ) call gate%check(tag//'_angle_control_rejected', &
+                &len_trim(reason)==0 .and. fit%summary%median>limits%max_median)
+            if( len_trim(reason)==0 )then
+                call report_angles(tag//'_perturbed',fit,fit%outcome==COMPARE_SCORED,expected)
+                if( present(perturbed) ) perturbed = real(fit%angles)
+            else
+                write(logfhandle,'(a)') tag//' perturbation refused: '//trim(reason)
+            endif
+            trial = candidate
+            seen = 0
+            do j = 1,size(rows)
+                if( result%outcome(j) /= COMPARE_SCORED ) cycle
+                k = halves(j)
+                seen(k) = seen(k)+1
+                if( mod(seen(k),2)==0 ) call trial%set_state(j,0)
+            enddo
+            call registered_poses(trial,truth,rows,pgrp,fit,unused,reason,ignored)
+            if( present(limits) ) call gate%check(tag//'_coverage_control_rejected', &
+                &len_trim(reason)==0 .and. real(fit%summary%n)/real(expected)<limits%min_coverage)
+            if( len_trim(reason)==0 )then
+                call gate%report(tag//'_dropped_coverage',real(fit%summary%n)/real(expected))
+            else
+                write(logfhandle,'(a)') tag//' reduced support refused: '//trim(reason)
+            endif
+            call trial%kill
+        end subroutine measure_controls
+
+        subroutine report_angles( name, fit, scored, total )
+            character(len=*),             intent(in) :: name
+            type(orientation_comparison), intent(in) :: fit
+            logical,                      intent(in) :: scored(:)
+            integer,                      intent(in) :: total
+            type(angle_summary) :: stats
+            call deviation_stats(pack(fit%angles,scored),stats)
+            if( stats%n < 1 .or. total < stats%n ) THROW_HARD('Invalid registered pose count')
+            call gate%report(name//'_scored',real(stats%n))
+            if( present(limits) .and. name==tag )then
+                call gate%metric(name//'_coverage',real(stats%n)/real(total),limits%min_coverage, &
+                    &real(stats%n)/real(total)>=limits%min_coverage)
+                call gate%metric(name//'_median_deg',real(stats%median),limits%max_median, &
+                    &real(stats%median)<=limits%max_median,upper=.true.)
+            else
+                call gate%report(name//'_coverage',real(stats%n)/real(total))
+                call gate%report(name//'_median_deg',real(stats%median))
+            endif
+            call gate%report(name//'_p95_deg',real(stats%p95))
+            call gate%report(name//'_frac5',real(count(scored .and. fit%angles<5._dp))/real(stats%n))
+        end subroutine report_angles
+    end subroutine report_registered_poses
 
     ! A2 on a published final record: valid; its four columns equal independent shell sums (the halves, times the
     ! mask, with their phases drawn by the record's keys beyond its onset, and the correction formula) and the
@@ -538,6 +833,48 @@ contains
         endif
     end subroutine compare_to_truth
 
+    logical function volume_geometry_matches( truth_fname, reconstruction_fname, expected_smpd, expected_box, smpd_tol ) result(ok)
+        class(string), intent(in) :: truth_fname, reconstruction_fname
+        real,          intent(in) :: expected_smpd, smpd_tol
+        integer,       intent(in) :: expected_box
+        integer :: truth_ldim(3), reconstruction_ldim(3), nsections
+        real    :: truth_smpd, reconstruction_smpd
+        ok = .false.
+        if( .not. file_exists(truth_fname) )then
+            write(logfhandle,'(a)') '    FAIL: simulated truth volume was not generated'
+            return
+        endif
+        if( .not. file_exists(reconstruction_fname) )then
+            write(logfhandle,'(a,a)') '    FAIL: final reconstruction was not generated: ', reconstruction_fname%to_char()
+            return
+        endif
+        call find_ldim_nptcls(truth_fname, truth_ldim, nsections)
+        truth_smpd = find_img_smpd(truth_fname)
+        call find_ldim_nptcls(reconstruction_fname, reconstruction_ldim, nsections)
+        reconstruction_smpd = find_img_smpd(reconstruction_fname)
+        write(logfhandle,'(a,3(i0,1x),a,f7.3)') '>>> Simulated truth dimensions/sampling: ', truth_ldim, &
+            &' / ', truth_smpd
+        write(logfhandle,'(a,3(i0,1x),a,f7.3)') '>>> Final volume dimensions/sampling:    ', reconstruction_ldim, &
+            &' / ', reconstruction_smpd
+        if( any(reconstruction_ldim /= [expected_box, expected_box, expected_box]) )then
+            write(logfhandle,'(a,i0)') '    FAIL: final volume does not have the expected cubic box ', expected_box
+            return
+        endif
+        if( .not. (abs(reconstruction_smpd - expected_smpd) <= smpd_tol) )then
+            write(logfhandle,'(a,f7.3)') '    FAIL: final volume has incorrect sampling; expected ', expected_smpd
+            return
+        endif
+        if( any(truth_ldim /= reconstruction_ldim) )then
+            write(logfhandle,'(a)') '    FAIL: simulated truth and final volume dimensions do not match'
+            return
+        endif
+        if( .not. (abs(truth_smpd - reconstruction_smpd) <= smpd_tol) )then
+            write(logfhandle,'(a)') '    FAIL: simulated truth and final volume sampling do not match'
+            return
+        endif
+        ok = .true.
+    end function volume_geometry_matches
+
     ! The final map of a workflow against its simulation truth: the expected
     ! cubic box and sampling (within smpd_tol), docking in both hands (band
     ! dock_hp..dock_lp), a whole-volume correlation of at least min_corr and a
@@ -575,7 +912,7 @@ contains
         dock_corr_selected = 0.
         corr_ok = .false.
         fsc_ok  = .false.
-        geom_ok = geometry_matches()
+        geom_ok = volume_geometry_matches(truth_fname, reconstruction_fname, expected_smpd, expected_box, smpd_tol)
         if( geom_ok )then
             call dock_both_hands(truth_fname, reconstruction_fname, mask_diameter, dock_hp, dock_lp, &
                 &'workflow_reconstruction', string(DOCKED), dock_corr_direct, dock_corr_mirrored)
@@ -618,47 +955,6 @@ contains
             call gate%report(tag//'_dock_corr_direct',   dock_corr_direct)
             call gate%report(tag//'_dock_corr_mirrored', dock_corr_mirrored)
         endif
-
-    contains
-
-        logical function geometry_matches()
-            integer :: truth_ldim(3), reconstruction_ldim(3), nsections
-            real    :: truth_smpd, reconstruction_smpd
-            geometry_matches = .false.
-            if( .not. file_exists(truth_fname) )then
-                write(logfhandle,'(a)') '    FAIL: simulated truth volume was not generated'
-                return
-            endif
-            if( .not. file_exists(reconstruction_fname) )then
-                write(logfhandle,'(a,a)') '    FAIL: final reconstruction was not generated: ', reconstruction_fname%to_char()
-                return
-            endif
-            call find_ldim_nptcls(truth_fname, truth_ldim, nsections)
-            truth_smpd = find_img_smpd(truth_fname)
-            call find_ldim_nptcls(reconstruction_fname, reconstruction_ldim, nsections)
-            reconstruction_smpd = find_img_smpd(reconstruction_fname)
-            write(logfhandle,'(a,3(i0,1x),a,f7.3)') '>>> Simulated truth dimensions/sampling: ', truth_ldim, &
-                &' / ', truth_smpd
-            write(logfhandle,'(a,3(i0,1x),a,f7.3)') '>>> Final volume dimensions/sampling:    ', reconstruction_ldim, &
-                &' / ', reconstruction_smpd
-            if( any(reconstruction_ldim /= [expected_box, expected_box, expected_box]) )then
-                write(logfhandle,'(a,i0)') '    FAIL: final volume does not have the expected cubic box ', expected_box
-                return
-            endif
-            if( .not. (abs(reconstruction_smpd - expected_smpd) <= smpd_tol) )then
-                write(logfhandle,'(a,f7.3)') '    FAIL: final volume has incorrect sampling; expected ', expected_smpd
-                return
-            endif
-            if( any(truth_ldim /= reconstruction_ldim) )then
-                write(logfhandle,'(a)') '    FAIL: simulated truth and final volume dimensions do not match'
-                return
-            endif
-            if( .not. (abs(truth_smpd - reconstruction_smpd) <= smpd_tol) )then
-                write(logfhandle,'(a)') '    FAIL: simulated truth and final volume sampling do not match'
-                return
-            endif
-            geometry_matches = .true.
-        end function geometry_matches
 
     end subroutine validate_reconstructed_volume
 

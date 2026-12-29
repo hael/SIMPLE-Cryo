@@ -34,6 +34,8 @@ contains
         call test_group_error()
         call test_sym_pair_pose_error()
         call test_canonical_frame()
+        call test_registered_poses()
+        call test_pose_state_mapping()
         call test_nonfinite()
     end subroutine run_all_truth_metrics_tests
 
@@ -415,6 +417,130 @@ contains
 
     ! the pair pose error of a de novo result: zero up to a global frame on the right, the
     ! symmetry mate of each particle and the mirrored hand; large under a frame per particle
+    subroutine test_pose_state_mapping()
+        use simple_test_truth_metrics, only: pose_state_mapping
+        integer, parameter :: LABELS(8) = [1,1,2,2,1,1,2,2], HALVES(8) = [0,1,0,1,0,1,0,1]
+        integer :: mapping(2), raw(8)
+        logical :: ok
+        raw = 3-LABELS
+        call pose_state_mapping(LABELS,raw,HALVES,mapping,ok)
+        call assert_true(ok .and. all(mapping==[2,1]),'both halves identify the state swap')
+        raw(2::2) = LABELS(2::2)
+        call pose_state_mapping(LABELS,raw,HALVES,mapping,ok)
+        call assert_true(.not.ok,'different permutations in the two halves refuse the fit')
+        raw(5:8) = 3-raw(5:8)
+        call pose_state_mapping(LABELS,raw,HALVES,mapping,ok)
+        call assert_true(.not.ok,'ambiguous halves refuse the fit')
+        ! Both halves prefer truth 1 for the only populated state. There
+        ! are no observations supporting the pooled assignment of state 2.
+        raw = 1
+        call pose_state_mapping([1,1,1,1,1,1,2,2],raw,HALVES,mapping,ok)
+        call assert_true(all(mapping==[1,2]) .and. .not.ok,'matching partial maps refuse the fit')
+    end subroutine test_pose_state_mapping
+
+    subroutine test_registered_poses()
+        use simple_defs_consensus,     only: orientation_comparison, COMPARE_REJECTED, COMPARE_UNMEASURED
+        use simple_test_truth_metrics, only: registered_poses, frame_difference
+        integer, parameter :: N = 72
+        type(oris)                   :: truth, est
+        type(orientation_comparison) :: fit, control
+        character(len=256)           :: msg, control_msg
+        real, allocatable :: ops(:,:,:)
+        real    :: euls(3), r(3,3), frame(3,3)
+        integer :: i, rows(N)
+        logical :: rejected
+        write(*,'(A)') 'test_registered_poses'
+        call truth%new(N,is_ptcl=.false.)
+        call est%new(N,is_ptcl=.true.)
+        ops = group_operators('c3')
+        do i = 1,N
+            rows(i) = N+1-i
+            euls = real([mod(53*i,360),1+mod(43*i,173),mod(113*i,360)])
+            call truth%set_euler(rows(i),euls)
+            call est%set_state(i,1)
+            call est%set(i,'stkind',1)
+            call est%set(i,'indstk',i)
+            call est%set(i,'eo',mod(i,2))
+            call est%set(i,'updatecnt',1)
+            frame = axis_operator([0.,0.,1.],merge(24.,12.,mod(i,2)==0))
+            r = matmul(matmul(euler2m(euls),ops(:,:,1+mod(i,3))),frame)
+            r(1:2,:) = -r(1:2,:)
+            call est%set_euler(i,m2euler(r))
+        enddo
+        call check_fixed_frame_drift(est,truth,rows)
+        call registered_poses(est,truth,rows,'c3',fit,control,msg,control_msg)
+        call assert_true(len_trim(msg)==0,'C3 registration of reordered rows '//trim(msg))
+        if( len_trim(msg)==0 )then
+            call assert_true(all(fit%frames(:,1)%hand==1),'mirrored hand recovered in both halves')
+            call assert_real(0.,real(fit%summary%maximum),0.05,'C3 mates in independent frames')
+            call assert_real(12.,frame_difference(fit,ops),0.05,'one-half drift survives registration')
+            rejected = len_trim(control_msg)>0
+            if( .not.rejected ) rejected = control%summary%median>5.
+            call assert_true(rejected,'cycled truth cannot match the planted poses')
+        endif
+        ! A single in-plane error is visible after fitting the common frame.
+        euls = est%get_euler(5)
+        euls(3) = modulo(euls(3)+30.,360.)
+        call est%set_euler(5,euls)
+        call registered_poses(est,truth,rows,'c3',fit,control,msg,control_msg)
+        call assert_true(len_trim(msg)==0,'registration with one angular outlier')
+        if( len_trim(msg)==0 )then
+            call assert_real(30.,real(fit%angles(5)),1.,'one outlier retains its in-plane error')
+            call assert_true(fit%summary%median < 1.,'one outlier does not dominate the median')
+        endif
+        rows(1) = 0
+        call est%set_state(2,0)
+        call est%set(3,'updatecnt',0)
+        call registered_poses(est,truth,rows,'c3',fit,control,msg,control_msg)
+        call assert_true(len_trim(msg)==0,'partial coverage '//trim(msg))
+        if( len_trim(msg)==0 )then
+            call assert_int(N-3,fit%summary%n,'absent, rejected and unsearched rows reduce coverage')
+            call assert_true(all(fit%outcome(:3)==[0,COMPARE_REJECTED,COMPARE_UNMEASURED]),'losses stay distinct')
+        endif
+        call est%set(4,'eo',-1)
+        call registered_poses(est,truth,rows,'c3',fit,control,msg,control_msg)
+        call assert_true(len_trim(msg)>0 .and. .not.allocated(fit%angles),'invalid half refuses registration')
+        call est%set(4,'eo',0)
+        rows(10:) = 0
+        call registered_poses(est,truth,rows,'c3',fit,control,msg,control_msg)
+        call assert_true(len_trim(msg)>0 .and. .not.allocated(fit%angles),'insufficient half support refuses registration')
+        call truth%kill
+        call est%kill
+    end subroutine test_registered_poses
+
+    ! The known-pose FLEX children are C1. An independent registration can
+    ! absorb a rotation of one half; the absolute frames and their difference must expose it.
+    subroutine check_fixed_frame_drift(template,truth,rows)
+        use simple_defs_consensus,     only: orientation_comparison
+        use simple_test_truth_metrics, only: registered_poses, frame_difference, rot_angle
+        type(oris), intent(in) :: template, truth
+        integer,    intent(in) :: rows(:)
+        type(oris)                   :: trial
+        type(orientation_comparison) :: fit, control
+        real, allocatable :: ops(:,:,:)
+        character(len=256) :: msg, control_msg
+        real               :: r(3,3), planted(3,3)
+        integer            :: h, i
+        trial = template
+        ops = group_operators('c1')
+        planted = axis_operator([0.,0.,1.],5.)
+        do h=0,1
+            do i=1,size(rows)
+                r = truth%get_mat(rows(i))
+                if( trial%get_eo(i)==h ) r = matmul(r,planted)
+                call trial%set_euler(i,m2euler(r))
+            enddo
+            call registered_poses(trial,truth,rows,'c1',fit,control,msg,control_msg)
+            call assert_true(len_trim(msg)==0,'fixed-frame C1 control registers '//trim(msg))
+            if( len_trim(msg)/=0 ) cycle
+            call assert_real(0.,real(fit%summary%median),0.05,'C1 registered residual absorbs half rotation')
+            call assert_real(5.,rot_angle(real(fit%frames(h,1)%q),ops(:,:,1)),0.05,'C1 rotated half exposes frame error')
+            call assert_real(0.,rot_angle(real(fit%frames(1-h,1)%q),ops(:,:,1)),0.05,'C1 unmodified half keeps its frame')
+            call assert_real(5.,frame_difference(fit,ops),0.05,'C1 half-frame difference exposes drift')
+        enddo
+        call trial%kill
+    end subroutine check_fixed_frame_drift
+
     subroutine test_sym_pair_pose_error()
         real, parameter   :: MZ(3,3) = reshape([1.,0.,0., 0.,1.,0., 0.,0.,-1.], [3,3])
         real, parameter   :: MX(3,3) = reshape([-1.,0.,0., 0.,1.,0., 0.,0.,1.], [3,3])
