@@ -41,6 +41,7 @@ simple_exec prg=refine3D_auto \
 
 | Input | Default | Description |
 | --- | --- | --- |
+| `box_crop` | `0` pixels | Refinement box. Even Fourier-cropped box for refinement and startup reconstruction. The final map uses the native box. |
 | `state` | — | State to refine. By default every state is refined. With state, refine this state alone, on a copy of the project that holds it as its only state; the project itself is not written. With m_estimator=flex the copy holds the state's members (a particle is a member of the states that carry 95% of its squared weights), otherwise the particles labelled with it. Without state, a project with several states to refine is refined state by state in this way (a state sweep) and the results are merged into a copy of the project in the run's directory. |
 | `m_estimator` | `no` | Particle weighting. Flex aligns the members of the refined state and weighs each by its frozen weight in the project's state weight set (written by flex_pca) in every reconstruction, one state at a time: give state, or none for a state sweep; with nstates (3 or more) on a single-state project flex_pca makes the weight set first. no reconstructs from the hard state labels. `no` or `flex`. |
 | `nstates` | `1` | Flex states to initialize. With m_estimator=flex and no state, flex_pca first divides a single-state project into at most this many states (at least 3) with soft weights, which a state sweep then refines. Leave it out to refine the weight set of an earlier flex_pca run. |
@@ -89,9 +90,17 @@ simple_exec prg=refine3D_auto \
 | `nu_msk_sig` | `3` | NU envelope mask threshold. Evidence threshold in MADs above the solvent null; higher gives a tighter mask. |
 | `envfsc` | `no` | Mask-corrected iteration FSC. Correct each refinement iteration's FSC in the automsk mask by phase randomization and use that curve; requires automsk=density or nu. `yes` or `no`. |
 
+### Computing
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `ncpus` | `0` | CPU threads of the run. The CPU threads the whole run may use, its master and its parts together; 0 or absent: every processor of the node. |
+| `ngpus` | `-1` | GPUs of the run. The GPUs the run may use; absent: every usable one; 0: none, so that mlx=yes stops and mlx=auto takes the CPU route. |
+
 ## Developer options
 
 | Input | Default | Description |
 | --- | --- | --- |
 | `minits` | `0` | Minimum automatic iterations. Minimum number of iterations used when automatic refinement calculates its iteration budget. |
 | `nsample` | `25000` | Particle samples. Number of particles sampled per refinement iteration. |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

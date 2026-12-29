@@ -271,6 +271,9 @@ contains
         & for particle matching', 'input starting volume e.g. vol.mrc', .false., '', &
             &visibility=UI_VIS_ADVANCED)
         ! parameter input/output
+        call prg%add_input(UI_PARM, 'box_crop', 'num', 'Refinement box', &
+            &'Even Fourier-cropped box for refinement and startup reconstruction. The final map uses the native box.', &
+            &'pixels', .false., 0.0, group="search", visibility=UI_VIS_ADVANCED)
         call prg%add_input(UI_PARM, 'state', 'num', 'State to refine', &
             &'By default every state is refined. With state, refine this state alone, on a copy of the project that holds it as its only state; the project '//&
             &'itself is not written. With m_estimator=flex the copy holds the state''s members (a particle is a '//&
@@ -341,6 +344,9 @@ contains
         ! computer controls
         call prg%add_input(UI_COMP, nparts, group="compute", visibility=UI_VIS_STANDARD)
         call prg%add_input(UI_COMP, nthr, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
+        call prg%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
+        call prg%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
+        call prg%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
     end subroutine add_refine3D_workflow_inputs
 
 end module simple_ui_refine3D

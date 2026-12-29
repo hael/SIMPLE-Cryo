@@ -304,12 +304,11 @@ contains
                 self%scale_movies   = 1.0
             endif
         endif
-        ! The reconstruct3D UI uses zero as the sentinel for the native box.
-        ! Normalize it to an omitted value before deriving smpd_crop so the
-        ! generic source-resolution logic never divides by zero.
-        if( trim(self%prg%to_char()) == 'reconstruct3D' )then
-            if( cline%defined('box_crop') .and. self%box_crop == 0 ) call cline%delete('box_crop')
-        endif
+        ! Zero in the UI leaves the grid to the program. Normalize before deriving sampling.
+        select case(trim(self%prg%to_char()))
+            case('reconstruct3D','refine3D_auto')
+                if( self%box_crop == 0 ) call cline%delete('box_crop')
+        end select
         if( .not. cline%defined('box_crop') ) self%box_crop = self%box
         if( .not. cline%defined('smpd_crop') )then
             if( cline%defined('box_crop') )then

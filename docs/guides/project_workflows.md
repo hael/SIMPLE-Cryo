@@ -182,6 +182,11 @@ simple_exec prg=reconstruct3D pgrp=c1 mskdiam=180 nparts=0 mlx=auto
 
 Omit `nparts` to run in one process. You can leave out `nthr` in either case.
 
+With `nparts=0`, SIMPLE sizes reconstruction work for `box_crop` when you supply it. Reading
+the particle images still uses the original box. In `solve3D` and `refine3D_auto`, each
+reconstruction inherits your `mlx` setting and plans for its own box. With `mlx=auto`,
+a cropped stage can use the GPU even if the full-size final map needs the CPU.
+
 ## Select a micrograph subset from an oriented project
 
 Select exactly 100 micrographs using existing 3D particle scores and angular

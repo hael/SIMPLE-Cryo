@@ -256,17 +256,12 @@ contains
         call cline_reproject%delete('projfile')
     end subroutine prep_class_command_lines
 
-    ! a planned solve3D (nparts=0): the children that do not plan themselves (symmetry search, reconstructions,
-    ! reprojection, the final) run one layout on the route of the mlx key, planned from a reconstruction of every
-    ! particle at the particles' box and the final's assembly (plan_children), set on the master's params and their
-    ! command lines; the refine3D stages keep nparts=0 and plan each stage
-    subroutine resolve_planned_children( params )
-        use simple_refine3D_demand, only: adopt_children_layout, hand_children_layout
-        class(parameters), intent(inout) :: params
-        call adopt_children_layout(params, 'SOLVE3D')
-        call hand_children_layout(params, cline_symmap)
-        call hand_children_layout(params, cline_reconstruct3D)
-        call hand_children_layout(params, cline_reproject)
+    ! Only the shared-memory steps need a team here. Keep the original request for
+    ! refine3D and reconstruct3D until each stage has selected its own grid.
+    subroutine resolve_planned_children()
+        use simple_master_layout, only: plan_in_process
+        call plan_in_process(cline_symmap)
+        call plan_in_process(cline_reproject)
     end subroutine resolve_planned_children
 
     subroutine strip_refine3D_planning_keys( child_cline, delete_which_iter )

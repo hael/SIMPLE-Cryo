@@ -99,7 +99,7 @@ contains
         final_span = mem_span_end()
         ! the final's interval peak where the system keeps one (Linux), else the monitor's
         if( final_span%kind /= 0 ) final_sample = final_span
-        call write_final_resources(params, final_held, final_sample)
+        call write_final_resources(params, cline_final, final_held, final_sample)
         if( .not. l_postprocess .or. params%postprocess == 'no' )then
             do state = 1, params%nstates
                 vol_name  = refine3D_state_vol_fname(state)
@@ -151,18 +151,26 @@ contains
     end subroutine calc_final_rec
 
     ! the native final's RESOURCES record: its demand beside the interval peak of the reconstruction
-    subroutine write_final_resources( params, held, sample )
+    subroutine write_final_resources( params, cline_final, held, sample )
         use simple_refine3D_demand,  only: refine3D_final_demand
         use simple_resource_records, only: write_resources_record, measured_kind
         use simple_resource_demand,  only: demand
         use simple_defs_resources,   only: RES_SAFETY_FINAL
         use simple_compute_route,    only: gpu_route_built
         class(parameters),   intent(in) :: params
+        class(cmdline),      intent(in) :: cline_final
         integer(int64),      intent(in) :: held
         type(memory_sample), intent(in) :: sample
         type(demand) :: d
-        call refine3D_final_demand(params, trim(params%mlx) /= 'no' .and. gpu_route_built(), max(0_int64, held), d)
-        call write_resources_record(d, 0, params%nptcls, params%nthr, 'final/'//int2str(params%box), sample%interval, &
+        integer      :: nthr
+        logical      :: l_gpu
+        ! The reconstruction service resolves auto and the team on the child's command line.
+        nthr = params%nthr
+        l_gpu = trim(params%mlx) /= 'no'
+        if( cline_final%defined('mlx') ) l_gpu = cline_final%get_carg('mlx') /= 'no'
+        if( params%nparts == 0 ) nthr = cline_final%get_iarg('nthr')
+        call refine3D_final_demand(params, params%box, params%smpd, l_gpu .and. gpu_route_built(), max(0_int64, held), d)
+        call write_resources_record(d, 0, params%nptcls, nthr, 'final/'//int2str(params%box), sample%interval, &
             &measured_kind(sample, .false.), RES_SAFETY_FINAL, -1_int64, -1_int64)
         call d%kill
     end subroutine write_final_resources
@@ -387,13 +395,8 @@ contains
         endif
         if( cline_refine%defined('bfac') ) call child_cline%set('bfac',cline_refine%get_rarg('bfac'))
         if( cline_refine%defined('mirr') ) call child_cline%set('mirr',cline_refine%get_carg('mirr'))
-        ! the final's PCG master takes the compute route of the refinement it continues from
-        if( cline_refine%defined('mlx') )then
-            call child_cline%set('mlx', cline_refine%get_carg('mlx'))
-        else if( trim(params%mlx) /= 'no' )then
-            ! a planned stage's command line holds no route: the master's resolved one
-            call child_cline%set('mlx', trim(params%mlx))
-        endif
+        ! A fixed layout follows the last refinement. A planned final keeps the workflow's request.
+        if( params%nparts /= 0 .and. cline_refine%defined('mlx') ) call child_cline%copy_arg(cline_refine, 'mlx')
         if( .not. l_postprocess .or. params%postprocess == 'no' )then
             call child_cline%set('postprocess', 'no')
         endif
@@ -413,6 +416,15 @@ contains
     subroutine final_rec_layout( params, child_cline )
         class(parameters), intent(in)    :: params
         class(cmdline),    intent(inout) :: child_cline
+        call child_cline%set('mlx', trim(params%mlx))
+        ! Replan the actual grid, including an add-on's stage-box carry. Preserve an omitted team.
+        if( params%nparts == 0 )then
+            call child_cline%set('nparts', 0)
+            if( params%ncpus > 0 ) call child_cline%set('ncpus', params%ncpus)
+            if( params%ngpus >= 0 ) call child_cline%set('ngpus', params%ngpus)
+            if( .not. params%l_nthr_absent ) call child_cline%set('nthr', params%nthr)
+            return
+        endif
         if( params%nparts > 1 .and. params%l_nthr_absent )then
             call child_cline%set('nthr', 0)
             if( params%ncpus > 0 ) call child_cline%set('ncpus', params%ncpus)

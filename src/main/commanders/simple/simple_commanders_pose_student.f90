@@ -614,6 +614,7 @@ contains
             call cl%set('pgrp',     trim(params%pgrp))
             call cl%set('nthr',     params%nthr)
             call set_parts(cl)
+            call cl%copy_arg(cline_entry, 'mlx')
             call xrec3D%execute(cl)
             if( present(outdir) ) project_file = simple_abspath(cl%get_carg('projfile'))
             call cl%kill

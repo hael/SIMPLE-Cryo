@@ -88,7 +88,7 @@ contains
         endif
     end subroutine add_rec_part
 
-    ! a part of solve3D's children (its reconstructions and the final): nptcls particles at the particles' box with
+    ! a reconstruct3D part: nptcls particles at the reconstruction grid with
     ! nthr threads, the insertion on the device with l_card
     subroutine children_part_demand( params, nptcls, nthr, l_card, d )
         class(parameters), intent(in)    :: params
@@ -96,7 +96,7 @@ contains
         logical,           intent(in)    :: l_card
         class(demand),     intent(inout) :: d
         call d%new('part')
-        call add_rec_part(params, params%box, params%smpd, nptcls, nthr, l_card, d)
+        call add_rec_part(params, params%box_crop, params%smpd_crop, nptcls, nthr, l_card, d)
     end subroutine children_part_demand
 
     ! A GPU part's terms on the matching device, on the widest band of the pass (from params%kfromto(1) to the
@@ -193,15 +193,17 @@ contains
             &KBWINSZ) - rec_device_peak_bytes(OSMPL_PAD_FAC * box)), DEMAND_FIXED)
     end subroutine add_model_cube
 
-    ! the master's native final reconstruction at the particles' box, beside what the process holds (held bytes)
-    subroutine refine3D_final_demand( params, l_gpu, held, d )
+    ! A standalone or workflow reconstruction at its solve grid, beside what the process holds (held bytes).
+    subroutine refine3D_final_demand( params, box, smpd, l_gpu, held, d )
         class(parameters), intent(in)    :: params
+        integer,           intent(in)    :: box
+        real,              intent(in)    :: smpd
         logical,           intent(in)    :: l_gpu
         integer(int64),    intent(in)    :: held
         class(demand),     intent(inout) :: d
         call d%new('final')
         call d%add_host('held at start', held, DEMAND_FIXED)
-        call add_assembly(params, params%box, params%smpd, max(1, params%nstates), max(1, params%nstates), l_gpu, &
+        call add_assembly(params, box, smpd, max(1, params%nstates), max(1, params%nstates), l_gpu, &
             &.false., d)
     end subroutine refine3D_final_demand
 
@@ -224,10 +226,7 @@ contains
         call survey%kill
     end subroutine plan_refine3D
 
-    ! the plan of the children of a planned workflow that do not plan themselves (solve3D's symmetry search,
-    ! reconstructions, reprojection and final; refine3D_auto's startup sigma2, reconstructions and final) on this node
-    ! under the caps ncpus and ngpus of params: its parts charged a reconstruction at the particles' box, its master
-    ! the native final's assembly
+    ! Plan reconstruct3D after its command line has resolved the grid, including inside a workflow.
     subroutine plan_children( params, plan )
         use simple_node,          only: node, allowance
         use simple_resource_plan, only: resource_plan
@@ -244,14 +243,13 @@ contains
         call survey%kill
     end subroutine plan_children
 
-    ! The native reconstruction layout for a workflow's children or a standalone reconstruction.
-    ! A reconstruction dispatching its own parts also takes the lanes and their allocation record.
+    ! Adopt a reconstruction's layout and the allocation records for its workers.
     subroutine adopt_children_layout( params, label, lanes )
         use simple_qsys_lanes,    only: qsys_lanes
         use simple_resource_plan, only: resource_plan
-        class(parameters),          intent(inout) :: params
-        character(len=*),           intent(in)    :: label
-        type(qsys_lanes), optional, intent(inout) :: lanes
+        class(parameters), intent(inout) :: params
+        character(len=*),  intent(in)    :: label
+        type(qsys_lanes),  intent(inout) :: lanes
         character(len=:), allocatable :: why
         type(resource_plan) :: plan
         call plan_children(params, plan)
@@ -266,12 +264,8 @@ contains
         ! the team decided here is the thread count from now on
         params%l_nthr_absent = .false.
         if( .not. plan%on_gpu() ) params%mlx = 'no'
-        if( present(lanes) )then
-            call plan%fill_lanes(lanes)
-            write(logfhandle,'(A)') '>>> '//label//' '//plan%describe()
-        else
-            write(logfhandle,'(A)') '>>> '//label//' CHILDREN '//plan%describe()
-        endif
+        call plan%fill_lanes(lanes)
+        write(logfhandle,'(A)') '>>> '//label//' '//plan%describe()
         call plan%kill
     end subroutine adopt_children_layout
 
@@ -381,7 +375,7 @@ contains
     ! team is nthr where the command line gives it, the cores divided evenly over the lanes otherwise. The lanes are the
     ! most that fit, from one per team down, each particle store holding what the room leaves, and on shared memory
     ! each cache at least half its cap: no particle count refuses a plan. They are charged a
-    ! refine3D iteration, or with l_children a reconstruction of every particle at the particles' box
+    ! refine3D iteration, or with l_children a reconstruction of every particle at the solve grid
     ! (children_part_demand), made anew at each lane count's team and particles per part. On the GPU the plan takes the
     ! devices' own fit tests: the PCG's on the device alone (master_gpu_fit: a PCG that does not fit solves on the host
     ! under any key, and is charged so; a model cube that does not fit beside it too, under auto) and each lane's
@@ -404,7 +398,7 @@ contains
         character(len=*), optional, intent(in)    :: why_no_gpu
         type(demand) :: part_cpu, part_gpu, master, assembly
         character(len=:), allocatable :: why_master, why_insert
-        integer :: nupd, nptcls_part, nlanes, team, box_master, box_part
+        integer :: nupd, nptcls_part, nlanes, team
         logical :: l_gpu, l_required, l_master_gpu, l_pcg_room, l_tried, l_made
         l_required = trim(params%mlx) == 'yes'
         l_gpu      = trim(params%mlx) /= 'no' .and. allowed%gpus() > 0
@@ -425,15 +419,10 @@ contains
         nupd        = updated_ptcls(params, nactive)
         if( l_children ) nupd = max(1, nactive)
         nptcls_part = nupd
-        ! the master solves at the particles' box for the children (the final), at the cropped box for refine3D; a
-        ! part inserts at the same box
-        box_master = params%box_crop
-        if( l_children ) box_master = params%box
-        box_part   = box_master
         why_insert = ''
         l_master_gpu = l_gpu
         if( l_gpu )then
-            call master_gpu_fit(allowed, box_master, .not. l_children, l_pcg_room, l_master_gpu, why_master)
+            call master_gpu_fit(allowed, params%box_crop, .not. l_children, l_pcg_room, l_master_gpu, why_master)
             ! a PCG the card does not hold leaves the assembly on the host under any key, the parts on the GPU
             if( l_pcg_room .and. .not. l_master_gpu .and. l_required )then
                 call plan%refuse(PLAN_NO_MEMORY, why_master)
@@ -478,13 +467,13 @@ contains
             lane_team   = allowed%team(n)
             if( team > 0 ) lane_team = team
             if( l_gpu )then
-                if( .not. lanes_insert_fit(allowed, n, box_part, why_insert) ) return
+                if( .not. lanes_insert_fit(allowed, n, params%box_crop, why_insert) ) return
             endif
             l_done = .true.
             if( l_children )then
                 call children_part_demand(params, nptcls_part, lane_team, .false., part_cpu)
                 call children_part_demand(params, nptcls_part, lane_team, l_gpu, part_gpu)
-                call refine3D_final_demand(params, l_gpu .and. l_master_gpu, held, master)
+                call refine3D_final_demand(params, params%box_crop, params%smpd_crop, l_gpu .and. l_master_gpu, held, master)
             else
                 call planned_demands(params, nptcls_part, lane_team, l_gpu, l_gpu .and. l_master_gpu, l_lanes, n, &
                     &.true., allowed%shares_host(), held, part_cpu, part_gpu, master, assembly)
@@ -493,8 +482,8 @@ contains
                 ! the lanes that assemble at once: every one that has a state on the host, the card's count on it
                 at_once = min(n, max(1, params%nstates))
                 if( l_gpu .and. l_master_gpu ) at_once = max(1, rec_device_sharers(allowed%device_bytes(), &
-                    &allowed%largest_buffer_bytes(), allowed%shares_host(), OSMPL_PAD_FAC * box_master, &
-                    &nu_filter_device_bytes(box_master, merge(NU_DEVICE_LABELS, 0, params%l_nonuniform)), at_once))
+                    &allowed%largest_buffer_bytes(), allowed%shares_host(), OSMPL_PAD_FAC * params%box_crop, &
+                    &nu_filter_device_bytes(params%box_crop, merge(NU_DEVICE_LABELS, 0, params%l_nonuniform)), at_once))
                 call plan%new(allowed, n, part_cpu, part_gpu, master, RES_SAFETY_PART, RES_SAFETY_MASTER, &
                     &nptcls_part, l_gpu, team, assembly, at_once, cache_least=RES_CACHE_PLAN_FRAC, released=.true.)
             else

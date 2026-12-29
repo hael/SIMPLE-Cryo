@@ -14,7 +14,7 @@ use simple_string,                 only: string
 use simple_map_reduce,             only: runs_side_by_side
 implicit none
 
-public :: master_threads, set_master_threads, ptcl_buffer_budget, ptcl_buffer_share, ptcl_store_budget
+public :: master_threads, set_master_threads, plan_in_process, ptcl_buffer_budget, ptcl_buffer_share, ptcl_store_budget
 private
 
 contains
@@ -31,6 +31,22 @@ contains
         call allow%kill
         call survey%kill
     end function master_threads
+
+    ! A shared-memory step of a planned workflow uses one partition on the master's cores
+    ! unless given a team. Explicit nparts keeps calc_pspec's master setup of the project halves.
+    subroutine plan_in_process( child )
+        class(cmdline), intent(inout) :: child
+        integer :: ncpus
+        if( .not. child%defined('nparts') ) return
+        if( child%get_iarg('nparts') /= 0 ) return
+        call child%set('nparts', 1)
+        if( child%defined('nthr') )then
+            if( child%get_iarg('nthr') > 0 ) return
+        endif
+        ncpus = 0
+        if( child%defined('ncpus') ) ncpus = child%get_iarg('ncpus')
+        call child%set('nthr', master_threads(ncpus))
+    end subroutine plan_in_process
 
     ! a distributed master's team from its command line's ncpus, applied to OpenMP and reported under label
     subroutine set_master_threads( cline, label, nthr )

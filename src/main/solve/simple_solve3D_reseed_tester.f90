@@ -1120,6 +1120,24 @@ contains
         call assert_false(child%defined('nparts'), 'and is given no parts')
         call assert_false(child%defined('ncunits'), 'nor lanes')
         call child%kill
+        params%nparts = 0
+        params%mlx    = 'auto'
+        params%ngpus  = 1
+        call final_rec_layout(params, child)
+        call assert_true(child%defined('nparts'), 'a planned final gets a fresh reconstruction plan')
+        if( child%defined('nparts') ) call assert_int(0, child%get_iarg('nparts'), 'the final chooses its own parts')
+        call assert_false(child%defined('nthr') .or. child%defined('ncunits'), 'no inherited team or lanes')
+        call assert_int(8, child%get_iarg('ncpus'), 'the final keeps the CPU cap')
+        call assert_int(1, child%get_iarg('ngpus'), 'the final keeps the GPU cap')
+        call assert_string_eq('auto', child%get_carg('mlx'), 'the final chooses its route independently')
+        call child%kill
+        params%mlx = 'yes'
+        params%l_nthr_absent = .false.
+        params%nthr = 4
+        call final_rec_layout(params, child)
+        call assert_int(4, child%get_iarg('nthr'), 'the planned final keeps an explicit team')
+        call assert_string_eq('yes', child%get_carg('mlx'), 'the final keeps required GPU insertion')
+        call child%kill
         deallocate(params, child)
     end subroutine test_final_layout
 

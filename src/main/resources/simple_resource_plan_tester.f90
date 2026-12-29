@@ -1109,7 +1109,7 @@ contains
         ! At box 300, 237158 blocks per grid and a 301 by 600 by 600 fold. Seven lanes fit on this card.
         params%box       = 300
         params%smpd      = 1.035
-        params%box_crop  = 160
+        params%box_crop  = 300
         params%smpd_crop = params%smpd * params%box / params%box_crop
         call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan, described%gpu_why_not())
         call assert_true(rec_insert_work_bytes(300) == 2757418752_int64, 'native box 300 includes the full fold output')
@@ -1176,14 +1176,14 @@ contains
                 params%mlx = 'auto'
                 params%ngpus = 0
                 params%ncpus = 1
-                call adopt_children_layout(params, 'TEST', lanes)
+            endif
+            call adopt_children_layout(params, 'TEST', lanes)
+            if( given == 0 )then
                 call assert_int(1, lanes%admitted(), 'one CPU core admits one reconstruction part')
                 call assert_int(1, lanes%threads(), 'the part uses the available core without nthr')
                 call assert_true(len_trim(lanes%lane_record()) > 0, 'the reconstruction lane carries its allocation')
-                call lanes%kill
-            else
-                call adopt_children_layout(params, 'TEST')
             endif
+            call lanes%kill
             call assert_true(params%nparts > 0, 'the run''s children have parts')
             call assert_int(params%nparts, params%ncunits, 'which all run at once')
             call assert_true(params%nthr > 0, 'with threads')
@@ -1717,6 +1717,27 @@ contains
             call budget%kill
         endif
         call assert_false(plan%fits(), 'mlx=yes: an insertion beyond the work share at the full band gets no plan')
+        params%box_crop  = 128
+        params%smpd_crop = 3.0
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan)
+        call assert_true(plan%fits() .and. plan%on_gpu(), 'mlx=yes: the 128 crop of the same stack fits on the GPU')
+        params%mlx = 'auto'
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan)
+        call assert_true(plan%fits() .and. plan%on_gpu(), 'mlx=auto: the crop keeps GPU insertion')
+        call plan%kill
+        call allowed%kill
+        call described%kill
+        ! At native sampling even the two 384-cubed solutions and assembly work
+        ! exceed the available memory. The same stack is usable at 128 on the CPU.
+        call described%new_described(8, 16_int64 * GB, 0_int64, 0, 0_int64, .false.)
+        call allowed%new(described, 0, -1)
+        params%mlx = 'no'
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan)
+        call assert_true(plan%fits(), 'the cropped CPU reconstruction fits in 16 GB')
+        params%box_crop  = params%box
+        params%smpd_crop = params%smpd
+        call plan_allowed(params, allowed, 2_int64 * GB, params%nptcls, .true., .false., plan)
+        call assert_false(plan%fits(), 'the native CPU reconstruction still exceeds 16 GB')
         call plan%kill
         call allowed%kill
         call described%kill

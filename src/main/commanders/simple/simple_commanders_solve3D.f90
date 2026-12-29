@@ -1243,8 +1243,7 @@ contains
         if( cline%defined('nstages') .and. nstages_refine3D >= solve3D_symsrch_stage(l_srch4symaxis) ) l_run_final_rec = .true.
         ! prepare class command lines
         call prep_class_command_lines(params, cline, params%projfile)
-        ! a planned layout: the stages plan themselves, the other children take one layout planned here
-        if( params%nparts == 0 ) call resolve_planned_children(params)
+        if( params%nparts == 0 ) call resolve_planned_children()
         ! fall over if there are no particles
         if( spproj%os_ptcl3D%get_noris() < 1 ) THROW_HARD('Particles could not be found in the project')
         ! take care of class-biased particle sampling; without a 2D solution

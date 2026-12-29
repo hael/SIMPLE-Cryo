@@ -218,18 +218,20 @@ from (`raw_part_slot_bytes`, `contribution_slot_bytes`, FLEX's `part slot`); the
 the 2D and FLEX masters' one. On files a slot is a private mapping of the same size. What the process holds at the
 survey, which the master's demand charges, leaves the backing out (`process_pool_exchange_resident`).
 
-Standalone `reconstruct3D` with `nparts=0` uses the same native reconstruction estimate as `plan_children`,
-even for a crop. The service takes the layout and the lanes before partitioning, sends each worker
+`reconstruct3D` with `nparts=0` plans at dispatch, after the project and command line resolve
+`box_crop` and `smpd_crop`. Charge the input image batch at the stack box. Charge insertion,
+accumulators, exchange slots, assembly and PCG at the reconstruction grid, including the GPU
+fit checks. The service takes the layout and the lanes before partitioning, sends each worker
 its allocation and resolved route, and runs even a one-part plan on the local queue. Omitted
 `nparts` or an explicit one keeps the reconstruction in process.
 
-Each `solve3D` refinement stage gets `nparts=0` with the original team, route and caps and replans.
-At startup `plan_children` gives symmetry search, reconstructions, reprojection and the native final
-one layout. Charge a reconstruction at native sampling with image batch, half accumulator, downloaded
-half lattice and insertion work on GPU, plus the native final's assembly for the master.
-`refine3D_auto` with `nparts=0` does the same. Its pose initialization, registration pass and
-refinement plan themselves. Its startup sigma2, reconstructions and final take the children's
-layout (`adopt_children_layout`, `hand_children_layout`).
+Under `nparts=0`, `solve3D` and `refine3D_auto` preserve the original team request, `mlx` and
+caps for each refinement and reconstruction. Each plans independently. A cropped stage can
+use the GPU even when native insertion would exceed the device share. The final reconstruction
+plans at native sampling and its resource record uses the native grid. Shared-memory steps
+(symmetry search, reprojection and startup power spectra) take one partition on their own
+command lines and use the given team or the master's allowed cores (`plan_in_process`).
+Explicit `nparts=1` keeps the `calc_pspec` master responsible for establishing the particle halves.
 
 `refine2D` with `nparts=0` plans as `refine3D` does (`plan_refine2D`, `apply_plan` in its distributed master,
 before the sigma2 bootstrap, which takes the layout) and admits its lanes before every iteration

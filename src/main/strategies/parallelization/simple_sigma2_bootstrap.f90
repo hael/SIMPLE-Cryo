@@ -14,8 +14,8 @@ private
 ! what calc_pspec takes from the command line it is derived from: the
 ! mask, scoring-anchor request, and compute and queue settings; the rest of the execution
 ! environment is the project's compenv
-character(len=*), parameter :: PSPEC_TEMPLATE_KEYS(6) = [character(len=13) :: &
-    &'mskdiam', 'nthr', 'nparts', 'qsys_name', 'walltime', 'sigma2_anneal']
+character(len=*), parameter :: PSPEC_TEMPLATE_KEYS(7) = [character(len=13) :: &
+    &'mskdiam', 'nthr', 'nparts', 'ncpus', 'qsys_name', 'walltime', 'sigma2_anneal']
 
 contains
 
@@ -80,6 +80,7 @@ contains
     ! field from particle image power at iteration iter: a fresh, sparse line with the
     ! PSPEC_TEMPLATE_KEYS the template defines
     subroutine prepare_pspec_cline( template_cline, projfile, oritype, iter, cline_pspec )
+        use simple_master_layout, only: plan_in_process
         class(cmdline),   intent(in)    :: template_cline
         class(string),    intent(in)    :: projfile
         character(len=*), intent(in)    :: oritype
@@ -96,6 +97,7 @@ contains
         do i = 1, size(PSPEC_TEMPLATE_KEYS)
             call cline_pspec%copy_arg(template_cline, trim(PSPEC_TEMPLATE_KEYS(i)))
         enddo
+        call plan_in_process(cline_pspec)
     end subroutine prepare_pspec_cline
 
     ! refine3D command line for one residual sigma2 pass: no search, every

@@ -378,6 +378,10 @@ contains
         call get_prg_ptr(program_name, registered_prg)
         call assert_true(associated(registered_prg), 'refine3D_auto is registered')
         if( associated(registered_prg) )then
+            call assert_ui_param(registered_prg%parm_ios, 'box_crop', 'refine3D_auto', expected_visibility=UI_VIS_ADVANCED)
+            call assert_ui_param(registered_prg%comp_ctrls, 'mlx', 'refine3D_auto', expected_visibility=UI_VIS_DEVELOPER)
+            call assert_ui_param(registered_prg%comp_ctrls, 'ncpus', 'refine3D_auto', expected_visibility=UI_VIS_ADVANCED)
+            call assert_ui_param(registered_prg%comp_ctrls, 'ngpus', 'refine3D_auto', expected_visibility=UI_VIS_ADVANCED)
             call assert_false(program_has_key(registered_prg, 'pose_cont'), 'auto selects Cartesian continuation through refine')
             call assert_ui_param(registered_prg%srch_ctrls, 'refine', 'refine3D_auto', expected_default='prob_neigh')
             call find_ui_param(registered_prg%srch_ctrls, 'refine', found, choices)

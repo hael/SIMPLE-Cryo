@@ -210,6 +210,14 @@ contains
         call assert_false(cl%defined('update_frac') .or. cl%defined('trail_rec') .or. cl%defined('trail_seed') &
             &.or. cl%defined('frozen_rec') .or. cl%defined('vol1') &
             &.or. cl%defined('box_crop') .or. cl%defined('lp'), 'no sampling, trailing, frozen or map key')
+        call tmpl%set('nparts', 0)
+        call tmpl%set('ncpus', 1)
+        call tmpl%delete('nthr')
+        call prepare_pspec_cline(tmpl,string('/abs/run/run.simple'),'ptcl3D',1,cl)
+        call assert_int(1, cl%get_iarg('nparts'), 'one bootstrap partition retains the master setup of particle halves')
+        call assert_int(1, cl%get_iarg('nthr'), 'the bootstrap respects the CPU cap')
+        call assert_int(0, tmpl%get_iarg('nparts'), 'the reconstruction keeps its planning request')
+        call assert_false(tmpl%defined('nthr'), 'the bootstrap team stays out of the reconstruction')
         call tmpl%kill
         call cl%kill
         call sval%kill

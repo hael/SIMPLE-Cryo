@@ -35,6 +35,7 @@ contains
         call test_ui_keys_bound()
         call test_yes_no_refused()
         call test_odd_box_refused()
+        call test_workflow_crop()
         call test_worker_project_recorded()
         call test_execution_project_copy()
         call test_write_protected_project()
@@ -447,6 +448,34 @@ contains
         call child%destroy
         call cline%kill()
     end subroutine test_odd_box_refused
+
+    subroutine test_workflow_crop()
+        use simple_fileio,     only: del_file
+        use simple_parameters, only: parameters
+        use simple_sp_project, only: sp_project
+        class(parameters), allocatable :: params
+        class(cmdline),    allocatable :: cline
+        class(sp_project), allocatable :: proj
+        allocate(params, cline, proj)
+        call proj%update_projinfo(string('workflow_crop.simple'))
+        call proj%write(string('workflow_crop.simple'))
+        call proj%kill
+        call base_cline(cline)
+        call cline%set('prg', 'refine3D_auto')
+        call cline%set('projfile', 'workflow_crop.simple')
+        call cline%set('pgrp', 'c1')
+        call cline%set('box', 64)
+        call cline%set('box_crop', 0)
+        call params%new(cline, silent=.true.)
+        call assert_true(.not. cline%defined('box_crop'), 'zero leaves the workflow free to autoscale')
+        call assert_real(SMPD, params%smpd_crop, 0., 'sampling starts at the native grid')
+        call cline%set('box_crop', 32)
+        call params%new(cline, silent=.true.)
+        call assert_int(32, params%box_crop, 'the explicit workflow crop survives')
+        call assert_real(2. * SMPD, params%smpd_crop, 0., 'the crop preserves the physical box')
+        call cline%kill()
+        call del_file(string('workflow_crop.simple'))
+    end subroutine test_workflow_crop
 
     ! a partition worker's project is recorded at new (the project writers refuse it); a stream job's is not
     subroutine test_worker_project_recorded()

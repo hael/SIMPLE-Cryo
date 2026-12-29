@@ -2179,7 +2179,7 @@ contains
         use simple_matcher_smpl_and_lplims, only: adopt_run_seed
         use simple_eul_prob_tab_utils,      only: start_shift_state
         use simple_resource_records,        only: write_resources_survey
-        use simple_refine3D_demand,         only: looks_at_gpu
+        use simple_refine3D_demand,         only: looks_at_gpu, hand_children_layout
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(inout) :: params
         type(builder),                  intent(inout) :: build
@@ -2201,8 +2201,8 @@ contains
             self%run_bench%rt_params = toc(t_step)
             t_step = tic()
         endif
-        ! a planned layout resolves the run's parts, units, threads and route before anything reads them
-        if( params%nparts == 0 ) call apply_plan(self, params, build, cline)
+        ! Resolve the matching layout before setting up the queue.
+        if( params%nparts == 0 ) call apply_plan(self, params, build)
         call check_followup_request(params)
         ! sanity check
         fall_over = .false.
@@ -2243,9 +2243,11 @@ contains
         ! a planned layout's lanes take the parts
         if( allocated(self%plan) ) call self%qenv%qscripts%set_lanes(self%lanes)
         if( L_BENCH_GLOB ) self%run_bench%rt_cut = toc(t_step)
-        ! prepare prototype command lines
+        ! The startup reconstruction plans all particles at this grid. Keep the user's
+        ! team and mlx request before handing the matching layout to its workers.
         self%cline_rec3D = cline
-        self%cline_commit_sigma2   = cline
+        if( allocated(self%plan) ) call hand_children_layout(params, cline)
+        self%cline_commit_sigma2 = cline
         call strip_refine3D_search_only_args(self%cline_rec3D)
         call strip_refine3D_search_only_args(self%cline_commit_sigma2)
         call self%cline_rec3D%set('sphere_fsc','yes')
@@ -2275,7 +2277,7 @@ contains
             self%run_bench%rt_refs = toc(t_step)
             t_step = tic()
         endif
-        call ensure_spherical_startup(params,cline,build%spproj,params%box_crop,params%smpd_crop,&
+        call ensure_spherical_startup(params,self%cline_rec3D,build%spproj,params%box_crop,params%smpd_crop,&
             &rebuilt=self%run_bench%l_rebuilt)
         if( L_BENCH_GLOB ) self%run_bench%rt_sphere = toc(t_step)
         ! prepare job description
@@ -2442,16 +2444,13 @@ contains
         call vol%kill
     end subroutine start_distr_refinement
 
-    ! a planned layout (nparts=0): the plan on this node under the caps sets the run's parts, units (one per lane),
-    ! the lanes' threads (nthr where given) and the route of its mlx key on params and on the command line the parts
-    ! and children inherit; the master takes every core of the allowance: it computes only while no lane does
-    subroutine apply_plan( self, params, build, cline )
+    ! Apply the plan to params. The master computes while no lane does and takes every allowed core.
+    subroutine apply_plan( self, params, build )
         use simple_refine3D_demand,  only: plan_refine3D
         use simple_resource_records, only: write_resources_plan
         class(refine3D_distr_strategy), intent(inout) :: self
         type(parameters),               intent(inout) :: params
         type(builder),                  intent(in)    :: build
-        class(cmdline),                 intent(inout) :: cline
         character(len=:), allocatable :: why
         allocate(self%plan)
         ! the plan charges its lanes a state's assembly where they may make one: several states, none selected, on
@@ -2468,13 +2467,7 @@ contains
         params%nthr    = self%plan%lane_threads()
         ! the team decided here is the thread count from now on
         params%l_nthr_absent = .false.
-        ! a plan without a GPU lane is the CPU route for the master and its children too; the parts' key is set with
-        ! their job description
         if( .not. self%plan%on_gpu() ) params%mlx = 'no'
-        call cline%set('nparts',  params%nparts)
-        call cline%set('ncunits', params%ncunits)
-        call cline%set('nthr',    params%nthr)
-        call cline%set('mlx',     trim(params%mlx))
         self%nthr_master = self%plan%master_threads()
         !$ call omp_set_num_threads(self%nthr_master)
         nthr_glob = self%nthr_master
