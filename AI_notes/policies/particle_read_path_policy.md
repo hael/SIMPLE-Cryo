@@ -92,8 +92,9 @@ The host takes the kept spectra of either route, a card only those in its own fo
 phase origin at different places, the host at the box's centre and the card at its
 first pixel, so the sign alternates with h + k: `get` and `put` turn it where the
 store is in the card's form. A pass of the host keeps such a store, and what it adds
-gets the card's form. So the terminal `greedy` pass of `solve2D`, which has no route
-on the card, reads no image again that the passes before it kept. Its particles are then
+gets the card's form. So a pass of the host after passes of the card, such as a terminal
+`greedy` pass of `solve2D` that has no form there (`shift_sigma=0`), reads no image again
+that the passes before it kept. Its particles are then
 those the card cropped, equal to the host's within float32 rounding, not to the bit.
 The other way there is no exchange, and a pass can prepare on the host and insert on
 the card: a classic

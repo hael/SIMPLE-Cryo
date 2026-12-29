@@ -34,9 +34,10 @@ use simple_pftc_view_device_factory, only: make_pftc_view_device
 use simple_polarft_calc,             only: polarft_calc
 use simple_strategy2D_alloc,         only: s2D, is_fresh_2D_start, keyed_populated_class
 use simple_strategy3D_alloc,         only: s3D
+use simple_type_defs,                only: OBJFUN_EUCLID
 implicit none
 
-public :: matcher_gpu_pass
+public :: matcher_gpu_pass, poses2D_form
 private
 #include "simple_local_flags.inc"
 
@@ -85,6 +86,7 @@ type :: matcher_gpu_pass
     procedure :: score_rows
     procedure :: load_rows2D
     procedure :: load_poses2D
+    procedure :: score_poses2D
     procedure :: score_rows2D
     procedure :: open_class_sums
     procedure :: score_inpl_rows2D
@@ -99,6 +101,16 @@ type :: matcher_gpu_pass
 end type matcher_gpu_pass
 
 contains
+
+    ! Whether iteration which_iter of a 2D pass is an exhaustive search with shifts under the polar shift map, which the
+    ! card searches whole: the terminal pass of solve2D. The first two iterations search no shift (prep_strategy2D_batch),
+    ! and the stream's pool keeps the host's routes
+    pure logical function poses2D_form( params, which_iter )
+        class(parameters), intent(in) :: params
+        integer,           intent(in) :: which_iter
+        poses2D_form = trim(params%refine) == 'greedy' .and. params%l_centring .and. params%l_doshift .and.&
+            &params%cc_objfun == OBJFUN_EUCLID .and. trim(params%stream2d) /= 'yes' .and. which_iter > 2
+    end function poses2D_form
 
     ! The pass's route and, on the GPU route, this part's share of the device, before the batches are cut to it: l_form,
     ! the pass has a step with a GPU form. The route is the mlx key's; a planned part (alloc) shares the device with
@@ -341,6 +353,7 @@ contains
         call build%pftc%drop_matcher
         self%l_match = .false.
         self%l_rows  = .false.
+        self%l_poses = .false.
         call self%route%fall_back(message)
         write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
     end subroutine open_class_sums
@@ -696,6 +709,8 @@ contains
             write(logfhandle,'(A)') '>>> SEARCH POSES     every class, rotation and shift of a batch on the GPU'
             allocate(s3D%pose_refs(nbatch), s3D%pose_inpls(nbatch), source=0)
             allocate(s3D%pose_corrs(nbatch), s3D%pose_shs(2,nbatch), source=0.)
+            if( allocated(s2D%pose_widths) ) deallocate(s2D%pose_widths)
+            allocate(s2D%pose_widths(nbatch), source=-1.)
             call self%note_resident
             return
         endif
@@ -709,6 +724,21 @@ contains
         call self%route%fall_back(message)
         write(logfhandle,'(A)') '>>> COMPUTE ROUTE    '//self%route%describe()
     end subroutine load_poses2D
+
+    ! The poses of a batch of an exhaustive 2D search from the card, before the batch's search loop, as score_rows keeps
+    ! them, each with its shift's width: over the populated classes, those the host's search scores
+    subroutine score_poses2D( self, params, pftc, os, pinds, first )
+        class(matcher_gpu_pass),     intent(inout) :: self
+        class(parameters),           intent(in)    :: params
+        class(polarft_calc), target, intent(inout) :: pftc
+        class(oris),                 intent(in)    :: os
+        integer,                     intent(in)    :: pinds(:), first
+        logical, allocatable :: norow(:,:)
+        if( .not. (self%l_rows .and. self%l_poses) ) return
+        norow = spread(s2D%cls_pops <= 0, 2, size(pinds))
+        call self%score_rows(params, pftc, os, pinds, first, norow, s2D%pose_widths(1:size(pinds)))
+        deallocate(norow)
+    end subroutine score_poses2D
 
     ! The rows of a batch of a classic 2D search from the card, before the batch's search loop: every class's best
     ! score over the rotations at the stored shift, exp(-loss) as the host gives a score, and the rotation that has

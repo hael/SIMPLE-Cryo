@@ -225,16 +225,20 @@ every output is the CPU route's byte for byte.
 
 On the GPU route the steps of a pass that have a form there run on the calculator's matching device
 ([MLX backend policy](../mlx_backend_policy.md), section 1): the class scores of a `snhc_smpl` stage without shifts
-(a class's best rotation, where the host draws one among the best few) and the fill of the `prob` and `prob_neigh`
-tables on the map path. The shift search there is the device's (a screen on a lattice and a quadratic fit of the
-best pairs), so the route changes results; it is judged by rule, not by identity. Such a pass keeps its particles
+(a class's best rotation, where the host draws one among the best few), the fill of the `prob` and `prob_neigh`
+tables on the map path, and the whole search of a `greedy` pass with shifts past iteration 2, such as the terminal pass
+(`shift_sigma > 0`, `objfun=euclid`; `poses2D_form`, `score_poses2D`): every populated class, rotation and shift, each
+particle's best pose back. The host's greedy search refines the shift of one class, the best at the stored shift; the
+device refines the shifts of the best few and takes the best of them, so it can choose another class.
+The shift search there is the device's (a screen on a lattice and a quadratic fit of the best pairs), so the route changes results; it is judged by rule, not by identity. Such a pass keeps its particles
 on the device: a batch goes up once as its raw images, and its preparation, its sigma2 residuals, the committed
 classes' in-plane rows and the class sums are made there; the sums come down once a pass and the class averager
 writes the part's contribution as on the host route (MLX backend policy, section 11). A pass is whole on one
 route: where its particles or its sums cannot be on the device, `mlx=yes` stops and `mlx=auto` runs the pass on the
 host. The seeds, the temperatures, the keyed draws, the tables' keep rule, the assignment, the in-plane entries'
-quadrature and the master's steps stay the host's. A pass without a form (`objfun=cc`, a table with `shift_sigma=0`, a classic mode with
-shifts, plain `snhc`, the stream's pool, `tseries`) runs on the host under any key and says so in its log.
+quadrature and the master's steps stay the host's. A pass without a form (`objfun=cc`, a table or a greedy pass with
+`shift_sigma=0`, another classic mode with shifts, plain `snhc`, the stream's pool, `tseries`) runs on the host under any
+key and says so in its log.
 
 A part's share of the device is the device over the parts of its own run. `solve2D_chunks` with
 `nchunks_in_parallel` above 1 (the default is one chunk at a time) runs several runs at once: on the GPU route as
@@ -375,9 +379,9 @@ Under the key every table scores the classes at the stored shift, without the
 previous class's seed and its shifted-particle bank, and refines from a coarse
 map's optimum (Phase 4 of the note), so the 5 x 5 lattice at every rotation
 and the seed retire wherever the key runs; `shift_sigma=0` keeps the seed and
-the lattice. The terminal greedy pass runs the window search (`shift_sigma=0` on
-its command line; since ruling 20 the greedy mode could carry the key, which this
-pass was validated without). `cls_init=prev` enters at stage 3 and runs no
+the lattice. The terminal greedy pass carries the run's `shift_sigma` where the
+polar shift map is on, and runs the window search (`shift_sigma=0`) where it is
+off. `cls_init=prev` enters at stage 3 and runs no
 centring stage; the stream's checkpointing is refused with the key. With the
 key off every command line is as before.
 

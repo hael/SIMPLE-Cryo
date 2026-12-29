@@ -35,6 +35,8 @@ type strategy2D_alloc
     ! scored it, and its score at the rotation it starts from (below zero: not scored)
     real,    allocatable :: prev_corrs(:)
     integer, allocatable :: prev_classes(:)
+    ! where the card searched the batch whole (its poses are in s3D): each pose's shift width, negative at the stored shift
+    real,    allocatable :: pose_widths(:)
     ! per thread
     real,    allocatable :: class_space_corrs(:,:)        ! class vs. particle correlations
     real,    allocatable :: class_space_best0(:,:)        ! the stored shift's best over the rotations (the map's origin)
@@ -87,6 +89,7 @@ contains
         s2D%row_n = 0
         if( allocated(s2D%inpl_rows)           ) deallocate(s2D%inpl_rows, s2D%inpl_rows_ok)
         if( allocated(s2D%prev_corrs)          ) deallocate(s2D%prev_corrs, s2D%prev_classes)
+        if( allocated(s2D%pose_widths)         ) deallocate(s2D%pose_widths)
         ! per thread
         if( allocated(s2D%class_space_corrs)   ) deallocate(s2D%class_space_corrs)
         if( allocated(s2D%class_space_best0)   ) deallocate(s2D%class_space_best0)

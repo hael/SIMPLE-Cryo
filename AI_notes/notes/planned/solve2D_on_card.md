@@ -59,7 +59,8 @@ beats a particle's own list above 12 to 18 % of a 2D bank of classes, and three 
   pairs, a power a shell, residuals, in-plane rows and, at the pass's end, the class sums come back. A pass whose
   search is on the host prepares and sums on the host: no mixed pairing is built.
 - A pass without a card form runs on the host under `mlx=yes` and says so in the log: `objfun=cc`, the terminal
-  greedy pass (`shift_sigma=0`), a fill that keeps the students' in-plane marginals, a time series.
+  greedy pass (`shift_sigma=0`; with shifts on the card since 2026-12-28, the last section), a fill that keeps the
+  students' in-plane marginals, a time series.
 - One implementation and one kernel text for Metal and CUDA. Each device sits behind a port in host terms with a
   factory, and passes `scripts/house/check.py mlx_seam`. Only the program's initial thread calls mlx-fortran.
 - The memory rule of the [MLX policy](../../policies/mlx_backend_policy.md) holds in every GPU record of every run.
@@ -167,7 +168,8 @@ Applied in Phase 4:
   the class-average state assignment, the class student, validation) hold the new code and run it with `mlx=no`
   until they pass the key on, a line each, outside this run. Stage 1's rows on the card are built so that the pool's classic routes can use them later.
 - Restoration, class FRCs, centring, class-average rejection and ranking, `make_cavgs` and `cavgassemble` as programs.
-- `objfun=cc`, time series, the terminal greedy pass, the class student and its teacher marginals: host as today.
+- `objfun=cc`, time series, the terminal greedy pass (added on 2026-12-28, the last section), the class student and its
+  teacher marginals: host as today.
 - The method: stage schedule, band limits, sampling, annealing, convergence, the eligibility rules (decision 9).
 - mlx-fortran, MLX and mlx-c: a change needed there is a stop.
 - `solve3D` and `refine3D`: the matching, preparation and insertion devices keep their 3D behaviour bit for bit
@@ -1445,3 +1447,56 @@ slowest part of each pass summed over the run, the mean of the two runs.
   `builds/proto4_rel_mlx`, `src_proto4.patch`).
 - Disk: 97 GB free at the end. Removed once their numbers were written: the identity candidates' data and the
   stacks of every run but the seed-1 class averages named above.
+
+## The terminal greedy pass on the card (2026-12-28 and 29)
+
+**Built and measured on `1d87fd0f2`.** The last pass of a sampled `solve2D` was the
+only one left on the host under `mlx=yes`.
+
+*What changed.* `poses2D_form` lets a `greedy` pass with shifts past iteration 2 onto the card (`shift_sigma > 0`, `objfun=euclid`,
+not the stream's pool). `load_poses2D` and `score_poses2D` search it, the classes without particles masked as the host skips them,
+and `strategy2D_greedy%commit_batch_pose` writes the pose. Unlike 3D's commit it records the width of the shift, as the 2D tables and
+the host's map do. The host refines the shift of its best class, the card those of the best few, so the results differ.
+
+*Tests.* `test_poses_form` and `test_card_poses`, in the two suites `2D table on the device` and `2D table on the device matrix`. They
+fail with the route closed, with the mask left out and with the pose not committed. Fast gate 15 of 15; `test=gpu_route mlx=yes` 3,574
+of 3,575 (the gradients of the `volume` network, as before). `mlx=no`, `nthr=1`, PfCRT, seed 1, against `1d87fd0f2`: class averages,
+particle and class records are the same to the bit.
+
+*The pass alone,* from one start that a scratch build left just before it, on a dual Xeon Gold 6258R with an RTX PRO 5000 (48 GB). Each
+route repeats itself exactly on TAT:
+
+| | PfCRT, CPU | PfCRT, GPU | TAT, CPU | TAT, GPU |
+| --- | ---: | ---: | ---: | ---: |
+| Seconds, the lanes' store empty | 5.3 | 6.7 | 68 | 77 |
+| Mean score | 0.394650 | 0.394757 | 0.378837 | 0.378898 |
+| Class resolution, by population, A | 11.21 | 11.12 | 9.13 | 9.18 |
+
+| GPU against CPU | PfCRT | TAT |
+| --- | ---: | ---: |
+| Same class | 92.8 % | 87.4 % |
+| Better score, of the particles that change class | 98.4 % | 96.8 % |
+| Same class: in-plane angles within 10 degrees | 99.8 % | 99.8 % |
+| Same class: shift gap, median and 90 %, px | 0.002, 0.39 | 0.007, 0.16 |
+| Classes finer, the same, coarser | 5, 13, 2 | 17, 111, 22 |
+
+On TAT 49 % of the particles score lower on the card by more than 1e-6, 1 % by more than 7e-5; the cause was not looked for.
+
+*Whole TAT runs,* `ncls=150 mskdiam=150 nparts=0`, seeds 1, 2 and 3, one at a time:
+
+| | Whole run, s | Last pass, s | Class resolution, by population, A |
+| --- | ---: | ---: | ---: |
+| `mlx=no` | 1651, 1648, 1657 | 56.9, 58.1, 57.2 | 8.48, 8.39, 8.64 |
+| `mlx=yes`, the build before | 759, 766, 773 | 54.2, 54.5, 53.3 | 8.54, 8.69, 9.00 |
+| `mlx=yes`, this change | 734, 737, 740 | 41.6, 41.6, 41.6 | 8.56, 8.70, 8.71 |
+
+The last pass takes 23 % less time and the run 4 % less; `mlx=yes` is 2.24 times as fast as `mlx=no`. The search gains little (25 s for
+30): the lanes share one card. The class sums gain most (0.7 s for 9.8).
+
+*The file cache and the memory nodes.* A first series with `mlx=yes` took 978, 743 and 1078 s: the 75 GB stack had been read by one
+process, the runs swapped while 72 GB were free, and part of the stack left the cache. The table's `mlx=yes` rows are a second series
+with a half of the stack read on each node's cores; the `mlx=no` rows are of the first, where they hardly swapped or read from the disk.
+
+*Open.* Both builds are slower with `mlx=yes` than `a173f0d70` was on 2026-12-28 (670 to 687 s): passes 10 to 30 take 18 to 23 s for 15
+to 18, in the wait for the card. This change is not the cause, since the build before it is as slow. Whether the machine or a commit in
+between is, was not settled: the run of `a173f0d70` meant to show it was stopped after two passes.

@@ -40,7 +40,8 @@ use simple_strategy2D_tseries,        only: strategy2D_tseries
 use simple_eul_prob_tab2D,            only: eul_prob_tab2D
 use simple_shiftmap_srch,             only: setup_shiftmap_srch
 use simple_matcher_2Dprep,            only: ptcl_on_disk
-use simple_matcher_gpu_pass,          only: matcher_gpu_pass
+use simple_matcher_gpu_pass,          only: matcher_gpu_pass, poses2D_form
+use simple_strategy3D_alloc,          only: clean_strategy3D
 use simple_gpu_array_device,          only: gpu_array
 use simple_cavg_sum_device,           only: cavg_sum_setup
 use simple_gpu_device,                only: release_gpu_cache
@@ -101,7 +102,7 @@ contains
         logical                 :: l_card      ! the pass's particles are prepared, scored and summed on the GPU
         type(allocation_record) :: alloc       ! a planned part's allocation
         logical                 :: l_alloc
-        logical                 :: l_match_step, l_rows_step ! the pass's steps with a form on the card
+        logical                 :: l_match_step, l_rows_step, l_poses_step ! the pass's steps with a form on the card
         type(memory_sample)     :: pass_sample ! a part's resident-set peak over its pass
         integer(int64)          :: held_start  ! what the process holds when its pass starts
         integer(int64)          :: held_host   ! and of the host's memory, without the GPU library's buffers
@@ -171,12 +172,17 @@ contains
         call open_gpu_pass()
         if( ctrl%do_bench ) rt_prep_pftc_refs2D = toc(t_prep_pftc_refs2D)
         call prep_strategy2D_glob(p_ptr, b_ptr%spproj, b_ptr%pftc%get_nrots(), neigh_frac)
-        ! a classic stage without shifts reads its classes' scores from the card, loaded once the classes are known
-        call gpu_pass%load_rows2D(p_ptr, b_ptr%pftc, batchsz_max)
+        ! a classic stage without shifts reads its classes' scores from the card, loaded once the classes are known, and
+        ! an exhaustive search with shifts its poses
+        if( gpu_pass%l_poses )then
+            call gpu_pass%load_poses2D(p_ptr, b_ptr%pftc, batchsz_max)
+        else
+            call gpu_pass%load_rows2D(p_ptr, b_ptr%pftc, batchsz_max)
+        endif
         if( ctrl%l_pipeline ) call setup_inpl_insertion()
         ! the polar shift map of the classic modes under the key
         l_map_classic = p_ptr%l_centring .and. (.not. p_ptr%l_prob_align_mode) .and. trim(p_ptr%tseries) /= 'yes'
-        if( l_map_classic ) call setup_shiftmap_srch(p_ptr, b_ptr)
+        if( l_map_classic .and. .not. gpu_pass%l_poses ) call setup_shiftmap_srch(p_ptr, b_ptr)
         if( L_VERBOSE_GLOB ) write(logfhandle,'(A)') '>>> STRATEGY2D OBJECTS ALLOCATED'
         if( ctrl%l_pipeline )then
             ! a partition without a sampled particle runs no batch, so no pipeline; a distributed part without one
@@ -223,9 +229,13 @@ contains
             call prep_strategy2D_batch( p_ptr, b_ptr%spproj, which_iter, batchsz, pinds(batch_start:batch_end), &
                 &l_order=.not. ctrl%l_prob_align )
             if( ctrl%do_bench ) t_align = tic()
-            call gpu_pass%score_rows2D(b_ptr%pftc, pinds(batch_start:batch_end))
-            ! on a pass of rows with its particles held on the GPU, the score each search starts from
-            if( .not. ctrl%l_pipeline ) call gpu_pass%score_start_poses2D(p_ptr, b_ptr, pinds(batch_start:batch_end))
+            if( gpu_pass%l_poses )then
+                call gpu_pass%score_poses2D(p_ptr, b_ptr%pftc, b_ptr%spproj_field, pinds(batch_start:batch_end), batch_start)
+            else
+                call gpu_pass%score_rows2D(b_ptr%pftc, pinds(batch_start:batch_end))
+                ! on a pass of rows with its particles held on the GPU, the score each search starts from
+                if( .not. ctrl%l_pipeline ) call gpu_pass%score_start_poses2D(p_ptr, b_ptr, pinds(batch_start:batch_end))
+            endif
             t_region = omp_get_wtime()
             ! Preserve initialized lifecycle flags and pointers in each thread's working objects. A particle's cost
             ! varies, so the schedule is dynamic: a particle is searched whole by one thread, so the order changes
@@ -435,7 +445,7 @@ contains
                 allocate(batches(0,2))
             else
                 batchsz_max = min(nptcls2update, p_ptr%nthr * BATCHTHRSZ)
-                if( l_match_step .or. l_rows_step ) call gpu_pass%cut_batch(p_ptr, p_ptr%ncls, 1, l_match_step, batchsz_max, &
+                if( l_match_step .or. l_rows_step ) call gpu_pass%cut_batch(p_ptr, p_ptr%ncls, 1, l_match_step .or. l_poses_step, batchsz_max, &
                     &box_sums=merge(p_ptr%box_crop, p_ptr%box, ctrl%l_crop_sums))
                 if( ctrl%l_pipeline )then
                     nthreads = 1
@@ -481,15 +491,18 @@ contains
         end subroutine prepare_alignment_references
 
         ! The pass's route, opened before the batches are cut to its share of the card, and its steps that have a form
-        ! there: the tables' fill on the map path, and the class scores of a classic stage without shifts, whose
-        ! strategies read a class's best rotation. Any other pass runs on the host
+        ! there: the tables' fill on the map path, the class scores of a classic stage without shifts, whose
+        ! strategies read a class's best rotation, and the whole of a greedy search with shifts, whose strategy takes
+        ! each particle's pose. Any other pass runs on the host
         subroutine open_gpu_route2D()
             l_match_step = .false.
             l_rows_step  = .false.
+            l_poses_step = poses2D_form(p_ptr, which_iter)
             if( p_ptr%cc_objfun == OBJFUN_EUCLID .and. .not. ctrl%l_stream .and. trim(p_ptr%tseries) /= 'yes' )then
                 l_match_step = ctrl%l_pipeline .and. p_ptr%l_doshift .and. p_ptr%l_centring
                 l_rows_step  = .not. ctrl%l_prob_align .and. .not. p_ptr%l_doshift .and. trim(ctrl%refine_flag) == 'snhc_smpl'
             endif
+            l_rows_step = l_rows_step .or. l_poses_step
             allocate(gpu_pass)
             if( l_alloc )then
                 call gpu_pass%open(p_ptr, l_match_step .or. l_rows_step, alloc)
@@ -502,7 +515,7 @@ contains
         ! one says so where the key asks for the card
         subroutine open_gpu_pass()
             type(cavg_sum_setup) :: csetup
-            call gpu_pass%new(p_ptr, b_ptr, l_match_step, .false., l_rows_step, .false.)
+            call gpu_pass%new(p_ptr, b_ptr, l_match_step, .false., l_rows_step, l_poses_step)
             ! a pass on the GPU keeps its particles there and sums its classes there: no mixed pairing
             if( gpu_pass%l_match .or. gpu_pass%l_rows )then
                 call cavger_device_setup(csetup)
@@ -760,6 +773,8 @@ contains
             type(eul_prob_tab2D),                   intent(inout) :: eulprob_obj_part
             type(ori),                              intent(inout) :: orientation
             call clean_strategy2D
+            ! the poses of a search on the card are in the 3D search's state
+            if( gpu_pass%l_poses ) call clean_strategy3D
             call orientation%kill
             call clean_batch_particles2D(b_ptr, ptcl_imgs, ptcl_match_imgs, ptcl_match_imgs_pad)
             deallocate(strategy2Dsrch, pinds, batches)

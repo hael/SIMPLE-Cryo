@@ -3,7 +3,8 @@
 ! the draw at a sharp temperature): each particle gets its best class, distance, in-plane index, peak count and
 ! fraction, dense and sparse. The draw on synthetic tables with ties, flat and invalid rows. A student's teacher rows.
 ! The fill on the matching device (the benchmark's fill harness): its stand-in against the host's fill, the GPU
-! against the stand-in, a class left out, refined poses against the host's kernel, a classic stage's score rows.
+! against the stand-in, a class left out, refined poses against the host's kernel, a classic stage's score rows, the
+! greedy search's poses and their commit.
 module simple_eul_prob_tab2D_tester
 use, intrinsic :: iso_fortran_env, only: int64
 use simple_core_module_api
@@ -18,12 +19,16 @@ use simple_rnd,                only: seed_rnd_fixed, rnd_scope_key, rnd_draw_key
 use simple_test_utils
 use simple_compute_route,        only: gpu_route_built
 use simple_gpu_device,           only: gpu_device
-use simple_matcher_gpu_pass,     only: matcher_gpu_pass
+use simple_matcher_gpu_pass,     only: matcher_gpu_pass, poses2D_form
+use simple_oris,                 only: oris
 use simple_polar_matching_bench, only: polar_matching_bench, pmb_fill_result, compare_fill_results, kill_fill_result, &
     &pmb_fill_closeness, fill_results_closeness, PMB_NDIFF, PMB_DEVICE_MATCH_HOST, PMB_DEVICE_MATCH_GPU, PMB_ROUTE_2D_DENSE,&
     &PMB_ROUTE_2D_SPARSE
 use simple_polarft_calc,         only: shift_ptcl2ref
-use simple_strategy2D_alloc,     only: s2D, clean_strategy2D
+use simple_strategy2D_alloc,     only: s2D, clean_strategy2D, prep_strategy2D_glob, prep_strategy2D_batch
+use simple_strategy2D_greedy,    only: strategy2D_greedy
+use simple_strategy2D_srch,      only: strategy2D_spec
+use simple_strategy3D_alloc,     only: s3D, clean_strategy3D
 implicit none
 private
 public :: run_all_eul_prob_tab2D_tests, run_all_eul_prob_tab2D_match_tests, run_all_eul_prob_tab2D_match_matrix_tests
@@ -79,6 +84,8 @@ contains
         call test_match_refined_pose(PMB_ROUTE_2D_DENSE)
         call test_match_refined_pose(PMB_ROUTE_2D_SPARSE)
         call test_card_rows(PMB_DEVICE_MATCH_HOST, NCLS_MATCH_FAST, 12)
+        call test_poses_form()
+        call test_card_poses(PMB_DEVICE_MATCH_HOST, NCLS_MATCH_FAST, 12)
         call fix_test_seed()
     end subroutine run_all_eul_prob_tab2D_match_tests
 
@@ -90,7 +97,11 @@ contains
         call test_match_gpu(PMB_ROUTE_2D_DENSE)
         call test_match_gpu(PMB_ROUTE_2D_SPARSE)
         call test_card_rows(PMB_DEVICE_MATCH_HOST, NCLS_MATCH, NPTCLS_MATCH)
-        if( gpu_usable() ) call test_card_rows(PMB_DEVICE_MATCH_GPU, NCLS_MATCH, NPTCLS_MATCH)
+        call test_card_poses(PMB_DEVICE_MATCH_HOST, NCLS_MATCH, NPTCLS_MATCH)
+        if( gpu_usable() )then
+            call test_card_rows(PMB_DEVICE_MATCH_GPU, NCLS_MATCH, NPTCLS_MATCH)
+            call test_card_poses(PMB_DEVICE_MATCH_GPU, NCLS_MATCH, NPTCLS_MATCH)
+        endif
         call fix_test_seed()
     end subroutine run_all_eul_prob_tab2D_match_matrix_tests
 
@@ -382,6 +393,154 @@ contains
         call bench%kill
         deallocate(bench, pass, corrs, pinds_b)
     end subroutine test_card_rows
+
+    ! The passes the card searches whole: greedy with shifts under the polar shift map, from the third iteration on, which
+    ! is the first to search shifts, and not in the stream's pool
+    subroutine test_poses_form()
+        class(parameters), allocatable :: p
+        write(*,'(A)') 'test_poses_form'
+        allocate(p)
+        p%refine     = 'greedy'
+        p%stream2d   = 'no'
+        p%cc_objfun  = OBJFUN_EUCLID
+        p%l_doshift  = .true.
+        p%l_centring = .true.
+        call assert_true(poses2D_form(p, 3), 'a greedy pass with shifts under the shift map is searched on the card')
+        call assert_true(.not. poses2D_form(p, 2), 'an iteration that searches no shift is not')
+        p%l_centring = .false.
+        call assert_true(.not. poses2D_form(p, 3), 'nor one without the shift map')
+        p%l_centring = .true.
+        p%cc_objfun  = OBJFUN_CC
+        call assert_true(.not. poses2D_form(p, 3), 'nor one of objfun=cc')
+        p%cc_objfun  = OBJFUN_EUCLID
+        p%stream2d   = 'yes'
+        call assert_true(.not. poses2D_form(p, 3), 'nor the stream''s pool')
+        p%stream2d   = 'no'
+        p%refine     = 'snhc_smpl'
+        call assert_true(.not. poses2D_form(p, 3), 'nor another classic mode')
+        deallocate(p)
+    end subroutine test_poses_form
+
+    ! The greedy search on the card: a batch's poses through the pass from the device of kind device and their commit by
+    ! the strategy, over planted particles, the planted classes of the first two emptied. Every pose is of a populated
+    ! class and scored as the host scores that pose, no worse than the host's best at the stored shift; the strategy
+    ! writes the pose, its shift about the stored one, also one no search would give
+    subroutine test_card_poses( device, ncls, nptcls )
+        use simple_eul_prob_tab_utils, only: posterior_temperature
+        integer, intent(in) :: device, ncls, nptcls
+        integer,                     parameter           :: LAST_ITER = 31, FORCED_INPL = 5, PLACE = 17
+        real,                        parameter           :: STORED_SHIFT(2) = [1.25, -0.75], FORCED_SHIFT(2) = [0.5, -1.], FORCED_CORR = 0.25
+        class(polar_matching_bench), allocatable, target :: bench
+        class(matcher_gpu_pass),     allocatable         :: pass
+        class(strategy2D_greedy),    allocatable         :: greedy
+        class(parameters),           pointer             :: p
+        class(builder),              pointer             :: b
+        class(oris),                 pointer             :: os
+        real,                        allocatable         :: corrs(:)
+        integer,                     allocatable         :: pinds_b(:)
+        type(strategy2D_spec) :: spec
+        character(len=16)     :: label
+        real(dp)              :: worst_score, worst_stored, temp, best_stored
+        real                  :: sh(2), worst_commit
+        integer               :: i, icls, iout(2), iforced, itrue, ihost, nempty, ntrue(2), nwidth, nother
+        label = merge('GPU     ', 'stand-in', device == PMB_DEVICE_MATCH_GPU)
+        write(*,'(A,I0,A,I0,A)') 'test_card_poses, '//trim(label)//', ', ncls, ' classes, ', nptcls, ' particles'
+        allocate(bench, pass)
+        call bench%new(ncls, 1, nptcls, 1, .true., .false., .false., 0, fills_route=PMB_ROUTE_2D_DENSE, device=device,&
+            &small=.true., planted=.true.)
+        call bench%get_toolbox(p, b)
+        os           => b%spproj%os_ptcl2D
+        p%refine     = 'greedy'
+        p%which_iter = LAST_ITER
+        p%startit    = LAST_ITER
+        pinds_b      = [(i, i = 1, nptcls)]
+        allocate(corrs(b%pftc%get_nrots()))
+        ! the planted class of particle i, as the harness plants it; those of the first two hold no particle
+        iout = [1 + mod(7, ncls), 1 + mod(14, ncls)]
+        icls = 1
+        do while( any(iout == icls) )
+            icls = icls + 1
+        enddo
+        iforced = icls
+        do i = 1, nptcls
+            call os%set(i, 'class', real(iforced))
+            call os%set_shift(i, STORED_SHIFT)
+        enddo
+        call prep_strategy2D_glob(p, b%spproj, b%pftc%get_nrots(), 0.)
+        s2D%cls_pops       = 5
+        s2D%cls_pops(iout) = 0
+        call prep_strategy2D_batch(p, b%spproj, LAST_ITER, nptcls, pinds_b)
+        pass%l_rows  = .true.
+        pass%l_poses = .true.
+        call pass%load_poses2D(p, b%pftc, nptcls)
+        call assert_true(pass%l_poses, 'the device takes the classes of the search; '//trim(label))
+        call pass%score_poses2D(p, b%pftc, os, pinds_b, PLACE)
+        worst_score  = 0.d0
+        worst_stored = 0.d0
+        nempty       = 0
+        ntrue        = 0
+        do i = 1, nptcls
+            temp = real(posterior_temperature(b%pftc%wsqsum_ptcl_now(i), b%pftc%get_pftsz()), dp)
+            if( s2D%cls_pops(s3D%pose_refs(i)) < 1 ) nempty = nempty + 1
+            itrue = 1 + mod(7 * i, ncls)
+            best_stored = 0.d0
+            ihost       = 0
+            do icls = 1, ncls
+                if( s2D%cls_pops(icls) < 1 ) cycle
+                call b%pftc%gen_objfun_vals(icls, i, [0.,0.], corrs)
+                if( real(maxval(corrs), dp) <= best_stored ) cycle
+                best_stored = real(maxval(corrs), dp)
+                ihost       = icls
+            enddo
+            if( ihost            == itrue ) ntrue(1) = ntrue(1) + 1
+            if( s3D%pose_refs(i) == itrue ) ntrue(2) = ntrue(2) + 1
+            sh = shift_ptcl2ref(s3D%pose_shs(:,i), b%pftc%get_rot(s3D%pose_inpls(i)))
+            call b%pftc%gen_objfun_vals(s3D%pose_refs(i), i, sh, corrs)
+            worst_score  = max(worst_score,  temp * abs(log(real(s3D%pose_corrs(i), dp)) - log(real(corrs(s3D%pose_inpls(i)), dp))))
+            worst_stored = max(worst_stored, temp * (log(best_stored) - log(real(s3D%pose_corrs(i), dp))))
+        enddo
+        write(*,'(A,2(1X,ES9.2),2(A,I0))') '    largest differences in nats (the score from the host''s at the pose, the host''s best at&
+            & the stored shift from the score):', worst_score, worst_stored, '; the planted class: host ', ntrue(1), ', device ', ntrue(2)
+        call assert_int(0, nempty, 'no particle takes a class that holds none; '//trim(label))
+        call assert_true(worst_score <= ROW_TOL_NATS, 'a pose''s score is the host''s at that pose; '//trim(label))
+        call assert_true(worst_stored <= ROW_TOL_NATS, 'no pose is worse than the host''s best at the stored shift; '//trim(label))
+        call assert_true(ntrue(1) > 0 .and. ntrue(2) >= ntrue(1), 'the planted class is found no less often than by the host at the&
+            & stored shift; '//trim(label))
+        call assert_true(any(s2D%pose_widths(1:nptcls) >= 0.), 'the search refined a shift; '//trim(label))
+        ! the last particle's pose is none a search would give
+        s3D%pose_refs(nptcls)    = iforced
+        s3D%pose_inpls(nptcls)   = FORCED_INPL
+        s3D%pose_corrs(nptcls)   = FORCED_CORR
+        s3D%pose_shs(:,nptcls)   = FORCED_SHIFT
+        s2D%pose_widths(nptcls)  = -1.
+        worst_commit = 0.
+        nwidth       = 0
+        nother       = 0
+        do i = 1, nptcls
+            spec%iptcl       = i
+            spec%iptcl_batch = i
+            spec%iptcl_map   = PLACE + i - 1
+            call os%set(i, 'shsig', -1.)
+            allocate(greedy)
+            call greedy%new(p, spec, b)
+            call greedy%srch(os)
+            if( nint(os%get(i, 'class')) /= s3D%pose_refs(i) .or. nint(os%get(i, 'inpl')) /= s3D%pose_inpls(i) ) nother = nother + 1
+            if( (os%get(i, 'shsig') >= 0.) .neqv. (s2D%pose_widths(i) >= 0.) ) nwidth = nwidth + 1
+            worst_commit = max(worst_commit, maxval(abs(os%get_2Dshift(i) - STORED_SHIFT - s3D%pose_shs(:,i))),&
+                &maxval(abs(greedy%s%best_shvec - s3D%pose_shs(:,i))), abs(os%get(i, 'corr') - s3D%pose_corrs(i)))
+            call greedy%kill
+            deallocate(greedy)
+        enddo
+        call assert_int(0, nother, 'the strategy writes the card''s class and rotation; '//trim(label))
+        call assert_true(worst_commit <= 1.e-5, 'and its score and its shift about the stored one; '//trim(label))
+        call assert_int(0, nwidth, 'a refined shift centres the particle, a stored one does not; '//trim(label))
+        call pass%kill
+        call clean_strategy2D
+        call clean_strategy3D
+        nullify(os)
+        call bench%kill
+        deallocate(bench, pass, corrs, pinds_b)
+    end subroutine test_card_poses
 
     ! the dense posterior draw on a synthetic table of 150 particles and 20 classes with ties (a flat particle,
     ! identical particles, a class tie at the minimum, invalid distances): at a huge temperature every particle with a unique finite minimum takes its

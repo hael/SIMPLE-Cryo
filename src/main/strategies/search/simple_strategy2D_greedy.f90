@@ -1,12 +1,13 @@
 !@descr: 2D strategy for exhaustive projection matching with greedy in-plane search
 module simple_strategy2D_greedy
 use simple_pftc_srch_api
-use simple_strategy2D_alloc, only: s2D
-use simple_parameters,       only: parameters
-use simple_strategy2D,       only: strategy2D
-use simple_strategy2D_srch,  only: strategy2D_spec
-use simple_oris,             only: oris
-use simple_builder,          only: builder
+use simple_strategy2D_alloc,   only: s2D
+use simple_eul_prob_tab_utils, only: record_shift_state
+use simple_parameters,         only: parameters
+use simple_strategy2D,         only: strategy2D
+use simple_strategy2D_srch,    only: strategy2D_spec
+use simple_oris,               only: oris
+use simple_builder,            only: builder
 implicit none
 
 public :: strategy2D_greedy
@@ -16,9 +17,10 @@ private
 
 type, extends(strategy2D) :: strategy2D_greedy
   contains
-    procedure :: new  => new_greedy
-    procedure :: srch => srch_greedy
-    procedure :: kill => kill_greedy
+    procedure          :: new  => new_greedy
+    procedure          :: srch => srch_greedy
+    procedure          :: kill => kill_greedy
+    procedure, private :: commit_batch_pose
 end type strategy2D_greedy
 
 contains
@@ -38,6 +40,11 @@ contains
         integer :: iref,inpl_ind
         real    :: corrs(self%s%nrots),inpl_corr,corr,shift_eval(2)
         if( os%get_state(self%s%iptcl) > 0 )then
+            ! the card searched every populated class with its shifts: its pose is the search's
+            if( self%s%has_pose() )then
+                call self%commit_batch_pose(os)
+                return
+            endif
             ! Prep
             call self%s%prep4srch(os)
             ! shift search on previous best reference
@@ -79,6 +86,27 @@ contains
             call os%reject(self%s%iptcl)
         endif
     end subroutine srch_greedy
+
+    ! The particle's best pose from the batch's match on the card, committed; nothing of the particle is read here, whose
+    ! transform is on the card alone. The shift was found on the pass's own band, so its width is the next search's prior,
+    ! as after the tables' fill
+    subroutine commit_batch_pose( self, os )
+        class(strategy2D_greedy), intent(inout) :: self
+        class(oris),              intent(inout) :: os
+        integer :: icls, inpl
+        real    :: corr, sh(2), width
+        call self%s%prep4srch(os)
+        self%s%nrefs_eval = self%s%nrefs
+        call self%s%batch_pose(icls, inpl, corr, sh, width)
+        self%s%best_class = icls
+        self%s%best_rot   = inpl
+        self%s%best_corr  = corr
+        self%s%best_shvec = sh
+        call record_shift_state(os, self%s%iptcl, norm2(sh), width, self%s%p_ptr%shift_sigma, self%s%p_ptr%smpd,&
+            &self%s%p_ptr%box, self%s%p_ptr%trs, self%s%b_ptr%pftc%get_kfromto())
+        call self%s%store_solution(icls, inpl, corr)
+        call self%s%assign_ori(os)
+    end subroutine commit_batch_pose
 
     subroutine kill_greedy( self )
         class(strategy2D_greedy), intent(inout) :: self

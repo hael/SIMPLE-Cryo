@@ -3,6 +3,7 @@ module simple_strategy2D_srch
 use simple_core_module_api, only: dp
 use simple_pftc_srch_api
 use simple_strategy2D_alloc,   only: prep_strategy2D_thread, s2D, is_fresh_2D_start, keyed_populated_class
+use simple_strategy3D_alloc,   only: s3D
 use simple_eul_prob_tab2D,     only: eul_prob_tab2D
 use simple_eul_prob_tab_utils, only: record_shift_state, prob_insert_inpl
 use simple_pftc_shsrch_grad,   only: pftc_shsrch_grad
@@ -64,6 +65,8 @@ type strategy2D_srch
     procedure, private :: map_srch
     procedure          :: store_solution
     procedure          :: card_row
+    procedure          :: has_pose
+    procedure          :: batch_pose
     procedure          :: note_origin_best
     procedure          :: assign_ori
     procedure          :: kill
@@ -91,9 +94,9 @@ contains
         if( self%nrots < 1 ) THROW_HARD('strategy2D_srch constructed before PFTC rotations were initialized')
         self%nrefs_eval  = 0
         ! the polar shift map under the key: the classic modes' own path (the probability tables' consumer reads
-        ! its poses from the table)
+        ! its poses from the table, and a particle the card searched whole has its pose)
         self%l_map_run = self%p_ptr%l_centring .and. (.not. self%p_ptr%l_prob_align_mode) .and. &
-            &trim(self%p_ptr%tseries) /= 'yes'
+            &trim(self%p_ptr%tseries) /= 'yes' .and. .not. self%has_pose()
         if( self%l_map_run )then
             if( .not. allocated(self%smap) ) allocate(self%smap)
             call self%smap%new(params, build)
@@ -431,6 +434,29 @@ contains
         inpl_ind = s2D%row_inpls(ref, self%iptcl_batch)
         card_row = inpl_ind >= 1 .and. inpl_ind <= self%nrots .and. corr > 0.
     end function card_row
+
+    ! whether the batch's poses from the card hold this particle's
+    logical function has_pose( self )
+        class(strategy2D_srch), intent(in) :: self
+        has_pose = .false.
+        if( .not. allocated(s3D%pose_refs) .or. .not. allocated(s2D%pose_widths) ) return
+        has_pose = self%iptcl_map >= s3D%row_first .and. self%iptcl_map < s3D%row_first + s3D%row_n
+    end function has_pose
+
+    ! this particle's best pose from the card: class, rotation, score, shift increment in the particle's axes and the
+    ! shift's width
+    subroutine batch_pose( self, icls, inpl, corr, sh, width )
+        class(strategy2D_srch), intent(in)  :: self
+        integer,                intent(out) :: icls, inpl
+        real,                   intent(out) :: corr, sh(2), width
+        integer :: j
+        j     = self%iptcl_map - s3D%row_first + 1
+        icls  = s3D%pose_refs(j)
+        inpl  = s3D%pose_inpls(j)
+        corr  = s3D%pose_corrs(j)
+        sh    = s3D%pose_shs(:,j)
+        width = s2D%pose_widths(j)
+    end subroutine batch_pose
 
     ! under the map, the stored shift's best over the rotations of class ref from a row the strategy scored
     ! (row at shift: kept only at the stored shift, the origin the map's cell refinement compares with, which
