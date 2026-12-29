@@ -27,7 +27,7 @@
 !           (prob_beta_end=1) as solve3D's last stage does. The labels of every iteration are scored
 !           against the truth and printed (LABELS PER ITERATION); whether every true state is
 !           resolved is a success (a random start may drain a state: see the floors below), the
-!           labels, the population error and the poses are held to the floors of its profile.
+!           labels (when every state resolves), the population error and the poses held to floors.
 ! The maps of a de novo run have their own frame and hand, so every estimated map is docked in both
 ! hands onto every truth: the docked correlations give the map mapping, the docking onto its mapped
 ! truth the frame in which maps, poses (up to the truth's declared point group) and shifts are
@@ -162,22 +162,26 @@ real,             parameter :: CONSENSUS_MAX_ROT_ERR     = 2.5, CONSENSUS_MAX_SH
 ! resolved in 13 of 20 runs (shuffled labels 0 of 20), so 13 - 3 x 2.13 = 6.6, floor 6 (0.30); the
 ! other 7 drained an estimated state in the flat iterations, merging two true states, as the argmin
 ! state rule of the code before the draw does at the three of those seeds checked (a drained state's
-! reseeding is out of scope). As median, s, worst
-! and the floor rule's bound: adjusted Rand index 0.9966, 0.0050, 0.744, to 0.739 (shuffled 0.00, +3s
-! 0.004): floor 0.70; accuracy 0.999, 0.0015, 0.793, to 0.792 (collapsed predictor 0.50, the null's
-! 99.9th percentile 0.40): floor 0.75; largest population error 0.001, 0.0015, 0.200, from 0.2015 (the collapsed
-! predictor's 0.50): ceiling 0.30; the smallest recall (worst 0) and the discrimination margin (worst
+! reseeding is out of scope). The adjusted Rand index and accuracy are gated only in the runs that
+! resolve every true state (csb, 40 seed offsets 0:39, 2026-12-29: 28 runs; a merge gave 0.49-0.76 and
+! 0.59-0.80 in the other 12, and a partial one at seed 17 a smallest recall of 0.515). As median, s
+! (a quarter of the range, the MAD being 0), worst and the floor rule's bound: adjusted Rand index
+! 1.000, 0.067, 0.732, to 0.665 (shuffled 0.01, +3s 0.21): floor 0.60; accuracy 1.000, 0.059, 0.764,
+! to 0.705 (collapsed predictor 0.50, +3s 0.68; the null's 99.9th percentile 0.43): floor 0.70. Gated
+! in every run: the largest population error, worst 0.203 (the collapsed predictor's 0.50): ceiling
+! 0.30; the smallest recall (worst 0) and the discrimination margin (worst
 ! -2, a missing map) are reported, the map differences' sign checked (above 0.50 in every run with
-! every map); median rotation error 1.763 deg, 0.039, 1.837, from 1.879 (random poses about 90):
-! ceiling 2.0; median shift error 0.0574 px, 0.0033, 0.0612, from 0.0674 (zero shifts about 2 px):
-! ceiling 0.10
+! every map). The poses are measured directly against the truth (csb, 40 seed offsets 0:39,
+! 2026-12-29, the same values in labels_public and labels_public_named): median rotation error
+! 1.807 deg, 0.024, 1.949, from 1.973 (random poses about 90): ceiling 2.8, the worst at 70 %;
+! median shift error 0.0607 px, 0.0022, 0.0682, from 0.0704 (zero shifts about 2 px): ceiling 0.10
 integer,          parameter :: LABELS_NSPACE          = 1000
 real,             parameter :: LABELS_LP              = 8.   ! A
 integer,          parameter :: LABELS_MAXITS          = 10
 real,             parameter :: LABELS_UPDATE_FRAC     = 0.9
 real,             parameter :: LABELS_RESOLVED_FLOOR  = 0.30
-real,             parameter :: LABELS_LABEL_FLOORS(5) = [0.70, 0.75, -1., 0.30, -1.]
-real,             parameter :: LABELS_MAX_ROT_ERR     = 2.0, LABELS_MAX_SH_ERR = 0.10
+real,             parameter :: LABELS_LABEL_FLOORS(5) = [0.60, 0.70, -1., 0.30, -1.]
+real,             parameter :: LABELS_MAX_ROT_ERR     = 2.8, LABELS_MAX_SH_ERR = 0.10
 character(len=*), parameter :: LABELS_START          = 'states_start.txt' ! the drawn labels, as refine3D prints its iterations'
 integer,          parameter :: ASSIGNMENT_NPTCLS     = 1500
 integer,          parameter :: ASSIGNMENT_NSPACE     = 2500
@@ -1163,12 +1167,13 @@ contains
                 ! one prob block over LABELS_NSPACE directions, every iteration with every state
                 call check_path(tag, ['prob      '], [LABELS_NSPACE], nstates_run, gate)
                 call report_label_trajectory(fix, tag, gate)
-                ! the labels start at random, so whether every true state is resolved is a success; the labels and
-                ! the poses held to the profile's floors on the compositional states, reported on the others
+                ! the labels start at random, so whether every true state is resolved is a success; the labels (in
+                ! a run that resolves every state) and the poses held to the profile's floors on the compositional
+                ! states, reported on the others
                 call evaluate(fix, projfile, tag, l_control, gate, gated=kind == 'compositional', &
                     &max_rot_err=LABELS_MAX_ROT_ERR, max_sh_err=LABELS_MAX_SH_ERR, labels_gated=kind == 'compositional', &
                     &label_floors=LABELS_LABEL_FLOORS, de_novo=.true., &
-                    &resolved_floor=merge(LABELS_RESOLVED_FLOOR, 0., kind == 'compositional'))
+                    &resolved_floor=merge(LABELS_RESOLVED_FLOOR, 0., kind == 'compositional'), known_poses=.true.)
                 call report_label_maps(fix, projfile, tag, nstates_run, gate)
             case('cavgs')
                 ! the truth maps of the fixture; the images are simulated here
@@ -1728,7 +1733,7 @@ contains
             l_gated = maxits == LABELS_MAXITS
             call evaluate(fix, projfile, TAG, .false., gate, gated=l_gated, max_rot_err=LABELS_MAX_ROT_ERR, &
                 &max_sh_err=LABELS_MAX_SH_ERR, labels_gated=l_gated, label_floors=LABELS_LABEL_FLOORS, de_novo=.true., &
-                &resolved_floor=merge(LABELS_RESOLVED_FLOOR, 0., l_gated))
+                &resolved_floor=merge(LABELS_RESOLVED_FLOOR, 0., l_gated), known_poses=.true.)
             call report_label_maps(fix, projfile, TAG, fix%nstates, gate)
         endif
         call fix%kill
@@ -2215,7 +2220,7 @@ contains
     ! finished run in the working directory against the truth; the controls
     ! The default states route checks poses in the planted frame and tests the recovered maps for discrimination.
     subroutine evaluate( fix, projfile, tag, l_control, gate, gated, images_truth, nimages, images_are_particles, &
-        &max_rot_err, max_sh_err, labels_gated, de_novo, resolved_floor, label_floors, fixed_assignment )
+        &max_rot_err, max_sh_err, labels_gated, de_novo, resolved_floor, label_floors, fixed_assignment, known_poses )
         use simple_sp_project,         only: sp_project
         use simple_rnd,                only: shuffle
         use simple_test_utils,         only: set_fixed_seed
@@ -2248,6 +2253,9 @@ contains
         ! by default
         real,    optional, intent(in) :: label_floors(5)
         logical, optional, intent(in) :: fixed_assignment
+        ! the route starts every particle at its true pose (the labels routes): its maps stay in the truth's
+        ! frame, so they are read as written and the poses are measured directly against the truth
+        logical, optional, intent(in) :: known_poses
         class(sp_project), allocatable, target :: proj
         class(oris),       pointer             :: os => null()
         type(image),       allocatable         :: docked(:), truths(:)
@@ -2261,11 +2269,13 @@ contains
         type(string) :: fname
         real         :: ari, acc, med_null, p999, poperr, ccd, ccm, corr, fsc05, fsc0143, shc(2), r(3,3), d(2)
         integer      :: ntrue, nest, k, e, i, n, nmask, ldim(3), nobs
-        logical      :: l_gated, l_labels, l_de_novo, fixed, gate_states
+        logical      :: l_gated, l_labels, l_de_novo, fixed, gate_states, l_known, l_resolved, l_label_gate
         real         :: rot_ceil, sh_ceil, recall, margin, lf(5)
         ! Explicit solver or GPU settings select a separate, uncalibrated route.
         gate_states = tag=='states' .and. states_cont_view=='' .and. states_pose_policy=='' .and. mlx_routes==''
-        fixed = gate_states
+        l_known = .false.
+        if( present(known_poses) ) l_known = known_poses
+        fixed = gate_states .or. l_known
         if( present(fixed_assignment) ) fixed = fixed .or. fixed_assignment
         l_gated = .false.
         if( present(gated) ) l_gated = gated
@@ -2304,6 +2314,11 @@ contains
         nest    = max(1, maxval(estates))
         write(logfhandle,'(a,i3,a,i3)') 'TRUE STATES ', ntrue, '; ESTIMATED STATES ', nest
         map = match_states(tstates, estates, ntrue, nest)
+        ! a true state is resolved when an estimated state holds most of its particles (state 0 means
+        ! exclusion); a de novo route that drained a state merged two true states, so its adjusted Rand
+        ! index and accuracy are reported and test=profile holds how often every state resolves
+        l_resolved   = all(state_recalls(tstates, estates, map, ntrue) > 0.5)
+        l_label_gate = l_labels .and. (l_resolved .or. .not. l_de_novo)
         select case(tag)
             case('labels','states','shc','consensus','labels_public')
                 ! In 6/20 labels runs both halves merged all dimers with trimers:
@@ -2321,13 +2336,12 @@ contains
         ! particles a workflow leaves in state 0 (inactive) count as wrong in the accuracy; the adjusted
         ! Rand index sees them as one more cluster
         call gate%report(tag//'_unassigned_fraction', real(count(estates < 1)) / real(nobs))
-        if( l_labels )then
+        if( l_label_gate )then
             call gate%metric(tag//'_ari', ari, lf(1), ari >= lf(1))
         else
             call gate%report(tag//'_ari', ari)
         endif
-        ! a merge of two true states leaves one unrecalled and an estimated state empty; state 0 means
-        ! exclusion, so a true state is resolved when an estimated state holds most of its particles
+        ! a merge of two true states leaves one unrecalled and an estimated state empty
         recall = minval(state_recalls(tstates, estates, map, ntrue))
         if( l_labels .and. lf(3) >= 0. )then
             call gate%metric(tag//'_min_state_recall', recall, lf(3), recall >= lf(3))
@@ -2335,13 +2349,12 @@ contains
             call gate%report(tag//'_min_state_recall', recall)
         endif
         if( l_de_novo )then
-            call gate%success(tag//'_every_true_state_resolved', all(state_recalls(tstates, estates, map, ntrue) > 0.5), &
-                &resolved_floor)
+            call gate%success(tag//'_every_true_state_resolved', l_resolved, resolved_floor)
         else if( .not. l_control )then
-            call gate%check(tag//'_every_true_state_resolved', all(state_recalls(tstates, estates, map, ntrue) > 0.5))
+            call gate%check(tag//'_every_true_state_resolved', l_resolved)
             call gate%check(tag//'_no_estimated_state_empty', all([(count(estates == e) > 0, e = 1, nest)]))
         endif
-        if( l_labels )then
+        if( l_label_gate )then
             call gate%metric(tag//'_accuracy', acc, lf(2), acc >= lf(2))
         else
             call gate%report(tag//'_accuracy', acc)
@@ -2369,7 +2382,7 @@ contains
         do e = 1, nest
             write(logfhandle,'(8i8)') (count(estates == e .and. tstates == k), k = 1, ntrue)
         enddo
-        ! The calibrated assignment and states routes recover a common planted frame.
+        ! The assignment, states and labels routes start from the true poses and keep the planted frame.
         allocate(cc(nest,ntrue), eul(3,nest,ntrue), sh3(3,nest,ntrue), mirrored(nest,ntrue), has_map(nest))
         cc = 0.
         eul = 0.
@@ -2465,7 +2478,7 @@ contains
                 call mean%kill
             endif
         endif
-        if( gate_states .or. .not.fixed ) call score_particle_poses()
+        if( gate_states .or. l_known .or. .not.fixed ) call score_particle_poses()
         do k = 1, ntrue
             call docked(k)%kill
             call truths(k)%kill

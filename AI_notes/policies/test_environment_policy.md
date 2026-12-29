@@ -1439,10 +1439,16 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
   iterations and two true states merge (accuracy 0.79-0.80), as the closest-state rule of the code
   before the draw does at the three seeds checked, and as hotter draws do (`prob_beta` 0.1 at all
   three, 0.03 at two): a drained state is not reseeded (outside that plan). Floors by the floor rule, written with their
-  evidence in the suite: adjusted Rand index 0.70, accuracy 0.75, largest population error 0.30,
-  median rotation error 2.0°, median shift error 0.10 px; the smallest recall and the
+  evidence in the suite: adjusted Rand index 0.60 and accuracy 0.70, gated only in a run that
+  resolves every true state and reported in one that merged two (csb, 40 seeds, 2026-12-29: 28
+  resolved, worst 0.732 and 0.764 at seed 17, whose smallest recall is 0.515; the merges gave
+  0.49-0.76 and 0.59-0.80, the one-state answer 0.50); in every run, largest population error 0.30,
+  median rotation error 2.8°, median shift error 0.10 px; the smallest recall and the
   discrimination margin are reported and the sign of the map differences checked. `hard_labels`
-  and `labels_identical` report.
+  and `labels_identical` report. Every particle starts at its true pose, so the maps keep the
+  truth's frame and the poses are measured directly against the truth, without docking (csb,
+  40 seeds, 2026-12-29, the same values in `labels_public` and `labels_public_named`: rotation
+  error worst 1.949°, shift error worst 0.068 px).
 - Path: the refine mode, directions and states of every iteration from the refine3D strategy's
   record. Controls: shuffled labels, copies of one map.
 - Profile (2026-10-19, eight threads; `consensus` at one thread too): `shc` resolves every state in
