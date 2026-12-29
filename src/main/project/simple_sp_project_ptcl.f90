@@ -370,34 +370,35 @@ contains
         end do
     end subroutine map_cls2D_flag_to_ptcls
 
-    ! this updates cls fields with respect to ptcl2D/3D states
+    ! this updates cls fields with respect to ptcl2D/3D states: a class's population is the count of its selected
+    ! particles, whatever its record held, so that a second call changes nothing; a class no particle names is kept
     module subroutine map_ptcls_state_to_cls( self )
         class(sp_project), intent(inout) :: self
-        integer, allocatable :: cls_states(:), cls_pops(:)
-        integer :: icls, iptcl, noris_ptcl2D, ncls2D, ncls3D
+        integer, allocatable :: cls_states(:), cls_pops(:), nassigned(:), nselected(:)
+        integer :: icls, iptcl, noris_ptcl2D, ncls2D
         noris_ptcl2D = self%os_ptcl2D%get_noris()
         if( noris_ptcl2D == 0 ) return
         ncls2D = self%os_cls2D%get_noris()
         if( ncls2D == 0 ) return
-        ncls3D = self%os_cls2D%get_noris()
         ! cls2D
         cls_states = nint(self%os_cls2D%get_all('state'))
         cls_pops   = nint(self%os_cls2D%get_all('pop'))
+        allocate(nassigned(ncls2D), nselected(ncls2D), source=0)
         do iptcl=1,noris_ptcl2D
-            if( self%os_ptcl2D%get_state(iptcl) == 1) cycle
             icls = self%os_ptcl2D%get_class(iptcl)
-            if( (icls == 0) .or. (icls > ncls2D) ) cycle
-            cls_pops(icls) = cls_pops(icls) - 1
+            if( (icls < 1) .or. (icls > ncls2D) ) cycle
+            nassigned(icls) = nassigned(icls) + 1
+            if( self%os_ptcl2D%get_state(iptcl) > 0 ) nselected(icls) = nselected(icls) + 1
         end do
+        where( nassigned > 0 ) cls_pops = nselected
         where( cls_pops < 1 )
             cls_pops   = 0
             cls_states = 0
         end where
         call self%os_cls2D%set_all('pop', real(cls_pops))
         call self%os_cls2D%set_all('state',real(cls_states))
-        ! cls3D should be congruent
-        if( ncls3D /= ncls2D ) call self%os_cls3D%new(ncls2D, is_ptcl=.false.)
-        call self%os_cls3D%set_all('state',real(cls_states))
+        ! cls3D mirrors cls2D where it holds the same classes
+        if( self%os_cls3D%get_noris() == ncls2D ) call self%os_cls3D%set_all('state',real(cls_states))
     end subroutine map_ptcls_state_to_cls
 
     ! ptcl3D states from the cls3D states of the particles' ptcl2D classes; particles outside active, or

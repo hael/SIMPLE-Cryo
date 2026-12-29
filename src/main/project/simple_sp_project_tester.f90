@@ -5,7 +5,7 @@
 ! (print_segment_json: windows, sorting, histogram and plot blocks, absent optionals), the hand-back of class
 ! states to particles (map_cls3D_states2ptcls), the metadata-only prune of deselected stacks and particles
 ! (prune_particles), its row map (ptcl_rows_match) and the fold of a state's work project back into its parent
-! (merge_state_rows).
+! (merge_state_rows) and the classes' populations counted from the particles (map_ptcls_state_to_cls).
 module simple_sp_project_tester
 use simple_core_module_api ! string, oris, ctfparams, del_file, filepath, syslib, PI, ran3, logfhandle
 use simple_test_utils ! assertions etc.
@@ -74,6 +74,7 @@ contains
         call test_read_does_not_mutate_projinfo()
         call test_readers_take_write_protected_file()
         call test_map_cls3D_states2ptcls()
+        call test_map_ptcls_state_to_cls()
         call test_remove_duplicate_particles()
         call test_validate_mic2stk()
         call test_prune_particles()
@@ -86,6 +87,55 @@ contains
         call test_odd_box_refused()
         call cleanup()
     end subroutine run_all_sp_project_tests
+
+    ! Class 2 lost two particles to an earlier selection and its record says so already; class 3 has none left;
+    ! class 4 is named by no particle; rows 11 and 12 name no class of the project.
+    subroutine test_map_ptcls_state_to_cls()
+        integer,           parameter   :: N                = 12
+        integer,           parameter   :: NCLS             = 4
+        integer,           parameter   :: CLASSES(N)       = [1,1,1,1, 2,2,2,2, 3,3, 0, 9]
+        integer,           parameter   :: STATES(N)        = [1,1,2,1, 1,0,0,1, 0,0, 1, 1]
+        integer,           parameter   :: POPS(NCLS)       = [4, 2, 2, 7]
+        integer,           parameter   :: POPS_EXP(NCLS)   = [4, 2, 0, 7]
+        integer,           parameter   :: STATES_EXP(NCLS) = [1, 1, 0, 1]
+        class(sp_project), allocatable :: proj
+        integer :: i, icall
+        write(*,'(A)') 'test_map_ptcls_state_to_cls'
+        allocate(proj)
+        call proj%os_ptcl2D%new(N, is_ptcl=.true.)
+        call proj%os_ptcl3D%new(N, is_ptcl=.true.)
+        do i = 1,N
+            if( CLASSES(i) > 0 ) call proj%os_ptcl2D%set_class(i, CLASSES(i))
+            call proj%os_ptcl2D%set_state(i, STATES(i))
+            call proj%os_ptcl3D%set_state(i, STATES(i))
+        enddo
+        call proj%os_cls2D%new(NCLS, is_ptcl=.false.)
+        call proj%os_cls3D%new(NCLS, is_ptcl=.false.)
+        do i = 1,NCLS
+            call proj%os_cls2D%set(i, 'pop', POPS(i))
+            call proj%os_cls2D%set_state(i, 1)
+            call proj%os_cls3D%set_state(i, 1)
+        enddo
+        do icall = 1,2
+            call proj%map_ptcls_state_to_cls
+            do i = 1,NCLS
+                call assert_int(POPS_EXP(i),   proj%os_cls2D%get_int(i, 'pop'), 'a class holds its selected particles')
+                call assert_int(STATES_EXP(i), proj%os_cls2D%get_state(i),      'only an emptied class is deselected')
+                call assert_int(STATES_EXP(i), proj%os_cls3D%get_state(i),      'cls3D mirrors the class states')
+            enddo
+        enddo
+        ! a cls3D segment of other classes is not written to
+        call proj%os_cls3D%new(NCLS + 2, is_ptcl=.false.)
+        do i = 1,NCLS + 2
+            call proj%os_cls3D%set_state(i, 1)
+        enddo
+        call proj%map_ptcls_state_to_cls
+        do i = 1,NCLS + 2
+            call assert_int(1, proj%os_cls3D%get_state(i), 'a cls3D of another size is left alone')
+        enddo
+        call proj%kill
+        deallocate(proj)
+    end subroutine test_map_ptcls_state_to_cls
 
     subroutine test_remove_duplicate_particles()
         class(sp_project), allocatable :: proj

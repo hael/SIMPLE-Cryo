@@ -848,7 +848,7 @@ contains
                 if( spproj%os_out%get_noris() > 0 .and. size(orig_states3d) == size(states) )then
                     maxs3d = maxval(orig_states3d)
                     do s3d = 1, maxs3d
-                        if( count(states == 1 .and. orig_states3d == s3d) == 0 ) call spproj%remove_state_artifacts_from_osout(s3d)
+                        if( count(states > 0 .and. orig_states3d == s3d) == 0 ) call spproj%remove_state_artifacts_from_osout(s3d)
                     enddo
                     ! the selected state is state 1 from here on, and so are its map and FSC
                     if( cline%defined('state') ) call spproj%relabel_state_artifacts_in_osout(params%state, 1)
