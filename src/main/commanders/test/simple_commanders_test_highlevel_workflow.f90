@@ -13,8 +13,8 @@ contains
         !$ use omp_lib,                   only: omp_set_num_threads
         use simple_test_utils,            only: offset_seed
         use simple_atoms,                 only: atoms
-        use simple_test_truth_metrics,    only: add_gaussian_blob, validate_reconstructed_volume, sym_pair_pose_error, &
-            &canonical_frame, canonical_poses, report_truth_poses
+        use simple_test_truth_metrics,    only: add_gaussian_blob, sym_pair_pose_error, canonical_frame, canonical_poses, &
+            &report_truth_poses
         use simple_test_gate,             only: test_gate
         use simple_oris,                  only: oris
         use simple_fileio,                only: fopen, fclose
@@ -64,24 +64,21 @@ contains
         integer,          parameter :: SEED_1JXY         = 20260923
         integer,          parameter :: SOLVE3D_SEED_1JXY = 20261120
         integer,          parameter :: MIN_PTCLS_1JXY    = 96 ! six particles per class and half with eight classes
-        ! The map's correlation and FSC against the truth are gated for 6VXX; 1JXY is judged on its poses
-        ! against the planted ones, and its map is not compared.
-        real, parameter :: MIN_VOL_CORR = 0.80
-        ! Pose recovery is checked against the planted particles up to frame, hand and point group.
+        ! Both systems are judged on their poses against the planted ones; the map is not compared with the truth.
+        ! The pair errors stay reports, and limits for 1JXY's shuffled-truth control.
         real,    parameter :: MAX_PAIR_POSE_ERR = 15.0
         real,    parameter :: MIN_PAIR_FRAC5    = 0.45
         integer, parameter :: MATCH_TOL         = EXTRACT_BOX / 4
-        ! 1JXY: every particle's rotation registered against its planted one. Profiles of the shared and the distributed
-        ! solve3D, 20 seeds on 8bad7e45c and on 45b0c7c8f (three starts) and 10 seeds with one start (2026-12-23 to 28):
-        ! median error 0.19 deg (spread 0.01), worst 0.22; fraction within 5 deg 1.00, worst 0.978; every matched
-        ! particle scored; the +-12 deg control at 12.0 deg. The ceiling and floors sit far from both, not at the worst
-        real,    parameter :: MAX_POSE_MEDIAN_1JXY = 2.0
-        real,    parameter :: MIN_POSE_FRAC5_1JXY  = 0.90
-        real,    parameter :: MIN_POSE_SCORED_1JXY = 0.95
-        real,    parameter :: MAX_FSC0143          = 6.0
-        real,    parameter :: DOCK_HP              = 100.0
-        real,    parameter :: DOCK_LP              = 20.0
-        integer, parameter :: NPARTS_DISTR         = 2
+        ! Every particle's rotation registered against its planted one (one start, the program's picking bound):
+        ! 1JXY, shared and distributed solve3D, 20 seeds on 8bad7e45c and 45b0c7c8f and 20 more (2026-12-23 to 28):
+        ! median error 0.19 deg (spread 0.01), worst 0.22; fraction within 5 deg worst 0.978; the +-12 deg control
+        ! at 12.0 deg. 6VXX, 10 seeds on edca842ad (2026-12-28): median 0.34 deg (spread 0.02), worst 0.36; within
+        ! 5 deg worst 0.995; the control at 12.0 deg. Every matched particle scored. The ceiling and floors sit far
+        ! from both the worst run and the control, not at the worst
+        real,    parameter :: MAX_POSE_MEDIAN = 2.0
+        real,    parameter :: MIN_POSE_FRAC5  = 0.90
+        real,    parameter :: MIN_POSE_SCORED = 0.95
+        integer, parameter :: NPARTS_DISTR    = 2
         ! Two distinct generic D2 orbits make the beta-galactosidase fixture identifiable at the
         ! coarse solve3D limits without changing its declared point group.  One orbit was not enough:
         ! a gold-standard half could still occupy two internally coherent pseudo-symmetry basins.
@@ -122,15 +119,11 @@ contains
         type(string)                   :: system_name, workflow_picker, pgrp, test_workdir, vol_file, reproj_file
         type(string)                   :: movie_fname, subset_fname, optimal_fname, params_fname, ptcls_fname
         type(oris)                     :: reproj_poses
-        type(string)                   :: truth_volume, solve3D_dir, solve3D_project, final_volume
+        type(string)                   :: solve3D_dir, solve3D_project, final_volume
         character(len=XLONGSTRLEN)     :: workflow_root_path
         integer                        :: i, j, ldim(3), nreprojs, nprojs_stk, nmovies, nprojs, nper_movie, movie_dim
         integer                        :: reproj_box, npickrefs, nptcls, ncls, status
         real                           :: pickref_smpd, pickref_width, sim_snr, frame_p(3,3), mol_centre(3)
-        real                           :: volume_corr, volume_fsc0143
-        real                           :: dock_corr_direct, dock_corr_mirrored, dock_corr_selected
-        real                           :: distr_corr, distr_fsc0143
-        real                           :: distr_dock_direct, distr_dock_mirrored, distr_dock_selected
         integer                        :: rnd_defocus, test_seed
         logical                        :: volume_ok, distr_ok, gate_ok
 
@@ -234,7 +227,6 @@ contains
                 enddo
             enddo
         endif
-        truth_volume = simple_abspath(vol_file)
         call simple_chdir(workflow_root, status)
         if( status /= 0 ) THROW_HARD('Could not leave the volume-generation directory')
 
@@ -376,9 +368,9 @@ contains
         select case(workflow_picker%to_char())
             case('segdiam')
                 call cline_pick%set('picker',              'segdiam')
-                ! 1JYX is 181 A along its long axis, beyond the mask diameter: it is picked with the program's
-                ! own bound (moldiam_max bounds contaminants, not the particle)
-                if( system_name /= '1jxy' ) call cline_pick%set('moldiam_max', MSKDIAM)
+                ! the program's own moldiam_max (it bounds contaminants, not the particle): the mask diameter as
+                ! the bound lost whole micrographs of 1JYX (181 A long) and 40% of 6VXX's particles in two seeds
+                ! in ten, where solve3D then found no C3
             case('new')
                 call cline_pick%set('picker',                  'new')
                 call cline_pick%set('pickrefs',          reproj_path)
@@ -456,8 +448,7 @@ contains
         call spproj%kill()
 
         write(logfhandle,'(a)') '>>> Step 10: solve3D'
-        call run_solve3D_step(0, '', 'solve3D', volume_ok, volume_corr, volume_fsc0143, &
-            &dock_corr_direct, dock_corr_mirrored, dock_corr_selected)
+        call run_solve3D_step(0, '', 'solve3D', volume_ok)
         call return_to_stage_root('solve3D')
 
         ! 1jxy also runs the distributed strategy (job scheduling, the master's sample draw and
@@ -465,24 +456,20 @@ contains
         distr_ok = .true.
         if( system_name == '1jxy' )then
             write(logfhandle,'(a,i0,a)') '>>> Step 11: solve3D distributed over ', NPARTS_DISTR, ' parts'
-            call run_solve3D_step(NPARTS_DISTR, 'solve3D_distr', 'solve3D_distr', distr_ok, distr_corr, distr_fsc0143, &
-                &distr_dock_direct, distr_dock_mirrored, distr_dock_selected)
+            call run_solve3D_step(NPARTS_DISTR, 'solve3D_distr', 'solve3D_distr', distr_ok)
         endif
 
         gate_ok = gate%passed()
         call gate%kill
         call simple_chdir(cwd_root, status)
         if( status /= 0 ) THROW_HARD('Could not restore the original working directory')
-        if( .not. volume_ok ) THROW_HARD('TEST_SIMULATED_WORKFLOW FAILED: final-volume validation failed')
-        if( .not. distr_ok  ) THROW_HARD('TEST_SIMULATED_WORKFLOW FAILED: distributed final-volume validation failed')
+        if( .not. volume_ok ) THROW_HARD('TEST_SIMULATED_WORKFLOW FAILED: no final volume')
+        if( .not. distr_ok  ) THROW_HARD('TEST_SIMULATED_WORKFLOW FAILED: no distributed final volume')
         if( .not. gate_ok   ) THROW_HARD('TEST_SIMULATED_WORKFLOW FAILED: a gate row failed (metrics.tsv)')
         if( system_name == '1jxy' )then
             write(logfhandle,'(a)') 'PASS: simulated_workflow 1jxy, shared and nparts=2 (poses in metrics.tsv)'
         else
-            write(logfhandle,'(a,a,a,f7.4,a,f7.4,a,f7.4,a,f7.4,a,f7.2,a)') 'PASS: simulated_workflow ', &
-                &system_name%to_char(), ' docking correlation direct=', dock_corr_direct, ', mirrored=', dock_corr_mirrored, &
-                &', selected=', dock_corr_selected, ', whole-volume correlation=', volume_corr, &
-                &', FSC=0.143 at ', volume_fsc0143, ' A'
+            write(logfhandle,'(a)') 'PASS: simulated_workflow '//system_name%to_char()//' (poses in metrics.tsv)'
         endif
         call simple_end('**** SIMPLE_TEST_SIMULATED_WORKFLOW NORMAL STOP ****')
 
@@ -501,13 +488,12 @@ contains
         end subroutine update_project_path
 
         ! solve3D on the solve2D project with the suite's settings, shared-memory (nparts=0) or
-        ! distributed, in its own execution directory; the final map is checked against the truth,
+        ! distributed, in its own execution directory; its poses are checked against the planted ones,
         ! in the gate rows named after tag
-        subroutine run_solve3D_step( nparts, dir_exec, tag, ok, corr, fsc0143, dcorr_direct, dcorr_mirrored, dcorr_selected )
+        subroutine run_solve3D_step( nparts, dir_exec, tag, ok )
             integer,          intent(in)  :: nparts
             character(len=*), intent(in)  :: dir_exec, tag
             logical,          intent(out) :: ok
-            real,             intent(out) :: corr, fsc0143, dcorr_direct, dcorr_mirrored, dcorr_selected
             call cline_solve3D%set('prg',                   'solve3D')
             call cline_solve3D%set('projfile',              project_path)
             call cline_solve3D%set('mkdir',                        'yes')
@@ -522,10 +508,10 @@ contains
             call cline_solve3D%copy_arg(cline, 'nsample')
             call cline_solve3D%copy_arg(cline, 'mlx')
             if( nparts == 0 ) call cline_solve3D%copy_arg(cline, 'nparts')
+            ! one start: with several, whether they run side by side or in turn depends on the memory free at the
+            ! time, so the same seed could take two paths
+            call cline_solve3D%set('nstarts', 1)
             if( system_name == '1jxy' )then
-                ! one start: with several, whether they run side by side or in turn depends on the memory free at the
-                ! time, so the same seed could take two paths
-                call cline_solve3D%set('nstarts', 1)
                 call set_fixed_seed(SOLVE3D_SEED_1JXY, propagate=.true.)
                 write(logfhandle,'(a,i0)') '>>> Deterministic solve3D seed: ', offset_seed(SOLVE3D_SEED_1JXY)
             endif
@@ -534,20 +520,9 @@ contains
             call simple_getcwd(solve3D_dir)
             call cline_solve3D%kill()
             final_volume = filepath(solve3D_dir, refine3D_state_vol_fname(1))
-            if( system_name == '1jxy' )then
-                ! the map is not judged: the recovered poses are, against the planted ones (pose_recovery)
-                ok = file_exists(final_volume)
-                call gate%check(tag//'_final_volume_written', ok)
-                corr           = -1.
-                fsc0143        = -1.
-                dcorr_direct   = -1.
-                dcorr_mirrored = -1.
-                dcorr_selected = -1.
-            else
-                call validate_reconstructed_volume(truth_volume, final_volume, SMPD, EXTRACT_BOX, 0.01, MSKDIAM, &
-                    &DOCK_HP, DOCK_LP, MIN_VOL_CORR, MAX_FSC0143, gate, tag, corr, fsc0143, &
-                    &dcorr_direct, dcorr_mirrored, dcorr_selected, ok)
-            endif
+            ! the map is not judged: the recovered poses are, against the planted ones (pose_recovery)
+            ok = file_exists(final_volume)
+            call gate%check(tag//'_final_volume_written', ok)
             call pose_recovery(tag)
             ! The distributed step ran its parts: the record of the second part's work exists.
             if( nparts > 1 )then
@@ -627,7 +602,8 @@ contains
                 if( tied )then
                     nties = nties + 1
                 else
-                    rows(i) = projection_order((imov - 1) * nper_movie + best)
+                    ! the planted particle: a pose can be planted more than once (nprojs > nreprojs)
+                    rows(i) = (imov - 1) * nper_movie + best
                 endif
                 nmatched       = nmatched + 1
                 inds(nmatched) = i
@@ -636,7 +612,7 @@ contains
             enddo
             call gate%report(tag//'_matched_particles', real(nmatched))
             call gate%report(tag//'_matched_fraction',  real(nmatched) / real(max(1, nptcls3D)))
-            if( system_name == '1jxy' )then
+            if( system_name == '1jxy' .or. system_name == '6vxx' )then
                 ! two picks of one planted particle: neither is that particle's pose
                 allocate(hits(nprojs), source=0)
                 do i = 1, nptcls3D
@@ -652,11 +628,14 @@ contains
                 call gate%report(tag//'_tied_picks',      real(nties))
                 call gate%report(tag//'_duplicate_picks', real(nduplicates))
                 call gate%report(tag//'_pick_recall',     real(count(rows > 0)) / real(nprojs))
+                ! each planted particle's pose
+                do i = 1, nptcls3D
+                    if( rows(i) > 0 ) rows(i) = projection_order(rows(i))
+                enddo
                 ! every particle's rotation against its planted one, on the molecule's canonical axes
                 call canonical_poses(reproj_poses, canonical_frame(mol%xyz, pgrp%to_char()), canon_poses)
-                call report_truth_poses(gate, tag//'_pose', proj%os_ptcl3D, canon_poses, rows, pgrp%to_char(), &
-                    &nprojs, angles, max_median=MAX_POSE_MEDIAN_1JXY, min_frac5=MIN_POSE_FRAC5_1JXY, &
-                    &min_scored=MIN_POSE_SCORED_1JXY)
+                call report_truth_poses(gate, tag//'_pose', proj%os_ptcl3D, canon_poses, rows, pgrp%to_char(), nprojs, &
+                    &angles, max_median=MAX_POSE_MEDIAN, min_frac5=MIN_POSE_FRAC5, min_scored=MIN_POSE_SCORED)
                 call canon_poses%kill
                 ! the errors one by one, to tell a bad subset of particles from a uniformly worse solve
                 call fopen(funit, filepath(cwd_root, 'pose_errors_'//tag//'.txt'), status='replace', action='write')
@@ -691,17 +670,11 @@ contains
                 err   = err_all
                 frac5 = frac_all
             endif
-            if( system_name == '1jxy' )then
-                ! The pair errors stay reports with their negative control: the registered poses above
-                ! carry the 1JXY contract.
-                call gate%report(tag//'_pair_pose_error_deg', err)
-                call gate%report(tag//'_pair_pose_frac5', frac5)
-            else
-                call gate%metric(tag//'_pair_pose_error_deg', err, MAX_PAIR_POSE_ERR, err <= MAX_PAIR_POSE_ERR, upper=.true.)
-                call gate%metric(tag//'_pair_pose_frac5', frac5, MIN_PAIR_FRAC5, frac5 >= MIN_PAIR_FRAC5)
-            endif
+            ! the pair errors stay reports: the registered poses above carry the contract
+            call gate%report(tag//'_pair_pose_error_deg', err)
+            call gate%report(tag//'_pair_pose_frac5', frac5)
             write(logfhandle,'(a,a,a,i0,a,i0,a,f7.2,a,f6.3)') '>>> POSE RECOVERY ', tag, ': matched ', nmatched, ' of ', &
-                &nptcls3D, ' particles, gated pair pose error ', err, ' deg, fraction within 5 deg ', frac5
+                &nptcls3D, ' particles, pair pose error ', err, ' deg, fraction within 5 deg ', frac5
             if( system_name == '1jxy' .and. neven >= 2 .and. nodd >= 2 )then
                 ! Deterministically rotate the planted poses within each gold-standard half.  A useful
                 ! pose gate must reject this broken truth in both independently framed halves.

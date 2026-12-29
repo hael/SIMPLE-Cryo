@@ -1177,19 +1177,24 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
 
 **`simulated_workflow_6vxx`**
 
-- Claim: simulated particles (640 in 16 movies) go through import,
-  motion correction, CTF estimation, picking, extraction, `solve2D` and `solve3D`, and the map
-  matches the map of the atomic model. It exercises C1-to-C3 symmetry-axis discovery.
-- Checks: at least 4 extracted particles and one class; the map written with the expected box and
-  sampling; truth correlation at least 0.80; FSC=0.143 no worse than 6 Å; median pair-pose error at
-  most 15 degrees; and pair fraction within 5 degrees at least 0.45.
-- Control: the map is compared directly with the fixture's own truth volume and planted particle
-  poses; the other molecule is not rendered or used by this workflow.
-- Prior profile (2026-10-19, one thread): 6vxx missed the map in 2 of 20 runs, including the fixed
-  seed, while the found maps correlated at 0.88 (s 0.02-0.03) with FSC 4.5-4.8 Å. The current
-  configuration needs a fresh seed profile; its fixed seed is a correctness gate.
+- Claim: simulated particles (640 in 16 movies, from 400 poses) go through import, motion correction, CTF estimation,
+  picking, extraction, `solve2D` and `solve3D`, and every particle's recovered rotation is the planted one. It
+  exercises C1-to-C3 symmetry-axis discovery.
+- Fixture: the 6VXX atoms already lie on their C3 axis (no turn needed); picking keeps the program's `moldiam_max`:
+  the 180 Å mask diameter as the bound found 56% of the particles in 2 seeds of 10, where `solve3D` then found no
+  C3 (map at 31 Å), and 94-98% with the program's bound; `nstarts=1`, as for 1jxy (three starts did not rescue a
+  failing seed).
+- Checks: at least 4 extracted particles and one class; the final map written; the registered comparison of the poses
+  with the planted ones under C3, with the limits and the ±12 degree control of 1jxy (median at most 2 degrees,
+  within 5 degrees at least 0.90, at least 0.95 of the matched particles scored). The map is not docked or compared.
+- Reports: as for 1jxy, without the distributed run and the shuffled control.
+- Profile (Mac, one thread, 10 seeds on `edca842ad`, 2026-12-28): median error 0.34 degrees (spread 0.02), worst 0.36;
+  p95 worst 0.79; within 5 degrees worst 0.995; every matched particle scored; pick recall 0.94-0.98; the halves'
+  frames within 0.04 degrees; the control at 12.0 degrees. The old map gates passed in all ten (correlation
+  0.91-0.94, FSC=0.143 at 4.0-4.4 Å). Before the picking fix (2026-10-19 and 2026-12-28) the map was missed in 2
+  runs of 10 to 20.
 - Identity: the declared outputs of a one-thread run (the entry is deterministic).
-- Cost: 2245 s on macOS at 1 thread (reserving 2 cores) for the 2048² fixture at SNR 0.026.
+- Cost: 2280-3350 s on macOS at 1 thread (reserving 2 cores) for the 2048² fixture at SNR 0.026, three runs at once.
 - Removed (2026-11-17): `simulated_workflow_1jxy`. Its shared-memory or distributed solve3D failed the pose gate in 13 of 40
   solves of a 20-seed profile, the pair fraction within 5 degrees at 0.48-0.50 in every failure while the map passed;
   the maintainer had it removed rather than chase it.
@@ -1200,7 +1205,7 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
   shared memory and over two parts, and every particle's recovered rotation is the planted one.
 - Fixture: the 1JYX atoms are turned onto their own two-fold axes (27.29 degrees from the PDB's) before the map is made,
   so that the truth, with its fiducial orbits, is D2 in one frame, the one `solve3D` uses; picking keeps the program's
-  `moldiam_max` (the protein is 181 Å long, beyond the 180 Å mask); `nstarts=1`, since with several starts whether they
+  `moldiam_max` (with the 180 Å mask as the bound whole micrographs of the 181 Å protein gave no picks); `nstarts=1`, since with several starts whether they
   run side by side or in turn depends on the memory free at the time.
 - Checks, for each `solve3D`: the final map written; the registered comparison of the poses with the planted ones
   (`compare_orientations`, a frame and hand per half, angles to the closest D2 mate) registers; median error at most 2
