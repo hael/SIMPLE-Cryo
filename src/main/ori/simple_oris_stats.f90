@@ -39,15 +39,23 @@ contains
         type(stats_struct), intent(inout) :: statvars
         logical,            intent(in)    :: mask(self%n)
         logical, optional,  intent(in)    :: nozero
-        real,    allocatable :: vals(:)
-        integer, allocatable :: states(:)
+        real, allocatable :: vals(:)
+        integer :: i, ind, nvals
         logical :: err, nnozero
         real    :: var
         nnozero = .false.
         if( present(nozero) ) nnozero = nozero
-        vals          = self%get_all(which)
-        states        = self%get_all_asint('state')
-        vals          = pack(vals, states > 0 .and. mask)
+        ! the mask is often a small sample of a large field: only its records are read
+        allocate(vals(count(mask)))
+        ind   = get_oriparam_ind(which)
+        nvals = 0
+        do i = 1, self%n
+            if( .not. mask(i) ) cycle
+            if( self%o(i)%get_state() < 1 ) cycle
+            nvals       = nvals + 1
+            vals(nvals) = self%o(i)%get_by_slot(which, ind)
+        end do
+        vals = vals(:nvals)
         if( nnozero ) vals = pack(vals, mask=vals(:) > TINY)
         call moment(vals, statvars%avg, statvars%sdev, var, err)
         statvars%minv = minval(vals)

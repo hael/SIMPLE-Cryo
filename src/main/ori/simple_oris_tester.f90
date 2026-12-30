@@ -44,6 +44,7 @@ contains
         call test_randomization_and_symmetry()
         call test_proj_space_and_remap()
         call test_stats_and_ordering()
+        call test_masked_stats_and_slots()
         call test_rotations_and_errors()
         call test_misc_flags()
         call test_reseed_classes()
@@ -1224,6 +1225,46 @@ contains
         if (allocated(inds)) deallocate(inds)
         if (allocated(pops)) deallocate(pops)
     end subroutine test_stats_and_ordering
+
+    ! Whole-field reads and masked statistics on particle records (a slot and a key without one) and on
+    ! hash-typed records: a row counts when its mask is set and its state is above zero
+    subroutine test_masked_stats_and_slots()
+        real,    parameter :: TOL       = 1.e-6
+        real,    parameter :: VALS(6)   = [0.5, 9.0, 0.1, 0.0, 0.3, 7.0]
+        integer, parameter :: STATES(6) = [1, 0, 2, 1, 3, 1]
+        logical, parameter :: MASK(6)   = [.true., .true., .true., .true., .true., .false.]
+        character(len=4)   :: keys(2)
+        type(stats_struct) :: s
+        type(oris)         :: os
+        integer            :: ityp, ikey
+        write(*,'(A)') 'test_masked_stats_and_slots'
+        keys = ['corr', 'z   ']
+        do ityp = 1, 2
+            call os%new(6, is_ptcl=ityp == 1)
+            call os%set_all('state', real(STATES))
+            do ikey = 1, 2
+                call os%set_all(trim(keys(ikey)), VALS)
+                call assert_true(all(os%get_all(trim(keys(ikey))) == VALS), 'get_all returns the values set')
+                call assert_true(all(os%get_all(trim(keys(ikey)), fromto=[2,3]) == VALS(2:3)), 'get_all of a range')
+                ! rows 1, 3, 4 and 5 count: 0.5, 0.1, 0.0 and 0.3
+                call os%stats(trim(keys(ikey)), s, mask=MASK)
+                call assert_real(0.225, s%avg,  TOL, 'masked average')
+                call assert_real(0.0,   s%minv, TOL, 'masked minimum')
+                call assert_real(0.5,   s%maxv, TOL, 'masked maximum')
+                call os%stats(trim(keys(ikey)), s, mask=MASK, nozero=.true.)
+                call assert_real(0.3,   s%avg,  TOL, 'masked average without zeros')
+                call assert_real(0.3,   s%med,  TOL, 'masked median without zeros')
+                call os%set_all2single(trim(keys(ikey)), 0.25)
+                call assert_true(all(os%get_all(trim(keys(ikey))) == 0.25), 'set_all2single reaches every row')
+            enddo
+            call assert_true(all(os%get_all_asint('state') == STATES), 'get_all_asint returns the states')
+            ! every way of setting a phase shift stores the same canonical value
+            call os%set_all2single('phshift', -1.0)
+            call os%set(1, 'phshift', -1.0)
+            call assert_true(all(os%get_all('phshift') == os%get(1, 'phshift')), 'set_all2single keeps phase shifts canonical')
+            call os%kill
+        enddo
+    end subroutine test_masked_stats_and_slots
 
     !---------------------------------------------------------------
     ! 9. Rotations, alignment / CTF error introduction

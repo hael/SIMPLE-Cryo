@@ -38,6 +38,7 @@ type :: ori
     procedure          :: set_dfx, set_dfy
     procedure, private :: set_dp, set_real, set_char, set_int, set_str
     generic            :: set           => set_dp, set_real, set_char, set_int, set_str
+    procedure          :: set_by_slot
     procedure          :: set_state
     procedure          :: set_class
     procedure          :: set_stkind
@@ -56,6 +57,7 @@ type :: ori
     procedure          :: get_normal
     procedure          :: get_mat
     procedure          :: get
+    procedure          :: get_by_slot
     procedure          :: get_int
     procedure          :: get_str
     procedure          :: get_static
@@ -514,6 +516,19 @@ contains
         call self%chtab%set(key, cval%to_char())
     end subroutine set_str
 
+    ! set for loops over records: ind is get_oriparam_ind(key), looked up once by the caller
+    subroutine set_by_slot( self, key, ind, rval )
+        class(ori),       intent(inout) :: self
+        character(len=*), intent(in)    :: key
+        integer,          intent(in)    :: ind
+        real,             intent(in)    :: rval
+        if( .not. self%is_ptcl .or. ind == 0 .or. ind == I_PHSHIFT )then
+            call self%set(key, rval) ! no slot, or a value that set puts in its canonical range
+        else
+            self%pparms(ind) = rval
+        endif
+    end subroutine set_by_slot
+
     subroutine set_state( self, state )
         class(ori), intent(inout) :: self
         integer,    intent(in)    :: state
@@ -811,6 +826,18 @@ contains
             get = self%htab%get(key)
         endif
     end function get
+
+    ! get for loops over records: ind is get_oriparam_ind(key), looked up once by the caller
+    elemental real function get_by_slot( self, key, ind )
+        class(ori),       intent(in) :: self
+        character(len=*), intent(in) :: key
+        integer,          intent(in) :: ind
+        if( self%is_ptcl .and. ind /= 0 )then
+            get_by_slot = self%pparms(ind)
+        else
+            get_by_slot = self%htab%get(key)
+        endif
+    end function get_by_slot
 
     elemental integer function get_int( self, key )
         class(ori),       intent(in) :: self

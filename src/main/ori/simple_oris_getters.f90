@@ -157,14 +157,15 @@ contains
         integer, optional, intent(in) :: fromto(2)
         logical, optional, intent(in) :: nonzero
         real, allocatable :: arr(:)
-        integer :: ffromto(2)
+        integer :: ffromto(2), ind
         logical :: nnonzero
         ffromto(1) = 1
         ffromto(2) = self%n
         if( present(fromto) ) ffromto = fromto
         nnonzero = .false.
         if( present(nonzero) ) nnonzero = nonzero
-        allocate( arr(ffromto(1):ffromto(2)), source=self%o(ffromto(1):ffromto(2))%get(key) )
+        ind = get_oriparam_ind(key)
+        allocate( arr(ffromto(1):ffromto(2)), source=self%o(ffromto(1):ffromto(2))%get_by_slot(key, ind) )
         if( nnonzero )then
             arr = pack(arr, mask=self%o(ffromto(1):ffromto(2))%get_state()>0)
         endif
@@ -175,11 +176,12 @@ contains
         character(len=*),  intent(in) :: key
         integer, optional, intent(in) :: fromto(2)
         integer, allocatable :: iarr(:)
-        integer :: ffromto(2)
+        integer :: ffromto(2), ind
         ffromto(1) = 1
         ffromto(2) = self%n
         if( present(fromto) ) ffromto = fromto
-        allocate(iarr(ffromto(1):ffromto(2)), source=nint(self%o(ffromto(1):ffromto(2))%get(key)))
+        ind = get_oriparam_ind(key)
+        allocate(iarr(ffromto(1):ffromto(2)), source=nint(self%o(ffromto(1):ffromto(2))%get_by_slot(key, ind)))
     end function get_all_asint
 
     module function get_all_sampled( self, key, state, lowerbound ) result( arr )

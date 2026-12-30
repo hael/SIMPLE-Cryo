@@ -346,9 +346,10 @@ contains
         class(oris),      intent(inout) :: self
         character(len=*), intent(in)    :: which
         real,             intent(in)    :: val
-        integer :: i
+        integer :: i, ind
+        ind = get_oriparam_ind(which)
         do i=1,self%n
-            call self%o(i)%set(which, val)
+            call self%o(i)%set_by_slot(which, ind, val)
         end do
     end subroutine set_all2single_real
 
