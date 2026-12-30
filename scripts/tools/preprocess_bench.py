@@ -1,14 +1,39 @@
 #!/usr/bin/env python3
-"""Summarize saved standalone SIMPLE BENCH directories. No SIMPLE installation needed."""
+"""Summarize saved standalone SIMPLE BENCH directories. No SIMPLE installation needed.
+
+As "preprocess_bench.py quiet [--wait S] [--report FILE] -- command ..." it runs a command that is being timed
+and says whether the machine was quiet before and during it.
+"""
 import argparse
 import csv
 import math
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
+import time
 
 
 COUNTERS = ('grid scores', 'DE scores', 'continuous evaluations')
+# What the fit counts since its searches run in lockstep: the rounds of the evolutions and the defocus bins that
+# took their whole budget of trials, the rounds of the continuous fits and the fits that ended on the bound of
+# rounds. Records written before leave these cells blank.
+LOCKSTEP = ('DE rounds', 'DE bins on the budget', 'continuous rounds', 'continuous fits on the bound')
+# What the aligner counts for the whole frames ('global') and for the patches of a movie: of each stage the
+# patches' iterations, the rounds its batches ran, the rows a round scored and what ended on a bound. Records
+# written before the aligner counted them leave these cells blank.
+SEARCHES = ('global', 'patch')
+# the full-frame transforms a movie took, at the native and at the scaled size
+TRANSFORMS = (('native_transforms', 'transforms, native size'), ('scaled_transforms', 'transforms, scaled size'))
+SEARCH_COUNTS = ('discrete iterations', 'discrete rounds', 'discrete trials', 'discrete rows on the bound',
+                 'continuous iterations', 'continuous rounds', 'continuous trials',
+                 'continuous solves on the bound', 'continuous rows on the bound')
+QUIET_CORES = 1.5   # CPU cores that processes outside the timed command may use, before it and on average during it
+QUIET_BEFORE = 60.  # seconds measured before the command starts
+QUIET_STEP = 5.     # seconds between samples: what a process uses after its last sample is not counted
+NOT_QUIET = 75      # exit status of a run that was not quiet
 
 
 def fields(body, family):
@@ -33,8 +58,8 @@ def records(folder):
                 raise ValueError('wrong record family in ' + str(paths[0]))
             if not re.search(r'^record partition\s+: 1\s*$', header, re.M):
                 raise ValueError('expected partition 1')
-            # Patch wall times and thread-seconds can have identical labels.
-            times = fields(elapsed.partition('*** THREAD-SECONDS')[0], family)
+            # What follows the timings repeats their labels: the patch search's steps, thread-seconds in older records.
+            times = fields(re.split(r'\*\*\* (?:PATCH SEARCH STEPS|THREAD-SECONDS)', elapsed)[0], family)
             yield family, fields(header, family), {k: float(v) for k, v in times.items()}
 
 
@@ -73,8 +98,25 @@ def read_list(folder):
     keys = [key in c for c, _ in ctf for key in COUNTERS]
     if any(keys) and not all(keys):
         raise ValueError('incomplete CTF counters')
-    if any(int(c[key]) < 0 for c, _ in ctf for key in COUNTERS if key in c):
+    keys = [key in c for c, _ in ctf for key in LOCKSTEP]
+    if any(keys) and not all(keys):
+        raise ValueError('incomplete counts of the CTF fit in lockstep')
+    if any(int(c[key]) < 0 for c, _ in ctf for key in COUNTERS + LOCKSTEP if key in c):
         raise ValueError('negative CTF work count')
+    # older records hold the iterations alone
+    names = [search + ' ' + key for search in SEARCHES for key in SEARCH_COUNTS]
+    keys = [name in m for m, _ in motion for name in names if not name.endswith('iterations')]
+    if any(keys) and not all(keys):
+        raise ValueError('incomplete alignment counters')
+    if any(int(m[name]) < 0 for m, _ in motion for name in names if name in m):
+        raise ValueError('negative alignment count')
+    # records written since a movie is a stack count its transforms: one a native frame, and at least the sums'
+    keys = [name in m for m, _ in motion for _, name in TRANSFORMS]
+    if any(keys) and not all(keys):
+        raise ValueError('incomplete transform counts')
+    if any(int(m['transforms, native size']) != int(m['frames']) or int(m['transforms, scaled size']) < 2
+           for m, _ in motion if 'transforms, native size' in m):
+        raise ValueError('a native frame is transformed once, and the sums take two transforms at least')
     return context, totals, motion, ctf, min(t['% accounted for'] for _, _, t in data)
 
 
@@ -116,9 +158,20 @@ def movie_fields(folder, motion, ctf, context, coverage, **extra):
                motion_s=elapsed('total time'),
                ctf_s=round(sum(t['total time'] for _, t in ctf), 6))
     row.update(extra)
-    for name in COUNTERS:
+    for name in COUNTERS + LOCKSTEP:
         counts = [int(c[name]) for c, _ in ctf if name in c]
         row['ctf_' + name.lower().replace(' ', '_')] = sum(counts) if counts else ''
+    for search in SEARCHES:
+        for name in SEARCH_COUNTS:
+            if (search, name) == ('patch', 'continuous iterations'):
+                continue  # patch_cont_iterations, which older records have too
+            counts = [int(m[search + ' ' + name]) for m, _ in motion if search + ' ' + name in m]
+            row[search + '_' + name.replace(' ', '_')] = sum(counts) if counts else ''
+    for field, name in TRANSFORMS:
+        counts = [int(m[name]) for m, _ in motion if name in m]
+        row[field] = sum(counts) if counts else ''
+    batches = [int(m['native frames a batch']) for m, _ in motion if 'native frames a batch' in m]
+    row['frames_a_batch'] = min(batches) if batches else ''
     return row
 
 
@@ -130,7 +183,115 @@ TRAFFIC = (
     ('plain_out_bytes', 'bytes fetched, plain sum'))
 
 
+def cpu_seconds(text):
+    """A ps time: [days-][hours:]minutes:seconds."""
+    days, _, clock = text.rpartition('-')
+    seconds = 0.
+    for part in clock.split(':'):
+        seconds = 60*seconds + float(part)
+    return 86400*int(days or 0) + seconds
+
+
+def sample():
+    """The clock, every process's parent and CPU seconds, the swap-outs, the memory pressure and the load."""
+    processes = {}
+    for line in subprocess.check_output(['ps', '-Ao', 'pid=,ppid=,time=']).decode().splitlines():
+        pid, parent, used = line.split()
+        processes[int(pid)] = (int(parent), cpu_seconds(used))
+    if sys.platform == 'darwin':
+        swapouts = int(re.search(r'Swapouts:\s+(\d+)', subprocess.check_output(['vm_stat']).decode()).group(1))
+        pressure = subprocess.check_output(['sysctl', '-n', 'kern.memorystatus_vm_pressure_level']).decode().strip()
+    else:
+        swapouts = int(re.search(r'^pswpout (\d+)', Path('/proc/vmstat').read_text(), re.M).group(1))
+        stalls = Path('/proc/pressure/memory')
+        pressure = stalls.read_text().split()[1] if stalls.exists() else ''
+    return dict(clock=time.time(), processes=processes, swapouts=swapouts, pressure=pressure,
+                load=os.getloadavg()[0])
+
+
+def grow(own, processes):
+    """Add the descendants of a set of processes to it. A member stays one when its parent has gone; a process
+    that left its parent before a sample saw it there counts as outside."""
+    found = True
+    while found:
+        found = {pid for pid, (parent, _) in processes.items() if parent in own and pid not in own}
+        own |= found
+
+
+def cores(samples, own):
+    """The mean number of cores that the processes outside a set used over consecutive samples. A process that
+    started between two samples counts with all its time."""
+    used = math.fsum(max(seconds - a['processes'].get(pid, (0, 0.))[1], 0.)
+                     for a, b in zip(samples, samples[1:])
+                     for pid, (_, seconds) in b['processes'].items() if pid not in own)
+    return used / (samples[-1]['clock'] - samples[0]['clock'])
+
+
+def verdict(before, during, own):
+    """The cores used outside before and during a run, the growth of the swap-outs during it, and whether that
+    was quiet."""
+    early, late = cores(before, own), cores(during, own)
+    swapped = during[-1]['swapouts'] - during[0]['swapouts']
+    return early, late, swapped, early <= QUIET_CORES and late <= QUIET_CORES and swapped <= 0
+
+
+def quiet(argv):
+    parser = argparse.ArgumentParser(prog='preprocess_bench.py quiet', description='Run a command that is being '
+                                     'timed; exit with status {} if the machine was not quiet.'.format(NOT_QUIET))
+    parser.add_argument('--wait', type=float, default=0., help='seconds to wait for a quiet start')
+    parser.add_argument('--report', type=Path, help='file for the verdict and the samples (default: stderr)')
+    parser.add_argument('command', nargs='+', help='the command, after --')
+    args = parser.parse_args(argv)
+    if not shutil.which(args.command[0]):
+        parser.error('no such command: ' + args.command[0])
+    if args.report:
+        args.report.write_text('')
+    own = {os.getpid()}
+    before = [sample()]
+    began = before[0]['clock']
+    while True:
+        time.sleep(QUIET_STEP)
+        before.append(sample())
+        if before[-1]['clock'] - before[0]['clock'] < QUIET_BEFORE:
+            continue
+        while before[-1]['clock'] - before[1]['clock'] >= QUIET_BEFORE:
+            del before[0]
+        if cores(before, own) <= QUIET_CORES or before[-1]['clock'] - began >= QUIET_BEFORE + args.wait:
+            break
+    child = subprocess.Popen(args.command)
+    during = [sample()]
+    while child.returncode is None:
+        try:
+            child.wait(QUIET_STEP)
+        except subprocess.TimeoutExpired:
+            pass
+        during.append(sample())
+        grow(own, during[-1]['processes'])
+    status = child.returncode if child.returncode >= 0 else 128 - child.returncode  # a signal, as a shell says it
+    early, late, swapped, ok = verdict(before, during, own)
+    lines = ['quiet: {}'.format('yes' if ok else 'no'),
+             'cores used outside in the {:.0f} s before: {:.2f}'.format(before[-1]['clock'] - before[0]['clock'], early),
+             'cores used outside during the run, mean: {:.2f}'.format(late),
+             'swap-outs during the run: {}'.format(swapped),
+             'limit (cores): {}'.format(QUIET_CORES),
+             'seconds sampled before the start: {:.1f}'.format(before[-1]['clock'] - began),
+             'command status: {}'.format(status),
+             'seconds,part,cores_outside,swapouts,pressure,load']
+    for part, samples in (('before', before), ('during', during)):
+        for a, b in zip(samples, samples[1:]):
+            lines.append('{:.1f},{},{:.2f},{},{},{:.2f}'.format(
+                b['clock'] - during[0]['clock'], part, cores([a, b], own), b['swapouts'], b['pressure'], b['load']))
+    text = '\n'.join(lines) + '\n'
+    if args.report:
+        args.report.write_text(text)
+    else:
+        sys.stderr.write(text)
+    return status or (0 if ok else NOT_QUIET)
+
+
 def main():
+    if sys.argv[1:2] == ['quiet']:
+        return quiet(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--movies', action='store_true', help='one row per movie in input order')
     parser.add_argument('bench', nargs='+', type=Path, help='standalone single-worker BENCH directory')
@@ -147,4 +308,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

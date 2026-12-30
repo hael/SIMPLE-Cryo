@@ -528,50 +528,57 @@ contains
         call tmp2%kill
     end subroutine mic2spec
 
-    ! dampens the central cross of a powerspectrum by mean filtering
+    ! dampens the central cross of a powerspectrum by median filtering
     module subroutine dampen_pspec_central_cross( self )
         class(image), intent(inout) :: self
-        integer, parameter :: HDAMPWINSZ = 2
-        integer, parameter :: DAMPWINSZ  = 5
-        real    :: medi(self%ldim(1)),medj(self%ldim(2)),vals(DAMPWINSZ**2)
-        integer :: h,mh,k,mk,lims(3,2),i,j,l,r,u,d,n
         if( self%ft )          THROW_HARD('not intended for FTs; dampen_pspec_central_cross')
         if( self%ldim(3) > 1 ) THROW_HARD('not intended for 3D imgs; dampen_pspec_central_cross')
-        lims = self%loop_lims(3)
-        mh   = abs(lims(1,1))
-        mk   = abs(lims(2,1))
+        call dampen_central_cross(self%rmat(:self%ldim(1),:self%ldim(2),1))
+    end subroutine dampen_pspec_central_cross
+
+    ! The same on a power spectrum held as an array with its origin at the centre pixel: the row and the column
+    ! through the origin get, pixel by pixel, the median of a window around the pixel
+    module subroutine dampen_central_cross( spec )
+        real, intent(inout) :: spec(:,:)
+        integer, parameter :: HDAMPWINSZ = 2
+        integer, parameter :: DAMPWINSZ  = 5
+        real    :: medi(size(spec,1)),medj(size(spec,2)),vals(DAMPWINSZ**2)
+        integer :: ldim(2),h,mh,k,mk,i,j,l,r,u,d,n
+        ldim = shape(spec)
+        mh   = ldim(1)/2
+        mk   = ldim(2)/2
         n    = DAMPWINSZ*DAMPWINSZ
         ! along h
         h = 0
-        i = min(max(1,h+mh+1),self%ldim(1))
-        l = min(max(1,h-HDAMPWINSZ+mh+1),self%ldim(1))
-        r = min(max(1,h+HDAMPWINSZ+mh+1),self%ldim(1))
-        do j=1,self%ldim(2)
+        i = min(max(1,h+mh+1),ldim(1))
+        l = min(max(1,h-HDAMPWINSZ+mh+1),ldim(1))
+        r = min(max(1,h+HDAMPWINSZ+mh+1),ldim(1))
+        do j=1,ldim(2)
             d = max(1,j-HDAMPWINSZ)
-            u = min(d+DAMPWINSZ-1,self%ldim(2))
+            u = min(d+DAMPWINSZ-1,ldim(2))
             d = u-DAMPWINSZ+1
-            vals = reshape(self%rmat(l:r,d:u,1),(/n/))
+            vals = reshape(spec(l:r,d:u),(/n/))
             medj(j) = median_nocopy(vals)
         enddo
         ! along k
         k = 0
-        j = min(max(1,k+mk+1),self%ldim(2))
-        d = min(max(1,k-HDAMPWINSZ+mk+1),self%ldim(2))
-        u = min(max(1,k+HDAMPWINSZ+mk+1),self%ldim(2))
-        do i=1,self%ldim(1)
+        j = min(max(1,k+mk+1),ldim(2))
+        d = min(max(1,k-HDAMPWINSZ+mk+1),ldim(2))
+        u = min(max(1,k+HDAMPWINSZ+mk+1),ldim(2))
+        do i=1,ldim(1)
             l = max(1,i-HDAMPWINSZ)
-            r = min(l+DAMPWINSZ-1,self%ldim(1))
+            r = min(l+DAMPWINSZ-1,ldim(1))
             l = r-DAMPWINSZ+1
-            vals = reshape(self%rmat(l:r,d:u,1),(/n/))
+            vals = reshape(spec(l:r,d:u),(/n/))
             medi(i) = median_nocopy(vals)
         enddo
         ! replace
         h = 0
-        i = min(max(1,h+mh+1),self%ldim(1))
-        self%rmat(i,1:self%ldim(2),1) = medj
+        i = min(max(1,h+mh+1),ldim(1))
+        spec(i,1:ldim(2)) = medj
         k = 0
-        j = min(max(1,k+mk+1),self%ldim(2))
-        self%rmat(1:self%ldim(1),j,1) = medi
-    end subroutine dampen_pspec_central_cross
+        j = min(max(1,k+mk+1),ldim(2))
+        spec(1:ldim(1),j) = medi
+    end subroutine dampen_central_cross
 
 end submodule simple_image_freq_anal

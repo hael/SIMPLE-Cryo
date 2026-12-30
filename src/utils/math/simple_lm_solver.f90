@@ -288,16 +288,19 @@ contains
             &THROW_HARD('lm_solve tolerances must be >= 0')
     end subroutine validate_options
 
-    ! Start or reuse one solve from the supplied seed. Subsequent evaluation counts exclude the seed.
+    ! Start one solve from the supplied seed; a state that held a solve of the same size keeps its arrays, so that
+    ! beginning it again allocates nothing. Subsequent evaluation counts exclude the seed.
     subroutine begin_lm( self, options, f, g, curv )
-        class(lm_state),  intent(out) :: self
-        type(lm_options), intent(in)  :: options
-        real(dp),         intent(in)  :: f, g(:), curv(:,:)
+        class(lm_state),  intent(inout) :: self
+        type(lm_options), intent(in)    :: options
+        real(dp),         intent(in)    :: f, g(:), curv(:,:)
         integer :: n
         call validate_options(options)
         n = size(options%scale)
         if( size(g) /= n .or. any(shape(curv) /= [n,n]) ) THROW_HARD('lm_solve seed terms differ in size')
+        self%outcome   = lm_outcome()
         self%outcome%f = f
+        self%phase     = LM_DONE
         if( .not. ieee_is_finite(f) .or. any(.not. ieee_is_finite(g)) .or. any(.not. ieee_is_finite(curv)) )then
             self%outcome%status = LM_INVALID_NUMERICS
             return
@@ -311,6 +314,11 @@ contains
         self%consecutive_rejections = 0
         self%bounded_trial         = .false.
         self%phase                 = LM_RUNNING
+        if( allocated(self%step) )then
+            if( size(self%step) == n ) return
+            deallocate(self%step, self%total_g, self%total_curv, self%penalty_g, self%penalty_curv, self%scaled_g, &
+                &self%scaled_curv, self%solve_matrix, self%scaled_step, self%lfree, self%mask)
+        endif
         allocate(self%step(n), self%total_g(n), self%total_curv(n,n), self%penalty_g(n), self%penalty_curv(n,n), &
             &self%scaled_g(n), self%scaled_curv(n,n), self%solve_matrix(n,n), self%scaled_step(n), self%lfree(n), self%mask(n))
     end subroutine begin_lm

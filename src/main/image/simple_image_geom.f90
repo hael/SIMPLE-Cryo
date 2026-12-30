@@ -1123,29 +1123,28 @@ contains
         if( self%ldim(3) == 1 ) xyz(3) = 0.
     end subroutine masscen
 
-    !  Warps weighted frames according to inputted polynomial deformation model
-    !   (bilinear interpolation) and sums them into self (micrograph)
-    module subroutine warp_frames_and_sum( self, interp_fixed_frame, fixed_frame, fromtof,&
-        &frames, weights, poly_coeffs_dim, poly_coeffs )
-        class(image), intent(inout) :: self
-        integer,      intent(in)    :: interp_fixed_frame, fixed_frame
-        integer,      intent(in)    :: fromtof(2)
-        type(image),  intent(in)    :: frames(fromtof(1):fromtof(2))
-        real,         intent(in)    :: weights(fromtof(1):fromtof(2))
-        integer,      intent(in)    :: poly_coeffs_dim
-        real(dp),     intent(in)    :: poly_coeffs(poly_coeffs_dim,2)
+    ! The frames of a stack in real space (the frame index last), each warped by the polynomial model of local
+    ! motion with bilinear interpolation, weighted and summed into mic in the frames' order. A frame is read at
+    ! its pixel plus the model's displacement from the frame's time to that of interp_fixed_frame
+    module subroutine warp_stack_and_sum( frames, weights, interp_fixed_frame, fixed_frame, poly_coeffs, mic )
+        real, contiguous, intent(in)  :: frames(:,:,:)
+        real,             intent(in)  :: weights(:)
+        integer,          intent(in)  :: interp_fixed_frame, fixed_frame
+        real(dp),         intent(in)  :: poly_coeffs(18,2)
+        real,             intent(out) :: mic(:,:)
         real(dp) :: dtvec(3), t, ti, dt, dt2, dt3
         real(dp) :: A1_c0, A1_c1, A1_c2, A2_c0, A2_c1, A2_c2
         real(dp) :: B1x, B1x2, B1xy, B2x, B2x2, B2xy
         real(dp) :: A1, A2, D1, D2, x, y, inv_nx, inv_ny
-        integer  :: ldim(3), i, j, iframe
+        integer  :: ldim(2), i, j, iframe
         real     :: w, pixx, pixy
-        ldim   = frames(fromtof(1))%ldim
+        ldim   = [size(frames,1), size(frames,2)]
+        if( any(shape(mic) /= ldim) .or. size(weights) /= size(frames,3) ) THROW_HARD('the sum or the weights do not match the frames; warp_stack_and_sum')
         inv_nx = 1.0_dp / real(ldim(1)-1, dp)
         inv_ny = 1.0_dp / real(ldim(2)-1, dp)
-        call self%zero_and_unflag_ft
+        mic = 0.
         ti = real(interp_fixed_frame-fixed_frame, dp)
-        do iframe = fromtof(1),fromtof(2)
+        do iframe = 1,size(frames,3)
             w = weights(iframe)
             if( abs(w) < TINY ) cycle ! skip zero-weight frames
             t      = real(iframe-fixed_frame, dp)
@@ -1181,7 +1180,7 @@ contains
                     pixx = real(i) + real(A1 + x*(D1 + B1x2*x))
                     pixy = real(j) + real(A2 + x*(D2 + B2x2*x))
                     ! accumulate into micrograph with bilinear interpolation
-                    self%rmat(i,j,1) = self%rmat(i,j,1) + w*interp_bilin(pixx,pixy)
+                    mic(i,j) = mic(i,j) + w*interp_bilin(pixx,pixy)
                 end do
             end do
             !$omp end parallel do
@@ -1197,20 +1196,61 @@ contains
             x2_h = x1_h + 1
             y2_h = y1_h + 1
             if( x1_h < 1 .or. x2_h > ldim(1) .or. y1_h < 1 .or. y2_h > ldim(2) )then
-                interp_bilin = frames(iframe)%rmat(max(1, min(ldim(1), x1_h)), &
-                    &                              max(1, min(ldim(2), y1_h)), 1)
+                interp_bilin = frames(max(1, min(ldim(1), x1_h)), max(1, min(ldim(2), y1_h)), iframe)
                 return
             endif
             t  = xval - real(x1_h)
             u  = yval - real(y1_h)
             t1 = 1. - t
             u1 = 1. - u
-            interp_bilin = t1*u1 * frames(iframe)%rmat(x1_h, y1_h, 1) + &
-                &          t*u1  * frames(iframe)%rmat(x2_h, y1_h, 1) + &
-                &          t*u   * frames(iframe)%rmat(x2_h, y2_h, 1) + &
-                &          t1*u  * frames(iframe)%rmat(x1_h, y2_h, 1)
+            interp_bilin = t1*u1 * frames(x1_h, y1_h, iframe) + &
+                &          t*u1  * frames(x2_h, y1_h, iframe) + &
+                &          t*u   * frames(x2_h, y2_h, iframe) + &
+                &          t1*u  * frames(x1_h, y2_h, iframe)
         end function interp_bilin
 
-    end subroutine warp_frames_and_sum
+    end subroutine warp_stack_and_sum
+
+    ! Every image of a stack of half spectra moved as shift2Dserial moves an image: out(x) = in(x + shvec), image i
+    ! by shvecs(:,i). ldim is the images' size in real space
+    module subroutine shift_stack( ldim, shvecs, cstack )
+        integer,                                   intent(in)    :: ldim(2)
+        real,                                      intent(in)    :: shvecs(:,:)
+        complex(kind=c_float_complex), contiguous, intent(inout) :: cstack(:,:,:)
+        integer :: i
+        if( size(cstack,1) /= ldim(1)/2+1 .or. size(cstack,2) /= ldim(2) .or. size(shvecs,2) /= size(cstack,3) )then
+            THROW_HARD('the half spectra do not match the size or the shifts; shift_stack')
+        endif
+        !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
+        do i = 1,size(cstack,3)
+            call shift_plane(ldim, shvecs(:,i), cstack(:,:,i))
+        end do
+        !$omp end parallel do
+    end subroutine shift_stack
+
+    ! one half spectrum times the phase ramp of a shift, the phases formed in double
+    subroutine shift_plane( ldim, shvec, cmat )
+        integer,                       intent(in)    :: ldim(2)
+        real,                          intent(in)    :: shvec(2)
+        complex(kind=c_float_complex), intent(inout) :: cmat(ldim(1)/2+1,ldim(2))
+        real(dp) :: hcos(0:ldim(1)/2), hsin(0:ldim(1)/2), sh(2), arg, ck, sk
+        integer  :: h, k, hphys, kphys
+        sh = real(shvec * (PI/(real(ldim)/2.)),dp)
+        do h = 0,ldim(1)/2
+            arg     = real(h,dp)*sh(1)
+            hcos(h) = dcos(arg)
+            hsin(h) = dsin(arg)
+        enddo
+        do k = -ldim(2)/2,(ldim(2)-1)/2
+            kphys = k + 1 + merge(ldim(2),0,k<0)
+            arg   = real(k,dp)*sh(2)
+            ck    = dcos(arg)
+            sk    = dsin(arg)
+            do h = 0,ldim(1)/2
+                hphys = h + 1
+                cmat(hphys,kphys) = cmat(hphys,kphys) * cmplx(ck*hcos(h)-sk*hsin(h), ck*hsin(h)+sk*hcos(h),sp)
+            end do
+        end do
+    end subroutine shift_plane
 
 end submodule simple_image_geom

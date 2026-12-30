@@ -24,11 +24,34 @@ interface vis_mat
     module procedure vis_2Dreal_mat, vis_2Dinteger_mat, vis_3Dreal_mat, vis_3Dinteger_mat
 end interface vis_mat
 
-logical, parameter, private :: warn = .false.
+interface parabolic_peak_offset
+    module procedure parabolic_peak_offset_sp, parabolic_peak_offset_dp
+end interface parabolic_peak_offset
+
+logical, parameter, private :: warn      = .false.
+! elements of one block of a sum whose grouping may not follow an OpenMP team: small enough that the blocks
+! divide evenly among the threads of a large team, large enough that a block is worth a call
+integer, parameter, private :: SUM_BLOCK = 128
 
 contains
 
     ! array operations
+
+    ! A sum over n elements that must come out the same for every team is taken in blocks of a fixed number of
+    ! consecutive elements: a thread sums whole blocks in their elements' order, and the blocks' sums are added
+    ! in the blocks' order after the region. The number of blocks:
+    pure integer function nsum_blocks( n )
+        integer, intent(in) :: n
+        nsum_blocks = (n + SUM_BLOCK - 1) / SUM_BLOCK
+    end function nsum_blocks
+
+    ! the first and the last element of block iblock of such a sum; the last block may be short
+    pure subroutine sum_block_range( iblock, n, lo, hi )
+        integer, intent(in)  :: iblock, n
+        integer, intent(out) :: lo, hi
+        lo = (iblock - 1) * SUM_BLOCK + 1
+        hi = min(iblock * SUM_BLOCK, n)
+    end subroutine sum_block_range
 
     ! Float32 compensated total. Safe arithmetic is required: reassociation erases the correction.
     pure real(sp) function sum_compensated( x ) result( total )
@@ -1352,13 +1375,22 @@ contains
     ! Sub-sample offset of a peak from three equally spaced samples `alpha`, `beta` (the centre)
     ! and `gamma`: the vertex of the parabola through them, in samples from the centre; 0 when the
     ! three are collinear. The caller decides that the centre is the peak.
-    pure real function parabolic_peak_offset( alpha, beta, gamma ) result( offset )
+    pure real function parabolic_peak_offset_sp( alpha, beta, gamma ) result( offset )
         real, intent(in) :: alpha, beta, gamma
         real :: denom
         offset = 0.
         denom  = alpha + gamma - 2. * beta
         if( abs(denom) < TINY ) return
         offset = 0.5 * (alpha - gamma) / denom
-    end function parabolic_peak_offset
+    end function parabolic_peak_offset_sp
+
+    pure real(dp) function parabolic_peak_offset_dp( alpha, beta, gamma ) result( offset )
+        real(dp), intent(in) :: alpha, beta, gamma
+        real(dp) :: denom
+        offset = 0._dp
+        denom  = alpha + gamma - 2._dp * beta
+        if( abs(denom) < DTINY ) return
+        offset = 0.5_dp * (alpha - gamma) / denom
+    end function parabolic_peak_offset_dp
 
 end module simple_math

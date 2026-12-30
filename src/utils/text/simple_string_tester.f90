@@ -150,6 +150,10 @@ contains
         s      = string('foobar')
         s_hash = s%to_fnv1a_hash64()
         call assert_char('85944171F73967E8', s_hash%to_char(), 'the FNV-1a hash of foobar')
+        ! the same hash as an integer: 0x85944171F73967E8 read as a signed 64-bit number
+        call assert_true(s%to_fnv1a_int64() == -8821353812377114648_8, 'the FNV-1a hash of foobar as an integer')
+        s = string('a')
+        call assert_true(s%to_fnv1a_int64() == -5808556873153909620_8, 'the FNV-1a hash of a as an integer')
     end subroutine test_to_fnv1a_hash64
 
     !---------------- numeric conversions ----------------

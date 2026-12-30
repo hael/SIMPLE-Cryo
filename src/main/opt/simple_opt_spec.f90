@@ -1,6 +1,7 @@
 !@descr: optimiser specification
 module simple_opt_spec
 use simple_core_module_api
+use simple_rnd, only: rnd_key
 implicit none
 
 public :: opt_spec, costfun
@@ -39,6 +40,8 @@ type :: opt_spec
     integer                                  :: nnn       = 0    ! number of nearest neighbors
     integer                                  :: peakcnt   = 0    ! peak counter
     integer                                  :: lbfgsb_m  = 15   ! m-parameter for lbfgsb algorithm (default: 15)
+    integer                                  :: nblock    = 1    ! DE: the trials built from the population as it stands and scored together
+    type(rnd_key)                            :: draw_key         ! DE: the key of its draws when they are keyed, each the key's next ordinal
     logical,                 allocatable     :: cyclic(:)        ! to indicate which variables are cyclic (Euler angles)
     real,                    allocatable     :: limits(:,:)      ! variable bounds
     real,                    allocatable     :: limits_init(:,:) ! variable bounds for initialisation (randomized bounds)
@@ -56,6 +59,7 @@ type :: opt_spec
     logical                                  :: converged        = .false. ! converged status
     logical                                  :: callback_changed = .true.  ! 'lm': opt_callback clears it when the objective is unchanged
     logical                                  :: nostart          = .false. ! x is no start: simplex draws one, DE keeps its random population
+    logical                                  :: keyed            = .false. ! DE: the draws are draw_key's, else the stream's
     logical                                  :: exists           = .false. ! to indicate existence
   contains
     procedure :: specify
@@ -163,7 +167,7 @@ contains
     ! specifies the optimization parameters
     subroutine specify( self, str_opt, ndim, mode, ldim, ftol, gtol, maxits,&
         &nrestarts, limits, limits_init, cyclic, verbose_arg, debug_arg, npop,&
-        &cfac, warn_arg, nbest, nstates, stepsz, npeaks, nnn, max_step, factr, pgtol )
+        &cfac, warn_arg, nbest, nstates, stepsz, npeaks, nnn, max_step, factr, pgtol, nblock, draw_key )
         class(opt_spec),            intent(inout) :: self      ! instance
         character(len=*),           intent(in)    :: str_opt   ! string descriptor (of optimization routine to be used)
         integer,                    intent(in)    :: ndim      ! problem dimensionality
@@ -177,18 +181,20 @@ contains
         integer,          optional, intent(in)    :: nstates   ! nr of states
         real,             optional, intent(in)    :: limits(ndim,2)      ! variable bounds
         real,             optional, intent(in)    :: limits_init(ndim,2) ! variable bounds for initialisation (randomized bounds)
-        logical,          optional, intent(in)    :: cyclic(ndim)        ! to indicate which variables are cyclic (Euler angles)
-        logical,          optional, intent(in)    :: verbose_arg         ! verbose output of optimizer
-        logical,          optional, intent(in)    :: debug_arg           ! debugging mode
-        logical,          optional, intent(in)    :: warn_arg            ! warning mode
-        integer,          optional, intent(in)    :: npop                ! population size (4 evolutionary optimizers)
-        integer,          optional, intent(in)    :: npeaks              ! number of peaks (local optima to identify)
-        integer,          optional, intent(in)    :: nnn                 ! number of nearest neighbors
-        real,             optional, intent(in)    :: cfac                ! convergence factor (bfgs)
-        real,             optional, intent(in)    :: stepsz(ndim)        ! step sizes for brute force search
-        real,             optional, intent(in)    :: max_step            ! initial step size
-        real(dp),         optional, intent(in)    :: factr               ! factr (f-tolerance) for lbfgsb optimizer
-        real(dp),         optional, intent(in)    :: pgtol               ! pgtol (g-tolerance) for lbfgsb optimizer
+        logical,          optional, intent(in)    :: cyclic(ndim) ! to indicate which variables are cyclic (Euler angles)
+        logical,          optional, intent(in)    :: verbose_arg  ! verbose output of optimizer
+        logical,          optional, intent(in)    :: debug_arg    ! debugging mode
+        logical,          optional, intent(in)    :: warn_arg     ! warning mode
+        integer,          optional, intent(in)    :: npop         ! population size (4 evolutionary optimizers)
+        integer,          optional, intent(in)    :: npeaks       ! number of peaks (local optima to identify)
+        integer,          optional, intent(in)    :: nnn          ! number of nearest neighbors
+        real,             optional, intent(in)    :: cfac         ! convergence factor (bfgs)
+        real,             optional, intent(in)    :: stepsz(ndim) ! step sizes for brute force search
+        real,             optional, intent(in)    :: max_step     ! initial step size
+        real(dp),         optional, intent(in)    :: factr        ! factr (f-tolerance) for lbfgsb optimizer
+        real(dp),         optional, intent(in)    :: pgtol        ! pgtol (g-tolerance) for lbfgsb optimizer
+        integer,          optional, intent(in)    :: nblock       ! trials a block (DE)
+        type(rnd_key),    optional, intent(in)    :: draw_key     ! the key of the draws (DE); without it the stream's
         call self%kill
         ! take care of optimizer specifics
         select case(str_opt)
@@ -225,6 +231,8 @@ contains
         ! kill keeps scalars: a re-specified spec forgets an earlier optimiser's population size and no-start flag
         self%npop    = 0
         self%nostart = .false.
+        self%nblock  = 1
+        self%keyed   = present(draw_key)
         if(present(mode))        self%str_mode  = mode
         if(present(npop))        self%npop      = npop
         if(present(ldim))        self%ldim      = ldim
@@ -239,6 +247,8 @@ contains
         if(present(nstates))     self%nstates   = nstates
         if(present(nnn))         self%nnn       = nnn
         if(present(max_step))    self%max_step  = max_step
+        if(present(nblock))      self%nblock    = max(1, nblock)
+        if(present(draw_key))    self%draw_key  = draw_key
         if(present(limits))      call self%set_limits(limits)
         if(present(limits_init)) call self%set_limits_init(limits_init)
         allocate( self%cyclic(self%ndim) )

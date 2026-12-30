@@ -639,13 +639,9 @@ contains
         real,             intent(in)    :: total_dose ! in e-/A2
         real,             intent(in)    :: voltage    ! in kV
         character(len=*), intent(in)    :: mode
-        real(dp), parameter :: A                 = 0.245d0
-        real(dp), parameter :: B                 = -1.665d0
-        real(dp), parameter :: C                 = 2.81d0
-        real(dp), parameter :: halfB             = 0.5d0 * B
         real(dp), parameter :: CRITICAL_SCALE    = 0.67586d0
         real(dp), parameter :: CRITICAL_EXPONENT = -1.31489d0
-        real(dp) :: s, sksq, twoNe, alpha, r, r2, q, sumsq, term
+        real(dp) :: s, sksq, r, q, term
         real(dp) :: freq, critical_exposure, dose_per_frame_cs, weight_sum
         real(dp) :: limhsq_cs, limksq_cs
         real     :: smpd, limhsq, limksq, dose_per_frame
@@ -677,34 +673,13 @@ contains
         select case( trim(mode) )
             case( 'gg', 'GG' )
                 ! Algebraically simplified Grant & Grigorieff; eLife 2015;4:e06980.
-                !$omp parallel do private(h,k,s,sksq,twoNe,alpha,r,r2,q,term,sumsq,i,j,hphys,kphys) &
+                !$omp parallel do private(h,k,r,q,i,hphys,kphys) &
                 !$omp default(shared) schedule(static) proc_bind(close)
                 do kphys = 1, nyphys
-                    k    = kphys - 1 - merge(ldimy, 0, kphys - 1 > ldimy_half)
-                    sksq = real(k*k, dp) / real(limksq, dp)
+                    k = kphys - 1 - merge(ldimy, 0, kphys - 1 > ldimy_half)
                     do hphys = 1, nxphys
                         h = hphys - 1 - merge(ldimx, 0, hphys - 1 > ldimx_half)
-                        if (h == 0 .and. k == 0) then
-                            q = 1.0d0 / sqrt(real(nsel, dp))
-                            r = 1.0d0
-                        else
-                            s     = real(h*h, dp) / real(limhsq, dp) + sksq
-                            twoNe = 2.0d0 * (A * s**halfB + C)
-                            alpha = real(dose_per_frame, dp) / twoNe
-                            r     = exp(-alpha)
-                            r2    = r * r
-                            if (abs(1.0d0 - r) < 1.0d-12) then
-                                sumsq = 1.0d0
-                                term  = 1.0d0
-                                do j = 2, nsel
-                                    term  = term * r
-                                    sumsq = sumsq + term * term
-                                end do
-                                q = 1.0d0 / sqrt(sumsq)
-                            else
-                                q = sqrt((1.0d0 - r2) / (1.0d0 - r2**nsel))
-                            end if
-                        end if
+                        call gg_dose_weights(h, k, limhsq, limksq, dose_per_frame, nsel, q, r)
                         do i = frange(1), frange(2)
                             frames(i)%cmat(hphys,kphys,1) = frames(i)%cmat(hphys,kphys,1) * real(q, sp)
                             q = q * r
@@ -750,6 +725,75 @@ contains
                 THROW_HARD('Dose-weighting mode must be gg, GG, cs or CS')
         end select
     end subroutine apply_dose_weighing
+
+    ! The first frame's weight q and the ratio r of one frame's weight to the one before it at Fourier index (h,k):
+    ! the exposure filter of Grant and Grigorieff (eLife 2015;4:e06980) in its closed form, the squared weights of
+    ! nsel frames summing to one. limhsq and limksq are the squared sizes of the image in Angstrom
+    pure subroutine gg_dose_weights( h, k, limhsq, limksq, dose_per_frame, nsel, q, r )
+        integer,  intent(in)  :: h, k, nsel
+        real,     intent(in)  :: limhsq, limksq, dose_per_frame
+        real(dp), intent(out) :: q, r
+        real(dp), parameter :: A = 0.245d0, B = -1.665d0, C = 2.81d0, halfB = 0.5d0 * B
+        real(dp) :: s, sksq, twoNe, alpha, r2, sumsq, term
+        integer  :: j
+        if (h == 0 .and. k == 0) then
+            q = 1.0d0 / sqrt(real(nsel, dp))
+            r = 1.0d0
+        else
+            sksq  = real(k*k, dp) / real(limksq, dp)
+            s     = real(h*h, dp) / real(limhsq, dp) + sksq
+            twoNe = 2.0d0 * (A * s**halfB + C)
+            alpha = real(dose_per_frame, dp) / twoNe
+            r     = exp(-alpha)
+            r2    = r * r
+            if (abs(1.0d0 - r) < 1.0d-12) then
+                sumsq = 1.0d0
+                term  = 1.0d0
+                do j = 2, nsel
+                    term  = term * r
+                    sumsq = sumsq + term * term
+                end do
+                q = 1.0d0 / sqrt(sumsq)
+            else
+                q = sqrt((1.0d0 - r2) / (1.0d0 - r2**nsel))
+            end if
+        end if
+    end subroutine gg_dose_weights
+
+    ! The exposure filter of apply_dose_weighing's mode GG on a stack of half spectra, the frame index last: every
+    ! frame of the stack is weighted, the dose a frame being total_dose over their number. ldim is the frames'
+    ! size in real space, smpd their sampling
+    module subroutine dose_weight_stack( ldim, smpd, total_dose, voltage, cstack )
+        integer,                                   intent(in)    :: ldim(2)
+        real,                                      intent(in)    :: smpd, total_dose, voltage
+        complex(kind=c_float_complex), contiguous, intent(inout) :: cstack(:,:,:)
+        real(dp) :: q, r
+        real     :: limhsq, limksq, dose_per_frame
+        integer  :: hphys, kphys, h, k, i, nsel
+        if( size(cstack,1) /= ldim(1)/2+1 .or. size(cstack,2) /= ldim(2) ) THROW_HARD('the half spectra do not match the size; dose_weight_stack')
+        limhsq         = (real(ldim(1)) * smpd)**2
+        limksq         = (real(ldim(2)) * smpd)**2
+        nsel           = size(cstack,3)
+        dose_per_frame = total_dose / real(nsel)
+        if (is_equal(voltage, 200.0)) then
+            dose_per_frame = dose_per_frame / 0.8
+        else if (is_equal(voltage, 100.0)) then
+            dose_per_frame = dose_per_frame / 0.64
+        end if
+        !$omp parallel do private(h,k,r,q,i,hphys,kphys) default(shared) schedule(static) proc_bind(close)
+        do kphys = 1, ldim(2)
+            k = kphys - 1 - merge(ldim(2), 0, kphys - 1 > ldim(2)/2)
+            do hphys = 1, ldim(1)/2+1
+                h = hphys - 1 - merge(ldim(1), 0, hphys - 1 > ldim(1)/2)
+                call gg_dose_weights(h, k, limhsq, limksq, dose_per_frame, nsel, q, r)
+                do i = 1, nsel
+                    cstack(hphys,kphys,i) = cstack(hphys,kphys,i) * real(q, sp)
+                    q = q * r
+                end do
+            end do
+        end do
+        !$omp end parallel do
+    end subroutine dose_weight_stack
 
     ! Weights from a per-frame contrast c and B-factor (A^2), of unit squared sum over frange at every frequency:
     ! w_f(k) = c_f exp(-B_f k^2/4) / sqrt(sum_g c_g^2 exp(-B_g k^2/2)). Frames outside frange are untouched.

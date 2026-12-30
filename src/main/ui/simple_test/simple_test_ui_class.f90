@@ -109,7 +109,7 @@ contains
             &'simple_exec test=',&
             &.false., display_name='Unit Tests: Images')
         call unit_image%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this area to run alone (image, mrc2jpeg, mrc_validate, image_header, fourier_iterator, b_spline_smoother, masks, nano_mask, volume_shape, binary_image, segmentation, ctf, image_serialisation, reference_picking_correlation, manual_picking)', '', .false., '')
+            &'One sub-suite of this area to run alone (image, mrc2jpeg, mrc_validate, image_header, fourier_iterator, b_spline_smoother, masks, nano_mask, volume_shape, binary_image, segmentation, ctf, ctf_fit, image_serialisation, reference_picking_correlation, manual_picking)', '', .false., '')
         call add_ui_program('unit_image', unit_image, tsttab, UI_CATEGORY)
     end subroutine new_unit_image
 
@@ -122,7 +122,7 @@ contains
             &'simple_exec test=',&
             &.false., display_name='Unit Tests: Numerics')
         call unit_numerics%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this area to run alone (online_variance, random_draws, affinity_propagation, hierarchical_clustering, k_means, k_center, gaussian_mixture, extreme_deconvolution, statistics, linear_algebra, math, kaiser_bessel_kernel, search_sort_locate, decay_schedules, cavg_quality_relations, cavg_quality_selection, cavg_quality_nano, quality_logistic, optimisers, nonlinear_conjugate_gradient, low_pass_stages, dose_series, dose_curve, shift_search, truth_metrics, polar_features, hhcnn, polar_student, class_student, class_student_alignment, pose_student, pose_student_alignment, student_strategy, cavg_cnn, cavg_cnn_input)', '', .false., '')
+            &'One sub-suite of this area to run alone (online_variance, random_draws, affinity_propagation, hierarchical_clustering, k_means, k_center, gaussian_mixture, extreme_deconvolution, statistics, linear_algebra, math, kaiser_bessel_kernel, search_sort_locate, decay_schedules, cavg_quality_relations, cavg_quality_selection, cavg_quality_nano, quality_logistic, optimisers, nonlinear_conjugate_gradient, low_pass_stages, dose_series, dose_curve, truth_metrics, polar_features, hhcnn, polar_student, class_student, class_student_alignment, pose_student, pose_student_alignment, student_strategy, cavg_cnn, cavg_cnn_input)', '', .false., '')
         call add_ui_program('unit_numerics', unit_numerics, tsttab, UI_CATEGORY)
     end subroutine new_unit_numerics
 
@@ -148,7 +148,7 @@ contains
             &'simple_exec test=',&
             &.false., display_name='Unit Tests: Motion')
         call unit_motion%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this area to run alone (motion_gain, motion_alignment, motion_model, particle_extractor, fraction_dose_metadata)', '', .false., '')
+            &'One sub-suite of this area to run alone (motion_gain, motion_alignment, motion_patches, movie_stack, micrograph_spectrum, motion_iterator, motion_model, particle_extractor, fraction_dose_metadata)', '', .false., '')
         call add_ui_program('unit_motion', unit_motion, tsttab, UI_CATEGORY)
     end subroutine new_unit_motion
 

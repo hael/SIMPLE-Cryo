@@ -1,20 +1,37 @@
 #!/usr/bin/env python3
-"""Compare one-thread SIMPLE movie products from two standalone preprocessing directories."""
+"""Compare SIMPLE movie products from standalone preprocessing directories.
+
+Two directories give a table of differences. --identity also asks for the same bytes, --thread-identity asks
+for them from two thread counts, --within holds a candidate against a base run and the tolerances of a baseline
+file, and --spread writes that file from runs of the base at several seeds.
+"""
 import argparse
 import csv
 import filecmp
 from functools import lru_cache
-from itertools import product
+from itertools import combinations, product
+import json
 import math
 from pathlib import Path
 import struct
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # An isolated interpreter (-I) leaves the folder out.
 from preprocess_bench import read_list
 
 
 GRID = tuple(product((-.5, -.25, 0., .25, .5), repeat=2))
 EXPORT_TOL = .001  # Scaled pixel, for the independent refit of stored offsets only.
+PRODUCTS = ('.mmodel', '.star', '_ctf.txt', '_intg.mrc', '_ctf_estimate_diag.jpg', '_thumb.jpg')
+# Field: (floor, cap). A floor is what two correct implementations may differ by; a tolerance above the cap says
+# little. Shifts in scaled pixels, defoci in microns, the phase in radians, the frame weights over their mean,
+# intg_rms over the first micrograph's standard deviation, ctfres in Fourier shells of the spectrum's box.
+BOUNDS = {
+    **dict.fromkeys(('drift_px', 'local_px', 'local_rms_px', 'export_px', 'export_rms_px', 'total_px',
+                     'total_rms_px', 'raw_patch_px'), (.05, .2)),
+    **dict.fromkeys(('mean_um', 'astig_cos_um', 'astig_sin_um', 'major_grid_um', 'minor_grid_um'), (.001, .02)),
+    'phase_rad': (.05, .5), 'weights': (.05, .5), 'intg_rms': (.13, .5), 'ctfres': (1., 3.),
+    'ctfcc': (.01, .1), 'icefrac': (.01, .1)}
 
 
 def dot(a, b):
@@ -82,6 +99,12 @@ def max_delta(a, b):
     return max(abs(x-y) for x, y in zip(a, b))
 
 
+def rms_delta(a, b):
+    if len(a) != len(b):
+        raise ValueError('different sample counts')
+    return math.sqrt(math.fsum((x-y)**2 for x, y in zip(a, b)) / len(a))
+
+
 def model(path, motion):
     """Read file/model version 1/0 of simple_motion_model, checking sizes before unpacking."""
     data = path.read_bytes()
@@ -122,7 +145,10 @@ def model(path, motion):
     count, nx, ny, bx, by = take('5i')
     if count != nx * ny or min(count, nx, ny) < 0 or (accepted and not count):
         raise ValueError('invalid patch geometry')
-    values = dict(drift_px=drift, weights=weights)
+    mean_weight = math.fsum(weights) / n
+    if mean_weight <= 0:
+        raise ValueError('frame weights without a positive mean')
+    values = dict(drift_px=drift, weights=[w/mean_weight for w in weights])
     local = [0.] * (2*n*len(GRID))
     saved = local.copy()
     residuals = [0., 0.]
@@ -153,20 +179,27 @@ def model(path, motion):
                   refit_x_px=[residuals[0]], refit_y_px=[residuals[1]])
     geometry = (tuple(names), pixel, sx, sy, sampling, x, y, binning, n, total,
                 dose, ref, dw, eer, fraction, upsampling)
-    return geometry, (x, y), (accepted, nx, ny, bx, by, motion['patches searched']), values, raw
+    decision = 'accepted={} patches={}x{} box={}x{} searched={}'.format(
+        motion['patch model accepted'], nx, ny, bx, by, motion['patches searched'])
+    return geometry, (x, y), decision, values, raw
 
 
-def ctf_values(path, name, shape):
+def ctf_values(path, name, shape, box):
     doc = dict(token.split('=', 1) for token in path.read_text().split())
     if (Path(doc['forctf']).name != name + '_forctf.mrc' or
             (float(doc['xdim']), float(doc['ydim'])) != shape):
         raise ValueError('inconsistent CTF document')
     x, y = float(doc['dfx']), float(doc['dfy'])
     swap = x < y
-    values = dict(major_um=[max(x, y)], minor_um=[min(x, y)],
-                  angle_deg=[(float(doc['angast']) + 90*swap) % 180],
-                  phase_rad=[float(doc['phshift']) % math.tau])
-    for key in ('icefrac', 'ctfres', 'ctfcc'):
+    twice = 2 * math.radians(float(doc['angast']))
+    # The difference of the defoci as a vector at twice the angle: the same for both orders of the axes, and an
+    # angle at no astigmatism weighs nothing.
+    values = dict(mean_um=[(x + y) / 2], astig_cos_um=[(x - y) * math.cos(twice)],
+                  astig_sin_um=[(x - y) * math.sin(twice)], phase_rad=[float(doc['phshift']) % math.tau])
+    if float(doc['ctfres']) <= 0:
+        raise ValueError('nonpositive ctfres')
+    values['ctfres'] = [box * float(doc['smpd']) / float(doc['ctfres'])]
+    for key in ('icefrac', 'ctfcc'):
         values[key] = [float(doc[key])]
     for key, axis in zip(('major_grid_um', 'minor_grid_um'), 'yx' if swap else 'xy'):
         coefs = [float(doc['p' + axis + str(i)]) for i in range(1, 11)]
@@ -183,9 +216,10 @@ def ctf_values(path, name, shape):
 
 
 def pixels(a, b, shape):
-    """Compare a pair of SIMPLE float32 MRC planes with bounded storage."""
+    """Compare a pair of SIMPLE float32 MRC planes with bounded storage: the largest and the RMS difference, and
+    the first plane's standard deviation."""
     count = shape[0] * shape[1]
-    peak = squared = 0.
+    peak = squared = total = power = 0.
     with a.open('rb') as first, b.open('rb') as second:
         for stream in (first, second):
             header = struct.unpack('<256i', stream.read(1024))
@@ -199,62 +233,155 @@ def pixels(a, b, shape):
             diff = [abs(u-v) for u, v in zip(x, y)]
             squared += math.fsum(d*d for d in diff)
             peak = max(peak, max(diff))
-    if not math.isfinite(squared):
+            total += math.fsum(x)
+            power += math.fsum(u*u for u in x)
+    if not math.isfinite(squared) or not math.isfinite(power):
         raise ValueError('nonfinite pixels')
-    return peak, math.sqrt(squared/count)
+    return peak, math.sqrt(squared/count), math.sqrt(max(power/count - (total/count)**2, 0.))
 
 
-def compare(first, second, identity=False):
-    lists = []
-    for folder in (first, second):
-        context, _, motion, _, _ = read_list(folder / 'BENCH')
-        if int(context['threads']) != 1:
-            raise ValueError('use one thread for scientific comparisons')
-        lists.append([m for m, _ in motion])
-    if [m['movie'] for m in lists[0]] != [m['movie'] for m in lists[1]]:
+def read_run(folder):
+    """The thread count of one output directory and its movies, in input order, with what a comparison needs."""
+    context, _, motion, ctf, _ = read_list(folder / 'BENCH')
+    movies = []
+    for (record, _), (fit, _) in zip(motion, ctf):
+        name = Path(record['movie']).stem
+        geometry, shape, decision, values, raw = model(folder / (name + '.mmodel'), record)
+        sampling, ctf_fit = ctf_values(folder / (name + '_ctf.txt'), name, shape, int(fit['spectrum size']))
+        values.update(ctf_fit)
+        movies.append(dict(movie=record['movie'], folder=folder, name=name, inputs=(geometry, sampling),
+                           shape=shape, decision=decision, values=values, raw=raw))
+    return int(context['threads']), movies
+
+
+def differences(a, b, identity=False):
+    """One movie of two runs. raw_patch_px is None where the two have no accepted patch grid in common."""
+    if a['movie'] != b['movie']:
         raise ValueError('movie lists differ')
-    for pair in zip(*lists):
-        name = Path(pair[0]['movie']).stem
-        inputs, decisions, outputs, files, raw = [], [], [], [], []
-        for folder, motion in zip((first, second), pair):
-            geometry, shape, decision, metrics, offsets = model(folder / (name + '.mmodel'), motion)
-            raw.append(offsets)
-            sampling, ctf = ctf_values(folder / (name + '_ctf.txt'), name, shape)
-            inputs.append((geometry, sampling))
-            decisions.append(decision)
-            metrics.update(ctf)
-            outputs.append(metrics)
-            files.append(folder / (name + '_intg.mrc'))
-        if inputs[0] != inputs[1]:
-            raise ValueError('model metadata or microscope settings differ for ' + name)
-        row = dict(movie=pair[0]['movie'], same_patch_decision=decisions[0] == decisions[1])
-        row['raw_patch_px'] = max_delta(*raw) if raw[0] and decisions[0] == decisions[1] else ''
-        for key, values in outputs[0].items():
-            delta = max_delta(values, outputs[1][key])
-            if key in ('angle_deg', 'phase_rad'):
-                delta = min(delta, (180 if key == 'angle_deg' else math.tau) - delta)
-            row[key] = delta
-        row['intg_max'], row['intg_rms'] = pixels(*files, shape)
-        if identity:
-            suffixes = ('.mmodel', '.star', '_ctf.txt', '_intg.mrc', '_ctf_estimate_diag.jpg', '_thumb.jpg')
-            row['changed_products'] = ' '.join(s for s in suffixes if not filecmp.cmp(
-                first / (name + s), second / (name + s), shallow=False))
-        yield row
+    if a['inputs'] != b['inputs']:
+        raise ValueError('model metadata or microscope settings differ for ' + a['name'])
+    same = a['decision'] == b['decision']
+    row = dict(movie=a['movie'], same_patch_decision=same,
+               raw_patch_px=max_delta(a['raw'], b['raw']) if a['raw'] and same else None)
+    for key, values in a['values'].items():
+        delta = max_delta(values, b['values'][key])
+        if key == 'phase_rad':
+            delta = min(delta, math.tau - delta)
+        row[key] = delta
+        if key in ('local_px', 'export_px', 'total_px'):
+            row[key.replace('_px', '_rms_px')] = rms_delta(values, b['values'][key])
+    files = [m['folder'] / (m['name'] + '_intg.mrc') for m in (a, b)]
+    row['intg_max'], rms, deviation = pixels(*files, a['shape'])
+    if deviation <= 0:
+        raise ValueError('constant micrograph ' + str(files[0]))
+    row['intg_rms'] = rms / deviation
+    if identity:
+        row['changed_products'] = ' '.join(s for s in PRODUCTS if not filecmp.cmp(
+            a['folder'] / (a['name'] + s), b['folder'] / (b['name'] + s), shallow=False))
+    return row
+
+
+def compare(first, second, identity=False, threads=False):
+    """Rows of differences, a movie each. With threads the two runs must come from different thread counts."""
+    (n, a), (m, b) = (read_run(folder) for folder in (first, second))
+    if threads and n == m:
+        raise ValueError('thread identity needs two different thread counts')
+    if len(a) != len(b):
+        raise ValueError('movie lists differ')
+    return [differences(x, y, identity) for x, y in zip(a, b)]
+
+
+def spread(folders):
+    """The baseline of every movie from runs of the base at several seeds: for each field the largest difference
+    between two runs, the patch decisions the movie showed and its poorest ctfres in shells."""
+    runs = [read_run(folder)[1] for folder in folders]
+    if len(runs) < 2 or len({len(run) for run in runs}) != 1:
+        raise ValueError('a spread needs two or more runs of one list')
+    movies = {}
+    for seeds in zip(*runs):
+        widths = {}
+        for a, b in combinations(seeds, 2):
+            for field, value in differences(a, b).items():
+                if field in BOUNDS and value is not None:
+                    widths[field] = max(widths.get(field, 0.), value)
+        movies[seeds[0]['movie']] = dict(decisions=sorted({m['decision'] for m in seeds}),
+                                         poorest_ctfres=min(m['values']['ctfres'][0] for m in seeds),
+                                         spread=widths)
+    return dict(bounds={field: list(pair) for field, pair in BOUNDS.items()}, movies=movies)
+
+
+def within(baseline, base, candidate):
+    """A candidate against the base at the same seed and each movie's baseline: a row for every field, with its
+    tolerance, the larger of the field's floor and twice the movie's spread, marked wide above the cap."""
+    if baseline['bounds'] != {field: list(pair) for field, pair in BOUNDS.items()}:
+        raise ValueError('the baseline holds other fields, floors or caps than this reader')
+    (_, a), (_, b) = read_run(base), read_run(candidate)
+    if len(a) != len(b):
+        raise ValueError('movie lists differ')
+    for movie in sorted(set(baseline['movies']) - {m['movie'] for m in a}):
+        yield dict(movie=movie, field='movie', verdict='not in the runs')
+    for first, second in zip(a, b):
+        row = differences(first, second)
+        frozen = baseline['movies'].get(row['movie'])
+        if frozen is None:
+            yield dict(movie=row['movie'], field='movie', verdict='no baseline')
+            continue
+        yield dict(movie=row['movie'], field='patch_decision', value=second['decision'],
+                   verdict='ok' if second['decision'] in frozen['decisions'] else 'not in the baseline')
+        # Resolution is held one way: no poorer than the poorest the base showed.
+        row['ctfres'] = frozen['poorest_ctfres'] - second['values']['ctfres'][0]
+        yield dict(movie=row['movie'], field='intg_max', value=row['intg_max'], verdict='reported')
+        for field, (floor, cap) in BOUNDS.items():
+            value, width = row[field], frozen['spread'].get(field)
+            out = dict(movie=row['movie'], field=field, value=value)
+            if value is None:
+                # Another grid than the base's, one the baseline holds, or no accepted grid: no patch to pair.
+                out.update(value='n/a', verdict='n/a')
+            elif width is None:
+                out['verdict'] = 'no baseline'
+            else:
+                tolerance = max(floor, 2 * width)
+                out.update(tolerance=tolerance, mark='wide' if tolerance > cap else '',
+                           verdict='ok' if value <= tolerance else 'outside')
+            yield out
+
+
+def write(rows):
+    writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator='\n')
+    writer.writeheader()
+    writer.writerows(rows)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--identity', action='store_true', help='require six byte-identical products per movie')
-    parser.add_argument('first', type=Path)
-    parser.add_argument('second', type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--identity', action='store_true', help='require six byte-identical products per movie')
+    mode.add_argument('--thread-identity', action='store_true',
+                      help='require them of two runs of one build and seed at different thread counts')
+    mode.add_argument('--within', type=Path, metavar='FILE',
+                      help='hold the second run to the first, the base, by the tolerances of this baseline')
+    mode.add_argument('--spread', type=Path, metavar='FILE',
+                      help='write the baseline from runs of the base at two or more seeds')
+    parser.add_argument('run', nargs='+', type=Path, help='output directory of a standalone preprocessing list')
     args = parser.parse_args()
+    if not args.spread and len(args.run) != 2:
+        parser.error('expected two runs')
     try:
-        rows = list(compare(args.first, args.second, args.identity))
-    except (KeyError, ValueError, OSError, struct.error, OverflowError) as exc:
+        if args.spread:
+            args.spread.write_text(json.dumps(spread(args.run), indent=1) + '\n')
+            return 0
+        if args.within:
+            rows = list(within(json.loads(args.within.read_text()), *args.run))
+            fields = ('movie', 'field', 'value', 'tolerance', 'mark', 'verdict')
+            write([{key: row.get(key, '') for key in fields} for row in rows])
+            return 0 if all(row['verdict'] in ('ok', 'n/a', 'reported') for row in rows) else 1
+        rows = compare(*args.run, args.identity or args.thread_identity, args.thread_identity)
+    except (KeyError, ValueError, TypeError, AttributeError, OSError, struct.error, OverflowError) as exc:
         parser.error(str(exc))
-    writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator='\n')
-    writer.writeheader()
-    writer.writerows(rows)
+    for row in rows:
+        if row['raw_patch_px'] is None:
+            row['raw_patch_px'] = 'n/a'
+    write(rows)
     return 0 if all(row['same_patch_decision'] and not row.get('changed_products') for row in rows) else 1
 
 

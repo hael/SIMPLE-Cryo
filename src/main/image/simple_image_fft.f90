@@ -50,6 +50,201 @@ contains
         self%ft = .true.
     end subroutine fft_noshift
 
+    ! The half spectra of a stack of 2D images held as one array, the image index last: each as fft_noshift
+    ! leaves an image (origin at the first pixel, divided by the pixel count). One plan, made here, runs every
+    ! image on one thread, so the bits do not depend on the team; call it outside a parallel region
+    module subroutine fft_noshift_stack( rstack, cstack )
+        real(kind=c_float),            contiguous, intent(inout) :: rstack(:,:,:)
+        complex(kind=c_float_complex), contiguous, intent(out)   :: cstack(:,:,:)
+        type(c_ptr) :: plan
+        real        :: rn
+        integer     :: i, nx, ny
+        nx = size(rstack,1)
+        ny = size(rstack,2)
+        if( size(cstack,1) /= nx/2+1 .or. size(cstack,2) /= ny .or. size(cstack,3) /= size(rstack,3) )then
+            THROW_HARD('the half spectra do not match the stack; fft_noshift_stack')
+        endif
+        if( size(rstack,3) == 0 ) return
+        !$omp critical
+        plan = fftwf_plan_dft_r2c_2d(ny, nx, rstack, cstack, ior(FFTW_ESTIMATE, FFTW_UNALIGNED))
+        !$omp end critical
+        rn = real(nx*ny)
+        !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
+        do i = 1, size(rstack,3)
+            call fftwf_execute_dft_r2c(plan, rstack(:,:,i), cstack(:,:,i))
+            cstack(:,:,i) = cstack(:,:,i)/rn
+        end do
+        !$omp end parallel do
+        !$omp critical
+        call fftwf_destroy_plan(plan)
+        !$omp end critical
+    end subroutine fft_noshift_stack
+
+    ! The half spectra of 2D images of one size, cropped in Fourier space to cstack's size, each as fft and then
+    ! clip leave an image: the origin at the centre pixel, over the pixel count. The images are read where they
+    ! are, in real space. Every row is transformed and the columns of the cropped grid are kept; those columns
+    ! are transformed and the rows of the cropped grid kept. A thread transforms whole rows and whole columns on
+    ! one thread's plans, so the bits depend neither on the team nor on which images are given together. Even
+    ! sizes; call it outside a parallel region
+    module subroutine fft_crop_frames( frames, cstack )
+        class(image),                              intent(in)  :: frames(:)
+        complex(kind=c_float_complex), contiguous, intent(out) :: cstack(:,:,:)
+        integer,                       parameter           :: NCOLS = 16 ! columns a thread gathers, transforms and stores together
+        complex(kind=c_float_complex), allocatable         :: rows(:,:,:)
+        complex(kind=c_float_complex), pointer, contiguous :: crow(:,:), ccol(:,:,:), ccol_out(:,:,:)
+        real(kind=c_float),            pointer, contiguous :: rrow(:,:)
+        type(c_ptr) :: rowin, rowout, colbuf, plan_row, plan_col
+        real        :: rn, sgn
+        integer     :: i, j, h, h0, b, nb, k, kin, kout, ithr, nthr, nx, ny, nxc, nyc, nhc, nrow
+        if( size(cstack,3) /= size(frames) ) THROW_HARD('one half spectrum an image; fft_crop_frames')
+        if( size(frames) == 0 ) return
+        nx  = frames(1)%ldim(1)
+        ny  = frames(1)%ldim(2)
+        nhc = size(cstack,1)
+        nyc = size(cstack,2)
+        nxc = 2*(nhc-1)
+        do i = 1,size(frames)
+            if( frames(i)%ft .or. frames(i)%ldim(1) /= nx .or. frames(i)%ldim(2) /= ny .or. frames(i)%ldim(3) /= 1 )then
+                THROW_HARD('2D images of one size in real space; fft_crop_frames')
+            endif
+        end do
+        if( mod(nx,2) /= 0 .or. mod(ny,2) /= 0 .or. mod(nyc,2) /= 0 ) THROW_HARD('odd image dimensions; fft_crop_frames')
+        if( nxc > nx .or. nyc > ny ) THROW_HARD('the cropped grid is larger than the images; fft_crop_frames')
+        nthr = omp_get_max_threads()
+        ! the kept components of the images' rows, between the two passes
+        allocate(rows(nhc,ny,size(frames)))
+        ! A row is transformed out of place: in place the transform may take a buffer of its own every time it
+        ! runs, and a team then waits on the allocator. A thread's two buffers are an even count of complex numbers
+        ! long, so that every thread's are aligned as the first's
+        nrow = 2*((nx/2+1)/2 + 1)
+        !$omp critical
+        rowin  = fftwf_alloc_complex(int(nrow,c_size_t)*int(nthr,c_size_t))
+        rowout = fftwf_alloc_complex(int(nrow,c_size_t)*int(nthr,c_size_t))
+        colbuf = fftwf_alloc_complex(int(ny,c_size_t)*int(NCOLS,c_size_t)*int(nthr,c_size_t))
+        call c_f_pointer(rowin,  rrow, [2*nrow,nthr])
+        call c_f_pointer(rowout, crow, [nrow,nthr])
+        call c_f_pointer(colbuf, ccol, [ny,NCOLS,nthr])
+        ! the columns are transformed in place: a second view of the buffer for the transform's output
+        call c_f_pointer(colbuf, ccol_out, [ny,NCOLS,nthr])
+        plan_row = fftwf_plan_dft_r2c_1d(nx, rrow, crow, FFTW_ESTIMATE)
+        plan_col = fftwf_plan_dft_1d(ny, ccol, ccol_out, FFTW_FORWARD, FFTW_ESTIMATE)
+        !$omp end critical
+        rn = real(nx)*real(ny)
+        ! two loops over all the images, not two an image: a loop ends with its slowest thread
+        !$omp parallel default(shared) private(i,j,h,h0,b,nb,k,kin,kout,ithr,sgn) proc_bind(close)
+        ithr = omp_get_thread_num() + 1
+        !$omp do collapse(2) schedule(static)
+        do i = 1,size(frames)
+            do j = 1,ny
+                rrow(:nx,ithr) = frames(i)%rmat(:nx,j,1)
+                call fftwf_execute_dft_r2c(plan_row, rrow(:,ithr), crow(:,ithr))
+                rows(:,j,i) = crow(:nhc,ithr)
+            end do
+        end do
+        !$omp end do
+        ! NCOLS columns at a time; the origin moves to the centre pixel with the sign of h + k
+        !$omp do collapse(2) schedule(static)
+        do i = 1,size(frames)
+            do h0 = 1,nhc,NCOLS
+                nb = min(NCOLS, nhc - h0 + 1)
+                do j = 1,ny
+                    ccol(j,:nb,ithr) = rows(h0:h0+nb-1,j,i)
+                end do
+                do b = 1,nb
+                    call fftwf_execute_dft(plan_col, ccol(:,b,ithr), ccol_out(:,b,ithr))
+                end do
+                do k = -nyc/2,nyc/2-1
+                    kin  = k + 1 + merge(ny,  0, k < 0)
+                    kout = k + 1 + merge(nyc, 0, k < 0)
+                    do b = 1,nb
+                        h   = h0 + b - 2
+                        sgn = real(1 - 2*mod(h + abs(k), 2))
+                        cstack(h0+b-1,kout,i) = sgn*ccol(kin,b,ithr)/rn
+                    end do
+                end do
+            end do
+        end do
+        !$omp end do
+        !$omp end parallel
+        !$omp critical
+        call fftwf_destroy_plan(plan_row)
+        call fftwf_destroy_plan(plan_col)
+        call fftwf_free(rowin)
+        call fftwf_free(rowout)
+        call fftwf_free(colbuf)
+        !$omp end critical
+    end subroutine fft_crop_frames
+
+    ! The real images of a stack of half spectra, origin at the first pixel and not scaled, as ifft leaves an
+    ! image before it moves the origin. Only the images that are live are transformed, and their spectra are
+    ! destroyed; the others are left as they are. Call it outside a parallel region
+    module subroutine ifft_noshift_stack( cstack, rstack, live )
+        complex(kind=c_float_complex), contiguous, intent(inout) :: cstack(:,:,:)
+        real(kind=c_float),            contiguous, intent(inout) :: rstack(:,:,:)
+        logical,                                   intent(in)    :: live(:)
+        type(c_ptr) :: plan
+        integer     :: i, nx, ny
+        nx = size(rstack,1)
+        ny = size(rstack,2)
+        if( size(cstack,1) /= nx/2+1 .or. size(cstack,2) /= ny .or. size(cstack,3) /= size(rstack,3) )then
+            THROW_HARD('the half spectra do not match the stack; ifft_noshift_stack')
+        endif
+        if( size(live) /= size(rstack,3) ) THROW_HARD('one flag an image; ifft_noshift_stack')
+        if( size(rstack,3) == 0 ) return
+        !$omp critical
+        plan = fftwf_plan_dft_c2r_2d(ny, nx, cstack, rstack, ior(FFTW_ESTIMATE, FFTW_UNALIGNED))
+        !$omp end critical
+        !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
+        do i = 1, size(rstack,3)
+            if( live(i) ) call fftwf_execute_dft_c2r(plan, cstack(:,:,i), rstack(:,:,i))
+        end do
+        !$omp end parallel do
+        !$omp critical
+        call fftwf_destroy_plan(plan)
+        !$omp end critical
+    end subroutine ifft_noshift_stack
+
+    ! The real images of a stack of half spectra held as fft leaves an image, each as ifft leaves an image: not
+    ! scaled, the origin at the centre pixel. The spectra are kept: a thread transforms its copy of one, taken
+    ! with the sign of h + k, which moves the origin without a pass over the pixels. One thread's plan runs every
+    ! image, so the bits do not depend on the team. Even sizes; call it outside a parallel region
+    module subroutine ifft_stack( cstack, rstack )
+        complex(kind=c_float_complex), contiguous, intent(in)    :: cstack(:,:,:)
+        real(kind=c_float),            contiguous, intent(inout) :: rstack(:,:,:)
+        complex(kind=c_float_complex), pointer, contiguous :: cwork(:,:,:)
+        type(c_ptr) :: buffer, plan
+        integer     :: i, k, ithr, nthr, nx, ny, nxc
+        nx  = size(rstack,1)
+        ny  = size(rstack,2)
+        nxc = nx/2 + 1
+        if( size(cstack,1) /= nxc .or. size(cstack,2) /= ny .or. size(cstack,3) /= size(rstack,3) )then
+            THROW_HARD('the half spectra do not match the stack; ifft_stack')
+        endif
+        if( mod(nx,2) /= 0 .or. mod(ny,2) /= 0 ) THROW_HARD('odd image dimensions; ifft_stack')
+        if( size(rstack,3) == 0 ) return
+        nthr = omp_get_max_threads()
+        !$omp critical
+        buffer = fftwf_alloc_complex(int(nxc,c_size_t)*int(ny,c_size_t)*int(nthr,c_size_t))
+        call c_f_pointer(buffer, cwork, [nxc,ny,nthr])
+        plan = fftwf_plan_dft_c2r_2d(ny, nx, cwork, rstack, FFTW_ESTIMATE)
+        !$omp end critical
+        !$omp parallel do default(shared) private(i,k,ithr) schedule(static) proc_bind(close)
+        do i = 1, size(rstack,3)
+            ithr = omp_get_thread_num() + 1
+            ! the second index runs over k = 0, 1, ... and then the negative ones: of the parity of k for an even size
+            do k = 1,ny
+                cwork(:,k,ithr)              = cstack(:,k,i)
+                cwork(1+mod(k,2)::2,k,ithr) = -cwork(1+mod(k,2)::2,k,ithr)
+            end do
+            call fftwf_execute_dft_c2r(plan, cwork(:,:,ithr), rstack(:,:,i))
+        end do
+        !$omp end parallel do
+        !$omp critical
+        call fftwf_destroy_plan(plan)
+        call fftwf_free(buffer)
+        !$omp end critical
+    end subroutine ifft_stack
+
     !===========================
     ! FT / image conversion
     !===========================

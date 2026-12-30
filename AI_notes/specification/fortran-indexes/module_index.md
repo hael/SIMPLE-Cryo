@@ -4381,6 +4381,7 @@ Uses:
 - `simple_imghead`
 - `simple_linalg`
 - `simple_magic_boxes`
+- `simple_master_layout`
 - `simple_math_ft`
 - `simple_mskfile_rules`
 - `simple_ori`
@@ -4388,7 +4389,6 @@ Uses:
 - `simple_parameters`
 - `simple_pftc_srch_api`
 - `simple_qsys_resident_lane`
-- `simple_refine3d_demand`
 - `simple_refine3d_flex_init`
 - `simple_refine3d_fnames`
 - `simple_refine3d_provenance`
@@ -5133,6 +5133,7 @@ Uses:
 - `simple_commanders_volops_tester`
 - `simple_compute_route_tester`
 - `simple_convergence`
+- `simple_ctf_estimate_fit`
 - `simple_ctf_tester`
 - `simple_decay_funs_tester`
 - `simple_dose_curve`
@@ -5159,7 +5160,6 @@ Uses:
 - `simple_framed_pipe_tester`
 - `simple_frozen_accum`
 - `simple_fsc_tester`
-- `simple_ftexp_shsrch_tester`
 - `simple_ftiter_tester`
 - `simple_gauran_tester`
 - `simple_gmm_tester`
@@ -5194,9 +5194,13 @@ Uses:
 - `simple_mic_import_tester`
 - `simple_mic_selection_tester`
 - `simple_mic_subset_tester`
-- `simple_motion_align_hybrid_tester`
+- `simple_motion_align_batch`
+- `simple_motion_correct`
+- `simple_motion_correct_iter_tester`
 - `simple_motion_gain_tester`
 - `simple_motion_model_tester`
+- `simple_motion_patched_tester`
+- `simple_movie_stack`
 - `simple_mrc_validate_tester`
 - `simple_nano_density`
 - `simple_nano_species`
@@ -5471,6 +5475,7 @@ Uses:
 - `simple_commanders_validate`
 - `simple_compute_route`
 - `simple_defs`
+- `simple_defs_consensus`
 - `simple_defs_fname`
 - `simple_defs_fsc`
 - `simple_defs_hhcnn`
@@ -5650,6 +5655,7 @@ Public symbols:
 
 Private symbols:
 - `best_latent_correlation` — function
+- `build_blob_fixture` — subroutine
 - `chain_states` — subroutine
 - `check_betagal` — subroutine
 - `check_blob_modes` — subroutine
@@ -5665,6 +5671,7 @@ Private symbols:
 - `check_nu` — subroutine
 - `check_nu_device` — subroutine
 - `check_path` — subroutine
+- `compare_pose_arms` — subroutine
 - `copy_final_label_maps` — subroutine
 - `core_budget` — function
 - `count_cmplx_diff` — function
@@ -5678,6 +5685,7 @@ Private symbols:
 - `flex_gate_result` — type
 - `halfmap_resolution` — function
 - `identity_case` — subroutine
+- `inspect_child_poses` — subroutine
 - `inspect_eigenvolume` — subroutine
 - `inspect_flex_result` — subroutine
 - `inspect_states_cavgs` — subroutine
@@ -5694,6 +5702,7 @@ Private symbols:
 - `match_truth_maps` — subroutine
 - `neigh_case` — subroutine
 - `output_root` — function
+- `pose_arm` — type
 - `prepare_labels_public` — subroutine
 - `prepare_states_cavgs_project` — subroutine
 - `read_bench_keys` — subroutine
@@ -5762,7 +5771,9 @@ Private symbols:
 Local symbols (enclosing procedure scope):
 - `check_case::block_run` — subroutine
 - `check_case::check_run` — subroutine
+- `evaluate::compare_particle_poses` — subroutine
 - `evaluate::docked_fname` — function
+- `evaluate::score_particle_poses` — subroutine
 - `exec_test_automask_modes::corrected_res` — subroutine
 - `exec_test_automask_modes::crop_half` — subroutine
 - `exec_test_automask_modes::masked_raw_res` — subroutine
@@ -5813,6 +5824,7 @@ Local symbols (enclosing procedure scope):
 - `neigh_case::ndiff_pass` — function
 - `neigh_case::path_name` — function
 - `run_assignment_gate::configure_assignment_cline` — subroutine
+- `run_assignment_gate::report_assignment_poses` — subroutine
 - `run_cavgs_route::simulate_half` — subroutine
 - `run_cavgs_route::solve_halves_as_particles` — subroutine
 - `run_cont_refine3D_bench::perturb` — subroutine
@@ -5889,7 +5901,8 @@ Local symbols (enclosing procedure scope):
 - `run_pose_student_gate::read_table_rows` — subroutine
 - `run_pose_student_gate::reconstruct_here` — subroutine
 - `run_pose_student_gate::run_search` — subroutine
-- `run_solve3D_addon_gate::dock_and_compare` — subroutine
+- `run_solve3D_addon_gate::report_addon_poses` — subroutine
+- `run_solve3D_addon_gate::report_pose_change` — subroutine
 - `run_solve3D_addon_gate::shuffled_cohort_control` — subroutine
 - `run_solve3D_addon_nu_final::run_case` — subroutine
 - `test_consensus_command::check_joint` — subroutine
@@ -6173,6 +6186,7 @@ Files:
 - `main/mlx/simple_compute_route_tester.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_compute_route`
 - `simple_defs`
 - `simple_defs_fname`
@@ -6371,49 +6385,29 @@ Files:
 Uses:
 - `simple_core_module_api`
 - `simple_ctf`
-- `simple_image`
 - `simple_linalg`
+- `simple_math`
 - `simple_math_ctf`
 - `simple_memoize_ft_maps`
-- `simple_opt_de`
-- `simple_opt_factory`
-- `simple_opt_spec`
-- `simple_optimizer`
-- `simple_stat`
 - `simple_test_utils`
 
 Public symbols:
-- `ctf_estimate_cost1D` — type
-- `ctf_estimate_cost2D` — type
-- `ctf_estimate_cost4Dcont` — type
+- `ctf_abs_costs` — subroutine
+- `ctf_abs_sums` — subroutine
+- `ctf_fit_sums` — subroutine
+- `ctf_fit_terms` — subroutine
+- `ctf_grid_costs` — subroutine
 - `run_all_ctf_estimate_cost_tests` — subroutine
 - `run_all_ctf_estimate_cost_tests` — subroutine
 
 Private symbols:
 - `build_spectrum` — subroutine
-- `calc_cost2D` — function
-- `cost1D` — function
-- `cost2D` — function
-- `cost2D_wrapper` — function
-- `df_costfun` — subroutine
-- `f_costfun` — function
-- `fdf` — subroutine
-- `fdf_costfun` — subroutine
-- `fdfcurv_costfun` — subroutine
-- `fit_limits` — subroutine
-- `init1D` — subroutine
-- `init2D` — subroutine
-- `init4Dcont` — subroutine
-- `kill1D` — subroutine
-- `kill2D` — subroutine
-- `kill4Dcont` — subroutine
-- `minimize` — subroutine
-- `minimize4Dcont` — subroutine
+- `fit_terms` — subroutine
 - `set_parms` — subroutine
+- `test_block_sums` — subroutine
 - `test_cont_curvature_oracle` — subroutine
-- `test_cont_isotropic_start` — subroutine
-- `test_cont_solver_comparison` — subroutine
-- `test_de_scores` — subroutine
+- `test_cont_isotropic_terms` — subroutine
+- `test_evolution_costs` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `build_spectrum::in_fit` — function
@@ -6423,6 +6417,7 @@ Local symbols (enclosing procedure scope):
 
 Files:
 - `main/ctf/simple_ctf_estimate_fit.f90`
+- `main/ctf/simple_ctf_estimate_fit_tester.f90`
 
 Uses:
 - `cplot2d_wrapper_module`
@@ -6430,12 +6425,20 @@ Uses:
 - `simple_ctf`
 - `simple_ctf_estimate_cost`
 - `simple_image`
+- `simple_lm_solver`
+- `simple_math`
 - `simple_memoize_ft_maps`
+- `simple_opt_de`
+- `simple_opt_spec`
+- `simple_rnd`
 - `simple_starfile_wrappers`
+- `simple_test_utils`
 - `simple_timer`
 
 Public symbols:
 - `ctf_estimate_fit` — type
+- `run_all_ctf_estimate_fit_tests` — subroutine
+- `run_all_ctf_estimate_fit_tests` — subroutine
 
 Private symbols:
 - `bench_counts` — subroutine
@@ -6444,10 +6447,11 @@ Private symbols:
 - `calc_icefrac` — subroutine
 - `ctf2pspecimg` — subroutine
 - `dampen_pspec4srch` — subroutine
+- `evolve` — subroutine
 - `fit` — subroutine
 - `fit_patches` — subroutine
 - `fit_polynomial` — subroutine
-- `ft2img` — subroutine
+- `fit_rows` — subroutine
 - `gen_resmsk` — subroutine
 - `gen_roavspec1d` — subroutine
 - `gen_tiles` — subroutine
@@ -6458,18 +6462,27 @@ Private symbols:
 - `get_npatches` — function
 - `get_parms` — subroutine
 - `get_pspec` — subroutine
+- `gradient_micrograph` — subroutine
 - `kill` — subroutine
 - `mic2spec` — subroutine
 - `new` — subroutine
 - `norm_pspec` — subroutine
 - `pix2poly` — subroutine
 - `pix2polyvals` — subroutine
+- `planted_df` — function
+- `planted_errors` — subroutine
 - `plot_ctf` — subroutine
 - `poly` — function
 - `read_doc` — subroutine
-- `refine` — subroutine
+- `rows_terms` — subroutine
+- `shell_average` — subroutine
+- `shell_row` — subroutine
 - `srch` — subroutine
 - `subtr_backgr` — subroutine
+- `test_fit_any_team` — subroutine
+- `test_planted_fit` — subroutine
+- `test_shell_average_any_team` — subroutine
+- `to_row` — subroutine
 - `write_diagnostic` — subroutine
 - `write_doc` — subroutine
 
@@ -6477,13 +6490,12 @@ Local symbols (enclosing procedure scope):
 - `calc_ctfres::calc_frc` — subroutine
 - `calc_ctfres::calc_pspec_stats` — subroutine
 - `calc_ctfres::ctfres_shell` — function
-- `calc_ctfres::gen_profiles` — subroutine
-- `calc_ctfres::get_shell` — function
 - `calc_ctfres::mask_central_disc` — subroutine
 - `calc_ctfres::pix2logical` — function
 - `calc_ctfres::rank_spec` — subroutine
 - `calc_icefrac::mean_positive_amps` — function
 - `pix2polyvals::poly2val` — function
+- `shell_row::get_shell` — function
 
 ---
 ## Module: simple_ctf_estimate_iter
@@ -6497,6 +6509,7 @@ Uses:
 - `simple_ctf_estimate_fit`
 - `simple_image`
 - `simple_parameters`
+- `simple_rnd`
 
 Public symbols:
 - `ctf_estimate_iter` — type
@@ -6777,6 +6790,15 @@ Uses:
 
 Files:
 - `defs/simple_defs_hhcnn.f90`
+
+---
+## Module: simple_defs_motion
+
+Files:
+- `defs/simple_defs_motion.f90`
+
+Uses:
+- `iso_fortran_env`
 
 ---
 ## Module: simple_defs_nu_filter
@@ -7815,11 +7837,15 @@ Uses:
 - `simple_eul_prob_tab_utils`
 - `simple_gpu_device`
 - `simple_matcher_gpu_pass`
+- `simple_oris`
 - `simple_parameters`
 - `simple_polar_matching_bench`
 - `simple_polarft_calc`
 - `simple_rnd`
 - `simple_strategy2d_alloc`
+- `simple_strategy2d_greedy`
+- `simple_strategy2d_srch`
+- `simple_strategy3d_alloc`
 - `simple_test_utils`
 - `simple_type_defs`
 
@@ -7837,6 +7863,7 @@ Private symbols:
 - `harmonic_row` — function
 - `posterior_of` — subroutine
 - `set_candidate` — subroutine
+- `test_card_poses` — subroutine
 - `test_card_rows` — subroutine
 - `test_dense_batch` — subroutine
 - `test_dense_posterior_assignment` — subroutine
@@ -7848,6 +7875,7 @@ Private symbols:
 - `test_match_inactive_class` — subroutine
 - `test_match_refined_pose` — subroutine
 - `test_match_standin` — subroutine
+- `test_poses_form` — subroutine
 - `test_sparse_batch` — subroutine
 - `test_sparse_invalid_row` — subroutine
 - `test_sparse_posterior_assignment` — subroutine
@@ -8638,7 +8666,7 @@ Uses:
 - `simple_commanders_api`
 - `simple_default_clines`
 - `simple_estimate_ssnr`
-- `simple_refine3d_demand`
+- `simple_master_layout`
 - `simple_refine3d_fnames`
 
 Public symbols:
@@ -11667,110 +11695,6 @@ Local symbols (enclosing procedure scope):
 - `assert_reference_curves::shell_sum_fsc` — function
 
 ---
-## Module: simple_ft_expanded
-
-Files:
-- `main/image/simple_ft_expanded.f90`
-
-Uses:
-- `ieee_arithmetic`
-- `simple_core_module_api`
-- `simple_image`
-
-Public symbols:
-- `ft_expanded` — type
-- `ftexp_transfmat_init` — subroutine
-- `ftexp_transfmat_kill` — subroutine
-
-Private symbols:
-- `add` — subroutine
-- `add2cmat` — subroutine
-- `add_uncond` — subroutine
-- `alloc_and_calc_tmp_cmat12` — subroutine
-- `band_lims` — function
-- `copy` — subroutine
-- `corr` — function
-- `corr_fdfshifted_cost_8` — subroutine
-- `corr_gshifted_cost_8` — subroutine
-- `corr_normalize_dp` — subroutine
-- `corr_normalize_sp` — subroutine
-- `corr_shifted_cost_8` — function
-- `corr_shifted_curv_8` — subroutine
-- `corr_unnorm` — function
-- `corr_unnorm_serial` — function
-- `dealloc_tmp_cmat12` — subroutine
-- `div` — subroutine
-- `get_flims` — function
-- `get_hp_lp` — subroutine
-- `get_sumsq` — function
-- `kill` — subroutine
-- `new` — subroutine
-- `normalize_mat` — subroutine
-- `set_cmat` — subroutine
-- `shift` — subroutine
-- `shift_and_add` — subroutine
-- `subtr` — subroutine
-- `zero` — subroutine
-
----
-## Module: simple_ftexp_shsrch
-
-Files:
-- `main/image/simple_ftexp_shsrch.f90`
-
-Uses:
-- `ieee_arithmetic`
-- `simple_core_module_api`
-- `simple_ft_expanded`
-- `simple_opt_factory`
-- `simple_opt_spec`
-- `simple_optimizer`
-
-Public symbols:
-- `ftexp_shsrch` — type
-
-Private symbols:
-- `ftexp_shsrch_corr_shifted_8` — function
-- `ftexp_shsrch_cost_8` — function
-- `ftexp_shsrch_fdfcost_8` — subroutine
-- `ftexp_shsrch_fdfcurv_8` — subroutine
-- `ftexp_shsrch_gcost_8` — subroutine
-- `ftexp_shsrch_kill` — subroutine
-- `ftexp_shsrch_minimize` — function
-- `ftexp_shsrch_new` — subroutine
-- `set_shsrch_tol` — subroutine
-
----
-## Module: simple_ftexp_shsrch_tester
-
-Files:
-- `main/image/simple_ftexp_shsrch_tester.f90`
-
-Uses:
-- `ieee_arithmetic`
-- `simple_defs`
-- `simple_ft_expanded`
-- `simple_ftexp_shsrch`
-- `simple_image`
-- `simple_rnd`
-- `simple_stat`
-- `simple_test_image_fixture`
-- `simple_test_utils`
-
-Public symbols:
-- `run_all_ftexp_shsrch_tests` — subroutine
-
-Private symbols:
-- `test_complex_product_precision` — subroutine
-- `test_correlator` — subroutine
-- `test_curvature_oracle` — subroutine
-- `test_invalid_denominators` — subroutine
-- `test_norm_precision` — subroutine
-- `test_optimiser` — subroutine
-- `test_rectangular_storage` — subroutine
-- `test_undefined_pairs` — subroutine
-
----
 ## Module: simple_ftiter
 
 Files:
@@ -13913,10 +13837,25 @@ Uses:
 - `simple_winfuns`
 
 Public symbols:
+- `dampen_central_cross` — subroutine
+- `dampen_central_cross` — subroutine
+- `dose_weight_stack` — subroutine
+- `dose_weight_stack` — subroutine
+- `fft_crop_frames` — subroutine
+- `fft_crop_frames` — subroutine
+- `fft_noshift_stack` — subroutine
+- `fft_noshift_stack` — subroutine
+- `ifft_noshift_stack` — subroutine
+- `ifft_noshift_stack` — subroutine
+- `ifft_stack` — subroutine
+- `ifft_stack` — subroutine
 - `image` — type
-- `image_stack` — type
+- `shift_stack` — subroutine
+- `shift_stack` — subroutine
 - `unmemoize_mask_coords` — subroutine
 - `unmemoize_powspec_coords` — subroutine
+- `warp_stack_and_sum` — subroutine
+- `warp_stack_and_sum` — subroutine
 - `window_inside` — function
 
 Private symbols:
@@ -14208,6 +14147,7 @@ Private symbols:
 - `get_spat_freq` — function
 - `get_sum_int` — function
 - `get_sum_int` — function
+- `gg_dose_weights` — subroutine
 - `gradients_magnitude` — subroutine
 - `gradients_magnitude` — subroutine
 - `guinier` — function
@@ -14519,6 +14459,7 @@ Private symbols:
 - `shift2Dserial_into` — subroutine
 - `shift_phorig` — subroutine
 - `shift_phorig` — subroutine
+- `shift_plane` — subroutine
 - `skew` — function
 - `skew` — function
 - `snr` — function
@@ -14579,14 +14520,8 @@ Private symbols:
 - `variance` — function
 - `vis` — subroutine
 - `vis` — subroutine
-- `warp_frames_and_sum` — subroutine
-- `warp_frames_and_sum` — subroutine
-- `weighted_sqsum` — function
-- `weighted_sqsum` — function
 - `weighted_subtr_corr` — subroutine
 - `weighted_subtr_corr` — subroutine
-- `weighted_subtr_sqsum` — function
-- `weighted_subtr_sqsum` — function
 - `win2arr` — function
 - `win2arr` — function
 - `win2arr_rad` — subroutine
@@ -14625,7 +14560,7 @@ Local symbols (enclosing procedure scope):
 - `new::zero_buffer` — subroutine
 - `NLmean2D::reflect_ind` — function
 - `nu_objective::squared_loss_scaled` — function
-- `warp_frames_and_sum::interp_bilin` — function
+- `warp_stack_and_sum::interp_bilin` — function
 - `zero_background::add_edge` — subroutine
 - `zero_background::edge_median` — function
 - `zero_background::set_face_indices` — subroutine
@@ -16100,6 +16035,7 @@ Uses:
 
 Public symbols:
 - `master_threads` — function
+- `plan_in_process` — subroutine
 - `ptcl_buffer_budget` — function
 - `ptcl_buffer_share` — function
 - `ptcl_store_budget` — function
@@ -16195,9 +16131,11 @@ Uses:
 - `simple_polarft_calc`
 - `simple_strategy2d_alloc`
 - `simple_strategy3d_alloc`
+- `simple_type_defs`
 
 Public symbols:
 - `matcher_gpu_pass` — type
+- `poses2D_form` — function
 
 Private symbols:
 - `cut_batch` — subroutine
@@ -16221,6 +16159,7 @@ Private symbols:
 - `rows_batch` — type
 - `rows_gather` — subroutine
 - `score_inpl_rows2D` — subroutine
+- `score_poses2D` — subroutine
 - `score_rows` — subroutine
 - `score_rows2D` — subroutine
 - `score_start_poses2D` — subroutine
@@ -16306,6 +16245,7 @@ Uses:
 Public symbols:
 - `matcher_batch_capacity` — function
 - `matcher_block_kernel_bytes` — function
+- `matcher_block_work` — function
 - `matcher_card_batch` — function
 - `matcher_card_most` — function
 - `matcher_cut_batch` — function
@@ -16596,10 +16536,12 @@ Public symbols:
 - `lcm` — function
 - `mode` — subroutine
 - `nextPow2` — function
+- `nsum_blocks` — function
 - `otsu_binarize` — subroutine
 - `otsu_mask` — subroutine
 - `otsu_thresh` — subroutine
-- `parabolic_peak_offset` — function
+- `parabolic_peak_offset_dp` — function
+- `parabolic_peak_offset_sp` — function
 - `pixels_dist_int` — function
 - `pixels_dist_real` — function
 - `put_last` — subroutine
@@ -16614,6 +16556,7 @@ Public symbols:
 - `shft` — subroutine
 - `sinc` — function
 - `sortmeans` — subroutine
+- `sum_block_range` — subroutine
 - `sum_compensated` — function
 - `vis_2Dinteger_mat` — subroutine
 - `vis_2Dreal_mat` — subroutine
@@ -16697,6 +16640,7 @@ Public symbols:
 Private symbols:
 - `test_compensated_sums` — subroutine
 - `test_exp_neg_array` — subroutine
+- `test_sum_blocks` — subroutine
 
 ---
 ## Module: simple_memoize_ft_maps
@@ -16958,86 +16902,107 @@ Public symbols:
 - `molecule_data` — type
 
 ---
-## Module: simple_motion_align_hybrid
+## Module: simple_motion_align_batch
 
 Files:
-- `main/motion/simple_motion_align_hybrid.f90`
+- `main/motion/simple_motion_align_batch.f90`
+- `main/motion/simple_motion_align_batch_kernels.f90`
+- `main/motion/simple_motion_align_batch_tester.f90`
 
 Uses:
 - `ieee_arithmetic`
-- `simple_core_module_api`
-- `simple_ft_expanded`
-- `simple_ftexp_shsrch`
+- `iso_fortran_env`
+- `simple_defs`
+- `simple_defs_motion`
+- `simple_error`
+- `simple_ftiter`
 - `simple_image`
+- `simple_linalg`
+- `simple_lm_solver`
+- `simple_magic_boxes`
 - `simple_math`
+- `simple_math_ft`
 - `simple_motion_correct_utils`
 - `simple_parameters`
-- `simple_timer`
-
-Public symbols:
-- `motion_align_hybrid` — type
-
-Private symbols:
-- `align` — subroutine
-- `align_corr` — subroutine
-- `align_dcorr` — subroutine
-- `align_discrete` — subroutine
-- `calc_shifts` — subroutine
-- `dealloc_ftexps` — subroutine
-- `dealloc_images` — subroutine
-- `fit_polynomial` — subroutine
-- `get_corr` — function
-- `get_corrs` — subroutine
-- `get_niters` — function
-- `get_opt_shifts` — subroutine
-- `get_shifts_toplot` — subroutine
-- `get_step_seconds` — function
-- `get_weights` — subroutine
-- `init_ftexps` — subroutine
-- `init_images` — subroutine
-- `is_fitshifts` — function
-- `kill` — subroutine
-- `new` — subroutine
-- `poly` — function
-- `polynomial2shift` — subroutine
-- `recenter_shifts` — subroutine
-- `refine` — subroutine
-- `set_bfactor` — subroutine
-- `set_fitshifts` — subroutine
-- `set_fixed_frame` — subroutine
-- `set_rand_init_shifts` — subroutine
-- `set_reslims` — subroutine
-- `set_shsrch_tol` — subroutine
-- `set_trs` — subroutine
-- `set_weights` — subroutine
-
-Local symbols (enclosing procedure scope):
-- `polynomial2shift::poly2val` — function
-
----
-## Module: simple_motion_align_hybrid_tester
-
-Files:
-- `main/motion/simple_motion_align_hybrid_tester.f90`
-
-Uses:
-- `ieee_arithmetic`
-- `simple_ft_expanded`
-- `simple_image`
-- `simple_motion_align_hybrid`
-- `simple_parameters`
+- `simple_rnd`
+- `simple_stat`
+- `simple_test_motion_fixture`
 - `simple_test_utils`
+- `simple_timer`
 - `simple_type_defs`
 
 Public symbols:
-- `run_all_motion_align_hybrid_tests` — subroutine
+- `motion_align_batch` — type
+- `run_all_motion_align_batch_tests` — subroutine
+- `run_all_motion_align_batch_tests` — subroutine
 
 Private symbols:
-- `test_crop_units` — subroutine
-- `test_fitting_frame_threshold` — subroutine
-- `test_rectangular_tracks` — subroutine
-- `test_search_edges` — subroutine
-- `test_undefined_energy_tracks` — subroutine
+- `align_batches` — subroutine
+- `align_continuous` — subroutine
+- `align_discrete` — subroutine
+- `align_frames` — subroutine
+- `align_spectra` — subroutine
+- `all_components` — subroutine
+- `all_components` — subroutine
+- `alloc_batch` — subroutine
+- `band_list` — type
+- `dealloc_batch` — subroutine
+- `drifting_scene` — subroutine
+- `fill_rows` — subroutine
+- `fit_track` — subroutine
+- `fixture_params` — subroutine
+- `gather_windows` — subroutine
+- `get_corr` — function
+- `get_counts` — function
+- `get_shifts` — subroutine
+- `get_step_seconds` — function
+- `get_weights` — subroutine
+- `kill` — subroutine
+- `make_band` — subroutine
+- `make_band` — subroutine
+- `map_peak` — subroutine
+- `map_peak` — subroutine
+- `map_spectrum` — subroutine
+- `new` — subroutine
+- `poly` — function
+- `recenter` — subroutine
+- `row_corr_spectrum` — subroutine
+- `row_corr_spectrum` — subroutine
+- `row_energies` — subroutine
+- `row_energies` — subroutine
+- `row_major_curv` — subroutine
+- `row_major_curv` — subroutine
+- `row_norm` — subroutine
+- `row_shift_terms` — subroutine
+- `row_shift_terms` — subroutine
+- `set_bands` — subroutine
+- `set_crop` — subroutine
+- `shift_row` — subroutine
+- `shift_row` — subroutine
+- `shift_rows` — subroutine
+- `solver_terms` — subroutine
+- `start_shifts` — subroutine
+- `sum_refs` — subroutine
+- `test_batch_sizes` — subroutine
+- `test_far_starts` — subroutine
+- `test_frame_at_rest` — subroutine
+- `test_leave_one_out` — subroutine
+- `test_map_peak` — subroutine
+- `test_planted_tracks` — subroutine
+- `test_row_weights` — subroutine
+- `test_rows_against_dft` — subroutine
+- `test_shift_sign` — subroutine
+- `test_shift_terms` — subroutine
+- `test_solve_begun_again` — subroutine
+- `test_start_shift_draws` — subroutine
+- `test_undefined_energies` — subroutine
+- `test_zero_motion` — subroutine
+- `track_rmsd` — function
+
+Local symbols (enclosing procedure scope):
+- `test_shift_terms::corr_sum` — function
+- `test_solve_begun_again::solve` — subroutine
+- `test_solve_begun_again::terms` — subroutine
 
 ---
 ## Module: simple_motion_align_nano
@@ -17075,40 +17040,22 @@ Private symbols:
 
 Files:
 - `main/motion/simple_motion_correct.f90`
+- `main/motion/simple_motion_correct_tester.f90`
 
 Uses:
-- `ieee_arithmetic`
-- `simple_bench_io`
 - `simple_core_module_api`
-- `simple_eer_factory`
-- `simple_ft_expanded`
 - `simple_image`
-- `simple_motion_align_hybrid`
-- `simple_motion_correct_utils`
-- `simple_motion_model`
-- `simple_motion_patched`
-- `simple_parameters`
+- `simple_rnd`
+- `simple_test_utils`
 
 Public symbols:
-- `motion_correct_bench_context` — subroutine
-- `motion_correct_bench_threads` — subroutine
-- `motion_correct_bench_timings` — subroutine
-- `motion_correct_calc_bid` — subroutine
-- `motion_correct_iso` — subroutine
-- `motion_correct_iso_calc_sums` — subroutine
-- `motion_correct_iso_kill` — subroutine
-- `motion_correct_iso_shift_frames` — subroutine
-- `motion_correct_kill_common` — subroutine
+- `cure_outliers` — subroutine
 - `motion_correct_mic2spec` — subroutine
-- `motion_correct_patched` — subroutine
-- `motion_correct_patched_calc_sums` — subroutine
-- `motion_correct_patched_kill` — subroutine
-- `motion_correct_write_docs` — subroutine
+- `run_all_motion_correct_tests` — subroutine
+- `run_all_motion_correct_tests` — subroutine
 
 Private symbols:
-- `cure_outliers` — subroutine
-- `motion_correct_init` — subroutine
-- `reset_bench` — subroutine
+- `test_tile_spectra_any_team` — subroutine
 
 ---
 ## Module: simple_motion_correct_iter
@@ -17122,6 +17069,7 @@ Uses:
 - `simple_core_module_api`
 - `simple_image`
 - `simple_motion_correct`
+- `simple_movie_stack`
 - `simple_parameters`
 - `simple_stackops`
 
@@ -17135,6 +17083,33 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `iterate::write_bench` — subroutine
+
+---
+## Module: simple_motion_correct_iter_tester
+
+Files:
+- `main/motion/simple_motion_correct_iter_tester.f90`
+
+Uses:
+- `simple_cmdline`
+- `simple_image`
+- `simple_motion_correct_iter`
+- `simple_motion_model`
+- `simple_ori`
+- `simple_parameters`
+- `simple_string`
+- `simple_syslib`
+- `simple_test_utils`
+- `simple_type_defs`
+
+Public symbols:
+- `run_all_motion_correct_iter_tests` — subroutine
+
+Private symbols:
+- `corrected` — subroutine
+- `test_patch_decisions` — subroutine
+- `test_time_series_window` — subroutine
+- `write_movie` — subroutine
 
 ---
 ## Module: simple_motion_correct_strategy
@@ -17194,6 +17169,7 @@ Public symbols:
 - `correct_gain` — subroutine
 - `eer_scale_movie_convention` — subroutine
 - `flip_gain` — subroutine
+- `motion_align_row_weights` — subroutine
 - `motion_align_weights` — subroutine
 - `patch_poly` — function
 - `pix2polycoords` — function
@@ -17275,7 +17251,6 @@ Files:
 Uses:
 - `iso_fortran_env`
 - `simple_core_module_api`
-- `simple_image`
 - `simple_motion_correct_utils`
 - `simple_parameters`
 - `simple_starfile_wrappers`
@@ -17349,16 +17324,11 @@ Files:
 Uses:
 - `cplot2d_wrapper_module`
 - `simple_core_module_api`
-- `simple_ft_expanded`
 - `simple_image`
-- `simple_motion_align_hybrid`
+- `simple_motion_align_batch`
 - `simple_motion_correct_utils`
-- `simple_opt_factory`
-- `simple_opt_lbfgsb`
-- `simple_opt_spec`
-- `simple_optimizer`
 - `simple_parameters`
-- `simple_timer`
+- `simple_rnd`
 
 Public symbols:
 - `motion_patched` — type
@@ -17371,7 +17341,6 @@ Private symbols:
 - `det_shifts` — subroutine
 - `fit_polynomial` — subroutine
 - `gen_micrograph` — subroutine
-- `gen_patch` — subroutine
 - `get_local_shift` — subroutine
 - `get_poly4star` — subroutine
 - `get_poly_coeffs` — subroutine
@@ -17387,6 +17356,104 @@ Private symbols:
 - `set_nframes` — subroutine
 - `set_poly_coeffs` — subroutine
 - `set_size_frames_ref` — subroutine
+
+---
+## Module: simple_motion_patched_tester
+
+Files:
+- `main/motion/simple_motion_patched_tester.f90`
+
+Uses:
+- `simple_defs`
+- `simple_motion_correct_utils`
+- `simple_motion_patched`
+- `simple_parameters`
+- `simple_rnd`
+- `simple_string`
+- `simple_syslib`
+- `simple_test_motion_fixture`
+- `simple_test_utils`
+- `simple_type_defs`
+
+Public symbols:
+- `run_all_motion_patched_tests` — subroutine
+
+Private symbols:
+- `test_planted_field` — subroutine
+
+---
+## Module: simple_movie_stack
+
+Files:
+- `main/motion/simple_movie_stack.f90`
+- `main/motion/simple_movie_stack_tester.f90`
+
+Uses:
+- `ieee_arithmetic`
+- `iso_fortran_env`
+- `simple_defs`
+- `simple_defs_motion`
+- `simple_eer_factory`
+- `simple_error`
+- `simple_fileio`
+- `simple_image`
+- `simple_imghead`
+- `simple_is_check_assert`
+- `simple_math`
+- `simple_motion_align_batch`
+- `simple_motion_correct`
+- `simple_motion_correct_utils`
+- `simple_motion_model`
+- `simple_motion_patched`
+- `simple_parameters`
+- `simple_rnd`
+- `simple_stat`
+- `simple_string`
+- `simple_string_utils`
+- `simple_syslib`
+- `simple_test_motion_fixture`
+- `simple_test_utils`
+- `simple_timer`
+- `simple_type_defs`
+
+Public symbols:
+- `movie_stack` — type
+- `run_all_movie_stack_tests` — subroutine
+- `run_all_movie_stack_tests` — subroutine
+
+Private symbols:
+- `align` — subroutine
+- `align_patches` — subroutine
+- `dose_weight` — function
+- `fixture_params` — subroutine
+- `get_patch_bid` — function
+- `get_smpd` — function
+- `kill` — subroutine
+- `movie_bench` — type
+- `new` — subroutine
+- `plain_sum` — subroutine
+- `reduce` — subroutine
+- `shift_frames` — subroutine
+- `sum_shifted` — subroutine
+- `sum_spectra` — subroutine
+- `sum_warped` — subroutine
+- `test_any_team` — subroutine
+- `test_constant_frames` — subroutine
+- `test_drift_removed` — subroutine
+- `test_field_control` — subroutine
+- `test_reduction` — subroutine
+- `test_repair_draws` — subroutine
+- `test_whole_frame_sampling` — subroutine
+- `write_bench_context` — subroutine
+- `write_bench_patch_steps` — subroutine
+- `write_bench_timings` — subroutine
+- `write_model` — subroutine
+- `write_movie` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `test_field_control::bare_stack` — subroutine
+- `test_field_control::wave` — function
+- `test_repair_draws::prepared` — subroutine
 
 ---
 ## Module: simple_mrc_validate_tester
@@ -18340,14 +18407,21 @@ Uses:
 - `simple_core_module_api`
 - `simple_opt_spec`
 - `simple_optimizer`
+- `simple_rnd`
 
 Public symbols:
 - `opt_de` — type
 
 Private symbols:
+- `advance` — function
+- `begin` — subroutine
 - `de_minimize` — subroutine
+- `draw` — function
+- `draw_int` — function
+- `get_best` — subroutine
 - `kill_de` — subroutine
 - `new_de` — subroutine
+- `supply` — subroutine
 
 ---
 ## Module: simple_opt_factory
@@ -18502,6 +18576,7 @@ Files:
 
 Uses:
 - `simple_core_module_api`
+- `simple_rnd`
 
 Public symbols:
 - `costfun` — function
@@ -18567,10 +18642,12 @@ Uses:
 - `ieee_arithmetic`
 - `simple_defs`
 - `simple_lm_solver`
+- `simple_opt_de`
 - `simple_opt_factory`
 - `simple_opt_spec`
 - `simple_optimizer`
 - `simple_pcg_solver`
+- `simple_rnd`
 - `simple_string_utils`
 - `simple_test_utils`
 
@@ -18592,6 +18669,7 @@ Private symbols:
 - `dircost` — function
 - `dircost_grad` — subroutine
 - `eval_recorder` — type
+- `l1cost` — function
 - `lm_recorder` — type
 - `lsq_terms` — subroutine
 - `moving_callback` — subroutine
@@ -18612,8 +18690,10 @@ Private symbols:
 - `rosenbrock_grad` — subroutine
 - `run_moving` — subroutine
 - `set_spd_operator` — subroutine
+- `test_de_lockstep` — subroutine
 - `test_de_npop` — subroutine
 - `test_de_quadratic` — subroutine
+- `test_de_stream_draws` — subroutine
 - `test_lbfgsb_bounded` — subroutine
 - `test_lbfgsb_direction` — subroutine
 - `test_lbfgsb_quadratic` — subroutine
@@ -19762,6 +19842,7 @@ Private symbols:
 - `test_suite_binding` — subroutine
 - `test_ui_keys_bound` — subroutine
 - `test_worker_project_recorded` — subroutine
+- `test_workflow_crop` — subroutine
 - `test_write_protected_project` — subroutine
 - `test_yes_no_refused` — subroutine
 
@@ -20705,10 +20786,14 @@ Files:
 - `main/pftc/simple_pftc_view_device.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_gpu_array_device`
 
 Public symbols:
 - `pftc_view_device` — type
+- `view_ptcls_bytes` — function
+- `view_ref_window` — function
+- `view_refs_bytes` — function
 
 Private symbols:
 - `check_refs_port` — subroutine
@@ -23354,6 +23439,7 @@ Files:
 - `main/image/simple_ptcl_prep_device_tester.f90`
 
 Uses:
+- `iso_c_binding`
 - `iso_fortran_env`
 - `simple_cartesian_fourier`
 - `simple_compute_route`
@@ -23385,6 +23471,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `test_device::test_spectra_route` — subroutine
+- `test_device::worst_crop` — function
 
 ---
 ## Module: simple_ptcl_sieve
@@ -23710,12 +23797,14 @@ Private symbols:
 - `slot_bytes` — function
 - `slots_for` — function
 - `test_both_regions` — subroutine
+- `test_host_takes_a_devices` — subroutine
 - `test_particles_that_sit_out` — subroutine
 - `test_preparation_from_spectra` — subroutine
 - `test_refusal_and_bytes` — subroutine
 - `test_route_that_asks` — subroutine
 - `test_sample_that_varies` — subroutine
 - `test_what_is_kept` — subroutine
+- `turn_origin` — subroutine
 - `used_bytes` — function
 - `write_bytes` — subroutine
 
@@ -23725,6 +23814,9 @@ Local symbols (enclosing procedure scope):
 - `begin::waits` — function
 - `test_both_regions::fill_image` — subroutine
 - `test_both_regions::value_of` — function
+- `test_host_takes_a_devices::host_transform` — subroutine
+- `test_host_takes_a_devices::largest_gap` — function
+- `test_host_takes_a_devices::transform_about_corner` — function
 - `test_particles_that_sit_out::pass` — subroutine
 - `test_preparation_from_spectra::prepare_one` — subroutine
 - `test_what_is_kept::check_content` — subroutine
@@ -24009,6 +24101,7 @@ Public symbols:
 Private symbols:
 - `active_counts` — function
 - `command_lanes` — function
+- `cut_parts` — subroutine
 - `dealt_lanes` — function
 - `diagnose_parallelism` — subroutine
 - `divided_cores` — function
@@ -24042,6 +24135,7 @@ Private symbols:
 - `takes_lanes` — function
 - `test_active_balanced_qsys_parts` — subroutine
 - `test_active_balanced_split` — subroutine
+- `test_cut_parts` — subroutine
 - `test_forget_warmup_envs` — subroutine
 - `test_installation_path_policy` — subroutine
 - `test_missing_project_scheduler` — subroutine
@@ -24499,6 +24593,7 @@ Public symbols:
 - `resident_job_allocation` — function
 - `resident_job_exchange` — function
 - `resident_job_handler` — subroutine
+- `resident_job_times` — subroutine
 - `resident_rest_handler` — subroutine
 
 Private symbols:
@@ -24938,8 +25033,10 @@ Uses:
 - `simple_parameters`
 - `simple_part_exchange`
 - `simple_qsys_env`
+- `simple_qsys_lanes`
 - `simple_rec3d_exec`
 - `simple_rec3d_master`
+- `simple_refine3d_demand`
 - `simple_refine3d_fnames`
 - `simple_state_weight_set`
 
@@ -25099,6 +25196,7 @@ Uses:
 - `simple_rec3d_exec`
 - `simple_rec3d_service`
 - `simple_reconstructor`
+- `simple_resource_plan`
 - `simple_rnd`
 - `simple_test_utils`
 - `simple_type_defs`
@@ -26331,10 +26429,12 @@ Uses:
 - `simple_part_layout`
 - `simple_pcg_solver`
 - `simple_pftc_device`
+- `simple_pftc_view_device`
 - `simple_polarft_calc`
 - `simple_projector_device`
 - `simple_ptcl_prep_device`
 - `simple_ptcl_spectra`
+- `simple_qsys_lanes`
 - `simple_rec3d_exec`
 - `simple_rec_device`
 - `simple_rec_device_factory`
@@ -26885,6 +26985,7 @@ Private symbols:
 - `plot_refine3D_state_fsc` — subroutine
 - `prep_tail_interface` — subroutine
 - `refine3D_bench_state` — type
+- `refine3D_run_bench` — type
 - `refresh_matching_lp_from_project` — subroutine
 - `refresh_resolution_fields_from_fsc` — subroutine
 - `register_iteration_maps` — subroutine
@@ -27160,6 +27261,7 @@ Private symbols:
 - `test_given_team` — subroutine
 - `test_lane_assembly_charge` — subroutine
 - `test_master_layout` — subroutine
+- `test_match_held_in_cap` — subroutine
 - `test_match_work_cap` — subroutine
 - `test_model_cube_fit` — subroutine
 - `test_nu_bank_fit` — subroutine
@@ -27186,6 +27288,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `test_flex_rounds::up64` — function
+- `test_match_held_in_cap::block_work` — subroutine
 - `test_match_work_cap::part_terms` — subroutine
 - `test_match_work_cap::whole_work` — function
 - `test_planned_children::reached_blocks` — function
@@ -27253,11 +27356,14 @@ Public symbols:
 - `rnd_key_lanes` — function
 - `rnd_keyed` — function
 - `rnd_keyed_bits` — function
+- `rnd_keyed_gasdev` — function
 - `rnd_keyed_int` — function
 - `rnd_keyed_partial_shuffle` — subroutine
+- `rnd_lane` — function
 - `rnd_run_seed` — function
 - `rnd_scope` — function
 - `rnd_scope_key` — function
+- `rnd_seed_if_given` — function
 - `run_all_rnd_tests` — subroutine
 - `run_all_rnd_tests` — subroutine
 - `seed_rnd` — subroutine
@@ -27288,6 +27394,7 @@ Private symbols:
 - `test_gasdev_rejection_boundary` — subroutine
 - `test_global_seed` — subroutine
 - `test_irnd_uni` — subroutine
+- `test_keyed_gasdev` — subroutine
 - `test_keyed_int` — subroutine
 - `test_keyed_mapping` — subroutine
 - `test_keyed_order` — subroutine
@@ -27299,6 +27406,7 @@ Private symbols:
 - `test_partial_shuffle` — subroutine
 - `test_poisson` — subroutine
 - `test_rnd_state_restore` — subroutine
+- `test_seed_if_given` — subroutine
 - `test_shuffle` — subroutine
 - `test_unset_run_seed` — subroutine
 - `vec_key` — function
@@ -27674,6 +27782,7 @@ Uses:
 - `simple_calc_pspec_strategy`
 - `simple_commanders_api`
 - `simple_default_clines`
+- `simple_master_layout`
 - `simple_sigma2_files`
 
 Public symbols:
@@ -28353,9 +28462,9 @@ Uses:
 - `simple_defs_solve3d`
 - `simple_final_halfmaps`
 - `simple_halfmap_diagnostics`
+- `simple_master_layout`
 - `simple_matcher_refvol_utils`
 - `simple_parameters`
-- `simple_refine3d_demand`
 - `simple_refine3d_fnames`
 - `simple_refine3d_provenance`
 - `simple_sigma2_bootstrap`
@@ -28415,6 +28524,8 @@ Public symbols:
 - `solve3D_lpstop_ini3D` — function
 - `solve3D_lpsymsrch_lb` — function
 - `solve3D_lpsymsrch_lb` — function
+- `solve3D_neigh_stage` — function
+- `solve3D_neigh_stage` — function
 - `solve3D_nsample_default` — function
 - `solve3D_nsample_default` — function
 - `solve3D_nstages` — function
@@ -28813,6 +28924,7 @@ Private symbols:
 - `read_mic_range` — subroutine
 - `stack_adder` — type
 - `test_map_cls3D_states2ptcls` — subroutine
+- `test_map_ptcls_state_to_cls` — subroutine
 - `test_merge_state_rows` — subroutine
 - `test_odd_box_refused` — subroutine
 - `test_partial_docs_merge` — subroutine
@@ -29639,6 +29751,7 @@ Public symbols:
 Private symbols:
 - `test_calc_stats` — subroutine
 - `test_conv2rank_weights` — subroutine
+- `test_corrs2weights_any_team` — subroutine
 - `test_corrs2weights_corrw` — subroutine
 - `test_corrs2weights_other_criteria` — subroutine
 - `test_logsumexp` — subroutine
@@ -29885,6 +29998,7 @@ Files:
 
 Uses:
 - `simple_builder`
+- `simple_eul_prob_tab_utils`
 - `simple_oris`
 - `simple_parameters`
 - `simple_pftc_srch_api`
@@ -29896,6 +30010,7 @@ Public symbols:
 - `strategy2D_greedy` — type
 
 Private symbols:
+- `commit_batch_pose` — subroutine
 - `kill_greedy` — subroutine
 - `new_greedy` — subroutine
 - `srch_greedy` — subroutine
@@ -30019,6 +30134,7 @@ Uses:
 - `simple_strategy2d_snhc_smpl_many`
 - `simple_strategy2d_srch`
 - `simple_strategy2d_tseries`
+- `simple_strategy3d_alloc`
 - `simple_syslib`
 
 Public symbols:
@@ -30163,6 +30279,7 @@ Uses:
 - `simple_pftc_srch_api`
 - `simple_shiftmap_srch`
 - `simple_strategy2d_alloc`
+- `simple_strategy3d_alloc`
 
 Public symbols:
 - `strategy2D_spec` — type
@@ -30170,7 +30287,9 @@ Public symbols:
 
 Private symbols:
 - `assign_ori` — subroutine
+- `batch_pose` — subroutine
 - `card_row` — function
+- `has_pose` — function
 - `inpl_srch` — subroutine
 - `inpl_srch_first` — subroutine
 - `inpl_srch_peaks` — subroutine
@@ -30347,14 +30466,12 @@ Uses:
 - `ieee_arithmetic`
 - `simple_atoms`
 - `simple_builder`
-- `simple_cartesian_fourier`
 - `simple_cartft_calc`
 - `simple_cartft_pose_opt`
 - `simple_cmdline`
 - `simple_commanders_sim`
 - `simple_defs`
 - `simple_error`
-- `simple_estimate_ssnr`
 - `simple_image`
 - `simple_imghead`
 - `simple_matcher_2dprep`
@@ -30364,7 +30481,6 @@ Uses:
 - `simple_ori_utils`
 - `simple_oris`
 - `simple_parameters`
-- `simple_reconstructor`
 - `simple_stat`
 - `simple_strategy3d`
 - `simple_strategy3d_cont`
@@ -30385,7 +30501,6 @@ Private symbols:
 - `active_upper_shell` — function
 - `assert_pose_improvement` — subroutine
 - `case_label` — function
-- `centered_array_correlation` — function
 - `cleanup_1jyx_fixture` — subroutine
 - `estimate_noise_model` — subroutine
 - `kill_work_images` — subroutine
@@ -30393,13 +30508,9 @@ Private symbols:
 - `memoize_mask_coords_of_box` — subroutine
 - `new_work_images` — subroutine
 - `prepare_particle` — subroutine
-- `reconstruct_and_score` — subroutine
 - `refine_all_particles` — subroutine
 - `rotation_distance` — function
-- `run_pose_cont_1jyx_reconstruction` — subroutine
-
-Local symbols (enclosing procedure scope):
-- `reconstruct_and_score::solve_arm` — subroutine
+- `run_pose_cont_1jyx_recovery` — subroutine
 
 ---
 ## Module: simple_strategy3D_cont_tester
@@ -32798,6 +32909,7 @@ Private symbols:
 - `to_char_range` — function
 - `to_dble` — function
 - `to_fnv1a_hash64` — function
+- `to_fnv1a_int64` — function
 - `to_int` — function
 - `to_real` — function
 - `to_static_full` — subroutine
@@ -33774,6 +33886,30 @@ Private symbols:
 - `read_molecule_pdb` — function
 
 ---
+## Module: simple_test_motion_fixture
+
+Files:
+- `main/commanders/test/simple_test_motion_fixture.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_defs`
+- `simple_image`
+
+Public symbols:
+- `dft_component` — function
+- `motion_scene` — type
+- `planted_field` — function
+- `spectra_of` — subroutine
+
+Private symbols:
+- `frame` — subroutine
+- `gauss` — function
+- `kill` — subroutine
+- `new` — subroutine
+- `uniform` — function
+
+---
 ## Module: simple_test_nano_density_fixture
 
 Files:
@@ -34177,6 +34313,7 @@ Files:
 Uses:
 - `ieee_arithmetic`
 - `simple_defs`
+- `simple_defs_consensus`
 - `simple_defs_fname`
 - `simple_defs_fsc`
 - `simple_defs_solve3d`
@@ -34191,7 +34328,9 @@ Uses:
 - `simple_linalg`
 - `simple_math_ft`
 - `simple_ori`
+- `simple_ori_utils`
 - `simple_oris`
+- `simple_ptcl_consensus`
 - `simple_rnd`
 - `simple_srch_sort_loc`
 - `simple_stat`
@@ -34208,6 +34347,8 @@ Public symbols:
 - `add_gaussian_blob` — subroutine
 - `adjusted_rand_index` — function
 - `axis_operator` — function
+- `canonical_frame` — function
+- `canonical_poses` — subroutine
 - `carry_pose` — subroutine
 - `collapsed_accuracy` — function
 - `compare_to_truth` — subroutine
@@ -34216,6 +34357,7 @@ Public symbols:
 - `farthest_truth_error` — function
 - `final_record_field` — function
 - `finite_min` — function
+- `frame_difference` — function
 - `group_errors` — function
 - `group_operators` — function
 - `mapped_accuracy` — function
@@ -34225,11 +34367,17 @@ Public symbols:
 - `offdiag` — function
 - `pair_pose_error` — function
 - `population_errors` — function
+- `pose_limits` — type
+- `pose_state_mapping` — subroutine
 - `published_final_fsc_matches` — function
+- `registered_poses` — subroutine
+- `report_registered_poses` — subroutine
+- `report_truth_poses` — subroutine
 - `rot_angle` — function
 - `state_recalls` — function
 - `sym_pair_pose_error` — function
 - `validate_reconstructed_volume` — subroutine
+- `volume_geometry_matches` — function
 
 Private symbols:
 - `confusion` — function
@@ -34240,7 +34388,9 @@ Local symbols (enclosing procedure scope):
 - `match_maps::try` — subroutine
 - `match_states::try` — subroutine
 - `published_final_fsc_matches::shell_sum_fsc` — function
-- `validate_reconstructed_volume::geometry_matches` — function
+- `report_registered_poses::measure_controls` — subroutine
+- `report_registered_poses::report_angles` — subroutine
+- `report_truth_poses::summarise` — subroutine
 
 ---
 ## Module: simple_test_truth_metrics_tester
@@ -34251,6 +34401,7 @@ Files:
 Uses:
 - `ieee_arithmetic`
 - `simple_defs`
+- `simple_defs_consensus`
 - `simple_image`
 - `simple_ori`
 - `simple_ori_utils`
@@ -34271,9 +34422,11 @@ Public symbols:
 
 Private symbols:
 - `blob_volume` — subroutine
+- `check_fixed_frame_drift` — subroutine
 - `proj_corr` — function
 - `project` — subroutine
 - `test_ari` — subroutine
+- `test_canonical_frame` — subroutine
 - `test_discrimination` — subroutine
 - `test_docking_frame` — subroutine
 - `test_frame_rule` — subroutine
@@ -34282,6 +34435,8 @@ Private symbols:
 - `test_matching` — subroutine
 - `test_nonfinite` — subroutine
 - `test_null` — subroutine
+- `test_pose_state_mapping` — subroutine
+- `test_registered_poses` — subroutine
 - `test_sym_pair_pose_error` — subroutine
 
 ---
@@ -35726,6 +35881,8 @@ Uses:
 
 Public symbols:
 - `fill_symaxis_candidates` — subroutine
+- `run_all_volpft_symsrch_lib_tests` — subroutine
+- `run_all_volpft_symsrch_lib_tests` — subroutine
 - `run_all_volpft_symsrch_tests` — subroutine
 - `run_all_volpft_symsrch_tests` — subroutine
 - `volpft_srch4symaxis` — subroutine

@@ -1,11 +1,12 @@
 !@descr: iterator for motion_correct
 module simple_motion_correct_iter
 use simple_core_module_api
-use simple_image,      only: image
-use simple_cmdline,    only: cmdline
-use simple_parameters, only: parameters
-use simple_stackops,   only: frameavg_stack
-use simple_motion_correct
+use simple_image,          only: image
+use simple_cmdline,        only: cmdline
+use simple_parameters,     only: parameters
+use simple_stackops,       only: frameavg_stack
+use simple_motion_correct, only: motion_correct_mic2spec
+use simple_movie_stack,    only: movie_stack
 implicit none
 
 public :: motion_correct_iter
@@ -15,17 +16,18 @@ private
 real,             parameter :: PATCH_FIT_THRESHOLD = 4.0 ! threshold for polynomial fitting in pixels
 real,             parameter :: SMPD4VIZ_NANO       = 0.9
 character(len=*), parameter :: speckind            = 'sqrt'
-real :: effective_patch_fit_threshold = PATCH_FIT_THRESHOLD
 
 type :: motion_correct_iter
     private
     ! these image objects are part of the instance to avoid excessive memory re-allocations
-    type(image)  :: moviesum, moviesum_corrected
-    type(image)  :: moviesum_ctf, pspec_sum, pspec_ctf, img_jpg
-    type(image)  :: pspec_half_n_half, thumbnail
+    type(image)                     :: moviesum, moviesum_corrected
+    type(image)                     :: moviesum_ctf, pspec_sum, pspec_ctf, img_jpg
+    type(image)                     :: pspec_half_n_half, thumbnail
     ! these strings are part of the instance for reporting purposes
-    type(string) :: moviename, moviename_intg
-    type(string) :: moviename_forctf, moviename_thumb
+    type(string)                    :: moviename, moviename_intg
+    type(string)                    :: moviename_forctf, moviename_thumb
+    ! the movie being corrected, from its reading to its sums
+    class(movie_stack), allocatable :: movie
   contains
     procedure :: iterate
     procedure :: get_moviename
@@ -43,12 +45,12 @@ contains
         class(string),              intent(in)    :: moviename, fbody, dir_out
         class(string),    optional, intent(in)    :: gainref_fname
         character(len=*), optional, intent(in)    :: tseries
-        type(string)            :: fbody_here, ext, star_fname, model_fname
-        real                    :: goodnessoffit(2), scale, bfac_here, bid
+        type(string)            :: fbody_here, ext, star_fname, model_fname, shift_fname
+        real                    :: goodnessoffit(2), scale, bfac_here, bid, fit_threshold
         integer                 :: ldim(3), ldim_thumb(3), nxpatch, nypatch
         integer(timer_int_kind) :: t_tot, t
         real(dp)                :: rt_setup, rt_spectra, rt_docs, rt_write, rt_thumb, rt_release
-        logical                 :: patch_success, l_tseries
+        logical                 :: patch_success, l_tseries, with_patches
         if( L_BENCH_GLOB ) t_tot = tic()
         patch_success = .false.
         l_tseries     = .false.
@@ -76,9 +78,9 @@ contains
             fbody_here = get_fbody(fbody_here, ext)
         endif
         ! shifts & star output
-        patched_shift_fname = dir_out%to_char()//fbody_here%to_char()//'_shifts.eps'
-        star_fname          = dir_out%to_char()//fbody_here%to_char()//STAR_EXT
-        model_fname         = dir_out%to_char()//fbody_here%to_char()//'.mmodel'
+        shift_fname = dir_out%to_char()//fbody_here%to_char()//'_shifts.eps'
+        star_fname  = dir_out%to_char()//fbody_here%to_char()//STAR_EXT
+        model_fname = dir_out%to_char()//fbody_here%to_char()//'.mmodel'
         ! isotropic ones
         self%moviename_intg   = dir_out%to_char()//fbody_here%to_char()//INTGMOV_SUFFIX//MRC_EXT
         self%moviename_forctf = dir_out%to_char()//fbody_here%to_char()//FORCTF_SUFFIX//MRC_EXT
@@ -94,46 +96,49 @@ contains
         endif
         ! determines whether to perform patch-based step & patch size
         call calc_npatches(params, self%moviename, ctfvars%smpd, cline, orientation)
-        motion_correct_with_patched = (params%mcpatch.eq.'yes') .and. (params%nxpatch*params%nypatch > 1)
+        with_patches = (params%mcpatch.eq.'yes') .and. (params%nxpatch*params%nypatch > 1)
         bid = 0.0
         ! ALIGNMENT
-        if( trim(params%algorithm) .eq. 'iso' ) motion_correct_with_patched = .false.
+        if( trim(params%algorithm) .eq. 'iso' ) with_patches = .false.
         ! b-factors for alignment
         bfac_here = -1.
         if( cline%defined('bfac') ) bfac_here = params%bfac
         ! check, increment counter & print
         write(logfhandle,'(a,1x,a)') '>>> PROCESSING MOVIE:', moviename%to_char()
         if( L_BENCH_GLOB ) rt_setup = toc(t_tot)
-        ! execute the motion_correction
-        call motion_correct_iso(params, self%moviename, ctfvars, bfac_here, self%moviesum, gainref_fname=gainref_fname)
+        ! read and reduce the movie, then align its frames as a whole
+        if( .not. allocated(self%movie) ) allocate(self%movie)
+        call self%movie%new(params, self%moviename, ctfvars%smpd, ctfvars%kv, gainref=gainref_fname)
+        call self%movie%plain_sum(self%moviesum)
+        call self%movie%align(bfac_here)
+        ! report the sampling distance of the possibly scaled movies
+        ctfvars%smpd = self%movie%get_smpd()
         if( L_BENCH_GLOB ) t = tic()
         call motion_correct_mic2spec(self%moviesum, GUI_PSPECSZ, speckind, LP_PSPEC_BACKGR_SUBTR, self%pspec_sum)
         call self%moviesum%kill
         if( L_BENCH_GLOB ) rt_spectra = toc(t)
         ! shifts frames accordingly
-        call motion_correct_iso_shift_frames
-        ! destruct before anisotropic correction
-        call motion_correct_iso_kill
+        call self%movie%shift_frames
         ! Patch based approach
-        if( motion_correct_with_patched ) then
+        if( with_patches ) then
             select case(trim(params%mcconvention))
                 case('first','relion')
                     ! the threshold is slighly increased because goodness of fit is always higher
                     ! when calculated with reference to the first frame
-                    effective_patch_fit_threshold = PATCH_FIT_THRESHOLD + 1.0
+                    fit_threshold = PATCH_FIT_THRESHOLD + 1.0
                 case DEFAULT
-                    effective_patch_fit_threshold = PATCH_FIT_THRESHOLD
+                    fit_threshold = PATCH_FIT_THRESHOLD
             end select
             nxpatch = params%nxpatch
             nypatch = params%nypatch
-            call motion_correct_patched(params, bfac_here, effective_patch_fit_threshold, [nxpatch, nypatch], goodnessoffit)
+            call self%movie%align_patches(bfac_here, [nxpatch, nypatch], shift_fname, goodnessoffit)
             if( trim(params%mcpatch_thres).eq.'no' )then
                 patch_success = .true. ! always accept patch solution
-                if( any(goodnessoffit >= effective_patch_fit_threshold) )then
+                if( any(goodnessoffit >= fit_threshold) )then
                     THROW_WARN('Polynomial fitting to patch-determined shifts was unsatisfactory. The patch-based correction will however be used')
                 endif
             else
-                patch_success = all(goodnessoffit < effective_patch_fit_threshold)
+                patch_success = all(goodnessoffit < fit_threshold)
                 if( patch_success )then
                     ! First pass of BIM correction was successful
                 else
@@ -141,31 +146,29 @@ contains
                     nxpatch = max(1,nint(real(nxpatch)/2.))
                     nypatch = max(1,nint(real(nypatch)/2.))
                     if( nxpatch * nypatch >= 2 )then
-                        patched_shift_fname = dir_out%to_char()//fbody_here%to_char()//'_shifts.eps'
-                        call motion_correct_patched(params, bfac_here, effective_patch_fit_threshold, [nxpatch, nypatch], goodnessoffit)
-                        patch_success = all(goodnessoffit < effective_patch_fit_threshold)
+                        shift_fname = dir_out%to_char()//fbody_here%to_char()//'_shifts.eps'
+                        call self%movie%align_patches(bfac_here, [nxpatch, nypatch], shift_fname, goodnessoffit)
+                        patch_success = all(goodnessoffit < fit_threshold)
                     endif
                 endif
             endif
             ! generate sums
             if( patch_success )then
-                call motion_correct_patched_calc_sums(self%moviesum_corrected, self%moviesum_ctf)
+                call self%movie%sum_warped(self%moviesum_corrected, self%moviesum_ctf)
             else
-                call motion_correct_iso_calc_sums(self%moviesum_corrected, self%moviesum_ctf)
+                call self%movie%sum_shifted(self%moviesum_corrected, self%moviesum_ctf)
                 THROW_WARN('Polynomial fitting to patch-determined shifts was unsatisfactory. Stage-drift correction will be used')
             endif
             call orientation%set('gofx',goodnessoffit(1))
             call orientation%set('gofy',goodnessoffit(2))
-            ! cleanup
-            call motion_correct_patched_kill
         else
-            call motion_correct_iso_calc_sums(self%moviesum_corrected, self%moviesum_ctf)
+            call self%movie%sum_shifted(self%moviesum_corrected, self%moviesum_ctf)
         endif
         ! STAR & model output
         if( L_BENCH_GLOB ) t = tic()
         if( .not. l_tseries )then
-            call motion_correct_write_docs(star_fname, model_fname, patch_success)
-            call motion_correct_calc_bid(patch_success, bid)
+            call self%movie%write_model(star_fname, model_fname, patch_success)
+            if( patch_success ) bid = self%movie%get_patch_bid()
         endif
         if( L_BENCH_GLOB )then
             rt_docs = toc(t)
@@ -225,16 +228,18 @@ contains
         call orientation%set('intg',    simple_abspath(self%moviename_intg))
         call orientation%set('thumb',   simple_abspath(self%moviename_thumb))
         call orientation%set('imgkind', 'mic')
-        if( motion_correct_with_patched ) call orientation%set('mceps', simple_abspath(patched_shift_fname))
+        if( with_patches ) call orientation%set('mceps', simple_abspath(shift_fname))
         if( L_BENCH_GLOB ) t = tic()
-        call motion_correct_kill_common
+        call self%movie%kill
         if( L_BENCH_GLOB ) rt_release = toc(t)
         ! a window of a time series is not a movie: no record
         if( L_BENCH_GLOB .and. .not. l_tseries ) call write_bench
+        deallocate(self%movie)
         call fbody_here%kill
         call ext%kill
         call star_fname%kill
         call model_fname%kill
+        call shift_fname%kill
 
     contains
 
@@ -251,14 +256,14 @@ contains
             write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
             write(fnr,'(a,a)') PREFIX//' movie                       : ', fname%to_char()
             write(fnr,'(a,a)') PREFIX//' format                      : ', fext%to_char()
-            call motion_correct_bench_context(fnr, PREFIX)
+            call self%movie%write_bench_context(fnr, PREFIX)
             write(fnr,'(a,i0,a,i0)') PREFIX//' patches                     : ', params%nxpatch, ' x ', params%nypatch
             write(fnr,'(a,l1)') PREFIX//' patch model accepted        : ', patch_success
             call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** TIMINGS (s) ***'
             write(fnr,'(a,1x,f0.3)') PREFIX//' setup                       :', rt_setup
-            call motion_correct_bench_timings(fnr, PREFIX, rt_steps)
+            call self%movie%write_bench_timings(fnr, PREFIX, rt_steps)
             write(fnr,'(a,1x,f0.3)') PREFIX//' power spectra               :', rt_spectra
             write(fnr,'(a,1x,f0.3)') PREFIX//' STAR and motion model files :', rt_docs
             write(fnr,'(a,1x,f0.3)') PREFIX//' micrograph writing          :', rt_write
@@ -267,8 +272,8 @@ contains
             call write_bench_total(fnr, PREFIX, &
                 &rt_setup + rt_steps + rt_spectra + rt_docs + rt_write + rt_thumb + rt_release, rt_tot)
             write(fnr,'(a)') ''
-            write(fnr,'(a)') '*** THREAD-SECONDS (summed over threads; not wall time) ***'
-            call motion_correct_bench_threads(fnr, PREFIX)
+            write(fnr,'(a)') '*** PATCH SEARCH STEPS (s; parts of the patch search above) ***'
+            call self%movie%write_bench_patch_steps(fnr, PREFIX)
             call fclose(fnr)
         end subroutine write_bench
 

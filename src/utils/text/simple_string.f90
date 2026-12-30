@@ -35,6 +35,7 @@ type :: string
     procedure          :: to_real
     procedure          :: to_dble
     procedure          :: to_fnv1a_hash64
+    procedure          :: to_fnv1a_int64
     procedure, private :: has_substr_str, has_substr_char
     generic            :: has_substr       => has_substr_str, has_substr_char
     procedure          :: substr_remove
@@ -231,18 +232,25 @@ contains
         if( present(io_stat) ) io_stat = ios
     end function to_dble
 
-    ! The 64-bit FNV-1a hash of the trimmed string, as 16 hexadecimal digits. The product by the
-    ! prime 2**40 + 435 is taken modulo 2**64 in 32-bit halves, so no signed integer overflows.
+    ! The 64-bit FNV-1a hash of the trimmed string, as 16 hexadecimal digits.
     function to_fnv1a_hash64(self) result( hash )
+        class(string), intent(in) :: self
+        type(string)      :: hash
+        character(len=16) :: hash_hex
+        write(hash_hex, '(Z16.16)') self%to_fnv1a_int64()
+        hash = hash_hex
+    end function to_fnv1a_hash64
+
+    ! The 64-bit FNV-1a hash of the trimmed string, as the integer with its bit pattern. The product by the
+    ! prime 2**40 + 435 is taken modulo 2**64 in 32-bit halves, so no signed integer overflows.
+    integer(kind=8) function to_fnv1a_int64(self) result( hash_val )
         class(string), intent(in) :: self
         integer(kind=8), parameter :: FNV_OFFSET = int(z'CBF29CE484222325', 8)
         integer(kind=8), parameter :: PRIME_LO   = int(z'000001B3', 8) ! the prime's low 32 bits
         integer(kind=8), parameter :: PRIME_HI   = int(z'00000100', 8) ! and its high 32 bits
         integer(kind=8), parameter :: MASK32     = int(z'00000000FFFFFFFF', 8)
-        type(string)      :: hash
-        character(len=16) :: hash_hex
-        integer(kind=8)   :: hash_val, lo, hi, prod_lo, prod_hi
-        integer           :: i
+        integer(kind=8) :: lo, hi, prod_lo, prod_hi
+        integer         :: i
         hash_val = FNV_OFFSET
         do i = 1, self%strlen_trim()
             ! 1. XOR current hash with the current byte
@@ -255,10 +263,7 @@ contains
             prod_hi  = iand(ishft(prod_lo, -32) + lo * PRIME_HI + hi * PRIME_LO, MASK32)
             hash_val = ior(ishft(prod_hi, 32), iand(prod_lo, MASK32))
         end do
-        ! Format result as a 16-character zero-padded hex string
-        write(hash_hex, '(Z16.16)') hash_val
-        hash = hash_hex
-    end function to_fnv1a_hash64
+    end function to_fnv1a_int64
 
     elemental logical function has_substr_str( self, substr )
         class(string), intent(in) :: self, substr

@@ -63,6 +63,8 @@ contains
         call test_keyed_int()
         call test_keyed_partial_shuffle()
         call test_keyed_scope()
+        call test_keyed_gasdev()
+        call test_seed_if_given()
         call test_rnd_state_restore()
         call test_unset_run_seed()
     end subroutine run_all_rnd_tests
@@ -633,6 +635,69 @@ contains
     ! The run seed and the scope: ensure_run_seed keeps a set SIMPLE_SEED and rnd_run_seed reads it back; the
     ! scope key packs the seed, the version, the program and pass kind and the iteration with the draw's
     ! fields zero; a draw key within it carries the particle, family, reference and ordinal and nothing else
+    ! The keyed bounded normal: the first attempt within the limits, computed here from the attempts' uniforms;
+    ! its mean and deviation over many keys; a draw that needs several attempts moves no other key's draw.
+    subroutine test_keyed_gasdev()
+        integer, parameter :: NKEYS = 4000
+        type(rnd_key) :: scope, key, k
+        real(dp)      :: total, squares, radius
+        real          :: draws(NKEYS), expected, neighbour, lims(2)
+        integer       :: i, attempt, nlate
+        write(*,'(A)') 'test_keyed_gasdev'
+        scope = rnd_scope_key(77_int64, RND_PROG_MOTION, RND_PASS_REPAIR, rnd_lane(123456789012345_int64))
+        ! wide limits: the first attempt stands, and the variates are standard normal
+        total   = 0._dp
+        squares = 0._dp
+        do i = 1, NKEYS
+            draws(i) = rnd_keyed_gasdev(rnd_draw_key(scope, 3, RND_FAM_REPAIR, reference=i), 0., 1., [-100., 100.])
+            total    = total   + real(draws(i), dp)
+            squares  = squares + real(draws(i), dp)**2
+        enddo
+        call assert_true(abs(total / NKEYS) < 4._dp / sqrt(real(NKEYS, dp)), 'keyed normal: the mean is within four standard errors')
+        call assert_true(abs(squares / NKEYS - 1._dp) < 4._dp * sqrt(2._dp / NKEYS), 'keyed normal: so is the variance')
+        ! narrow limits, one tail: the draw is the first attempt inside them, each attempt from its own two ordinals
+        lims  = [1.2, 1.5]
+        nlate = 0
+        do i = 1, 200
+            key = rnd_draw_key(scope, 3, RND_FAM_REPAIR, reference=i)
+            k   = key
+            do attempt = 1, 500
+                k%ordinal = 2 * attempt - 1
+                radius    = sqrt(-2._dp * log(1._dp - rnd_keyed(k)))
+                k%ordinal = 2 * attempt
+                expected  = 10. + 2. * real(radius * cos(DTWOPI * rnd_keyed(k)))
+                if( expected >= 10. + 2. * lims(1) .and. expected <= 10. + 2. * lims(2) ) exit
+            enddo
+            if( attempt > 1 ) nlate = nlate + 1
+            neighbour = rnd_keyed_gasdev(rnd_draw_key(scope, 3, RND_FAM_REPAIR, reference=i+1), 10., 2., [-100., 100.])
+            call assert_true(rnd_keyed_gasdev(key, 10., 2., 10. + 2. * lims) == expected, &
+                &'keyed normal: the first attempt within the limits')
+            call assert_true(neighbour == 10. + 2. * draws(i+1), 'keyed normal: a pixel''s attempts move no other pixel''s draw')
+        enddo
+        call assert_true(nlate > 150, 'keyed normal: narrow limits reject first attempts')
+        call assert_true(rnd_keyed_gasdev(rnd_draw_key(scope, 3, RND_FAM_REPAIR, reference=1), 0., 1., [-100., 100.]) /= &
+            &rnd_keyed_gasdev(rnd_draw_key(scope, 4, RND_FAM_REPAIR, reference=1), 0., 1., [-100., 100.]), &
+            &'keyed normal: a pixel is redrawn in every frame')
+    end subroutine test_keyed_gasdev
+
+    ! Keyed draws without a project owner: the run's seed when it has one, the same constant every time when it
+    ! has none; a file name's hash folded into one field of a key.
+    subroutine test_seed_if_given()
+        integer(int64) :: seed
+        write(*,'(A)') 'test_seed_if_given'
+        call seed_rnd_fixed(20261104, propagate=.true.)
+        call assert_true(rnd_seed_if_given() == 20261104_int64, 'a given seed is the seed of the keyed draws')
+        call unset_run_seed()
+        seed = rnd_seed_if_given()
+        call assert_true(seed == RND_SEED_NOT_GIVEN .and. rnd_seed_if_given() == seed, 'without a seed they take one constant')
+        call assert_false(has_global_seed(), 'and no seed is exported for them')
+        call fix_test_seed()
+        ! 0xABCDEF0123456789 folds to 0xABCDEF01 xor 0x23456789 without its sign bit
+        call assert_true(rnd_lane(0_int64) == 0 .and. rnd_lane(-1_int64) == 0 .and. rnd_lane(4294967296_int64) == 1 .and. &
+            &rnd_lane(huge(0_int64)) == 0 .and. rnd_lane(-6066930334832433271_int64) == 143165576, &
+            &'a 64-bit identity folds its two words into a non-negative field')
+    end subroutine test_seed_if_given
+
     subroutine test_keyed_scope()
         type(rnd_key)  :: scope, key
         integer(int64) :: seed

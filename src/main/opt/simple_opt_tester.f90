@@ -10,6 +10,8 @@ use simple_string_utils,           only: int2str
 use simple_optimizer,              only: optimizer
 use simple_opt_factory,            only: opt_factory
 use simple_opt_spec,               only: opt_spec
+use simple_opt_de,                 only: opt_de
+use simple_rnd,                    only: ran3, rnd_scope_key, rnd_draw_key, RND_PROG_CTF, RND_PASS_EVOLVE, RND_FAM_EVOLUTION
 use simple_pcg_solver,             only: pcg_operator, pcg_solver_options, pcg_solver_outcome, pcg_solve
 use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
 use simple_lm_solver,              only: lm_problem, lm_options, lm_outcome, lm_solve, lm_state, LM_DONE, LM_TRIAL, &
@@ -89,6 +91,8 @@ contains
         call test_simplex_quadratic()
         call test_start_at_origin()
         call test_de_npop()
+        call test_de_stream_draws()
+        call test_de_lockstep()
         call test_pcg_dense_spd()
         call test_pcg_diagonal_one_step()
         call test_pcg_cold_restart()
@@ -972,6 +976,135 @@ contains
         deallocate(opt)
         call spec%kill
     end subroutine test_de_npop
+
+    ! the sum of the distances to (1, -2, 0.5, 0.25): no product, so its value is the same however a build
+    ! contracts a product and a sum
+    function l1cost( fun_self, x, d ) result( r )
+        class(*), intent(inout) :: fun_self
+        integer,  intent(in)    :: d
+        real,     intent(in)    :: x(d)
+        real, parameter :: TARGET(4) = [1., -2., 0.5, 0.25]
+        real    :: r
+        integer :: i
+        r = 0.
+        do i = 1,d
+            r = r + abs(x(i) - TARGET(i))
+        end do
+    end function l1cost
+
+    ! With the stream's draws minimize takes them as the evolution did before it could be resumed: the same
+    ! number in the same order, none for the component that always mutates. The expected values are that code's,
+    ! in a build that skips the draw there: its evaluations, the stream's next variate after it, and its result,
+    ! which a build that contracts no product reaches to the last bits only.
+    subroutine test_de_stream_draws()
+        integer,          parameter :: NEVALS(2)   = [320, 253]
+        integer,          parameter :: NEXT(2)     = [int(z'3EDBB8AA'), int(z'3D9A7D78')]
+        real,             parameter :: RESULT(3,2) = reshape([1.0001696, -1.9999533, 0.50008816, 1.0513419, -1.9994938, 0.], [3,2])
+        real,             parameter :: ROUNDING    = 1.e-5
+        class(optimizer), pointer   :: opt         => null()
+        type(opt_factory) :: ofac
+        type(opt_spec)    :: spec
+        real              :: lowest_cost, lims(3,2), after
+        integer           :: icase, ndim
+        write(*,'(A)') 'test_de_stream_draws'
+        lims(:,1) = -5.
+        lims(:,2) =  5.
+        do icase = 1,2
+            call set_fixed_seed(20261229 + icase)
+            ndim = merge(3, 2, icase == 1)
+            if( icase == 1 )then
+                call spec%specify('de', ndim, limits=lims(:ndim,:), maxits=300, ftol=0., npop=20)
+            else
+                call spec%specify('de', ndim, limits=lims(:ndim,:), maxits=150, ftol=0.)
+            endif
+            call spec%set_costfun(l1cost)
+            call ofac%new(spec, opt)
+            spec%x       = 0.
+            spec%nostart = icase == 2
+            call opt%minimize(spec, opt, lowest_cost)
+            after    = ran3()
+            call assert_int(NEVALS(icase), spec%nevals, 'the members and every trial of the budget are scored')
+            call assert_true(transfer(after, 1) == NEXT(icase), 'minimize leaves the stream where the evolution left it')
+            call assert_true(all(abs(spec%x - RESULT(:ndim,icase)) <= ROUNDING), 'and ends where that evolution ended')
+            call opt%kill
+            deallocate(opt)
+            call spec%kill
+        end do
+    end subroutine test_de_stream_draws
+
+    ! Six evolutions with keyed draws, each with its bounds and its start, run in turn by minimize and then in
+    ! lockstep, what they hand out scored as one batch: the same members, the same costs. Blocks of one trial
+    ! and of eight; a block's budget is the trials', and a keyed evolution takes nothing from the stream.
+    subroutine test_de_lockstep()
+        integer,        parameter   :: NSTATES = 6, NDIM = 3, BLOCKS(2) = [1, 8], MAXTRIALS = 150
+        type(opt_spec), allocatable :: specs(:)
+        type(opt_de),   allocatable :: states(:)
+        real,           allocatable :: vecs(:,:), costs(:)
+        real    :: lims(NDIM,2), in_turn(NDIM+1,NSTATES), together(NDIM+1,NSTATES), before, after
+        integer :: counts(NSTATES), iblock, i, j, ntot
+        write(*,'(A)') 'test_de_lockstep'
+        allocate(specs(NSTATES), states(NSTATES))
+        do iblock = 1,size(BLOCKS)
+            call set_fixed_seed(20261230)
+            before = ran3()
+            call set_fixed_seed(20261230)
+            do i = 1,NSTATES
+                lims(:,1) = -5. + 0.5*real(i)
+                lims(:,2) =  5. - 0.25*real(i)
+                call specs(i)%specify('de', NDIM, limits=lims, maxits=MAXTRIALS, ftol=1.e-3, npop=20, nblock=BLOCKS(iblock), &
+                    &draw_key=rnd_draw_key(rnd_scope_key(11_8, RND_PROG_CTF, RND_PASS_EVOLVE, 5), 0, RND_FAM_EVOLUTION, reference=i))
+                call specs(i)%set_costfun(l1cost)
+                call states(i)%new(specs(i))
+                specs(i)%x = 0.1*real(i)
+                call states(i)%minimize(specs(i), states(i), in_turn(NDIM+1,i))
+                in_turn(:NDIM,i) = specs(i)%x
+                call assert_true(specs(i)%nevals <= 20 + MAXTRIALS .and. mod(specs(i)%nevals - 20, BLOCKS(iblock)) == 0 &
+                    &.or. specs(i)%nevals == 20 + MAXTRIALS, 'whole blocks of trials are scored, within the budget')
+            end do
+            after = ran3()
+            call assert_true(after == before, 'a keyed evolution takes nothing from the stream')
+            allocate(vecs(NDIM,NSTATES*20), costs(NSTATES*20))
+            do i = 1,NSTATES
+                specs(i)%x = 0.1*real(i)
+                call states(i)%begin(specs(i))
+            end do
+            do
+                ntot = 0
+                do i = 1,NSTATES
+                    counts(i) = states(i)%advance(specs(i), vecs(:,ntot+1:))
+                    ntot      = ntot + counts(i)
+                end do
+                if( ntot == 0 ) exit
+                do j = 1,ntot
+                    costs(j) = l1cost(specs(1), vecs(:,j), NDIM)
+                end do
+                ntot = 0
+                do i = 1,NSTATES
+                    if( counts(i) > 0 ) call states(i)%supply(specs(i), costs(ntot+1:ntot+counts(i)))
+                    ntot = ntot + counts(i)
+                end do
+            end do
+            do i = 1,NSTATES
+                call states(i)%get_best(together(:NDIM,i), together(NDIM+1,i))
+                call states(i)%kill
+                call specs(i)%kill
+            end do
+            call assert_true(all(together == in_turn), 'six evolutions in lockstep end where the six in turn end, on the same keys')
+            ! the first evolution again, under the second's key
+            lims(:,1) = -4.5
+            lims(:,2) =  4.75
+            call specs(1)%specify('de', NDIM, limits=lims, maxits=MAXTRIALS, ftol=1.e-3, npop=20, nblock=BLOCKS(iblock), &
+                &draw_key=rnd_draw_key(rnd_scope_key(11_8, RND_PROG_CTF, RND_PASS_EVOLVE, 5), 0, RND_FAM_EVOLUTION, reference=2))
+            call specs(1)%set_costfun(l1cost)
+            call states(1)%new(specs(1))
+            specs(1)%x = 0.1
+            call states(1)%minimize(specs(1), states(1), together(NDIM+1,1))
+            call assert_true(any(specs(1)%x /= in_turn(:NDIM,1)), 'and another key is another evolution')
+            call states(1)%kill
+            call specs(1)%kill
+            deallocate(vecs, costs)
+        end do
+    end subroutine test_de_lockstep
 
     !---------------- shared PCG engine ----------------
 

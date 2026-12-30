@@ -13,7 +13,9 @@ use simple_imgfile,     only: imgfile
 use simple_winfuns,     only: winfuns
 implicit none
 
-public :: image, image_stack, unmemoize_mask_coords, unmemoize_powspec_coords, window_inside
+public :: image, unmemoize_mask_coords, unmemoize_powspec_coords, window_inside
+public :: fft_noshift_stack, ifft_noshift_stack, fft_crop_frames, ifft_stack, shift_stack, dose_weight_stack
+public :: warp_stack_and_sum, dampen_central_cross
 private
 #include "simple_local_flags.inc"
 
@@ -279,8 +281,8 @@ type :: image
     procedure          :: nu_objective_noise_scale
     procedure          :: nu_objective
     procedure          :: euclid_norm
-    procedure          :: weighted_sqsum, masked_sqsum
-    procedure          :: weighted_subtr_sqsum, masked_subtr_sqsum
+    procedure          :: masked_sqsum
+    procedure          :: masked_subtr_sqsum
     procedure          :: weighted_subtr_corr, masked_subtr_corr
 
     ! cost / shift
@@ -401,7 +403,6 @@ type :: image
     procedure, private :: shift2Dserial_inplace, shift2Dserial_into
     generic            :: shift2Dserial => shift2Dserial_inplace, shift2Dserial_into
     procedure          :: masscen
-    procedure          :: warp_frames_and_sum
     ! NORMALIZE, file: simple_image_norm.f90
     procedure          :: scale_pixels
     procedure          :: norm
@@ -802,6 +803,27 @@ interface
     module subroutine fft_noshift( self )
         class(image), intent(inout) :: self
     end subroutine fft_noshift
+
+    module subroutine fft_noshift_stack( rstack, cstack )
+        real(kind=c_float),            contiguous, intent(inout) :: rstack(:,:,:)
+        complex(kind=c_float_complex), contiguous, intent(out)   :: cstack(:,:,:)
+    end subroutine fft_noshift_stack
+
+    module subroutine ifft_noshift_stack( cstack, rstack, live )
+        complex(kind=c_float_complex), contiguous, intent(inout) :: cstack(:,:,:)
+        real(kind=c_float),            contiguous, intent(inout) :: rstack(:,:,:)
+        logical,                                   intent(in)    :: live(:)
+    end subroutine ifft_noshift_stack
+
+    module subroutine fft_crop_frames( frames, cstack )
+        class(image),                              intent(in)  :: frames(:)
+        complex(kind=c_float_complex), contiguous, intent(out) :: cstack(:,:,:)
+    end subroutine fft_crop_frames
+
+    module subroutine ifft_stack( cstack, rstack )
+        complex(kind=c_float_complex), contiguous, intent(in)    :: cstack(:,:,:)
+        real(kind=c_float),            contiguous, intent(inout) :: rstack(:,:,:)
+    end subroutine ifft_stack
 
     module subroutine ft2img( self, which, img )
         class(image),     intent(inout) :: self
@@ -1444,6 +1466,10 @@ interface
         class(image), intent(inout) :: self
     end subroutine dampen_pspec_central_cross
 
+    module subroutine dampen_central_cross( spec )
+        real, intent(inout) :: spec(:,:)
+    end subroutine dampen_central_cross
+
     ! ===== calculator procedure interfaces =====
 
     !--- Basic stats / local stats ---!
@@ -1739,21 +1765,10 @@ interface
         real :: r
     end function euclid_norm
 
-    module real function weighted_sqsum( self, weights )
-        class(image), intent(in) :: self
-        real,         intent(in) :: weights(self%array_shape(1), self%array_shape(2))
-    end function weighted_sqsum
-
     module real function masked_sqsum( self, mask )
         class(image), intent(in) :: self
         logical,      intent(in) :: mask(self%array_shape(1), self%array_shape(2), self%array_shape(3))
     end function masked_sqsum
-
-    module real function weighted_subtr_sqsum( self_ref, self_frame, weights, frame_weight )
-        class(image), intent(in) :: self_ref, self_frame
-        real,         intent(in) :: weights(self_ref%array_shape(1), self_ref%array_shape(2))
-        real,         intent(in) :: frame_weight
-    end function weighted_subtr_sqsum
 
     module real function masked_subtr_sqsum( self_ref, self_frame, mask )
         class(image), intent(in) :: self_ref, self_frame
@@ -2192,6 +2207,12 @@ interface
         real(dp),     intent(in)    :: cfrac(nframes), bfrac(nframes)
     end subroutine apply_frame_bfactor_weights
 
+    module subroutine dose_weight_stack( ldim, smpd, total_dose, voltage, cstack )
+        integer,                                   intent(in)    :: ldim(2)
+        real,                                      intent(in)    :: smpd, total_dose, voltage
+        complex(kind=c_float_complex), contiguous, intent(inout) :: cstack(:,:,:)
+    end subroutine dose_weight_stack
+
     ! ===== polarization procedure interfaces =====
 
     module subroutine memoize4polarize( self, pdim )
@@ -2392,16 +2413,19 @@ interface
         logical, optional, intent(in)    :: mask_in(:,:,:)
     end subroutine masscen
 
-    module subroutine warp_frames_and_sum( self, interp_fixed_frame, fixed_frame, fromtof,&
-        &frames, weights, poly_coeffs_dim, poly_coeffs )
-        class(image), intent(inout) :: self
-        integer,      intent(in)    :: interp_fixed_frame, fixed_frame
-        integer,      intent(in)    :: fromtof(2)
-        type(image),  intent(in)    :: frames(fromtof(1):fromtof(2))
-        real,         intent(in)    :: weights(fromtof(1):fromtof(2))
-        integer,      intent(in)    :: poly_coeffs_dim
-        real(dp),     intent(in)    :: poly_coeffs(poly_coeffs_dim,2)
-    end subroutine warp_frames_and_sum
+    module subroutine warp_stack_and_sum( frames, weights, interp_fixed_frame, fixed_frame, poly_coeffs, mic )
+        real, contiguous, intent(in)  :: frames(:,:,:)
+        real,             intent(in)  :: weights(:)
+        integer,          intent(in)  :: interp_fixed_frame, fixed_frame
+        real(dp),         intent(in)  :: poly_coeffs(18,2)
+        real,             intent(out) :: mic(:,:)
+    end subroutine warp_stack_and_sum
+
+    module subroutine shift_stack( ldim, shvecs, cstack )
+        integer,                                   intent(in)    :: ldim(2)
+        real,                                      intent(in)    :: shvecs(:,:)
+        complex(kind=c_float_complex), contiguous, intent(inout) :: cstack(:,:,:)
+    end subroutine shift_stack
 
     ! ===== normalization procedure interfaces =====
 
@@ -2471,10 +2495,6 @@ end interface
 interface image
     module procedure constructor
 end interface image
-
-type :: image_stack
-    type(image), allocatable :: stack(:)
-end type image_stack
 
 contains
 

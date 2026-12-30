@@ -46,7 +46,7 @@ contains
         params%fraction_dose_target = 9.
         params%eer_upsampling = 1
         params%total_dose = real(nframes)*merge(dose,0.,ieee_is_finite(dose))
-        call model%new(params, movie, [4,4], 1.5, frames, 8*nframes, 1, kv, merge(dose,0.,ieee_is_finite(dose)), 8)
+        call model%new(params, movie, [4,4], 1.5, nframes, [4,4], 1.5, 8*nframes, 1, kv, merge(dose,0.,ieee_is_finite(dose)), 8)
         model%dose_per_frame = dose
         call model%write(fname//'.star', fname, .false.)
         call model%kill

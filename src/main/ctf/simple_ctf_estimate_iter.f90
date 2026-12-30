@@ -4,6 +4,7 @@ use simple_core_module_api
 use simple_parameters,       only: parameters
 use simple_image,            only: image
 use simple_ctf_estimate_fit, only: ctf_estimate_fit
+use simple_rnd,              only: rnd_scope_key, rnd_seed_if_given, rnd_lane, RND_PROG_CTF, RND_PASS_EVOLVE
 implicit none
 
 public :: ctf_estimate_iter
@@ -29,7 +30,7 @@ contains
         class(string),            intent(in)    :: dir_out
         logical,                  intent(in)    :: l_gen_thumb
         type(ctf_estimate_fit)  :: ctffit
-        type(string)            :: fname_diag, moviename_thumb, docname, tmpl_fname
+        type(string)            :: fname_diag, moviename_thumb, docname, tmpl_fname, micrograph_name
         integer                 :: nframes, ldim(3)
         real                    :: phlim_lo, phlim_hi
         character(len=STDLEN)   :: phmsg
@@ -71,10 +72,12 @@ contains
             case DEFAULT
                 THROW_HARD('fit_phshift must be yes or no; iterate')
         end select
-        ! global fitting
+        ! global fitting; a micrograph's draws follow from its file name and the seed, not from the worker or the list
+        micrograph_name = basename(moviename_forctf)
         call ctffit%new(self%micrograph, params%pspecsz, ctfvars, [params%dfmin,params%dfmax],&
             &[params%hp,params%lp], params%astigtol, &
-            &[deg2rad(params%phshift_min),deg2rad(params%phshift_max)], deg2rad(params%phshift_step))
+            &[deg2rad(params%phshift_min),deg2rad(params%phshift_max)], deg2rad(params%phshift_step), &
+            &rnd_scope_key(rnd_seed_if_given(), RND_PROG_CTF, RND_PASS_EVOLVE, rnd_lane(micrograph_name%to_fnv1a_int64())))
         call ctffit%fit(ctfvars, params%ctfresthreshold)
         ctfvars%phshift = canonical_phshift(ctfvars%phshift)
         ! The fitting objective is |CTF|, which has period pi, so the two ends of a

@@ -237,7 +237,7 @@ contains
         params%fraction_dose_target = DOSE
         params%total_dose = real(NFR)*DOSE
         params%eer_upsampling = 1
-        call model%new(params, movie, [NX,NY], PIXEL_SIZE, frames, NFR, REF_FRAME, 300., DOSE, 0, gain=gain)
+        call model%new(params, movie, [NX,NY], PIXEL_SIZE, NFR, [NX,NY], PIXEL_SIZE, NFR, REF_FRAME, 300., DOSE, 0, gain=gain)
         call model%set_drift_offsets(real(DRIFT(1,:)), real(DRIFT(2,:)))
         call model%set_frameweights(FRAME_WEIGHTS)
         ! The constructor, not the saved DW flag or live flip parameter, selects preparation.
@@ -427,7 +427,7 @@ contains
                 call frames(iframe)%set_rmat(movie_pixels(:,:,:,iframe), .false.)
                 call frames(iframe)%write(movie, iframe, del_if_exists=(iframe == 1))
             enddo
-            call model%new(params, movie, [NX,NY], SAMPLINGS(icase), frames, NFR, REF_FRAME, 300., 0., 0)
+            call model%new(params, movie, [NX,NY], SAMPLINGS(icase), NFR, [NX,NY], SAMPLINGS(icase), NFR, REF_FRAME, 300., 0., 0)
             call model%write(star_file, model_file, .false.)
             call del_file(star_file)
             call extractor%init_model(omic, params)

@@ -37,6 +37,7 @@ use simple_dose_curve,                        only: run_all_dose_curve_tests
 use simple_image_msk_tester,                  only: run_all_mask_tests, run_all_nano_mask_tests, run_all_image_bin_tests
 use simple_segmentation_tester,               only: run_all_segmentation_tests
 use simple_ctf_tester,                        only: run_all_ctf_tests
+use simple_ctf_estimate_fit,                  only: run_all_ctf_estimate_fit_tests
 use simple_pickref_corr_batch_tester,         only: run_all_pickref_corr_batch_tests
 use simple_starfile_tester,                   only: run_all_starfile_tests
 use simple_starproject_tester,                only: run_all_starproject_tests
@@ -175,8 +176,11 @@ use simple_jpg_tester,                        only: run_all_mrc2jpeg_tests
 use simple_mrc_validate_tester,               only: run_all_mrc_validate_tests
 use simple_volume_shape_tester,               only: run_all_volume_shape_tests
 use simple_ftiter_tester,                     only: run_all_ftiter_tests
-use simple_ftexp_shsrch_tester,               only: run_all_ftexp_shsrch_tests
-use simple_motion_align_hybrid_tester,        only: run_all_motion_align_hybrid_tests
+use simple_motion_align_batch,                only: run_all_motion_align_batch_tests
+use simple_motion_patched_tester,             only: run_all_motion_patched_tests
+use simple_motion_correct_iter_tester,        only: run_all_motion_correct_iter_tests
+use simple_motion_correct,                    only: run_all_motion_correct_tests
+use simple_movie_stack,                       only: run_all_movie_stack_tests
 use simple_bspline_smoother_tester,           only: run_all_bspline_smoother_tests
 use simple_online_var_tester,                 only: run_all_online_var_tests
 use simple_polar_feats_tester,                only: run_all_polar_feats_tests
@@ -441,6 +445,7 @@ contains
         call add_suite(s, n, 'binary image',         run_all_image_bin_tests)
         call add_suite(s, n, 'segmentation',         run_all_segmentation_tests)
         call add_suite(s, n, 'CTF',                  run_all_ctf_tests)
+        call add_suite(s, n, 'CTF fit',              run_all_ctf_estimate_fit_tests)
         call add_suite(s, n, 'image serialisation',  run_all_image_serialize_tests)
         call add_suite(s, n, 'reference picking correlation', run_all_pickref_corr_batch_tests)
         call add_suite(s, n, 'manual picking',       run_all_manual_picker_tests)
@@ -472,8 +477,6 @@ contains
         call add_suite(s, n, 'low-pass stages',         run_all_lpstages_tests)
         call add_suite(s, n, 'dose series',             run_all_dose_series_tests)
         call add_suite(s, n, 'dose curve',              run_all_dose_curve_tests)
-        ! motion-correction shift search on expanded Fourier transforms (an optimiser, not an image test)
-        call add_suite(s, n, 'shift search',            run_all_ftexp_shsrch_tests)
         call add_suite(s, n, 'truth metrics',           run_all_truth_metrics_tests)
         ! the pose student's input tensor and its HHCNN, the Harmonic Hermitian convolutional neural network (the learned pose assignment)
         call add_suite(s, n, 'polar features',          run_all_polar_feats_tests)
@@ -523,7 +526,11 @@ contains
         type(unit_suite), intent(inout) :: s(:)
         integer,          intent(inout) :: n
         call add_suite(s, n, 'motion gain',             run_all_motion_gain_tests)
-        call add_suite(s, n, 'motion alignment',        run_all_motion_align_hybrid_tests)
+        call add_suite(s, n, 'motion alignment',        run_all_motion_align_batch_tests)
+        call add_suite(s, n, 'motion patches',          run_all_motion_patched_tests)
+        call add_suite(s, n, 'movie stack',             run_all_movie_stack_tests)
+        call add_suite(s, n, 'micrograph spectrum',     run_all_motion_correct_tests)
+        call add_suite(s, n, 'motion iterator',         run_all_motion_correct_iter_tests)
         call add_suite(s, n, 'motion model',            run_all_motion_model_tests)
         call add_suite(s, n, 'particle extractor',      run_all_particle_extractor_tests)
         call add_suite(s, n, 'fraction dose metadata',  run_all_fractionate_model_tests)

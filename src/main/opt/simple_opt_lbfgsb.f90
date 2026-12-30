@@ -4,7 +4,7 @@ use simple_core_module_api
 use simple_optimizer, only: optimizer
 implicit none
 
-public :: opt_lbfgsb, PRINT_NEVALS
+public :: opt_lbfgsb
 private
 #include "simple_local_flags.inc"
 
@@ -39,7 +39,6 @@ interface
     end subroutine dscal
 end interface
 
-logical :: PRINT_NEVALS = .false.
 real(dp), parameter :: zero         = 0.0d0,one=1.0d0,p5=0.5d0,p66=0.66d0
 real(dp), parameter :: xtrapl       = 1.1d0,xtrapu=4.0d0
 real(dp), parameter :: big         = 1.0d+10
@@ -87,7 +86,6 @@ contains
         class(opt_spec),   intent(inout) :: spec        ! specification
         class(*),          intent(inout) :: fun_self    ! self-pointer for cost function
         real,              intent(out)   :: lowest_cost ! minimum function value
-        integer :: ithr
         if ( (.not. associated(spec%costfun) ).and.( .not. associated(spec%costfun_8)) ) then
             THROW_HARD('cost function not associated in opt_spec; lbfgsb_minimize')
         endif
@@ -113,18 +111,6 @@ contains
         else
             spec%converged = .true.
         end if
-        if( PRINT_NEVALS )then
-            ! get thread index
-            ithr = omp_get_thread_num() + 1
-            if((.true.).or.( ithr == 1 ))then
-                write(logfhandle,*) 'task          : ', self%task
-                write(logfhandle,*) 'converged     : ', spec%converged
-                write(logfhandle,*) 'nevals        : ', spec%nevals
-                write(logfhandle,*) 'ngevals       : ', spec%ngevals
-                write(logfhandle,*) 'self%isave(34): ', self%isave(34)
-                write(logfhandle,*) 'maxits        : ', spec%maxits
-            endif
-        endif
 
     contains
 

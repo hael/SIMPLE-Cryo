@@ -18,6 +18,9 @@ public :: RND_FAM_SAMPLE, RND_FAM_INPL, RND_FAM_DISK, RND_FAM_CAND, RND_FAM_ASSI
 public :: RND_PROG_REFINE3D, RND_PROG_REFINE2D, RND_PROG_FSC, RND_PASS_ALIGN, RND_PASS_CONT, RND_PASS_FINAL, RND_PASS_DIAG
 public :: RND_PROG_CONSENSUS, RND_FAM_CONSENSUS_POSE
 public :: RND_PROG_WAVE, RND_PASS_CALIBRATE, RND_FAM_PROBE
+public :: RND_PROG_MOTION, RND_PASS_REPAIR, RND_PASS_GLOBAL, RND_PASS_PATCH, RND_PASS_RETRY
+public :: RND_FAM_START_SHIFT, RND_FAM_REPAIR, rnd_lane, rnd_seed_if_given, rnd_keyed_gasdev
+public :: RND_PROG_CTF, RND_PASS_EVOLVE, RND_FAM_EVOLUTION
 public :: run_all_rnd_tests
 public :: rnd_keyed_bits, rnd_key_lanes, rnd_bits_to_unit, rnd_scope
 private
@@ -106,6 +109,24 @@ integer,        parameter :: RND_SCOPE_STRIDE   = 16
 
 ! Consensus uses its own scope and family for unobserved active particles.
 integer, parameter :: RND_FAM_CONSENSUS_POSE = 9, RND_PROG_CONSENSUS = 5
+
+! Motion correction keys the draws of one movie. iteration is the movie (rnd_lane of the hash of its file name
+! without the folder), so a movie has its draws whatever the worker, the order of the list or the thread count;
+! particle is the frame.
+integer,        parameter :: RND_PROG_MOTION     = 6
+integer,        parameter :: RND_PASS_REPAIR     = 6  ! the repair of the detector's outlier pixels
+integer,        parameter :: RND_PASS_GLOBAL     = 7  ! the alignment of the whole frames
+integer,        parameter :: RND_PASS_PATCH      = 8  ! the alignment of the patches of the first grid
+integer,        parameter :: RND_PASS_RETRY      = 9  ! the alignment of the patches of the halved grid
+integer,        parameter :: RND_FAM_START_SHIFT = 10 ! a frame's start shift: reference is the patch (0: the whole frame), ordinal the axis (1, 2)
+integer,        parameter :: RND_FAM_REPAIR      = 11 ! a repaired pixel: reference is its place in the frame (first index fastest), the ordinals its attempts' uniforms
+! The CTF fit keys the draws of one micrograph's evolutions. iteration is the micrograph (rnd_lane of the hash of
+! its file name without the folder), so a micrograph has its draws whatever the worker, the order or the bins' turn.
+integer,        parameter :: RND_PROG_CTF        = 7
+integer,        parameter :: RND_PASS_EVOLVE     = 10 ! the evolutions of the micrograph's defocus bins
+integer,        parameter :: RND_FAM_EVOLUTION   = 12 ! a draw of an evolution: reference is the defocus bin, the ordinals its draws in their order
+! the seed of keyed draws in a run that was given none
+integer(int64), parameter :: RND_SEED_NOT_GIVEN  = 314159265358979_int64
 
 ! the key of one draw; a field the family has no use for stays 0
 type :: rnd_key
@@ -777,6 +798,28 @@ contains
         rnd_keyed = rnd_bits_to_unit(rnd_keyed_bits(key))
     end function rnd_keyed
 
+    ! the keyed normal variate of the given mean and standard deviation within limits. Attempt a takes the
+    ! uniforms of the ordinals 2a-1 and 2a after the key's own, so a rejected attempt advances this key's draws
+    ! and no other's. As gasdev_bounded, it warns and returns its last variate when the attempts run out.
+    function rnd_keyed_gasdev( key, mean, stdev, limits ) result( harvest )
+        type(rnd_key), intent(in) :: key
+        real,          intent(in) :: mean, stdev, limits(2)
+        integer, parameter :: MAXITS = 500
+        type(rnd_key) :: k
+        real(dp)      :: radius
+        real          :: harvest
+        integer       :: attempt
+        k = key
+        do attempt = 1, MAXITS
+            k%ordinal = key%ordinal + 2 * attempt - 1
+            radius    = sqrt(-2._dp * log(1._dp - rnd_keyed(k)))
+            k%ordinal = key%ordinal + 2 * attempt
+            harvest   = mean + stdev * real(radius * cos(DTWOPI * rnd_keyed(k)))
+            if( harvest >= limits(1) .and. harvest <= limits(2) ) return
+        enddo
+        THROW_WARN('rnd_keyed_gasdev exceeding its attempts')
+    end function rnd_keyed_gasdev
+
     ! the keyed uniform integer in 1..n: the variate's equal-width bin, as irnd_uni
     integer function rnd_keyed_int( key, n )
         type(rnd_key), intent(in) :: key
@@ -887,6 +930,20 @@ contains
         l_run_seed_cached = .false.
         nseed_rnd_calls   = 0
     end subroutine unset_run_seed
+
+    ! the seed of keyed draws that no project owner seeds: the run's when the run was given one, a constant
+    ! otherwise, so that such a program repeats itself with and without a seed. For serial code.
+    integer(int64) function rnd_seed_if_given() result( seed )
+        seed = RND_SEED_NOT_GIVEN
+        if( has_global_seed() ) seed = rnd_run_seed()
+    end function rnd_seed_if_given
+
+    ! a 64-bit identity, such as the hash of a file name, as one field of a key: its two words folded into one,
+    ! the sign dropped
+    pure integer function rnd_lane( word )
+        integer(int64), intent(in) :: word
+        rnd_lane = int(iand(ieor(word, shiftr(word, 32)), int(huge(0), int64)))
+    end function rnd_lane
 
     ! the scope of a logical pass of a run: the seed, the generator's version, the program and pass kind, the
     ! iteration; the draw sites complete it with the particle, the family, the reference and the ordinal

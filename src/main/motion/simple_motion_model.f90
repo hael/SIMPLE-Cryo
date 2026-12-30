@@ -3,7 +3,6 @@ module simple_motion_model
 use, intrinsic :: iso_fortran_env, only: int8, int32
 use simple_core_module_api
 use simple_parameters, only: parameters
-use simple_image,      only: image
 
 implicit none
 
@@ -79,7 +78,8 @@ end type motion_model
 contains
 
     ! Movie inputs describe the original grid and physical sampling, before EER upsampling.
-    subroutine new( self, params, movie, ldim_movie, smpd_movie, scaled_frames,&
+    ! nframes frames of ldim pixels at smpd are what was aligned: the scaled frames of the movie
+    subroutine new( self, params, movie, ldim_movie, smpd_movie, nframes, ldim, smpd,&
         &total_nframes, fixed_frame, voltage, dose_per_frame, eer_fraction, gain )
         use simple_motion_correct_utils, only: eer_scale_movie_convention
         class(motion_model),         intent(inout) :: self
@@ -87,14 +87,15 @@ contains
         class(string),               intent(in)    :: movie
         integer,                     intent(in)    :: ldim_movie(2)
         real,                        intent(in)    :: smpd_movie
-        class(image),      pointer,  intent(in)    :: scaled_frames(:)
+        integer,                     intent(in)    :: nframes
+        integer,                     intent(in)    :: ldim(2)
+        real,                        intent(in)    :: smpd
         integer,                     intent(in)    :: total_nframes
         integer,                     intent(in)    :: fixed_frame
         real,                        intent(in)    :: voltage
         real,                        intent(in)    :: dose_per_frame
         integer,                     intent(in)    :: eer_fraction
         class(string),     optional, intent(in)    :: gain
-        integer :: ldim(3)
         call self%kill
         self%p_ptr => params
         self%movie = simple_abspath(movie)
@@ -108,11 +109,10 @@ contains
         if( self%eer )then
             call eer_scale_movie_convention(smpd_movie, ldim_movie, self%eer_upsampling, self%smpd_movie, self%ldim_movie)
         endif
-        self%nframes    = size(scaled_frames)
+        self%nframes    = nframes
         self%total_nframes = total_nframes
-        ldim             = scaled_frames(1)%get_ldim()
-        self%ldim        = ldim(1:2)
-        self%smpd        = scaled_frames(1)%get_smpd()
+        self%ldim        = ldim
+        self%smpd        = smpd
         self%binning     = self%smpd / self%smpd_movie
         self%fixed_frame = fixed_frame
         self%voltage     = voltage

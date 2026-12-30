@@ -5,7 +5,7 @@
 module simple_math_tester
 use simple_test_utils
 use simple_defs, only: dp
-use simple_math, only: exp_neg_array, sum_compensated, cumsum_compensated
+use simple_math, only: exp_neg_array, sum_compensated, cumsum_compensated, nsum_blocks, sum_block_range
 implicit none
 private
 public :: run_all_math_tests
@@ -16,7 +16,30 @@ contains
         write(*,'(A)') '**** running all math tests ****'
         call test_exp_neg_array()
         call test_compensated_sums()
+        call test_sum_blocks()
     end subroutine run_all_math_tests
+
+    ! The blocks of a sum cover its elements once, in order, with the same bounds for any count of elements
+    ! above them: only the last block is short, and no elements make no block.
+    subroutine test_sum_blocks()
+        integer :: counts(7), icount, iblock, lo, hi, next, first_hi
+        write(*,'(A)') 'test_sum_blocks'
+        call sum_block_range(1, 100000, lo, first_hi)
+        counts = [0, 1, first_hi - 1, first_hi, first_hi + 1, 53596, 32 * first_hi]
+        do icount = 1,size(counts)
+            next = 1
+            do iblock = 1,nsum_blocks(counts(icount))
+                call sum_block_range(iblock, counts(icount), lo, hi)
+                call assert_true(lo == next .and. hi >= lo .and. hi <= counts(icount), 'sum blocks: consecutive and inside')
+                if( iblock < nsum_blocks(counts(icount)) )then
+                    call assert_true(hi - lo + 1 == first_hi, 'sum blocks: every block but the last has the fixed size')
+                endif
+                next = hi + 1
+            enddo
+            call assert_true(next == counts(icount) + 1, 'sum blocks: every element is in one block')
+        enddo
+        call assert_true(nsum_blocks(0) == 0 .and. nsum_blocks(1) == 1, 'sum blocks: none for no element, one for one')
+    end subroutine test_sum_blocks
 
     ! Exact binary terms expose lost increments and pin the prefixes without using the reduction as its oracle.
     subroutine test_compensated_sums()

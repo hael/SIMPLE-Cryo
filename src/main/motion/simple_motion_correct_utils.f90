@@ -6,7 +6,7 @@ use simple_eer_factory, only: eer_decoder
 implicit none
 
 public :: correct_gain, flip_gain, calc_eer_fraction, pix2polycoords, patch_poly, apply_patch_poly
-public :: eer_scale_movie_convention, motion_align_weights, shifts_rmsd
+public :: eer_scale_movie_convention, motion_align_weights, motion_align_row_weights, shifts_rmsd
 private
 #include "simple_local_flags.inc"
 
@@ -193,57 +193,83 @@ contains
     end subroutine calc_eer_fraction
 
     ! The alignment weights of the frame aligners on the Fourier grid of `reference` (frames of
-    ! ldim at smpd): the squared B-factor (bfactor) weight times the squared band-pass between
-    ! hp and lp, with 3-index cosine edges; zero outside the band and at the origin.
+    ! ldim at smpd): motion_align_row_weights of every component the grid holds
     subroutine motion_align_weights( reference, ldim, smpd, hp, lp, bfactor, weights )
         class(image), intent(in)    :: reference
         integer,      intent(in)    :: ldim(3)
         real,         intent(in)    :: smpd, hp, lp, bfactor
         real,         intent(inout) :: weights(:,:)
+        integer, allocatable :: hk(:,:)
+        real,    allocatable :: w(:)
+        integer :: phys(3), nr_lims(3,2), h, k, i
+        nr_lims = reference%loop_lims(2)
+        allocate(hk(2,(nr_lims(1,2)-nr_lims(1,1)+1)*(nr_lims(2,2)-nr_lims(2,1)+1)))
+        i = 0
+        do k = nr_lims(2,1),nr_lims(2,2)
+            do h = nr_lims(1,1),nr_lims(1,2)
+                i       = i + 1
+                hk(:,i) = [h,k]
+            end do
+        end do
+        allocate(w(size(hk,2)))
+        call motion_align_row_weights(ldim(1:2), smpd, hp, lp, bfactor, minval(nr_lims(1:2,2)), hk, w)
+        weights = 0.
+        do i = 1,size(hk,2)
+            phys = reference%comp_addr_phys(hk(1,i),hk(2,i),0)
+            weights(phys(1),phys(2)) = w(i)
+        end do
+    end subroutine motion_align_weights
+
+    ! The alignment weights of the Fourier components hk (index pairs (h,k), one a column) of frames of ldim at
+    ! smpd: the squared B-factor (bfactor) weight times the squared band-pass between hp and lp, with 3-index
+    ! cosine edges; zero outside the band and at the origin. top is the largest index of the grid the low-pass
+    ! edge may start from
+    subroutine motion_align_row_weights( ldim, smpd, hp, lp, bfactor, top, hk, weights )
+        integer, intent(in)  :: ldim(2), top, hk(:,:)
+        real,    intent(in)  :: smpd, hp, lp, bfactor
+        real,    intent(out) :: weights(:)
         integer, parameter :: BPWIDTH = 3
         real    :: w, bfacw, rsh, rhplim, rlplim, width, spafreqsq,spafreqh,spafreqk
-        integer :: phys(3),nr_lims(3,2), bphplimsq,hplimsq,bplplimsq,lplimsq, shsq, h,k, hplim,lplim
-        weights   = 0.
+        integer :: bphplimsq,hplimsq,bplplimsq,lplimsq, shsq, h,k, hplim,lplim, i
         width     = real(BPWIDTH)
-        nr_lims   = reference%loop_lims(2)
-        hplim     = max(1,calc_fourier_index(hp,minval(ldim(1:2)),smpd))
+        hplim     = max(1,calc_fourier_index(hp,minval(ldim),smpd))
         rhplim    = real(hplim)
         hplimsq   = hplim*hplim
         bphplimsq = max(0,hplim+BPWIDTH)**2
-        lplim     = calc_fourier_index(lp,minval(ldim(1:2)),smpd)
+        lplim     = calc_fourier_index(lp,minval(ldim),smpd)
         rlplim    = real(lplim)
         lplimsq   = lplim*lplim
-        bplplimsq = min(minval(nr_lims(1:2,2)),lplim-BPWIDTH)**2
-        !$omp parallel do collapse(2) schedule(static) default(shared) proc_bind(close)&
-        !$omp private(h,k,shsq,phys,rsh,bfacw,w,spafreqsq,spafreqh,spafreqk)
-        do k = nr_lims(2,1),nr_lims(2,2)
-            do h = nr_lims(1,1),nr_lims(1,2)
-                shsq = h*h+k*k
-                if( shsq < hplimsq ) cycle
-                if( shsq > lplimsq ) cycle
-                if( shsq == 0 )      cycle
-                phys = reference%comp_addr_phys(h,k,0)
-                ! B-factor weight
-                spafreqh  = real(h) / real(ldim(1)) / smpd
-                spafreqk  = real(k) / real(ldim(2)) / smpd
-                spafreqsq = spafreqh*spafreqh + spafreqk*spafreqk
-                bfacw     = max(0.,exp(-spafreqsq*bfactor/4.))
-                ! filter weight
-                w = 1.
-                if( shsq < bphplimsq )then
-                    ! high-pass
-                    rsh = sqrt(real(shsq))
-                    w   = 0.5 * (1.-cos(PI*(rsh-rhplim)/width))
-                else if( shsq > bplplimsq )then
-                    ! low_pass
-                    rsh = sqrt(real(shsq))
-                    w   = 0.5*(1.+cos(PI*(rsh-(rlplim-width))/width))
-                endif
-                weights(phys(1),phys(2)) = bfacw*bfacw * w*w
-            end do
+        bplplimsq = min(top,lplim-BPWIDTH)**2
+        !$omp parallel do schedule(static) default(shared) proc_bind(close)&
+        !$omp private(i,h,k,shsq,rsh,bfacw,w,spafreqsq,spafreqh,spafreqk)
+        do i = 1,size(hk,2)
+            weights(i) = 0.
+            h    = hk(1,i)
+            k    = hk(2,i)
+            shsq = h*h+k*k
+            if( shsq < hplimsq ) cycle
+            if( shsq > lplimsq ) cycle
+            if( shsq == 0 )      cycle
+            ! B-factor weight
+            spafreqh  = real(h) / real(ldim(1)) / smpd
+            spafreqk  = real(k) / real(ldim(2)) / smpd
+            spafreqsq = spafreqh*spafreqh + spafreqk*spafreqk
+            bfacw     = max(0.,exp(-spafreqsq*bfactor/4.))
+            ! filter weight
+            w = 1.
+            if( shsq < bphplimsq )then
+                ! high-pass
+                rsh = sqrt(real(shsq))
+                w   = 0.5 * (1.-cos(PI*(rsh-rhplim)/width))
+            else if( shsq > bplplimsq )then
+                ! low_pass
+                rsh = sqrt(real(shsq))
+                w   = 0.5*(1.+cos(PI*(rsh-(rlplim-width))/width))
+            endif
+            weights(i) = bfacw*bfacw * w*w
         end do
         !$omp end parallel do
-    end subroutine motion_align_weights
+    end subroutine motion_align_row_weights
 
     ! root mean square over frames of the change between two shift tracks (frames x 2, pixels)
     pure real function shifts_rmsd( prev_shifts, shifts )

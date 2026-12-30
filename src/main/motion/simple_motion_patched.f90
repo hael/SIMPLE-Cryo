@@ -2,15 +2,10 @@
 module simple_motion_patched
 use simple_core_module_api
 use simple_parameters,           only: parameters
-use simple_timer,                only: clock_count, clock_seconds_since
-use simple_opt_factory,          only: opt_factory
-use simple_opt_spec,             only: opt_spec
-use simple_opt_lbfgsb,           only: PRINT_NEVALS
-use simple_optimizer,            only: optimizer
-use simple_image,                only: image, image_stack
-use simple_ft_expanded,          only: ftexp_transfmat_init, ftexp_transfmat_kill
-use simple_motion_align_hybrid,  only: motion_align_hybrid, NALIGN_STEPS
+use simple_image,                only: warp_stack_and_sum
+use simple_motion_align_batch,   only: motion_align_batch, NALIGN_STEPS, NALIGN_COUNTS
 use simple_motion_correct_utils, only: pix2polycoords, patch_poly, apply_patch_poly
+use simple_rnd,                  only: rnd_key
 use CPlot2D_wrapper_module
 implicit none
 private
@@ -26,35 +21,34 @@ type :: motion_patched
     private
     logical                        :: existence
     class(parameters), pointer     :: p_ptr => null()
-    type(image_stack), allocatable :: frame_patches(:,:)
     real,              allocatable :: shifts_patches(:,:,:,:)
     real,              allocatable :: shifts_patches_for_fit(:,:,:,:)
-    real,              allocatable :: global_shifts(:,:)        ! isotropic solution
+    real,              allocatable :: global_shifts(:,:)         ! isotropic solution
     real,              allocatable :: frameweights(:)
-    real,              allocatable :: patch_centers(:,:,:)      ! patches centers
+    real,              allocatable :: patch_centers(:,:,:)       ! patches centers
     integer,           allocatable :: updateres(:,:)
-    integer,           allocatable :: lims_patches(:,:,:,:)     ! patches corners
+    integer,           allocatable :: lims_patches(:,:,:,:)      ! patches corners
     type(string)                   :: shift_fname
     integer                        :: nframes
-    integer                        :: ldim(3)                   ! size of entire frame, reference
-    integer                        :: ldim_patch(3)             ! size of one patch
-    integer                        :: npatch(2)                 ! # of patches in the x/y dimension
-    integer                        :: fixed_frame        = 1    ! frame of reference for alignment
-    integer                        :: interp_fixed_frame = 1    ! frame of reference for interpolation
+    integer                        :: ldim(3)                    ! size of entire frame, reference
+    integer                        :: ldim_patch(3)              ! size of one patch
+    integer                        :: npatch(2)                  ! # of patches in the x/y dimension
+    integer                        :: fixed_frame        = 1     ! frame of reference for alignment
+    integer                        :: interp_fixed_frame = 1     ! frame of reference for interpolation
     real                           :: smpd               = 0.
     real                           :: bfactor            = -1.
-    real(dp)                       :: poly_coeffs(PATCH_PDIM,2) ! coefficients of fitted polynomial
-    real                           :: polyfit_rmsd(2)           ! polynomial fitting goodness of fit
+    real(dp)                       :: poly_coeffs(PATCH_PDIM,2)  ! coefficients of fitted polynomial
+    real                           :: polyfit_rmsd(2)            ! polynomial fitting goodness of fit
     real                           :: trs
     real                           :: lp
     real,              public      :: hp
     logical                        :: has_global_shifts
     logical                        :: has_frameweights = .false.
     logical                        :: fitshifts        = .false.
-    ! benchmarking (L_BENCH_GLOB): the last correct's wall seconds, and the search's seconds summed over the threads
+    ! benchmarking (L_BENCH_GLOB): the last correct's wall seconds, and those of the search's steps
     real(dp)                       :: rt_search = 0._dp, rt_fit = 0._dp, rt_plot = 0._dp
-    real(dp)                       :: ts_search = 0._dp, ts_gather = 0._dp, ts_steps(NALIGN_STEPS) = 0._dp
-    integer                        :: niters(2) = 0             ! discrete and continuous iterations, summed over the patches
+    real(dp)                       :: rt_steps(NALIGN_STEPS) = 0._dp
+    integer                        :: counts(NALIGN_COUNTS)  = 0 ! what the aligner counted in the last search
   contains
     ! Constructors
     procedure                           :: new
@@ -65,7 +59,6 @@ type :: motion_patched
     procedure, private                  :: det_shifts
     ! Generic routine
     procedure, private                  :: set_size_frames_ref
-    procedure, private                  :: gen_patch
     procedure, private                  :: fit_polynomial
     procedure, private                  :: get_local_shift
     procedure, private                  :: plot_shifts
@@ -111,48 +104,31 @@ contains
 
     subroutine allocate_patches( self )
         class(motion_patched), intent(inout) :: self
-        integer :: i, j
         call self%deallocate_patches()
         allocate(self%shifts_patches(2,     self%nframes, self%npatch(1), self%npatch(2)),&
-            &self%shifts_patches_for_fit(2, self%nframes, self%npatch(1), self%npatch(2)),&
-            &self%frame_patches(                          self%npatch(1), self%npatch(2)))
+            &self%shifts_patches_for_fit(2, self%nframes, self%npatch(1), self%npatch(2)))
         self%shifts_patches         = 0.
         self%shifts_patches_for_fit = 0.
-        do i = 1, self%npatch(1)
-            do j = 1, self%npatch(2)
-                allocate(self%frame_patches(i, j)%stack(self%nframes))
-            end do
-        end do
     end subroutine allocate_patches
 
     subroutine deallocate_patches( self )
         class(motion_patched), intent(inout) :: self
-        integer :: iframe, i, j
         if (allocated(self%shifts_patches))         deallocate(self%shifts_patches)
         if (allocated(self%shifts_patches_for_fit)) deallocate(self%shifts_patches_for_fit)
-        if (allocated(self%frame_patches)) then
-            do j = 1,size(self%frame_patches,dim=2)
-                do i = 1,size(self%frame_patches,dim=1)
-                    do iframe = 1, self%nframes
-                        call self%frame_patches(i,j)%stack(iframe)%kill()
-                    end do
-                    deallocate(self%frame_patches(i,j)%stack)
-                end do
-            end do
-            deallocate(self%frame_patches)
-        end if
     end subroutine deallocate_patches
 
     ! DRIVERS
 
-    subroutine correct( self, hp, frames, shift_fname, global_shifts )
-        class(motion_patched),              intent(inout) :: self
-        real,                               intent(in)    :: hp
-        type(image), allocatable,           intent(inout) :: frames(:)
-        class(string),                      intent(inout) :: shift_fname
-        real,        optional, allocatable, intent(in)    :: global_shifts(:,:)
+    ! The frames are a stack in real space, the frame index last, of sampling smpd. draw_scope keys the patches'
+    ! random start shifts: the run's seed, the movie and this pass over it
+    subroutine correct( self, hp, smpd, frames, shift_fname, draw_scope, global_shifts )
+        class(motion_patched),       intent(inout) :: self
+        real,                        intent(in)    :: hp, smpd
+        real, contiguous,            intent(in)    :: frames(:,:,:)
+        class(string),               intent(inout) :: shift_fname
+        type(rnd_key),               intent(in)    :: draw_scope
+        real, optional, allocatable, intent(in)    :: global_shifts(:,:)
         integer(timer_int_kind) :: t
-        integer                 :: ldim_frames(3)
         integer                 :: iframe
         ! prep
         self%hp          = hp
@@ -166,21 +142,15 @@ contains
             self%global_shifts     = global_shifts
             self%has_global_shifts = .true.
         end if
-        self%nframes = size(frames,dim=1)
-        self%ldim    = frames(1)%get_ldim()
-        self%smpd    = frames(1)%get_smpd()
-        do iframe = 1,self%nframes
-            ldim_frames = frames(iframe)%get_ldim()
-            if (any(ldim_frames(1:2) /= self%ldim(1:2))) then
-                THROW_HARD('error in motion_patched_correct: frame dimensions do not match reference dimension; simple_motion_patched')
-            end if
-        end do
+        self%nframes = size(frames,3)
+        self%ldim    = [size(frames,1), size(frames,2), 1]
+        self%smpd    = smpd
         call self%allocate_patches()
         ! determines patch geometry
         call self%set_size_frames_ref()
         ! determine shifts for patches
         if( L_BENCH_GLOB ) t = tic()
-        call self%det_shifts(frames)
+        call self%det_shifts(frames, draw_scope)
         if( L_BENCH_GLOB ) self%rt_search = toc(t)
         ! deals with frame of reference convention
         select case(trim(self%p_ptr%mcconvention))
@@ -209,72 +179,44 @@ contains
 
     ! SPECIFIC METHODS
 
-    subroutine det_shifts( self, frames )
-        class(motion_patched), target,      intent(inout) :: self
-        type(image),           allocatable, intent(inout) :: frames(:)
-        type(motion_align_hybrid), allocatable :: align_hybrid(:,:)
-        real,                      allocatable :: opt_shifts(:,:), res(:)
-        integer(timer_int_kind) :: t
-        real(dp)                :: ts_search, ts_gather, ts_steps(NALIGN_STEPS)
-        real                    :: corr_avg
-        integer                 :: iframe, i, j, niters(2)
+    ! every patch's frames aligned together; patch (i,j) is number (j-1)*npatch(1)+i of the aligner and of the draws
+    subroutine det_shifts( self, frames, draw_scope )
+        class(motion_patched), intent(inout) :: self
+        real, contiguous,      intent(in)    :: frames(:,:,:)
+        type(rnd_key),         intent(in)    :: draw_scope
+        type(motion_align_batch) :: aligner
+        real(dp)                 :: corr_sum
+        real                     :: shifts(self%nframes,2)
+        integer                  :: corners(2,product(self%npatch)), iframe, i, j, ipatch
         self%shifts_patches = 0.
-        allocate(align_hybrid(self%npatch(1), self%npatch(2)))
-        corr_avg = 0.
-        ! initialize transfer matrix to correct dimensions
-        call self%frame_patches(1,1)%stack(1)%new(self%ldim_patch, self%smpd, wthreads=.false.)
-        call ftexp_transfmat_init(self%frame_patches(1,1)%stack(1), self%p_ptr%lpstop)
-        res      = self%frame_patches(1,1)%stack(1)%get_res()
-        self%hp  = min(self%hp,res(1))
-        corr_avg = 0.
-        ts_search = 0._dp
-        ts_gather = 0._dp
-        ts_steps  = 0._dp
-        niters    = 0
-        !$omp parallel do collapse(2) default(shared) private(i,j,iframe,opt_shifts,t)&
-        !$omp proc_bind(close) schedule(dynamic) reduction(+:corr_avg,ts_search,ts_gather,ts_steps,niters)
-        do i = 1,self%npatch(1)
-            do j = 1,self%npatch(2)
-                ! init
-                if( L_BENCH_GLOB ) t = clock_count()
-                call self%gen_patch(frames,i,j)
-                if( L_BENCH_GLOB ) ts_gather = ts_gather + clock_seconds_since(t)
-                call align_hybrid(i,j)%new(self%p_ptr, self%frame_patches(i,j)%stack)
-                call align_hybrid(i,j)%set_rand_init_shifts(.true.)
-                call align_hybrid(i,j)%set_reslims(self%hp, self%lp, self%p_ptr%lpstop)
-                call align_hybrid(i,j)%set_trs(self%p_ptr%scale_movies*self%p_ptr%trs)
-                call align_hybrid(i,j)%set_fitshifts(self%fitshifts)
-                call align_hybrid(i,j)%set_fixed_frame(self%fixed_frame)
-                call align_hybrid(i,j)%set_bfactor(self%bfactor)
-                ! align
-                call align_hybrid(i,j)%align(frameweights=self%frameweights)
-                ! fetch info
-                corr_avg = corr_avg + align_hybrid(i,j)%get_corr()
-                call align_hybrid(i,j)%get_opt_shifts(opt_shifts)
-                ! making sure the shifts are in reference to fixed_frame
-                do iframe = 1, self%nframes
-                    self%shifts_patches(:,iframe,i,j) = opt_shifts(iframe,:) - opt_shifts(self%fixed_frame,:)
-                end do
-                ts_steps = ts_steps + align_hybrid(i,j)%get_step_seconds()
-                niters   = niters   + align_hybrid(i,j)%get_niters()
-                ! cleanup
-                call align_hybrid(i,j)%kill
-                do iframe=1,self%nframes
-                    call self%frame_patches(i,j)%stack(iframe)%kill
-                end do
-                if( L_BENCH_GLOB ) ts_search = ts_search + clock_seconds_since(t)
+        ! no lower frequency than a patch holds
+        self%hp = min(self%hp, real(self%ldim_patch(1))*self%smpd)
+        do j = 1,self%npatch(2)
+            do i = 1,self%npatch(1)
+                corners(:,(j-1)*self%npatch(1)+i) = self%lims_patches(i,j,:,1)
             end do
         end do
-        !$omp end parallel do
-        self%ts_search = ts_search
-        self%ts_gather = ts_gather
-        self%ts_steps  = ts_steps
-        self%niters    = niters
+        call aligner%new(self%p_ptr, self%ldim_patch(1:2), self%smpd, self%nframes, corners, self%hp, self%bfactor, &
+            &self%fixed_frame, self%fitshifts)
+        call aligner%align(frames, draw_scope, self%frameweights)
+        ! summed in the patches' order
+        corr_sum = 0._dp
+        do j = 1,self%npatch(2)
+            do i = 1,self%npatch(1)
+                ipatch   = (j-1)*self%npatch(1)+i
+                corr_sum = corr_sum + real(aligner%get_corr(ipatch),dp)
+                call aligner%get_shifts(ipatch, shifts)
+                ! making sure the shifts are in reference to fixed_frame
+                do iframe = 1, self%nframes
+                    self%shifts_patches(:,iframe,i,j) = shifts(iframe,:) - shifts(self%fixed_frame,:)
+                end do
+            end do
+        end do
+        self%rt_steps = aligner%get_step_seconds()
+        self%counts   = aligner%get_counts()
+        call aligner%kill
         self%shifts_patches_for_fit(:,:,:,:) = self%shifts_patches(:,:,:,:)
-        corr_avg = corr_avg / real(product(self%npatch))
-        write(logfhandle,'(A,F6.3)')'>>> AVERAGE PATCH & FRAMES CORRELATION: ', corr_avg
-        deallocate(align_hybrid,res)
-        call ftexp_transfmat_kill
+        write(logfhandle,'(A,F6.3)')'>>> AVERAGE PATCH & FRAMES CORRELATION: ', corr_sum / real(product(self%npatch),dp)
     end subroutine det_shifts
 
     ! OTHER
@@ -478,14 +420,13 @@ contains
         shift(2) = apply_patch_poly(self%poly_coeffs(:,2), xx,yy,t)
     end subroutine get_local_shift
 
-    !  Generates the micrograph by summing the frames deformed by the polynomial model
-    subroutine gen_micrograph( self, frames, weights, mic)
-        class(motion_patched), intent(inout) :: self
-        type(image),           intent(inout) :: frames(self%nframes)
-        real,                  intent(in)    :: weights(self%nframes)
-        type(image),           intent(inout) :: mic
-        call mic%warp_frames_and_sum(self%interp_fixed_frame, self%fixed_frame,&
-            &[1, self%nframes], frames, weights, PATCH_PDIM, self%poly_coeffs)
+    ! the micrograph: the weighted sum of the frames of a stack in real space, each warped by the polynomial model
+    subroutine gen_micrograph( self, frames, weights, mic )
+        class(motion_patched), intent(in)  :: self
+        real, contiguous,      intent(in)  :: frames(:,:,:)
+        real,                  intent(in)  :: weights(:)
+        real,                  intent(out) :: mic(:,:)
+        call warp_stack_and_sum(frames, weights, self%interp_fixed_frame, self%fixed_frame, self%poly_coeffs, mic)
     end subroutine gen_micrograph
 
     subroutine set_size_frames_ref( self )
@@ -530,25 +471,6 @@ contains
             self%patch_centers(:,j,2)  = sum(self%lims_patches(:,j,2,1:2),dim=2) /2.
         enddo
     end subroutine set_size_frames_ref
-
-    subroutine gen_patch( self, stack, pi, pj )
-        class(motion_patched),    intent(inout) :: self
-        type(image), allocatable, intent(inout) :: stack(:)
-        integer,                  intent(in)    :: pi, pj
-        integer :: iframe, k, l, ip, jp ! ip, jp: i_patch, j_patch
-        do iframe=1,self%nframes
-            ! init
-            call self%frame_patches(pi,pj)%stack(iframe)%new(self%ldim_patch, self%smpd, wthreads=.false.)
-            ! copy
-            do l = self%lims_patches(pi,pj,2,1), self%lims_patches(pi,pj,2,2)
-                jp = l - self%lims_patches(pi,pj,2,1) + 1
-                do k = self%lims_patches(pi,pj,1,1), self%lims_patches(pi,pj,1,2)
-                    ip = k - self%lims_patches(pi,pj,1,1) + 1
-                    call self%frame_patches(pi,pj)%stack(iframe)%set([ip,jp,1], stack(iframe)%get([k,l,1]))
-                end do
-            end do
-        end do
-    end subroutine gen_patch
 
     subroutine set_frameweights( self, frameweights )
         class(motion_patched), intent(inout) :: self
@@ -607,18 +529,16 @@ contains
 
     ! BENCHMARK
 
-    ! Adds the last correct's seconds and iterations to the sums of a movie, which may search its patches twice
-    subroutine add_bench( self, rt_search, rt_fit, rt_plot, ts_search, ts_gather, ts_steps, niters )
+    ! Adds the last correct's seconds and the aligner's counts to the sums of a movie, which may search its patches twice
+    subroutine add_bench( self, rt_search, rt_fit, rt_plot, rt_steps, counts )
         class(motion_patched), intent(in)    :: self
-        real(dp),              intent(inout) :: rt_search, rt_fit, rt_plot, ts_search, ts_gather, ts_steps(NALIGN_STEPS)
-        integer,               intent(inout) :: niters(2)
+        real(dp),              intent(inout) :: rt_search, rt_fit, rt_plot, rt_steps(NALIGN_STEPS)
+        integer,               intent(inout) :: counts(NALIGN_COUNTS)
         rt_search = rt_search + self%rt_search
         rt_fit    = rt_fit    + self%rt_fit
         rt_plot   = rt_plot   + self%rt_plot
-        ts_search = ts_search + self%ts_search
-        ts_gather = ts_gather + self%ts_gather
-        ts_steps  = ts_steps  + self%ts_steps
-        niters    = niters    + self%niters
+        rt_steps  = rt_steps  + self%rt_steps
+        counts    = counts    + self%counts
     end subroutine add_bench
 
     ! DESTRUCTOR
@@ -635,7 +555,6 @@ contains
         self%existence        = .false.
         self%npatch = 0
         self%lp     = -1.
-        call ftexp_transfmat_kill
         self%p_ptr => null()
     end subroutine kill
 

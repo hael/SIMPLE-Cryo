@@ -15,9 +15,17 @@ simpler model is used.
 
 Frames are gain-corrected, optionally EER-fractionated, hot-pixel cured
 (values outside 6 standard deviations replaced by a local window median/random
-value), optionally truncated by dose, and Fourier-cropped to the smallest
-FFT-friendly box that still supports the final alignment resolution `lp_stop`.
-The central frame is the fixed reference (frame 1 under the RELION convention).
+value), optionally truncated by dose, and scaled by cropping their Fourier
+transforms to the grid that `scale_movies` asks for. The scaling takes a fixed
+number of frames at a time, bounded in bytes: the rows of a batch are
+transformed, only the columns of the scaled grid are kept and transformed, and
+the full-size frames are released. From there on the movie is two arrays, the
+half transforms of the scaled frames and, once the patches need them, the
+frames themselves. The central frame is the fixed reference (frame 1 under the
+RELION convention).
+
+A frame must have an even number of pixels on both sides. A movie with an odd
+side is refused with an error that names it, before its frames are read.
 
 ## Global alignment
 
@@ -37,10 +45,13 @@ optional B-factor envelope $\exp(-B s^2/4)$ ($B=50\,\text{Å}^2$ by default in
 preprocessing). Leaving frame `i` out of its own reference removes the
 trivial self-correlation that would otherwise bias `d_i` to zero.
 
-**Discrete phase.** Iterate (3 to 10 times): form the weighted reference,
-compute the full cross-correlation map of each frame by FFT, take the integer
-peak within $[-\mathrm{trs},\mathrm{trs}]^2$, and refine to sub-pixel precision by parabolic
-interpolation along each axis, $\delta=\frac{a-c}{2(a+c-2b)}$. The band
+**Discrete phase.** Every frame but the reference starts within half a pixel
+of rest, by a draw that depends only on the seed, the movie's file name, the
+pass, the patch, the frame and the axis. Iterate (3 to 10 times): form the
+weighted reference, compute the cross-correlation map of each frame by FFT,
+take the integer peak within $[-\mathrm{trs},\mathrm{trs}]^2$, and refine to
+sub-pixel precision by parabolic interpolation along each axis,
+$\delta=\frac{a-c}{2(a+c-2b)}$. The band
 tightens from $\mathrm{lp}_{\mathrm{start}}=8\,\text{Å}$ to $\mathrm{lp}_{\mathrm{stop}}=5\,\text{Å}$ over the iterations, and
 the weights are recomputed from the correlations:
 
@@ -53,21 +64,39 @@ w_i &= \frac{\exp[-(1-\mathrm{cc}_i)]}{\sum_j \exp[-(1-\mathrm{cc}_j)]}.
 $$
 
 Convergence is an inter-iteration shift RMSD below 0.5 pixels after the band
-has reached `lp_stop`. When a movie has fewer than 12 frames, shifts are
-additionally constrained to a cubic polynomial in frame index.
+has reached `lp_stop`. When a movie has at least 12 frames, the shifts are
+replaced by their cubic polynomial in frame index before each iteration but
+the first.
 
-**Continuous phase.** The same objective is then optimized per frame in
-Fourier space by L-BFGS-B, where a shift is a phase ramp and the gradient is
-analytic, within $\pm5$ pixels, for 2 to 5 iterations until the correlation
-gain falls below 0.1 percent and the RMSD below 0.1 pixels. The global shifts
-are applied to all frames before local estimation.
+**Continuous phase.** The same objective is then refined in Fourier space,
+where a shift is a phase ramp and the correlation has an analytic gradient
+and Hessian. Each frame's shift is solved against its own leave-one-out
+reference by damped Newton (Levenberg-Marquardt) steps within $\pm5$ pixels.
+A step uses the Hessian of the correlation where it is positive definite, and
+otherwise a matrix that bounds it and is positive semi-definite everywhere,
+so that a frame far from its peak still moves downhill. All frames are solved
+in lockstep: one pass evaluates the trial shift of every frame that is not
+done, and a frame takes at most 24 trial shifts. When the frames are solved,
+the references are rebuilt from the new shifts and the solves start again
+from them. This is repeated 2 to 5 times, until the mean correlation changes
+by less than 0.1 percent and the shifts by less than 0.1 pixels RMSD, and the
+shifts and weights of the iteration with the highest mean correlation are
+kept. The global shifts are applied to all frames before local estimation.
 
 ## Local patch alignment
 
 The field of view is tiled into patches of about 200 A on a side (at least
-200 pixels after scaling), $n_x=\lfloor\mathrm{width}/(200\,\text{Å})\rfloor$, and the same hybrid
-aligner is run on each patch stack independently, yielding a measured
-trajectory `d_p(t)` per patch center `(x_p, y_p)`.
+200 pixels after scaling), $n_x=\lfloor\mathrm{width}/(200\,\text{Å})\rfloor$, and the same
+two-phase aligner is run on all patches together, with the frame weights of
+the global alignment. The patches are cut from the frames and transformed in
+one batch; every frame of every patch becomes a row of the Fourier components
+inside the alignment band, the same components for every row, and each phase
+works on all rows at once. A patch still has its own references, its own
+resolution schedule and its own convergence test, and a patch that has
+converged takes no further part. The result is a measured trajectory `d_p(t)`
+per patch center `(x_p, y_p)`. A movie with many patches is aligned in batches
+of whole patches whose arrays stay below 4 GiB; the patches are independent,
+so the batch size does not change any shift.
 
 ## Deformation model
 
@@ -110,12 +139,22 @@ that $\sum_i q_i^2=1$ at every frequency. The frames are then warped through
 the accepted deformation field, weighted by $w_i$, and summed. A second
 uniform-weight, non-dose-weighted sum is produced for CTF estimation, where
 the high-frequency Thon rings that dose weighting attenuates are needed.
+That sum is made first, from the frames as the alignment left them. The dose
+weights are then applied to the frames' transforms, which the movie keeps, and
+the frames are made from them once more before they are warped: a
+deformation that varies over the field does not commute with a filter, so the
+order, filter and then warp, is part of the definition of the micrograph.
 
 ## Implementation
 
-- Workflow and integration: `src/main/motion/simple_motion_correct.f90`,
-  `src/main/motion/simple_motion_correct_iter.f90`.
-- Hybrid discrete/continuous aligner: `src/main/motion/simple_motion_align_hybrid.f90`.
+- One movie as two arrays, from reading to the sums: `src/main/motion/simple_movie_stack.f90`;
+  the workflow of a movie: `src/main/motion/simple_motion_correct_iter.f90`; the repair of
+  detector outliers: `src/main/motion/simple_motion_correct.f90`.
+- Transforms, shift, dose weights and warp of a stack of frames: `src/main/image/simple_image_fft.f90`,
+  `src/main/image/simple_image_geom.f90`, `src/main/image/simple_image_ops.f90`.
+- Aligner of all patches and frames of a movie: `src/main/motion/simple_motion_align_batch.f90`,
+  with its kernels on rows in `src/main/motion/simple_motion_align_batch_kernels.f90`; the
+  Levenberg-Marquardt engine: `src/utils/math/simple_lm_solver.f90`.
 - Patch trajectories and deformation model: `src/main/motion/simple_motion_patched.f90`.
 - Frame weights: `src/utils/math/simple_stat.f90`; dose weighting:
   `src/main/image/simple_image_ops.f90`.
