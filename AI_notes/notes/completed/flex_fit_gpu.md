@@ -1,5 +1,8 @@
 # flex_pca's fit on the GPU: the M-step and the E-step on the card
 
+Delivered, 2026-12-22: Phases 0 to 6 are done and the work is on master (`bd9974546`). The NVIDIA items go on in
+[flex_cuda.md](../planned/flex_cuda.md). The status below is the plan's own, as written.
+
 **Phase 6 passed on the M2 Ultra.** The [Release verdict](flex_fit_gpu_report.md#phase-6-release-verdict)
 covers identity, accuracy, timing, traffic, memory and qualification on both builds.
 The [FLEX MLX policy](../../policies/mlx_flex_policy.md) describes the shared-memory route.
@@ -12,7 +15,7 @@ coupled volumes with K(K+1)/2 = 55 pair kernels. *Planes* are the native-box par
 
 ## 1. Why
 
-The [original benchmark](../completed/flex_pca_vcrnapol_cpu_baseline.md#release-performance-reference)
+The [original benchmark](flex_pca_vcrnapol_cpu_baseline.md#release-performance-reference)
 and [matched Release controls](flex_fit_gpu_report.md#matched-release-controls) put insertion first.
 Use the latter for comparisons. The case has 10,000 particles at SNR 0.1, box 180 cropped to 64,
 K = 10, mask diameter 280 Å, seed 20261221, no plane cache and state delivery on.

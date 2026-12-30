@@ -8,7 +8,7 @@ labels matched. [Blackwell execution](#blackwell-handoff) remains open.
 The [plan](flex_fit_gpu.md) defines the comparisons. All runs below use the M2 Ultra
 with 24 logical CPUs, 192 GiB of unified memory and a reported GPU allowance of 161.3 GiB.
 The archive is `phase0_0e5d81669/` under the plan's run root. Keep the separate
-[development baseline](../completed/flex_pca_vcrnapol_cpu_baseline.md) for historical comparisons.
+[development baseline](flex_pca_vcrnapol_cpu_baseline.md) for historical comparisons.
 
 ## Phase 0 build and numerical controls
 
@@ -115,7 +115,7 @@ repeats pass all three workflow criteria. No GPU fit enters this comparison.
 ### Wall seconds
 
 Each command produced one `FLEX_PCA`, five `FLEX_FIT` and ten `FLEX_MSTEP` records.
-The [baseline scopes](../completed/flex_pca_vcrnapol_cpu_baseline.md#reading-the-reports)
+The [baseline scopes](flex_pca_vcrnapol_cpu_baseline.md#reading-the-reports)
 count each paired iteration once and both fits' individual M-step records. Rows overlap.
 Totals are formed per trial before taking medians. The first row uses process wall time.
 
@@ -259,7 +259,7 @@ and after each block. The archive contains the replay commands, original logs,
 
 ### Projector diagnosis and reservation
 
-The [earlier measurements](../completed/master_gpu_flow_report.md) came from an M5 Ultra.
+The [earlier measurements](master_gpu_flow_report.md) came from an M5 Ultra.
 The M2 Ultra reproduces the error in the original real-to-half transform at both 176 and 324.
 The isolating experiment used the archived Phase 0 executable, the same MLX 0.32.4 dynamic library
 and the same inputs. Only the colocated Metal library changed. For the two local rebuilds,

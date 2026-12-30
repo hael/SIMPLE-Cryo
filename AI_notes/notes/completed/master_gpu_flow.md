@@ -9,7 +9,7 @@ Status, 2026-12-19: planned, for one unattended run on the M5 Ultra (`master_gpu
 review. Replaces the MLX device lifetime and memory plan (`401296b3d`) and the master-flow plan (`982b00562`). Base:
 SIMPLE's master at the launch and the head of mlx-fortran's `main` that SIMPLE's build fetches, both recorded in
 Phase 0; no pin (ruled). Depends on: the particle flow ([`gpu_particle_flow.md`](gpu_particle_flow.md), in master)
-and the fixes of [`review_gpu_distributed_dead_code.md`](../planned/review_gpu_distributed_dead_code.md) (`739a9aabc`).
+and the fixes of [`review_gpu_distributed_dead_code.md`](review_gpu_distributed_dead_code.md) (`739a9aabc`).
 
 Terms. The *master's step* is what the distributed `refine3D` master does between two passes of its parts: the
 volume assembly (raw sums, each half's PCG operator and solve, FSC and cFAR, the mask-corrected FSC, the ML replay,

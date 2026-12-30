@@ -6,7 +6,7 @@ Phase 5, because master had moved to PCG-only reconstruction (`f2d47c6ac`). The 
 (Progress, "Stop and port") and the documents of Phase 5 were written at the port and at the close (Progress,
 "Closed"); the report is `pcg_worker_accumulation_report.md` beside this note. Not delivered here: the Dell read of
 decision 13 and the remeasure of the full table, which are Phase 0 and Phase 5 of
-`planned/accumulation_x86.md`. Decisions 1 to 15 ruled by the maintainer ("As recommended"); rulings R8 to R10
+`completed/accumulation_x86.md`. Decisions 1 to 15 ruled by the maintainer ("As recommended"); rulings R8 to R10
 during the run.
 Base: `eef2daff1` (every premise below was read there; the launch copies the checkout and Phase 0 records the
 base it got). Run base (ruling R3, applied in Phase 0): `39369941b`, the copy's HEAD, with no launch differences;
@@ -1491,13 +1491,13 @@ left to be extracted into one plan he launches there. Done by the preparing sess
 
 - This note moved from `planned/` to `completed/` with its report (`pcg_worker_accumulation_report.md`, written at
   the close from this Progress; the run wrote none). Decision 13 kept the note in `planned/` until the PorF numbers
-  were in: that read is now Phase 0 of `planned/accumulation_x86.md`, which writes its table back here.
+  were in: that read is now Phase 0 of `completed/accumulation_x86.md`, which writes its table back here.
 - The decision log has the dated entry and the backend overview's cost section the present state (decision 13's
   "not written" above is thereby done, without the PorF numbers).
 - `AI_notes/notes/completed/pcg_only_reconstruction.md` and its report moved to `completed/` as well: its
   Part D is delivered here (Phase 15) or taken over by the new plan (Phases 13, 14, 16).
 - Left, with its owner: the Dell read, the walk's remaining gap on x86 (Phase 0's profile above) and FLEX's
-  accumulations by range: `planned/accumulation_x86.md`. The skill lines above: applied on 2026-12-03 on the maintainer's word
+  accumulations by range: `completed/accumulation_x86.md`. The skill lines above: applied on 2026-12-03 on the maintainer's word
   (that plan's decision 12).
   mlx-fortran's toy following the new order (decision 15): its own catch-up plan. `rec3D_solve`'s
   `dot_line_partial_rel_err` floor on Apple silicon and `simulated_workflow suite=6vxx` on the base: reported to

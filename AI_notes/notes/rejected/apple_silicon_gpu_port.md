@@ -1,5 +1,9 @@
 # Porting SIMPLE's two hot spots to the Apple Silicon GPU
 
+**Superseded; filed by the maintainer's word, 2026-12-30.** The GPU route was built another way, on Metal and CUDA through
+mlx-fortran: [the MLX policy](../../policies/mlx_backend_policy.md) describes it and
+[the status page](../planned/gpu_port_status.md) says what is ported. The proposal below is as written.
+
 Proposal, 2026-11-16. Not implemented. Written for review by engineers on Apple's MLX team and by
 SIMPLE developers. It belongs to the next release: release 4 is CPU-only by ruling
 (`speed_architecture_proposals.md`, "batched, GPU-ready kernels").
@@ -143,7 +147,7 @@ reads its own references, so there is one product per half per bin, each over ab
 
 A CPU version of this layout, using BLAS `cgemm` per bin, ran 3.3 to 3.8 times faster than the then
 production per-pair routine on an M3 Pro, and about 2.4 to 3.1 times faster than its separately compiled
-replica ([October layout benchmark](../../completed/polar_matching_layout_bench_report.md)). These are
+replica ([October layout benchmark](../completed/polar_matching_layout_bench_report.md)). These are
 historical kernel timings, not a speedup prediction for current production or a whole run. The benchmark
 found arithmetic to be the limiting factor on that machine, which motivates testing the GPU.
 

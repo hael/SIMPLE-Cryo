@@ -1247,12 +1247,12 @@ right-hand side by a rounded product and an add) are what a device reproduces. (
 `end_accum` are summed in double in one order (`layer_shell_sums`: a layer per thread, layers added ascending), so
 the data scale, the prior and the preconditioner are the same words at every team. Left: on dell2 the walk still
 takes 2.1 to 2.6 times the deleted gridding insertion's time on the same fixtures, with the deposit at 50 to 60 % of
-the worker; `planned/accumulation_x86.md` measures that on the production node.
+the worker; `completed/accumulation_x86.md` measures that on the production node.
 
 ## 2026-12-03 — the walk's location without a call; the rest of the x86 gap measured (run `acc_x86`)
 
 Run `acc_x86` on the x86 node `fwl-c142985` (two Xeon Platinum 8268, gfortran 15.2, base `bf3de7ae8`; the record is
-`planned/accumulation_x86.md` and its report). Kept, bytes identical in Release and Debug: `walk_range` evaluates
+`completed/accumulation_x86.md` and its report). Kept, bytes identical in Release and Debug: `walk_range` evaluates
 `plane_loc`'s flat-section expression `padf * matmul([h, k, 0], rot)` in the private `row_sample_loc`, inlined, instead
 of calling `plane_loc`; the benchmark at boxes 240 and 256 takes 0.932 of the former time at eight threads and 0.946
 at sixteen (geometric means, three interleaved passes). Other forms of the same location change bytes in some build:

@@ -1,8 +1,11 @@
 # Review of the GPU route, the distributed execution model and dead code (2026-12-18)
 
+Closed, 2026-12-19: the review's fixes are on master (`739a9aabc`). Two proposals of section 3 were not taken up and have
+no plan: retrying a failed part (item 4) and a layout-identity test (item 5).
+
 A read-only review of master at `fedd07571` (after the pull of the memory-rule commits `bb5fef9c3` and `4eb325dff`)
 together with the unmerged Phase 5 of `gpu_particle_flow`, before the nightly tests and the start of
-[the master GPU flow run](../completed/master_gpu_flow.md). Three reviewing agents read the code; the findings marked *verified* were
+[the master GPU flow run](master_gpu_flow.md). Three reviewing agents read the code; the findings marked *verified* were
 checked in the source by the session that wrote this note, the others are the reviewers' reading. The maintainer
 ruled "fix and delete" the same day; what was done is marked *done* and section 6 records the change and its tests.
 
@@ -82,7 +85,7 @@ before it is made.
 
 From earlier attempts, no user:
 - `simple_testfuns` (861 lines) and nine commander types nobody instantiates (about 440 lines): dead by the three
-  signs of [the November inventory](../completed/dead_code_inventory_2026-11-02.md), section 9, still present.
+  signs of [the November inventory](dead_code_inventory_2026-11-02.md), section 9, still present.
 - SLURM array jobs: `L_USE_SLURM_ARR` is a `.false.` parameter and the only value its 20 callers pass (*verified*);
   `generate_array_script`, `schedule_array_jobs`, the back ends' `write_array_instr` and the `array` argument.
 - The per-lane kinds of the rejected mixed lanes: `qsys_lanes` labels, `qsys_resident` slot kinds and

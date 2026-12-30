@@ -1,5 +1,8 @@
 # Distributed FLEX PCA on resident GPU lanes
 
+Delivered, 2026-12-24: the work is on master (`81f73b9bc`, `3a4bcd3ee`). The NVIDIA items go on in
+[flex_cuda.md](../planned/flex_cuda.md); idle timings of the state delivery were not taken. The text below is the plan's own.
+
 **[Phase 5 qualification](#phase-5-qualification).** Use [four planned lanes at 100k and shared
 Metal at 10k](#phase-4-timing-verdict) on this M2 Ultra fixture.
 The [corrected CPU scientific baseline](#cpu-correction-before-phase-1-on-m2-ultra)
@@ -92,7 +95,7 @@ Keep existing CPU operation outside scope. No change to the default `mlx=no`.
 ## 6. Acceptance
 
 **Identity and science.** Use [the shared gates](flex_fit_gpu.md#6-acceptance) and
-[baseline inputs](../completed/flex_pca_vcrnapol_cpu_baseline.md#command-and-inputs).
+[baseline inputs](flex_pca_vcrnapol_cpu_baseline.md#command-and-inputs).
 Use the corrected references below for CPU identity and science. Preserve the original Phase 0
 shared CPU comparison too. Freeze performance controls separately before judging speed.
 
@@ -334,7 +337,7 @@ The machine has 16 performance and 8 efficiency cores, 192 GiB unified memory an
 See `Release.tests`, `Debug.tests` and the test directories they name.
 
 **Inputs.** All 12 original checksums passed. For the larger case use the sibling
-`50000_each_snr0.1/` of the [original dataset](../completed/flex_pca_vcrnapol_cpu_baseline.md#command-and-inputs).
+`50000_each_snr0.1/` of the [original dataset](flex_pca_vcrnapol_cpu_baseline.md#command-and-inputs).
 `generate.sh` used SIMPLE `simulate_particles` with seed 20261222, the same volumes and settings
 and 100,000 new projections. SIMPLE ended normally. The sandbox denied the timing wrapper's
 final clock query, so `import.sh` resumed from the completed stack. `preserve.sh` reimported

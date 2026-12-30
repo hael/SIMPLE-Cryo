@@ -95,7 +95,7 @@ particles' box in the reference's frame, cropped in Fourier space to the filter'
 to zero below `MSKFILE_FLOOR` (0.05); a mask outside [0, 1] by more than 1e-6 or without a voxel above 0.5 stops
 the run, and nothing is written for it (`_nu_locres` shows the taper). It is never a PCG support and never an
 FSC mask: support and FSC are those of `automsk=density`, and `file` requires a nonuniform filter mode
-(2026-12-22, [automsk_file.md](../../notes/planned/automsk_file.md)). With a weight $w$ of the envelope or mask
+(2026-12-22, [automsk_file.md](../../notes/completed/automsk_file.md)). With a weight $w$ of the envelope or mask
 and winning rung $j$, the applied bank coordinate is $1+w(j-1)$. The two
 neighbouring bank members contribute in proportion to the fractional part.
 The ML candidate participates like the other bank members when admitted.

@@ -25,7 +25,7 @@ for the working pairs. `A = (E + O)/2`.
 `M` never comes from a `mskfile`. A focus mask (`automsk=file`, set by a `mskfile`) acts on a refinement's NU
 cutoff field only, and a final runs no NU filter: `prep_final_rec_cline` gives the final of a refinement under
 `automsk=file`, or with a `mskfile` on its line, `automsk=density` and no `mskfile`, so that final is the density
-final byte for byte (2026-12-22, [automsk_file.md](../../notes/planned/automsk_file.md); before then a `mskfile`
+final byte for byte (2026-12-22, [automsk_file.md](../../notes/completed/automsk_file.md); before then a `mskfile`
 was `M` and `W`, with origin `explicit`).
 
 Under `automsk=nu` `M` is the last refinement's NU envelope instead (2026-12-10, run

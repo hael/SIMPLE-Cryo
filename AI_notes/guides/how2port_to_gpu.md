@@ -29,7 +29,7 @@ which result the host actually needs next. Even an infinitely fast kernel can sa
 replaces. Measure missing splits before choosing. Repeat at small and large boxes, after the precision change of
 section 2 and after each improvement.
 
-For example, the [first profile](../notes/planned/next_release/apple_silicon_gpu_port.md) put 46% of a ribosome
+For example, the [first profile](../notes/rejected/apple_silicon_gpu_port.md) put 46% of a ribosome
 run in the search step **including** launches and file traffic: enough to split the timer and target matching
 first, no estimate of the kernel speedup. In a later [Blackwell run](../notes/completed/blackwell_porf_solve3D_bench_report.md)
 the master caught up with the workers near boxes 150–160, which an early dense iteration alone would have missed.

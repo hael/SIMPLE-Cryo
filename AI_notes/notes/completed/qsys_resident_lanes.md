@@ -1,8 +1,8 @@
 # Resident CPU and GPU worker lanes in local qsys
 
 Phases 0 to 2 delivered, 2026-12-15 ([report](qsys_resident_lanes_report.md)). Phases 3 and 4 are carried by
-[local_backend_resident.md](../planned/local_backend_resident.md), which made resident lanes the local backend on
-Linux on 2026-12-15 ([report](../planned/local_backend_resident_report.md)): `qsys_name=local` runs every distributed
+[local_backend_resident.md](local_backend_resident.md), which made resident lanes the local backend on
+Linux on 2026-12-15 ([report](local_backend_resident_report.md)): `qsys_name=local` runs every distributed
 part on them and `local_resident` is gone.
 
 Planned, 2026-12-14 (revised the same day after review and the maintainer's rulings). Base `ca48b078f`, where it was

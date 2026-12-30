@@ -86,7 +86,7 @@ No decision was taken under delegation beyond the plan's defaults.
   it in a form the run's sessions did not search for. The run measured the full table once more than ruled and
   changed the old loop for the benchmark's sake; after a stop and a resume it applied R8 and reverted that change.
 - The plan's decision 13 (the maintainer's PorF run on the Dell node closes the plan) is not met. The read is
-  Phase 0 of `planned/accumulation_x86.md`, which writes its numbers into this plan's Progress.
+  Phase 0 of `completed/accumulation_x86.md`, which writes its numbers into this plan's Progress.
 - The Mac read of decision 12 was taken on the ported code at one team (ten threads) and without the simulated
   set's reconstruction; the identity cases on real data were not repeated on the Mac.
 - Files changed outside the file table, all at the port: `simple_rec3D_exec.f90` and `simple_rec_lattice.f90`
@@ -114,7 +114,7 @@ plot assertions of `lib_reconstruction` on a machine without `gnuplot`.
 
 ## 6. Left open for the maintainer
 
-- Follow-up run, written: `planned/accumulation_x86.md` (the Dell read, the walk's remaining gap on x86 from the
+- Follow-up run, written: `completed/accumulation_x86.md` (the Dell read, the walk's remaining gap on x86 from the
   profile above, FLEX's accumulations by range).
 - Reported, not gated: the maps of the three sets were compared by FSC only; nobody looked at them.
 - The skill `simple-main-volume` described the removed loop; its lines were rewritten on 2026-12-03 on the

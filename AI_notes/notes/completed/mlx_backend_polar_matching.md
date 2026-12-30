@@ -66,7 +66,7 @@ as they are when it starts, re-reads the premises there (Phase 0) and records bo
 `AI_notes/guides/how2write_agent_plans.md`, section 2 ("Pin the base"), on the maintainer's ruling; what that rule
 protects is kept by Phase 0's re-read and by the recorded commits. Supersedes: none. It
 carries out the steps "Binding and memory", "Dense score in production" and "Shift screen" of
-`next_release/apple_silicon_gpu_port.md` in the form the work since has taken (the binding is a library; the
+`rejected/apple_silicon_gpu_port.md` in the form the work since has taken (the binding is a library; the
 screen is rows of shifted particles, not Fourier-Bessel sums on the device). That note's status and the status of
 `mlx_fortran_division_of_work.md` are the maintainer's to change.
 Depends on:

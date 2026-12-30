@@ -744,7 +744,7 @@ machine above: 1647, 1657 and 1640 s with `mlx=no` (mean 1648), 670, 687 and 675
 ### The last pass takes the card's spectra
 
 **2026-12-28. Built and measured.** The last pass is `greedy`, which had no GPU route (it has one since, see the last section of
-[solve2D on the card](solve2D_on_card.md); what follows holds for a last pass on the host). Its layout, masks and particles are those of the
+[solve2D on the card](../completed/solve2D_on_card.md); what follows holds for a last pass on the host). Its layout, masks and particles are those of the
 pass before, and its lanes held every spectrum; the store was emptied because another route had made it, and 80 GB were read again.
 
 *What changed.* A host pass keeps a store in the card's form and takes its spectra. The two forms differ by the phase origin, a sign

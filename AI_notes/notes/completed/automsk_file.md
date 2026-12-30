@@ -1,5 +1,9 @@
 # `automsk=file`: a focus mask in 3D refinement
 
+Delivered, 2026-12-22: Phases 0 to 4 ran ([report](automsk_file_report.md)), the missed gate was accepted (ruling R11)
+and the work is on master (`6654aece7`). Two reads are the maintainer's: a focused real dataset, and `refine_tomo` on
+FePt (commands in the report). The status below is the plan's own, as written.
+
 Status: implemented 2026-12-22 by the unattended run `mskfile_focus` on base `4975f946d`, uncommitted in the working
 tree for the maintainer's review ([report](automsk_file_report.md)); Phase 4's gate was missed and accepted (ruling
 R11). Planned 2026-12-21 at base `0e5d81669` (with uncommitted edits of `docs/algorithms/` only), rewritten the same

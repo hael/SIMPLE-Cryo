@@ -1,5 +1,9 @@
 # The compiled-kernel cache in SIMPLE's GPU routes
 
+Delivered, 2026-12-14: Phases 0 to 3 are done and the work is on master (`f8ac36221`). The Metal qualification, open
+below, has passed since on trees that hold it ([gpu_particle_flow.md](gpu_particle_flow.md)). What else the report leaves
+open stays a limit of the record. The status below is the plan's own, as written.
+
 Status, 2026-12-14: delivered on CUDA (`f8ac36221`; Phases 0 to 3 exited on the Blackwell host at `6e93c10a2`;
 [report](mlx_kernel_disk_cache_report.md)); Metal not run. Decision 2 ruled, then ruled again the same day (the
 build folder, not the home directory). Base: `6a1fde02f` (the measurements were

@@ -1,8 +1,11 @@
 # Resident lanes as the local backend
 
+Delivered; closed by the maintainer, 2026-12-30. Phases 0 to 5 are on master (`a3f7502ee`); this note has no record of a
+Phase 6 run (macOS). The status below is the plan's own, as written.
+
 Status, 2026-12-22: Phases 0 to 5 are on master (`a3f7502ee`, [report](local_backend_resident_report.md)); Phase 6,
 the other platform, is open. As planned on 2026-12-15: Base: the run's own HEAD, recorded in Progress; it must hold
-the resident lanes of [qsys_resident_lanes.md](../completed/qsys_resident_lanes.md) (Phase 0 checks that
+the resident lanes of [qsys_resident_lanes.md](qsys_resident_lanes.md) (Phase 0 checks that
 `src/utils/qsys/simple_qsys_resident.f90` exists and that `qsys_env` has `runs_resident`). Written against `9c2ca0097`
 with that work merged on top. Supersedes Phases 3 and 4 of that plan, which this one carries. Depends on: resident
 lanes for distributed `refine3D` (validated: Linux, CPU, yes; macOS and GPU, no) and the resources planner (validated:

@@ -28,7 +28,7 @@ route. They exist so that GPU forms of SIMPLE's kernels can be developed and mea
 SIMPLE.
 
 Release 4 of SIMPLE is CPU-only by ruling, and the GPU port belongs to the next release
-(`planned/next_release/apple_silicon_gpu_port.md`). Even so, work already crosses between the two repositories:
+(`rejected/apple_silicon_gpu_port.md`). Even so, work already crosses between the two repositories:
 
 - A loop form found in a toy became a SIMPLE plan and a run: the batch-threaded plane insertion
   (`batch_threaded_plane_insertion.md`, run `rec_slabs`).
@@ -193,7 +193,7 @@ order of work, which is its roadmap's.
 This draft added one file, now `AI_notes/notes/completed/mlx_fortran_division_of_work.md`.
 
 For a SIMPLE session or Hans, once the note is read: its row in `AI_notes/notes/README.md`; the
-status line of decision 8 in `planned/next_release/apple_silicon_gpu_port.md`; on the ruling of decisions 2, 3 and
+status line of decision 8 in `rejected/apple_silicon_gpu_port.md`; on the ruling of decisions 2, 3 and
 6, a sentence each in `AI_notes/guides/how2write_agent_plans.md` (a plan whose form comes from a toy; the report's
 section "For mlx-fortran").
 

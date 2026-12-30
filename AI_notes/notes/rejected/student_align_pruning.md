@@ -11,7 +11,7 @@ inferior at 0.7 of the cost or less.
 
 **Why it is not needed.** The cost it attacked, 0.5 to 5 ms a particle on the host, is gone under `mlx=yes`: the
 alignment after prediction runs on the card since `703dfa05c`. Measured on the M5 by the run `students_card`
-([report](../planned/students_on_card_report.md)): the pose student's alignment 3.40 to 0.073 ms a particle on
+([report](../completed/students_on_card_report.md)): the pose student's alignment 3.40 to 0.073 ms a particle on
 TRPV1 and 2.7 to 0.06 ms on bgal; the class student's 82 to 95 % shorter on three sets. On the host route the cost
 is as it was.
 

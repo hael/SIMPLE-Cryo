@@ -75,7 +75,7 @@ Hypotheses, each with the measurement that tests it (none is a floor):
 3. `simple_reconstructor` imports neither `simple_pcg_lattice` nor any module shared with the PCG reconstructor:
    the two layouts and the two k-interval rules are separate code (gridding's inline in `insert_planes_slabs`,
    double precision, one sample of margin; PCG's `row_k_interval`, single precision, a margin from the rounding).
-4. The wave layer is unfinished (`planned/wave_model_summary.md`: refinement coupling remains).
+4. The wave layer is unfinished (`completed/wave_model_summary.md`: refinement coupling remains).
 5. `slab_count`, `slab_planes` and `slab_k_range` of `simple_pcg_lattice` are used by
    `simple_reconstructor_pcg.f90` and the two reconstructor testers only.
 

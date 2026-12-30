@@ -450,7 +450,7 @@ rules, and the documents describe what the run built.
 and imports only); `docs/reference/simulate_particles.md`,
 `docs/guides/project_workflows.md`, `AI_notes/policies/3D/wave_model_policy.md`,
 `AI_notes/policies/test_environment_policy.md`,
-`AI_notes/notes/planned/wave_model_summary.md`; the three plans,
+`AI_notes/notes/completed/wave_model_summary.md`; the three plans,
 moved to `AI_notes/notes/completed/`, and the run's report beside
 them.
 

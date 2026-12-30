@@ -18,7 +18,7 @@ run or less on the M5, the limits of section 5, and the checks still open on CUD
 | The dense table of `refine=prob` | every reference's score and draw | [polar matching](../completed/mlx_backend_polar_matching.md) | in its present form `3a1a91f19` |
 | The reconstruction's PCG solves | the solves and the transforms of the operator's finalize | [reconstruction policy](../../policies/mlx_reconstruction_policy.md) | `b4262ec61` |
 | The model's reprojection | padding, transform and polar projection | [reprojection](../completed/mlx_backend_reprojection.md) | `2a8a3a9ba` |
-| Compiled kernels kept on disk (CUDA) | a part no longer compiles its kernels in every iteration | [report](mlx_kernel_disk_cache_report.md) | 2026-12-14 |
+| Compiled kernels kept on disk (CUDA) | a part no longer compiles its kernels in every iteration | [report](../completed/mlx_kernel_disk_cache_report.md) | 2026-12-14 |
 | A particle's whole pass | preparation, scores, shift search, continuous view solves, noise residual, insertion | [particle flow](../completed/gpu_particle_flow.md) | `3a1a91f19`, `5a218c85d` |
 | The master's step | the model's cube, the nonuniform filter (its label smoothing on the host) | [master flow](../completed/master_gpu_flow.md) | `5c590164d` |
 | A state's assembly | kept operators and base pair, the envelope's passes; several states side by side on the lanes; the climb's scores for several states | [whole run's flow](../completed/gpu_whole_run_flow.md) | `86655d64e` |
@@ -78,7 +78,7 @@ Inside a part's pass (mean of three parts):
 | | Mean (s) | Standard deviation (s) | Last iteration, mean | Before (s) |
 | --- | ---: | ---: | ---: | --- |
 | PorF | 656 | 34 | 113.7 | 962 to 1108, four single runs of 2026-12-20 and 22 ([report](../completed/blackwell_porf_solve3D_bench_report.md)) |
-| Streptavidin | 304 | 13 | 100.3 | 573, one run of 2026-12-14 with `nsample=5000` ([report](mlx_kernel_disk_cache_report.md)) |
+| Streptavidin | 304 | 13 | 100.3 | 573, one run of 2026-12-14 with `nsample=5000` ([report](../completed/mlx_kernel_disk_cache_report.md)) |
 | EMBB | 598 | 8 | 103.3 | no record |
 
 PorF is 32 % below the fastest of the earlier runs and 37 % below their mean. Fewer iterations do not explain it: with the
@@ -112,7 +112,7 @@ assembly 257 s of PorF's 962 s.
 slower on the M2 ([note](continuous_pose_gpu.md)). None is worth a port before a workflow needs it.
 The [MLX backend policy](../../policies/mlx_backend_policy.md), section 1, has the full list.
 
-**2D** has no route on the card yet: [solve2D on the card](solve2D_on_card.md), planned, not started.
+**2D** has its own route since 2026-12-25: [solve2D on the card](../completed/solve2D_on_card.md).
 
 ## 5. Limits and open faults
 
@@ -124,7 +124,7 @@ The [MLX backend policy](../../policies/mlx_backend_policy.md), section 1, has t
   runs in the room the solve leaves.
 - *Planned layouts with several states* were seen to start more parts than later iterations admit.
 - *A failed part* stops the run; nothing is retried
-  ([review](review_gpu_distributed_dead_code.md)).
+  ([review](../completed/review_gpu_distributed_dead_code.md)).
 - *FlhB* ended one to three FSC shells below the CPU route in the particle flow's block. Beta-galactosidase at seed 6 stalls
   on both routes. Neither is explained.
 

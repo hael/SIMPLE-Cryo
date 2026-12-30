@@ -118,7 +118,7 @@ section 1, item 1 are larger than the Part A tree's own shared-distributed sprea
 - `simulated_workflow_6vxx` fails on the base (section 1, item 6).
 - Part D: Phases 13 to 16 (the accumulation work of the superseded `shared_lattice_accumulation.md`). Closed on
   2026-12-03: Phase 15 is delivered by `AI_notes/notes/completed/pcg_worker_accumulation.md`, the rest is
-  taken over by `AI_notes/notes/planned/accumulation_x86.md`.
+  taken over by `AI_notes/notes/completed/accumulation_x86.md`.
 
 ## 7. Commit message
 

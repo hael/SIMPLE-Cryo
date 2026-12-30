@@ -116,7 +116,7 @@ Check the solve peak with benchmark laps detached too. The lazy graph can retain
   `FLEX_FIT_BENCH_PART*` for GPU E-step and insertion and the master's `FLEX_FIT_BENCH`
   for GPU solves. Under `auto`, inspect each stage for fallback. Match `RESOURCES` by
   stage, iteration, part and PID. Check live peaks, cache and release separately.
-- For [backend qualification](../../../AI_notes/notes/planned/flex_distributed_gpu.md#phase-5-qualification),
+- For [backend qualification](../../../AI_notes/notes/completed/flex_distributed_gpu.md#phase-5-qualification),
   require strict distributed jobs on the target hardware. Use 10k for identity and 100k for
   science. Compare fit and process wall separately because CPU delivery inherits the layout.
 - `build/bin/simple_exec test=unit_heterogeneity` (2 s; `suite=` `flex_pca`, `flex_probe_fit`, `flex_coupled_operator`,

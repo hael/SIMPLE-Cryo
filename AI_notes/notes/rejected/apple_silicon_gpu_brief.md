@@ -1,5 +1,7 @@
 # Accelerating cryo-EM image matching with MLX
 
+**Superseded with its [proposal](apple_silicon_gpu_port.md), 2026-12-30.** The text below is as written.
+
 For discussion with Samy Bengio on 20 November 2026
 
 **Why this matters.** Cryo-electron microscopy (cryo-EM) determines 3D structures of proteins from

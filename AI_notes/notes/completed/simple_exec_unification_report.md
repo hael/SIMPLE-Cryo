@@ -182,7 +182,7 @@ stream UI contract 122 lines behind the descriptors; FFTW's threads not capped b
 master's threads taken from the machine at `nthr=1`; the SGE job record without a scheduler id; a lost lane's exit
 code only in the pass's failure text; the job-history append rewriting a numeric `projname`.
 
-Follow-up run, the [placement plan](cluster_job_placement.md)'s last phase, removes the 20 `<program>_part` entries
+Follow-up run, the [placement plan](../planned/cluster_job_placement.md)'s last phase, removes the 20 `<program>_part` entries
 (`PART_PROGRAMS` in `src/main/exec/simple_private_exec_driver.f90`, `PART_ENTRY_SUFFIX` in
 `src/utils/qsys/simple_qsys_ctrl.f90`). Their callers, through `gen_scripts_and_schedule_jobs`:
 

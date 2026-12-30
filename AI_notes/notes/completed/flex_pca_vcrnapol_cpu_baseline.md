@@ -139,7 +139,7 @@ Fortran and MLX versions as the eight-thread controls, with the worker reporting
 
 ### Implications for the FLEX GPU proposal
 
-Both CPU settings support the order in decision 6 of the [fit port proposal](../planned/flex_fit_gpu.md).
+Both CPU settings support the order in decision 6 of the [fit port proposal](flex_fit_gpu.md).
 Use all available CPUs for both arms of a shared-memory speed comparison under decision 11.
 Keep the one-thread identity test separate. These are single-seed development measurements.
 They do not close the proposal's Phase 0 or establish a GPU speedup.

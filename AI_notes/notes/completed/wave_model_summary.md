@@ -1,6 +1,6 @@
 # Wave-model image formation in SIMPLE: where we are and what comes next
 
-**2026-12-18.** The [integration plan](wave_model_integration.md) supersedes section 4 and
+**Closed, 2026-12-18.** The [integration plan](../planned/wave_model_integration.md) supersedes section 4 and
 item 3 of the order of work. The summary below records the October design and measurements.
 
 Status: summary for review, 2026-10-24; sections 1 to 3 are done (sections 2

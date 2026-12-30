@@ -204,7 +204,7 @@ A focus mask must remain orthogonal to `pose_policy`. It must not become the
 authoritative reconstruction mask, redefine the stored pose beyond the selected
 policy, or replace state automasking and nonuniform filtering. The one public
 focus-mask input keeps to this: a `mskfile` sets `automsk=file` (2026-12-22,
-[automsk_file.md](../../notes/planned/automsk_file.md)), which tapers the NU
+[automsk_file.md](../../notes/completed/automsk_file.md)), which tapers the NU
 cutoff field of every state's references with the mask and nothing else. The
 support and every FSC mask stay the density envelope, and the matcher does not
 read the mask. A focus mask that restricts the evidence used to discriminate

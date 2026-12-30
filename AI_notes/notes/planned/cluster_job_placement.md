@@ -2,7 +2,7 @@
 
 **Design review only · 2026-12-23 · master `5f41394e2`**
 
-No implementation authorised. This plan can run with the existing executables or with [one executable](simple_exec_unification.md).
+No implementation authorised. This plan can run with the existing executables or with [one executable](../completed/simple_exec_unification.md).
 **Planned order (review, 2026-12-23): after the one-executable plan**, which needs no open decision or scheduler
 and fixes the lane lookup and the local job record first.
 
@@ -142,7 +142,7 @@ Renaming a folder alone cannot protect a reused path from a late script.
 
 ## Execution and acceptance
 
-After [local backend Phase 6](local_backend_resident.md), record the actual starting commit, machine and
+The [local backend](../completed/local_backend_resident.md) is closed. Record the actual starting commit, machine and
 build. Recheck launch commands if executable consolidation has landed. Capture the existing stream’s
 behaviour before changing placement.
 

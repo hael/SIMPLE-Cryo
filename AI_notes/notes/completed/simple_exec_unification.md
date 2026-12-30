@@ -1,11 +1,15 @@
 # One SIMPLE executable
 
+Delivered, 2026-12-24: Phases 0 to 4 are done and the work is on master (`9fcb51d3d`). The runs on a real scheduler are
+open (decision 16); the `_part` entries go with [cluster_job_placement.md](../planned/cluster_job_placement.md). The
+status below is the plan's own, as written.
+
 Status, 2026-12-24: Phases 0 to 4 run unattended on the dell (Linux, 24 cores, no scheduler), uncommitted for the
 maintainer's review; the [report](simple_exec_unification_report.md) lists what is left open.
 Base: the run's own HEAD, recorded in Progress; written against `5f41394e2` and re-read at `39d7a6cae`.
 Supersedes: none. Depends on: resident lanes as the [local backend](local_backend_resident.md) (validated: Linux
 yes; macOS no, its Phase 6 is open and decision 15 does not wait for it). **Planned order: this plan first, then
-the [cluster placement plan](cluster_job_placement.md)**, which owns placement, requests and completion.
+the [cluster placement plan](../planned/cluster_job_placement.md)**, which owns placement, requests and completion.
 
 ## 1. Why
 
@@ -118,7 +122,7 @@ in the placement plan's last phase. If the placement plan had run first, these e
 ## 4. Not in this plan
 
 - Placement, resource requests, completion, worker sizing and lifetime, the removal of part scripts: the
-  [placement plan](cluster_job_placement.md).
+  [placement plan](../planned/cluster_job_placement.md).
 - `single_exec` and `simple_viewer` stay targets. The persistent worker's protocol and server are not changed;
   only its entry moves.
 - No new command-line key and no generic private switch. No alias (decision 12).

@@ -8,7 +8,7 @@ Step 1 of the [GPU port's order of work](gpu_port_status.md).
 Live stream throughput has priority (maintainer, 2026-12-24), and the next port is meant to raise it. No profile of motion
 correction, CTF estimation, picking or extraction on real movies was found in the notes. The only seconds on record are of 16
 simulated movies at one thread: 82 and 97 s for `motion_correct`, 42 and 44 s for `ctf_estimate`
-([report](lm_optimizer_report.md)). The timers in the motion code were switched off in the source (`L_BENCH = .false.` in
+([report](../completed/lm_optimizer_report.md)). The timers in the motion code were switched off in the source (`L_BENCH = .false.` in
 `simple_motion_correct.f90` and `simple_motion_align_hybrid.f90`) and printed to the log instead of a `BENCH/` record.
 
 The profile answers four questions:

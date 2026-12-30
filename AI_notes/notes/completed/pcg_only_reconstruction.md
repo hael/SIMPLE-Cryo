@@ -4,7 +4,7 @@ Status, 2026-12-03: closed. Parts A to C are done and committed (`f2d47c6ac`; ch
 beside this note). Of Part D, Phase 15 (one order for the walk) is delivered by
 `AI_notes/notes/completed/pcg_worker_accumulation.md`, and Phases 13, 14 and 16 (the base on the
 target, FLEX's accumulations by range, the documents) are taken over by
-`AI_notes/notes/planned/accumulation_x86.md`; nothing of this plan is left open here.
+`AI_notes/notes/completed/accumulation_x86.md`; nothing of this plan is left open here.
 Every decision of section 3 was ruled by the maintainer on
 2026-12-02, in three rounds. Three readings of those rulings are the planner's and are listed under "Defaults
 taken without a question": the name map of decision 30, the scope of ruling 6 and the scope of ruling 13.
@@ -1083,5 +1083,5 @@ Part D was not run from this plan. Its Phase 15 (one order for the walk, the ref
 slab helpers removed) was built by the run `acc_walk` under `AI_notes/notes/completed/pcg_worker_accumulation.md`
 and ported onto this plan's tree on 2026-12-03, with the reconstruction policy rewritten for it. Phase 13 (the base
 measurements), Phase 14 (FLEX's two accumulations by range, on the 15 % premise of decision 31) and what is left of
-Phase 16 are Phases 0, 4 and 5 of `AI_notes/notes/planned/accumulation_x86.md`, on the same rulings. This
+Phase 16 are Phases 0, 4 and 5 of `AI_notes/notes/completed/accumulation_x86.md`, on the same rulings. This
 note and its report moved to `completed/` the same day.

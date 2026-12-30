@@ -1,5 +1,9 @@
 # The accumulation on x86: the walk's speed, FLEX by range
 
+Delivered, 2026-12-03: the run carried the plan out ([report](accumulation_x86_report.md)) and its work is on master
+(`34fdc8275`). The maintainer's reads on real data and the Mac read stay limits of the record; their commands are in
+the report, section 6. The status below is the plan's own, as written.
+
 Status, 2026-12-03: run `acc_x86` done on `fwl-c142985` (decisions ruled as recommended, the run's `rulings.md`
 R2; the machine and its load rule R1; the build recipe R3); report `accumulation_x86_report.md`. Open: the
 maintainer's reads (decision 7) and the Mac read (decision 13), commands in the report. Base: `bf3de7ae8`, which

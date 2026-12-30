@@ -1,5 +1,13 @@
 # One Levenberg-Marquardt for the library
 
+Delivered; closed by the maintainer, 2026-12-30. The engine is on master (`8a690cc19`, `7e88a551e`) and in production: the
+Cartesian pose solve (`refine=cont`), the polar view solve (`cont_view=lm`, the default of `solve3D`, `refine3D_auto` and
+`refine3D_states`) and `quality_logistic` run on it. One switch of Phase 4 was taken back: the polar joint shift and
+in-plane mode is on `'lbfgsb'` again since `9c17b8ca8` (2026-11-20), as a precaution while sporadic run failures were
+investigated. The tables' shift searches never left `'lbfgsb'`. Motion correction and the CTF fit kept it here and moved
+to the engine later, in lockstep (`75149262f`, [record](../planned/preprocess_batched.md)). So nothing is left of the two
+real-data reads that kept this note open (R5, R8). The status below is the plan's own, as written.
+
 The `refine3D_local` commands below describe the recorded build. In the current
 application, Cartesian continuation uses `refine3D_auto refine=cont` and
 polar LM on saved half-maps uses `refine3D_auto prob_neigh_mode=geom`.

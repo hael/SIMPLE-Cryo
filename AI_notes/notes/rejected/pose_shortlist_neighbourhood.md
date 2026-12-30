@@ -2,9 +2,9 @@
 
 Removed (Hans, 2026-12-26): `prob_neigh_mode=hhcnn` is taken out again. After prediction the sensible routes are the
 view solve with `state` or `geom` and the Cartesian refinement, and `state` searches the whole space; which of the
-three it is, is the subject of the [test plan](../planned/refine_after_prediction_test.md). The mode was planned on
+three it is, is the subject of the [test plan](../completed/refine_after_prediction_test.md). The mode was planned on
 2026-12-25 against `aba3dc8bb`, built and read on 2026-12-26 by the run `students_card`
-([report](../planned/students_on_card_report.md)), and came into master with `703dfa05c`. The change that follows
+([report](../completed/students_on_card_report.md)), and came into master with `703dfa05c`. The change that follows
 that commit takes it out with its record and its tests.
 
 **What it was.** A third mode of `refine=prob_neigh` under `cont_view=lm`: a particle the pose student seeded was

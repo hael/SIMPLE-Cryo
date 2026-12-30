@@ -340,7 +340,7 @@ the former time at eight threads and 0.95 at sixteen, with identical bytes. The
 deleted gridding insertion still took about half the walk's time on the same
 fixtures there; huge pages, an interleaved accumulator, inline rounding, the
 dropped half's samples left unlocated and zeroing by range were measured and
-not adopted (decision log, `planned/accumulation_x86_report.md`).
+not adopted (decision log, `completed/accumulation_x86_report.md`).
 
 ## 9. Tests
 

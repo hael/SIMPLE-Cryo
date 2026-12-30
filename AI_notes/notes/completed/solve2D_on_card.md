@@ -1,5 +1,8 @@
 # solve2D on the card
 
+Delivered, 2026-12-25: the run carried the plan out ([report](solve2D_on_card_report.md)) and its work is on master
+(`fcebbbd67`). What the report leaves open stays a limit of the record. The status below is the plan's own, as written.
+
 Planned 2026-12-23 for one unattended run on the M5 Ultra (`solve2d_card`). Carried out on 2026-12-24: Progress has
 one entry a phase, and [the report](solve2D_on_card_report.md) is what to read first; its section 9 is the refit onto
 `0667b3482`.

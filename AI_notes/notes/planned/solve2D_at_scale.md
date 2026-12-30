@@ -2,7 +2,7 @@
 
 Status, 2026-12-25: planned, not scheduled (Hans, 2026-12-25: a good plan, not for now). The decisions marked
 proposed are not yet ruled; check the base and the premises again before starting. Base: `f45f2bf2a`, which
-holds the solve2D-on-the-card work ([plan](solve2D_on_card.md)). Supersedes: section 1 of
+holds the solve2D-on-the-card work ([plan](../completed/solve2D_on_card.md)). Supersedes: section 1 of
 [polar_student_future_directions.md](polar_student_future_directions.md) (embeddings, not pursued). Depends on:
 - `solve2D` and `refine2D` (validated: yes, in production);
 - the class student, `learn_class_student`, `predict_classes`, the candidate artifact and the sparse 2D table

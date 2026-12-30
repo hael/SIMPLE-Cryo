@@ -383,7 +383,7 @@ on both platforms. Move the note only then.
 | --- | --- | --- |
 | M5 bgal, 3 GPU lanes, one run | 2.0 s writing per part, 2.1 s read and 0.6 s add in a 94 s run. Count parallel writers once in this approximation. | Exclude one-offs and overlap. If half to all of 4.7 s is exposed and that portion halves, the saving is 1.18–2.35 s. Eliminating all 4.1 s of nominal I/O saves 4.4% at unchanged addition cost. |
 | M5 solve2D, 3 GPU lanes, one run | The 0.33 s master interval is 0.5% of 66 s and includes addition, blend and cleanup. | Time conversion, writes, barrier and reads separately. Worker time is unknown. |
-| M2 Ultra FLEX, four CPU parts | [Fold medians](flex_distributed_gpu.md#phase-0--m2-ultra--2026-12-22-to-23) were 1.46/254.44 s of rounds at 100k and 1.32/30.49 s at 10k, or 0.26% and 1.58% of process time. | The fold includes arithmetic and excludes worker writes. The [GPU table](flex_distributed_gpu.md#phase-4-timing-verdict) combines barriers and folds. Measure both sizes and both scratch placements. |
+| M2 Ultra FLEX, four CPU parts | [Fold medians](../completed/flex_distributed_gpu.md#phase-0--m2-ultra--2026-12-22-to-23) were 1.46/254.44 s of rounds at 100k and 1.32/30.49 s at 10k, or 0.26% and 1.58% of process time. | The fold includes arithmetic and excludes worker writes. The [GPU table](../completed/flex_distributed_gpu.md#phase-4-timing-verdict) combines barriers and folds. Measure both sizes and both scratch placements. |
 
 M5 stand-alone C probe, prepacked data, three lanes, two halves each, ten threads per lane and
 thirty in the master. Medians of 12, identical sums. These timings exclude production packing.

@@ -14,7 +14,7 @@ the head of its `main` on GitHub that SIMPLE's build fetches (the checkout `~/sr
 and cannot build this base); Phase 0 re-reads every premise on the two heads and records the commits it builds.
 Depends on: the prototype of section 1 (validated on the M5 with four real sets: yes; several states, `geom`,
 uncropped passes, CUDA: no) and the resident lanes as the local backend
-([`local_backend_resident.md`](../planned/local_backend_resident.md), on the run's base; Linux, CPU and CUDA: yes; macOS: only
+([`local_backend_resident.md`](local_backend_resident.md), on the run's base; Linux, CPU and CUDA: yes; macOS: only
 this launch's check, the fast gate, `test=gpu_route` and one streptavidin `solve3D` on three GPU lanes). Queue: before
 [`mixed_cpu_gpu_parts.md`](../rejected/mixed_cpu_gpu_parts.md), which edits the same matcher files and whose case for CPU lanes
 beside GPU lanes has to be read again afterwards, because a GPU lane gets several times faster.

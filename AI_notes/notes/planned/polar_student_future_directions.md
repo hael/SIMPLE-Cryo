@@ -22,7 +22,7 @@ whether the list holds the search's answer, how short it is, and what the alignm
 That alignment was the route's main cost on the host: 0.5 to 1.2 ms per particle for the class student and 3.2 to
 5.0 ms for the pose student, against 0.1 to 0.3 ms for the class student's prediction. Since `703dfa05c` it runs on
 the card under `mlx=yes`, as the 2D and 3D searches do: 0.06 to 0.07 ms per particle for the pose student, and 82 to
-95 % shorter for the class student ([report](students_on_card_report.md)). What follows the pose student's
+95 % shorter for the class student ([report](../completed/students_on_card_report.md)). What follows the pose student's
 prediction is a refinement of `refine3D_auto`; which one is section 5.
 
 **The stream (Hans, 2026-12-26).** Extending solutions in the stream is the aim for both students. Nothing of it is
@@ -46,7 +46,7 @@ generalizes across data sets. A student is trained on the data set it serves.
 | 2 | A shift-robust front end | Settled 2026-11-18: no front end. Both students align after prediction; a learned centring network was rejected. |
 | 3 | Generative models of the polar transform | Not pursued 2026-12-25, nothing measured. A related denoised-particle objective was removed from the code on 2026-10-01. |
 | 4 | The angle cap in the polar machinery | Closed 2026-12-25 on a bgal measurement: larger rings gave nothing in `solve3D`, a smaller one lost little. A cap where the ring is oversampled is not measured. |
-| 5 | After prediction: the shortlist as the neighbourhood, the view solve as the refinement | Both built: the shortlist is adopted by both students, the view solve of `refine3D_auto` runs on the card. `prob_neigh_mode=hhcnn` was built, read and removed (2026-12-26). Open: which of three refinements follows the prediction, the view solve with `state` or `geom` or the Cartesian solve ([test plan](refine_after_prediction_test.md)). |
+| 5 | After prediction: the shortlist as the neighbourhood, the view solve as the refinement | Both built: the shortlist is adopted by both students, the view solve of `refine3D_auto` runs on the card. `prob_neigh_mode=hhcnn` was built, read and removed (2026-12-26). Open: which of three refinements follows the prediction, the view solve with `state` or `geom` or the Cartesian solve ([test plan](../completed/refine_after_prediction_test.md)). |
 | 6 | The candidate list as a neighbourhood | Merged into section 5 on 2026-12-25. |
 | 7 | Common lines inside the network | Shared-volume templates improved bgal shortlists in three seeds. The [nine-dataset plan](#nine-dataset-evaluation-plan) tests repeatability and search cost, each set with a student trained on its own teacher. |
 | 8 | Where learning pays; the student inside solve3D | Added 2026-12-24. Open, all within one data set: the rebuild test, the row-count curve and a warm start between stages. |
@@ -160,7 +160,7 @@ serves as a neighbourhood structure, not as an answer.
   class for about 90% of particles while the mode agreed for about a third, and aligning over the list beat
   aligning against the predicted class alone on all three sets (`completed/class_student_raw_picks.md`, Phases 0
   and 2). The list is also what `refine2D refine=prob_neigh` searches, on the card under `mlx=yes`
-  ([plan](solve2D_on_card.md)).
+  ([plan](../completed/solve2D_on_card.md)).
 - **The pose student** aligns over every direction of its shortlist with its mirror partner (at most 64 pairs,
   128 references). Aligning over the mode's mirror pair alone agreed with the reference far less often and was
   removed (`completed/pose_student_physical_raw_picks.md`, Phase 2; `docs/algorithms/pose_student.md`). The same
@@ -193,7 +193,7 @@ continuous solve (`refine=cont`). `state` searches the whole space, so a wrong p
 is roughly as fast as the others it is the route. On bgal `geom` was ten seconds shorter than `state` and left 7 to
 14 % of the particles at the mirror of their direction. The Cartesian solve after a student is not measured; it
 runs on the host, where a mixed route was 32% slower on the M2 ([note](continuous_pose_gpu.md)). The
-[test plan](refine_after_prediction_test.md) measures the three on three sets, with a weaker student as the
+[test plan](../completed/refine_after_prediction_test.md) measures the three on three sets, with a weaker student as the
 challenge. A continuous in-plane solve after the class student is not built and not planned.
 
 ## 6. The candidate list as a neighbourhood — merged into section 5

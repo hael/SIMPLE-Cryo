@@ -1,7 +1,7 @@
 # Wave image formation throughout SIMPLE
 
 **Planned for branch development, 2026-12-18.** Design base `0d98910cbf7ecedaf0731b2f7d8b9522172bf1a0`.
-Supersedes [the October outline, §4](wave_model_summary.md#4-later-coupling-to-refinement-to-plan-with-ruben)
+Supersedes [the October outline, §4](../completed/wave_model_summary.md#4-later-coupling-to-refinement-to-plan-with-ruben)
 and its last action. No implementation phase has run. The decisions below are proposals unless marked agreed.
 
 [Design](#where-to-put-the-boundary) · [Linear performance](#protecting-linear-ctf-performance) ·

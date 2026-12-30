@@ -1,5 +1,8 @@
 # The class and pose students on the card
 
+Delivered, 2026-12-26: Phases 0 to 5 are done and the work is on master (`703dfa05c`). Linux and CUDA are open (with Maz),
+and so are Hans's rulings on the decisions taken as proposed (report, section 9). The status below is the plan's own.
+
 Status, 2026-12-26: Phases 0 to 5 done (Progress; the [report](students_on_card_report.md) is what Hans reads first)
 and on master as `703dfa05c` (2026-12-26). `prob_neigh_mode=hhcnn` was removed afterwards by Hans's ruling of the same
 day ([record](../rejected/pose_shortlist_neighbourhood.md)); the text below is as the run wrote it. Phase 3 built the
@@ -15,7 +18,7 @@ base is the copy's head at launch. One run on the M5 under arun (`students_card`
 ## 1. Why
 
 The direction for the students is Hans's of 2026-12-25
-([note](polar_student_future_directions.md#what-the-students-are-for)): robust training within one data set, as fast as
+([note](../planned/polar_student_future_directions.md#what-the-students-are-for)): robust training within one data set, as fast as
 MLX allows, a fast and accurate continuous refinement after the inference, and use as an acceleration tool that removes
 the need for exhaustive polar matching and extends orientation assignment from a small sampled set to all particles.
 Today nothing of the students runs on the card: `src/main/learn/` and the two student strategies name no device.
@@ -1306,8 +1309,8 @@ these two sets the shortlist pass and the dense pass on the card cost the same, 
   `AI_notes/specification/fortran-indexes/`: `perl scripts/tools/gen_fortran_indexes.pl --root src --out
   AI_notes/specification/fortran-indexes`.
 - The shortlist plan's Phase 3 Progress and status; the verdict in
-  [future directions](polar_student_future_directions.md), section 5 (its file-table row added first, ruling R4);
-  the students' row of the [GPU status page](gpu_port_status.md); the two rows of `AI_notes/notes/README.md`.
+  [future directions](../planned/polar_student_future_directions.md), section 5 (its file-table row added first, ruling R4);
+  the students' row of the [GPU status page](../planned/gpu_port_status.md); the two rows of `AI_notes/notes/README.md`.
 
 **The exit on the final tree** (`p5/exit.log`; `keep/tools/p5_exit.sh`; R1's probe printed `students_card` alone
 before it).

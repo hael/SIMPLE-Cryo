@@ -1,5 +1,8 @@
 # After the pose student's prediction: which refinement? A test plan
 
+Finished, 2026-12-26: the measurement is complete and has its verdict ([report](refine_after_prediction_test_report.md)).
+Decisions 3 to 10 were taken as proposed and wait for Hans's read. The status below is the plan's own, as written.
+
 Status, 2026-12-26: launched on the M5 at Hans's word ("Launch it") as the run `refine_after_pred`, on master
 `3c64714fd`, and carried out the same day: the four phases are done, and the
 [report](refine_after_prediction_test_report.md) has the verdict (`state` is the route by decisions 3 to 5) and
@@ -7,7 +10,7 @@ what is open. Decisions 1 and 2 are Hans's; 3 to 10 are taken as proposed and he
 measurement only: no source file changes. Depends on: `predict_poses` with its alignment on the card (`703dfa05c`;
 validated: yes on the M5, not on Linux or CUDA), the view solve of `refine3D_auto` on the card (validated: yes),
 `refine3D_auto refine=cont` (validated: yes on the host; it has no route on the card). Background:
-[future directions](polar_student_future_directions.md), section 5.
+[future directions](../planned/polar_student_future_directions.md), section 5.
 
 ## 1. Why
 
@@ -479,7 +482,7 @@ entry. No job of the run is left running.
 
 ### Phase 3, the report (2026-12-26): done
 
-Files changed in the repository: `AI_notes/notes/planned/refine_after_prediction_test_report.md` (new), the row of
+Files changed in the repository: `AI_notes/notes/completed/refine_after_prediction_test_report.md` (new), the row of
 this work in `AI_notes/notes/README.md`, and this note (its status line and this entry). No run was made in this
 phase.
 

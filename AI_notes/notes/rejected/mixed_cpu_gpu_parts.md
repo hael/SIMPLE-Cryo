@@ -42,7 +42,7 @@ table: the rows, the joint in-plane screen and the shift searches. The *planes* 
 reconstruction observations, what the reconstruction's accumulation consumes.
 
 The [resident qsys plan](../completed/qsys_resident_lanes.md) runs successive whole parts in long-lived local lane processes,
-across iterations, over pipes; since [the local backend plan](../planned/local_backend_resident.md) they are what
+across iterations, over pipes; since [the local backend plan](../completed/local_backend_resident.md) they are what
 `qsys_name=local` runs every distributed part on. It removes the per-part start-up that over-splitting
 multiplies by K, and its planned path uses this plan's lane table. The work-claim variant of section 4 changes the
 unit of work and remains a separate proposal.
@@ -392,7 +392,7 @@ as soon as it is free and on its own build: the Blackwell workstation (after the
 [qualification guide](../../guides/blackwell_test_handoff.md)'s CUDA real-data follow-up, its first
 item there), the M2 Ultra, and the M5 after run `resources_a`. Nothing about CUDA is claimed from a Mac, nor about
 the M5 from the M2 Ultra. On CUDA, record whether NVIDIA's Multi-Process Service (MPS) runs: without it the processes
-on one card take turns; and measure on a filled kernel cache ([plan](../planned/mlx_kernel_disk_cache.md)): without one a dense
+on one card take turns; and measure on a filled kernel cache ([plan](../completed/mlx_kernel_disk_cache.md)): without one a dense
 part compiles its kernels for 8.5 s in every iteration. The code phases run on the M5, the Blackwell repeating Phase 6's planned-layout check and
 Phase 7. Each machine's block ends in a verdict in Progress: the fastest mixed layout against the fastest homogeneous
 one (decision 9), the saturation point, and the rates per thread of each kind. Ruled 2026-12-14 for the M5's block
