@@ -3,11 +3,13 @@
 ! the Fourier components of the native pixels; the repair and the alignment against their serial bits; the sums
 ! against constant frames, and against frames of a few cosines seen through a field that grows with time.
 submodule (simple_movie_stack) simple_movie_stack_tester
-!$ use omp_lib,                 only: omp_get_max_threads, omp_set_num_threads
-use simple_fileio,              only: del_file
-use simple_type_defs,           only: CORRW_CRIT
-use simple_test_motion_fixture, only: motion_scene, planted_field, dft_component, spectra_of
-use simple_test_utils,          only: assert_true, assert_int, set_fixed_seed
+!$ use omp_lib,                    only: omp_get_max_threads, omp_set_num_threads
+use simple_fileio,                 only: del_file
+use simple_type_defs,              only: CORRW_CRIT
+use simple_test_motion_fixture,    only: motion_scene, planted_field, dft_component, spectra_of
+use simple_test_utils,             only: assert_true, assert_int, set_fixed_seed
+use, intrinsic :: iso_c_binding,   only: c_loc, c_intptr_t
+use, intrinsic :: iso_fortran_env, only: int8
 implicit none
 
 real(dp), parameter :: PI_DP = 3.14159265358979323846264338327950_dp
@@ -143,8 +145,13 @@ contains
         complex      :: serial(NX/2+1,NY,NF), found(NX/2+1,NY,NF)
         real         :: vals(NX,NY,NF), other(NX,NY,NF), shifts_serial(NF,2), shifts(NF,2)
         logical      :: hot(NX,NY), drawn(NX,NY)
-        integer      :: iframe, i, j, team, nfound, nthr_saved
+        integer      :: iframe, i, j, team, nfound, nthr_saved, ncalls, irep
+        integer(int8), allocatable :: pad(:)
+        logical :: l_diag_direct
         write(*,'(A)') 'test_repair_draws'
+        ncalls = 0
+        l_diag_direct = .false.
+        call diag_processor
         hot = .false.
         hot(CORNER(1),CORNER(2)) = .true.
         hot(EDGE(1),EDGE(2))     = .true.
@@ -178,6 +185,7 @@ contains
         nthr_saved = omp_get_max_threads()
         !$ call omp_set_num_threads(1)
         call prepared(movie_a, serial, vals, shifts_serial, nfound)
+        call diag_against_first('the first alignment', shifts_serial)
         call assert_true(nfound == count(hot), 'every planted pixel is found, and no other')
         call assert_true(all(pack(vals < 0.9*PLANTED, spread(hot, 3, NF))), 'a repaired pixel is no longer hot')
         call assert_true(vals(CORNER(1),CORNER(2),1) /= vals(CORNER(1),CORNER(2),2), 'a pixel is drawn anew in every frame')
@@ -187,11 +195,23 @@ contains
             call assert_true(any(found /= serial), 'another movie of the same geometry and pixels is repaired by other draws')
             call assert_true(any(shifts /= shifts_serial), 'and its frames start their alignment elsewhere')
             call prepared(movie_a, found, other, shifts, nfound)
+            call diag_against_first('the same movie again', shifts)
             call assert_true(all(found == serial), 'a movie''s frames are the serial bits for any team and after any movie')
             call assert_true(all(shifts == shifts_serial), 'and so are its shifts')
         enddo
+        ! DIAGNOSTIC, to be removed: the same movie at one thread with the heap moved by a block held meanwhile
+        !$ call omp_set_num_threads(1)
+        do irep = 1,6
+            allocate(pad(2056 + 16*irep), source=0_int8)
+            l_diag_direct = irep == 1
+            call prepared(movie_a, found, other, shifts, nfound)
+            l_diag_direct = .false.
+            call diag_against_first('the same movie over a held block', shifts)
+            deallocate(pad)
+        enddo
         !$ call omp_set_num_threads(nthr_saved)
         call prepared(string('./')//movie_a, found, other, shifts, nfound)
+        call diag_against_first('the same movie by another path', shifts)
         call assert_true(all(found == serial) .and. all(shifts == shifts_serial), 'the folder of a movie does not reach its draws')
         call prepared(movie_b, found, other, shifts, nfound)
         call assert_true(all(pack(abs(other - vals) < SAME, spread(.not. drawn, 3, NF))), &
@@ -210,16 +230,100 @@ contains
             complex,       intent(out) :: spectra(NX/2+1,NY,NF)
             real,          intent(out) :: pixels(NX,NY,NF), drift(NF,2)
             integer,       intent(out) :: noutliers
-            class(movie_stack), allocatable :: stack
+            class(movie_stack), allocatable, target :: stack
             allocate(stack)
             call stack%new(params, movie, 1., 300.)
             call stack%align(50.)
             noutliers = size(stack%pos_outliers, 2)
             drift     = stack%shifts
             spectra   = stack%spectra
+            ! DIAGNOSTIC, to be removed: where the movie's arrays were, what the aligner counted, its weights' bits
+            ncalls = ncalls + 1
+            write(*,'(A,I0,A,A,A,I0,A,3(1X,I0))') 'DIAG call ', ncalls, ' ', movie%to_char(), ', threads ', &
+                &omp_get_max_threads(), ', spectra, shifts, weights at (bytes into a block of 64)', &
+                &modulo(transfer(c_loc(stack%spectra), 0_c_intptr_t), 64_c_intptr_t), &
+                &modulo(transfer(c_loc(stack%shifts), 0_c_intptr_t), 64_c_intptr_t), &
+                &modulo(transfer(c_loc(stack%frameweights), 0_c_intptr_t), 64_c_intptr_t)
+            write(*,'(A,I0,A,9(1X,I0))') 'DIAG call ', ncalls, ' counts', stack%bench%counts_global
+            write(*,'(A,I0,A,6(1X,Z8.8))') 'DIAG call ', ncalls, ' weights', transfer(stack%frameweights, [0])
+            write(*,'(A,I0,A,12(1X,Z8.8))') 'DIAG call ', ncalls, ' shifts ', transfer(drift, [0])
+            if( l_diag_direct ) call diag_direct(stack)
             call ifft_stack(stack%spectra, pixels)
             call stack%kill
         end subroutine prepared
+
+        ! DIAGNOSTIC, to be removed: a later alignment's shifts against the first one's
+        subroutine diag_against_first( label, drift )
+            character(len=*), intent(in) :: label
+            real,             intent(in) :: drift(NF,2)
+            write(*,'(A,I0,A,A,A,I0,A,ES10.3,A,ES10.3)') 'DIAG call ', ncalls, ' ', label, ': shifts of other bits ', &
+                &count(drift /= shifts_serial), ' of 12, largest difference (px) ', maxval(abs(drift - shifts_serial)), &
+                &', largest shift ', maxval(abs(drift))
+        end subroutine diag_against_first
+
+        ! DIAGNOSTIC, to be removed: the aligner alone on the movie's spectra, copied to where they start 0, 8, 16 and
+        ! 24 bytes into a block of 16, and once more at 0
+        subroutine diag_direct( stack )
+            class(movie_stack), intent(in) :: stack
+            integer, parameter :: OFFSETS(5) = [0,1,2,3,0]
+            type(motion_align_batch) :: aligner
+            complex, allocatable, target :: buf(:)
+            complex, pointer, contiguous :: p(:,:,:)
+            real    :: first(NF,2), drift(NF,2)
+            integer :: ioff, off, n
+            n = size(stack%spectra)
+            allocate(buf(n+4), source=cmplx(0.,0.))
+            do ioff = 1,size(OFFSETS)
+                off = OFFSETS(ioff)
+                buf(off+1:off+n) = reshape(stack%spectra, [n])
+                p(1:size(stack%spectra,1),1:size(stack%spectra,2),1:stack%nframes) => buf(off+1:off+n)
+                call aligner%new(params, stack%ldim_scaled, stack%smpd_frames, stack%nframes, reshape([1,1], [2,1]), stack%hp, 50., &
+                    &stack%fixed_frame, FITSHIFTS)
+                call aligner%align(p, rnd_scope_key(stack%draw_seed, RND_PROG_MOTION, RND_PASS_GLOBAL, stack%draw_movie))
+                call aligner%get_shifts(1, drift)
+                if( ioff == 1 ) first = drift
+                write(*,'(A,I0,A,I0,A,9(1X,I0))') 'DIAG aligner alone ', ioff, ', spectra at (bytes into a block of 64) ', &
+                    &modulo(transfer(c_loc(p), 0_c_intptr_t), 64_c_intptr_t), ', counts', aligner%get_counts()
+                write(*,'(A,I0,A,12(1X,Z8.8))') 'DIAG aligner alone ', ioff, ' shifts ', transfer(drift, [0])
+                write(*,'(A,I0,A,I0,A,ES10.3)') 'DIAG aligner alone ', ioff, ': shifts of other bits than its first run ', &
+                    &count(drift /= first), ' of 12, largest difference (px) ', maxval(abs(drift - first))
+                call aligner%kill
+            enddo
+            deallocate(buf)
+        end subroutine diag_direct
+
+        ! DIAGNOSTIC, to be removed: the processor's name and the instruction sets that change the compiled loops
+        subroutine diag_processor
+            character(len=4096) :: line
+            integer             :: funit, ios
+            logical             :: named, flagged
+            named   = .false.
+            flagged = .false.
+            open(newunit=funit, file='/proc/cpuinfo', status='old', action='read', iostat=ios)
+            if( ios /= 0 )then
+                write(*,'(A)') 'DIAG processor: no /proc/cpuinfo'
+                return
+            endif
+            do
+                read(funit,'(A)',iostat=ios) line
+                if( ios /= 0 ) exit
+                if( .not. named )then
+                    if( index(line, 'model name') == 1 )then
+                        write(*,'(A,A)') 'DIAG processor: ', trim(line)
+                        named = .true.
+                    endif
+                endif
+                if( .not. flagged )then
+                    if( index(line, 'flags') == 1 )then
+                        write(*,'(A,4(1X,L1))') 'DIAG processor: avx2, fma, avx512f, avx512vl', index(line, ' avx2') > 0, &
+                            &index(line, ' fma') > 0, index(line, ' avx512f') > 0, index(line, ' avx512vl') > 0
+                        flagged = .true.
+                    endif
+                endif
+                if( named .and. flagged ) exit
+            enddo
+            close(funit)
+        end subroutine diag_processor
 
     end subroutine test_repair_draws
 
