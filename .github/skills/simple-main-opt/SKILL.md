@@ -105,11 +105,11 @@ Silent ones first: nothing reports these.
   takes about 2 s. Clients: `test=unit_pftc_align2D3D`, `test=unit_image suite=ctf_fit` (the DE in blocks).
 - PCG engine: `test=rec3D_solve`, `test=lib_reconstruction` (its wave reconstruction takes about five
   minutes), `unit_reconstruction`, `unit_heterogeneity`.
-- Each factory client's solver is one private constant (its testers run both): `lm` for the polar joint mode
-  (`SHSRCH_JOINT_SOLVER`) and `quality_logistic` (`LOGISTIC_SOLVER`); `lbfgsb` for the polar shift mode
-  (`SHSRCH_SOLVER`), which was slower under `lm` on noisy data (`lm_optimizer.md`, Phase 4). A change in `lm`,
-  the engine, `lbfgsb` or the spec moves the shift searches: run
-  `test=simulated_workflow`, a robustness
+- Each factory client's solver is one private constant (its testers run both): `lm` for `quality_logistic`
+  (`LOGISTIC_SOLVER`); `lbfgsb` for the polar joint mode (`SHSRCH_JOINT_SOLVER`, reached by `refine=shift` only)
+  and for the polar shift mode (`SHSRCH_SOLVER`), which was slower under `lm` on noisy data (`lm_optimizer.md`,
+  Phase 4). The polar view mode (`cont_view=lm`) is always `lm`. A change in `lm`, the engine, `lbfgsb` or the
+  spec moves the shift searches: run `test=simulated_workflow`, a robustness
   profile (1-2 misses in 20 runs is normal), so one run shows breakage, not improvement. A change in the
   engine also moves the movie aligner and the CTF fit: `test=unit_motion`, `test=unit_image suite=ctf_fit`.
 

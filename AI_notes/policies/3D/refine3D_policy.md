@@ -799,23 +799,27 @@ in-plane values of `prob_inpl`) keeps the scan. Under `shc` a particle that need
 the disk is searched greedily. `extract_peak_ori` records the shift state
 (`record_shift`).
 
-The continuous in-plane route's joint domain contains the particle's box (the
-disk under the key, `shift_box_radius`) and the incoming shift, so the solve
-starts at, and is judged against, the pose it refines (the review's T1,
-2026-11-03; `test_continuous_seed_beyond_window`). Before, a disk shift beyond
-the window was projected into it and kept with the projected pose's score.
-The disk remains circular through both refinement stages: `minimize_in_cell`
-rejects an escaping result and re-scores the valid coarse cell at its best grid
-rotation; `minimize_joint` treats the disk as a bound like the box's: a solution
-beyond the rim, or within `JOINT_BOUND_TOL` of the diameter inside it, is a valid
-solve demoted to its seed (not improved), and the consumer commits the incoming
-cell re-scored, as it does for a box-pinned solution. Dense and neighbourhood
-tables, classic searches, extra poses and joint view refinement use the same
-rule. The radius is `disk_radius_px` before any rectangular-limit expansion. It
-bounds the native-pixel increment from the stored shift, not the accumulated
-shift. Local-window searches keep their rectangular refinement bounds. The
-probabilistic routes report per iteration (`DISK BOUND`) the continuous solves
-demoted and the table cell refinements rejected.
+The view solve's domain (`cont_view=lm`, `continuous_setup`) contains the
+particle's box (the disk under the key, `shift_box_radius`) and the incoming
+shift, so the solve starts at, and is judged against, the pose it refines (the
+review's T1, 2026-11-03). Without this a disk shift beyond the window would be
+projected into it and kept with the projected pose's score. The diagnostic
+`refine=shift` solves in the window `trs` and never on the disk.
+
+The disk remains circular through both refinement stages
+(`test_disk_refinement_boundaries`): `minimize_in_cell` rejects an escaping
+result and re-scores the valid coarse cell at its best grid rotation; the view
+solve treats the disk as a bound like the box's: a solution beyond the rim, or
+within `JOINT_BOUND_TOL` of the diameter inside it, is a valid solve demoted to
+its seed (not improved), and the consumer keeps the seed's pose re-scored, as it
+does for a box-pinned solution. The 3D tables' cell refinements, the classic
+searches and the view solve use the same rule. The radius is `disk_radius_px`
+before any rectangular-limit expansion. It bounds the native-pixel increment
+from the stored shift, not the accumulated shift. Local-window searches keep
+their rectangular refinement bounds. The probabilistic routes report per
+iteration (`DISK BOUND`) the view solves demoted and the table cell refinements
+rejected.
+
 Every posterior draw of the tables, the fills' in-plane draws
 (`pftc%ptcl_posterior_temp`) and the assignments' direction, class and
 neighbourhood draws alike, runs at one tempering factor times the particle
@@ -1172,26 +1176,25 @@ scores, and the power and bounded samplers of the 2D and greedy searches,
 work in per-thread buffers over arrays of distances (no internal procedures,
 so no heap trampolines).
 
-The continuous in-plane route's `'lm'` solve of the committed pose (euclid)
-stops at the draw's resolution instead of `factr`'s default (2026-11-21): both
-relative stops at `SHSRCH_JOINT_LOGP_TOL` (0.01) over the particle's
-prob_beta x T, at most a tenth of the material gain `JOINT_IMPROVE_REL_TOL`
-(a fixture's unphysical T cannot stop it before a material step).
-Gauss-Newton converges linearly here, and the default stop (a relative gain of
-2e-9) took 5-6 more accepted steps that gained below the draw's resolution: in
-a bgal solve3D a solve took 9-10 evaluations (3.0-3.5 with the stop), and the
-steps after the first accepted one moved the pose by 0.02-0.03 px and
-0.03-0.06 deg (medians). The view mode's `'lm'` solve (`cont_view=lm`) takes
-the same stop since 2026-12-11: on bgal a view solve took about 15 evaluations
-at the default and 6-8 with the stop, at the same final resolution (measured
-with three seeds a state, before the one solve a state). cc keeps the default
-stops. The
-tables' L-BFGS-B shift searches keep theirs. Their first iteration (a gradient
-step, capped at unit length on the bounded problem) gains almost nothing, but
-scaling the cost so that it is a Newton step saved at most 0.8-1.5 evaluations
-and 0.24-0.34 all-rotation scans per search on bgal, with the exact Hessian
-free of charge: a few per cent of the search once a curvature is paid for,
-within the run-to-run spread of its time.
+The view mode's `'lm'` solve (`cont_view=lm`, `objfun=euclid` only) stops at the
+draw's resolution instead of `factr`'s default: both relative stops at
+`SHSRCH_JOINT_LOGP_TOL` (0.01) over the particle's prob_beta x T, at most a
+tenth of the material gain `JOINT_IMPROVE_REL_TOL` (a fixture's unphysical T
+cannot stop it before a material step). Gauss-Newton converges linearly here,
+and the default stop (a relative gain of 2e-9) spends accepted steps that gain
+below the draw's resolution: on bgal a view solve took about 15 evaluations at
+the default and 6-8 with the stop, at the same final resolution (2026-12-11,
+measured with three seeds a state, before the one solve a state). The joint
+shift and in-plane mode, which only the diagnostic `refine=shift` runs, is on
+L-BFGS-B (`SHSRCH_JOINT_SOLVER`) and keeps the default stop; the rule above
+applies to it only under `'lm'` with euclid.
+
+The tables' L-BFGS-B shift searches keep the default stop too. Their first
+iteration (a gradient step, capped at unit length on the bounded problem) gains
+almost nothing, but scaling the cost so that it is a Newton step saved at most
+0.8-1.5 evaluations and 0.24-0.34 all-rotation scans per search on bgal, with
+the exact Hessian free of charge: a few per cent of the search once a curvature
+is paid for, within the run-to-run spread of its time.
 
 ### Scoring in blocks (the block kernel)
 
