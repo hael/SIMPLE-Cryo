@@ -65,7 +65,7 @@ contains
         logical        :: checks(4)
         logical        :: fits
         integer(int64) :: need
-        integer(int64), parameter :: PEAK = 954646784_int64, LARGEST = 176592000_int64
+        integer(int64), parameter :: PEAK = 967730416_int64, LARGEST = 176592000_int64
         call flex_insert_fit(75,588640,524288,14155776,500,PEAK,LARGEST,fits,need)
         call assert_true(fits .and. need == PEAK,'FLEX two full tiles and ping-pong sums fit exactly')
         call flex_insert_fit(75,588640,524288,14155776,500,PEAK-1,LARGEST,fits,need)

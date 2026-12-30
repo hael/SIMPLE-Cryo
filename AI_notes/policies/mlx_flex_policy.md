@@ -21,9 +21,20 @@ batch on the CPU could count it twice.
 The fit accelerates the E-step, M-step insertion and coupled solve. Plane
 preparation, posterior decisions, contrast embedding and state inference stay
 on the host. A cached embedding (`infile=`) bypasses fitting. Tree orchestration does
-not open this pass. `deliver_state_maps` keeps `reconstruct3D m_estimator=flex` on CPU.
-Before forwarding `mlx`, replay identical published weights at the same native box
-and layout. Verify worker insertion, master PCG, memory, maps and FSC separately.
+not open this pass.
+
+## State-map delivery
+
+`deliver_state_maps` runs `reconstruct3D m_estimator=flex` with the run's `mlx` after the fit's session has closed.
+The reconstruction owns its route, admission and fallback
+([reconstruction policy](mlx_reconstruction_policy.md)). `auto` on a queue that is not local becomes
+`no`, since this node's GPU says nothing of a cluster's. A run with `nparts=0` plans delivery's own lanes at the
+native box (`plan_delivery`), once the fit's memory is back. On the GPU it asks for at most `DELIVERY_NPARTS` lanes
+of larger teams: every part writes its raw sums of all states to disk, which costs more than further lanes gain. The
+CPU route takes every lane. Under `yes` a card that cannot insert
+at the native box stops the run in the plan, before the fit. The log names delivery's route and layout on lines of their own.
+When delivery changes, replay identical published weights at the same box and layout, and verify worker
+insertion, master PCG, memory, maps and FSC separately.
 
 ## Local resident workers
 
@@ -33,7 +44,7 @@ zero `nthr` divides the capped cores evenly. Require positive `nthr` for cluster
 Use `project_queue` before startup. The saved queue precedes the parameter (default
 `local`), then `SIMPLE_QSYS`. Confirm `runs_resident()` before dispatch. Size master scratch for its team.
 
-Plan both halves, the joint pass, post-fit work and native CPU reconstruction.
+Plan both halves, the joint pass, post-fit work and the native reconstruction.
 Require at least 100 particles per global mod-4 half, two per shard half and both
 project even/odd labels per shard. Reduce a planned count on invalid shards and
 reject a fixed invalid split. Keep contiguous lists in part order across every
@@ -65,7 +76,23 @@ runs more than one round and the room holds it, else a part file, under
 and finishes it. Drop all borrowed handles and release the session before
 DONE, even when the next job runs in the same process. A failed job aborts the
 round. Never retry a partial accumulation or fold an incomplete round. Mean
-preparation, embedding and map delivery stay on CPU.
+preparation and embedding stay on CPU.
+
+## Held planes
+
+Preparing the planes is the longest host step of a GPU fit, and no pass changes them. `flex_plane_store` holds
+the window of each prepared plane that a fit or the embedding can read, the band edge and one tap, and hands back
+the prepared bytes there, so that `mlx=no` keeps its output bytes. It holds the whole selection or nothing.
+
+- A shared run fills it in the first pass. A worker fills it in its first round and leaves its rows
+  in a part file for the workers of later rounds and the master's embedding. The master deletes the files
+  before the first round and after reading them.
+- A key of what the preparation depends on heads each file. A file with another key, cut short or missing is
+  not read, and the planes are prepared again.
+- A planned part's planes are a spare host term: its JOB grants them what the lanes leave, and no lane is given
+  up for them. A given layout has half the particle buffer, and the master a quarter of the free memory. The
+  plan charges the master's planes to the embedding.
+- `FLEX_FIT` records count each preparation (`prepared (cumulative particles)`): once a particle in a run.
 
 ## Shared pass and admission
 
@@ -119,8 +146,10 @@ no-library-matrix-product rules of the MLX seam.
    plane origin, pitch and Friedel sign. Release residuals after insertion
    and models after the last batch. With CPU insertion, project and subtract
    the mean on the host. With only insertion on the GPU, upload host samples.
-3. **Insertion.** The host builds ordered lists for the packed lattice,
-   including symmetry, disc limits, wrap and the three-tap window. Each device
+3. **Insertion.** A tile carries the geometry of its planes, each symmetry mate one, and the device builds
+   the ordered list of every packed slot: a kernel counts the samples whose three-tap window holds the slot's lattice point,
+   a prefix sum places them and the same kernel fills them, in the host's order (particle, operator, h, k),
+   with disc limits and wrap. The host's lists serve the CPU tile consumer. Each device
    thread owns one output channel and slot, continuing the sum across tiles.
    Fetch and add both packed halves once per fit and iteration. Preserve these
    host sums for the merge stash before solving in place.

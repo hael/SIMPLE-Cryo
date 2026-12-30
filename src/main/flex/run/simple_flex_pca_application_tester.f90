@@ -6,7 +6,7 @@
 ! state-count, chance-separation, same-frame map ordering and weight-set consistency are independent guards.
 submodule (simple_flex_pca_application) simple_flex_pca_application_tester
 use, intrinsic :: ieee_arithmetic,    only: ieee_is_finite
-use, intrinsic :: iso_fortran_env,    only: real32
+use, intrinsic :: iso_fortran_env,    only: int64, real32
 use simple_defs,                      only: CWD_GLOB, STDLEN
 use simple_syslib,                    only: file_exists, simple_chdir, simple_mkdir
 !$ use omp_lib,                       only: omp_get_max_active_levels, omp_set_max_active_levels
@@ -21,7 +21,7 @@ use simple_test_truth_metrics,        only: compare_to_truth
 use simple_test_flex_phantom_fixture, only: create_flex_pca_phantom_fixture, build_flex_pca_phantom_project,&
     &read_state_weight_table, configure_flex_pca_phantom, FLEX_PHANTOM_BOX, FLEX_PHANTOM_NPTCLS, FLEX_PHANTOM_SMPD,&
     &FLEX_PHANTOM_MSKDIAM, FLEX_PHANTOM_LABEL_ACCURACY_MIN
-use simple_test_utils,                only: assert_int, assert_true, enter_fixture, leave_fixture, set_fixed_seed, tests_failed
+use simple_test_utils,                only: assert_int, assert_true, assert_false, enter_fixture, leave_fixture, set_fixed_seed, tests_failed
 use simple_ui,                        only: make_ui
 implicit none
 #include "simple_local_flags.inc"
@@ -68,7 +68,7 @@ contains
             &'flex_pca_merged_pc001.mrc', 'flex_pca_merged_pc002.mrc', 'flex_pca_fullset_pc001.mrc', &
             &'flex_pca_fullset_pc002.mrc', 'flex_pca_embedding.bin', 'flex_pca_coordinates.txt']
         type(string) :: saved, root, truth_a, truth_b, truth_mean, truth_diff, oritab, stack, arm_dir
-        type(fit_calls), target :: calls(3)
+        type(fit_calls), target :: calls(3), unheld
         integer :: before, arm, i
         write(*,'(a)') '**** running FLEX device stand-ins ****'
         before = tests_failed
@@ -84,6 +84,7 @@ contains
             return
         endif
         call test_stage_admission
+        call test_plane_store
         ! Compare the shared PCG and E-step with identical scatter inputs. Ordered
         ! gather has its own double scatter oracle and batch/team byte checks.
         do arm = 1, 3
@@ -104,6 +105,19 @@ contains
         call assert_int(4, calls(3)%releases, 'each borrowed device released once')
         call assert_int(11, calls(2)%solves, 'shared solver exercised with the host scatter')
         call assert_int(3, calls(2)%projections, 'shared projection exercised with the host scatter')
+        ! the planes held across the passes give the bytes of planes prepared in every pass
+        arm_dir = root//'/fresh'
+        call simple_mkdir(arm_dir)
+        call build_flex_pca_phantom_project(arm_dir//'/phantom.simple', stack, oritab, nptcls=PARTICLES)
+        call simple_chdir(arm_dir)
+        CWD_GLOB = arm_dir%to_char()
+        call run_device_arm(truth_mean, 1, unheld, planes_room=0_int64)
+        call simple_chdir(root)
+        CWD_GLOB = root%to_char()
+        do i = 1, size(PRODUCTS)
+            call assert_true(files_identical(root//'/host/'//trim(PRODUCTS(i)),root//'/fresh/'//trim(PRODUCTS(i))), &
+                &'held planes reproduce the bytes of fresh ones for '//trim(PRODUCTS(i)))
+        end do
         do i = 1, size(PRODUCTS)
             call assert_true(files_identical(root//'/host/'//trim(PRODUCTS(i)),root//'/device/'//trim(PRODUCTS(i))), &
                 &'device stand-ins reproduce host bytes for '//trim(PRODUCTS(i)))
@@ -112,11 +126,12 @@ contains
         CWD_GLOB = saved%to_char()
     end subroutine run_phantom
 
-    subroutine run_device_arm( mean, arm, calls, checked )
+    subroutine run_device_arm( mean, arm, calls, checked, planes_room )
         class(flex_gpu_pass), allocatable, optional, intent(inout) :: checked
         class(string),                               intent(in)    :: mean
         integer,                                     intent(in)    :: arm
         type(fit_calls),      target,                intent(inout) :: calls
+        integer(int64),       optional,              intent(in)    :: planes_room
         class(cmdline),    allocatable :: cline
         class(parameters), allocatable :: params
         class(builder),    allocatable :: build
@@ -143,6 +158,7 @@ contains
                     pass%tiles = arm == 3
             end select
         endif
+        if( present(planes_room) ) app%planes_room = planes_room
         call app%run(params, build, cline, rounds)
         call build%kill_general_tbox
         call cline%kill
@@ -213,6 +229,7 @@ contains
             call check_records('FLEX_PCA', 1, 'paired iterations : ', 1)
             call check_records('FLEX_FIT', 3, 'stage : paired', 2)
             call check_records('FLEX_MSTEP', 6, 'Gram accumulation : ', 5)
+            call check_prepared('FLEX_FIT', DEFAULT_NPTCLS)
         endif
         !$ call assert_int(2, omp_get_max_active_levels(), 'flex_pca leaves the OpenMP nesting level as found')
         !$ call omp_set_max_active_levels(levels_saved)
@@ -221,6 +238,151 @@ contains
     end subroutine run_application_arm
 
     ! Check the report structure and multiplicity, independently of the machine's speed.
+    ! every record of family counts each particle prepared once, however many passes read it
+    subroutine check_prepared( family, expected )
+        use simple_bench_io, only: bench_report_fname
+        character(len=*), intent(in) :: family
+        integer,          intent(in) :: expected
+        character(len=*), parameter :: KEY = 'prepared (cumulative particles) : '
+        type(string)          :: fname
+        character(len=STDLEN) :: line
+        integer               :: u, ios, hits, n
+        fname = bench_report_fname(family)
+        open(newunit=u, file=fname%to_char(), action='read', status='old', iostat=ios)
+        call assert_int(0, ios, family//' report opens for its prepared particles')
+        if( ios /= 0 ) return
+        hits = 0
+        do
+            read(u,'(a)',iostat=ios) line
+            if( ios /= 0 ) exit
+            if( index(line,KEY) /= 1 ) cycle
+            read(line(len(KEY)+1:),*) n
+            call assert_int(expected, n, family//' particles prepared once in the run')
+            hits = hits + 1
+        end do
+        close(u)
+        call assert_true(hits > 0, family//' records its prepared particles')
+    end subroutine check_prepared
+
+    ! A batch comes back as it was inside the window its band needs and zero beyond it; a part's file fills its rows of
+    ! a store of the whole selection; files of other planes or cut short, and a room one byte short, hold nothing
+    subroutine test_plane_store
+        use simple_type_defs,       only: fplane_type
+        use simple_fileio,          only: file_exists
+        use simple_flex_pca_planes, only: plane_window_bytes
+        integer,        parameter :: NROWS = 9, N = 6, NBAND = 5, EDGE = NBAND+1, NYQ = 12
+        integer,        parameter :: PINDS(N) = [2,3,5,6,8,9]
+        integer,        parameter :: AREA     = (2*EDGE+1)*(EDGE+1)
+        integer(int64), parameter :: KEY      = 77_int64
+        type(flex_plane_store) :: part, whole
+        type(fplane_type)      :: made(N), got(N)
+        type(string)           :: fname, short
+        character(len=1), allocatable :: bytes(:)
+        integer(int64) :: need
+        integer        :: i, u, nbytes
+        logical        :: ok
+        do i = 1, N
+            call make_plane(made(i))
+        end do
+        need  = plane_window_bytes(AREA, 3)
+        fname = 'planes_test_part1.bin'
+        short = 'planes_test_short.bin'
+        call part%enable(NROWS, PINDS(:3), KEY, need-1_int64)
+        call part%store(PINDS(:3), made(:3))
+        call part%fetch(PINDS(:3), got(:3), .false., ok)
+        call assert_false(ok, 'a plane store with a room one byte short holds nothing')
+        call assert_int(0, part%window_area(), 'and reports no held samples')
+        call part%kill
+        call part%enable(NROWS, PINDS(:3), KEY, need)
+        call part%fetch(PINDS(:3), got(:3), .false., ok)
+        call assert_false(ok, 'an empty plane store serves nothing')
+        call part%store(PINDS(:2), made(:2))
+        call assert_false(part%is_complete(), 'two of three planes are no complete store')
+        call part%fetch(PINDS(2:3), got(2:3), .false., ok)
+        call assert_false(ok, 'a batch with one plane missing is not served')
+        call part%store(PINDS(3:3), made(3:3))
+        call assert_true(part%is_complete(), 'three of three planes')
+        call assert_int(AREA, part%window_area(), 'the samples of a held plane')
+        call part%fetch(PINDS(:3), got(:3), .false., ok)
+        call assert_true(ok, 'a held batch is served')
+        do i = 1, 3
+            call assert_true(same_window(made(i), got(i)), 'a held plane is the prepared one in its window')
+        end do
+        call part%write_part(fname)
+        call whole%enable(NROWS, PINDS, KEY+1_int64, 100_int64*need)
+        call whole%read_part(fname, ok)
+        call assert_false(ok, 'planes of another preparation are refused')
+        call whole%kill
+        call whole%enable(NROWS, PINDS, KEY, 100_int64*need)
+        inquire(file=fname%to_char(), size=nbytes)
+        allocate(bytes(nbytes-4))
+        open(newunit=u, file=fname%to_char(), access='stream', action='read', status='old')
+        read(u) bytes
+        close(u)
+        open(newunit=u, file=short%to_char(), access='stream', action='write', status='replace')
+        write(u) bytes
+        close(u)
+        call whole%read_part(short, ok)
+        call assert_false(ok, 'a part file cut short is refused')
+        call whole%fetch(PINDS(:3), got(:3), .false., ok)
+        call assert_false(ok, 'and none of its planes are served')
+        call whole%read_part(string('planes_test_missing.bin'), ok)
+        call assert_false(ok, 'a part file that is not there is refused')
+        call whole%read_part(fname, ok)
+        call assert_true(ok, 'a part''s planes enter the store of the selection')
+        do i = 1, 3
+            call make_plane(got(i))
+        end do
+        call whole%fetch(PINDS(:3), got(:3), .false., ok)
+        call assert_true(ok, 'and are served from it')
+        do i = 1, 3
+            call assert_true(same_window(made(i), got(i)), 'a plane read back is the prepared one in its window')
+        end do
+        call whole%fetch(PINDS(3:4), got(3:4), .false., ok)
+        call assert_false(ok, 'the other parts'' planes are still missing')
+        call whole%store(PINDS(4:), made(4:))
+        call assert_true(whole%is_complete(), 'the store of the selection is complete')
+        call part%kill
+        call whole%kill
+        call del_file(fname)
+        call del_file(short)
+        call assert_false(file_exists(fname), 'no part file is left')
+      contains
+        subroutine make_plane( fpl )
+            type(fplane_type), intent(inout) :: fpl
+            real :: r(5,-NYQ:NYQ,-NYQ:0)
+            call random_number(r)
+            fpl%frlims(1,:) = [-2*NYQ,2*NYQ]
+            fpl%frlims(2,:) = [-2*NYQ,2*NYQ]
+            fpl%shconst     = [0.1,0.2,0.]
+            fpl%nyq         = 2*NBAND
+            if( allocated(fpl%cmplx_plane) ) deallocate(fpl%cmplx_plane, fpl%transfer_plane, fpl%ctfsq_plane)
+            allocate(fpl%cmplx_plane(-NYQ:NYQ,-NYQ:0), fpl%transfer_plane(-NYQ:NYQ,-NYQ:0), fpl%ctfsq_plane(-NYQ:NYQ,-NYQ:0))
+            fpl%cmplx_plane    = cmplx(r(1,:,:)+0.1, r(2,:,:)+0.1)
+            fpl%transfer_plane = cmplx(r(3,:,:)+0.1, r(4,:,:)+0.1)
+            fpl%ctfsq_plane    = r(5,:,:)+0.1
+        end subroutine make_plane
+
+        logical function same_window( a, b )
+            type(fplane_type), intent(in) :: a, b
+            integer :: h, k
+            same_window = b%nyq == a%nyq .and. all(b%frlims == a%frlims) .and. all(b%shconst == a%shconst) .and. &
+                &all(lbound(b%cmplx_plane) == lbound(a%cmplx_plane)) .and. all(ubound(b%cmplx_plane) == ubound(a%cmplx_plane))
+            if( .not. same_window ) return
+            do k = -NYQ, 0
+                do h = -NYQ, NYQ
+                    if( abs(h) <= EDGE .and. abs(k) <= EDGE )then
+                        same_window = same_window .and. b%cmplx_plane(h,k) == a%cmplx_plane(h,k) .and. &
+                            &b%transfer_plane(h,k) == a%transfer_plane(h,k) .and. b%ctfsq_plane(h,k) == a%ctfsq_plane(h,k)
+                    else
+                        same_window = same_window .and. b%cmplx_plane(h,k) == (0.,0.) .and. &
+                            &b%transfer_plane(h,k) == (0.,0.) .and. b%ctfsq_plane(h,k) == 0.
+                    endif
+                end do
+            end do
+        end function same_window
+    end subroutine test_plane_store
+
     subroutine check_records( family, expected, key, matches )
         use simple_bench_io, only: bench_report_fname
         character(len=*), intent(in) :: family, key

@@ -45,6 +45,7 @@ INPUT_DTYPES = {
     'simple_flex_residual': {'dims': 'int32', 'lookup': 'int32'},
     'simple_flex_couple': {'slots': 'int32', 'pairs': 'int32', 'dims': 'int32'},
     'simple_flex_insert': {'offsets': 'int32', 'dims': 'int32'},
+    'simple_flex_lists': {'points': 'int32', 'disks': 'int32', 'offsets': 'int32', 'dims': 'int32'},
     'simple_view_solve': {'idx': 'int32'},
 }
 # and by name in the kernels of a family
@@ -811,6 +812,17 @@ def case_flex_insert():
             'outputs': {'out': [6, 7]}, 'grid': 256, 'group': 256}
 
 
+def case_flex_lists(fill):
+    # Three points on a period of 8, the second near its edge, one even and one odd plane of radius 2, tilted.
+    c, s = .8, .6
+    axes = [1., 0., 0., 1., 0., c, s, 1.4, 0., -s, c, 1.4, c, s, 0., 1.4, -s, c, 0., 1.4, 0., 0., 1., 1.]
+    return {'inputs': {'points': ([3, 3], [0, 0, 0, 4, 0, 0, 2, 1, 0]), 'axes': ([2, 12], axes),
+                       'disks': ([2, 8], [12, 6, -2, 2, -2, 2, 0, 0, 27, 6, -2, 2, -2, 2, 0, 0]),
+                       'w3': rec_window(), 'offsets': ints([0, 12, 24, 36, 48, 60, 72] if fill else [0] * 8),
+                       'dims': ints([3, 1, 2, 5, 8, 40, fill, 0])},
+            'outputs': {'counts': [8] if fill else [7], 'taps': [72, 2] if fill else [4, 2]}, 'grid': 256, 'group': 256}
+
+
 def case_rec_planes():
     R, n, P = REC_R, 3, 2
     return {'inputs': {'y': rnd([P, 2 * R + 1, R + 1, 2], -1., 1., 61), 'lut': rnd([R + 1, 2 * R + 1, 4], 0.01, 1., 62),
@@ -1015,6 +1027,7 @@ CASES = {
     'simple_flex_residual': [lambda: case_estep('residual')],
     'simple_flex_couple': [lambda: case_flex_couple(0), lambda: case_flex_couple(1)],
     'simple_flex_insert': [case_flex_insert],
+    'simple_flex_lists': [lambda: case_flex_lists(0), lambda: case_flex_lists(1)],
     'simple_rec_planes': [case_rec_planes],
     'simple_rec_insert': [case_rec_insert],
     'simple_rec_fold': [case_rec_fold],

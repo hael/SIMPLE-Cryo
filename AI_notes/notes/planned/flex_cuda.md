@@ -186,3 +186,72 @@ against 2e-5 on every CUDA card (a separate precision question; it is recorded, 
 | `AI_notes/policies/mlx_flex_policy.md`, `AI_notes/policies/resources_policy.md`, `docs/guides/process_heterogeneous_datasets.md`, `AI_notes/notes/README.md`, this note and its report | documents | 6, Progress each |
 
 ## Progress
+
+- **Phase 0, closed 2026-12-30.** Base 0b318d32b, Release and Debug; two runs an arm on the otherwise idle box. Walls and
+  stages in seconds, median (spread):
+
+  | Stage | R1 GPU | R1 CPU | R2 `nparts=0` GPU | CPU | R2 `nparts=1` GPU | CPU |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | whole run | 418.4 (20.5) | 458.2 (16.2) | 1025.1 (24.9) | 938.3 (9.7) | 823.3 (10.4) | 1396.4 (.2) |
+  | paired iterations | 77.1 (6.2) | 92.5 (1.2) | 93.9 (3.7) | 167.4 (.9) | 136.4 (1.0) | 382.7 (1.0) |
+  | joint fit | 11.9 (.4) | 19.5 (.1) | 20.0 (1.0) | 35.9 (.2) | 30.3 (.5) | 88.8 (1.8) |
+  | contrast embedding | 34.5 (8.2) | 36.7 (3.6) | 28.4 (.2) | 28.8 (.6) | 27.8 (.1) | 28.3 (.4) |
+  | reliability, deconvolution | 16.1 (.6) | 16.3 (.2) | 480.5 (4.0) | 459.8 (4.6) | 191.5 (5.3) | 481.9 (4.8) |
+  | state map delivery | 183.9 (.9) | 196.4 (21.8) | 374.6 (22.7) | 217.6 (2.7) | 409.1 (1.7) | 386.7 (7.2) |
+
+  - *Science, frozen.* Every arm repeats itself: labels and subspace the same, map correlations 1.0000, so the spreads are
+    zero and the base's own GPU-to-CPU distance is the bound. R1: labels .9994, ARI .9981, maps 1.0000, subspace cosines
+    at least .99995. R2 is ill-conditioned in the state placement: labels .415 at `nparts=0` and .794 at 1, and another
+    number of states or components on the two routes. Its labels gate next to nothing; its subspace (.9945 to
+    .99999) and stage times are used.
+  - *Order: planes (Phase 3) before insertion (Phase 2).* On the card the planes take 62 to 70 % of a pass and the
+    insertion 17 to 18 % at one part, 69 to 73 against about 10 s of a worker's 85 to 90 s in R2 and 33 against 8.6 s in R1.
+  - *Phase 5 is skipped on its own condition:* at `nparts=1` the solve and basis update takes .7 to 3.0 s on the card and 3.6 to
+    9.2 s on the CPU, and the paired setup 7.4 against 7.2 s.
+  - *Timeline of R2:* the card is busy 15 % of the paired iterations at `nparts=0`, 11 % at 1, and not at all in the
+    embedding and the delivery.
+  - *The variable solve lap:* the card's solves take .1 to .4 s each; the lap also holds the host's basis update, which is what
+    varies in R1 (1.2 to 12 s, the card idle). Which step of it, and why, is open.
+  - *Delivery replayed from R1's weights:* 181.8 on the CPU against 164.0 s on the card. The parts take 129 against 53 s, but the
+    reconstruction writes the project twice, each time waiting for the disk, beside 28 GB of the parts' raw sums.
+  - *The plane cache (`cache_dir`), one run:* embedding 9.6 s, paired iterations 65.5 s, 41.3 s to build it.
+  - `gpu_route` fails on the base in one assertion of the suite `network device` (3.20E-02 against 2.E-02), outside this
+    plan; the flex suites pass.
+- **Phase 1, measured 2026-12-30.** `deliver_state_maps` forwards `mlx`; with `nparts=0` it plans its own lanes at the native
+  box, and `yes` stops in the plan, before the fit, on a card that cannot insert there. Every part and the assembly
+  reported the GPU in R1; a refused reconstruction falls back under `auto` and stops under `yes`.
+  - *The disk decided R1's delivery, not the card.* Each part writes its raw sums of every state, so 16 parts write four times
+    what 4 do. Delivery replayed from the same weights, three interleaved runs each, whole program in seconds:
+
+    | Parts | GPU | median | CPU, two runs |
+    | --- | --- | --- | --- |
+    | 4 | 69.2, 61.9, 74.8 | 69.2 | 189, 194 |
+    | 8 | 122.7, 91.3, 100.8 | 100.8 | |
+    | 16 | 167.0, 147.8, 119.8 | 147.8 | 178, 221 |
+
+    A planned delivery on the GPU therefore asks for at most 4 lanes (`DELIVERY_NPARTS`); the CPU keeps every lane. The maps
+    of 4 and 16 parts differ by 1.4E-07 rms.
+  - Before that limit the delivery inside the run took 128 against the base's 184 s in R1 (nine runs of the same code: 114 to 192 s)
+    and 67 to 76 against 383 s in R2, which has 4 parts by its 24 cores.
+- **Phase 3, measured 2026-12-30.** Each worker and the master keep the prepared planes (`flex_plane_store`), in memory within the
+  charge and in a file of the run folder beyond it. Medians in seconds, on the Phase 1 build in R1 and against the base in R2, where the
+  gains of Phases 1 and 3 are separate laps:
+
+  | Stage | R1 before | R1 after | R2 before | R2 after |
+  | --- | --- | --- | --- | --- |
+  | plane preparation, a part | 30 to 31 | 6.3 to 6.4 | 66 to 70 | 13.1 to 13.6 |
+  | paired iterations | 57.7 | 42.6 | 95.3 | 55.9 |
+  | joint fit | 12.0 | 7.1 | 20.5 | 7.4 |
+  | contrast embedding | 42.0 | 5.9 | 28.3 | 9.2 |
+
+  - Exit: at one thread `mlx=no` keeps the base's bytes (110 of 110 and 109 of 109 files); each particle is prepared once, and the
+    plane files are read and deleted. The master's fold and solve intervals pass their own host charge by up to 1.37 times; the base does
+    so too (1.18 in R1, 1.54 in R2's embedding).
+  - Science against the base's GPU runs: labels and ARI at least .9998, maps 1.0000 in both recipes.
+- **Phase 4, measured 2026-12-30.** The plan charges a master solve once under its safety factor, and its cache what the card has
+  left (`solve_charge`). A described 141 GB card admits K = 20 at box 128; one GB short of the solve is refused. Box 128 at K = 10
+  ran here in 449.8 s: 4 lanes of 28 threads, the card's peak 40.3 of 47.8 GiB, the solve's 13.0 GB under a bound of 27.7 GB, its cache at
+  most 22.5 GB.
+  - *Found by that run and corrected:* a worker's held planes (2.7 GB) stood in no record, and a worker took its whole host
+    share as room for them, its own demand included. They are now a spare term of the plan: granted what the lanes leave, at the
+    cost of no lane, and named in the records of the parts and of the master's embedding.

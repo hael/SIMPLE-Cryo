@@ -9,7 +9,8 @@ use, intrinsic :: ieee_arithmetic,        only: ieee_is_finite
 !$ use omp_lib,                           only: omp_get_thread_num, omp_get_max_threads
 use simple_core_module_api,               only: dp, dtiny, fplane_type, logfhandle, ori, osmpl_pad_fac, pi, &
     &simple_exception, sp, string, sym, tic, timer_int_kind, tiny, toc
-use simple_flex_insert_device,            only: flex_insert_device, flex_insert_source, flex_insert_tile, FLEX_INSERT_SAMPLES
+use simple_flex_insert_device,            only: flex_insert_device, flex_insert_source, flex_insert_tile, FLEX_INSERT_SAMPLES, &
+    &FLEX_INSERT_POSES
 use simple_flex_solve_device,             only: flex_solve_device, flex_solve_system
 use simple_flex_bench,                    only: flex_bench
 use simple_image,                         only: image
@@ -600,7 +601,7 @@ contains
         integer,        allocatable :: particle(:), limits(:,:), disk(:)
         integer(int64), allocatable :: first(:)
         type(ori) :: mate
-        integer   :: i, j, t, lo, hi, n, pf, ns, radius, cap, count_i, h, km, l(4)
+        integer   :: i, j, t, lo, hi, n, pf, ns, radius, cap, count_i, h, km, l(4), dense
         call self%require_lists('insert_tiles')
         if( self%wdim /= 3 .or. self%npk /= self%nfold ) THROW_HARD('unsupported FLEX insertion lattice')
         if( .not. allocated(self%fold_slot) )then
@@ -609,8 +610,12 @@ contains
                 self%fold_slot(self%eorder(t)) = self%efold(t)
             end do
         endif
+        if( device%gathers .and. .not. device%placed ) call packed_points(self,device)
         pf = self%padf
         ns = se%get_nsym()
+        ! what a tile takes for a plane beside its samples, where a gathering device is sent dense planes
+        dense = 0
+        if( device%gathers .and. .not. allocated(device%position) ) dense = (2*self%Rnat+1)*(self%Rnat+1)
         cap = size(source%even)*ns
         allocate(rot(3,3,cap), particle(cap), limits(4,cap), disk(cap), first(cap+1))
         n = 0
@@ -655,9 +660,18 @@ contains
             hi = lo
             do while( hi < n )
                 if( first(hi+2)-first(lo) > FLEX_INSERT_SAMPLES ) exit
+                if( device%gathers )then
+                    if( hi+2-lo > FLEX_INSERT_POSES ) exit
+                    if( int(particle(hi+1)-particle(lo)+1,int64)*dense > FLEX_INSERT_SAMPLES ) exit
+                endif
                 hi = hi+1
             end do
-            call pack_tile(self,source,planes,rot,particle,limits,disk,first,lo,hi,device%pitch,device%position)
+            call pack_scales(self,source)
+            if( device%gathers )then
+                call pack_planes(self,source,planes,rot,particle,limits,disk,lo,hi,device%pitch,device%position)
+            else
+                call pack_tile(self,source,planes,rot,particle,limits,disk,first,lo,hi,device%pitch,device%position)
+            endif
             if( self%bench%active() ) call self%bench%lap('insertion list building')
             call device%add(source%tile)
             if( self%bench%active() ) call self%bench%lap('insertion submission')
@@ -665,6 +679,110 @@ contains
             lo = hi+1
         end do
     end subroutine insert_tiles
+
+    ! The lattice point of every packed slot for a device that gathers, any of its images one period apart,
+    ! and the farthest a stencil reaches, as build_lists bounds it
+    subroutine packed_points( self, device )
+        class(flex_coupled_op),    intent(in)    :: self
+        class(flex_insert_device), intent(inout) :: device
+        integer, allocatable :: points(:,:)
+        integer :: t
+        real    :: reach
+        reach = real(self%padf)*(real(self%nband)+0.5)+sqrt(3.0)*real(self%iwinsz)+1.0
+        allocate(points(3,self%npk))
+        do t = 1, self%nfold
+            points(:,self%efold(t)) = self%eijk(:,self%eorder(t))-1+self%lims3(:,1)
+        end do
+        call device%place(points,self%boxpd,int(reach*reach))
+    end subroutine packed_points
+
+    ! What each particle of the batch adds to a channel: its pair densities, then its latents for the two parts
+    subroutine pack_scales( self, source )
+        class(flex_coupled_op),    intent(in)    :: self
+        class(flex_insert_source), intent(inout) :: source
+        integer :: i, q, r, np
+        np = self%npairs
+        source%tile%npairs = np
+        allocate(source%tile%scales(np+2*self%ncomp,size(source%even)), source=0.)
+        do i = 1, size(source%even)
+            if( .not. (source%even(i) .or. source%odd(i)) ) cycle
+            do r = 1, self%ncomp
+                do q = 1, r
+                    source%tile%scales(self%pidx(q,r),i) = real(source%density(q,r,i))
+                end do
+                source%tile%scales(np+2*r-1:np+2*r,i) = real(source%z(r,i))
+            end do
+        end do
+    end subroutine pack_scales
+
+    ! The geometry of planes lo to hi, the even half's first and else in order. Without samples held on the
+    ! device it is sent the native half planes they come from, whole, one for all operators of a particle
+    subroutine pack_planes( self, source, planes, rot, particle, limits, disk, lo, hi, pitch, position )
+        integer,                   intent(in)    :: pitch
+        integer, optional,         intent(in)    :: position(:)
+        class(flex_coupled_op),    intent(in)    :: self
+        class(flex_insert_source), intent(inout) :: source
+        type(fplane_type),         intent(in)    :: planes(:)
+        real,                      intent(in)    :: rot(:,:,:)
+        integer,                   intent(in)    :: particle(:), limits(:,:), disk(:), lo, hi
+        complex :: datum
+        real    :: ctf, normal(3)
+        integer :: i, j, h, k, n, r, half, at, whole
+        associate( tile => source%tile )
+            r = self%Rnat
+            whole = (2*r+1)*(r+1)
+            tile%pitch = merge(pitch,2*r+1,present(position))
+            allocate(tile%axes(12,hi-lo+1), source=0.)
+            allocate(tile%disks(8,hi-lo+1), source=0)
+            n = 0
+            do half = 1, 2
+                do j = lo, hi
+                    i = particle(j)
+                    if( source%even(i) .neqv. (half == 1) ) cycle
+                    n = n+1
+                    normal = [rot(1,2,j)*rot(2,3,j)-rot(1,3,j)*rot(2,2,j), rot(1,3,j)*rot(2,1,j)-rot(1,1,j)*rot(2,3,j), &
+                        &rot(1,1,j)*rot(2,2,j)-rot(1,2,j)*rot(2,1,j)]
+                    tile%axes(1:4,n) = [rot(1,:,j),sum(abs(rot(1,:,j)))]
+                    tile%axes(5:8,n) = [rot(2,:,j),sum(abs(rot(2,:,j)))]
+                    tile%axes(9:12,n) = [normal,sum(abs(normal))]
+                    if( present(position) )then
+                        tile%disks(1,n) = position(i)
+                    else
+                        tile%disks(1,n) = (i-particle(lo))*whole+r+r*(2*r+1)
+                    endif
+                    tile%disks(2:6,n) = [disk(j),limits(:,j)]
+                end do
+                tile%nplanes(half) = n
+            end do
+            tile%nplanes(2) = n-tile%nplanes(1)
+            if( present(position) ) return
+            allocate(tile%samples(4,whole*(particle(hi)-particle(lo)+1)), source=0.)
+            !$omp parallel do default(shared) private(i,j,h,k,ctf,datum,at) schedule(static) proc_bind(close)
+            do j = lo, hi
+                i = particle(j)
+                ! the operators of a particle share its plane: the first one writes it
+                if( j > lo )then
+                    if( particle(j-1) == i ) cycle
+                endif
+                do k = -r, 0
+                    do h = -r, r
+                        if( h*h+k*k > disk(j) ) cycle
+                        ! a sample either half of the disc reads, itself or its mate
+                        if( min(h-limits(1,j),limits(2,j)-h,k-limits(3,j),limits(4,j)-k) < 0 .and. &
+                            &min(-h-limits(1,j),limits(2,j)+h,-k-limits(3,j),limits(4,j)+k) < 0 ) cycle
+                        ctf = planes(i)%ctfsq_plane(h,k)
+                        datum = conjg(planes(i)%transfer_plane(h,k))*planes(i)%cmplx_plane(h,k)
+                        if( ctf <= TINY ) ctf = 0.
+                        if( abs(real(datum))+abs(aimag(datum)) <= TINY ) datum = (0.,0.)
+                        datum = real(self%padf*self%padf)*datum
+                        at = (i-particle(lo))*whole+(k+r)*(2*r+1)+h+r+1
+                        tile%samples(:,at) = [real(i-1),ctf,real(datum),aimag(datum)]
+                    end do
+                end do
+            end do
+            !$omp end parallel do
+        end associate
+    end subroutine pack_planes
 
     ! Count taps in disjoint pose ranges, then prefix in range order. No worker
     ! appends into another range. The list order is particle, operator, h, k,
@@ -683,8 +801,8 @@ contains
         real,    allocatable :: weight(:,:)
         real    :: loc(3), w(3,3,3), ctf
         complex :: datum
-        integer :: i, j, r, q, a, b, c, h, k, hh, kk, km, p, x, y, z, base(3), pos, es, ps, t
-        integer :: ns, nr, g, beg, last, n, nc, np, pf, half, count_g, block, stride
+        integer :: i, j, a, b, c, h, k, hh, kk, km, p, x, y, z, base(3), pos, es, ps, t
+        integer :: ns, nr, g, beg, last, n, pf, half, count_g, block, stride
         associate( tile => source%tile )
             ns = int(first(hi+1)-first(lo))
             ! Cap the per-range cursors at one slot array's worth of scratch
@@ -692,20 +810,7 @@ contains
             nr = 1
             !$ nr = omp_get_max_threads()
             nr = min(nr,hi-lo+1,max(1,27*ns/(2*self%npk)))
-            nc = self%ncomp
-            np = self%npairs
             pf = self%padf
-            tile%npairs = np
-            allocate(tile%scales(np+2*nc,size(source%even)), source=0.)
-            do i = 1, size(source%even)
-                if( .not. (source%even(i) .or. source%odd(i)) ) cycle
-                do r = 1, nc
-                    do q = 1, r
-                        tile%scales(self%pidx(q,r),i) = real(source%density(q,r,i))
-                    end do
-                    tile%scales(np+2*r-1:np+2*r,i) = real(source%z(r,i))
-                end do
-            end do
             allocate(tile%samples(merge(1,4,present(position)),ns), slot(27,ns), weight(27,ns), tile%offsets(2*self%npk+1))
             allocate(cursor(2*self%npk,nr),starts(nr))
             !$omp parallel do default(shared) schedule(static) private(g,beg,last,j,i,half,p,h,km,k,hh,kk,ctf,datum, &

@@ -6,7 +6,7 @@
 Distributed `refine3D` and the refinement stages of `solve3D` are the template. Add a new client's
 estimator beside `simple_refine3D_demand`: `refine2D`, `solve2D` and the chunks of `solve2D_chunks` have theirs in
 `simple_refine2D_demand`. Programs without one use the queue's route and team rules.
-The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers worker and master GPU admission, teams and CPU state delivery.
+The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers worker and master GPU admission, teams and state delivery.
 
 ## The keys
 

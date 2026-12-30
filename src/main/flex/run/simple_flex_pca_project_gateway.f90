@@ -25,6 +25,9 @@ public :: write_state_weight_set, write_discrete_state_project, register_embeddi
 public :: deliver_state_maps
 
 character(len=*), parameter :: SIGMA_STATE_FNAME = 'flex_pca_sigma_state.txt'
+! the most parts a planned delivery on the GPU asks for: each writes its own raw sums of every state to disk, and
+! more cost more in files than their insertions gain
+integer,          parameter :: DELIVERY_NPARTS   = 4
 
 contains
 
@@ -280,17 +283,19 @@ contains
     ! The delivered state maps (the native box, as reconstruct3D does): reconstruct3D
     ! with m_estimator=flex from the weight set just published, in this process and directory, then
     ! registered as the project's ordinary vol and FSC entries of every state; the vol and FSC
-    ! entries of states it does not deliver, and an earlier release's vol_flex entries, are removed
-    subroutine deliver_state_maps( params, build, nstates, rounds )
+    ! entries of states it does not deliver, and an earlier release's vol_flex entries, are removed.
+    ! The reconstruction takes the run's mlx key; planned: its lanes are planned here, not the fit's
+    subroutine deliver_state_maps( params, build, nstates, rounds, planned )
         use simple_rec3D_strategy,  only: run_rec3D
         use simple_refine3D_fnames, only: refine3D_state_vol_fname, refine3D_fsc_fname
         use simple_syslib,          only: simple_abspath
-        class(parameters),      intent(in)    :: params
+        class(parameters),      intent(inout) :: params
         class(builder),         intent(inout) :: build
         integer,                intent(in)    :: nstates
         class(flex_pca_rounds), intent(in)    :: rounds
+        logical,                intent(in)    :: planned
         type(cmdline) :: cline_rec
-        type(string)  :: vol_fname, fsc_fname
+        type(string)  :: vol_fname, fsc_fname, route_key
         integer       :: state, nstates_out
         call cline_rec%set('prg',         'reconstruct3D')
         call cline_rec%set('projfile',    params%projfile%to_char())
@@ -312,12 +317,17 @@ contains
             call cline_rec%set('nparts', rounds%nparts())
             call cline_rec%set('qsys_name', trim(params%qsys_name))
         endif
+        call cline_rec%set('mlx', trim(params%mlx))
+        ! this node's GPU says nothing of a cluster's
+        if( params%mlx == 'auto' .and. rounds%distributed() .and. params%qsys_name /= 'local' ) call cline_rec%set('mlx', 'no')
+        if( planned ) call plan_delivery(params, nstates, rounds%worker_request, cline_rec)
         if( params%rec_states_box > 0 ) call cline_rec%set('box_crop', params%rec_states_box)
         ! the run's solver controls carry over to its delivered maps
         call cline_rec%set('maxits_rec',  params%maxits_rec)
         call cline_rec%set('rtol',        params%rtol)
+        route_key = cline_rec%get_carg('mlx')
         write(logfhandle,'(A,I0,A)') '>>> FLEX_PCA DELIVERED STATE MAPS: reconstruct3D m_estimator=flex nstates=', nstates, &
-            &' from the published state weight set'
+            &' from the published state weight set, mlx='//route_key%to_char()
         call flush(logfhandle)
         call run_rec3D(cline_rec)
         call cline_rec%kill
@@ -349,6 +359,62 @@ contains
         call build%spproj%write_segment_inside('out', params%projfile)
         call vol_fname%kill
         call fsc_fname%kill
+        call route_key%kill
     end subroutine deliver_state_maps
+
+    ! The delivery's layout on this node: nstates maps at the particles' box, once the fit's memory is back,
+    ! with worker_nthr threads a lane (0 divides the cores, on the GPU over at most DELIVERY_NPARTS lanes). Without a
+    ! fitting GPU lane, yes stops and auto takes the CPU
+    subroutine plan_delivery( params, nstates, worker_nthr, cline_rec )
+        use simple_refine3D_demand, only: plan_children
+        use simple_resource_plan,   only: resource_plan
+        use simple_master_layout,   only: master_threads
+        class(parameters), intent(inout) :: params
+        integer,           intent(in)    :: nstates, worker_nthr
+        class(cmdline),    intent(inout) :: cline_rec
+        type(resource_plan) :: plan
+        character(len=:), allocatable :: why
+        integer :: nthr_master, nstates_run
+        logical :: l_absent, l_capped
+        nthr_master = params%nthr
+        l_absent    = params%l_nthr_absent
+        nstates_run = params%nstates
+        ! the run's own nstates is one: the assembly holds every delivered state
+        params%nstates = nstates
+        l_capped = worker_nthr < 1 .and. params%mlx /= 'no'
+        if( l_capped )then
+            params%nthr = delivery_team(master_threads(params%ncpus))
+            params%l_nthr_absent = .false.
+            call plan_children(params, plan)
+            params%nthr = nthr_master
+            params%l_nthr_absent = l_absent
+            ! auto on the CPU: insertion bounds it there, and it takes every lane
+            l_capped = plan%on_gpu() .or. .not. plan%fits()
+        endif
+        if( .not. l_capped )then
+            if( worker_nthr > 0 ) params%nthr = worker_nthr
+            call plan_children(params, plan)
+        endif
+        params%nthr    = nthr_master
+        params%nstates = nstates_run
+        if( .not. plan%fits() )then
+            why = 'flex_pca cannot plan the state maps: '//plan%why_not()
+            THROW_HARD(why)
+        endif
+        call cline_rec%set('nparts',  plan%parts())
+        call cline_rec%set('ncunits', plan%lanes())
+        call cline_rec%set('nthr',    plan%lane_threads())
+        if( .not. plan%on_gpu() ) call cline_rec%set('mlx', 'no')
+        write(logfhandle,'(A)') '>>> FLEX_PCA DELIVERY '//plan%describe()
+        call plan%kill
+    end subroutine plan_delivery
+
+    ! The team of a delivery lane on ncores cores: an even part for DELIVERY_NPARTS lanes, never fewer threads than a
+    ! planned lane has
+    pure integer function delivery_team( ncores )
+        use simple_defs_resources, only: RES_LANE_MIN_NTHR
+        integer, intent(in) :: ncores
+        delivery_team = max(1, min(ncores, max(RES_LANE_MIN_NTHR, ncores / DELIVERY_NPARTS)))
+    end function delivery_team
 
 end module simple_flex_pca_project_gateway

@@ -33,7 +33,7 @@ use simple_flex_pca_stages,          only: flex_stage_request, FLEX_FIT_ALL, &
 use simple_flex_pca_artifacts,       only: flex_pca_local_part_dir
 use simple_flex_pca_application,     only: flex_pca_application
 use simple_flex_pca_project_gateway, only: ensure_canonical_sigma_state
-use simple_master_layout,            only: set_master_threads
+use simple_master_layout,            only: set_master_threads, ptcl_buffer_budget
 use simple_part_exchange,            only: part_exchange, exchange_bytes
 use simple_part_layout,              only: part_layout
 use simple_shared_memory,            only: shared_memory
@@ -63,6 +63,7 @@ end type flex_pca_shmem_strategy
 
 type, extends(flex_pca_strategy) :: flex_pca_worker_strategy
     type(flex_pca_rounds_shmem) :: rounds
+    integer(int64)              :: planes_room = 0_int64 ! the bytes this part may hold prepared planes in
   contains
     procedure :: initialize   => worker_initialize
     procedure :: execute      => worker_execute
@@ -257,6 +258,7 @@ contains
         ! the master runs the shared-memory control flow; each distributable phase fans its
         ! particle partition out as one qsys round through self%rounds and reduces the parts
         if( L_BENCH_GLOB .and. .not. cline%defined('infile') ) call start_flex_records(self%rounds,params)
+        app%plan_delivery = self%rounds%planned
         call app%run(params, build, cline, self%rounds)
         call finish_flex_records(self%rounds)
     end subroutine master_execute
@@ -556,6 +558,12 @@ contains
         self%rounds%device_cap = -1
         if( params%mlx == 'auto' ) THROW_HARD('FLEX worker route must be resolved by the master')
         call rec%read_part(status)
+        ! a planned part may hold what its plan granted it beyond its demand; another half its share of the node
+        if( status == 0 )then
+            self%planes_room = max(0_int64, rec%store_bytes())
+        else
+            self%planes_room = ptcl_buffer_budget(params, build%spproj)/2_int64
+        endif
         if( status == 0 )then
             if( params%mlx == 'yes' )then
                 if( rec%gpu_lanes() < 1 .or. rec%gpu_lanes() > params%nparts .or. rec%cache_bytes() < 0 .or. &
@@ -601,6 +609,7 @@ contains
         class(cmdline),                  intent(inout) :: cline
         type(flex_pca_application) :: app
         if( L_BENCH_GLOB .and. params%stage /= PCA_STAGE_EMBED ) call start_flex_records(self%rounds,params)
+        app%planes_room = self%planes_room
         call app%run_worker(params, build, cline, self%rounds)
         call finish_flex_records(self%rounds)
         call qsys_declare_part_finished(params, string('simple_flex_pca_strategy :: worker_execute'))

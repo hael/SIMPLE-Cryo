@@ -457,8 +457,8 @@ simple_exec prg=flex_pca \
 
 For a shared-memory fit (`mode=single`, omit `nparts` or set it to 1), use `mlx=auto` to
 accelerate eligible fit stages or `mlx=yes` to require the GPU for the E-step,
-insertion and solve (default `mlx=no` keeps the fit on the CPU, and state
-maps always use the CPU).
+insertion and solve. The state maps are then reconstructed on the same route.
+The default, `mlx=no`, keeps the whole run on the CPU.
 
 For a fresh local single fit, set `nparts=0` to choose resident workers from
 the available cores and memory. For example, this command allows up to
@@ -483,9 +483,9 @@ For a fresh local distributed fit, use `mlx=auto` to try GPU workers for the
 E-step and insertion. The master can use the GPU for the coupled solves
 after it has combined the parts. If the solve does not fit, the master
 can solve on CPU while keeping GPU workers. Use `mlx=yes` to require
-both roles on GPU. Embedding and state reconstruction still run on CPU.
-State reconstruction inherits the partition layout. Compare fit times
-separately when measuring the benefit of GPU acceleration.
+both roles on GPU, and a GPU that can hold the state maps' reconstruction.
+The embedding still runs on CPU. With `nparts=0` the state maps get a layout
+of their own, and with a fixed `nparts` they keep yours.
 
 To check a local GPU installation, use a fresh project copy and require
 GPU workers and a GPU solve on the master.

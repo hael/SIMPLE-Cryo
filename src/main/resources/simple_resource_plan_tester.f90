@@ -13,18 +13,20 @@ integer(int64), parameter :: GB = 1000000000_int64
 contains
 
     subroutine test_flex_cpu_plan
-        use simple_flex_demand,    only: flex_partition_valid, plan_flex, admit_flex
-        use simple_defs_resources, only: RES_SAFETY_FLEX_MASTER, RES_SAFETY_FLEX_PART
-        use simple_gpu_budget,     only: gpu_runtime_reserve
-        use simple_parameters,     only: parameters
+        use simple_flex_demand,         only: flex_partition_valid, plan_flex, admit_flex
+        use simple_defs_resources,      only: RES_SAFETY_FLEX_MASTER, RES_SAFETY_FLEX_PART
+        use simple_flex_pca_coupled_op, only: flex_lattice_shape
+        use simple_flex_solve_device,   only: flex_solve_fit
+        use simple_gpu_budget,          only: gpu_runtime_reserve, gpu_cache_cap, gpu_share_bytes
+        use simple_parameters,          only: parameters
         class(parameters), allocatable :: params
         type(allowance)         :: allowed
         type(resource_plan)     :: plan
         type(demand)            :: worker, master
         type(allocation_record) :: rec
         type(node)              :: described
-        integer                 :: i, rows(2), pinds(400), eo(400)
-        integer(int64)          :: room
+        integer                 :: i, rows(2), pinds(400), eo(400), slots, expanded
+        integer(int64)          :: room, need, buffer
         character(len=:), allocatable :: why
         logical :: valid
         allocate(params)
@@ -48,8 +50,16 @@ contains
         call make_case(24,192*GB,0_int64,0,0_int64,.false.,0,0,allowed,worker,master)
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_true(plan%fits() .and. plan%lanes()==4 .and. plan%lane_threads()==6,'even FLEX team')
-        room = plan%charged_master + 2*plan%charged
+        ! the held planes: 5 values of 4 bytes at 47 x 24 samples of a part's 100 particles, in the room the lanes leave
+        call assert_true(worker%spare_host_bytes() == 20_int64*1128*100,'a part''s held planes are its spare term')
+        call assert_true(plan%store_whole(),'and the plan grants them whole')
+        call plan%allocation(rec)
+        call assert_true(rec%store_bytes() >= plan%store .and. rec%store_bytes() <= rec%host_bytes()- &
+            &byte_charge(RES_SAFETY_FLEX_PART,worker%host_bytes(500,6)-worker%spare_host_bytes()), &
+            &'the JOB grants the planes what the lane''s share has beyond its demand')
+        room = plan%charged_master + 2*(plan%charged-plan%store)
         call assert_int(2,admit_flex(plan,room,worker,master,0_int64,0_int64),'four fixed lists on two lanes')
+        call assert_true(plan%store == 0_int64,'the held planes give way before a lane does')
         call assert_int(1,admit_flex(plan,room,worker,master,0_int64,1_int64),'waiting pool is not all reusable')
         call assert_int(0,admit_flex(plan,room,worker,master,room,0_int64),'retained master exceeds its budget')
         call assert_int(4,plan%parts(),'readmission keeps all lists')
@@ -64,7 +74,7 @@ contains
         call assert_true(master%device_bytes(500)>0 .and. worker%device_bytes(500)>0,'FLEX solves and workers use GPU')
         ! The master's excess grows when fewer workers share its successive GPU peak.
         room = byte_charge(RES_SAFETY_FLEX_MASTER,master%host_bytes(500,24)) + &
-            &2*byte_charge(RES_SAFETY_FLEX_PART,worker%host_bytes(500,6)) + &
+            &2*byte_charge(RES_SAFETY_FLEX_PART,worker%host_bytes(500,6)-worker%spare_host_bytes()) + &
             &max(2*plan%charged_device,byte_charge(RES_SAFETY_FLEX_MASTER,master%device_bytes(500)))
         call assert_int(1,admit_flex(plan,room-1,worker,master,0_int64,0_int64),'one byte short for two lanes and master')
         call assert_int(2,admit_flex(plan,room,worker,master,0_int64,0_int64),'unified worker readmission')
@@ -107,7 +117,53 @@ contains
         call allowed%new(described,0,0)
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_false(plan%fits(),'strict FLEX refuses when ngpus is zero')
+        ! Rank twenty at box 128 on a 141 GB card: the solve under its safety factor, its cache in what is left. A card
+        ! one GB short of the solve and the least cache is refused
+        params%box       = 192
+        params%box_crop  = 128
+        params%smpd      = 1.41
+        params%smpd_crop = 2.115
+        params%lp        = 5.
+        call described%new_described(24,900*GB,0_int64,1,141*GB,.false.)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,20,4,0,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%on_gpu() .and. master%device_bytes(500)>0,'rank twenty at box 128 on 141 GB')
+        call flex_lattice_shape(128,2.115,53,20,slots,expanded,room)
+        call flex_solve_fit(128,20,slots,-1_int64,-1_int64,valid,need,buffer)
+        call assert_true(valid,'solve size at box 128')
+        call assert_true(byte_charge(RES_SAFETY_FLEX_MASTER,master%device_bytes(500)) <= &
+            &gpu_share_bytes(141*GB,1,.false.),'the charged solve and cache stay in the share')
+        room = gpu_runtime_reserve(.false.)+byte_charge(RES_SAFETY_FLEX_MASTER,need)+gpu_cache_cap(0_int64)
+        call described%new_described(24,900*GB,0_int64,1,room-GB,.false.)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,20,4,0,plan,worker,master)
+        call assert_false(plan%fits(),'a card that does not hold the solve is refused')
+        params%box       = 180
+        params%box_crop  = 64
+        params%smpd      = 2.055
+        params%smpd_crop = 5.78
+        params%lp        = 16.
+        ! The state maps are reconstructed at the native box on lanes of their own, last: a card that holds the
+        ! fit and none of their insertions stops a strict run before the fit, and nothing else
+        params%box = 1024
+        params%smpd = 0.36
+        params%nptcls = 400
+        call described%new_described(24,900*GB,0_int64,1,10*GB,.false.,buffer=10*GB)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,10,1,2,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%on_gpu(),'strict FLEX without state maps fits the small card')
+        params%rec_states = 'yes'
+        call plan_flex(params,allowed,pinds,eo,10,1,2,plan,worker,master)
+        call assert_false(plan%fits(),'strict FLEX refuses state maps the card cannot insert')
+        why = plan%why_not()
+        call assert_int(1,index(why,'state maps: mlx=yes'),'the refusal names the state maps')
         params%mlx = 'auto'
+        call plan_flex(params,allowed,pinds,eo,10,1,2,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%on_gpu(),'auto keeps the GPU fit and leaves the state maps to their own plan')
+        call assert_true(worker%spare_host_bytes() > 0_int64,'a lane charged its delivery keeps the fit''s held planes')
+        params%rec_states = 'no'
+        params%box = 180
+        params%smpd = 2.055
         call described%new_described(24,192*GB,0_int64,1,128*GB,.false.,buffer=1_int64)
         call allowed%new(described,0,-1)
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)

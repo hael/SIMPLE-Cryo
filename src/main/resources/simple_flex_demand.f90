@@ -13,14 +13,16 @@ use simple_memory_monitor,         only: memory_sample, mem_report, mem_span_beg
 use simple_qsys_resident_lane,     only: resident_job_allocation
 use simple_qsys_process_pool,      only: process_pool_footprint
 use simple_resource_records,       only: write_resources_record, measured_kind
-use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_THREAD, DEMAND_PER_PTCL, byte_sum, byte_product, byte_charge
-use simple_refine3D_demand,        only: add_assembly, add_rec_part
+use simple_resource_demand,        only: demand, DEMAND_FIXED, DEMAND_PER_THREAD, DEMAND_PER_PTCL, DEMAND_SPARE, byte_sum, &
+    &byte_product, byte_charge
+use simple_refine3D_demand,        only: add_assembly, add_rec_part, plan_allowed
 use simple_gpu_device,             only: gpu_memory_now
 use simple_gpu_budget,             only: gpu_share_bytes, gpu_cache_cap
 use simple_matcher_ptcl_io,        only: imgbatch_bytes
 use simple_flex_pca_rounds,        only: flex_pca_rounds, flex_round_shape
 use simple_flex_lattice_volume,    only: flex_prepare_bytes
 use simple_flex_pca_polar,         only: flex_bank_bytes
+use simple_flex_pca_planes,        only: plane_window_bytes
 use simple_flex_pca_fit_types,     only: flex_fit_bytes, flex_host_storage
 use simple_flex_pca_coupled_op,    only: flex_solve_host_bytes, flex_tile_bytes
 use simple_flex_pca_embed,         only: flex_latent_bytes, flex_embed_bytes
@@ -136,14 +138,24 @@ contains
             call plan%refuse(PLAN_NO_MEMORY,'mlx=yes requires a usable GPU with custom kernels')
             return
         endif
+        ! The state maps come last, on lanes of their own: a GPU that holds none of them stops the run here.
+        if( strict .and. base%states > 0 )then
+            call plan_allowed(params,allowed,base%held,size(pinds),.true.,.false.,plan)
+            if( .not. plan%fits() )then
+                why = 'state maps: '//plan%why_not()
+                call plan%refuse(PLAN_NO_MEMORY,why)
+                return
+            endif
+        endif
         solve_ok = .false.
         if( gpu )then
             ! The same full-band bound covers both halves, the merge and the joint fit.
             solve_room = gpu_share_bytes(allowed%device_bytes(),1,allowed%shares_host())
             call flex_solve_fit(base%crop,rank,base%fit(1)%slots,solve_room,allowed%largest_buffer_bytes(), &
                 &solve_ok,solve_peak)
-            solve_peak = byte_sum(solve_peak,gpu_cache_cap(solve_peak))
-            solve_ok = solve_ok .and. byte_charge(RES_SAFETY_FLEX_MASTER,solve_peak) <= solve_room
+            solve_ok = solve_ok .and. solve_charge(solve_peak,solve_room) <= solve_room
+            ! the plan applies the master's safety factor to its device demand again
+            solve_peak = max(solve_peak,int(real(solve_charge(solve_peak,solve_room),real64)/RES_SAFETY_FLEX_MASTER,int64))
             if( strict .and. .not.solve_ok )then
                 call plan%refuse(PLAN_NO_MEMORY,'mlx=yes master solve exceeds device, buffer or index limit')
                 return
@@ -223,6 +235,7 @@ contains
                     call add_rec_part(params,box,smpd,nrows,team,.false.,d)
                     if( d%host_bytes(0,team) > worker%host_bytes(MAXIMGBATCHSZ,team) ) worker = d
                 endif
+                call add_held_planes(shape,worker)
                 ! Successive intervals can set different host and device maxima.
                 if( gpu )then
                     if( device_peak > worker%device_bytes(MAXIMGBATCHSZ) ) call worker%add_device('other worker interval', &
@@ -260,6 +273,22 @@ contains
             if( d%host_bytes(MAXIMGBATCHSZ,shape%team) > peak%host_bytes(MAXIMGBATCHSZ,shape%team) ) peak = d
         end subroutine consider
     end subroutine plan_flex
+
+    ! The prepared planes' windows of a part's rows: held where the plan has room for them, at the cost of no lane
+    subroutine add_held_planes( shape, worker )
+        type(flex_round_shape), intent(in)    :: shape
+        type(demand),           intent(inout) :: worker
+        call worker%add_host('held planes',plane_window_bytes(shape%fit(1)%area,sum(shape%fit(:shape%nfits)%rows)),DEMAND_SPARE)
+    end subroutine add_held_planes
+
+    ! The device bytes a master solve of need bytes is charged: the solve under its safety factor, and its cache one
+    ! more working set where the room has it, less where it has not, as the pass caps it (flex_gpu_pass lend), never
+    ! below the cache's floor. A charge above room is a solve the device does not hold
+    pure integer(int64) function solve_charge( need, room )
+        integer(int64), intent(in) :: need, room
+        solve_charge = byte_charge(RES_SAFETY_FLEX_MASTER,need)
+        solve_charge = byte_sum(solve_charge,max(gpu_cache_cap(0_int64),min(gpu_cache_cap(need),room-min(room,solve_charge))))
+    end function solve_charge
 
     integer function admit_flex( plan, headroom, worker, master, live, waiting ) result( n )
         type(resource_plan), intent(inout) :: plan
@@ -339,6 +368,9 @@ contains
         call d%add_host('project and process',shape%held,DEMAND_FIXED)
         if( .not. post ) call d%add_host('paired retention',shape%carry,DEMAND_FIXED)
         if( shape%device_held > 0 ) call d%add_device('retained device and runtime',shape%device_held,DEMAND_FIXED)
+        ! the prepared planes' windows of every particle
+        if( interval == 'embedding' ) call d%add_host('held planes', &
+            &plane_window_bytes(shape%fit(1)%area,shape%fit(1)%rows),DEMAND_FIXED)
         if( interval == 'publication' ) call d%add_host('state assembly', &
             &byte_product(shape%delivery,int(shape%states,int64)),DEMAND_FIXED)
         call d%add_host('plane cache',shape%cache,DEMAND_PER_PTCL)
@@ -525,6 +557,7 @@ contains
         call build_flex_demand(shape,interval,shape%gpu_worker .or. shape%gpu_master,d,largest,ok)
         if( ok )then
             if( shape%part > 0 )then
+                call add_held_planes(shape,d)
                 call write_resources_record(d,shape%iter,MAXIMGBATCHSZ,shape%team,trim(shape%stage),measured,kind, &
                     &RES_SAFETY_FLEX_PART,peak,cache,part=shape%part,numlen=shape%numlen, &
                     &allocation=resident_job_allocation(),interval=interval,seconds=elapsed)

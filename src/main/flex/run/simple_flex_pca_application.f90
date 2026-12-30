@@ -12,11 +12,12 @@ use simple_flex_gpu_pass,            only: flex_gpu_pass
 use simple_gpu_traffic,              only: gpu_traffic
 use simple_flex_bench,               only: flex_bench
 use simple_defs,                     only: L_BENCH_GLOB
-use simple_fileio,                   only: fclose
+use simple_fileio,                   only: fclose, file_exists
+use simple_syslib,                   only: get_node_mem_available_bytes
 use simple_flex_pca_records,         only: flex_fit_model, flex_selection
 use simple_builder,                  only: builder
 use simple_cmdline,                  only: cmdline
-use simple_flex_pca_planes,          only: flex_plane_store
+use simple_flex_pca_planes,          only: flex_plane_store, plane_preparation_key
 use simple_flex_pca_rounds,          only: flex_pca_rounds
 use simple_flex_pca_embedding_io,    only: write_embedding_cache, read_embedding_cache
 use simple_flex_pca_state_service,   only: apply_latent_deconvolution, prune_underpopulated_states, &
@@ -36,6 +37,7 @@ use simple_image,                    only: image
 use simple_parameters,               only: parameters
 use simple_flex_pca_weights,         only: build_covariance_state_weights
 use simple_flex_pca_targets,         only: component_reliability_proxy
+use, intrinsic :: iso_fortran_env,   only: int64
 implicit none
 private
 #include "simple_local_flags.inc"
@@ -43,7 +45,11 @@ private
 public :: flex_pca_application
 public :: run_all_flex_pca_application_tests, run_all_flex_device_tests, run_flex_estep_phantom
 
-integer, parameter :: MIN_NSTATES = 3
+integer,          parameter :: MIN_NSTATES       = 3
+! the share of the node's available memory a process that was given no room may hold prepared planes in
+integer(int64),   parameter :: PLANES_ROOM_DENOM = 4
+! the parts' files of prepared planes
+character(len=*), parameter :: PLANES_PART       = 'planes'
 
 type :: flex_pca_application
     class(flex_gpu_pass),           allocatable :: gpu
@@ -51,12 +57,14 @@ type :: flex_pca_application
     type(flex_run_session),         allocatable :: sess
     type(flex_plane_store),         allocatable :: plane_store
     type(flex_support_environment), allocatable :: rec_env
+    logical                                     :: plan_delivery = .false.  ! the state maps' lanes are planned apart from the fit's
+    integer(int64)                              :: planes_room   = -1_int64 ! the bytes prepared planes may be held in: 0 none, below 0 a share of the node's
   contains
     procedure          :: run        => app_run
     procedure          :: run_worker => execute_worker_stage
     procedure          :: kill       => app_kill
     procedure, private :: prepare, obtain_embedding, infer_states, publish
-    procedure, private :: resume_from_cache, embed_all
+    procedure, private :: resume_from_cache, embed_all, gather_planes
 end type flex_pca_application
 
 interface
@@ -166,12 +174,15 @@ contains
             call self%bench%lap('selection and partitioning')
             call load_and_validate_sigma(params, build, cline, sess%sigma_loaded, rounds=rounds)
             call self%bench%lap('sigma')
-            ! a shared-memory run keeps its prepped planes across every pass; the distributed master
-            ! never runs a particle pass itself and workers release their planes after each job
-            ! cache=yes: the plane cache is built once by the process that owns the run (workers adopt it)
+            ! a shared-memory run holds its prepared planes across every pass. A distributed run's parts leave
+            ! theirs as part files for one another's later rounds and the master's embedding: none from before this run
+            ! the plane cache is built once by the process that owns the run (workers adopt it)
             call self%plane_store%ensure_cache(params, build, sess%sel%pinds, sess%sel%nptcls)
-            if( .not. rounds%distributed() .and. .not. rounds%is_worker() )then
-                call self%plane_store%enable(build%spproj_field%get_noris())
+            if( rounds%distributed() )then
+                call drop_plane_parts(params, rounds)
+            else
+                call self%plane_store%enable(build%spproj_field%get_noris(), sess%sel%pinds, &
+                    &plane_preparation_key(params, build), held_planes_room(self))
             endif
             ! the minimum effective sample size of a delivered state: the occupancy floor that decides
             ! whether a state is reconstructed at all
@@ -244,6 +255,7 @@ contains
                 if( rounds%distributed() .and. allocated(self%gpu) ) call self%gpu%release
                 call self%embed_all(params, build, rounds)
                 if( .not.rounds%distributed() .and. allocated(self%gpu) ) call self%gpu%release
+                rounds%sizes%fit(1)%area = self%plane_store%window_area()
                 ! nothing after the embedding reads planes: free the resident ones, delete the disk cache
                 call self%plane_store%release
                 call self%bench%lap('raw cache and readouts')
@@ -309,6 +321,7 @@ contains
                 sess%latent%prior_precision(q) = 1.d0 / max(sess%model%eigvals(q), DTINY)
             end do
             if( sess%l_paired_states )then
+                if( rounds%distributed() ) call self%gather_planes(params, build, rounds)
                 write(logfhandle,'(A,I0,A,I0,A)') '>>> FLEX_PCA MERGED EMBED: all-N pass over ', &
                     &sess%sel%nptcls,' selected particles (both halves) against the ',sess%model%ncomp, &
                     &'-component merged basis'
@@ -352,6 +365,50 @@ contains
             endif
         end associate
     end subroutine embed_all
+
+    ! The planes the parts left as files, for the master's embedding; the files are deleted. A part without one, or
+    ! with planes of another preparation, has its particles prepared again
+    subroutine gather_planes( self, params, build, rounds )
+        class(flex_pca_application), intent(inout) :: self
+        class(flex_pca_rounds),      intent(in)    :: rounds
+        type(parameters),            intent(in)    :: params
+        type(builder),               intent(in)    :: build
+        type(string) :: fname
+        integer      :: ipart, nread
+        logical      :: ok
+        call self%plane_store%enable(build%spproj_field%get_noris(), self%sess%sel%pinds, &
+            &plane_preparation_key(params, build), held_planes_room(self))
+        nread = 0
+        do ipart = 1, rounds%nparts()
+            fname = rounds%part_fname(PLANES_PART, ipart, params%numlen)
+            call self%plane_store%read_part(fname, ok)
+            if( ok ) nread = nread + 1
+        end do
+        call fname%kill
+        write(logfhandle,'(A,I0,A,I0,A)') '>>> FLEX_PCA HELD PLANES: read from ', nread, ' of ', rounds%nparts(), ' parts'
+        call flush(logfhandle)
+        call drop_plane_parts(params, rounds)
+    end subroutine gather_planes
+
+    subroutine drop_plane_parts( params, rounds )
+        class(parameters),      intent(in) :: params
+        class(flex_pca_rounds), intent(in) :: rounds
+        type(string) :: fname
+        integer      :: ipart
+        do ipart = 1, rounds%nparts()
+            fname = rounds%part_fname(PLANES_PART, ipart, params%numlen)
+            if( file_exists(fname) ) call del_file(fname)
+        end do
+        call fname%kill
+    end subroutine drop_plane_parts
+
+    ! the bytes this process may hold prepared planes in: what it was given, or a share of the node's available memory
+    integer(int64) function held_planes_room( self )
+        class(flex_pca_application), intent(in) :: self
+        held_planes_room = self%planes_room
+        if( held_planes_room < 0_int64 ) &
+            &held_planes_room = max(0_int64, int(get_node_mem_available_bytes(), int64)) / PLANES_ROOM_DENOM
+    end function held_planes_room
 
     ! State placement on the (deconvolved) embedding, the occupancy floor and the reconstruction band
     subroutine infer_states( self, params, build, cline )
@@ -412,7 +469,7 @@ contains
                 call write_discrete_state_project(build%spproj, sess%sel%pinds, sess%states%labels, sess%states%nstates, params%projfile)
                 call self%bench%lap('tables and project')
                 if( sess%l_state_rec )then
-                    call deliver_state_maps(params, build, sess%states%nstates, rounds)
+                    call deliver_state_maps(params, build, sess%states%nstates, rounds, self%plan_delivery)
                     call self%bench%lap('state map delivery')
                 endif
             endif
@@ -432,7 +489,8 @@ contains
         class(cmdline),              intent(inout) :: cline
         type(flex_fit_model) :: model
         type(flex_selection) :: sel
-        logical              :: sigma_loaded
+        type(string)         :: planes_fname
+        logical              :: sigma_loaded, planes_read
         if( .not. allocated(self%plane_store) ) allocate(self%plane_store)
         call validate_covariance_inputs(params, cline%defined('vol1'), cline%defined('pindfile'), &
             &build, sel%pinds, sel%nptcls, rounds=rounds)
@@ -440,6 +498,11 @@ contains
         select case(params%stage)
             case(PCA_STAGE_PROBE, PCA_STAGE_FULLSET, PCA_STAGE_EMBED)
                 call self%plane_store%adopt_cache(params, build, sel%pinds, sel%nptcls)
+                ! the planes this part prepared in an earlier round of the run
+                call self%plane_store%enable(build%spproj_field%get_noris(), sel%pinds, plane_preparation_key(params, build), &
+                    &held_planes_room(self))
+                planes_fname = rounds%part_fname(PLANES_PART, params%part, params%numlen)
+                call self%plane_store%read_part(planes_fname, planes_read)
                 ! the mean's scale comes from the master's cache
                 call estimate_covariance_mean(params, build, self%plane_store, model%mean_vol, &
                     &sel%pinds, sel%nptcls, rounds=rounds)
@@ -457,6 +520,9 @@ contains
                     call probe_worker_pass(params, build, self%plane_store, self%rec_env, model, sel, rounds, pass=self%gpu)
                     if( allocated(self%gpu) ) call self%gpu%release
                 endif
+                if( .not. planes_read .and. self%plane_store%is_complete() ) &
+                    &call self%plane_store%write_part(planes_fname)
+                call planes_fname%kill
                 call model%mean_vol%kill
             case default
                 THROW_HARD('unknown flex_pca worker stage')
