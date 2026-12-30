@@ -1,8 +1,8 @@
 # Nightly suite triage: a standing plan for an autonomous run
 
-Status, 2026-11-19: standing plan, revised for its second run, whose target is
-real-data `solve3D` (decision 13). Written 2026-11-01 (base `eefc7e1a1`); first
-run 2026-11-01/02, ruled and committed as `4f3fed7e5`.
+Status, 2026-12-29: standing plan, revised for its third run, whose target is
+the entries that fail in CI and on a Linux machine with a GPU (section 1).
+Written 2026-11-01 (base `eefc7e1a1`); the earlier runs are in "Previous runs".
 
 A plan that is run again whenever the nightly suite needs attention. It runs the
 suite and reports the status of every entry, looks for regressions in entries
@@ -10,7 +10,8 @@ that still pass, repairs what has an evident repair, speeds up what has an
 evident speed-up, fuses entries that repeat each other's work, brings the
 nightly test code to the style guides, describes with a proposal every failure
 it cannot repair, and proposes tests for the code that changes most and is
-tested least.
+tested least. A gate that fails on a difference that does not bear on what its
+test claims is repaired as a defect of the test (decision 23).
 
 The plan stays in `planned/`. Before a run, the launcher fills section 1; the
 standing body (sections 2 to 10) changes only by a ruling. The run writes its
@@ -18,133 +19,103 @@ report beside the plan (`nightly_suite_triage_report.md`; git keeps the earlier
 ones) and its Progress at the end; when it starts, it moves the previous run's
 Progress into one line of "Previous runs". For `arun`: `PLAN=` this file
 (`PLAN_DONE` unset: the plan stays in `planned/`), `ALLOW_TABLE="## 10. File
-table"`, `PHASES=` the phases of section 1.
+table"`, `PHASES=` the phases of section 1. A run may also be an interactive
+session ([plan guide](../../guides/how2write_agent_plans.md), section 9), as
+the first and the third are: section 1 says which, and the session keeps the
+journal `arun` would keep.
 
 ## 1. This run
 
 | item | value |
 | --- | --- |
-| Base | the run's HEAD (`state/base_head`; `7e88a551e` when this was written). The run works on its own copy of the dell's checkout in `<run root>/repo`; this plan travels as a launch difference unless it is committed first (decision 15) |
-| Reference | `603c44490` (2026-11-15), a default (section 3): the commit at which Hans read the three real sets as perfect (Known 7) |
-| Machine | dell2: Ubuntu 26.04 (the CI runner's release), 16 cores (4 P, 8 E, 4 low-power E), 61 GB, idle |
-| Run root | `/data2/agent_runs/nightly_triage` behind `~/agent_runs/nightly_triage` on dell2; the scratch is its `scratch/` |
-| Phases | 0 1 2 3 5 7 (4 and 6 left out: both ran on 2026-11-01/02) |
-| Target | real-data `solve3D`: about 1 run in 10 fails subtly (Hans, 2026-11-19) |
-| Real-data cases | the three real sets of the class and pose student runs (decision 18), below |
-| Real-data stacks | on dell2 under `/data2/dell_data/`, in the layout of the dell's `/data`, with the dell's checksums in `/data2/dell_data/MD5SUMS` (copied 2026-11-19, Known 8). Phase 0 remaps frozen copies of the input projects to them |
-| Phase 1 budget | 72 h of wall time on dell2 (guessed; Phase 0 prices it again from one run per set) |
+| Kind | an interactive session: an agent session on the maintainer's Mac drives the machines over ssh, keeps a journal in each run root and writes Progress here. No `arun`. Repairs are made in a copy of the export on the machine that shows the failure and come back as one patch against the base, which the maintainer applies |
+| Base | the head of `origin/master` at launch, the same commit on every machine (`5e0e8d6dd`, 2026-12-29, when this was written; Progress records the commit launched). Each machine gets it as a `git archive` export in its run root, and the history is read in the Mac's checkout (decision 15) |
+| Reference | none (decision 20). The gates of five entries changed on 2026-12-29 (Known 2), so an older commit is judged by other gates. The last green CI night is `46a14bde6` (2026-12-15); its reports have expired |
+| Machines | the dell: Oracle Linux 8.10, 24 cores, 62 GiB, an NVIDIA RTX PRO 2000 (16 GB, CUDA 13.5), so MLX runs on a card there, which no CI runner has. A Mac laptop of the maintainer's, for the macOS failures: its name, chip and memory are filled at launch |
+| Run roots | `~/agent_runs/nightly_triage` on the dell (on `/data2`, 678 GB free on 2026-12-29); on the laptop, filled at launch. The scratch is each root's `scratch/` |
+| Phases | 0 2 7 (1 left out: no reference; 3, 4 and 6 left out; 5 only if Phase 2 finds a cause in the workflow) |
+| Target | the entries that fail: on macOS in CI since 2026-12-16 (Known 1), and on Linux with a card, where the `library` and `highlevel` labels have not been run on this code. It is also the first run of the pose gates of 2026-12-29 away from the machines they were profiled on, and the first run under decision 23: the gates that fail on differences without bearing on their claims (Known 1, 3 and 7) |
+| Owners' tests | the test files of Known 2 are Ruben's while he changes them (decision 22) |
+| Real data | none (decision 19) |
 
-Real-data cases (decision 18). Each run is a plain `solve3D` on a frozen copy of
-the set's selection project, single state, `nthr=16`, with `SIMPLE_SEED=<seed>`
-(seeds 1 to 10, the same on both builds), each run in its own directory. The
-keys are the student runs' (`pose_student_physical_raw_picks.md`, the teachers'
-`tools/teacher.sh`):
-
-| set | input project | keys | particles selected | final box, pixel size |
-| --- | --- | --- | --- | --- |
-| bgal | `/data2/bgal_addon/3_selection/bgal_addon.simple` | `nsample=1500 mskdiam=180 pgrp=d2 pgrp_start=c1` | 2 756 | read in Phase 0 |
-| trpv1 | `/data2/trpv1_c2/3_selection/trpv1_c2.simple` | `nsample=5000 mskdiam=175 pgrp=c2 pgrp_start=c2` | 35 504 | read in Phase 0 |
-| strep | `/data2/dell_data/10335-streptav/tst/3_selection/tst.simple` | `nsample=5000 mskdiam=85 pgrp=d2 pgrp_start=c1` | 6 821 | read in Phase 0 |
-
-The failure criterion, frozen here before any run (the method of the
-small-membrane note, Known 7):
-
-- A run *fails* when it does not complete, or when its final FSC=0.143
-  resolution (the `POSTPROCESS` low-pass value) is coarser than its set's
-  ceiling. The ceiling is the median of the reference's ten runs on the set,
-  plus the larger of `3s` and one Fourier shell at the final box and pixel size
-  (`s` is 1.4826 times the median absolute deviation of the ten). It is
-  computed when the reference's ten runs of the set are done, and frozen before
-  any base run of the set is read. The worst reference run is not the anchor,
-  because the reference may fail one run in ten itself. The origin is measured
-  (the reference runs), the rule guessed.
-- The consolidation readout, reported for every run and not a gate: overlap
-  at least 0.30 and angular change at most 30° at the end of stage 3 or 4, read
-  from the iteration log as the note did. A run that passes its ceiling without
-  consolidating, or consolidates and then fails, is flagged.
-- Reported, not gated: the final map, the halves and the log of every failed
-  or flagged run, and of seed 1 on both builds, kept under
-  `<scratch>/keep/real/` with their paths in the report, for Hans to read. He
-  judges a "subtle" failure the ceiling misses.
-
-Known at writing (2026-11-19, against CI and the tree at `7e88a551e`; Phase 0
+Known at writing (2026-12-29, against CI and the tree at `5e0e8d6dd`; Phase 0
 checks each again):
 
-1. `ci_test.yml` did not run from 2026-11-09 to 11-16. The last night every
-   job passed is 11-08, at `913d50765`: 91 commits before `7e88a551e`, 64 of
-   them in `solve/`, `strategies/`, `sigma2/`, `volume/` or `nu_filt/`.
-2. 11-17, 11-18 and 11-19 are red on Ubuntu only, all nine failed jobs (3, 4
-   and 2 of the 4 Ubuntu groups) for one reason: in the build step's fast gate,
-   `unit_numerics` fails HHCNN's `test_thread_identity` ("the chunked reduction
-   gives the same weights at one thread and at a team of 4, bit for bit",
-   `src/main/learn/simple_hhcnn_tester.f90`). On 11-17 and 11-19 the other
-   Ubuntu jobs of the same commit passed it, macOS passed every time, and
-   `ec990429f` ("fixed flaky hhcnn test", 11-16) is in all three commits. A failed build step runs no
-   test: Ubuntu has not run the `workflows` group since 11-08.
-3. Green is not right. On 11-08 `simulated_workflow_6vxx`'s map was wrong on
-   both platforms (truth correlation 0.52, below the wrong-truth control's
-   0.60; FSC 31 and 50 Å) and passed because its map rows were reports then.
-   `3c3e0ee8e` (11-12) raised the fixture's SNR and restored the hard map and
-   pose gates (`MIN_VOL_CORR` 0.80, FSC 6 Å, `MAX_PAIR_POSE_ERR` 15°,
-   `MIN_PAIR_FRAC5` 0.45). The floors carry no profile; the test card asks for
-   a fresh 20-seed profile (the last, 2026-10-19: 2 of 20 missed the map).
-4. `simulated_workflow_1jxy` was removed on 11-17 (`fd9af0add`): its `solve3D`
-   failed the pose gate in 13 of 40 solves, the pair fraction within 5° at
-   0.48-0.50 while the map passed. That is a subtle failure of the kind the
-   target names. No registered entry runs `solve3D` over parts since.
-5. CI keeps the test reports 14 days. The 11-08 reports are saved on dell2 in
-   `/data2/agent_runs/ci_artifacts/42449321961_913d50765_2026-11-08/` (37
-   `metrics.tsv`); those of 11-17 to 11-19 expire on 12-01 to 12-03.
-6. A run records its 64-bit seed in the project's info segment
-   (`adopt_run_seed`): `rnd_seed_w1` to `rnd_seed_w4`, 16 bits each, low word
-   first, and `rnd_version` (`print_project_field oritype=projinfo`).
-   `SIMPLE_SEED=<seed>` replays it, except draws made before the seed was set
-   in a run started without `SIMPLE_SEED`. `restarted_exec` (`nrestarts=`)
-   gives every restart the same environment and does not vary the seed, so
-   each triage run is its own process with its own `SIMPLE_SEED`. Whether a
-   real-data run repeats at 16 threads is not known; Phase 0 measures it.
-7. The [small-membrane note](../completed/solve3D_small_membrane_regression.md)
-   (archived 2026-11-17) found the same kind of failure on PorF at
-   `603c44490`: one restart in five or six at 7.43 Å against 4.11-4.22 Å,
-   separated from the successes by a stage-3/4 consolidation readout. It read
-   streptavidin, beta-galactosidase and TRPV1 as perfect at `603c44490`. The
-   `solve3D` sampling changes since then came from it: 31 first-parent commits
-   from `603c44490` to `7e88a551e`, among them `360fbeb4f`, `8363af240`,
-   `e94681175` and `11f832a8e`. The 3D in-plane posterior insertion, off by
-   default at `603c44490`, was on by default from `1ea0f8340` until
-   `fd9af0add` removed it. `nsample_ramp` is not part of the library: added
-   by `76110d3f5` as a switch off by default, which the real-data cases never
-   set, it was withdrawn by `6668fb842`. On 2026-11-19 it had no trace in
-   `src/`, the skills, the generated indexes or the build; only the solve3D
-   policy names it, as withdrawn. The note's seeded restarts and per-stage
-   summary line (its decisions 6 and 7) were never implemented.
-8. dell2 has the three sets' project folders (`/data2/bgal_addon`,
-   `/data2/trpv1_c2`), but not their particle stacks. The projects point at the
-   dell's `/data/bgal/DAT/sumstack.mrc` (1.46 GB), `/data/trpv1/flipnew.mrc`
-   (9.37 GB) and `/data/10335-streptav/` (2.5 GB, with streptavidin's project).
-   dell2 has no `/data`. On 2026-11-19 they were copied to dell2 under
-   `/data2/dell_data/`, keeping the layout below `/data`. The projects still name
-   `/data`, so Phase 0 writes remapped copies with `update_project
-   old_root=/data new_root=/data2/dell_data`. The remap matches whole path
-   components, so the `/data2/...` class-average paths stay as they are.
+1. CI, read with `gh` on the dell. The last night every job passed is 12-15, at
+   `46a14bde6`. Every night from 12-16 to 12-29 is red in `library
+   (macos-latest)`; 12-23 also in `rest (macos-latest)`. On 12-28 the three
+   Ubuntu groups failed in the build step's fast gate (`unit_parallel`, "qsys
+   resident: it waits its time for lanes that do not", 1 of 111 checks); the
+   waits were repaired the same day (`54f2ea026`, `c5d0e4480`) and Ubuntu passed
+   on 12-29. On 12-29 (`ee2cdf922`) the macOS `library` job fails two entries:
+   `lib_polar_matching`, 2 of 351 checks of "matching device matrix" ("the GPU
+   matching device takes the pass expected=0 actual=1", and "fit: its rotation,
+   loss and shift are the reference's within their bounds; 172. px mask, box 368
+   crop 352, a large ring"); and `mlx`, ended by its 300 s deadline at 302 s.
+   Only that night's log was read: whether the nights from 12-16 failed the same
+   checks is Phase 0's.
+2. The pose gates. `58f97eedf`, `7258c9b01`, `e99f2f46b` and `5e0e8d6dd`
+   (2026-12-29) judge `simulated_workflow_6vxx`, `solve3D_addon`,
+   `multistate_assignment`, `flex_pca_blobs`, the Cartesian 1JYX suite of
+   `lib_cart_align3D` and the routes of the unregistered `multistate_workflows`
+   by the particles' poses registered against the planted ones. Maps are no
+   longer docked or gated on their FSC against the truth, and 6vxx picks with
+   the program's `moldiam_max`. The limits come from profiles on
+   a Mac (6vxx, 10 seeds) and on csb (the others, 40 seed offsets,
+   each worst value at about 70 % of its limit). None is profiled on the dell
+   or on a card. The files: `simple_commanders_test_highlevel_addon.f90`,
+   `_flex.f90`, `_msworkflows.f90` and `_workflow.f90`,
+   `simple_test_truth_metrics.f90` and its tester, and
+   `simple_strategy3D_cont_1jyx_tester.f90`. The first CI night on them is
+   2026-12-30.
+3. On the dell at `fafbaf592` (2026-12-28; the Release and Debug builds of the
+   solve3D validation) the static gate, the fast gate (15/15) and seven area
+   suites pass. `simple_exec test=gpu_route mlx=yes` fails one check of 3 574
+   on CUDA in both builds: "volume: the kernels', gate biases' and readout
+   map's gradients are the host's" (the students' network). The `library` and
+   `highlevel` labels were not run.
+4. CI keeps the test reports 14 days: those of 12-16 expire on 12-30, and one
+   night's more each day. Phase 0 downloads the oldest first.
+5. `gh` is logged in on the dell and not on the Mac. The repository is
+   `hael/SIMPLE-Cryo`; `hael/SIMPLE` still answers for it.
+6. The dell's own checkout (`~/src/SIMPLE`, at `eef3c5a92` on 2026-12-29) is
+   the maintainer's and is not used or changed.
+7. Candidates for decision 23, from reading only. A map is still compared with
+   a truth (`compare_to_truth`, `dock_both_hands`,
+   `validate_reconstructed_volume`) in
+   `simple_commanders_test_highlevel_cont.f90` (`cont_refine3D_1jxy`),
+   `_flex.f90` (`flex_pca_blobs`), `_msworkflows.f90` (not registered),
+   `simple_commanders_test_single.f90` (the `single_workflow` entries: one
+   docking, then the poses), `simple_flex_pca_application_tester.f90`,
+   `simple_rec3D_service_tester.f90` and the stream chain tester (decision 11).
+   Which of these calls feed a gate and which a reported value, and how far
+   each gate sits from its limit, is Phase 0's (step 5). The failing checks of
+   Known 1 and 3 bound a difference between a device and the host: whether
+   those differences bear on a result is Phase 2's first question about them.
 
 ## 2. The suite
 
-The nightly is `.github/workflows/ci_test.yml`: Ubuntu and macOS jobs in four
-groups (library and platform, workflows, rest, multi-state workflows; the last
-Linux only, decision 8). Each builds Release with the fast gate, then runs its
-CTest selection with explicit timeouts and report uploads. Re-read the workflow
-and the registry at the start of every run; group membership and the process
-budget change. The contracts are in `AI_notes/policies/test_environment_policy.md`,
-the registry rows in `src/main/commanders/test/simple_test_registry.f90`, the
-CTest registrations in `production/CMakeLists.txt`.
+The nightly is `.github/workflows/ci_test.yml`: Ubuntu and macOS jobs in three
+groups (`library`: the `platform` and `library` labels; `workflows`: the
+high-level `simulated_workflow_` and `single_workflow_` entries; `rest`: every
+other high-level entry). Each job builds Release under Pixi with
+`./compile_clean.sh`, the fast gate included (a failed build runs no test),
+then runs its CTest selection with explicit timeouts and uploads its reports,
+kept 14 days. `ci_build.yml` checks the Debug and GUI builds the same night.
+Re-read the workflow and the registry at the start of every run; group
+membership and the process budget change (on 2026-12-29: 47 entries, 15 fast,
+1 platform, 23 high-level and 8 library, with `gtk` and `mlx` counted where
+the build has them). The contracts are in
+`AI_notes/policies/test_environment_policy.md` (the workflows in its section
+6.3, the test cards in 6.5), the registry rows in
+`src/main/commanders/test/simple_test_registry.f90`, the CTest registrations in
+`production/CMakeLists.txt`.
 
-The entries that run `solve3D`, for decision 13: `simulated_workflow_6vxx`
-(single state, shared memory, one thread, deterministic; 1 129 s, reserving 2
-cores), `solve3D_addon` (eight threads, 289 s, reserving 11) and
-`multistate_workflows` (eight threads, 1 913 s for all routes, reserving 11;
-`suite=` runs one route). The times are the test cards' and skills'; Phase 0
-measures them on the run's machine.
+The platform entry `mlx` is `simple_exec test=gpu_route`. Without a usable GPU
+it checks that `mlx=auto` takes the CPU route and says why. `simple_exec
+test=gpu_route mlx=yes` demands the GPU and is no CTest entry: a run on a
+machine with one runs it by hand (Phase 0). GitHub's Linux runners have no GPU;
+the macOS jobs build MLX with Metal.
 
 Ruben owns runner closeout in
 [the consolidated testing plan](testing_and_benchmarking_plan.md#6-consolidated-test-and-ci-work);
@@ -152,7 +123,7 @@ Hans reviews floors and CTest entries.
 
 GitHub's standard runners are small (Linux 4 cores and 16 GB, macOS 3 cores and
 7 GB) and end a job at 6 hours. A local run finds what is broken; only the CI
-logs show what fails on those runners and on macOS.
+logs show what fails on those runners.
 
 ## 3. Decisions and rulings
 
@@ -171,10 +142,14 @@ Standing (Hans, 2026-11-01):
 
 Rulings of 2026-11-02 on the first run's report (carried out in `4f3fed7e5`):
 
-6. `multistate_assignment` is retired and not restored.
+6. The `multistate_assignment` of 2026-11 is retired and not restored. The
+   entry that carries the name since `07afabbbf` (2026-11-24) is another test,
+   which replaced `multistate_workflows` in the suite, and is in scope.
 7. The `species_discovery` floors were re-derived by the floor rule; the
    `lib_cart_align3D` perturbation lies inside the rotation bound.
-8. `multistate_workflows` has a 4 h deadline and runs on Linux only in CI.
+8. (Without a subject since `07afabbbf`, 2026-11-24: `multistate_workflows`
+   left the suite and is run by hand. It had a 4 h deadline and ran on Linux
+   only in CI.)
 9. `ci_push.yml` builds and runs the fast gate on every push to `master` that
    touches code.
 10. `classify3D_refs` and the probability-table fill stay proposals: a workflow
@@ -183,53 +158,72 @@ Rulings of 2026-11-02 on the first run's report (carried out in `4f3fed7e5`):
     belong to Joe and Ruben: a failure there is described with its evidence,
     not repaired.
 
-Rulings of 2026-11-19 (this revision):
+Rulings of 2026-11-19:
 
 12. Fast entries that fail in CI are in scope and triaged as nightly entries: a
     failed fast gate stops its CI group before any nightly entry runs.
-13. Regressions in entries that still pass are in scope (Phase 1). The target
-    of the 2026-11 run is real-data `solve3D`, which fails subtly in about 1
-    run in 10.
-14. Real data stays outside the suite (test policy, section 6.6): real-data
-    runs are made by hand, from the cases of section 1, on the export builds
-    Phase 1 names; reported, not gated.
+13. Regressions in entries that still pass are in scope (Phase 1).
+14. Real data stays outside the suite (test policy, section 6.6).
 15. The run stays on its base: `master` is not pulled during the run.
-16. The real-data runs follow section 1: its cases, its seeds and its
-    failure criterion, frozen before any run.
+16. (Withdrawn by decision 19.)
 17. A comparison of one entry across commits holds its test fixed (Phase 1,
     step 2): the test commanders run production in process, so a test change
     between two commits is a change in what is measured.
-18. (Hans) The real-data cases are the real sets of the class and pose
-    student runs: beta-galactosidase, TRPV1 and streptavidin.
+18. (Withdrawn by decision 19.)
 
-Defaults taken without a question (2026-11-19; vetoed by editing section 1
+Drafted on 2026-12-29 for this revision; Hans reads them before the launch, and
+they hold once he commits this file:
+
+19. Real-data `solve3D` is validated by the standing
+    [solve3D validation plan](solve3D_validation.md) on its consensus packages.
+    The triage runs no real data: the real-data cases, their failure criterion
+    and the real-data steps of Phases 0 and 1 are withdrawn (their text of
+    2026-11-19 is in this file at `b2aa3e04e`).
+20. A run may have no reference (section 1). It leaves Phase 1 out, and Phase 2
+    judges a failure on the base alone.
+21. A run may use one machine per platform. Each has its own run root, builds
+    and baseline, and timings are never compared between them. A failure seen
+    on one machine only is classed by platform once the other machine passes
+    the same entry at the same base.
+22. A failure in a test that its owner is changing (section 1 names the files)
+    is described with its evidence, not repaired, as decision 11 says of the
+    stream chains. Where decision 23 applies to such a test, the owner gets the
+    evidence and the proposed gate; the run does not edit the file.
+
+Ruling of 2026-12-29 (Hans):
+
+23. A test that fails on a small numerical difference without significance for
+    what it claims is a defect of the test, and the run repairs it: such
+    failures cost the suite the developers' trust. Where a more robust way to
+    test the same claim exists, it replaces the brittle one. The model is the
+    work of 2026-12 that replaced gates on docked maps and their FSC against a
+    truth by the recovered angles compared directly with the planted ones
+    (Known 2). The conditions a replacement meets are in Phase 2, step 4; they
+    are the drafter's reading of this ruling and are read with decisions 19 to
+    22. A replacement that meets them is not a loosened test (section 7).
+
+Defaults taken without a question (2026-12-29; vetoed by editing section 1
 before launch):
 
-- Reference `603c44490`, where Hans read the three real sets as perfect (Known
-  7). The last green CI night, `913d50765`, is older and its own
-  `simulated_workflow_6vxx` seed 0 missed the map (Known 3). Phase 1 measures
-  the reference before it attributes anything to the range. If the real-data
-  runs already failed at `603c44490`, Hans names an earlier commit.
-- The real-data protocol of section 1: plain `solve3D` on each set's selection
-  project with the student runs' keys, `nthr=16`, seeds 1 to 10 per build, and
-  the failure ceiling of the reference's median plus the larger of `3s` and one
-  shell.
-- The real-data stacks live on dell2 under `/data2/dell_data/`, and the inputs
-  are remapped copies (Known 8), so no `/data` is needed on dell2.
-- Phases 4 (fusion, style) and 6 (coverage) are left out.
-- Simulated entries: 20 seeds per arm, 100 for a lead on a target entry, 50 for
-  any other lead (Phase 1, step 4).
-- `simulated_workflow_1jxy` is profiled as a lead: at the reference, where it
-  still exists, and at the base only as a scratch patch on an export that
-  restores its suite (removed in `fd9af0add`), never in the working tree.
-- The Phase 1 budget of section 1.
+- No reference, and Phases 0, 2 and 7.
+- The base is the head of `origin/master` at launch, sent to the machines as
+  an archive. Their own checkouts are not used.
+- The dell for Linux with a card, the laptop for macOS. dell2, which has the CI
+  runner's Ubuntu release and no card, is not used.
+- An entry that passes and fails on the same code gets 20 seeds
+  (`test=profile`), as Phase 2 says.
+- Repairs come back as one patch against the base, for the maintainer to
+  apply; nothing is edited in his checkout during the run.
+- A gate replacement in a tester outside `src/main/commanders/test/` adds its
+  file to the file table first, as any repair does.
 
 ## 4. Not in this plan
 
 - Writing the proposed tests (decision 5); new CTest entries; restoring
   `simulated_workflow_1jxy` in the working tree.
-- The real-data dataset layer (test policy, section 6.6; testing plan,
-  section 5) and real-data CTest entries.
+- Real data (decision 19): the solve3D validation plan runs it. The dataset
+  layer (test policy, section 6.6; testing plan, section 5) and real-data CTest
+  entries stay outside too.
 - Stream chain repairs (decision 11).
 - Any write on GitHub (section 7).
 - Files outside the file table.
@@ -239,17 +233,23 @@ before launch):
 - **Entry**: a CTest registration (`ctest -N` lists them). **Nightly entries**:
   the `platform`, `library` and `highlevel` labels; fast entries that fail in
   CI count as nightly entries (decision 12).
-- **Base**, **reference**: the two commits of section 1. **Export build**: a
-  Release build of a `git archive` export in its own directory under the
-  scratch, configured with the checkout's CMake options (`-DFORTLS=OFF`); never
-  the checkout's `build/`.
-- **Regression**: a gate metric of an entry, or the failure count of a
-  real-data case, worse at the base than at the reference by the rule of
-  Phase 1, step 4. **Lead**: a difference the screen or the rule points at but
+- **Base**, **reference**: the commits of section 1; a run without a reference
+  compares no two commits (decision 20). **Export build**: a Release build
+  with the tests of a `git archive` export, in its own directory under the
+  scratch, made under Pixi with the CMake options of
+  `scripts/simple_build.sh`; never a checkout's `build/`.
+- **Regression**: a gate metric of an entry worse at the base than at the
+  reference by the rule of Phase 1, step 4. **Lead**: a difference the screen or the rule points at but
   does not decide.
 - **Evident repair**: the cause is shown (a log line, a diff, a commit) and the
   repair restores what the test was written to check, without changing what it
   asserts.
+- **Brittle gate**: a gate that can fail while what its test claims holds. It
+  judges a result through a derived quantity whose own steps vary (a docking,
+  the choice of hand, the shell where an FSC curve crosses its threshold), or
+  it bounds a numerical difference more tightly than the arithmetic keeps on
+  another platform, device, compiler or thread count. **Gate replacement**: a
+  brittle gate exchanged for a robust one (decision 23; Phase 2, step 4).
 - **Triage class** of a failure or a regression, one of:
   1. *stale test*: a renamed program or key, a moved or renamed output, a
      registry or CMake row out of step;
@@ -257,14 +257,17 @@ before launch):
   3. *deliberate divergence*: production changed on purpose and the test does
      not know;
   4. *regression*: production is broken;
-  5. *unstable*: the entry passes and fails on the same code (seeds, threads).
+  5. *unstable*: the entry passes and fails on the same code (seeds, threads);
+  6. *brittle gate*: the entry fails, or passes and fails, on a difference that
+     does not bear on its claim. An unstable entry whose cause is its gate is
+     of this class.
 
 ## 6. Change types and gates
 
 | Phase | Kind | Gate |
 | --- | --- | --- |
 | 0, 1, 6 | measurement; no edit but this plan's section 1 and Progress | none |
-| 2 | test repairs: tests only. Production repairs: identical or result-changing | identical: `test=identity` at one thread, base export against the repaired build. Result-changing: the rule of Phase 1, step 4: the repaired build no worse than the reference, and its repaired metric better than the base |
+| 2 | test repairs: tests only. Gate replacements: tests only. Production repairs: identical or result-changing | gate replacement: the conditions of Phase 2, step 4. Identical: `test=identity` at one thread, base export against the repaired build. Result-changing: the rule of Phase 1, step 4: the repaired build no worse than the reference, and its repaired metric better than the base |
 | 3, 4 | identical | `test=identity` at one thread; the other entries' gate rows at seed offset 0 equal, or inside the base profile where Phase 1 measured one |
 | 5 | the CI workflow | parsed, and `actionlint` if present; proven only by its first run on GitHub |
 | 7 | verification | the full nightly; the Phase 1 rule for every repaired regression |
@@ -275,6 +278,10 @@ before launch):
   check, or raise a deadline to make an entry pass. Such a change, when the
   evidence supports it, is a proposal in the report with that evidence. The
   test policy treats a widened tolerance as a finding.
+- A gate replacement (decision 23) is the one way a limit or an assertion
+  changes in a run. It meets every condition of Phase 2, step 4, and the
+  report lists it apart from the other repairs, with its profiles. A limit
+  moved on the gate it already had is not a replacement.
 - A failure at seed offset 0 is a failure. Runs at other seeds or thread counts
   (`test=profile`) characterise it and never overturn it.
 - Shrinking a test (fewer particles, iterations or seeds, a smaller box)
@@ -321,10 +328,10 @@ Stop and report when:
   step that does not build is skipped and recorded, not a stop);
 - the run's repository differs at launch from its HEAD by more than this plan
   and what the spec's rulings name (`state/launch_status.txt`);
-- a real-data stack is missing on dell2, or its checksum differs from the
-  dell's (Phase 0, step 5);
 - a disk falls under 20 GB free;
-- a repair would need a floor, tolerance, assertion or deadline to move.
+- a repair would need a floor, tolerance, assertion or deadline to move, other
+  than by a gate replacement that meets its conditions. (A replacement that
+  cannot meet them is a proposal in the report, not a stop.)
 
 Not a stop: Phase 1 reaching its budget (what is left is reported as leads).
 
@@ -339,64 +346,56 @@ every result-changing production repair.
 1. Record the base (`state/base_head`) and the launch differences
    (`state/launch_status.txt`) in section 1, then the reference, compiler,
    CMake cache (build type, flags), machine, load and disks.
-2. CI history of every `ci_test.yml` run since 2026-11-02: `gh run list -R
+2. CI history of every `ci_test.yml` run since the previous run, as far as the
+   reports' 14 days reach, the oldest night first: `gh run list -R
    hael/SIMPLE-Cryo -w ci_test.yml`, for each run `gh run view <id> --log` and,
-   while it exists, `gh run download <id>` into the scratch (the 11-08 reports
-   are already saved, Known 5). Per night, platform and group: the build step's
-   result and, for a failed fast gate, the failing check; each entry's verdict
-   and time; each gate metric's value from `metrics.tsv`; *not run* for a group
-   whose build step failed, *cancelled* for a job the matrix cancelled.
+   while it exists, `gh run download <id>` into the scratch. Per night,
+   platform and group: the build step's result and, for a failed fast gate,
+   the failing check; each entry's verdict and time; each gate metric's value
+   from `metrics.tsv`; *not run* for a group whose build step failed,
+   *cancelled* for a job the matrix cancelled.
 3. Build the run's repository in its `build/` (Release), the fast gate,
    install.
    Build the base and the reference again as export builds
    (`<scratch>/keep/build_base`, `<scratch>/keep/build_ref`), with each one's
    fast gate.
-   They stay untouched until Phase 7.
+   They stay untouched until Phase 7. A run without a reference builds none,
+   and an interactive run that works from an export builds the base once and
+   makes its repairs in a second copy.
 4. The baseline at the base, one tier after the other on the otherwise idle
    machine: `ctest -L platform` and `ctest -L library` (with
-   `--output-junit`), then `simple_test_exec test=nightly ncunits=<cores>
+   `--output-junit`), then `simple_exec test=nightly ncunits=<cores>
    dir=<scratch>/nightly_base` (the same command lines and environment as
    `ctest -L highlevel`, plus each gate's value and floor, wall time, peak CPU
    and memory in `nightly_report.tsv`). Then `test=nightly` of the reference
-   export build (`dir=<scratch>/nightly_ref`).
-5. Real data (section 1, decision 16):
-   1. Check the stacks of Known 8 with `md5sum -c /data2/dell_data/MD5SUMS`.
-   2. Freeze a remapped copy of each input project under
-      `<scratch>/keep/real/inputs/`, with its checksum: `update_project
-      projfile=<copy> old_root=/data new_root=/data2/dell_data
-      projfile_out=<frozen>` with the base build. bgal and trpv1 are copied
-      from `/data2/bgal_addon` and `/data2/trpv1_c2`, and their checksums are
-      compared with the dell's in `MD5SUMS`. Every run copies its input from
-      there.
-   3. Read each set's final box and pixel size, and so the width of one
-      Fourier shell at the reference's median resolution, once that is known.
-   4. Check each set's command line against the UI's required keys on both
-      builds.
-   5. Run one base run per set at seed 1 and record its wall time and peak
-      memory. If 10 seeds × 3 sets × 2 builds does not fit the budget beside
-      the simulated profiles, trpv1 drops to 5 seeds per build first; the
-      report labels it a lead.
-   6. Run bgal at seed 1 a second time. If the two runs' final maps are
-      identical, real-data runs are replayable at 16 threads and Phase 1's
-      bisection by seed applies to them; otherwise real data gets rates only.
+   export build (`dir=<scratch>/nightly_ref`), when there is one. On a machine
+   with a GPU, `simple_exec test=gpu_route mlx=yes` too (section 2).
+5. The gates of decision 23, from the tests and the baseline's `metrics.tsv`:
+   every gate that judges by a docked map, by an FSC or a correlation against
+   a truth, or by a typed bound on a difference between platforms, devices or
+   thread counts. For each: its value, its limit, and the distance between
+   them in units of the spread its test card records. A gate nearer than three
+   spreads to its limit is a lead for Phase 2, also when its entry passes.
 
 Exit: the status table, one row per nightly entry: local verdict at base and
 reference, wall time and peak memory, the CI verdict and time per platform
-since 2026-11-02, and for every failure its triage class with the evidence;
-the entries removed since the last run, and what nothing gates since; both
-export builds and both nightly reports; the real-data stacks on dell2 with
-matching checksums, the frozen inputs, the run times, and the replay check.
+since the previous run, and for every failure its triage class with the
+evidence; the entries removed since the last run, and what nothing gates
+since; the table of step 5; the export builds and their nightly reports.
 
 ### Phase 1: regressions in entries that pass
 
+Left out by a run without a reference (decision 20). A run that has the phase
+gives its budget of wall time in section 1.
+
 The question is whether a change between the reference and the base made an
-entry, or a real-data case, worse while it still passes. One run cannot show a
-rate of 1 in 10. So verdicts come from paired profiles, and attribution comes
-from deterministic runs.
+entry worse while it still passes. One run cannot show a rate of 1 in 10. So
+verdicts come from paired profiles, and attribution comes from deterministic
+runs.
 
 1. Screen every entry from Phase 0: per gate metric, its seed-0 value at
-   reference and base, its CI series since 11-02, and the profile median and
-   spread written beside its floor, where there is one. A metric worse at the
+   reference and base, its CI series, and the profile median and spread
+   written beside its floor, where there is one. A metric worse at the
    base by more than its spread `s`, or, without a recorded spread, any change
    in a one-thread entry, is flagged. The screen only chooses what is
    profiled; its threshold is guessed.
@@ -405,19 +404,15 @@ from deterministic runs.
    and fixtures. If there are any, the older export takes the base's versions
    of those files, as a patch. If they do not compile there, the comparison's
    older end moves forward to the first commit where they do, and the report
-   says so. Since `603c44490` the workflow test changed only by `fd9af0add`
-   (the 1jxy suite removed), so 6vxx comparisons from the default reference
-   already hold the test fixed. An older reference crosses `3c3e0ee8e`, which
-   changed the 6vxx fixture (Known 3).
+   says so. The pose gates of 2026-12-29 (`58f97eedf` to `5e0e8d6dd`) rewrote
+   the gates of five entries: a comparison across them takes the base's tests,
+   or starts after them.
 3. Profile on the reference and base export builds, at the entry's CTest
    thread count, with `test=profile target=<entry> nseeds=20 keep_outputs=no
    dir=<scratch>/profiles/<build>_<entry>`. Compare with `test=profile dir1=
    dir2=`, and read the values per seed from each `executions.tsv`. Profiled
-   whatever the screen says: the target entries `simulated_workflow_6vxx` and
-   `solve3D_addon`; `multistate_workflows`, one route, when a real-data case is
-   multi-state; and the lead `simulated_workflow_1jxy` (section 3, defaults).
-   Then every flagged entry, while the budget lasts. The base profile of
-   `simulated_workflow_6vxx` is also the fresh profile its test card asks for.
+   whatever the screen says: the target entries section 1 names. Then every
+   flagged entry, while the budget lasts.
 4. The verdict rule, frozen here before any profile is run:
    - Executions are paired by seed offset. A seed *fails* a gate metric as
      `test=profile` counts it: a failing row, no row, or a failed or timed-out
@@ -449,10 +444,10 @@ from deterministic runs.
      reference, search by bisection for the first commit where the seed fails:
      one run per step, from an export build with the test held fixed. A commit
      that does not build is replaced by its neighbour and recorded. The range
-     is not monotone where a behaviour was switched on and later removed (the
-     in-plane insertion, `1ea0f8340` to `fd9af0add`, Known 7). A bisection that
-     lands inside that span runs the seed at `fd9af0add` as well; when it
-     passes there, the search continues from `fd9af0add` to the base.
+     is not monotone where a behaviour was switched on and later removed
+     (section 1 names such spans). A bisection that lands inside a span runs
+     the seed at the span's end as well; when it passes there, the search
+     continues from the span's end to the base.
    - When the seeds agree on a commit C, profile C and its parent with the
      regression's number of seeds; the rule of step 4 confirms C or not.
    - When the seeds point to different commits and none is confirmed, any
@@ -461,46 +456,20 @@ from deterministic runs.
    - A regression of a threaded entry is not bisected by seed. Its commit range
      and the `solve3D` commits in it are reported; a profile per bisection step
      needs a ruling.
-6. Real data (section 1, decision 16). These runs come before the simulated
-   profiles, one run at a time on the whole machine.
-   1. The reference's runs on each set, seeds 1 to 10. Then each set's ceiling
-      goes into Progress, before any base run of that set is read.
-   2. The base's runs on each set, at the same seeds.
-   3. The rule of step 4 on the failure counts, paired by seed, per set and
-      pooled over the three sets. Power, stated before the run: with one
-      failure in ten at the base and none at the reference, 10 pairs reach
-      `b` ≥ 5 almost never, and 30 pooled pairs about 18 % of the time. The
-      rates are therefore a lead unless the failures are many; replaying
-      single seeds is what decides.
-   4. Each seed that fails at the base and passes at the reference is
-      bisected, when Phase 0 found real-data runs replayable. The search runs
-      over `git rev-list --first-parent --reverse <ref>..<base>` as in step 5,
-      one real-data run per step: 31 commits take five or six runs. Two or
-      more seeds, of any set, that agree on a commit C attribute the failure to
-      C; one seed alone is a lead. C is then checked on the simulated target
-      entries' profiles at C and its parent (steps 3 and 4). When runs are not
-      replayable, the report gives the base's failing seeds and the commit
-      range.
-   5. A seed that fails on both builds predates the range: it is reported, and
-      nothing is attributed.
-7. Classify each regression (class 3 or 4, from its commit's message and the
+6. Classify each regression (class 3 or 4, from its commit's message and the
    policy notes of the area) and hand it to Phase 2 with its evidence.
 
 Exit: for every target entry and every flagged metric, the reference and base
 profiles and the verdict of step 4 (regression, lead or none) with `b`, `c`,
 the median shift, the seeds and the control. For every regression, its
-confirmed commit, its commit range, or its spread over several commits. For
-every real-data set: its ceiling; a table of every seed on both builds
-(completed, FSC=0.143 and 0.5, the consolidation readout, the flags); the
-verdict; and, for each seed that fails only at the base, its commit or the
-reason there is none. The test-fixed comparisons and their moved older ends.
-The budget used.
+confirmed commit, its commit range, or its spread over several commits. The
+test-fixed comparisons and their moved older ends. The budget used.
 
 ### Phase 2: repairs
 
-For each failure and each Phase 1 regression, in this order: failures on every
-platform, fast-gate failures that stop CI groups, failures on one platform,
-then regressions:
+For each failure, each Phase 1 regression and each lead of Phase 0, step 5, in
+this order: failures on every platform, fast-gate failures that stop CI
+groups, failures on one platform, regressions, then the leads:
 
 1. Read the entry's `run.log`, report and `metrics.tsv`, the test, and the
    history of the test and of the production code it drives since the entry
@@ -513,7 +482,8 @@ then regressions:
    says the change is intended and the test's guarantee survives it. Class 5:
    `test=profile target=<entry> nseeds=20` (5 at least when time is short,
    reported as a lead), the failure rate, and a proposal: a profile entry, a
-   stronger signal, or a fix of the instability's cause. A failure seen only in
+   stronger signal, or a fix of the instability's cause. Class 6: replace the
+   gate (step 4). A failure seen only in
    CI is reproduced under the runner's conditions: the fast label on four
    pinned cores, its entries in parallel as `compile_clean.sh` runs them, at
    least 20 times. Its local failure rate is reported beside the CI one.
@@ -521,12 +491,43 @@ then regressions:
    scratch directory. A production repair also reruns the fast suite of its
    area and every nightly entry that drives the changed code, and a
    result-changing one passes its gate (section 6).
-4. The floors of `simulated_workflow_6vxx` get their origin from the Phase 1
-   base profile, in the code and the test card, when the floor rule admits
-   them. Otherwise they are a proposal.
+4. Gate replacement (decision 23). First show that the gate is brittle: the
+   failing value beside the spread of the same quantity over 20 seeds, or over
+   the run's machines, with the result the test claims (the poses, the labels,
+   the class or state chosen) unchanged. When the cause is in production (an
+   order of summation that need not vary, a value read before it is set), that
+   is repaired, as class 4. Otherwise the gate is replaced by the first of
+   these that tests the card's claim:
+   - the planted truth compared directly: recovered poses registered against
+     the planted ones (`registered_poses`, `pair_pose_error` of
+     `simple_test_truth_metrics`), labels against planted labels, positions
+     against placed ones, in place of a map docked and compared;
+   - the outcome a numerical difference would have to change (the pose, class
+     or state chosen, the loss at the solution), in place of a bound on every
+     intermediate number;
+   - a bound derived from the arithmetic, written beside the check with its
+     derivation, in place of a typed one.
 
-Exit: every failure and regression repaired and verified, or described with a
-proposal.
+   The replacement holds when all of these do:
+   - the card's claim is the same or stronger, and an existing helper is used
+     before a new one is written;
+   - the new gate fails its negative control (test policy, section 6.2);
+   - its limits follow the floor rule from a profile of 20 seeds on every
+     machine of the run, with one limit for all platforms;
+   - the card records the old gate's values over the same profile, and in how
+     many of its runs the old gate failed;
+   - the card and the policy's tables change in the same patch.
+
+   One that cannot meet them is a proposal in the report, and the gate stays.
+5. A failure in a test its owner is changing (decision 22) is described, not
+   repaired; a replacement for one of its gates is a proposal to the owner.
+6. Outside a gate replacement the run moves no limit (section 7). Where a
+   failing entry's limit was profiled on another platform only, the run
+   profiles the entry on its own machine (`test=profile`, 20 seeds) and
+   reports the values beside the test card's, for Hans and the test's owner.
+
+Exit: every failure, regression and lead repaired and verified, or described
+with a proposal.
 
 ### Phase 3: speed
 
@@ -574,8 +575,8 @@ Bring `ci_test.yml` to what the phases found:
   where the baseline shows it pays;
 - entries the macOS runner cannot hold (registry `mem_gb` against 7 GB) are
   handled explicitly, never silently skipped;
-- whether a failed fast gate must keep a group's nightly entries from running
-  (Known 2). A change keeps the job red when the fast gate fails.
+- whether a failed fast gate must keep a group's nightly entries from running.
+  A change keeps the job red when the fast gate fails.
 
 The report's retention (14 days) against the history a triage needs is
 Ruben's (testing plan, section 6): a proposal, not a change.
@@ -622,7 +623,8 @@ Exit: the churn and coverage table of the hot areas, and the proposed tests.
    rule instead.
 2. The report `nightly_suite_triage_report.md`, in the order of the
    [plan guide](../../guides/how2write_agent_plans.md) (section 8): what was
-   learned, Phase 1's verdicts first; what changed, phase by phase; decisions
+   learned, Phase 1's verdicts first; what changed, phase by phase, the gate
+   replacements apart with their profiles; decisions
    taken under delegation; deviations, and every file changed outside the
    table; the evidence (the status table before and after, profiles, identity
    comparisons); what is left open, as reported-not-gated items,
@@ -643,7 +645,7 @@ its class and proposal; every Phase 1 verdict is in the report.
 | `AI_notes/notes/planned/nightly_suite_triage.md` | this plan: section 1 and Progress | each |
 | `AI_notes/notes/planned/nightly_suite_triage_report.md` | the run's report | 7 |
 | `AI_notes/notes/planned/testing_and_benchmarking_plan.md` | the run as nightly evidence | 7 |
-| `AI_notes/policies/test_environment_policy.md` | entries, fusions, budget, timings, the 6vxx card's profile | 2 3 4 |
+| `AI_notes/policies/test_environment_policy.md` | entries, fusions, budget, timings, the test cards' profiles | 2 3 4 |
 | `src/main/commanders/test/` | high-level tests, fixtures, registry, runner | 2 3 4 |
 | `src/main/exec/simple_test_exec_highlevel.f90`, `src/main/apis/simple_test_exec_api.f90` | routers of the test programs | 2 4 |
 | `src/main/ui/simple_test/` | test UI programs and `suite=` help | 2 4 |
@@ -651,8 +653,6 @@ its class and proposal; every Phase 1 verdict is in the report.
 | `scripts/simple_check.py test_registry`, `scripts/simple_check.py ctest_budget`, `scripts/run_fast_gate.sh` | the registry lint and the gate | 2 4 |
 | `scripts/simple_args_generator.pl` | keys of the test front door | 2 4 |
 | `.github/workflows/ci_test.yml`, `.github/workflows/ci_push.yml` | the nightly and push workflows | 5 |
-| `src/main/learn/simple_hhcnn_tester.f90` | the CI-only fast-gate failure (Known 2) | 2 |
-| `src/main/learn/simple_hhcnn.f90` (if needed) | a production repair of the chunked reduction's thread identity | 2 |
 
 A repair, speed-up or fusion that touches other files adds them below, with the
 reason, before editing them.
@@ -672,7 +672,92 @@ Added by this run:
   `cfbad5a26` and its report at `4f3fed7e5`
   (`AI_notes/notes/planned/nightly_suite_triage_report.md`). Its
   rulings are decisions 6 to 11; its lessons are in sections 7 and 9.
+- 2026-11-19/20 on dell2, `arun`, base `7e88a551e`, reference `603c44490`,
+  target real-data `solve3D` on three sets: Phase 0 done (the base's nightly
+  22/22, the reference's 22/23, real-data runs replayable at 16 threads).
+  Phase 1's journal ends on 2026-11-20 at 17:18, during the base's TRPV1 runs,
+  with two seeds that fail at the base only (beta-galactosidase seed 2,
+  streptavidin seed 9) attributed to `11f832a8e`. It wrote no report and its
+  Progress never reached the repository: the journals and the kept artefacts
+  are on dell2 under `/data2/agent_runs/nightly_triage` (24 GB;
+  `state/journal_phase_0.md`, `state/journal_phase_1.md`, `scratch/keep/`).
+  Its section 1 is in this file at `b2aa3e04e`.
 
 ## Progress
 
 (written by the run, one entry per phase)
+
+Third run, launched 2026-12-29 22:30 EST on the dell at the maintainer's word
+("Start the dell"). Base `b4e9eb4c5` (the head of `origin/master` at launch,
+checked on the server), as an archive in
+`/data2/agent_runs_home/nightly_triage/scratch/keep/base`. The laptop is not
+started. The journal is `state/journal_phase_0.md` in the run root.
+
+Phase 0, done on the dell 2026-12-29 23:34 (the laptop's half is open):
+
+- Steps 1 and 3. The export builds as CI builds it (`compile_clean.sh` in its
+  own Pixi environment `cuda`, gfortran 15.3, mlx-fortran for CUDA 13.5): the
+  static gate passes, the fast gate 15/15 in 16 s, 49 entries registered.
+- Step 2. The 15 `ci_test.yml` runs since 2026-12-16 are on the dell with
+  their jobs, failed logs and reports (`scratch/ci`; none had expired). It
+  corrects Known 1, which had read one night:
+  - Ubuntu passed every entry on every night but 12-28 (the fast gate's
+    `unit_parallel`, repaired since).
+  - macOS `forked_process` failed on 12-16 and 12-17 ("a hang-up does not end
+    the lanes") and passes since.
+  - macOS `lib_polar_matching` fails every night from 12-18: first the fill
+    flow's 2e-6 bound and two aborts, then from 12-20 "the GPU matching device
+    takes the pass", where the log says the device was refused because its
+    rows need 826 MB and the runner's work share is 358 MB. The "fit" check of
+    Known 1 failed on 12-29 only.
+  - macOS `mlx` fails every night from 12-20 with changing checks: the
+    projector device's cube against the double-precision reference (12-20 to
+    12-22), shares and charges of the device memory that the runner's budget
+    does not hold (12-23, 12-27, 12-28), and its 300 s deadline on four
+    nights.
+  - Once each on macOS: `solve3D_addon` ended in a segmentation fault (the
+    dispatch of 12-21, `0e5d81669`), and `stream_chains` reached its 3 h
+    deadline (12-23).
+  - No gate row of any report failed: every failure is an assertion of a
+    library or platform suite, a crash or a deadline. Two gates lie within
+    three spreads of their limit over the nights on Ubuntu:
+    `single_workflow_wurtzite`'s map FSC against the truth (worst 4.77 A,
+    limit 5) and `single_workflow_fcc`'s rotation error after `refine_cont`
+    (worst 6.889 degrees, limit 6.916).
+- Step 4. The baseline, 22:39 to 23:34; 31 of 34 entries pass. The status
+  table, one row per entry with the CI nights beside it, is
+  `state/status_table.md` in the run root. The three failures:
+  - `mlx` (and `test=gpu_route mlx=yes`, 1 of 3 575): "volume: the kernels',
+    gate biases' and readout map's gradients are the host's", 3.2e-2 against
+    the host, while all 11 916 voxels of a clear gradient step as the host's
+    and all 42 rotations are the host's. Class 6, to be shown in Phase 2.
+  - `lib_polar_matching`, 1 of 1 982: "fit: its rotation, loss and shift are
+    the reference's within their bounds; 172 px mask, box 368 crop 352, a
+    large ring" (shift 3.1e-5 px, no other rotation). The check that failed on
+    macOS in CI on 12-29. Class 6, to be shown in Phase 2.
+  - `single_workflow_alloy`: the map's FSC=0.143 against the truth at 5.73 A,
+    ceiling 5.0; its correlation with the truth 0.9731 (floor 0.9). CI gave
+    4.41 A and 0.9745 on both platforms on all 15 nights. The test stops
+    there, so its pose gates did not run. Class 6 if the poses are the same,
+    class 4 or 2 if not: Phase 2's first question, with the CI night of 12-30
+    on the same code.
+  The pose gates of 2026-12-29 pass on the dell (Known 2):
+  `simulated_workflow_6vxx`, `solve3D_addon`, `multistate_assignment`,
+  `flex_pca_blobs` and `lib_cart_align3D`.
+- The classes of the CI failures: the macOS runner's device memory for "the
+  GPU matching device takes the pass" and the shares and charges of `mlx`
+  (class 2, with tests that assume a larger budget); `mlx`'s deadline (class
+  2: it takes 205 to 298 s of its 300 s when it ends); `forked_process` and
+  the Ubuntu fast gate repaired since (class 4, closed); `solve3D_addon`'s one
+  segmentation fault not reproduced (a lead); `stream_chains`' deadline is its
+  owners' (decision 11).
+- Step 5, the gates of decision 23 (resolves Known 7). Of 289 gates with a
+  limit, those that judge a map or an image against a truth are in the three
+  `single_workflow` entries, `solve3D_addon` (the report's union map, 0.9997
+  against 0.9), `single_atoms_stats`, `stream_preproc` and `state_fixture`.
+  Only the `single_workflow` FSC ceilings are near their limit, and their
+  value moves in whole shells on unchanged tests: wurtzite 4.77 or 3.18 A
+  between Ubuntu nights, fcc 3.58 or 3.82 A on macOS, alloy 4.41 A in CI and
+  5.73 A on the dell. The map comparisons of `cont_refine3D_1jxy` and
+  `flex_pca_blobs` feed no gate with a limit. `single_workflow_fcc`'s two
+  rotation ceilings lie 1.6 and 2.4 spreads from their values.
