@@ -151,6 +151,12 @@ contains
             &visibility=UI_VIS_ADVANCED)
         if( l_include_nsample )then
             call prg%add_input(UI_SRCH, nsample, group="search", visibility=UI_VIS_STANDARD)
+            call prg%add_input(UI_SRCH, 'nsample_auto', 'binary', 'Automatic particle sample', &
+                &'Set the particles per iteration from the stage and the number of active particles: 30% of them, but at '//&
+                &'least 10,000 per state and at most 25,000 in stages 1-2, 50,000 in stages 3-4 and 100,000 later for one '//&
+                &'state; several states use 10,000 each in stages 1-2 and at most 100,000 in all later. nsample, when '//&
+                &'given, overrides it(yes|no){no}', '', .false., 'no', group="search", &
+                &choices=ui_choices([character(len=3) :: 'yes', 'no']), visibility=UI_VIS_ADVANCED)
         endif
         if( .not. l_stream_compatible )then
             call prg%add_input(UI_SRCH, trs, &
@@ -288,6 +294,11 @@ contains
             &'', .false., 'no', choices=ui_choices([character(len=3) :: 'yes', 'no']), visibility=UI_VIS_ADVANCED)
         ! search controls
         call solve3D_addon%add_input(UI_SRCH, nsample, group="search", visibility=UI_VIS_STANDARD)
+        call solve3D_addon%add_input(UI_SRCH, 'nsample_auto', 'binary', 'Automatic particle sample', &
+            &'Set the searched particles per iteration from the stage and their number (see solve3D); default is the '//&
+            &'frozen run''s value; nsample, when given, overrides it(yes|no)', &
+            &'', .false., 'no', group="search", choices=ui_choices([character(len=3) :: 'yes', 'no']), &
+            &visibility=UI_VIS_ADVANCED)
         call solve3D_addon%add_input(UI_SRCH, mirr_proj, group='search', visibility=UI_VIS_ADVANCED)
         call solve3D_addon%add_input(UI_SRCH, 'overlap', 'num', 'Convergence overlap target', &
             &'Required overlap of the searched particles'' assignments for early stopping when the last stage is stage 3, by default 0.95', &

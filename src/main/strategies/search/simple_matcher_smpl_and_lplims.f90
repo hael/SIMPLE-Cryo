@@ -5,7 +5,7 @@ use simple_builder,                only: builder
 use simple_solve2D_controller,     only: NSAMPLE_DEFAULT_2D
 use simple_refine3D_fnames,        only: refine3D_fsc_fname
 use simple_rnd,                    only: rnd_key, rnd_scope_key, rnd_draw_key, rnd_run_seed, RND_PROG_REFINE3D, RND_PROG_REFINE2D, &
-    &RND_PASS_ALIGN, RND_FAM_SAMPLE, ensure_run_seed, set_run_seed, RND_KEYED_VERSION
+    &RND_PASS_ALIGN, RND_FAM_SAMPLE, ensure_run_seed, set_run_seed, RND_KEYED_VERSION, rnd_keyed_partial_shuffle, shuffle
 use, intrinsic :: iso_fortran_env, only: int64
 implicit none
 
@@ -232,7 +232,8 @@ contains
     ! the nested quota over the sampling units of CLASS_SAMPLING_FILE. Under sticky_sampling=yes a stage
     ! draws at its first iteration and rescores that sticky subset at the others; keep rescores at every iteration.
     ! best draws as yes but takes the particles with the best 2D objective values, whatever their update counts,
-    ! within the same quotas in each balance mode; the rescoring and the later free draws use no score.
+    ! within the same quotas in each balance mode; grow draws as best after the rows the previous stage's sticky
+    ! subset holds. The rescoring and the later free draws use no score.
     subroutine sample_ptcls4update3D( params, build, pfromto, l_incr_sampl, nptcls2update, pinds, allow_empty )
         class(parameters),    intent(in)    :: params
         class(builder),       intent(inout) :: build
@@ -245,7 +246,7 @@ contains
         type(rnd_key),      allocatable :: key
         real,               allocatable :: scores(:)
         type(string) :: fname
-        logical      :: l_best
+        logical      :: l_scores
         if( .not. params%l_update_frac )then
             ! we sample all state > 0
             call build%spproj_field%sample4update_all(pfromto, nptcls2update, pinds, l_incr_sampl)
@@ -257,8 +258,13 @@ contains
             call build%spproj_field%sample4update_rescore(pfromto, nptcls2update, pinds, allow_empty=allow_empty)
             return
         endif
-        l_best = .false.
-        if( params%l_sticky_best ) call sticky_draw_scores(build, scores, l_best)
+        l_scores = .false.
+        if( params%l_sticky_best .or. params%l_sticky_grow ) call sticky_draw_scores(build, params%l_sticky_grow, scores, l_scores)
+        if( params%l_sticky_grow )then
+            if( .not. l_scores ) call random_draw_scores(build%spproj_field%get_noris(), key, scores)
+            call raise_updated_scores(build%spproj_field%get_all_asint('updatecnt'), scores)
+            l_scores = .true.
+        endif
         select case(trim(params%balance))
             case('class', 'cavg')
                 fname = CLASS_SAMPLING_FILE
@@ -266,7 +272,7 @@ contains
                     THROW_HARD('File for class-balanced sampling in fractional update: '//CLASS_SAMPLING_FILE//' does not exist!')
                 endif
                 call read_class_samples(clssmp, fname)
-                if( l_best )then
+                if( l_scores )then
                     call build%spproj_field%sample4update_class(clssmp, pfromto, params%update_frac, &
                         &nptcls2update, pinds, l_incr_sampl, allow_empty=allow_empty, scores=scores)
                 else
@@ -276,7 +282,7 @@ contains
                 call deallocate_class_samples(clssmp)
                 call fname%kill
             case DEFAULT
-                if( l_best )then
+                if( l_scores )then
                     call build%spproj_field%sample4update_cnt(pfromto, params%update_frac, &
                         &nptcls2update, pinds, l_incr_sampl, allow_empty=allow_empty, scores=scores)
                 else
@@ -289,19 +295,52 @@ contains
     ! The 2D objective value of every particle (ptcl2D corr, in the row order of the 3D field) for the sticky
     ! subset's best-first draw. Without 2D scores for these particles (no 2D solution) the subset is drawn at
     ! random, and the log says so.
-    subroutine sticky_draw_scores( build, scores, l_have )
+    subroutine sticky_draw_scores( build, l_grow, scores, l_have )
         class(builder),    intent(inout) :: build
+        logical,           intent(in)    :: l_grow ! the previous stage's subset stays and rows are added
         real, allocatable, intent(inout) :: scores(:)
         logical,           intent(out)   :: l_have
+        character(len=:), allocatable :: action
+        action = 'DRAWN'
+        if( l_grow ) action = 'GROWN'
         l_have = build%spproj%os_ptcl2D%get_noris() == build%spproj_field%get_noris()
         if( l_have ) l_have = build%spproj%os_ptcl2D%isthere('corr')
         if( l_have )then
             scores = build%spproj%os_ptcl2D%get_all('corr')
-            write(logfhandle,'(A)') '>>> STICKY SUBSET DRAWN BY THE 2D OBJECTIVE, BEST FIRST'
+            write(logfhandle,'(A)') '>>> STICKY SUBSET '//action//' BY THE 2D OBJECTIVE, BEST FIRST'
         else
-            write(logfhandle,'(A)') '>>> NO 2D OBJECTIVE VALUES: STICKY SUBSET DRAWN AT RANDOM'
+            write(logfhandle,'(A)') '>>> NO 2D OBJECTIVE VALUES: STICKY SUBSET '//action//' AT RANDOM'
         endif
     end subroutine sticky_draw_scores
+
+    ! a random order of n rows as scores, on the keyed generator when a key is given
+    subroutine random_draw_scores( n, key, scores )
+        integer,                    intent(in)    :: n
+        type(rnd_key), allocatable, intent(in)    :: key
+        real,          allocatable, intent(inout) :: scores(:)
+        integer :: order(n), i
+        order = [(i, i=1,n)]
+        if( allocated(key) )then
+            call rnd_keyed_partial_shuffle(key, order, n)
+        else
+            call shuffle(order)
+        endif
+        if( allocated(scores) ) deallocate(scores)
+        allocate(scores(n), source=0.)
+        do i = 1, n
+            scores(order(i)) = real(i) / real(n)
+        enddo
+    end subroutine random_draw_scores
+
+    ! every row updated before scores above every row never updated
+    subroutine raise_updated_scores( updatecnts, scores )
+        integer, intent(in)    :: updatecnts(:)
+        real,    intent(inout) :: scores(:)
+        real :: span
+        if( size(scores) < 1 ) return
+        span = maxval(scores) - minval(scores) + 1.
+        where( updatecnts > 0 ) scores = scores + span
+    end subroutine raise_updated_scores
 
     ! The project owner's seed at the start of a refine3D or refine2D run, before any part is scheduled: a run
     ! that continues (continue=yes) reuses the seed the project records (a SIMPLE_SEED set to another value is

@@ -50,9 +50,15 @@ real,    parameter :: LPSTOP_INI3D            = 8.        ! default lpstop for s
 real,    parameter :: LPSTOP_INDEPENDENT      = 6.        ! conservative default for independent multi-state solve3D
 
 ! Sampling and update defaults
-real,    parameter :: UPDATE_FRAC_MAX         = 0.9 ! ensures fractional update remains on
-real,    parameter :: FULL_SAMPLE_SWITCH_FRAC = 0.9 ! force all-active sampling once nsample/active reaches this fraction
+real,    parameter :: UPDATE_FRAC_MAX         = 0.9    ! ensures fractional update remains on
+real,    parameter :: FULL_SAMPLE_SWITCH_FRAC = 0.9    ! force all-active sampling once nsample/active reaches this fraction
 integer, parameter :: NSAMPLE_SOLVE3D_DEFAULT = 10000
+! the automatic sample (nsample_auto=yes): this fraction of the active particles, from NSAMPLE_SOLVE3D_DEFAULT per state to
+! the stage's cap; a multi-state run stays at that floor before the prob stages
+real,    parameter :: NSAMPLE_AUTO_FRAC       = 0.3
+integer, parameter :: NSAMPLE_AUTO_CAP_EARLY  = 25000  ! one state, before the prob stages
+integer, parameter :: NSAMPLE_AUTO_CAP_STICKY = 50000  ! one state, the prob stages through STICKY_LAST_STAGE
+integer, parameter :: NSAMPLE_AUTO_CAP        = 100000 ! later stages, and several states from the first prob stage
 
 type :: refine3D_stage_cfg
     type(string) :: pgrp, refine, ml_reg, trail_rec
@@ -204,6 +210,40 @@ contains
         nsample = NSAMPLE_SOLVE3D_DEFAULT
     end function solve3D_nsample_default
 
+    ! the automatic sample of stage istage: particles per iteration over all states, not capped at the active ones
+    module pure function solve3D_auto_nsample( istage, nstates, nptcls ) result( nsample )
+        integer, intent(in) :: istage, nstates, nptcls
+        integer :: nsample
+        integer :: nfloor, ncap
+        nfloor = NSAMPLE_SOLVE3D_DEFAULT * max(1, nstates)
+        if( nstates > 1 )then
+            ncap = NSAMPLE_AUTO_CAP
+            if( istage < PROB_REFINE_STAGE ) ncap = nfloor
+        else if( istage < PROB_REFINE_STAGE )then
+            ncap = NSAMPLE_AUTO_CAP_EARLY
+        else if( istage <= STICKY_LAST_STAGE )then
+            ncap = NSAMPLE_AUTO_CAP_STICKY
+        else
+            ncap = NSAMPLE_AUTO_CAP
+        endif
+        nsample = max(nfloor, min(ncap, nint(NSAMPLE_AUTO_FRAC * real(nptcls))))
+    end function solve3D_auto_nsample
+
+    ! the update fraction of particle stage istage: the run's, or under the automatic sample the stage's own
+    module function solve3D_stage_update_frac( params, istage ) result( frac )
+        class(parameters), intent(in) :: params
+        integer,           intent(in) :: istage
+        real :: frac
+        if( force_full_sampling_mode(params) )then
+            frac = 1.0
+            return
+        endif
+        frac = update_frac
+        if( l_nsample_auto .and. nptcls_eff > 0 ) &
+            &frac = real(solve3D_auto_nsample(istage, params%nstates, nptcls_eff)) / real(nptcls_eff)
+        frac = min(UPDATE_FRAC_MAX, frac)
+    end function solve3D_stage_update_frac
+
     module function solve3D_remaining_niters(first_stage, last_stage) result(niters)
         integer, intent(in) :: first_stage, last_stage
         integer :: niters, first, last
@@ -335,7 +375,7 @@ contains
         integer,                  intent(in)    :: istage
         logical,                  intent(in)    :: l_cavgs
         call init_refine3D_iteration( cfg )
-        call set_refine3D_update_policy( cfg, params )
+        call set_refine3D_update_policy( cfg, params, istage )
         call set_refine3D_symmetry_policy( cfg, params, istage )
         call set_refine3D_mode_policy( cfg, params, istage, l_cavgs )
         call set_refine3D_balance_policy( cfg, params )
@@ -358,14 +398,11 @@ contains
         cfg%inspace_sub = 0
     end subroutine init_refine3D_iteration
 
-    subroutine set_refine3D_update_policy( cfg, params )
+    subroutine set_refine3D_update_policy( cfg, params, istage )
         type(refine3D_stage_cfg), intent(inout) :: cfg
         class(parameters),        intent(in)    :: params
-        if( force_full_sampling_mode(params) )then
-            cfg%update_frac_dyn = 1.0
-            return
-        endif
-        cfg%update_frac_dyn = min(UPDATE_FRAC_MAX, update_frac)
+        integer,                  intent(in)    :: istage
+        cfg%update_frac_dyn = solve3D_stage_update_frac(params, istage)
     end subroutine set_refine3D_update_policy
 
     subroutine set_refine3D_symmetry_policy( cfg, params, istage )
@@ -649,6 +686,8 @@ contains
         if( .not. l_cavgs )then
             if( l_full_update_stage )then
                 call cline_refine3D%delete('nsample')
+            else if( l_nsample_auto )then
+                call cline_refine3D%set('nsample', nint(cfg%update_frac_dyn * real(nptcls_eff)))
             else
                 call cline_refine3D%set('nsample', params%nsample)
             endif
@@ -675,11 +714,16 @@ contains
         endif
         ! single state refines one sticky subset from the run's first stage through STICKY_LAST_STAGE: drawn at
         ! the first iteration of the first stage by the particles' 2D objective, best first (best; under class or
-        ! cavg within every unit's quota), and kept by the next stages (keep), so its map consolidates before the
-        ! free sampling, which uses no score; trailing starts with the free sampling (TRAILREC_STAGE_SINGLE)
+        ! cavg within every unit's quota), and kept by the next stages (keep; grow where the stage samples more than
+        ! the one before), so its map consolidates before the free sampling, which uses no score; trailing starts
+        ! with the free sampling (TRAILREC_STAGE_SINGLE)
         if( holds_sticky_subset(params, istage, first_stage, l_cavgs, l_full_update_stage, l_addon) )then
             if( istage > first_stage )then
-                call cline_refine3D%set('sticky_sampling', 'keep')
+                if( cfg%update_frac_dyn > solve3D_stage_update_frac(params, istage-1) )then
+                    call cline_refine3D%set('sticky_sampling', 'grow')
+                else
+                    call cline_refine3D%set('sticky_sampling', 'keep')
+                endif
             else
                 call cline_refine3D%set('sticky_sampling', 'best')
             endif

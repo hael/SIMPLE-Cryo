@@ -49,8 +49,8 @@ checked by the wrapper through `ui_program%accepts`
 | --- | --- |
 | Projects | `projfile_frozen` (`projfile` and `mkdir` as for every project program) |
 | Compute | `nparts`, `nthr` |
-| Sampling and convergence | `nsample` (default: the frozen run's effective value), `overlap` (default 0.95, applies only when the last stage is stage 3) |
-| Overridable settings of the frozen run | `balance`, `nclust`, `mskdiam` (default: the frozen run's value, replayed from its manifest) |
+| Sampling and convergence | `nsample` (default: the frozen run's effective value; not replayed when `nsample_auto=yes`), `overlap` (default 0.95, applies only when the last stage is stage 3) |
+| Overridable settings of the frozen run | `balance`, `nclust`, `mskdiam`, `nsample_auto` (default: the frozen run's value, replayed from its manifest) |
 | Diagnostics | `addon_diag` |
 
 The execution environment every program accepts from its launcher passes
@@ -63,7 +63,7 @@ the frozen run's manifest records as one of its inputs
 (`manifest_records_input`: the solution, reconstruction and search policy, and
 the entry routes as provenance) is refused as set by the frozen run, except
 the overridable keys (`manifest_overridable_input`: `balance`, `nclust`,
-`mskdiam`), which the UI entry accepts: the replayed value is their default,
+`mskdiam`, `nsample_auto`), which the UI entry accepts: the replayed value is their default,
 a value on the add-on command line replaces it, and the wrapper logs the
 replacement against the frozen run's value. They govern how the cohort is
 sampled and masked, which depends on the particles being added: the frozen
@@ -251,7 +251,8 @@ inherited state are refused.
 ## 6. Sampling, Trailing and Multi-State
 
 - **Sampling** runs unchanged on the masked cohort: `nptcls_eff`, the
-  full-sampling switch (`nsample/cohort > 0.9`), `update_frac` and the
+  full-sampling switch (`nsample/cohort > 0.9`), `update_frac` (under
+  `nsample_auto=yes` the last stage's automatic sample of the cohort) and the
   realized fractions are the cohort's. No frozen index enters a sample, a
   probability table or a realized fraction.
 - **Trailing** applies to the cohort alone. Under a sampled cohort, per state

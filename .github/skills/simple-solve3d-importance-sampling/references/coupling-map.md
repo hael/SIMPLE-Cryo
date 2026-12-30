@@ -16,13 +16,22 @@ policy, bookkeeping, assignment, and reconstruction.
 ### 1. Solve3D owns the run's update fraction
 
 `src/main/commanders/simple/simple_commanders_solve3D.f90` computes the
-`update_frac` of the whole run before the stage loop.
+`update_frac` of the whole run before the stage loop. Under `nsample_auto=yes`
+each stage has its own, and the run's record holds the last stage's.
 
 Important details:
 
-- `nsample` defaults to `NSAMPLE_SOLVE3D_DEFAULT` (10,000) and is the only
-  public sample-size control; `nsample_start`/`nsample_stop` are refused.
-- `update_frac = nsample * nstates / active`, capped by
+- `nsample` defaults to `NSAMPLE_SOLVE3D_DEFAULT` (10,000), per state;
+  `nsample_start`/`nsample_stop` are refused.
+- `nsample_auto=yes` (default `no`) sets a total per stage instead
+  (`solve3D_auto_nsample`; the table is in the solve3D policy, "Automatic
+  sample"). `l_nsample_auto` is false when `nsample` is given, which wins; the
+  manifest then records `nsample_auto=no`.
+- An add-on replays the base run's `nsample_auto`, may override it, and applies
+  the rule to its cohort; the replayed `nsample` is then dropped
+  (`drop_replayed_nsample`).
+- `update_frac = nsample * nstates / active`, or the stage's automatic total
+  over `active` (`solve3D_stage_update_frac`), capped by
   `UPDATE_FRAC_MAX = 0.9` so fractional update stays on.
 - When `nsample / active > FULL_SAMPLE_SWITCH_FRAC` (0.9) the run forces full
   active sampling: the stage lines carry no `update_frac`, `nsample`
@@ -59,7 +68,8 @@ Search mode by stage:
 
 Sampling by stage:
 
-- every stage carries the run's `update_frac` and `balance` (plus `nclust`
+- every stage carries the run's `update_frac` (its own under
+  `nsample_auto=yes`) and `balance` (plus `nclust`
   for `cavg`); `balance` defaults to `class` for one state with a 2D solution, `none` otherwise
   (`set_balance_default`; why: solve3D policy, section 3, sampling units)
 - no per-particle score in any free draw: under `none` the global lowest
@@ -70,7 +80,8 @@ Sampling by stage:
   whatever the entry stage), drawn at the first stage's first iteration as the
   particles with the best 2D objective values (`sticky_sampling=best`; under
   `none` the best of the whole set, under `class`/`cavg` the best
-  of every unit, as many as its quota), and kept by the next stages through 4 (`keep`): the
+  of every unit, as many as its quota), and kept by the next stages through 4 (`keep`;
+  `grow` where a stage samples more than the one before, stage 3 under `nsample_auto=yes`): the
   shc neighbourhood search of stages 1-2 climbs from each particle's random
   start orientation at the first iteration (no dense first pass:
   `has_been_searched` counts the random start as a search; a policy that adds
@@ -157,11 +168,12 @@ Behavior:
 
 - `update_missing`: `sample4update_missing`
 - otherwise `sample_ptcls4update3D`: all active particles when `l_update_frac`
-  is false; `sample4update_rescore` with `sticky_sampling=yes|best` and
+  is false; `sample4update_rescore` with `sticky_sampling=yes|best|grow` and
   `which_iter /= startit`, or with `sticky_sampling=keep` at every iteration; `sample4update_class` for `balance=class|cavg`;
   `sample4update_cnt` for `balance=none`; under `best` the draw passes the
   `ptcl2D` `corr` of every row (`sticky_draw_scores`, random with a log line when
-  the project has none)
+  the project has none), and under `grow` it first raises the scores of the rows
+  already updated above all others (`raise_updated_scores`)
 - distributed: when `master_draws_sample3D` holds (every `refine=prob*`
   pass; else fractional, not follow-up/missing/eval/sigma) the master draws once
   over the whole project and writes it; each part reproduces its range with

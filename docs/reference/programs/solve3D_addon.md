@@ -33,6 +33,7 @@ simple_exec prg=solve3D_addon \
 | Input | Default | Description |
 | --- | --- | --- |
 | `addon_diag` | `no` | Cohort-only diagnostic map. Also reconstruct the searched particles alone, without the frozen term, into addon_diag/. `yes` or `no`. |
+| `nsample_auto` | — | Automatic particle sample. Set the searched particles per iteration from the stage and their number (see solve3D); default is the frozen run's value; nsample, when given, overrides it. `yes` or `no`. |
 | `mirr_proj` | `no` | Mirror reference projections. Project half the 3D reference directions and generate their paired views by mirroring. `no` or `yes`. |
 | `overlap` | — | Convergence overlap target. Required overlap of the searched particles' assignments for early stopping when the last stage is stage 3, by default 0.95. |
 | `balance` | — | Fractional-update sampling units. Units every fractional-update sample of the searched particles is balanced over (see solve3D); default is the frozen run's value; none needs no 2D solution in the superset project, class and cavg need its 2D classes. One of `none`, `class`, `cavg`. |

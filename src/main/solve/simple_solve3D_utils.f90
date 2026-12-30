@@ -27,6 +27,7 @@ logical       :: l_refine3D_lpstop_override = .false.
 logical       :: l_refine3D_trs_override    = .false. ! the user set a positive solve3D shift limit
 logical       :: l_prob_beta_end_override   = .false. ! the user set prob_beta_end: the stages keep it
 logical       :: l_cavgs_mode               = .false.
+logical       :: l_nsample_auto             = .false. ! nsample_auto=yes and no nsample given: every stage has its own sample
 type(sym)     :: se1, se2
 type(cmdline) :: cline_refine3D, cline_symmap, cline_reconstruct3D, cline_reproject
 type(string)  :: refine3D_mode_override
@@ -160,6 +161,17 @@ interface
         integer :: nsample
     end function solve3D_nsample_default
 
+    module pure function solve3D_auto_nsample( istage, nstates, nptcls ) result( nsample )
+        integer, intent(in) :: istage, nstates, nptcls
+        integer :: nsample
+    end function solve3D_auto_nsample
+
+    module function solve3D_stage_update_frac( params, istage ) result( frac )
+        class(parameters), intent(in) :: params
+        integer,           intent(in) :: istage
+        real :: frac
+    end function solve3D_stage_update_frac
+
     module function solve3D_remaining_niters(first_stage, last_stage) result(niters)
         integer, intent(in) :: first_stage, last_stage
         integer :: niters
@@ -216,6 +228,7 @@ contains
         l_refine3D_lpstop_override = cline%defined('lpstop')
         l_refine3D_trs_override    = cline%defined('trs') .and. params%trs >= 0.01
         l_prob_beta_end_override   = cline%defined('prob_beta_end')
+        l_nsample_auto             = trim(params%nsample_auto) == 'yes' .and. .not. cline%defined('nsample')
         if( l_refine3D_mode_override ) refine3D_mode_override = trim(params%refine)
         if( l_refine3D_mode_override ) write(logfhandle,'(A,A)') &
             &'>>> SOLVE3D REFINE MODE OVERRIDE: ', refine3D_mode_override%to_char()
@@ -293,7 +306,18 @@ contains
         class(cmdline), intent(inout) :: child_cline
         call child_cline%delete('balance')
         call child_cline%delete('nclust')
+        call child_cline%delete('nsample_auto')
     end subroutine strip_sampling_keys
+
+    ! The replayed sample size of the frozen run yields to the automatic sample, whether the frozen run or the
+    ! add-on's own command line (cline_user) asked for it; an nsample given to the add-on stays and wins.
+    subroutine drop_replayed_nsample( cline_user, cline_run )
+        class(cmdline), intent(in)    :: cline_user
+        class(cmdline), intent(inout) :: cline_run
+        if( cline_user%defined('nsample') ) return
+        if( .not. cline_run%defined('nsample_auto') ) return
+        if( cline_run%get_carg('nsample_auto') == 'yes' ) call cline_run%delete('nsample')
+    end subroutine drop_replayed_nsample
 
     ! Remove the reconstruction controls from the command line of a child that does not reconstruct.
     ! This list is the strip-side dual of the subset copied by

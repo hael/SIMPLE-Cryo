@@ -795,7 +795,7 @@ contains
         call man%replay(cline_run)
         call cline_run%set('center', 'no') ! a centring shift would never reach the frozen term
         ! the add-on's own inputs and the execution environment, as given; an
-        ! overridable replayed key (balance, nclust, mskdiam) yields to the
+        ! overridable replayed key (balance, nclust, mskdiam, nsample_auto) yields to the
         ! command line, and the override is logged against the frozen run's value
         do i = 1, size(keys)
             key = trim(keys(i)%to_char())
@@ -806,6 +806,7 @@ contains
             if( manifest_overridable_input(key) ) call log_override(key)
             call cline_run%copy_arg(cline, key)
         enddo
+        call drop_replayed_nsample(cline, cline_run)
         call cline_run%set('addon_manifest', man%get_fname())
         call man%kill
         call xsolve3D%execute(cline_run)
@@ -825,7 +826,7 @@ contains
             type(string)      :: base, given
             character(len=32) :: buf
             select case(key)
-                case('balance')
+                case('balance', 'nsample_auto')
                     base  = 'none recorded'
                     if( cline_run%defined(key) ) base = cline_run%get_carg(key)
                     given = cline%get_carg(key)
@@ -1258,6 +1259,10 @@ contains
             nptcls_eff  = spproj%count_state_gt_zero()
             if( nptcls_eff < 1 ) THROW_HARD('No active particles selected in ptcl2D for solve3D')
             if( .not. cline%defined('nsample') ) params%nsample = solve3D_nsample_default()
+            if( trim(params%nsample_auto) == 'yes' .and. .not. l_nsample_auto )then
+                write(logfhandle,'(A,I0,A)') '>>> SOLVE3D NSAMPLE=', params%nsample, ' OVERRIDES NSAMPLE_AUTO=yes'
+                call cline_entry%set('nsample_auto', 'no') ! the manifest records what the run did
+            endif
             if( params%nsample < 1 ) THROW_HARD('nsample must be >= 1 for solve3D sampled update')
             sampled_active_frac   = real(params%nsample) / real(nptcls_eff)
             l_force_full_sampling = sampled_active_frac > solve3D_full_sample_switch_frac()
@@ -1269,6 +1274,8 @@ contains
             else
                 update_frac = real(params%nsample * params%nstates) / real(nptcls_eff)
                 update_frac = min(solve3D_update_frac_max(), update_frac) ! keep fractional update on below the switch threshold
+                ! every stage has its own fraction: the run's record holds the last one
+                if( l_nsample_auto ) update_frac = solve3D_stage_update_frac(params, nstages_refine3D)
                 if( l_have2D )then
                     ! the sampling units on disk: the run's under balance=class|cavg, class units under none,
                     ! which the initial sample draws from
@@ -1280,10 +1287,12 @@ contains
                     call make_class_samples(params, spproj, smpl_units, nthr_view, .false., clssmp)
                     call write_class_samples(clssmp, string(CLASS_SAMPLING_FILE))
                     ! the coverage of the free draws: the sticky stages refine one subset
-                    if( trim(params%balance) /= 'none' ) call report_class_sample_coverage(clssmp, params%balance, &
-                        &nint(update_frac * real(nptcls_eff)), &
-                        &solve3D_remaining_niters(solve3D_first_free_stage(params, start_stage, l_addon), nstages_refine3D), &
-                        &'iteration')
+                    if( trim(params%balance) /= 'none' )then
+                        istage = solve3D_first_free_stage(params, start_stage, l_addon)
+                        call report_class_sample_coverage(clssmp, params%balance, &
+                            &nint(solve3D_stage_update_frac(params, istage) * real(nptcls_eff)), &
+                            &solve3D_remaining_niters(istage, nstages_refine3D), 'iteration')
+                    endif
                 endif
             endif
             if( spproj%os_ptcl3D%has_been_sampled() )then
@@ -1389,9 +1398,11 @@ contains
                 call spproj%os_ptcl3D%sample4update_all([1,noris], nptcls2update, pinds, .true.)
             else if( .not. l_have2D )then
                 ! no class units: the global lowest update-count tiers, as the stages sample under balance=none
-                call spproj%os_ptcl3D%sample4update_cnt([1,noris], update_frac, nptcls2update, pinds, .true.)
+                call spproj%os_ptcl3D%sample4update_cnt([1,noris], solve3D_stage_update_frac(params, start_stage), &
+                    &nptcls2update, pinds, .true.)
             else
-                call spproj%os_ptcl3D%sample4update_class(clssmp, [1,noris], update_frac, nptcls2update, pinds, .true.)
+                call spproj%os_ptcl3D%sample4update_class(clssmp, [1,noris], solve3D_stage_update_frac(params, start_stage), &
+                    &nptcls2update, pinds, .true.)
             endif
             call spproj%os_ptcl3D%set_updatecnt(1, pinds) ! set all sampled updatecnts to 1 & the rest to zero
             deallocate(pinds) ! these are not needed
@@ -1456,6 +1467,10 @@ contains
             if( cline_refine3D%get_iarg('box_crop') < params%box )then
                 write(logfhandle,'(A,I3,A1,I3)')'>>> ORIGINAL/CROPPED IMAGE SIZE (pixels): ',params%box,'/',&
                     &cline_refine3D%get_iarg('box_crop')
+            endif
+            if( l_nsample_auto .and. cline_refine3D%defined('update_frac') )then
+                write(logfhandle,'(A,I3,A,I0,A,I0,A)')'>>> STAGE ', istage,' SAMPLES ', cline_refine3D%get_iarg('nsample'), &
+                    &' OF ', nptcls_eff, ' PARTICLES PER ITERATION'
             endif
             ! the first freely sampled stage after the sticky stages restarts the update history
             call release_sticky_subset(spproj, params%projfile, l_sticky_prev)
@@ -1573,8 +1588,17 @@ contains
             write(fnr,'(a,i0)')   'solve3D first stage                 : ', start_stage
             write(fnr,'(a,i0)')   'solve3D last stage                  : ', nstages_refine3D
             write(fnr,'(a,i0)')   'solve3D searched particles          : ', nptcls_eff
-            write(fnr,'(a,i0)')   'solve3D nsample                     : ', params%nsample
+            if( l_nsample_auto )then
+                write(fnr,'(a)')  'solve3D nsample                     : auto'
+            else
+                write(fnr,'(a,i0)') 'solve3D nsample                     : ', params%nsample
+            endif
             write(fnr,'(a,f0.3)') 'solve3D update fraction             : ', update_frac
+            if( l_nsample_auto )then
+                do s = start_stage, nstages_refine3D
+                    write(fnr,'(a,i0,a,f0.3)') 'solve3D stage ', s, ' update fraction     : ', solve3D_stage_update_frac(params, s)
+                enddo
+            endif
             write(fnr,'(a,i0)')   'solve3D box                         : ', params%box
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** TIMINGS (s) ***'

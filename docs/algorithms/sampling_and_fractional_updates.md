@@ -68,7 +68,8 @@ been updated, and `sampled`, the last sampling round that selected it. The
   from whatever stage the run enters at):
   the set drawn at the first iteration of a frequency block or stage is kept
   for the whole block; with `sticky_sampling=keep` a stage keeps the previous
-  stage's set from its first iteration (solve3D stages 2-4 keep stage 1's).
+  stage's set from its first iteration (solve3D stages 2-4 keep stage 1's; with
+  `nsample_auto=yes` stage 3 keeps it and adds the next best particles).
   Later iterations reproduce it and advance its counters, so that state labels
   and poses converge on one set. `solve3D` draws its set with
   `sticky_sampling=best`: the particles with the best 2D objective values
@@ -91,7 +92,8 @@ sweep length is printed in a table of the units before the first stage, and
 nothing is adjusted automatically to meet it.
 
 In `solve3D`, a target `nsample` above 90 percent of the active particles
-switches to full updates (`solve2D` switches at 99 percent). Full updates
+switches to full updates (`solve2D` switches at 99 percent). With
+`nsample_auto=yes` the test uses the default of 10 000. Full updates
 select every active particle and disable the blending described below: that
 close to the full set, subsampling would save little and add noise.
 

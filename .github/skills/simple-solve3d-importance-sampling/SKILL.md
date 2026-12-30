@@ -1,6 +1,6 @@
 ---
 name: simple-solve3d-importance-sampling
-description: Use when working on SIMPLE solve3D sampling policy, nsample/update_frac behavior and the full-sampling switch, stage-wise sampling (balance units, the stage 1-4 sticky subset and its best-first draw, the missing-update pass), the project owner's sample draw (keyed under refine=prob*) and its reproduction by distributed parts, sampled/updatecnt bookkeeping, inner probability-table candidate sampling, or the realized update fraction consumed by trailing reconstruction.
+description: Use when working on SIMPLE solve3D sampling policy, nsample/nsample_auto/update_frac behavior and the full-sampling switch, stage-wise sampling (balance units, the stage 1-4 sticky subset and its best-first draw, the missing-update pass), the project owner's sample draw (keyed under refine=prob*) and its reproduction by distributed parts, sampled/updatecnt bookkeeping, inner probability-table candidate sampling, or the realized update fraction consumed by trailing reconstruction.
 ---
 
 # SIMPLE Solve3D Importance Sampling
@@ -11,7 +11,8 @@ with initial 3D refinement in one stage schedule.
 Use this skill to reason about the full contract between solve3D stage policy
 and per-iteration particle sampling. Treat the implementation as a pipeline:
 
-1. `exec_solve3D` sets the run's fixed `update_frac` from `nsample` (or forces
+1. `exec_solve3D` sets the run's fixed `update_frac` from `nsample` (one per
+   stage under `nsample_auto=yes`, `solve3D_stage_update_frac`; or forces
    full sampling), writes the sampling units, and the stage controller emits
    the per-stage sampling controls.
 2. `simple_oris` stores the chosen subset through `sampled` and `updatecnt`.
@@ -35,9 +36,9 @@ Then answer the user request in this order:
 3. State whether the subset is being newly sampled, reproduced from prior
    sampling, or inferred from `updatecnt`.
 4. Separate particle-domain search decisions from volume-domain trailing-reconstruction effects.
-5. Use exact field names such as `nsample`, `update_frac`, `sampled`,
+5. Use exact field names such as `nsample`, `nsample_auto`, `update_frac`, `sampled`,
    `updatecnt`, `balance` (`none|class|cavg`), `nclust`,
-   `sticky_sampling` (`no|yes|best|keep`), and `ufrac_trec`.
+   `sticky_sampling` (`no|yes|best|keep|grow`), and `ufrac_trec`.
 
 ## Working Rules
 
@@ -55,8 +56,13 @@ Then answer the user request in this order:
 - Treat `sampled` as the marker for the current sampling round and `updatecnt`
   as persistent history across rounds, cleared at a run's first iteration and,
   in solve3D, at the sticky subset's release (below).
-- `solve3D` takes `nsample` only: `nsample_start`/`nsample_stop` are refused
-  and the update fraction does not change between stages.
+- `solve3D` takes `nsample`, a fixed target per state, or `nsample_auto=yes`
+  (default `no`), a total per stage from the active particles and the states;
+  a given `nsample` overrides it, and `nsample_start`/`nsample_stop` are
+  refused. The rule is `solve3D_auto_nsample` (solve3D policy, "Automatic
+  sample"). Only under `nsample_auto=yes` does the update fraction change
+  between stages. The full-sampling switch stays one decision for the run (it
+  tests the default `nsample`).
 - There is no docked solve3D split, sticky class sampling or `sampled_only`
   restriction; multi-state solve3D is independent from the start. Sticky
   sampling (`sticky_sampling`, one particle subset refined over several
@@ -69,6 +75,12 @@ Then answer the user request in this order:
   runs hold none and never draw by score.
   There is no periodic fill-in: the draws take the least-updated particles
   first and the terminal missing-update pass assigns the rest.
+- `sticky_sampling=grow` replaces `keep` at a sticky stage that samples more than
+  the one before (stage 3 under `nsample_auto=yes`): the held rows, those with
+  `updatecnt > 0`, stay, and the next best of every unit's quota join (random
+  without 2D scores). Do not use `best` for this: without 2D scores it takes the
+  least updated rows and drops the subset. The sample must not grow between
+  stages 1 and 2, whose shc search has no dense first pass.
 - `sticky_sampling=best` draws like `yes`, with the same quotas, but takes the
   particles with the best 2D objective values (`ptcl2D` `corr`, read by the
   owner from the `ptcl2D` field it holds, `sticky_draw_scores`), whatever their
@@ -117,6 +129,7 @@ Inspect:
 
 Focus on `nsample` (`NSAMPLE_SOLVE3D_DEFAULT`), `UPDATE_FRAC_MAX`,
 `FULL_SAMPLE_SWITCH_FRAC`, `force_full_sampling_mode`, `sample4update_class`,
+`solve3D_auto_nsample`, `solve3D_stage_update_frac`, `l_nsample_auto`,
 `prob_neigh` (and `prob_neigh_mode`), `prob`, `NSPACE_MULTI_MAX`,
 `sticky_sampling`, `release_sticky_subset`, and `trail_rec`.
 

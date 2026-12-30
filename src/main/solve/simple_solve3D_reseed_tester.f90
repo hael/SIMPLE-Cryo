@@ -19,6 +19,8 @@ contains
         call test_size_lplims()
         call test_ptcl_lplims()
         call test_gold_standard_stages()
+        call test_auto_nsample()
+        call test_addon_nsample()
         call test_symmetry_randomize()
         call test_no_weak_state()
         call test_one_empty_state()
@@ -147,7 +149,7 @@ contains
             &l_nonuniform, l_srch4symaxis, l_cavg_ini, l_state_continue_mode, &
             &l_refine3D_mode_override, l_refine3D_lp_override, l_refine3D_lpstop_override, &
             &l_refine3D_trs_override, l_prob_beta_end_override, update_frac, nptcls_eff, nstages_refine3D, &
-            &set_lplims_from_size, l_cavgs_mode, strip_refine3D_planning_keys
+            &set_lplims_from_size, l_cavgs_mode, strip_refine3D_planning_keys, l_nsample_auto
         use simple_parameters,    only: parameters
         use simple_cmdline,       only: cmdline
         use simple_type_defs,     only: lp_crop_inf
@@ -162,7 +164,7 @@ contains
         type(lp_crop_inf), allocatable :: saved_lpinfo(:), base_lpinfo(:)
         type(solve3D_addon_ctx) :: addon
         type(string)            :: cwd, root, final_automsk
-        logical                 :: saved_flags(10)
+        logical                 :: saved_flags(11)
         real                    :: saved_update_frac, planned_lp(8)
         ! the first five rungs of the eight-stage size ladder for these masks (A)
         real,             parameter :: START_DIAMS(6) = [50., 80., 155., 160., 170., 400.]
@@ -181,7 +183,7 @@ contains
         saved_cline = cline_refine3D
         saved_flags = [l_nonuniform, l_srch4symaxis, l_cavg_ini, l_state_continue_mode, &
             &l_refine3D_mode_override, l_refine3D_lp_override, l_refine3D_lpstop_override, &
-            &l_refine3D_trs_override, l_prob_beta_end_override, l_cavgs_mode]
+            &l_refine3D_trs_override, l_prob_beta_end_override, l_cavgs_mode, l_nsample_auto]
         saved_update_frac = update_frac
         saved_nptcls_eff  = nptcls_eff
         saved_nstages     = nstages_refine3D
@@ -200,6 +202,7 @@ contains
         l_refine3D_lpstop_override = .false.
         l_refine3D_trs_override = .false.
         l_prob_beta_end_override = .false.
+        l_nsample_auto = .false.
         update_frac = 0.25
         nptcls_eff = 10000
         nstages_refine3D = 8
@@ -601,6 +604,11 @@ contains
         call check_sticky_release(params, 'cavg',  .true.)
         call check_sticky_release(params, 'cavg',  .false.)
         nstages_refine3D = 8
+        call check_auto_stages(params)
+        call check_sticky_growth('none',  .true.)
+        call check_sticky_growth('class', .true.)
+        call check_sticky_growth('cavg',  .true.)
+        call check_sticky_growth('none',  .false.)
         params%nstates = 3
         do istage = 1, 8
             call set_cline_refine3D(params, istage, 1, .false.)
@@ -629,6 +637,7 @@ contains
         l_refine3D_trs_override = saved_flags(8)
         l_prob_beta_end_override = saved_flags(9)
         l_cavgs_mode = saved_flags(10)
+        l_nsample_auto = saved_flags(11)
         update_frac = saved_update_frac
         nptcls_eff = saved_nptcls_eff
         nstages_refine3D = saved_nstages
@@ -733,6 +742,228 @@ contains
         call assert_false(cline_refine3D%defined('sigma2_weight_start'),'disabled schedule adds no stage bounds')
     end subroutine check_sigma2_schedules
 
+    ! The automatic sample on the emitted stage lines: every stage's size, the sticky subset grown where the stage
+    ! samples more, full sampling and the class-average route untouched, and the fixed sample when it is off.
+    subroutine check_auto_stages( params )
+        use simple_solve3D_utils, only: cline_refine3D, set_cline_refine3D, l_nsample_auto, nptcls_eff, update_frac
+        use simple_parameters,    only: parameters
+        class(parameters), intent(inout) :: params
+        integer, parameter :: ONE_200K(8)   = [25000,25000,50000,50000,60000,60000,60000,60000]
+        integer, parameter :: ONE_50K(8)    = 15000
+        integer, parameter :: THREE_200K(8) = [30000,30000,60000,60000,60000,60000,60000,60000]
+        integer :: saved_nptcls_eff, saved_nsample, istage
+        real    :: saved_update_frac
+        write(*,'(A)') 'check_auto_stages'
+        saved_nptcls_eff  = nptcls_eff
+        saved_nsample     = params%nsample
+        saved_update_frac = update_frac
+        params%nsample    = 10000
+        l_nsample_auto    = .true.
+        call check_ladder(200000, 1, ONE_200K,   [character(len=4) :: 'best','keep','grow','keep'])
+        call check_ladder(50000,  1, ONE_50K,    [character(len=4) :: 'best','keep','keep','keep'])
+        call check_ladder(200000, 3, THREE_200K, [character(len=4) :: '','','',''])
+        ! a stage-4 entry draws its own subset
+        params%nstates = 1
+        nptcls_eff     = 200000
+        call set_cline_refine3D(params, 4, 4, .false.)
+        call assert_string_eq('best', cline_refine3D%get_carg('sticky_sampling'), 'automatic sample: a stage-4 entry draws best first')
+        ! no more than 0.9 of the particles; full sampling above the switch, whatever the stage
+        nptcls_eff = 11200
+        call set_cline_refine3D(params, 1, 1, .false.)
+        call assert_real(10000./11200., cline_refine3D%get_rarg('update_frac'), 1.e-6, 'automatic sample: the floor below the switch')
+        nptcls_eff = 11000
+        call set_cline_refine3D(params, 5, 1, .false.)
+        call assert_false(cline_refine3D%defined('update_frac'), 'automatic sample: a small set runs full updates')
+        call assert_false(cline_refine3D%defined('nsample'), 'automatic sample: no sample size under full updates')
+        call assert_string_eq('no', cline_refine3D%get_carg('trail_rec'), 'automatic sample: no trailing under full updates')
+        nptcls_eff     = 25000
+        params%nstates = 3
+        call set_cline_refine3D(params, 1, 1, .false.)
+        call assert_real(0.9, cline_refine3D%get_rarg('update_frac'), 1.e-6, 'automatic sample: at most 0.9 of the particles')
+        params%nstates = 1
+        call set_cline_refine3D(params, 3, 1, .true.)
+        call assert_false(cline_refine3D%defined('update_frac'), 'automatic sample: the class-average route updates all')
+        ! off: one fraction for the run
+        l_nsample_auto = .false.
+        nptcls_eff     = 200000
+        update_frac    = 0.05
+        do istage = 1, 8
+            call set_cline_refine3D(params, istage, 1, .false.)
+            call assert_real(0.05, cline_refine3D%get_rarg('update_frac'), 1.e-6, 'fixed sample: the run''s fraction in every stage')
+            call assert_int(10000, cline_refine3D%get_iarg('nsample'), 'fixed sample: the run''s nsample in every stage')
+        enddo
+        nptcls_eff     = saved_nptcls_eff
+        params%nsample = saved_nsample
+        update_frac    = saved_update_frac
+
+    contains
+
+        ! the emitted sample and sticky control of stages 1-8 for nptcls active particles
+        subroutine check_ladder( nptcls, nstates, sizes, sticky )
+            integer,          intent(in) :: nptcls, nstates, sizes(8)
+            character(len=4), intent(in) :: sticky(4)
+            integer :: i
+            nptcls_eff     = nptcls
+            params%nstates = nstates
+            do i = 1, 8
+                call set_cline_refine3D(params, i, 1, .false.)
+                call assert_int(sizes(i), cline_refine3D%get_iarg('nsample'), 'automatic sample: the stage''s size')
+                call assert_real(real(sizes(i))/real(nptcls), cline_refine3D%get_rarg('update_frac'), 1.e-6, &
+                    &'automatic sample: the stage''s fraction')
+                if( i <= 4 .and. nstates == 1 )then
+                    call assert_string_eq(trim(sticky(i)), cline_refine3D%get_carg('sticky_sampling'), &
+                        &'automatic sample: the sticky subset grows only where the stage samples more')
+                else
+                    call assert_false(cline_refine3D%defined('sticky_sampling'), 'automatic sample: free sampling')
+                endif
+            enddo
+        end subroutine check_ladder
+
+    end subroutine check_auto_stages
+
+    ! A sticky subset of 4 of 16 grown to 8 through the owner's sampler: the held rows stay, the added ones are the
+    ! next best of every unit's quota, and the next iteration rescores the same set. Without 2D scores the added
+    ! rows are random and the held ones still stay, which a draw as at the first stage does not give.
+    subroutine check_sticky_growth( mode, l_scores )
+        use simple_matcher_smpl_and_lplims, only: sample_ptcls4prob3D
+        use simple_parameters,              only: parameters
+        use simple_builder,                 only: builder
+        use simple_type_defs,               only: class_sample
+        use simple_class_sample_io,         only: deallocate_class_samples
+        character(len=*), intent(in) :: mode
+        logical,          intent(in) :: l_scores
+        integer,            parameter           :: NPTCLS = 16
+        class(builder),     allocatable, target :: build
+        class(parameters),  allocatable         :: sampling
+        type(class_sample), allocatable         :: units(:)
+        integer,            allocatable         :: held(:), grown(:), again(:), expected(:)
+        integer :: nsamp, i
+        write(*,'(A,A,L2)') 'check_sticky_growth ', mode, l_scores
+        allocate(build, sampling)
+        call build%spproj%os_ptcl3D%new(NPTCLS, is_ptcl=.true.)
+        build%spproj_field => build%spproj%os_ptcl3D
+        call build%spproj_field%set_all2single('state', 1.)
+        if( l_scores )then
+            ! the 2D objective of rows 1-16: 5 10 15 3 8 13 1 6 | 31 36 24 29 34 22 27 32
+            call build%spproj%os_ptcl2D%new(NPTCLS, is_ptcl=.true.)
+            do i = 1, NPTCLS
+                call build%spproj%os_ptcl2D%set(i, 'corr', real(mod(5*i, 17)) + merge(20., 0., i > 8))
+            enddo
+        endif
+        select case(mode)
+            case('none')
+                expected = [9,10,11,12,13,14,15,16]
+            case('class')
+                call write_units([8,8], [0,0], units)
+                expected = [2,3,5,6,9,10,13,16]
+            case('cavg')
+                call write_units([4,4,8], [1,2,2], units)
+                expected = [1,2,3,4,5,6,10,13]
+        end select
+        sampling%nptcls            = NPTCLS
+        sampling%l_prob_align_mode = .true.
+        sampling%l_update_frac     = .true.
+        sampling%l_centring        = .false.
+        sampling%l_sticky_sampling = .true.
+        sampling%l_sticky_best     = .true.
+        sampling%balance           = mode
+        sampling%update_frac       = 0.25
+        sampling%startit           = 1
+        sampling%which_iter        = 1
+        call sample_ptcls4prob3D(sampling, build, nsamp, held)
+        sampling%l_sticky_best = .false.
+        sampling%l_sticky_grow = .true.
+        sampling%update_frac   = 0.5
+        sampling%startit       = 2
+        sampling%which_iter    = 2
+        call sample_ptcls4prob3D(sampling, build, nsamp, grown)
+        call assert_int(8, nsamp, 'the grown subset has the stage''s size')
+        call assert_true(all([(any(grown == held(i)), i=1,size(held))]), 'the grown subset holds the previous one')
+        if( l_scores .and. nsamp == 8 ) call assert_true(all(grown == expected), 'the added rows are the next best of every unit')
+        sampling%which_iter = 3
+        call sample_ptcls4prob3D(sampling, build, nsamp, again)
+        call assert_int(size(grown), nsamp, 'the grown subset keeps its size')
+        if( nsamp == size(grown) ) call assert_true(all(again == grown), 'the grown subset is rescored whole')
+        if( .not. l_scores )then
+            ! the control: drawn as at the first stage, the least updated rows come first and the grown ones leave
+            sampling%l_sticky_grow = .false.
+            sampling%l_sticky_best = .true.
+            sampling%startit       = 4
+            sampling%which_iter    = 4
+            call sample_ptcls4prob3D(sampling, build, nsamp, again)
+            call assert_false(any([(any(again == grown(i)), i=1,size(grown))]), 'without growth the held rows leave the subset')
+        endif
+        if( allocated(units) ) call deallocate_class_samples(units)
+        call build%spproj%os_ptcl2D%kill
+        call build%spproj%os_ptcl3D%kill
+        nullify(build%spproj_field)
+    end subroutine check_sticky_growth
+
+    ! consecutive rows per unit, written as the run's sampling units
+    subroutine write_units( pops, groups, units )
+        use simple_string,          only: string
+        use simple_type_defs,       only: class_sample
+        use simple_class_sample_io, only: write_class_samples
+        use simple_defs_fname,      only: CLASS_SAMPLING_FILE
+        integer,                         intent(in)    :: pops(:), groups(:)
+        type(class_sample), allocatable, intent(inout) :: units(:)
+        integer :: k, j, first
+        allocate(units(size(pops)))
+        first = 1
+        do k = 1, size(pops)
+            units(k)%clsind  = k
+            units(k)%pop     = pops(k)
+            units(k)%group   = groups(k)
+            units(k)%nsample = 0
+            allocate(units(k)%pinds(pops(k)), source=[(j, j=first,first+pops(k)-1)])
+            first = first + pops(k)
+        end do
+        call write_class_samples(units, string(CLASS_SAMPLING_FILE))
+    end subroutine write_units
+
+    ! hand-computed samples: 0.3 of the particles between the floor per state and the stage's cap
+    subroutine test_auto_nsample()
+        use simple_solve3D_utils, only: solve3D_auto_nsample
+        write(*,'(A)') 'test_auto_nsample'
+        call assert_int(10000,  solve3D_auto_nsample(1, 1, 20000),    'one state, 20k: the floor')
+        call assert_int(10000,  solve3D_auto_nsample(8, 1, 33333),    'one state, 33k: the floor in the last stage')
+        call assert_int(12000,  solve3D_auto_nsample(1, 1, 40000),    'one state, 40k: 0.3 of the particles')
+        call assert_int(25000,  solve3D_auto_nsample(2, 1, 1000000),  'one state, 1M: the cap of stages 1-2')
+        call assert_int(50000,  solve3D_auto_nsample(3, 1, 1000000),  'one state, 1M: the cap of stage 3')
+        call assert_int(50000,  solve3D_auto_nsample(4, 1, 1000000),  'one state, 1M: the cap of stage 4')
+        call assert_int(100000, solve3D_auto_nsample(5, 1, 1000000),  'one state, 1M: the cap of stage 5')
+        call assert_int(100000, solve3D_auto_nsample(8, 1, 1000000),  'one state, 1M: the cap of stage 8')
+        call assert_int(40000,  solve3D_auto_nsample(2, 4, 1000000),  'four states, 1M: 10k a state in stages 1-2')
+        call assert_int(100000, solve3D_auto_nsample(3, 4, 1000000),  'four states, 1M: the cap from stage 3')
+        call assert_int(60000,  solve3D_auto_nsample(5, 4, 200000),   'four states, 200k: 0.3 of the particles')
+        call assert_int(40000,  solve3D_auto_nsample(5, 4, 60000),    'four states, 60k: the floor')
+        call assert_int(120000, solve3D_auto_nsample(5, 12, 1000000), 'twelve states: never below 10k a state')
+    end subroutine test_auto_nsample
+
+    ! the frozen run's replayed nsample yields to the automatic sample, a given nsample does not
+    subroutine test_addon_nsample()
+        use simple_solve3D_utils, only: drop_replayed_nsample
+        use simple_cmdline,       only: cmdline
+        type(cmdline) :: user, run
+        write(*,'(A)') 'test_addon_nsample'
+        call run%set('nsample', 10000)
+        call drop_replayed_nsample(user, run)
+        call assert_int(10000, run%get_iarg('nsample'), 'a fixed frozen run: its nsample is replayed')
+        call run%set('nsample_auto', 'no')
+        call drop_replayed_nsample(user, run)
+        call assert_int(10000, run%get_iarg('nsample'), 'nsample_auto=no keeps the replayed nsample')
+        call run%set('nsample_auto', 'yes')
+        call run%set('nsample', 4000)
+        call user%set('nsample', 4000)
+        call drop_replayed_nsample(user, run)
+        call assert_int(4000, run%get_iarg('nsample'), 'an nsample given to the add-on wins')
+        call user%delete('nsample')
+        call drop_replayed_nsample(user, run)
+        call assert_false(run%defined('nsample'), 'nsample_auto=yes drops the replayed nsample')
+        call user%kill
+        call run%kill
+    end subroutine test_addon_nsample
+
     ! Run emitted early-stop settings through the owner's sampler, over several iterations and the stage handoff.
     subroutine check_early_stage_sticky( params, last_stage, first_stage )
         use simple_solve3D_utils,           only: cline_refine3D, set_cline_refine3D, nstages_refine3D
@@ -804,8 +1035,7 @@ contains
         use simple_builder,                 only: builder
         use simple_string,                  only: string
         use simple_type_defs,               only: class_sample
-        use simple_class_sample_io,         only: write_class_samples, deallocate_class_samples
-        use simple_defs_fname,              only: CLASS_SAMPLING_FILE
+        use simple_class_sample_io,         only: deallocate_class_samples
         use simple_oris,                    only: class_sample_sweep
         class(parameters), intent(in) :: params
         character(len=*),  intent(in) :: mode
@@ -834,10 +1064,10 @@ contains
             case('none')
                 best = [9,10,13,16] ! the four best rows
             case('class')
-                call make_units([8,8], [0,0]) ! 2 per unit
+                call write_units([8,8], [0,0], units) ! 2 per unit
                 best = [3,6,10,13]
             case('cavg')
-                call make_units([4,4,8], [1,2,2]) ! group quotas 2 and 2: 2 from rows 1-4, 1 from each other unit
+                call write_units([4,4,8], [1,2,2], units) ! group quotas 2 and 2: 2 from rows 1-4, 1 from each other unit
                 best = [2,3,6,10]
         end select
         projfile = 'sticky_release.simple'
@@ -915,26 +1145,6 @@ contains
         call build%spproj%os_ptcl2D%kill
         call build%spproj%os_ptcl3D%kill
         nullify(build%spproj_field)
-
-    contains
-
-        ! consecutive rows per unit, written as the run's sampling units
-        subroutine make_units( pops, groups )
-            integer, intent(in) :: pops(:), groups(:)
-            integer :: k, j, first
-            allocate(units(size(pops)))
-            first = 1
-            do k = 1, size(pops)
-                units(k)%clsind  = k
-                units(k)%pop     = pops(k)
-                units(k)%group   = groups(k)
-                units(k)%nsample = 0
-                allocate(units(k)%pinds(pops(k)), source=[(j, j=first,first+pops(k)-1)])
-                first = first + pops(k)
-            end do
-            call write_class_samples(units, string(CLASS_SAMPLING_FILE))
-        end subroutine make_units
-
     end subroutine check_sticky_release
 
     ! the randomization acts on the poses the stage wrote into the project file, not on the in-memory

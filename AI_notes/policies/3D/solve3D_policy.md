@@ -82,7 +82,8 @@ Stage policy includes:
     their update counts (under `none` the best of the whole set,
     under `class` or `cavg` the best of every unit, as many as its quota) (`sticky_sampling=best`, `ptcl2D`
     `corr`; at random when the project holds no 2D scores), and the next stages
-    through 4 keep it (`sticky_sampling=keep`). A run that enters at stage 4
+    through 4 keep it (`sticky_sampling=keep`; under `nsample_auto=yes` stage 3
+    adds to it, `grow`, where it samples more than stage 2). A run that enters at stage 4
     (supplied volumes, `cavg_ini`, `cavg_ini_ext`) holds it for its entry stage.
     The shc neighbourhood search forces no dense first pass on a solve3D
     particle: its dense pass keys on `has_been_searched`, which counts the
@@ -139,7 +140,8 @@ Stage policy includes:
 - staged point-group policy between `pgrp_start` and `pgrp`
 - staged translation limits
 - staged ML regularization
-- staged fractional update with a fixed `nsample` target while `nsample/active_particles <= 0.9`
+- staged fractional update with a fixed `nsample` target while `nsample/active_particles <= 0.9`,
+  or with a target per stage under `nsample_auto=yes` (below)
 - fractional-update selection over the sampling units of `balance` (section 2)
   with `class` (one unit per selected class), `cavg` (groups of similar class
   averages, then their classes) or `none` (global lowest `updatecnt` tiers)
@@ -196,6 +198,34 @@ each iteration by suppressing fractional controls (`update_frac`, `nsample`)
 in emitted child `refine3D` commands. This also disables trailing
 reconstruction for staged `solve3D` commands, and startup class-biased
 sampling setup is bypassed in favor of all-active sampling.
+
+### Automatic sample
+
+`nsample_auto=yes` (default `no`, 2026-12-29) gives every stage its own number of particles per
+iteration, from the active particles `N` and the number of states `K`. It is the total over the
+states (`solve3D_auto_nsample`), where `nsample` is per state:
+
+| Stages | One state | Several states |
+| --- | --- | --- |
+| 1-2 | `max(10k, min(25k, 0.3 N))` | `10k K` |
+| 3-4 | `max(10k, min(50k, 0.3 N))` | `max(10k K, min(100k, 0.3 N))` |
+| 5-8 | `max(10k, min(100k, 0.3 N))` | `max(10k K, min(100k, 0.3 N))` |
+
+- An `nsample` on the command line overrides it: the run logs that and its manifest records
+  `nsample_auto=no`.
+- `solve3D_stage_update_frac` turns the target into the stage's `update_frac`, at most 0.9. The
+  full-sampling switch is unchanged: it tests the default 10,000, so one decision holds for the run
+  and a set of at most 11,111 particles runs full updates.
+- The sample never grows between stages 1 and 2: a particle added to a shc stage starts from its
+  random orientation (section 3). It may grow at stage 3, whose `prob` search is global. There the
+  sticky subset is grown, not redrawn: `sticky_sampling=grow` keeps the rows stage 2 held and adds
+  the next best of every unit's quota.
+- The log prints `STAGE n SAMPLES m OF N` for every fractional stage; the manifest's `update_frac`
+  is the last stage's, and its `nsample` the default.
+- Class-average stages, full updates and the add-on's registration pass are not affected.
+
+It is off until it has been compared with the fixed sample on real data
+(`AI_notes/notes/planned/solve3D_nsample_auto.md`).
 
 ### Sampling units
 
@@ -882,7 +912,8 @@ samples by update count alone: under the default `none` the global lowest
 class, lowest update count first; no per-particle 2D score enters the draw (section 3, sampling units; single state
 took each class's best 2D scores until 2026-11-11). A greedy sample never searches the particles outside it,
 so a minority state would keep its start labels. The outer particle target remains the fixed
-`nsample`-derived update fraction while `nsample/active_particles <= 0.9`;
+`nsample`-derived update fraction while `nsample/active_particles <= 0.9`, or the stage's under
+`nsample_auto=yes`;
 above that threshold the workflow runs full active-particle updates each
 stage.
 

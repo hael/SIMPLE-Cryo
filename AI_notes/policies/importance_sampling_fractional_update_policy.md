@@ -196,7 +196,11 @@ the master runs that iteration as a full update.
 
 ## 5. Solve3D and Refine3D
 
-The 3D controller derives the solve3D outer update policy from `nsample`.
+The 3D controller derives the solve3D outer update policy from `nsample`, one
+fraction for the run, or under `nsample_auto=yes` from the stage and the active
+particles, one fraction per stage (`solve3D_stage_update_frac`; the rule is in
+`3D/solve3D_policy.md`, "Automatic sample"). An `nsample` given on the command
+line overrides `nsample_auto`.
 The resulting update fraction is capped by `UPDATE_FRAC_MAX`.
 
 Current high-level solve3D stage policy (single state; the schedule is in
@@ -221,7 +225,7 @@ quota from the whole class (section on sampling units). A greedy sample never se
 the particles outside it, so a minority state keeps its start labels (ms_abinitio run,
 SNR 0.05 benchmark: de novo accuracy 0.83 -> 0.90, the result that removed per-particle
 scores from 3D sampling for one state as well on 2026-11-11). The outer particle target remains the fixed
-`nsample`-derived update fraction at every stage.
+`nsample`-derived update fraction at every stage, unless `nsample_auto=yes`.
 
 `sample_ptcls4update3D` applies the normal 3D subset policy, chosen by
 `balance=none|class|cavg`:
@@ -243,6 +247,11 @@ scores from 3D sampling for one state as well on 2026-11-11). The outer particle
   as many as its quota. Without 2D scores for the particles it draws at random
   and the log says so. Only the single-state `solve3D` sticky subset uses it;
   its rescoring and every later free draw use no score
+- `sticky_sampling=grow` draws at the stage's first iteration as `best`, after the
+  rows already updated, which under a sticky subset are the rows the previous
+  stage held; without 2D scores the added rows are random. Only `solve3D` under
+  `nsample_auto=yes` emits it, at a sticky stage that samples more than the one
+  before (stage 3)
 
 `solve3D` defaults to `class` for one state with a usable 2D solution and `none` otherwise.
 `refine3D_states` and `classify3D_refs` default to `class`. `refine3D`, `refine3D_auto` and
@@ -389,7 +398,8 @@ stage through stage 4 (`STICKY_LAST_STAGE`; stages 1-2 until 2026-11-16),
 whatever stage the run enters at; add-ons hold none. The first stage draws it
 with `sticky_sampling=best` (above: the best 2D objective values of every unit);
 the next stages through 4 use `sticky_sampling=keep` to rescore that same set
-from their first iteration. A run entering at stage 4 (supplied volumes,
+from their first iteration (`grow` at stage 3 when `nsample_auto=yes` gives it
+a larger sample). A run entering at stage 4 (supplied volumes,
 `cavg_ini`, `cavg_ini_ext`) holds it for that stage. Trailing reconstruction
 starts with the free sampling, at stage 5 (`TRAILREC_STAGE_SINGLE =
 STICKY_LAST_STAGE + 1`): while the subset is held only its rows have update

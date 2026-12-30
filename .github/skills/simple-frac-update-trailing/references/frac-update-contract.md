@@ -5,8 +5,9 @@
 `simple_solve3D_controller.f90` (a submodule of `simple_solve3D_utils`) emits
 the per-stage `refine3D` command line:
 
-- `update_frac` is the run's target outer particle subset, fixed for the run:
-  `nsample * nstates / active`, capped at `UPDATE_FRAC_MAX` (0.9). When
+- `update_frac` is the target outer particle subset: `nsample * nstates / active`,
+  fixed for the run, or under `nsample_auto=yes` the stage's own
+  (`solve3D_stage_update_frac`); capped at `UPDATE_FRAC_MAX` (0.9). When
   `nsample / active` exceeds `FULL_SAMPLE_SWITCH_FRAC` (0.9) every stage is a
   full update: no `update_frac`, `nsample` or trailing on the stage
   lines.
