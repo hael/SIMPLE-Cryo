@@ -759,10 +759,10 @@ contains
         smax  = maxval(arr)
         delta = smax-smin
         if( delta > TINY )then
-            ! create [0,1]-normalized vector
-            !$omp parallel workshare default(shared)
+            ! create [0,1]-normalized vector, on one thread: a compiler may take exp from a vector library in the
+            ! loop's body and from the scalar one in its remainder, whose last bits differ, so that an element's
+            ! value would follow the team's split of the array
             arr = (exp((arr-smin)/delta)-1.)/NNET_CONST
-            !$omp end parallel workshare
         else
             THROW_WARN('normalize_sigm_1d, division with zero, no normalisation done')
         endif

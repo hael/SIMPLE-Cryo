@@ -6,6 +6,7 @@ use simple_type_defs ! weighting criteria enumerators
 use simple_stat, only: corrs2weights, conv2rank_weights, rank_sum_weights, rank_centroid_weights,&
     &rank_exponent_weights, rank_inverse_weights, median, median_nocopy, calc_stats,&
     &logsumexp
+!$ use omp_lib,  only: omp_get_max_threads, omp_set_num_threads
 implicit none
 private
 public :: run_all_stat_tests
@@ -19,6 +20,7 @@ contains
         call test_rank_weight_kernels()
         call test_conv2rank_weights()
         call test_corrs2weights_corrw()
+        call test_corrs2weights_any_team()
         call test_corrs2weights_other_criteria()
         call test_median()
         call test_calc_stats()
@@ -186,6 +188,27 @@ contains
         w = corrs2weights([-0.5, -0.1, 0.0], CORRW_CRIT)
         call assert_true(all(w == 0.0),            'CORRW_CRIT: no positive correlation gives all-zero weights')
     end subroutine test_corrs2weights_corrw
+
+    ! The weights of six frames' correlations, wide enough apart for the sigmoid, are the serial bits for any team
+    subroutine test_corrs2weights_any_team()
+        real, parameter   :: CORRS(6) = [0.81455791, 0.760035753, 0.513690829, 0.353899032, 0.755479336, 0.735062957]
+        real, allocatable :: w(:), w_serial(:)
+        integer :: nthr_saved, team
+        logical :: same
+        write(*,'(A)') 'test_corrs2weights_any_team'
+        nthr_saved = 1
+        !$ nthr_saved = omp_get_max_threads()
+        !$ call omp_set_num_threads(1)
+        w_serial = corrs2weights(CORRS, CORRW_CRIT)
+        same     = .true.
+        do team = 2,4
+            !$ call omp_set_num_threads(team)
+            w    = corrs2weights(CORRS, CORRW_CRIT)
+            same = same .and. all(w == w_serial)
+        end do
+        !$ call omp_set_num_threads(nthr_saved)
+        call assert_true(same, 'CORRW_CRIT: the weights are the serial bits for any team')
+    end subroutine test_corrs2weights_any_team
 
     !---------------- corrs2weights, the other criteria ----------------
 
