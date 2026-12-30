@@ -79,7 +79,7 @@ contains
         class(parameters), target, intent(in)    :: params
         class(strategy2D_spec),    intent(in)    :: spec
         class(builder),    target, intent(in)    :: build
-        real :: lims(2,2), lims_init(2,2)
+        real :: lims(2,2)
         call self%kill
         ! set pointer to parameters
         self%p_ptr => params
@@ -105,21 +105,19 @@ contains
         self%trs        =  self%p_ptr%trs
         lims(:,1)       = -self%p_ptr%trs
         lims(:,2)       =  self%p_ptr%trs
-        lims_init(:,1)  = -SHC_INPL_TRSHWDTH
-        lims_init(:,2)  =  SHC_INPL_TRSHWDTH
         if( trim(self%p_ptr%tseries).eq.'yes' )then
             ! shift only search
-            call self%grad_shsrch_obj%new_fixed(self%b_ptr, lims, lims_init=lims_init,&
+            call self%grad_shsrch_obj%new_fixed(self%b_ptr, lims,&
                 maxits=self%p_ptr%maxits_sh)
-            call self%grad_shsrch_first_obj%new_fixed(self%b_ptr, lims, lims_init=lims_init,&
+            call self%grad_shsrch_first_obj%new_fixed(self%b_ptr, lims,&
                 maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
         else
-            call self%grad_shsrch_obj%new_alternating(self%b_ptr, lims, lims_init=lims_init,&
+            call self%grad_shsrch_obj%new_alternating(self%b_ptr, lims,&
                 &maxits=self%p_ptr%maxits_sh)
             if( .not. self%l_map_run ) call self%grad_shsrch_first_obj%new_alternating(self%b_ptr, lims,&
-                &lims_init=lims_init, maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
+                &maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
         endif
-        call self%grad_shsrch_obj2%new_fixed(self%b_ptr, lims, lims_init=lims_init,&
+        call self%grad_shsrch_obj2%new_fixed(self%b_ptr, lims,&
             &maxits=self%p_ptr%maxits_sh)
     end subroutine new
 

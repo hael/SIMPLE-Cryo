@@ -115,7 +115,7 @@ contains
         class(parameters), target, intent(in)    :: params
         class(strategy3D_spec),    intent(in)    :: spec
         class(builder),    target, intent(in)    :: build
-        real :: lims(2,2), lims_init(2,2), view_lims(5,2)
+        real :: lims(2,2), view_lims(5,2)
         ! set pointers
         self%p_ptr         => params
         self%b_ptr         => build
@@ -140,8 +140,6 @@ contains
         self%l_greedy      = str_has_substr(self%p_ptr%refine, 'greedy')
         lims(:,1)          = -self%p_ptr%trs
         lims(:,2)          =  self%p_ptr%trs
-        lims_init(:,1)     = -SHC_INPL_TRSHWDTH
-        lims_init(:,2)     =  SHC_INPL_TRSHWDTH
         call self%o_prev%new(is_ptcl=.true.)
         call self%opeaks%new(self%npeaks, is_ptcl=.true.)
         ! create in-plane search objects
@@ -155,11 +153,11 @@ contains
             call self%smap%new(params, build)
         endif
         if( .not. str_has_substr(self%refine, 'prob') )then
-            call self%grad_shsrch_obj%new_alternating(self%b_ptr, lims, lims_init=lims_init, &
+            call self%grad_shsrch_obj%new_alternating(self%b_ptr, lims, &
                 &maxits=self%p_ptr%maxits_sh)
             if( .not. self%l_map ) call self%grad_shsrch_first_obj%new_alternating(self%b_ptr, lims, &
-                &lims_init=lims_init, maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
-            call self%grad_shsrch_obj2%new_fixed(self%b_ptr, lims, lims_init=lims_init, &
+                &maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
+            call self%grad_shsrch_obj2%new_fixed(self%b_ptr, lims, &
                 &maxits=self%p_ptr%maxits_sh)
         endif
         ! Each view candidate can tilt within two grid spacings of its starting direction.

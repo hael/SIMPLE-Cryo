@@ -1057,16 +1057,14 @@ contains
             type(parameters), target    :: p
             type(pftc_shsrch_grad) :: base, with_fit, off
             integer(int64)         :: counts(0:5), counts_off(0:5)
-            real                   :: limits(2,2), lims_init(2,2), cxy_a(3), cxy_b(3), cxy_c(3)
+            real                   :: limits(2,2), cxy_a(3), cxy_b(3), cxy_c(3)
             integer                :: irot_a, irot_b, irot_c
             limits(:,1)    = -TRS
             limits(:,2)    =  TRS
-            lims_init(:,1) = -SHC_INPL_TRSHWDTH
-            lims_init(:,2) =  SHC_INPL_TRSHWDTH
             call build_fixture(b, p, OBJ_EUCLID, LP_LOW, TRUTH_ANGLE, TRUE_SHIFTS(:,icase_loc), .false.)
-            call base%new_alternating(b, limits, lims_init=lims_init, maxits=60, coarse_init=.true.)
-            call with_fit%new_alternating(b, limits, lims_init=lims_init, maxits=60, coarse_init=.true., grid_fit=.true.)
-            call off%new_alternating(b, limits, lims_init=lims_init, maxits=60, coarse_init=.true., grid_fit=.false.)
+            call base%new_alternating(b, limits, maxits=60, coarse_init=.true.)
+            call with_fit%new_alternating(b, limits, maxits=60, coarse_init=.true., grid_fit=.true.)
+            call off%new_alternating(b, limits, maxits=60, coarse_init=.true., grid_fit=.false.)
             call base%set_indices(1, 1)
             call with_fit%set_indices(1, 1)
             call off%set_indices(1, 1)
@@ -1225,18 +1223,16 @@ contains
             type(parameters), target    :: p
             type(pftc_shsrch_grad) :: base, off, ptcl, ptcl_fit
             integer(int64)         :: counts(0:5)
-            real                   :: limits(2,2), lims_init(2,2), cxy_a(3), cxy_o(3), cxy_p(3), cxy_f(3)
+            real                   :: limits(2,2), cxy_a(3), cxy_o(3), cxy_p(3), cxy_f(3)
             integer                :: irot_a, irot_o, irot_p, irot_f, nrots, drot
             limits(:,1)    = -TRS
             limits(:,2)    =  TRS
-            lims_init(:,1) = -SHC_INPL_TRSHWDTH
-            lims_init(:,2) =  SHC_INPL_TRSHWDTH
             call build_fixture(b, p, OBJ_EUCLID, LP_LOW, TRUTH_ANGLE, TRUE_SHIFTS(:,icase_loc), .false.)
             nrots = b%pftc%get_nrots()
-            call base%new_alternating(b, limits, lims_init=lims_init, maxits=60, coarse_init=.true.)
-            call off%new_alternating(b, limits, lims_init=lims_init, maxits=60, coarse_init=.true., grid_ptcl=.false.)
-            call ptcl%new_alternating(b, limits, lims_init=lims_init, maxits=60, coarse_init=.true., grid_ptcl=.true.)
-            call ptcl_fit%new_alternating(b, limits, lims_init=lims_init, maxits=60, coarse_init=.true., grid_ptcl=.true., &
+            call base%new_alternating(b, limits, maxits=60, coarse_init=.true.)
+            call off%new_alternating(b, limits, maxits=60, coarse_init=.true., grid_ptcl=.false.)
+            call ptcl%new_alternating(b, limits, maxits=60, coarse_init=.true., grid_ptcl=.true.)
+            call ptcl_fit%new_alternating(b, limits, maxits=60, coarse_init=.true., grid_ptcl=.true., &
                 &grid_fit=.true.)
             call base%set_indices(1, 1)
             call off%set_indices(1, 1)
@@ -1440,15 +1436,13 @@ contains
         type(pftc_shsrch_grad) :: srch
         type(oris)             :: os
         real(dp)               :: w, g, rotind_frac, cost_free, cost_prior, best
-        real                   :: limits(2,2), lims_init(2,2), joint_lims(3,2), temp, cxy_free(3), cxy_again(3), cxy(3)
+        real                   :: limits(2,2), joint_lims(3,2), temp, cxy_free(3), cxy_again(3), cxy(3)
         real                   :: corr_prior, sigma2, sigma2_weak, sigma2_strong, u0(2), u0_joint(2)
         integer                :: irot_free, irot_again, irot, irot2, irot3, irot_seed, i
         logical                :: l_valid, l_improved
         write(*,'(A)') 'test_shift_prior'
         limits(:,1)    = -TRS
         limits(:,2)    =  TRS
-        lims_init(:,1) = -SHC_INPL_TRSHWDTH
-        lims_init(:,2) =  SHC_INPL_TRSHWDTH
         call build_fixture(b, p, OBJ_EUCLID, LP_LOW, TRUTH_ANGLE, TRUTH_SHIFT, .false.)
         temp = posterior_temperature(b%pftc%wsqsum_ptcl_now(1), b%pftc%get_pftsz())
         call assert_true(temp > 0., 'the fixture particle has a temperature')
@@ -1457,7 +1451,7 @@ contains
         ! w (0.1 px)^2 > 5 nats
         sigma2_weak   = 1.e8 / temp
         sigma2_strong = 1.e-3 / temp
-        call srch%new_alternating(b, limits, lims_init=lims_init, maxits=p%maxits_sh, coarse_init=.true.)
+        call srch%new_alternating(b, limits, maxits=p%maxits_sh, coarse_init=.true.)
         call srch%set_indices(1, 1)
         ! the free search from the start, twice: the second on the object made anew after a prior was set
         irot_free = 1
@@ -1465,7 +1459,7 @@ contains
         call assert_true(irot_free > 0, 'the free search moves from the start')
         call assert_true(norm2(cxy_free(2:3) - START) > 0.5, 'and moves it by more than half a pixel')
         call srch%set_shift_prior(1., temp)
-        call srch%new_alternating(b, limits, lims_init=lims_init, maxits=p%maxits_sh, coarse_init=.true.)
+        call srch%new_alternating(b, limits, maxits=p%maxits_sh, coarse_init=.true.)
         call srch%set_indices(1, 1)
         irot_again = 1
         cxy_again  = srch%minimize(irot_again, sh_rot=.false., xy_in=START)
@@ -1655,15 +1649,13 @@ contains
         real,             allocatable :: vals(:)
         type(pftc_shsrch_grad) :: srch
         integer(int64)         :: counts(0:5)
-        real                   :: limits(2,2), lims_init(2,2), cxy(3), temp, u(2)
+        real                   :: limits(2,2), cxy(3), temp, u(2)
         real(dp)               :: g, raw
         integer                :: icase, ilat, irot, nkept(2), kfromto(2)
         logical                :: l_ptcl, l_kept
         write(*,'(A)') 'test_shift_prior_grid_fit'
         limits(:,1)    = -TRS
         limits(:,2)    =  TRS
-        lims_init(:,1) = -SHC_INPL_TRSHWDTH
-        lims_init(:,2) =  SHC_INPL_TRSHWDTH
         nkept = 0
         do ilat = 1,2
             l_ptcl = ilat == 2
@@ -1672,7 +1664,7 @@ contains
                 kfromto = b%pftc%get_kfromto()
                 allocate(bank(2*(kfromto(2)-kfromto(1)+1), b%pftc%get_pftsz()+1), vals(b%pftc%get_nrots()))
                 temp = posterior_temperature(b%pftc%wsqsum_ptcl_now(1), b%pftc%get_pftsz())
-                call srch%new_alternating(b, limits, lims_init=lims_init, maxits=60, coarse_init=.true., &
+                call srch%new_alternating(b, limits, maxits=60, coarse_init=.true., &
                     &grid_fit=.true., grid_ptcl=l_ptcl)
                 call srch%set_indices(1, 1)
                 ! w = 1/(2 sigma2 T) = W_PRIOR
@@ -1719,13 +1711,11 @@ contains
         type(pftc_shsrch_grad), allocatable :: srch(:)
         real,                   allocatable :: cxy1(:,:,:), cxy4(:,:,:)
         integer,                allocatable :: irot1(:,:), irot4(:,:)
-        real    :: limits(2,2), lims_init(2,2)
+        real    :: limits(2,2)
         integer :: iobj, nthr_prev, ithr, nthr_full, irep, ndiff
         write(*,'(A)') 'test_search_threads'
         limits(:,1)    = -TRS
         limits(:,2)    =  TRS
-        lims_init(:,1) = -SHC_INPL_TRSHWDTH
-        lims_init(:,2) =  SHC_INPL_TRSHWDTH
         nthr_prev = 1
         nthr_full = 1
         !$ nthr_prev = omp_get_max_threads()
@@ -1736,7 +1726,7 @@ contains
             ! the pftc's per-thread work arrays are made for the full team
             call build_fixture(b, p, iobj, LP_LOW, TRUTH_ANGLE, TRUTH_SHIFT, .false., nrefs=NREFS_TH, nthr=nthr_full)
             do ithr = 1,nthr_full
-                call srch(ithr)%new_alternating(b, limits, lims_init=lims_init, maxits=p%maxits_sh, coarse_init=.true.)
+                call srch(ithr)%new_alternating(b, limits, maxits=p%maxits_sh, coarse_init=.true.)
             enddo
             !$ call omp_set_num_threads(1)
             call run_searches(cxy1, irot1)

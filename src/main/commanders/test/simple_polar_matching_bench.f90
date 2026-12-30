@@ -7,7 +7,7 @@
 module simple_polar_matching_bench
 use, intrinsic :: iso_c_binding,   only: c_ptr, c_null_ptr, c_associated, c_float, c_float_complex
 use, intrinsic :: iso_fortran_env, only: int64
-use simple_defs,                   only: sp, dp, SHC_INPL_TRSHWDTH
+use simple_defs,                   only: sp, dp
 use simple_error,                  only: simple_exception
 use simple_parameters,             only: parameters
 use simple_polarft_calc,           only: polarft_calc, PFTC_BLOCK_NB, PFTC_BLOCK_NR, SHIFTMAP_JOINT_INPL_SCREEN, SHIFTMAP_WINDOW, SHIFTMAP_CENTRE,&
@@ -1594,7 +1594,7 @@ contains
         real(sp),               allocatable :: dists(:,:), dmins(:,:), dists_t(:,:), dmins_t(:,:), temps_po(:)
         real(sp),               allocatable :: wbest(:,:,:), xy_t(:,:,:), loss_t(:,:), sdev_t(:,:)
         real(dp) :: sigma_px, radius_disk, prior_w, prior_map, beta, step, sh2(2), sh1(2), temp_s
-        real     :: lims(2,2), lims_init(2,2), cxy(3), dist_loc
+        real     :: lims(2,2), cxy(3), dist_loc
         integer  :: k_joint_inpl_screen, ithr, ib, nb, b, ir, i, j0, k, nbest, nper, irot, n, si, nblk, nb_blk
         logical  :: l_cont, l_grid
         if( self%fill_route /= PMB_ROUTE_3D_DENSE ) THROW_HARD('polar_matching_bench: the outcome runs on the dense harness')
@@ -1673,11 +1673,9 @@ contains
             lims(:,1) = -self%params%trs
             lims(:,2) =  self%params%trs
         endif
-        lims_init(:,1) = -SHC_INPL_TRSHWDTH
-        lims_init(:,2) =  SHC_INPL_TRSHWDTH
         allocate(srch(nthr))
         do ithr = 1, nthr
-            call srch(ithr)%new_alternating(self%build, lims, lims_init=lims_init, maxits=self%params%maxits_sh,&
+            call srch(ithr)%new_alternating(self%build, lims, maxits=self%params%maxits_sh,&
                 &coarse_init=.true., grid_fit=l_grid, grid_ptcl=l_grid)
         enddo
         if( allocated(entries) )    deallocate(entries)
@@ -1739,17 +1737,15 @@ contains
         integer,                             intent(in)    :: nptcls_use, nteam
         type(pftc_shsrch_grad), allocatable :: srch(:)
         real(dp)       :: wall
-        real           :: lims(2,2), lims_init(2,2), cxy(3), dist
+        real           :: lims(2,2), cxy(3), dist
         integer(int64) :: obj0, fg0, alt0, grid0, calls0, obj1, fg1, alt1, grid1, calls1
         integer        :: i, c, ithr, iref, irot, stride
         logical        :: l_cont
         lims(:,1)      = -self%params%trs
         lims(:,2)      =  self%params%trs
-        lims_init(:,1) = -SHC_INPL_TRSHWDTH
-        lims_init(:,2) =  SHC_INPL_TRSHWDTH
         allocate(srch(nteam))
         do ithr = 1,nteam
-            call srch(ithr)%new_alternating(self%build, lims, lims_init=lims_init, maxits=self%params%maxits_sh,&
+            call srch(ithr)%new_alternating(self%build, lims, maxits=self%params%maxits_sh,&
                 &coarse_init=.true.)
         enddo
         stride = max(1, self%nrefs / PMB_SHSRCH_NCAND)

@@ -1,11 +1,10 @@
 !@descr: factory pattern class for the SIMPLE optimisers
 module simple_opt_factory
 use simple_core_module_api
-use simple_optimizer,   only: optimizer
-use simple_opt_spec,    only: opt_spec
-use simple_opt_lbfgsb,  only: opt_lbfgsb
-use simple_opt_simplex, only: opt_simplex
-use simple_opt_lm,      only: opt_lm
+use simple_optimizer,  only: optimizer
+use simple_opt_spec,   only: opt_spec
+use simple_opt_lbfgsb, only: opt_lbfgsb
+use simple_opt_lm,     only: opt_lm
 implicit none
 
 public :: opt_factory
@@ -28,8 +27,6 @@ contains
         class(opt_spec),            intent(inout) :: spec ! specification
         class(optimizer), pointer :: ptr ! pointer to constructed object
         select case(spec%str_opt)
-            case('simplex')
-                allocate(opt_simplex        :: self%optimizer_type)
             case('lbfgsb')
                 allocate(opt_lbfgsb         :: self%optimizer_type)
             case('lm')

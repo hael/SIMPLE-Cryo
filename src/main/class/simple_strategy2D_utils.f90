@@ -736,7 +736,7 @@ contains
         type(inpl_struct),      allocatable :: algninfo(:), algninfo_mirr(:)
         type(builder) :: build
         integer       :: ldim(3), ldim_ref(3), box, kfromto(2), ithr, i, loc(1), nrots, irot, n, pdim_srch(3)
-        real          :: smpd, lims(2,2), lims_init(2,2), cxy(3), inpl_angle
+        real          :: smpd, lims(2,2), cxy(3), inpl_angle
         logical       :: didft
         n        = size(imgs)
         ldim     = imgs(1)%get_ldim()
@@ -765,12 +765,10 @@ contains
         ! in-plane search object objects for parallel execution
         lims(:,1)      = -trs
         lims(:,2)      =  trs
-        lims_init(:,1) = -SHC_INPL_TRSHWDTH
-        lims_init(:,2) =  SHC_INPL_TRSHWDTH
         nrots = build%pftc%get_nrots()
         allocate(grad_shsrch_obj(pass_team())) ! one search object per thread of the team in use
         do ithr = 1, size(grad_shsrch_obj)
-            call grad_shsrch_obj(ithr)%new_alternating(build, lims, lims_init=lims_init, maxits=MAXITS_SH)
+            call grad_shsrch_obj(ithr)%new_alternating(build, lims, maxits=MAXITS_SH)
         end do
         ! set the reference transform
         didft = .false.
@@ -857,7 +855,7 @@ contains
         type(inpl_struct),      allocatable :: algninfo(:,:), algninfo_mirr(:,:)
         type(builder) :: build
         integer       :: ldim(3), box, kfromto(2), ithr, i, j, k, m, loc, nrots, irot, nrefs, ntargets, pdim_srch(3)
-        real          :: smpd, lims(2,2), lims_init(2,2)
+        real          :: smpd, lims(2,2)
         real          :: cxy(3), rotmat(2,2), inpl_angle
         logical       :: l_rot_shvec, l_mirr_srch
         integer       :: npfts
@@ -880,12 +878,10 @@ contains
         ! in-plane search object objects for parallel execution
         lims(:,1)      = -trs
         lims(:,2)      =  trs
-        lims_init(:,1) = -SHC_INPL_TRSHWDTH
-        lims_init(:,2) =  SHC_INPL_TRSHWDTH
         nrots = build%pftc%get_nrots()
         allocate(grad_shsrch_obj(pass_team())) ! one search object per thread of the team in use
         do ithr = 1, size(grad_shsrch_obj)
-            call grad_shsrch_obj(ithr)%new_alternating(build, lims, lims_init=lims_init, &
+            call grad_shsrch_obj(ithr)%new_alternating(build, lims, &
                 &maxits=MAXITS_SH)
         end do
         !$omp parallel default(shared)  private(i,m)  proc_bind(close)

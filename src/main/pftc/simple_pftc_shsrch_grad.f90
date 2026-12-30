@@ -159,43 +159,40 @@ end interface
 
 contains
 
-    subroutine grad_shsrch_new_alternating( self, build, lims, lims_init, maxits, coarse_init, grid_fit, grid_ptcl, solver )
+    subroutine grad_shsrch_new_alternating( self, build, lims, maxits, coarse_init, grid_fit, grid_ptcl, solver )
         class(pftc_shsrch_grad),    intent(inout) :: self
         class(builder),   target,   intent(in)    :: build
         real,                       intent(in)    :: lims(:,:)
-        real,             optional, intent(in)    :: lims_init(:,:)
         integer,          optional, intent(in)    :: maxits
         logical,          optional, intent(in)    :: coarse_init
         logical,          optional, intent(in)    :: grid_fit  ! quadratic step from the coarse grid, needs coarse_init
         logical,          optional, intent(in)    :: grid_ptcl ! particle-frame coarse grid, needs coarse_init
         character(len=*), optional, intent(in)    :: solver    ! testers only: 'lbfgsb' or 'lm'
-        call grad_shsrch_new_mode(self, build, lims, .true., lims_init, maxits, coarse_init, grid_fit, grid_ptcl,&
+        call grad_shsrch_new_mode(self, build, lims, .true., maxits, coarse_init, grid_fit, grid_ptcl,&
             &solver)
     end subroutine grad_shsrch_new_alternating
 
-    subroutine grad_shsrch_new_fixed( self, build, lims, lims_init, maxits, coarse_init, solver )
+    subroutine grad_shsrch_new_fixed( self, build, lims, maxits, coarse_init, solver )
         class(pftc_shsrch_grad),    intent(inout) :: self
         class(builder),   target,   intent(in)    :: build
         real,                       intent(in)    :: lims(:,:)
-        real,             optional, intent(in)    :: lims_init(:,:)
         integer,          optional, intent(in)    :: maxits
         logical,          optional, intent(in)    :: coarse_init
         character(len=*), optional, intent(in)    :: solver ! testers only: 'lbfgsb' or 'lm'
-        call grad_shsrch_new_mode(self, build, lims, .false., lims_init, maxits, coarse_init, solver=solver)
+        call grad_shsrch_new_mode(self, build, lims, .false., maxits, coarse_init, solver=solver)
     end subroutine grad_shsrch_new_fixed
 
-    subroutine grad_shsrch_new_mode( self, build, lims, opt_angle, lims_init, maxits, coarse_init, grid_fit, grid_ptcl, solver )
+    subroutine grad_shsrch_new_mode( self, build, lims, opt_angle, maxits, coarse_init, grid_fit, grid_ptcl, solver )
         use simple_opt_factory, only: opt_factory
-        class(pftc_shsrch_grad),    intent(inout) :: self           ! instance
-        class(builder),   target,   intent(in)    :: build          ! builder object for pftc access
-        real,                       intent(in)    :: lims(:,:)      ! limits for barrier constraint
-        logical,                    intent(in)    :: opt_angle      ! alternate discrete in-plane and shift optimization
-        real,             optional, intent(in)    :: lims_init(:,:) ! limits for simplex initialisation by randomised bounds
-        integer,          optional, intent(in)    :: maxits         ! maximum iterations
-        logical,          optional, intent(in)    :: coarse_init    ! coarse inital search
-        logical,          optional, intent(in)    :: grid_fit       ! quadratic step from the coarse grid
-        logical,          optional, intent(in)    :: grid_ptcl      ! particle-frame coarse grid
-        character(len=*), optional, intent(in)    :: solver         ! 'lbfgsb' (default, SHSRCH_SOLVER) or 'lm'
+        class(pftc_shsrch_grad),    intent(inout) :: self        ! instance
+        class(builder),   target,   intent(in)    :: build       ! builder object for pftc access
+        real,                       intent(in)    :: lims(:,:)   ! limits for barrier constraint
+        logical,                    intent(in)    :: opt_angle   ! alternate discrete in-plane and shift optimization
+        integer,          optional, intent(in)    :: maxits      ! maximum iterations
+        logical,          optional, intent(in)    :: coarse_init ! coarse inital search
+        logical,          optional, intent(in)    :: grid_fit    ! quadratic step from the coarse grid
+        logical,          optional, intent(in)    :: grid_ptcl   ! particle-frame coarse grid
+        character(len=*), optional, intent(in)    :: solver      ! 'lbfgsb' (default, SHSRCH_SOLVER) or 'lm'
         type(opt_factory) :: opt_fact
         integer           :: kfromto(2)
         call self%kill
@@ -212,7 +209,7 @@ contains
         self%search_mode = SHSRCH_SHIFT
         ! make optimizer spec
         call self%ospec%specify(trim(self%solver), 2, ftol=1e-5, gtol=1e-5, factr=1.0d+7, pgtol=1.0d-5, limits=lims,&
-            max_step=0.01, limits_init=lims_init, maxits=self%maxits)
+            max_step=0.01, maxits=self%maxits)
         ! generate the optimizer object ('lm' needs its callback first)
         self%ospec%fdfcurvfun_8 => grad_shsrch_fdfcurvfun
         call opt_fact%new(self%ospec, self%opt_obj)

@@ -6,7 +6,7 @@ module simple_eul_prob_fill
 use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use, intrinsic :: iso_fortran_env, only: int64
 use omp_lib,                       only: omp_get_max_threads, omp_get_wtime
-use simple_defs,                   only: sp, dp, nthr_glob, SHC_INPL_TRSHWDTH
+use simple_defs,                   only: sp, dp, nthr_glob
 use simple_defs_pftc,              only: PFTC_DIST_VALID_BELOW, PFTC_MAP_DISK, PFTC_MAP_WINDOW, PFTC_NMAPS, PFTC_PAIR_LOSS, PFTC_PAIR_ROT, PFTC_PAIR_X, PFTC_PAIR_Y, PFTC_PAIR_REF,&
     &PFTC_PAIR_WIDTH
 use simple_error,                  only: simple_exception
@@ -184,7 +184,7 @@ contains
         integer,              intent(in)    :: i_first, i_last
         integer                  :: i, ithr, kfromto_loc(2)
         type(pftc_shift_lattice) :: lattices(PFTC_NMAPS)
-        real                     :: lims(2,2), lims_init(2,2), lims_disk(2,2)
+        real                     :: lims(2,2), lims_disk(2,2)
         real(dp)                 :: sigma_px
         if( i_first < 1 .or. i_last > tab%nptcls .or. i_last < i_first )then
             THROW_HARD('invalid particle range in eul_prob_tab%fill_tab_range')
@@ -249,11 +249,9 @@ contains
             ! make shift search objects
             lims(:,1)      = -tab%p_ptr%trs
             lims(:,2)      =  tab%p_ptr%trs
-            lims_init(:,1) = -SHC_INPL_TRSHWDTH
-            lims_init(:,2) =  SHC_INPL_TRSHWDTH
             allocate(self%grad_shsrch_obj(nthr_glob))
             do ithr = 1,nthr_glob
-                call self%grad_shsrch_obj(ithr)%new_alternating(tab%b_ptr, lims, lims_init=lims_init, &
+                call self%grad_shsrch_obj(ithr)%new_alternating(tab%b_ptr, lims, &
                     &maxits=tab%p_ptr%maxits_sh, coarse_init=.true., grid_fit=self%l_grid, grid_ptcl=self%l_grid)
             end do
             ! the shift prior's width of the iteration (the stages set it per particle)
@@ -298,7 +296,7 @@ contains
                 lims_disk(:,2) =  real(self%radius_disk)
                 allocate(self%grad_shsrch_disk(nthr_glob))
                 do ithr = 1,nthr_glob
-                    call self%grad_shsrch_disk(ithr)%new_alternating(tab%b_ptr, lims_disk, lims_init=lims_init, &
+                    call self%grad_shsrch_disk(ithr)%new_alternating(tab%b_ptr, lims_disk, &
                         &maxits=tab%p_ptr%maxits_sh, coarse_init=.true., grid_fit=self%l_grid, grid_ptcl=self%l_grid)
                 end do
             endif

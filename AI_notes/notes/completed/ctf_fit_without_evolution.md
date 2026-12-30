@@ -22,6 +22,11 @@ followed the grid, six evolutions of 400 trials and six continuous fits, is now:
 
 A row holds one pixel of each Friedel pair. The fit draws no random numbers, and `ctf_estimate_fit%new` no longer
 reseeds the process. `simple_opt_de` and its settings in `opt_spec` are deleted; the CTF fit was their only client.
+The restarted simplex (`simple_opt_simplex`, `simple_opt_subs`, `nrestarts` and `nostart`) went with it: its last client
+was the symmetry axis search, until `f5d5f87b7`, and a build with both entities renamed found no other user.
+The start limits it alone read went last: `limits_init` of `opt_spec`, `lims_init` of the shift searches and the constant
+`SHC_INPL_TRSHWDTH`. On beta-galactosidase the particle rows of `refine3D` (`shc`, `prob`) and `refine2D` (`prob`; `snhc_smpl` and
+`snhc` at one thread, four iterations, `trs=5`) are identical before and after.
 
 Changed behaviour:
 
@@ -49,8 +54,8 @@ Linux, 96 cores, 12 data sets of 20 micrographs, 5 A, seed 1, against the build 
 - Seconds a micrograph at eight threads (SLC): refinement 0.822 before, 0.014 now; patches 0.333 before, 0.034 now;
   the whole program 1.12 before, 0.32 now, and 1.46 before, 0.34 now with patches.
 
-Workflows on Linux: `test=stream_preproc` and `test=simulated_workflow suite=6vxx` pass (solve3D's
-pairwise pose error 0.51 degrees). Tests: `suite=ctf` and `suite=ctf_fit` (planted, 12 fits with strong astigmatism added). Errors planted in the kink
+Workflows on Linux: `test=stream_preproc` and `test=simulated_workflow suite=6vxx` pass (the second before simplex was
+deleted; solve3D's pairwise pose error 0.51 degrees). Tests: `suite=ctf` and `suite=ctf_fit` (planted, 12 fits with strong astigmatism added). Errors planted in the kink
 term, the definiteness test, the sign of the basis and the lattice each fail them. A lattice of a single defocus is
 not caught by a test; the measurement above is its evidence.
 

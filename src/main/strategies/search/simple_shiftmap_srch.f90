@@ -5,7 +5,6 @@
 module simple_shiftmap_srch
 use simple_core_module_api,    only: dp
 use simple_error,              only: simple_exception
-use simple_defs,               only: SHC_INPL_TRSHWDTH
 use simple_srch_sort_loc,      only: hpsort, minnloc
 use simple_parameters,         only: parameters
 use simple_builder,            only: builder
@@ -73,19 +72,17 @@ contains
         class(shiftmap_srch),      intent(inout) :: self
         class(parameters), target, intent(in)    :: params
         class(builder),    target, intent(in)    :: build
-        real :: lims(2,2), lims_init(2,2), radius_disk
+        real :: lims(2,2), radius_disk
         call self%kill
         self%p_ptr => params
         self%b_ptr => build
-        lims_init(:,1) = -SHC_INPL_TRSHWDTH
-        lims_init(:,2) =  SHC_INPL_TRSHWDTH
         lims(:,1)      = -params%trs
         lims(:,2)      =  params%trs
-        call self%gso_win%new_alternating(build, lims, lims_init=lims_init, maxits=params%maxits_sh, coarse_init=.true.)
+        call self%gso_win%new_alternating(build, lims, maxits=params%maxits_sh, coarse_init=.true.)
         radius_disk    = disk_radius_px(params%shift_sigma, params%smpd, params%box)
         lims(:,1)      = -radius_disk
         lims(:,2)      =  radius_disk
-        call self%gso_disk%new_alternating(build, lims, lims_init=lims_init, maxits=params%maxits_sh, coarse_init=.true.)
+        call self%gso_disk%new_alternating(build, lims, maxits=params%maxits_sh, coarse_init=.true.)
         self%exists = .true.
     end subroutine new
 

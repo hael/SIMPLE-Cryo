@@ -247,7 +247,7 @@ contains
         integer        :: i_from, i_to
         integer        :: active_cls(self%nclasses)
         integer        :: loc(1)
-        real           :: lims(2,2), lims_init(2,2), cxy(3), cxy_prob(3), xy0(2)
+        real           :: lims(2,2), cxy(3), cxy_prob(3), xy0(2)
         real           :: cls_dists(self%nclasses), cls_dists_work(self%nclasses)
         real           :: cls_dmins(self%nclasses) ! each class's least loss over the rotations
         real           :: inpl_dist, sigma2_prior, step_map(NSHIFTMAPS), shsig_loc
@@ -315,10 +315,8 @@ contains
             ! make shift search objects
             lims(:,1)      = -self%p_ptr%trs
             lims(:,2)      =  self%p_ptr%trs
-            lims_init(:,1) = -SHC_INPL_TRSHWDTH
-            lims_init(:,2) =  SHC_INPL_TRSHWDTH
             do ithr = 1, nthr_glob
-                call grad_shsrch_obj(ithr)%new_alternating(self%b_ptr, lims, lims_init=lims_init, &
+                call grad_shsrch_obj(ithr)%new_alternating(self%b_ptr, lims, &
                     &maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
             end do
             ! the shift prior's width of the iteration (set per particle below)
@@ -330,7 +328,7 @@ contains
             l_map = self%p_ptr%l_centring
             if( l_map )then
                 call setup_shiftmap2D(self, prior_w, k_joint_inpl_screen, step_map)
-                call new_disk_objects2D(self, grad_shsrch_disk, lims_init)
+                call new_disk_objects2D(self, grad_shsrch_disk)
             endif
             call alloc_seed_bank2D(self, seed_bank)
             ! fill the table; dynamic: the particles' shift searches differ in cost, and each particle is processed
@@ -521,7 +519,7 @@ contains
         type(eval2D_sparse_ws) :: eval_work
         integer                :: ithr, i, iptcl, nrefs_bound, smpl_ncls, nrots
         integer                :: i_from, i_to
-        real                   :: lims(2,2), lims_init(2,2), cxy(3), sigma2_prior
+        real                   :: lims(2,2), cxy(3), sigma2_prior
         real(dp)               :: ts_seed(nthr_glob), ts_score(nthr_glob), ts_refine(nthr_glob), t_region
         integer(int64)         :: nscored(nthr_glob), nbank(nthr_glob), nrefined(nthr_glob), ndisk(nthr_glob), n_joint_inpl_screens(nthr_glob)
         logical                :: l_bank(nthr_glob), l_map
@@ -558,10 +556,8 @@ contains
         if( self%p_ptr%l_doshift )then
             lims(:,1)      = -self%p_ptr%trs
             lims(:,2)      =  self%p_ptr%trs
-            lims_init(:,1) = -SHC_INPL_TRSHWDTH
-            lims_init(:,2) =  SHC_INPL_TRSHWDTH
             do ithr = 1, nthr_glob
-                call grad_shsrch_obj(ithr)%new_alternating(self%b_ptr, lims, lims_init=lims_init, &
+                call grad_shsrch_obj(ithr)%new_alternating(self%b_ptr, lims, &
                     &maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
             end do
             ! the shift prior's width of the iteration (set per particle below)
@@ -573,7 +569,7 @@ contains
             l_map = self%p_ptr%l_centring
             if( l_map )then
                 call setup_shiftmap2D(self, prior_w, k_joint_inpl_screen, step_map)
-                call new_disk_objects2D(self, grad_shsrch_disk, lims_init)
+                call new_disk_objects2D(self, grad_shsrch_disk)
             endif
             ! dynamic: the particles' shift searches differ in cost; each is processed whole by one thread with its
             ! own search object; its draws are keyed on the particle
@@ -1061,16 +1057,15 @@ contains
     end subroutine setup_shiftmap2D
 
     ! the disk's own search objects (shift_sigma > 0): the refinement box clamps to the object's limits
-    subroutine new_disk_objects2D( self, objs, lims_init )
+    subroutine new_disk_objects2D( self, objs )
         class(eul_prob_tab2D),  intent(in)    :: self
         type(pftc_shsrch_grad), intent(inout) :: objs(:)
-        real,                   intent(in)    :: lims_init(2,2)
         real    :: lims_disk(2,2)
         integer :: ithr
         lims_disk(:,1) = -disk_radius_px(self%p_ptr%shift_sigma, self%p_ptr%smpd, self%p_ptr%box)
         lims_disk(:,2) = -lims_disk(:,1)
         do ithr = 1, size(objs)
-            call objs(ithr)%new_alternating(self%b_ptr, lims_disk, lims_init=lims_init, maxits=self%p_ptr%maxits_sh,&
+            call objs(ithr)%new_alternating(self%b_ptr, lims_disk, maxits=self%p_ptr%maxits_sh,&
                 &coarse_init=.true.)
         end do
     end subroutine new_disk_objects2D

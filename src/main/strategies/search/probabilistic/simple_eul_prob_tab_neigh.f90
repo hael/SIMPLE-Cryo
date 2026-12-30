@@ -800,7 +800,7 @@ contains
         integer        :: i, ithr, max_refs_to_refine, nfull_refs
         real           :: sigma2_prior ! the shift prior's variance per axis (shift_prior=yes)
         integer        :: iptcl, i_from, i_to, nrots
-        real           :: lims(2,2), lims_init(2,2), shift_seed(3)
+        real           :: lims(2,2), shift_seed(3)
         logical        :: l_shc_neigh, l_snhc_neigh, l_seed_sh_first, l_bank(nthr_glob), l_map
         real(dp)       :: ts_seed(nthr_glob), ts_score(nthr_glob), ts_refine(nthr_glob), t_region
         real(dp)       :: prior_w
@@ -842,10 +842,8 @@ contains
         if( self%p_ptr%l_doshift )then
             lims(:,1)      = -self%p_ptr%trs
             lims(:,2)      =  self%p_ptr%trs
-            lims_init(:,1) = -SHC_INPL_TRSHWDTH
-            lims_init(:,2) =  SHC_INPL_TRSHWDTH
             do ithr = 1,nthr_glob
-                call grad_shsrch_obj(ithr)%new_alternating(self%b_ptr, lims, lims_init=lims_init, &
+                call grad_shsrch_obj(ithr)%new_alternating(self%b_ptr, lims, &
                     &maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
             end do
             ! the shift prior's width of the iteration (set per particle below)
@@ -856,7 +854,7 @@ contains
                 lims_disk(:,1) = -disk_radius_px(self%p_ptr%shift_sigma, self%p_ptr%smpd, self%p_ptr%box)
                 lims_disk(:,2) = -lims_disk(:,1)
                 do ithr = 1,nthr_glob
-                    call grad_shsrch_disk(ithr)%new_alternating(self%b_ptr, lims_disk, lims_init=lims_init, &
+                    call grad_shsrch_disk(ithr)%new_alternating(self%b_ptr, lims_disk, &
                         &maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
                 end do
             endif
@@ -1063,7 +1061,7 @@ contains
         integer                :: i, ithr, max_refs_to_refine, nsubs, npeak_target, npooled_capacity, nteam, nrep, nblocks, ib, nslots
         real                   :: sigma2_prior ! the shift prior's variance per axis (shift_prior=yes)
         integer                :: iptcl, i_from, i_to, nrots, kfromto_loc(2)
-        real                   :: lims(2,2), lims_init(2,2), shift_seed(3)
+        real                   :: lims(2,2), shift_seed(3)
         logical                :: l_state_neigh, l_seed_sh_first, l_map
         real(dp)               :: ts_seed(nthr_glob), ts_score(nthr_glob), ts_refine(nthr_glob), t_region
         real(dp)               :: prior_w
@@ -1135,10 +1133,8 @@ contains
         if( self%p_ptr%l_doshift )then
             lims(:,1)      = -self%p_ptr%trs
             lims(:,2)      =  self%p_ptr%trs
-            lims_init(:,1) = -SHC_INPL_TRSHWDTH
-            lims_init(:,2) =  SHC_INPL_TRSHWDTH
             do ithr = 1,nthr_glob
-                call grad_shsrch_obj(ithr)%new_alternating(self%b_ptr, lims, lims_init=lims_init, &
+                call grad_shsrch_obj(ithr)%new_alternating(self%b_ptr, lims, &
                     &maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
             end do
             ! the shift prior's width of the iteration (set per particle below)
@@ -1149,7 +1145,7 @@ contains
                 lims_disk(:,1) = -disk_radius_px(self%p_ptr%shift_sigma, self%p_ptr%smpd, self%p_ptr%box)
                 lims_disk(:,2) = -lims_disk(:,1)
                 do ithr = 1,nthr_glob
-                    call grad_shsrch_disk(ithr)%new_alternating(self%b_ptr, lims_disk, lims_init=lims_init, &
+                    call grad_shsrch_disk(ithr)%new_alternating(self%b_ptr, lims_disk, &
                         &maxits=self%p_ptr%maxits_sh, coarse_init=.true.)
                 end do
             endif

@@ -18464,7 +18464,6 @@ Uses:
 - `simple_core_module_api`
 - `simple_opt_lbfgsb`
 - `simple_opt_lm`
-- `simple_opt_simplex`
 - `simple_opt_spec`
 - `simple_optimizer`
 
@@ -18576,29 +18575,6 @@ Public symbols:
 - `estimate_spher_mask` — subroutine
 
 ---
-## Module: simple_opt_simplex
-
-Files:
-- `main/opt/simple_opt_simplex.f90`
-
-Uses:
-- `simple_core_module_api`
-- `simple_opt_spec`
-- `simple_opt_subs`
-- `simple_optimizer`
-
-Public symbols:
-- `opt_simplex` — type
-
-Private symbols:
-- `kill_opt_simplex` — subroutine
-- `new_opt_simplex` — subroutine
-- `simplex_minimize` — subroutine
-
-Local symbols (enclosing procedure scope):
-- `simplex_minimize::init` — subroutine
-
----
 ## Module: simple_opt_spec
 
 Files:
@@ -18634,7 +18610,6 @@ Private symbols:
 - `set_fdfcurvfun_8` — subroutine
 - `set_gcostfun_8` — subroutine
 - `set_limits` — subroutine
-- `set_limits_init` — subroutine
 - `specify` — subroutine
 
 Local symbols (enclosing procedure scope):
@@ -18643,23 +18618,6 @@ Local symbols (enclosing procedure scope):
 - `set_fdfcostfun::fun` — subroutine
 - `set_fdfcostfun_8::fun` — subroutine
 - `set_gcostfun_8::fun` — subroutine
-
----
-## Module: simple_opt_subs
-
-Files:
-- `main/opt/simple_opt_subs.f90`
-
-Uses:
-- `simple_core_module_api`
-- `simple_opt_spec`
-
-Public symbols:
-- `amoeba` — subroutine
-
-Local symbols (enclosing procedure scope):
-- `amoeba::amoeba_private` — subroutine
-- `amoeba::amotry` — function
 
 ---
 ## Module: simple_opt_tester
@@ -18695,7 +18653,6 @@ Private symbols:
 - `dense_pcg_size` — function
 - `dircost` — function
 - `dircost_grad` — subroutine
-- `eval_recorder` — type
 - `lm_recorder` — type
 - `lsq_terms` — subroutine
 - `moving_callback` — subroutine
@@ -18705,7 +18662,6 @@ Private symbols:
 - `quad1d` — function
 - `quad1d_grad` — subroutine
 - `quad2d` — function
-- `quad2d_rec` — function
 - `quad_over_fdfcurv` — subroutine
 - `rank1_fdfcurv` — subroutine
 - `rosen_res_cost` — function
@@ -18732,9 +18688,7 @@ Private symbols:
 - `test_pcg_cold_restart` — subroutine
 - `test_pcg_dense_spd` — subroutine
 - `test_pcg_diagonal_one_step` — subroutine
-- `test_simplex_quadratic` — subroutine
 - `test_spec_bookkeeping` — subroutine
-- `test_start_at_origin` — subroutine
 
 ---
 ## Module: simple_optics_groups
@@ -27720,7 +27674,6 @@ Files:
 Uses:
 - `simple_builder`
 - `simple_core_module_api`
-- `simple_defs`
 - `simple_error`
 - `simple_eul_prob_tab_utils`
 - `simple_parameters`

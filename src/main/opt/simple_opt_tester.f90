@@ -1,8 +1,7 @@
 !@descr: unit tests for the optimiser framework and shared rank-1 PCG engine
-! The optimisers production builds through the factory: L-BFGS-B (shift searches, CTF estimation,
-! cavg-quality learning) on a bounded quadratic, a direction-finding problem and Rosenbrock, the restarted
-! simplex (volume symmetry search) on the quadratic, the Levenberg-Marquardt 'lm' (L1-L6), and the bookkeeping
-! of the specification object.
+! The optimisers production builds through the factory: L-BFGS-B (shift searches)
+! on a bounded quadratic, a direction-finding problem and Rosenbrock, the
+! Levenberg-Marquardt 'lm' (L1-L6), and the bookkeeping of the specification object.
 module simple_opt_tester
 use simple_test_utils ! assertions etc.
 use simple_defs ! sp, dp
@@ -61,12 +60,6 @@ type, extends(lm_problem) :: clip_only_problem
     procedure :: accept     => clip_only_accept
 end type clip_only_problem
 
-! the first point a minimiser evaluates once armed: simplex's start
-type :: eval_recorder
-    real    :: first(2) = huge(1.)
-    logical :: armed    = .false.
-end type eval_recorder
-
 contains
 
     subroutine run_all_opt_tests()
@@ -85,8 +78,6 @@ contains
         call test_lm_null_coordinate()
         call test_lm_nonfinite_trial()
         call test_lm_interleaved()
-        call test_simplex_quadratic()
-        call test_start_at_origin()
         call test_pcg_dense_spd()
         call test_pcg_diagonal_one_step()
         call test_pcg_cold_restart()
@@ -319,7 +310,6 @@ contains
         call spec%specify('lbfgsb', 2, limits=LIMS2)
         call assert_char('lbfgsb', spec%str_opt, 'specify stores the optimiser name')
         call assert_int(2, spec%ndim, 'specify stores the dimension')
-        call assert_int(1, spec%nrestarts, 'one restart by default')
         call assert_int(100, spec%maxits, '100 iterations by default')
         call assert_real(1.e-5, spec%ftol, 1.e-12, 'default cost tolerance')
         call assert_true(allocated(spec%x), 'specify allocates the solution vector')
@@ -336,10 +326,9 @@ contains
         lims(:,2) =  1.
         call spec%set_limits(lims)
         call assert_real(1., spec%limits(1,2), 1.e-6, 'set_limits replaces the limits')
-        call spec%specify('simplex', 3, maxits=250, nrestarts=4, ftol=1.e-3, limits=reshape([-1.,-1.,-1.,1.,1.,1.],[3,2]))
+        call spec%specify('lm', 3, maxits=250, ftol=1.e-3, limits=reshape([-1.,-1.,-1.,1.,1.,1.],[3,2]))
         call assert_int(3,   spec%ndim,      're-specify: new dimension')
         call assert_int(250, spec%maxits,    're-specify: maxits as given')
-        call assert_int(4,   spec%nrestarts, 're-specify: restarts as given')
         call assert_real(1.e-3, spec%ftol, 1.e-9, 're-specify: ftol as given')
         call assert_int(3, size(spec%x), 're-specify reallocates the solution vector')
         call spec%kill
@@ -845,77 +834,6 @@ contains
         self%x  = self%trial
         changed = .false.
     end function clip_only_accept
-
-    !---------------- simplex ----------------
-
-    subroutine test_simplex_quadratic()
-        class(optimizer), pointer :: opt => null()
-        type(opt_factory) :: ofac
-        type(opt_spec)    :: spec
-        real              :: lowest_cost
-        write(*,'(A)') 'test_simplex_quadratic'
-        call set_fixed_seed(20260928)
-        call spec%specify('simplex', 2, limits=LIMS2, maxits=1000, nrestarts=3, ftol=1.e-7)
-        call spec%set_costfun(quad2d)
-        call ofac%new(spec, opt)
-        spec%x = [3., -3.]
-        call opt%minimize(spec, opt, lowest_cost)
-        call assert_real(XMIN(1), spec%x(1), 2.e-3, 'simplex from (3,-3) (x)')
-        call assert_real(XMIN(2), spec%x(2), 2.e-3, 'simplex from (3,-3) (y)')
-        call assert_true(lowest_cost < 1.e-5, 'simplex cost at the minimum')
-        call assert_true(spec%nevals > 3, 'the simplex vertices and the moves are counted')
-        call assert_true(spec%niter > 0, 'the average iteration count over the restarts is reported')
-        ! no start: a random point in the box
-        spec%x       = 0.
-        spec%nostart = .true.
-        call opt%minimize(spec, opt, lowest_cost)
-        call assert_real(XMIN(1), spec%x(1), 2.e-3, 'simplex from a random start (x)')
-        call assert_real(XMIN(2), spec%x(2), 2.e-3, 'simplex from a random start (y)')
-        call opt%kill
-        deallocate(opt)
-        call spec%kill
-    end subroutine test_simplex_quadratic
-
-    ! quad2d, recording the first point evaluated after arming
-    function quad2d_rec( fun_self, x, d ) result( r )
-        class(*), intent(inout) :: fun_self
-        integer,  intent(in)    :: d
-        real,     intent(in)    :: x(d)
-        real :: r
-        select type(fun_self)
-            type is(eval_recorder)
-                if( fun_self%armed )then
-                    fun_self%first = x(1:2)
-                    fun_self%armed = .false.
-                endif
-        end select
-        r = sum((x - XMIN)**2)
-    end function quad2d_rec
-
-    ! an all-zero x is a start (the origin); nostart says there is none
-    subroutine test_start_at_origin()
-        class(optimizer), pointer :: opt => null()
-        type(opt_factory)   :: ofac
-        type(opt_spec)      :: spec
-        type(eval_recorder) :: rec
-        real                :: lowest_cost
-        write(*,'(A)') 'test_start_at_origin'
-        call set_fixed_seed(20261105)
-        call spec%specify('simplex', 2, limits=LIMS2, maxits=200, ftol=1.e-7)
-        call spec%set_costfun(quad2d_rec)
-        call ofac%new(spec, opt)
-        spec%x    = 0.
-        rec%armed = .true.
-        call opt%minimize(spec, rec, lowest_cost)
-        call assert_true(all(rec%first == 0.), 'simplex starts at the origin when x is zero')
-        spec%nostart = .true.
-        rec%armed    = .true.
-        call opt%minimize(spec, rec, lowest_cost)
-        call assert_true(any(rec%first /= 0.), 'simplex draws its start under nostart')
-        call opt%kill
-        deallocate(opt)
-        call spec%kill
-    end subroutine test_start_at_origin
 
     !---------------- shared PCG engine ----------------
 

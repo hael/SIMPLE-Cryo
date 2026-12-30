@@ -98,7 +98,6 @@ real,             parameter   :: GREEDY_FREQ                  = 0.1    ! frequen
 real,             parameter   :: GLOB_FREQ                    = 0.2    ! frequency of global stoachastic search in  with refine=neigh
 real,             parameter   :: LP2SMPDFAC                   = 0.4125 ! low-pass limit scaling constant
 real,             parameter   :: LP2SMPDFAC2D                 = 0.4    ! low-pass limit scaling constant
-real,             parameter   :: SHC_INPL_TRSHWDTH            = 2.0    ! shift search halfwidht (pixels)ch
 integer,          parameter   :: PROB_BETA_TAIL               = 5      ! annealing tail of the probability tables' draws: once the resolution (3D) or the class overlap (2D) stops gaining, the draws ramp geometrically from prob_beta to prob_beta_end over this many iterations and the run ends
 real,             parameter   :: PROB_BETA                    = 0.3    ! the probability tables' tempering factor, one for every posterior draw (in-plane, direction, class, neighbourhood): T_eff = PROB_BETA x T, below one hotter; the workflows carry it as prob_beta and the last stage's tail ramps it to 1 (0.3: hotter draws re-derive the poses at every band entry, which the physical posterior is too sharp to do)
 integer,          parameter   :: CONT_VIEW_NSPACE             = 1000   ! directions per state in a continuous polar search

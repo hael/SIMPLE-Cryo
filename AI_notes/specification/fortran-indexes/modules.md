@@ -478,10 +478,8 @@
 | `simple_opt_lbfgsb` | main/opt/simple_opt_lbfgsb.f90 | 27 |
 | `simple_opt_lm` | main/opt/simple_opt_lm.f90 | 6 |
 | `simple_opt_mask` | main/image_processing/simple_opt_mask.f90 | 1 |
-| `simple_opt_simplex` | main/opt/simple_opt_simplex.f90 | 4 |
-| `simple_opt_spec` | main/opt/simple_opt_spec.f90 | 30 |
-| `simple_opt_subs` | main/opt/simple_opt_subs.f90 | 3 |
-| `simple_opt_tester` | main/opt/simple_opt_tester.f90 | 50 |
+| `simple_opt_spec` | main/opt/simple_opt_spec.f90 | 29 |
+| `simple_opt_tester` | main/opt/simple_opt_tester.f90 | 47 |
 | `simple_optics_groups` | main/stream/shared/simple_optics_groups.f90 | 11 |
 | `simple_optics_groups_tester` | main/stream/shared/simple_optics_groups_tester.f90 | 13 |
 | `simple_optics_maps` | main/stream/shared/simple_optics_maps.f90 | 6 |

@@ -475,9 +475,7 @@ digraph module_graph {
   "simple_opt_lbfgsb";
   "simple_opt_lm";
   "simple_opt_mask";
-  "simple_opt_simplex";
   "simple_opt_spec";
-  "simple_opt_subs";
   "simple_opt_tester";
   "simple_optics_groups";
   "simple_optics_groups_tester";
@@ -4852,7 +4850,6 @@ digraph module_graph {
   "simple_opt_factory" -> "simple_core_module_api";
   "simple_opt_factory" -> "simple_opt_lbfgsb";
   "simple_opt_factory" -> "simple_opt_lm";
-  "simple_opt_factory" -> "simple_opt_simplex";
   "simple_opt_factory" -> "simple_opt_spec";
   "simple_opt_factory" -> "simple_optimizer";
   "simple_opt_filter" -> "simple_butterworth";
@@ -4867,13 +4864,7 @@ digraph module_graph {
   "simple_opt_lm" -> "simple_optimizer";
   "simple_opt_mask" -> "simple_core_module_api";
   "simple_opt_mask" -> "simple_image";
-  "simple_opt_simplex" -> "simple_core_module_api";
-  "simple_opt_simplex" -> "simple_opt_spec";
-  "simple_opt_simplex" -> "simple_opt_subs";
-  "simple_opt_simplex" -> "simple_optimizer";
   "simple_opt_spec" -> "simple_core_module_api";
-  "simple_opt_subs" -> "simple_core_module_api";
-  "simple_opt_subs" -> "simple_opt_spec";
   "simple_opt_tester" -> "ieee_arithmetic";
   "simple_opt_tester" -> "simple_defs";
   "simple_opt_tester" -> "simple_lm_solver";
@@ -6809,7 +6800,6 @@ digraph module_graph {
   "simple_shared_memory" -> "simple_syslib";
   "simple_shiftmap_srch" -> "simple_builder";
   "simple_shiftmap_srch" -> "simple_core_module_api";
-  "simple_shiftmap_srch" -> "simple_defs";
   "simple_shiftmap_srch" -> "simple_error";
   "simple_shiftmap_srch" -> "simple_eul_prob_tab_utils";
   "simple_shiftmap_srch" -> "simple_parameters";

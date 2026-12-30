@@ -1586,8 +1586,8 @@ contains
         call b%pftc%memoize_refs
         lims(:,1) = -TRS
         lims(:,2) =  TRS
-        call grad_native%new_alternating(b, lims, lims_init=lims, maxits=100, coarse_init=.true.)
-        call grad_ref%new_alternating(b, lims, lims_init=lims, maxits=100, coarse_init=.true.)
+        call grad_native%new_alternating(b, lims, maxits=100, coarse_init=.true.)
+        call grad_ref%new_alternating(b, lims, maxits=100, coarse_init=.true.)
         nchecked = 0
         do inpl = 1, nrots, max(1, nrots / 5)
             call rotate_half_ring(pftsz, kfromto(2)-kfromto(1)+1, ref(:,kfromto(1):kfromto(2)), inpl, ptcl(:,kfromto(1):kfromto(2)))
@@ -1662,8 +1662,8 @@ contains
         ! white noise: unit sigma2 in both halves (production reads them from the sigma2 store)
         allocate(sigma2(kfromto(1):kfromto(2),2), source=1.)
         call b%pftc%assign_sigma2_noise(sigma2)
-        call grad_lattice%new_alternating(b, lims, lims_init=lims, maxits=100, coarse_init=.true.)
-        call grad_map%new_alternating(b, lims, lims_init=lims, maxits=100, coarse_init=.true.)
+        call grad_lattice%new_alternating(b, lims, maxits=100, coarse_init=.true.)
+        call grad_map%new_alternating(b, lims, maxits=100, coarse_init=.true.)
         call b%pftc%setup_shiftmaps(3.d0, real(TRS, dp), real(TRS, dp), prior_w, k_joint_inpl_screen)
         step = real(norm2(b%pftc%shiftmap_shift(SHIFTMAP_WINDOW, 2, 1) - b%pftc%shiftmap_shift(SHIFTMAP_WINDOW, 1, 1)))
         nchecked = 0
