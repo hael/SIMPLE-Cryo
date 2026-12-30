@@ -59,8 +59,7 @@ contains
         use simple_timer,             only: timer_int_kind, tic, toc
         use simple_commanders_euclid, only: commander_calc_pspec
         use simple_resource_plan,     only: check_plan_keys
-        use simple_refine2D_demand,   only: adopt_refine2D_layout
-        use simple_refine3D_demand,   only: hand_children_layout
+        use simple_master_layout,     only: plan_in_process
         class(cmdline), intent(inout) :: cline
         integer,        intent(in)    :: start_stage_requested, stop_stage_requested, checkpoint_last_iter
         logical,        intent(in)    :: l_checkpoint
@@ -81,7 +80,7 @@ contains
         integer                 :: start_stage, stop_stage, it_pass, nhist
         integer(timer_int_kind) :: t_tot, t_phase
         real(dp)                :: rt_setup, rt_calc_pspec, rt_refine2D, rt_final_cavgs, rt_tot
-        logical                 :: l_shmem, l_seeded, l_mskdiam_auto, l_key, l_planned
+        logical                 :: l_shmem, l_seeded, l_mskdiam_auto, l_key
         if( L_BENCH_GLOB )then
             rt_setup       = 0.
             rt_calc_pspec  = 0.
@@ -120,14 +119,10 @@ contains
         endif
         ! a planned layout (nparts=0) takes no ncunits
         call check_plan_keys(cline)
-        l_planned = .false.
-        if( cline%defined('nparts') ) l_planned = cline%get_iarg('nparts') == 0
         ! shared memory execution
         l_shmem = set_shmem_flag(cline)
         ! master parameters
         call params%new(cline)
-        ! a planned run: one layout for the children that do not plan themselves; the stages plan their own
-        if( l_planned ) call adopt_refine2D_layout(params, 'SOLVE2D')
         call gui_comm%new(params)
         if( params%l_nonuniform ) THROW_HARD('nonuniform filtering is not available in 2D; exec_solve2D')
         if( params%l_shift_map .and. l_checkpoint ) THROW_HARD('shift_sigma is not supported with stream checkpointing; exec_solve2D')
@@ -543,7 +538,6 @@ contains
             params%refs_even = 'start2Drefs_even'//params%ext%to_char()
             params%refs_odd  = 'start2Drefs_odd'//params%ext%to_char()
             cline_make_cavgs = cline
-            if( l_planned ) call hand_children_layout(params, cline_make_cavgs)
             call cline_make_cavgs%delete('autoscale')
             call cline_make_cavgs%delete('balance')
             call cline_make_cavgs%set('prg',       'make_cavgs')
@@ -708,7 +702,7 @@ contains
             class(cmdline), intent(in) :: cline
             cline_refine2D   = cline
             cline_calc_pspec = cline
-            if( l_planned ) call hand_children_layout(params, cline_calc_pspec)
+            call plan_in_process(cline_calc_pspec)
             ! initial sigma2
             call cline_calc_pspec%set('prg',      'calc_pspec')
             ! refine2D
@@ -817,7 +811,6 @@ contains
             finalcavgs = refine2D_cavgs_fname(iter, params%ext%to_char())
             ! classes generation
             cline_make_cavgs = cline ! ncls is transferred here
-            if( l_planned ) call hand_children_layout(params, cline_make_cavgs)
             call cline_make_cavgs%delete('autoscale')
             call cline_make_cavgs%delete('balance')
             call cline_make_cavgs%delete('smpd_crop')

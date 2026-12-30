@@ -403,6 +403,7 @@ contains
         call test_refine2D_sizes
         call test_refine2D_terms
         call test_planned_refine2D
+        call test_planned_cavgs
         call test_planned_large_refine2D
         call test_chunks_side_by_side
     end subroutine run_all_resource_plan_tests
@@ -694,6 +695,54 @@ contains
         call part_gpu%kill
         call master%kill
     end subroutine test_planned_refine2D
+
+    ! solve2D sends two independent make_cavgs commands through the master, even on a one-lane node.
+    subroutine test_planned_cavgs()
+        use simple_cmdline,             only: cmdline
+        use simple_parameters,          only: parameters
+        use simple_refine2D_demand,     only: plan_refine2D_allowed
+        use simple_make_cavgs_strategy, only: make_cavgs_strategy, make_cavgs_master_strategy, make_cavgs_hooks, &
+            &create_make_cavgs_strategy
+        class(make_cavgs_strategy), allocatable :: strategy
+        class(cmdline),             allocatable :: child
+        class(parameters),          allocatable :: params
+        type(make_cavgs_hooks) :: hooks
+        type(resource_plan)    :: seed, final
+        type(node)             :: described
+        type(allowance)        :: allowed
+        logical                :: l_master
+        write(*,'(A)') 'test_planned_cavgs'
+        allocate(child, params)
+        call child%set('nparts', 0)
+        strategy = create_make_cavgs_strategy(child, hooks)
+        l_master = .false.
+        select type(strategy)
+            type is(make_cavgs_master_strategy)
+                l_master = .true.
+        end select
+        call assert_true(l_master, 'the class-average master resolves nparts=0')
+        deallocate(strategy)
+        call child%kill
+        call refine2D_case(params)
+        params%prg = 'make_cavgs'
+        params%mlx = 'no'
+        call described%new_described(5, 96 * GB, 0_int64, 0, 0_int64, .false.)
+        call allowed%new(described, 0, 0)
+        call plan_refine2D_allowed(params, allowed, 0_int64, params%nptcls, seed)
+        params%box_crop = params%box
+        params%box_croppd = 2 * params%box
+        params%smpd_crop = params%smpd
+        call plan_refine2D_allowed(params, allowed, 0_int64, params%nptcls, final)
+        call assert_true(seed%fits() .and. final%fits(), 'both class-average passes fit')
+        call assert_true(seed%store == 0_int64, 'offline class averages do not cache particle spectra')
+        call assert_true(seed%charged < final%charged, 'a worker needs less memory for cropped seed averages')
+        call assert_true(seed%charged_master < final%charged_master, 'the master assembles the smaller seed sums')
+        call seed%kill
+        call final%kill
+        call allowed%kill
+        call described%kill
+        deallocate(params, child)
+    end subroutine test_planned_cavgs
 
     ! Two hundred classes of a ribosome at a box of 336 on a card of 47.8 GiB with a team of 112: fifty particles a thread,
     ! 5600, were charged more than the card and refused at its 4 GiB of work. The part cuts its batch, and the plan

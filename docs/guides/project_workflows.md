@@ -172,6 +172,11 @@ is refused with it:
 simple_exec prg=solve3D pgrp=c1 mskdiam=180 nparts=0
 ```
 
+When you restart `solve2D` with `cls_init=prev nparts=0`, SIMPLE budgets memory for the
+seed class averages at the working box size, whether you set `box_crop` or let SIMPLE
+choose it. It plans the final class averages separately at the original particle size.
+Both passes use the CPU. The refinement stages keep your `mlx` setting.
+
 To reconstruct a map from oriented particles on a workstation, let SIMPLE choose the parts and
 divide the cores evenly among them. Use `mlx=auto` to try the GPU and fall back to the CPU,
 `mlx=yes` to require GPU workers, or `mlx=no` for CPU workers.

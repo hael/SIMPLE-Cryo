@@ -8,7 +8,8 @@ use simple_eo_partition,  only: ensure_field_halves
 use simple_classaverager, only: cavger_new, cavger_transf_oridat, cavger_read_euclid_sigma2, cavger_assemble_sums, &
     cavger_restore_cavgs, cavger_gen2Dclassdoc, cavger_write_all, cavger_kill, &
     cavger_write_contribution
-use simple_qsys_env,      only: qsys_env
+use simple_qsys_env,      only: qsys_env, project_queue
+use simple_qsys_lanes,    only: qsys_lanes
 use simple_qsys_funs,     only: qsys_declare_part_finished, qsys_cleanup
 use simple_exec_helpers,  only: set_shmem_flag
 use simple_master_layout, only: set_master_threads
@@ -82,10 +83,11 @@ type, extends(make_cavgs_strategy) :: make_cavgs_worker_strategy
 end type make_cavgs_worker_strategy
 
 type, extends(make_cavgs_strategy) :: make_cavgs_master_strategy
-    type(qsys_env)      :: qenv
-    type(chash)         :: job_descr
-    integer             :: nthr_master = 1
-    type(part_exchange) :: cavg_parts ! the pass of the parts' class sums, on files: the pass runs once
+    type(qsys_env)            :: qenv
+    type(qsys_lanes), pointer :: lanes => null()
+    type(chash)               :: job_descr
+    integer                   :: nthr_master = 1
+    type(part_exchange)       :: cavg_parts ! the pass of the parts' class sums, on files: the pass runs once
   contains
     procedure :: apply_defaults => master_apply_defaults
     procedure :: initialize     => master_initialize
@@ -169,7 +171,7 @@ contains
             nparts = 1
         endif
         is_worker = cline%defined('part') .or. (cline%defined('fromp') .and. cline%defined('top') .and. (nparts > 1))
-        is_master = (nparts > 1) .and. (.not. is_worker)
+        is_master = (nparts == 0 .or. nparts > 1) .and. (.not. is_worker)
         if( is_master )then
             allocate(make_cavgs_master_strategy :: strategy)
             if( L_VERBOSE_GLOB ) write(logfhandle,'(A)') '>>> DISTRIBUTED MAKE_CAVGS (MASTER)'
@@ -430,19 +432,30 @@ contains
     end subroutine master_apply_defaults
 
     subroutine master_initialize(self, params, cline)
+        use simple_refine2D_demand, only: adopt_refine2D_layout
+        use simple_refine3D_demand, only: hand_children_layout
         class(make_cavgs_master_strategy), intent(inout) :: self
         type(parameters),                  intent(inout) :: params
         class(cmdline),                    intent(inout) :: cline
         type(builder) :: build_tmp
+        type(string)  :: queue
         integer       :: ncls_here
-        ! Master threads (original intent)
-        call set_master_threads(cline, 'REFINE2D', self%nthr_master)
+        call set_master_threads(cline, 'MAKE_CAVGS', self%nthr_master)
         ! Parse parameters & project-field to set ncls default for ptcl2D
         call build_tmp%init_params_and_build_spproj(cline, params)
         ncls_here = build_tmp%spproj_field%get_n('class')
         if( .not. cline%defined('ncls') )then
             call cline%set('ncls', ncls_here)
             params%ncls = ncls_here
+        endif
+        ! solve2D seeds at the working box and delivers at the particles' box. Each command now has
+        ! its own dimensions and class count, so its plan covers exactly that pass.
+        if( params%nparts == 0 )then
+            queue = project_queue(params, build_tmp%spproj)
+            if( queue /= 'local' .or. params%script == 'yes' ) THROW_HARD('make_cavgs nparts=0 requires local resident workers')
+            allocate(self%lanes)
+            call adopt_refine2D_layout(params, self%lanes)
+            call hand_children_layout(params, cline)
         endif
         call print_raw_source_verification(params, build_tmp, 'MASTER')
         ! the halves are on disk before the workers and the sigma2 rebuild read them
@@ -454,6 +467,7 @@ contains
         call build_tmp%spproj%write_segment_inside(params%oritype, params%projfile)
         call cline%set('mkdir', 'no') ! avoid nested dirs in workers
         call self%qenv%new(params, params%nparts)
+        if( associated(self%lanes) ) call self%qenv%qscripts%set_lanes(self%lanes)
         call cline%gen_job_descr(self%job_descr)
         call build_tmp%spproj%kill
         call build_tmp%kill_general_tbox
@@ -491,6 +505,10 @@ contains
         call qsys_cleanup(params)
         call self%cavg_parts%kill()
         call self%qenv%kill
+        if( associated(self%lanes) )then
+            call self%lanes%kill
+            deallocate(self%lanes)
+        endif
         call self%job_descr%kill
     end subroutine master_cleanup
 

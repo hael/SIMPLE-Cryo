@@ -15,7 +15,7 @@ The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers worker and m
   or its own probe. Every part gets the same `yes` or `no`. A part handed `yes` stops on refusal
   with the reason, including under a parent `auto`. A barrier waits for the slowest part.
 - Omit `nparts` for shared memory. A positive count fixes the partition. Explicit zero requests a plan
-  on the local resident backend where supported (`reconstruct3D`, `refine3D`, `refine3D_auto`, `solve3D`, `refine2D`, `solve2D`,
+  on the local resident backend where supported (`reconstruct3D`, `refine3D`, `refine3D_auto`, `solve3D`, `refine2D`, `solve2D`, `make_cavgs`,
   and where a program's own policy says so). Reject `ncunits` with zero before pickup (`check_plan_keys`).
   For a fixed layout `ncunits` limits concurrency, otherwise all parts can run together.
 - Positive `nthr` fixes each part's team. Omitted or zero on local divides cores evenly among concurrent
@@ -239,8 +239,11 @@ before the sigma2 bootstrap, which takes the layout) and admits its lanes before
 classes' sums, its batch, the block kernel and the shift maps of a table, and on the GPU the device terms of the
 table above. The master has no step on the device. The batch on both routes is fifty particles a thread within the
 buffer's budget, on the GPU also within its lane's work share. Each `solve2D` stage gets `nparts=0` with the team, route and caps as given and replans at its
-box; the sigma2 bootstrap and the final class averages, which have no step on the GPU, take one layout on the host
-under any key, charged a pass at the particles' box (`adopt_refine2D_layout`, `hand_children_layout`). A part of a
+box. The startup sigma2 bootstrap takes one partition (`plan_in_process`). Each `make_cavgs` master plans a CPU
+pass after resolving the class count and image dimensions (`adopt_refine2D_layout`, `hand_children_layout`).
+The seed averages use the working `box_crop`, including automatic scaling. Only the final averages use the
+particles' native box. The estimates retain native input buffers and power spectra. A one-pass `make_cavgs`
+worker needs no spare space for the matcher's particle cache. A part of a
 planned 2D run reads its buffer's budget and its share of the device from its JOB as a 3D part does, and writes its
 `RESOURCES` record. The master's team is every core of the allowance once the references and the bootstrap are made.
 

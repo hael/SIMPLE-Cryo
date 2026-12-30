@@ -52,8 +52,8 @@ contains
             &prefetch_held_bytes(2_int64 * int(batch, int64) * 4_int64 * int(params%box, int64)**2), DEMAND_FIXED)
         nkept = nptcls
         if( present(nstore) ) nkept = max(nptcls, nstore)
-        ! of both noise regions where the pass centres, as the matcher opens them
-        if( crop_particles2D(params) ) call d%add_host('particle buffer', &
+        ! Only the matcher keeps spectra between passes. make_cavgs reads each batch once.
+        if( crop_particles2D(params) .and. params%prg /= 'make_cavgs' ) call d%add_host('particle buffer', &
             &ptcl_spectra_bytes(params%box_crop, nkept, nkept, params%l_centring), DEMAND_SPARE)
         if( trim(params%restore_cavgs) == 'yes' ) call d%add_host('class-sum contribution slot', &
             &contribution_slot_bytes(params%ncls, params%box_crop), DEMAND_FIXED)
@@ -356,21 +356,17 @@ contains
         call refine2D_master_demand(params, nthr_master, held, master)
     end subroutine planned_demands
 
-    ! A planned 2D workflow (nparts=0): the one layout of its children that do not plan themselves (the sigma2
-    ! bootstrap, the final class averages) becomes the layout of params, reported under label. They have no step on
-    ! the GPU: the layout is the host's, charged a pass at the box params names, whatever the mlx key, which stays
-    ! as given for the refine2D stages, which keep nparts=0 and plan themselves
-    subroutine adopt_refine2D_layout( params, label )
+    ! make_cavgs has no GPU step. Charge its master and workers a CPU pass over all records at this
+    ! command's working box, including the derived padded box and sampling.
+    subroutine adopt_refine2D_layout( params, lanes )
         use simple_resource_plan, only: resource_plan
+        use simple_qsys_lanes,    only: qsys_lanes
         class(parameters), intent(inout) :: params
-        character(len=*),  intent(in)    :: label
-        character(len=:), allocatable :: why, mlx_given
+        type(qsys_lanes),  intent(inout) :: lanes
+        character(len=:), allocatable :: why
         type(resource_plan) :: plan
-        mlx_given  = trim(params%mlx)
         params%mlx = 'no'
-        ! no project is in hand here: every record counts
         call plan_refine2D(params, params%nptcls, plan)
-        params%mlx = mlx_given
         if( .not. plan%fits() )then
             why = plan%why_not()
             THROW_HARD(why)
@@ -381,7 +377,8 @@ contains
         params%nthr    = plan%lane_threads()
         ! the team decided here is the thread count from now on
         params%l_nthr_absent = .false.
-        write(logfhandle,'(A)') '>>> '//label//' CHILDREN '//plan%describe()
+        call plan%fill_lanes(lanes)
+        write(logfhandle,'(A,I0,A)') '>>> MAKE_CAVGS BOX ', params%box_crop, ' '//plan%describe()
         call plan%kill
     end subroutine adopt_refine2D_layout
 

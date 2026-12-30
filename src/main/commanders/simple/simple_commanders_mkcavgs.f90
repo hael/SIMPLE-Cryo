@@ -46,6 +46,7 @@ contains
 
     subroutine run_make_cavgs_workflow( cline, from_distr_cmd )
         use simple_make_cavgs_strategy, only: make_cavgs_strategy, make_cavgs_hooks, create_make_cavgs_strategy
+        use simple_resource_plan,       only: check_plan_keys
         class(cmdline), intent(inout) :: cline
         logical,        intent(in)    :: from_distr_cmd
         class(make_cavgs_strategy), allocatable :: strategy
@@ -54,6 +55,7 @@ contains
         ! Ensure distributed scripts see the correct program name.
         call cline%set('prg',    'make_cavgs')
         call cline%set('oritype','ptcl2D')
+        call check_plan_keys(cline)
         ! Provide master-side hook for cavgassemble (avoids strategy importing commander modules).
         hooks%run_cavgassemble => make_cavgs_exec_cavgassemble
         strategy = create_make_cavgs_strategy(cline, hooks, from_distr_cmd=from_distr_cmd)

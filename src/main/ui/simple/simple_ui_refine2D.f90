@@ -294,7 +294,7 @@ contains
             &'make_cavgs', & ! name
             &'Create class averages from aligned particle images',& ! summary
             &'is a distributed workflow for generating class averages or initial random references&
-        & for refine2D execution',& ! help
+        & for refine2D execution. On a workstation, nparts=0 plans CPU workers at the output box size',& ! help
             &'simple_exec',& ! executable
             &.true., &
             &visibility=UI_VIS_ADVANCED, display_name='Create Class Averages') ! requires sp_project
@@ -323,8 +323,9 @@ contains
         ! computer controls
         call make_cavgs%add_input(UI_COMP, nparts, &
             &visibility=UI_VIS_STANDARD)
-        call make_cavgs%add_input(UI_COMP, nthr, &
+        call make_cavgs%add_input(UI_COMP, nthr, required_override=.false., &
             &visibility=UI_VIS_STANDARD)
+        call make_cavgs%add_input(UI_COMP, ncpus, visibility=UI_VIS_ADVANCED)
         ! add to ui_hash
         call add_ui_program('make_cavgs', make_cavgs, prgtab, UI_CATEGORY)
     end subroutine new_make_cavgs

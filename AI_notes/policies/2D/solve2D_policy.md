@@ -251,7 +251,10 @@ and `mlx=auto` runs the chunks on the host ([resources policy](../resources_poli
 `solve2D` and `refine2D` take `nparts=0` as `solve3D` and `refine3D` do: on the local queue the program chooses
 the parts, one a lane, their threads (`nthr` where given, otherwise the cores divided evenly) and their route from
 `mlx`, and `ncunits` is refused. `nthr` is optional on `solve2D`. Every stage plans at its own box and admits its
-lanes before each iteration; the sigma2 bootstrap and the final class averages take one layout made at the start.
+lanes before each iteration. The startup sigma2 bootstrap uses one partition. Each `make_cavgs` call plans
+its workers and master on the CPU at the output size, leaving the stages' `mlx` setting intact.
+For `cls_init=prev` the seed averages use the working `box_crop`, whether given or chosen by autoscaling.
+The final averages use the original particle box.
 With `nparts` above zero or left out nothing is planned and every output is as before.
 
 #### The polar shift map's dynamic centring (`shift_sigma` > 0)
