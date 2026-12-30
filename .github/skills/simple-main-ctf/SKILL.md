@@ -34,13 +34,17 @@ Silent ones first: nothing reports these.
   swap of `dfx` and `dfy` with `angast` + 90.
 - The CTF formula has copies: `simple_ctf` (`eval_phase`, `eval_canonical`), `ft_map_ctf_kernel`
   (`simple_math_ctf`), inline in `volume/simple_reconstructor` and
-  `strategies/parallelization/simple_cls_expansion_strategy`, and the analytic-gradient cost of
-  `ctf_estimate_cost4Dcont`. A change to the model changes all of them.
+  `strategies/parallelization/simple_cls_expansion_strategy`, and the continuous fit's kernel with
+  its analytic gradient and curvature, `ctf_fit_sums` (`simple_ctf_estimate_cost.f90`). A change to
+  the model changes all of them.
 - `ctf_estimate_fit%new` memoises the process-wide tables of `image/simple_memoize_ft_maps` at its
   spectrum box (`THROW_HARD` inside an OpenMP region) and leaves them memoised: `kill` releases only
   the fit's own state, so another user of the maps (image CTF kernel, class averager) must memoise its
   own box before use, not rely on the fit's. `new` also reseeds the RNG (`seed_rnd`) per micrograph:
-  intended.
+  intended. The fit itself takes no draw from that stream: the evolutions' draws are keyed by `new`'s
+  last argument, `draw_scope` (from the iterator: the run's seed when one is given, the hash of the
+  micrograph's file name without the folder), the defocus bin and the draw's ordinal. A micrograph
+  has its draws whatever the worker, the order of the list or the team; renaming it changes them.
 - `ctf_estimate_fit` points at the caller's micrograph (`new` back-transforms it): keep it unchanged
   until `kill`. Order: `new` -> `fit` -> `fit_patches` (starts from the global fit; does nothing
   unless there are more than two tiles per axis) -> `write_doc`, `write_diagnostic` -> `kill`.
@@ -59,17 +63,23 @@ Silent ones first: nothing reports these.
 
 ## Where to start
 
-- `simple_ctf_estimate_iter.f90` (the order); `simple_ctf_estimate_fit.f90`: `srch` (1D grid with
-  the phase grid), `refine` (differential evolution, then continuous with gradients), `fit_patches`.
+- `simple_ctf_estimate_iter.f90` (the order); `simple_ctf_estimate_fit.f90`: `srch` (the 1D grid
+  with the phase grid, scored as one batch; then `evolve`, the six defocus bins' differential
+  evolutions in lockstep; then `fit_rows`, their continuous Levenberg-Marquardt fits in lockstep),
+  `fit_patches` (every patch through `fit_rows`). The costs are kernels on rows of a spectrum
+  (`simple_ctf_estimate_cost.f90`); the fit drives `lm_state` of `simple_lm_solver` itself.
 - Callers: `strategies/parallelization/simple_preprocess_strategy.f90` (motion correction, then CTF
   on the same `ctfparams`), `simple_ctf_estimate_strategy.f90`, `simple_extract_strategy.f90`.
 
 ## Tests
 
-- `build/bin/simple_exec test=unit_image suite=ctf` (`unit_image` under 1 s): closed-form values,
-  conventions, phase policy, extrema, the image kernel, restoration contracts. The tester is here,
-  registered under `unit_image`.
-- No unit test fits a spectrum. `test=stream_preproc` gates the fitted defocus of five simulated
+- `build/bin/simple_exec test=unit_image suite=ctf` (`unit_image` about 2 s): closed-form values,
+  conventions, phase policy, extrema, the image kernel, restoration contracts, and the fit's cost
+  kernels (the evolution's batch costs, the continuous fit's curvature against an oracle, the sums
+  in blocks). The testers are here, registered under `unit_image`.
+- `suite=ctf_fit` fits planted micrographs with their patches: defocus, astigmatism, a defocus
+  gradient and, in one case, a fitted phase are recovered, and a fit has the same bits for any
+  team. `test=stream_preproc` gates the fitted defocus of five simulated
   movies within 0.20 microns of the truth (`ctfpatch=no`). `test=simulated_workflow suite=6vxx`
   fits with patches but judges only the final map, a robustness profile: one run shows
   breakage, not improvement.

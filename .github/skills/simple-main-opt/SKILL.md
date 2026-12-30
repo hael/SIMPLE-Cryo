@@ -8,9 +8,11 @@ description: Use when working in SIMPLE's src/main/opt subsystem, including the 
 Owns the minimisers behind `opt_spec` and `opt_factory` (`lbfgsb`, `simplex`, `de`, `lm`) and two engines on
 a client's operator: `pcg_solve` (linear PCG) and `nlcg_solve` (nonlinear CG). `lm` is the factory's
 adapter of the library's Levenberg-Marquardt engine, `lm_solve` in `src/utils/math/simple_lm_solver.f90`,
-which the Cartesian pose solve (`cftc/`) also runs on; its contract is `lm_optimizer.md`. It owns no objective:
-the cost, its gradient and the meaning and scale of `x` belong to the client (shift searches in `pftc/`
-and `image/simple_ftexp_shsrch`, CTF fitting, `volume/simple_volpft_symsrch`, `quality/`; PCG:
+which the Cartesian pose solve (`cftc/`) also runs on; its contract is `lm_optimizer.md`. The movie aligner
+(`motion/simple_motion_align_batch`) and the CTF fit's continuous stage are no factory clients: each drives the
+engine's stepped form, `lm_state`, itself, its rows in lockstep. It owns no objective:
+the cost, its gradient and the meaning and scale of `x` belong to the client (shift searches in `pftc/`,
+the CTF fit's evolutions, `volume/simple_volpft_symsrch`, `quality/`; PCG:
 `volume/simple_reconstructor`, `simple_rec_atomic_prior`, `flex/fit/simple_flex_pca_coupled_op`; NLCG:
 `strategies/parallelization/simple_rec3D_wave_strategy`). A wrong result is usually the client's cost
 or gradient: check those first.
@@ -44,7 +46,13 @@ Silent ones first: nothing reports these.
   DE take only the single-precision `costfun`.
 - DE takes F and CR from `str_mode` (`specify('de')` sets `multimodal`) and the population size from
   `specify(npop=)`, else from the mode; the start replaces its first random member (all members are
-  drawn first, so the random stream does not depend on it).
+  drawn first, so the random stream does not depend on it). `maxits` is its budget of trials.
+- `opt_de` can be resumed, so that a client scores several evolutions together: `begin`, then
+  `advance` hands out what to score (the members, then a block of trials) and `supply` takes the costs
+  back, until `advance` returns 0; `get_best` reads the result. `minimize` is that loop on the scalar
+  cost. `specify(nblock=)` sets the trials built from the population as it stands and scored together
+  (1 by default); `specify(draw_key=)` keys the draws (`keyed`), without it they are the stream's. The
+  always-mutated component of a trial takes no draw.
 - `fun_self` is the client's object (`class(*)`), resolved in the cost by `select type` with a
   `class default` `THROW_HARD`. `opt_callback` runs at each accepted `lbfgsb` iterate, `x` updated, and
   may change the objective (the discrete in-plane angle of `pftc_shsrch_grad`); under `lm` it runs after
@@ -64,10 +72,10 @@ Silent ones first: nothing reports these.
   (zero gradient and curvature) takes a zero step (L6).
 - Threads: a spec and an optimiser hold all their state (L-BFGS-B's saved locals live in the instance):
   one pair per thread, never shared (`minimize` writes `x`, counters and workspace). Simplex and DE draw
-  random numbers: results depend on the seed and the thread.
+  random numbers: results depend on the seed and the thread, except a DE under a `draw_key`.
 - `opt_factory%new` allocates a new optimiser per call; the caller owns the pointer: `kill`,
-  `deallocate` (as `image/simple_ftexp_shsrch`, `pftc_shsrch_grad`, `ctf_estimate_cost4Dcont` and
-  `volpft_symsrch` do in their `kill`); a `kill` that only nullifies leaks the optimiser, and nothing reports it.
+  `deallocate` (as `pftc_shsrch_grad` and `volpft_symsrch` do in their `kill`); a `kill` that only nullifies
+  leaks the optimiser, and nothing reports it.
 - `pcg_solve` needs `apply` and `precond` symmetric positive definite. Non-positive curvature returns
   `stop_reason='indefinite'`, `converged=.false.`, no error (one cold retry if `cold_restart` and the
   start was warm): the caller checks. `rtol <= 0` runs `maxits`. Contract:
@@ -86,23 +94,24 @@ Silent ones first: nothing reports these.
   zeroing, the floating-point state gfortran saves around the callbacks of a module that uses
   `ieee_arithmetic`), under 5 % of a polar shift search: not a target for speed
   (`polar_shift_search_host_cost_report.md`).
-- Callers that show the order: `image/simple_ftexp_shsrch.f90` (`ftexp_shsrch_new`),
-  `pftc/simple_pftc_shsrch_grad.f90` (pointers set after `specify`), `volume/simple_volpft_symsrch.f90`
-  (one spec and optimiser per thread).
+- Callers that show the order: `pftc/simple_pftc_shsrch_grad.f90` (pointers set after `specify`),
+  `volume/simple_volpft_symsrch.f90` (one spec and optimiser per thread); the resumed DE:
+  `ctf/simple_ctf_estimate_fit.f90` (`evolve`).
 
 ## Tests
 
 - `build/bin/simple_exec test=unit_numerics suite=optimisers` (spec bookkeeping, L-BFGS-B, DE,
   simplex, `lm` L1-L6, PCG with cold restart) and `suite=nonlinear_conjugate_gradient`; all of `unit_numerics`
-  takes about 2 s. Clients: `suite=shift_search` (`ftexp_shsrch`), `test=unit_pftc_align2D3D`.
+  takes about 2 s. Clients: `test=unit_pftc_align2D3D`, `test=unit_image suite=ctf_fit` (the DE in blocks).
 - PCG engine: `test=rec3D_solve`, `test=lib_reconstruction` (its wave reconstruction takes about five
   minutes), `unit_reconstruction`, `unit_heterogeneity`.
 - Each factory client's solver is one private constant (its testers run both): `lm` for the polar joint mode
   (`SHSRCH_JOINT_SOLVER`) and `quality_logistic` (`LOGISTIC_SOLVER`); `lbfgsb` for the polar shift mode
-  (`SHSRCH_SOLVER`), `ftexp_shsrch` and the continuous CTF fit, which were slower under `lm` on noisy data
-  (`lm_optimizer.md`, Phase 4). A change in `lm`, the engine, `lbfgsb` or the spec moves the shift searches: run
+  (`SHSRCH_SOLVER`), which was slower under `lm` on noisy data (`lm_optimizer.md`, Phase 4). A change in `lm`,
+  the engine, `lbfgsb` or the spec moves the shift searches: run
   `test=simulated_workflow`, a robustness
-  profile (1-2 misses in 20 runs is normal), so one run shows breakage, not improvement.
+  profile (1-2 misses in 20 runs is normal), so one run shows breakage, not improvement. A change in the
+  engine also moves the movie aligner and the CTF fit: `test=unit_motion`, `test=unit_image suite=ctf_fit`.
 
 ## See also
 

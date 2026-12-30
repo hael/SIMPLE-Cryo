@@ -1,6 +1,6 @@
 ---
 name: simple-main-image
-description: Use when working in SIMPLE's src/main/image or src/main/image_processing subsystems, including the image type (one FFTW buffer seen as rmat/cmat, the Fourier-state flag, FFT normalisation and phase origin, Fourier addressing, pad/clip, copies, FFTW plans and threads, process-wide memos), its submodules (FFT, filters, masks, CTF application, geometry, I/O), image_bin and image_msk, the polarizer and projector, ft_expanded for motion correction, the reconstruction plane grid, the wave field and imaging, and the image-array, stack-file, micrograph and segmentation helpers.
+description: Use when working in SIMPLE's src/main/image or src/main/image_processing subsystems, including the image type (one FFTW buffer seen as rmat/cmat, the Fourier-state flag, FFT normalisation and phase origin, Fourier addressing, pad/clip, copies, FFTW plans and threads, process-wide memos), its submodules (FFT, filters, masks, CTF application, geometry, I/O), image_bin and image_msk, the polarizer and projector, the stack kernels on arrays (transforms, shifts, dose weights, warped sums) of motion correction and the CTF fit, the reconstruction plane grid, the wave field and imaging, and the image-array, stack-file, micrograph and segmentation helpers.
 ---
 
 # `src/main/image`: the image type and its Fourier conventions
@@ -8,7 +8,8 @@ description: Use when working in SIMPLE's src/main/image or src/main/image_proce
 Owns `image`: one FFTW buffer seen as `rmat` (real, with padding rows) or `cmat` (the stored Hermitian
 half), the flag `ft`, the transforms and the operations on one image (filters, masks, CTF application,
 geometry, I/O), plus the polarizer (`simple_image_polar`) and projector (`simple_projector*`) that cut
-sections for `pftc`, `ft_expanded` (motion), `fplane_grid` (planes of `gen_fplane4rec`) and the wave
+sections for `pftc`, the stack kernels (procedures on arrays of images or half spectra, for motion
+correction and the CTF fit), `fplane_grid` (planes of `gen_fplane4rec`) and the wave
 field and imaging (`AI_notes/policies/3D/wave_model_policy.md`). It does not prepare particles
 (`strategies/search`, `prepimg4align*`), reconstruct (`volume/`), model the CTF (`ctf/`) or score
 (`pftc/`, `cftc/`). `src/main/image_processing` holds procedures on images (arrays, stack-file loops,
@@ -39,7 +40,7 @@ Silent ones first: nothing reports these.
   `kill` every image (`dealloc_imgarr` for arrays); operator results and the `image()` constructor
   leak a buffer and two plans each.
 - Process-wide memos (mask coordinates, `memoize_ft_maps` for every CTF application, the polarizer's
-  geometry, `construct_thread_safe_tmp_imgs`, `ftexp_transfmat_init`): make them serially, before the
+  geometry, `construct_thread_safe_tmp_imgs`): make them serially, before the
   parallel loop, for the box in use (`apply_ctf_wpad` on a real-space image works at twice the box).
   `apply_ctf` stops on maps of another box or sampling (`ft_maps_match`); some readers still do not
   check (the `*_ctf_flip` kernels).
@@ -54,6 +55,11 @@ Silent ones first: nothing reports these.
   host loop is the definition. The cube's working set (`projector_volume_bytes`) has one fit test beside it
   (`projector_volume_fit`, its message `projector_fit_refusal`), which both entries that select the route (the
   master's pass, `open_model_projector`) and the resource plan call.
+- Stack kernels: public procedures of `simple_image` on arrays with the image index last, no `image`
+  object (`fft_crop_frames`, `ifft_stack`, `fft_noshift_stack`, `ifft_noshift_stack`, `shift_stack`,
+  `dose_weight_stack`, `warp_stack_and_sum`; the list with each one's layout: the reference). The
+  transforms plan per call inside the unnamed `omp critical`, and every kernel opens its own parallel
+  region: call them outside a parallel region.
 - `image_bin` syncs `bimat` from rmat only once: after changing rmat call `set_imat`.
 - Threads: `new`, `copy`, `=`, `set_wthreads`, `kill` plan or destroy inside an unnamed `omp critical`.
   In a parallel loop use per-thread images made before it (`wthreads=.false.`, sized by the team),
@@ -75,8 +81,9 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_exec test=unit_image` (about 1 s; `suite=` image, masks, binary_image,
-  fourier_iterator, ctf, segmentation, ...). Elsewhere: `unit_numerics suite=shift_search` (ft_expanded),
+- `build/bin/simple_exec test=unit_image` (about 2 s; `suite=` image, masks, binary_image,
+  fourier_iterator, ctf, ctf_fit, segmentation, ...). Elsewhere: `unit_motion suite=movie_stack` (the
+  stack kernels through a movie: closed forms, the same bits for any team),
   `unit_reconstruction suite=wave_field`, `wave_imaging`, `observation_noise`, `wave_simulation`.
 - Polarizer or projector: `unit_pftc_align2D3D suite=polar_correlation`, `unit_cart_align3D
   suite=cart_calculator`, `test=simulate_particles` (11 s; images against their reprojections).

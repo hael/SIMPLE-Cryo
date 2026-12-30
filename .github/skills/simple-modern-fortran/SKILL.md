@@ -55,6 +55,11 @@ SIMPLE's own, under the same headings, and each folder's guide (`simple-main-*`)
 - Size per-thread work arrays by `omp_get_max_threads()`, not by `nthr_glob` or `params%nthr`.
 - The fast gate runs at one thread, with teams capped at 4, so a tester forces its team. Stress new parallel
   code by hand at the machine's full thread count, repeated, bit for bit where the result is deterministic.
+- On Linux x86 gfortran takes `exp` (and the other functions glibc's vector library has) from that library in a
+  vectorised loop's body and from the scalar library in its remainder, and their last bits differ. A loop over
+  elements whose split follows the team (`parallel workshare` on an array statement, `parallel do` over the
+  elements) does not give the serial bits there; a thread that takes whole rows does. The Mac has no such library
+  and cannot show it: run the Linux gate.
 
 ## Traps of the compiler
 

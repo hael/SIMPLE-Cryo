@@ -1,14 +1,17 @@
 ---
 name: simple-main-motion
-description: Use when working in SIMPLE's src/main/motion or src/main/preprocess subsystems, including reference-free movie motion correction (global hybrid alignment, patched alignment and the 18-term polynomial, frame and dose weighting, EER fractions, defect curation), the binary motion model (.mmodel) and its STAR export, gain references and gain flipping (flip_auto analysis), the intg/forctf products, particle extraction from micrographs or motion-corrected movie frames (ptcl_extractor), power-spectrum thumbnails, and the nano time-series aligner.
+description: Use when working in SIMPLE's src/main/motion or src/main/preprocess subsystems, including reference-free movie motion correction (the movie as a stack of arrays, whole-frame and patched alignment on arrays, the 18-term polynomial, frame and dose weighting, EER fractions, defect curation), the binary motion model (.mmodel) and its STAR export, gain references and gain flipping (flip_auto analysis), the intg/forctf products, particle extraction from micrographs or motion-corrected movie frames (ptcl_extractor), power-spectrum thumbnails, and the nano time-series aligner.
 ---
 
 # `src/main/motion` and `src/main/preprocess`: motion correction and particle extraction
 
 `motion/` corrects one movie without references: `motion_correct_iter` (one movie, its products and
-micrograph row), `simple_motion_correct` (frames, gain, defects, scaling, global then patch
-alignment, sums), `motion_align_hybrid`, `motion_patched`, `motion_model` (the `.mmodel`),
-`motion_correct_utils` (gain, EER fractions, polynomial basis), the gain-flip analysis,
+micrograph row), `movie_stack` (the movie as two arrays, the scaled frames and their half spectra:
+frames, gain, defects, scaling, whole-frame then patch alignment, sums), `motion_align_batch` (every
+patch and frame aligned together on arrays; its kernels on rows are a submodule), `motion_patched`,
+`motion_model` (the `.mmodel`), `simple_motion_correct` (the detector repair `cure_outliers` and the
+tile spectrum `motion_correct_mic2spec`), `motion_correct_utils` (gain, EER fractions, polynomial
+basis), the gain-flip analysis,
 `eer_factory` (EER movies) and `motion_align_nano` (SINGLE time series). `preprocess/` holds
 `ptcl_extractor` (particles from the
 micrograph, or from the movie through the `.mmodel`) and `pspec_thumb_iter`. `motion/` also holds
@@ -28,9 +31,12 @@ Silent ones first: nothing reports these.
   A path that flips without the reset flips twice. X reverses the first index, Y the second; a
   non-EER gain must match the frames (`THROW_HARD`). The stream resolves `flip_auto` and `generate`
   before workers start.
-- Motion runs on the scaled grid, `smpd/scale_movies` (after EER upsampling). `motion_correct_iso`
-  overwrites the caller's `ctfparams%smpd` with it and the row gets `smpd`, `xdim`, `ydim`: the CTF
-  fit of `forctf` uses that same `ctfparams`. `trs` is in movie pixels. Offsets, coefficients and
+- Motion runs on the scaled grid (after EER upsampling), which has two samplings. The sums and the row
+  use `smpd/scale_movies`: `motion_correct_iter%iterate` overwrites the caller's `ctfparams%smpd` with
+  it (`movie_stack%get_smpd()`) and the row gets `smpd`, `xdim`, `ydim`: the CTF fit of `forctf` uses
+  that same `ctfparams`. The alignment of whole frames and patches, the dose weights and the `.mmodel`
+  use what the Fourier crop leaves, `smpd*nx/nx_scaled`: the two differ when the scaled size was
+  rounded to even. `trs` is in movie pixels. Offsets, coefficients and
   patch geometry in the `.mmodel` are scaled-grid pixels; STAR export converts copies to movie
   pixels with frame 1 as reference. Never rescale model arrays in place; consumers use the saved
   model geometry, not the project's sampling.
@@ -40,15 +46,20 @@ Silent ones first: nothing reports these.
 - `nframesgrp` is for time series: `motion_correct_iter%iterate` stops on it otherwise (the temporary
   grouped movie would be recorded as the movie).
 - `forctf` is the plain (1/nframes) sum without dose weights, made before dose weighting touches the
-  frame buffers, and transient (deleted after the CTF fit); `intg` uses the alignment frame weights
-  and, with `total_dose`, dose weights. `apply_dose_weighing(..., mode='GG')` is called in both sums
-  and in the extractor (`prepare_frames`): change them together.
+  spectra, and transient (deleted after the CTF fit); `intg` uses the alignment frame weights
+  and, with `total_dose`, dose weights. Both sums weight the stack with `dose_weight_stack`, the
+  extractor (`prepare_frames`) its images with `apply_dose_weighing(..., mode='GG')`; the two take
+  their weights from `gg_dose_weights` (`image/simple_image_ops.f90`): change the weights there.
 - Patches are accepted only when both fit RMSDs are below 4 scaled pixels (5 for `first`/`relion`),
   after one retry on a halved grid; else the sums are global-only. Consumers honour
   `patch_accepted`: rejected patch arrays may still be in the model.
-- `simple_motion_correct` keeps the movie in module variables and `simple_ft_expanded`'s transfer
-  matrix is module-level: one movie at a time per process, never movies on parallel threads; every
-  exit path runs the kill calls.
+- One `movie_stack` object holds one movie, and nothing of a movie is kept at module level.
+  `motion_correct_iter` holds it for one `iterate` and kills and deallocates it at the end. Its
+  kernels open their own parallel regions: movies are corrected one after another in a process,
+  never on parallel threads.
+- The draws of a movie (the detector repair, the aligner's start shifts) are keyed: the run's seed
+  when one is given, the hash of the movie's file name without the folder, and the pass. A movie has
+  its draws whatever the worker, the order of the list or the thread count; renaming it changes them.
 - The `.mmodel` is the only motion metadata SIMPLE reads (`mc_starfile` is for other software).
   Readers reject other `FILE_VERSION`s: a layout change bumps it and the tester's binary fixture.
 - Extractor: `init_mic`; `init_mov` falls back to `init_mic` with only a warning when `mcmodel` is
@@ -64,14 +75,17 @@ Silent ones first: nothing reports these.
 ## Where to start
 
 - `AI_notes/policies/motion_correction_policy.md` (the convention tables), then
-  `simple_motion_correct_iter.f90` (one movie; with `tseries=yes` no `forctf`, model or STAR).
+  `simple_motion_correct_iter.f90` (one movie; with `tseries=yes` no `forctf`, model or STAR). It
+  shows the stack's order: `new` -> `plain_sum` -> `align` -> `shift_frames` -> `align_patches` ->
+  `sum_warped` or `sum_shifted` -> `write_model` -> `kill`.
 - Callers: `strategies/parallelization/simple_preprocess_strategy.f90`, `simple_extract_strategy.f90`,
   `simple_fractionate_model_strategy.f90`; `stream/stages/simple_stream_stage_preprocess.f90` (gain).
 
 ## Tests
 
-- `build/bin/simple_exec test=unit_motion` (under 1 s): `suite=motion_gain`, `motion_model`,
-  `particle_extractor`, `fraction_dose_metadata`. Also `test=unit_numerics suite=shift_search`,
+- `build/bin/simple_exec test=unit_motion` (about 2 s): `suite=motion_gain`, `motion_alignment`,
+  `motion_patches`, `movie_stack`, `micrograph_spectrum`, `motion_iterator`, `motion_model`,
+  `particle_extractor`, `fraction_dose_metadata`. Also
   `test=unit_image suite=image` (flips), `test=unit_stream suite=preprocessing`.
 - `test=stream_preproc` (five simulated movies through the stage and its worker jobs),
   `test=lib_stream suite=pick_and_extract`, `test=lib_reconstruction suite=fraction_dose_export`.

@@ -61,7 +61,6 @@ parallel caller or a new section cutter.
 | CTF Fourier maps | `memoize_ft_maps(ldim, smpd)` (`simple_memoize_ft_maps.f90`), `forget_ft_maps` | `apply_ctf`, `apply_ctf_wpad` (in real space it pads to 2*ldim and needs the maps of that box), the `*_ctf_flip` kernels, `ft_map_ctf_kernel` | THROW_HARD inside a region; `apply_ctf` stops on another box (`ft_maps_match`; `prepimg4align_cart` checks by `ft_map_get_farray_shape`), the `*_ctf_flip` kernels do not check |
 | polarizer geometry | `memoize4polarize(pdim)` (KB alpha 1, unpadded image; kept for corrmat, `strategy2D_utils`, graphene subtraction), `memoize4polarize_oversamp(pdim)` (KBALPHA, image padded by OSMPL_PAD_FAC, result times pf^2) | `polarize`, `polarize_oversamp` (given the caller's `pdim`) | THROW_HARD inside a region; the readers stop unless box, `pdim` and mode match (`polar_memo_valid`); one geometry per process |
 | per-thread work images | `construct_thread_safe_tmp_imgs(nthr)` | `calc_shiftcen_serial` (index `omp_get_thread_num()+1`) | THROW_HARD inside a region; a box mismatch stops, an index beyond nthr does not |
-| ft_expanded transfer matrix | `ftexp_transfmat_init(img, lp)` | `ft_expanded%shift`, the shift-search costs | none |
 
 `unmemoize_mask_coords` and `unmemoize_powspec_coords` free the first two (testers leave no state).
 
@@ -95,10 +94,36 @@ pdim = [pftsz, kfrom, kto]. Rotation i = 1..pftsz at angle (i-1)*pi/pftsz; sampl
   filters; per-thread images are made with `wthreads=.false.` (`alloc_imgarr` defaults to it). Some
   methods open a region whatever the flag (`shift`, `fproject`, `add_workshare`).
 - Variants for use inside a parallel loop: `shift2Dserial`, `rtsq_serial`, `fproject_serial`,
-  `apply_filter_serial`, `insert_lowres_serial`, `calc_shiftcen_serial`, `corr_unnorm_serial`
-  (ft_expanded). The other methods open their own parallel region.
+  `apply_filter_serial`, `insert_lowres_serial`, `calc_shiftcen_serial`. The other methods open
+  their own parallel region.
 - Copy policy (`test_copy_and_inplace_threading`): `copy` and `=` clone the source's `wthreads`;
   `copy_fast`, `pad_mirr`, `real_space_filter`, `upsample_square_background` keep the receiver's.
+
+## Stack kernels
+
+Public procedures of `simple_image` on arrays, the image index last, with no `image` object: a movie's
+frames, its patches' windows or a micrograph's tiles as one array (`motion/simple_movie_stack.f90`,
+`motion/simple_motion_align_batch.f90`, `ctf/simple_ctf_estimate_fit.f90`). A half spectrum is
+`(n1/2+1, n2)`, as an image's `cmat`. Call them outside a parallel region: the transforms plan per call
+inside the unnamed `omp critical`, and every kernel opens its own region. Each transform is taken on
+one thread's plan, so the bits do not depend on the team.
+
+- `fft_crop_frames(frames, cstack)`: the half spectra of images in real space, cropped in Fourier space
+  to `cstack`'s size, each as `fft` then `clip` leave an image (origin at the centre pixel, divided by
+  the pixel count). Even sizes (THROW_HARD).
+- `ifft_stack(cstack, rstack)`: back to real space as `ifft` leaves an image (not scaled, origin at the
+  centre pixel); the spectra are kept. Even sizes (THROW_HARD).
+- `fft_noshift_stack(rstack, cstack)`, `ifft_noshift_stack(cstack, rstack, live)`: as `fft_noshift`
+  (origin at the first pixel, divided by the pixel count) and its inverse (not scaled; only the `live`
+  images are transformed, and their spectra are destroyed).
+- `shift_stack(ldim, shvecs, cstack)`: image i moved as `shift2Dserial` moves an image,
+  out(x) = in(x + shvecs(:,i)).
+- `dose_weight_stack(ldim, smpd, total_dose, voltage, cstack)`: the exposure filter of
+  `apply_dose_weighing`'s mode GG, each frame's dose `total_dose` over their number; both take the
+  weights from `gg_dose_weights`.
+- `warp_stack_and_sum(frames, weights, ..., poly_coeffs, mic)`: the frames in real space warped by the
+  polynomial model of local motion with bilinear interpolation, weighted and summed in their order.
+- `dampen_central_cross(spec(:,:))`: the array form of `dampen_pspec_central_cross`, which calls it.
 
 ## Smaller contracts
 
@@ -110,4 +135,3 @@ pdim = [pftsz, kfrom, kto]. Rotation i = 1..pftsz at angle (i-1)*pi/pftsz; sampl
   `read_global` kills it when the spectra change.
 - `wave_field`: its own buffer and plans, FFT order (no centre swap, no `ft` flag); one field per thread,
   never copied (intrinsic assignment aliases the buffer). Scales: `wave_model_policy.md` section 3.1.
-- `ft_expanded%shift(shvec, self_out)` writes the shifted copy into `self_out`; there is no in-place form.
