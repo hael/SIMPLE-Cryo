@@ -6,7 +6,7 @@ use simple_syslib,               only: del_file
 use simple_type_defs,            only: UNIFORM_CRIT
 use simple_parameters,           only: parameters
 use simple_motion_patched,       only: motion_patched
-use simple_motion_correct_utils, only: apply_patch_poly, pix2polycoords
+use simple_motion_correct_utils, only: apply_patch_poly, pix2polycoords, fit_patch_poly
 use simple_rnd,                  only: rnd_scope_key, RND_PROG_MOTION, RND_PASS_PATCH
 use simple_test_motion_fixture,  only: motion_scene, planted_field
 use simple_test_utils,           only: assert_true
@@ -23,6 +23,7 @@ contains
     subroutine run_all_motion_patched_tests()
         write(*,'(A)') '**** running all motion patch tests ****'
         call test_planted_field()
+        call test_fit_with_wrong_shifts()
     end subroutine run_all_motion_patched_tests
 
     ! A scene seen through a planted field of all 18 terms on both axes, on a grid of 4 x 3 patches of a
@@ -102,5 +103,54 @@ contains
         call del_file('test_planted_field_shifts.eps')
         call del_file('test_planted_field_shifts.pdf')
     end subroutine test_planted_field
+
+    ! Shifts of a planted field on 6 x 5 patches and 24 frames, each patch off by a constant of its own, its shift in
+    ! the reference frame wrong, and one shift in seven wrong by many pixels: the fit gives the field all the same,
+    ! about any reference frame, and counts the wrong shifts in its RMSD
+    subroutine test_fit_with_wrong_shifts()
+        integer,  parameter :: NX = 6, NY = 5, NF = 24, REFS(2) = [12,1]
+        real(dp), parameter :: CX(18) = [ 0.05_dp,  0.004_dp, -0.0003_dp,  0.12_dp, -0.006_dp, 0.0002_dp, -0.10_dp, 0.003_dp, 0._dp, &
+            &-0.08_dp, 0.002_dp, 0.0001_dp,  0.06_dp, -0.002_dp, 0._dp,  0.09_dp, -0.001_dp, 0._dp]
+        real(dp), parameter :: CY(18) = [-0.04_dp,  0.002_dp,  0.0002_dp, -0.07_dp,  0.004_dp, 0._dp,  0.05_dp, -0.003_dp, 0.0001_dp, &
+            & 0.11_dp, -0.005_dp, 0._dp, -0.09_dp, 0.003_dp, 0._dp, -0.06_dp, 0.002_dp, 0.0001_dp]
+        real,     parameter :: WRONG = 8.
+        real(dp) :: x(NX*NY), y(NX*NY), coeffs(18,2), t, truth(2)
+        real     :: shifts(NF,2,NX*NY), rmsd(2), err
+        integer  :: i, j, ip, iframe, iref, nwrong
+        write(*,'(A)') 'test_fit_with_wrong_shifts'
+        nwrong = 0
+        do j = 1,NY
+            do i = 1,NX
+                ip    = (j-1)*NX + i
+                x(ip) = (real(i,dp)-0.5_dp)/real(NX,dp) - 0.5_dp
+                y(ip) = (real(j,dp)-0.5_dp)/real(NY,dp) - 0.5_dp
+                do iframe = 1,NF
+                    t = real(iframe-REFS(1),dp)
+                    shifts(iframe,1,ip) = real(planted_field(CX, x(ip), y(ip), t)) + 0.5*real(mod(ip,3)-1)
+                    shifts(iframe,2,ip) = real(planted_field(CY, x(ip), y(ip), t)) - 0.7*real(mod(ip,4)-1)
+                    if( mod(5*iframe+3*ip,7) == 0 .or. iframe == REFS(1) )then
+                        nwrong = nwrong + 1
+                        shifts(iframe,:,ip) = shifts(iframe,:,ip) + WRONG*[real(1-2*mod(iframe+ip,2)), real(1-2*mod(iframe/2+ip,2))]
+                    endif
+                enddo
+            enddo
+        enddo
+        do iref = 1,size(REFS)
+            call fit_patch_poly(x, y, REFS(iref), shifts, coeffs, rmsd)
+            err = 0.
+            do ip = 1,NX*NY
+                do iframe = 1,NF
+                    t        = real(iframe-REFS(1),dp)
+                    truth(1) = planted_field(CX, x(ip), y(ip), t) - planted_field(CX, x(ip), y(ip), real(REFS(iref)-REFS(1),dp))
+                    truth(2) = planted_field(CY, x(ip), y(ip), t) - planted_field(CY, x(ip), y(ip), real(REFS(iref)-REFS(1),dp))
+                    t        = real(iframe-REFS(iref),dp)
+                    err      = max(err, abs(apply_patch_poly(coeffs(:,1), x(ip), y(ip), t) - real(truth(1))), &
+                        &abs(apply_patch_poly(coeffs(:,2), x(ip), y(ip), t) - real(truth(2))))
+                enddo
+            enddo
+            call assert_true(err < 1.e-4, 'wrong shifts and the patches'' offsets do not reach the fitted field')
+            call assert_true(all(abs(rmsd - WRONG*sqrt(real(nwrong)/real(NF*NX*NY))) < 1.e-3), 'the fit''s RMSD counts the wrong shifts')
+        enddo
+    end subroutine test_fit_with_wrong_shifts
 
 end module simple_motion_patched_tester

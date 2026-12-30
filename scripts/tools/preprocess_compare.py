@@ -13,6 +13,7 @@ from itertools import combinations, product
 import json
 import math
 from pathlib import Path
+from statistics import median
 import struct
 import sys
 
@@ -59,18 +60,18 @@ def orthogonalize(rows, targets):
 
 
 @lru_cache(maxsize=8)
-def basis(n, ref, coords):
+def anchored_basis(n, ref, coords):
     temporal = [(t, t*t, t*t*t) for t in ((i + 1 - ref)/n for i in range(n))]
     patches = [space(x, y) for x, y in coords]
     return (orthogonalize(temporal, temporal),
             orthogonalize(patches, patches + [space(x, y) for x, y in GRID]))
 
 
-def refit(n, ref, coords, offsets):
+def anchored_refit(n, ref, coords, offsets):
     """Fit the separable space/time basis independently of SIMPLE's SVD."""
     if not 1 <= ref <= n or len(offsets) != n * len(coords):
         raise ValueError('invalid motion reference or offset count')
-    (qt, pt), (qs, ps) = basis(n, ref, coords)
+    (qt, pt), (qs, ps) = anchored_basis(n, ref, coords)
     rows = [offsets[i:i+n] for i in range(0, len(offsets), n)]
     if any(row[0] != 0 for row in rows):
         raise ValueError('saved offsets must be relative to frame one')
@@ -83,6 +84,95 @@ def refit(n, ref, coords, offsets):
         fits.append([dot(k, t) for k in pt])
     residual = math.fsum((a-b)**2 for r, s in zip(targets, fits) for a, b in zip(r, s))
     return [v for row in fits[len(coords):] for v in row], math.sqrt(residual/len(offsets))
+
+
+@lru_cache(maxsize=8)
+def basis(n, coords):
+    # Include the intercept in the orthogonalization, then project it out.
+    time = [(1., t, t*t, t*t*t) for t in (i/n for i in range(n))]
+    patches = [space(x, y) for x, y in coords]
+    qt = orthogonalize(time, time)[0][1:]
+    ps = orthogonalize(patches, patches + [space(x, y) for x, y in GRID])[1]
+    return qt, ps
+
+
+def refit(n, ref, coords, offsets):
+    """Fit the two axes together, with one offset per patch and a common rejection mask."""
+    count = n * len(coords)
+    if not 1 <= ref <= n or len(offsets) != 2 or any(len(row) != count for row in offsets):
+        raise ValueError('invalid motion reference or offset count')
+    if any(any(row[::n]) for row in offsets):
+        raise ValueError('saved offsets must be relative to frame one')
+    qt, ps = basis(n, coords)
+    inputs = [[row[i:i+n] for i in range(0, count, n)] for row in offsets]
+    frames = list(range(n))
+    keep = [frames] * len(coords)
+    for _ in range(20):
+        # Compress each patch to the three time columns and two targets, centred on the retained frames.
+        gram = [[0.] * 18 for _ in range(18)]
+        rhs = [[0.] * 18 for _ in range(2)]
+        for p, use in enumerate(keep):
+            if not use:
+                continue
+            columns = []
+            for col in qt:
+                avg = math.fsum(col[i] for i in use) / len(use)
+                columns.append([col[i] - avg for i in use])
+            for j, a in enumerate(columns):
+                for k, b in enumerate(columns):
+                    scale = dot(a, b)
+                    for u, x in enumerate(ps[p]):
+                        row = gram[6*j+u]
+                        for v, y in enumerate(ps[p]):
+                            row[6*k+v] += x*y*scale
+                for data, r in zip(inputs, rhs):
+                    val = dot(a, (data[p][i] for i in use))
+                    for u, x in enumerate(ps[p]):
+                        r[6*j+u] += x*val
+        # Solve by QR in the orthonormal basis of the complete grid.
+        ident = [[float(i == j) for j in range(18)] for i in range(18)]
+        q, inv_r = orthogonalize(gram, ident)
+        fields, errors = [], []
+        for data, r in zip(inputs, rhs):
+            z = [dot(col, r) for col in q]
+            c = [dot(row, z) for row in inv_r]
+            fitted, residual = [], []
+            for p, loc in enumerate(ps):
+                a, b, d = [dot(loc, c[k:k+6]) for k in (0, 6, 12)]
+                y = [a*u + b*v + d*w for u, v, w in zip(*qt)]
+                if p < len(coords):
+                    e = [u-v for u, v in zip(data[p], y)]
+                    use = keep[p] or frames
+                    avg = math.fsum(e[i] for i in use) / len(use)
+                    residual.extend(v-avg for v in e)
+                else:
+                    fitted.append(y)
+            fields.append(fitted)
+            errors.append(residual)
+        lengths = [math.hypot(u, v) for u, v in zip(*errors)]
+        cutoff = 4 * max(.01, median(lengths)/1.17741)
+        mask = [[i for i in frames if lengths[p*n+i] <= cutoff] for p in range(len(coords))]
+        if mask == keep:
+            break
+        keep = mask
+
+    def at(frame):
+        return [[v-y[frame-1] for y in axis for v in y] for axis in fields]
+
+    return at(1), at(ref), [math.sqrt(dot(e, e) / count) for e in errors]
+
+
+def checked_refit(n, ref, coords, offsets, saved):
+    """The format has no fit version. Verify the same rule for both axes before using its live field."""
+    first, live, residuals = refit(n, ref, coords, offsets)
+    if max_delta(saved, first[0] + first[1]) < EXPORT_TOL:
+        return live[0] + live[1], residuals
+    # Archived baselines used each patch's measurement in the reference frame as its origin.
+    old = [anchored_refit(n, 1, coords, axis)[0] for axis in offsets]
+    if max_delta(saved, old[0] + old[1]) >= EXPORT_TOL:
+        raise ValueError('stored polynomial disagrees with frame-one refit')
+    live, residuals = zip(*(anchored_refit(n, ref, coords, axis) for axis in offsets))
+    return live[0] + live[1], residuals
 
 
 def exported(n, coeff):
@@ -158,19 +248,11 @@ def model(path, motion):
         xy = take('{}f'.format(2*count))
         coords = tuple(((u-1)/(x-1)-.5, (v-1)/(y-1)-.5) for u, v in zip(xy[:count], xy[count:]))
         coeff = take('36d')
-        for axis in range(2):
-            offsets = take('{}f'.format(n*count))
-            if not accepted:
-                continue
-            raw.extend(offsets)
-            stored = exported(n, coeff[axis*18:(axis+1)*18])
-            first, _ = refit(n, 1, coords, offsets)
-            if max_delta(stored, first) >= EXPORT_TOL:
-                raise ValueError('stored polynomial disagrees with frame-one refit')
-            live, residuals[axis] = refit(n, ref, coords, offsets)
-            start = axis * len(live)
-            local[start:start+len(live)] = live
-            saved[start:start+len(live)] = stored
+        offsets = [take('{}f'.format(n*count)) for _ in range(2)]
+        if accepted:
+            raw = offsets[0] + offsets[1]
+            saved = exported(n, coeff[:18]) + exported(n, coeff[18:])
+            local, residuals = checked_refit(n, ref, coords, offsets, saved)
     defects, = take('i')
     if defects < 0 or pos + 8*defects != len(data):
         raise ValueError('invalid motion model trailer')

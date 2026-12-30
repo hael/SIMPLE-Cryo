@@ -230,13 +230,26 @@ patch size of 200 scaled pixels, with FFT-friendly patch dimensions. Explicit
 patch counts and small or single-axis grids need geometry and fit-validity
 checks; allocating patch arrays alone is not evidence of a usable model.
 
-Fit X and Y independently by SVD using the same 18-term basis. For each spatial
+Solve X and Y by SVD with a shared rejection mask and the same 18-term basis. For each spatial
 monomial in the order `1, x, x^2, y, y^2, x*y`, store coefficients for
 `t, t^2, t^3` consecutively. Spatial coordinates use
 `pix2polycoords(p, N) = (p - 1) / (N - 1) - 0.5`, with the corresponding X or Y
 dimension; time is the frame index minus the fit's reference frame. Preserve
 the absence of a constant temporal term and the zero displacement at that
 reference.
+
+Use `fit_patch_poly` for warping, first-frame export and extraction. Give each
+patch a free two-dimensional offset. Centre the time columns and the measured
+shifts over its retained frames to eliminate that offset. Only the polynomial
+contributes to the warp. Keep the original measured offsets in the model.
+
+Start with all observations. After each fit, keep a shift on both axes if its
+residual length is at most four times the larger of 0.01 scaled pixels and
+the median length over all observations divided by 1.17741. Reconsider excluded
+shifts each round. A patch with no retained frames contributes nothing to the
+solve and uses its full-track mean residual for this check. Stop at a stable
+mask or after 20 fits. Compute each RMSD over **all** residuals of the last
+fit, including excluded shifts, after removing the patch offsets.
 
 With `mcpatch_thres=yes`, both per-axis fit RMSDs must be strictly below the
 acceptance threshold: 4 scaled pixels for `simple`, or 5 for `first`/`relion`.
@@ -446,7 +459,8 @@ must cover the relevant contracts:
   `unit_motion`: the kernels against double-precision oracles, planted tracks of
   a scene in closed form, a frame that has to move once its neighbours have).
 - Known local coefficients on a non-square grid and a non-first working
-  reference (`motion patches`); first-frame STAR export and scaled/original
+  reference, including corrupt shifts in the reference frame and their
+  contribution to RMSD (`motion patches`); first-frame STAR export and scaled/original
   pixel conversion.
 - Non-unit `binning` for both offset axes and polynomial coefficients;
   unchanged binary values before/after STAR export and no consumer-side

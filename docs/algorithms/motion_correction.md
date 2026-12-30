@@ -110,17 +110,29 @@ u_d(x,y,t) &= \sum_{k=1}^{18} c_{d,k}\phi_k(x,y,t),\\
 \end{aligned}
 $$
 
-in normalized patch coordinates with `t` measured from the fixed frame, so
-that $u=0$ there by construction. The coefficients are the least-squares
-solution (by SVD) against the measured patch trajectories. Quadratic in space
-captures the dome-like doming of the support film under the beam; cubic in
-time captures the fast initial burst and slow later drift. This is the
-MotionCor2 model (Zheng et al., Nature Methods 14, 331 (2017)).
+in normalized patch coordinates with $t$ measured from the fixed frame, so
+that $u=0$ there by construction. The spatial terms describe the doming of the
+support film under the beam. The time terms capture fast initial motion and
+slower drift. This is the MotionCor2 model (Zheng et al., Nature Methods 14,
+331 (2017)).
+
+A poor shift measurement in the fixed frame can bias an entire patch track.
+To avoid that bias, the least-squares fit gives each patch a free offset
+$b_p$ and fits the measured shifts to $b_p+u(x_p,y_p,t)$. Only $u$ moves
+the image. The offset absorbs the arbitrary origin of the measured track.
+
+The first fit uses every shift. Each subsequent fit uses shifts whose
+two-dimensional residual length is at most $4\sigma$, with
+$\sigma=\max(0.01,\mathrm{median}(\lVert r\rVert)/1.17741)$ in scaled pixels.
+The divisor converts the median radius to the per-axis standard deviation
+for isotropic Gaussian errors. Both coordinates of a shift enter or leave
+together. The fit stops when the selection stabilizes or after 20 fits.
 
 ## Model acceptance
 
-The fit is judged by the root-mean-square deviation between fitted and
-measured patch shifts, per axis, over all frames and patches. Both axes must
+The acceptance test uses the root-mean-square residual on each axis after
+removing the fitted patch offsets. It counts every shift, including those
+excluded from the fit. Both axes must
 be below 4 pixels (5 under the RELION convention). If not, the patch grid is
 halved in each direction and the fit retried once; if it still fails, the
 local model is discarded and the global translation alone is applied. A
@@ -156,5 +168,6 @@ order, filter and then warp, is part of the definition of the micrograph.
   with its kernels on rows in `src/main/motion/simple_motion_align_batch_kernels.f90`; the
   Levenberg-Marquardt engine: `src/utils/math/simple_lm_solver.f90`.
 - Patch trajectories and deformation model: `src/main/motion/simple_motion_patched.f90`.
+- Shared fit for correction, export and extraction: `src/main/motion/simple_motion_correct_utils.f90`.
 - Frame weights: `src/utils/math/simple_stat.f90`; dose weighting:
   `src/main/image/simple_image_ops.f90`.

@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+from itertools import product
 import math
 from pathlib import Path
 import os
@@ -182,13 +183,34 @@ class Products(unittest.TestCase):
                 t = i + 1 - ref
                 return (2+3*x+7*y*y)*t + (y-2*x*y)*t**2 + (.5*x*x-y)*t**3
             offsets = [truth(p, i) - truth(p, 0) for p in coords for i in range(n)]
-            out, err = compare.refit(n, ref, coords, offsets)
-            self.assertLess(err, 1.e-10)
+            first, live, err = compare.refit(n, ref, coords, [offsets, offsets])
             expected = [truth(p, i) for p in compare.GRID for i in range(n)]
-            self.assertLess(compare.max_delta(out, expected), 1.e-10)
+            for axis in range(2):
+                self.assertLess(err[axis], 1.e-10)
+                self.assertLess(compare.max_delta(live[axis], expected), 1.e-10)
+                self.assertEqual(first[axis][::n], [0.] * len(compare.GRID))
         offsets[0] = 3
         with self.assertRaises(ValueError):
-            compare.refit(n, 1, coords, offsets)
+            compare.refit(n, 1, coords, [offsets, offsets])
+
+    def test_motion_rejection(self):
+        n, ref = 17, 9
+        coords = tuple(product((-.4, 0., .4), repeat=2))
+        # A bad measurement in the fixed frame. Only X is large, so Y tests the shared mask.
+        def samples(error):
+            return [i + (error if i == ref-1 else 0.) for _ in coords for i in range(n)]
+        offsets = [samples(12.), samples(.025)]
+        saved = list(range(n)) * (2 * len(compare.GRID))
+        live, rms = compare.checked_refit(n, ref, coords, offsets, saved)
+        expected = [i+1-ref for _ in range(2 * len(compare.GRID)) for i in range(n)]
+        self.assertLess(compare.max_delta(live, expected), 1.e-10)
+        for value, error in zip(rms, (12., .025)):
+            self.assertAlmostEqual(value, error / math.sqrt(n))
+        old = [compare.anchored_refit(n, 1, coords, axis)[0] for axis in offsets]
+        legacy, _ = compare.checked_refit(n, 1, coords, offsets, old[0] + old[1])
+        self.assertEqual(legacy, old[0] + old[1])
+        with self.assertRaises(ValueError):
+            compare.checked_refit(n, ref, coords, offsets, old[0] + saved[len(old[0]):])
 
     def test_pixels(self):
         with tempfile.TemporaryDirectory() as folder:

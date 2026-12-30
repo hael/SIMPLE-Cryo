@@ -5,7 +5,7 @@ use simple_image,       only: image
 use simple_eer_factory, only: eer_decoder
 implicit none
 
-public :: correct_gain, flip_gain, calc_eer_fraction, pix2polycoords, patch_poly, apply_patch_poly
+public :: correct_gain, flip_gain, calc_eer_fraction, pix2polycoords, patch_poly, apply_patch_poly, fit_patch_poly
 public :: eer_scale_movie_convention, motion_align_weights, motion_align_row_weights, shifts_rmsd
 private
 #include "simple_local_flags.inc"
@@ -77,6 +77,145 @@ contains
         res = res + c(16) * t * xy + c(17) * t2 * xy + c(18) * t3 * xy
         res_sp = real(res)
     end function apply_patch_poly
+
+    ! The local-motion polynomial of the patches' measured shifts (frame, axis, patch), the patches at the
+    ! normalized coordinates x and y, time counted from ref_frame, where the polynomial is zero. A patch's shifts
+    ! are known up to a constant, so each patch has a free offset: no single frame's error moves its track.
+    subroutine fit_patch_poly( x, y, ref_frame, shifts, coeffs, rmsd )
+        use simple_linalg, only: svbksb
+        real(dp), intent(in)  :: x(:), y(:)
+        integer,  intent(in)  :: ref_frame
+        real,     intent(in)  :: shifts(:,:,:)
+        real(dp), intent(out) :: coeffs(18,2)
+        real,     intent(out) :: rmsd(2) ! over all shifts, the rejected ones included
+        integer,  parameter :: MAXITS      = 20         ! rounds of rejection
+        real(dp), parameter :: NSIGMAS_REJ = 4._dp      ! a shift further than this from the fit is left out
+        real(dp), parameter :: SIGMA_MIN   = 1.e-2_dp   ! in pixels: shifts that fit closer than this are all kept
+        real(dp), parameter :: MEDIAN2D    = 1.17741_dp ! median length of a 2D normal vector over its sigma
+        real(dp), parameter :: SVTOL       = 1.e-10_dp
+        real(dp) :: t(3,size(shifts,1)), spatial(6,size(x)), res(size(shifts,1),2,size(x)), dist(size(shifts,1),size(x))
+        real(dp) :: amat(18,18), rhs(18,2), scales(18), v(18,18), w(18), step(18), tscale
+        integer  :: iter, istep, iframe, ip, axis, nframes, npatches
+        logical  :: keep(size(shifts,1),size(x)), keep_prev(size(shifts,1),size(x))
+        nframes  = size(shifts,1)
+        npatches = size(x)
+        ! the time in units of the movie's length keeps the three powers of one size
+        tscale   = real(nframes,dp)
+        do iframe = 1,nframes
+            t(1,iframe) = real(iframe-ref_frame,dp) / tscale
+        enddo
+        t(2,:) = t(1,:)**2
+        t(3,:) = t(1,:)**3
+        do ip = 1,npatches
+            spatial(:,ip) = [1._dp, x(ip), x(ip)**2, y(ip), y(ip)**2, x(ip)*y(ip)]
+        enddo
+        keep = .true.
+        do iter = 1,MAXITS
+            call normal_matrix
+            ! two steps: the second takes out the rounding error of the first
+            coeffs = 0._dp
+            do istep = 1,2
+                call residuals
+                call right_sides
+                do axis = 1,2
+                    call svbksb(amat, w, v, rhs(:,axis)*scales, step)
+                    coeffs(:,axis) = coeffs(:,axis) + step*scales
+                enddo
+            enddo
+            call residuals
+            dist      = sqrt(res(:,1,:)**2 + res(:,2,:)**2)
+            keep_prev = keep
+            keep      = dist <= NSIGMAS_REJ * max(SIGMA_MIN, median(reshape(dist, [nframes*npatches])) / MEDIAN2D)
+            if( all(keep .eqv. keep_prev) ) exit
+        enddo
+        rmsd(1) = real(sqrt(sum(res(:,1,:)**2) / real(nframes*npatches,dp)))
+        rmsd(2) = real(sqrt(sum(res(:,2,:)**2) / real(nframes*npatches,dp)))
+        ! back to time in frames
+        do iter = 1,16,3
+            coeffs(iter,  :) = coeffs(iter,  :) / tscale
+            coeffs(iter+1,:) = coeffs(iter+1,:) / tscale**2
+            coeffs(iter+2,:) = coeffs(iter+2,:) / tscale**3
+        enddo
+
+    contains
+
+        ! The least-squares matrix of the kept shifts, a patch's offset taken out by centring its times. The basis
+        ! is a product of space and time, so a patch adds a 3 x 3 matrix times its spatial terms' products.
+        subroutine normal_matrix
+            real(dp) :: tc(3,nframes), m(3,3)
+            integer  :: i, j, k
+            amat = 0._dp
+            do ip = 1,npatches
+                tc = centred_times(ip)
+                do i = 1,3
+                    do j = 1,3
+                        m(i,j) = sum(tc(i,:)*tc(j,:), mask=keep(:,ip))
+                    enddo
+                enddo
+                do j = 1,6
+                    do i = 1,6
+                        amat(3*i-2:3*i,3*j-2:3*j) = amat(3*i-2:3*i,3*j-2:3*j) + spatial(i,ip)*spatial(j,ip)*m
+                    enddo
+                enddo
+            enddo
+            scales = 0._dp
+            do k = 1,18
+                if( amat(k,k) > 0._dp ) scales(k) = 1._dp / sqrt(amat(k,k))
+            enddo
+            do k = 1,18
+                amat(:,k) = amat(:,k) * scales * scales(k)
+            enddo
+            call svdcmp(amat, w, v)
+            ! terms the patches cannot tell apart, as on a grid of two patches
+            where( w < SVTOL*maxval(w) ) w = 0._dp
+        end subroutine normal_matrix
+
+        subroutine right_sides
+            real(dp) :: tc(3,nframes), b
+            integer  :: i, j
+            rhs = 0._dp
+            do ip = 1,npatches
+                tc = centred_times(ip)
+                do axis = 1,2
+                    do j = 1,3
+                        b = sum(tc(j,:)*res(:,axis,ip), mask=keep(:,ip))
+                        do i = 1,6
+                            rhs(3*(i-1)+j,axis) = rhs(3*(i-1)+j,axis) + spatial(i,ip)*b
+                        enddo
+                    enddo
+                enddo
+            enddo
+        end subroutine right_sides
+
+        ! the shifts less the polynomial and the patches' offsets, the means over their kept frames
+        subroutine residuals
+            real(dp) :: ct(3)
+            integer  :: j
+            do ip = 1,npatches
+                do axis = 1,2
+                    do j = 1,3
+                        ct(j) = sum(coeffs(j:15+j:3,axis)*spatial(:,ip))
+                    enddo
+                    res(:,axis,ip) = real(shifts(:,axis,ip),dp) - (ct(1)*t(1,:) + ct(2)*t(2,:) + ct(3)*t(3,:))
+                    if( any(keep(:,ip)) )then
+                        res(:,axis,ip) = res(:,axis,ip) - sum(res(:,axis,ip), mask=keep(:,ip)) / real(count(keep(:,ip)),dp)
+                    else
+                        res(:,axis,ip) = res(:,axis,ip) - sum(res(:,axis,ip)) / real(nframes,dp)
+                    endif
+                enddo
+            enddo
+        end subroutine residuals
+
+        function centred_times( jp ) result( tc )
+            integer, intent(in) :: jp
+            real(dp) :: tc(3,nframes)
+            integer  :: j
+            do j = 1,3
+                tc(j,:) = t(j,:) - sum(t(j,:), mask=keep(:,jp)) / real(max(1,count(keep(:,jp))),dp)
+            enddo
+        end function centred_times
+
+    end subroutine fit_patch_poly
 
     ! gain correction, calculate image sum and identify outliers
     subroutine correct_gain( frames_here, gainref_fname, gainimg, eerdecoder, frames_range, flipgain )

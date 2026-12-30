@@ -4,7 +4,7 @@ use simple_core_module_api
 use simple_parameters,           only: parameters
 use simple_image,                only: warp_stack_and_sum
 use simple_motion_align_batch,   only: motion_align_batch, NALIGN_STEPS, NALIGN_COUNTS
-use simple_motion_correct_utils, only: pix2polycoords, patch_poly, apply_patch_poly
+use simple_motion_correct_utils, only: pix2polycoords, apply_patch_poly, fit_patch_poly
 use simple_rnd,                  only: rnd_key
 use CPlot2D_wrapper_module
 implicit none
@@ -60,6 +60,7 @@ type :: motion_patched
     ! Generic routine
     procedure, private                  :: set_size_frames_ref
     procedure, private                  :: fit_polynomial
+    procedure, private                  :: fit_about
     procedure, private                  :: get_local_shift
     procedure, private                  :: plot_shifts
     procedure                           :: set_frameweights
@@ -223,45 +224,32 @@ contains
 
     subroutine fit_polynomial( self )
         class(motion_patched), intent(inout) :: self
-        real(dp) :: yx(self%nframes*self%npatch(1)*self%npatch(2))  ! along x
-        real(dp) :: yy(self%nframes*self%npatch(1)*self%npatch(2))  ! along y
-        real(dp) :: x(3,self%nframes*self%npatch(1)*self%npatch(2)) ! x,y,t
-        real(dp) :: sig(self%nframes*self%npatch(1)*self%npatch(2))
-        real(dp) :: v(PATCH_PDIM,PATCH_PDIM), w(PATCH_PDIM), chisq
-        real     :: fitted_shift(2)
-        integer  :: idx, iframe, i, j
-        ! fitting
-        sig = 1.d0
-        idx = 0
-        do iframe = 1, self%nframes
-            do i = 1, self%npatch(1)
-                do j = 1, self%npatch(2)
-                    idx     = idx+1
-                    yx(idx) = real(self%shifts_patches_for_fit(1,iframe,i,j),dp)
-                    yy(idx) = real(self%shifts_patches_for_fit(2,iframe,i,j),dp)
-                    x(1,idx) = pix2polycoords(real(self%patch_centers(i,j,1),dp), self%ldim(1))
-                    x(2,idx) = pix2polycoords(real(self%patch_centers(i,j,2),dp), self%ldim(2))
-                    x(3,idx) = real(iframe-self%fixed_frame,dp)
-                end do
-            end do
-        end do
-        call svd_multifit(x,yx,sig,self%poly_coeffs(:,1),v,w,chisq,patch_poly)
-        call svd_multifit(x,yy,sig,self%poly_coeffs(:,2),v,w,chisq,patch_poly)
-        ! goodness of fit
-        idx = 0
-        self%polyfit_rmsd = 0.
-        do iframe = 1,self%nframes
-            do i = 1,self%npatch(1)
-                do j = 1,self%npatch(2)
-                    idx = idx+1
-                    call self%get_local_shift(iframe, self%patch_centers(i,j,1),self%patch_centers(i,j,2),fitted_shift)
-                    self%polyfit_rmsd(1) = self%polyfit_rmsd(1) + real((fitted_shift(1)-yx(idx))**2.)
-                    self%polyfit_rmsd(2) = self%polyfit_rmsd(2) + real((fitted_shift(2)-yy(idx))**2.)
-                end do
-            end do
-        end do
-        self%polyfit_rmsd = sqrt(self%polyfit_rmsd/real(self%nframes*self%npatch(1)*self%npatch(2)))
+        real(dp) :: coeffs(PATCH_PDIM,2)
+        real     :: rmsd(2)
+        call self%fit_about(self%fixed_frame, coeffs, rmsd)
+        self%poly_coeffs = coeffs
+        self%polyfit_rmsd = rmsd
     end subroutine fit_polynomial
+
+    ! the polynomial of the patches' shifts that is zero at frame ref_frame
+    subroutine fit_about( self, ref_frame, coeffs, rmsd )
+        class(motion_patched), intent(in)  :: self
+        integer,               intent(in)  :: ref_frame
+        real(dp),              intent(out) :: coeffs(PATCH_PDIM,2)
+        real,                  intent(out) :: rmsd(2)
+        real(dp) :: x(product(self%npatch)), y(product(self%npatch))
+        real     :: shifts(self%nframes,2,product(self%npatch))
+        integer  :: i, j, ip
+        do j = 1,self%npatch(2)
+            do i = 1,self%npatch(1)
+                ip             = (j-1)*self%npatch(1) + i
+                x(ip)          = pix2polycoords(real(self%patch_centers(i,j,1),dp), self%ldim(1))
+                y(ip)          = pix2polycoords(real(self%patch_centers(i,j,2),dp), self%ldim(2))
+                shifts(:,:,ip) = transpose(self%shifts_patches_for_fit(:,:,i,j))
+            enddo
+        enddo
+        call fit_patch_poly(x, y, ref_frame, shifts, coeffs, rmsd)
+    end subroutine fit_about
 
     subroutine plot_shifts( self )
         class(motion_patched), intent(inout) :: self
@@ -365,40 +353,24 @@ contains
         endif
     end subroutine plot_shifts
 
-    ! produces shifts for 'polishing' close to relion 3 convention
+    ! STAR and the binary model use frame one as the origin of the local displacements.
     subroutine get_poly4star( self, polycoeffs, patch_shifts, patch_centers )
         class(motion_patched), intent(inout) :: self
         real(dp), allocatable, intent(inout) :: polycoeffs(:), patch_shifts(:,:,:,:), patch_centers(:,:,:)
-        real(dp) :: yx(self%nframes*self%npatch(1)*self%npatch(2))  ! along x
-        real(dp) :: yy(self%nframes*self%npatch(1)*self%npatch(2))  ! along y
-        real(dp) :: x(3,self%nframes*self%npatch(1)*self%npatch(2)) ! x,y,t
-        real(dp) :: sig(self%nframes*self%npatch(1)*self%npatch(2))
-        real(dp) :: v(PATCH_PDIM,PATCH_PDIM), w(PATCH_PDIM), chisq
-        integer  :: idx, iframe, i, j
+        real(dp) :: coeffs(PATCH_PDIM,2)
+        real     :: rmsd(2)
+        integer  :: iframe
         if( allocated(polycoeffs) )    deallocate(polycoeffs)
         if( allocated(patch_shifts) )  deallocate(patch_shifts)
         if( allocated(patch_centers) ) deallocate(patch_centers)
         allocate(polycoeffs(2*PATCH_PDIM),patch_shifts(2,self%nframes,self%npatch(1),self%npatch(2)),&
             &patch_centers(self%npatch(1),self%npatch(2),2),source=0.d0)
-        idx = 0
         do iframe = 1, self%nframes
-            do i = 1, self%npatch(1)
-                do j = 1, self%npatch(2)
-                    idx     = idx+1
-                    yx(idx) = real(self%shifts_patches_for_fit(1,iframe,i,j)-self%shifts_patches_for_fit(1,1,i,j),dp)
-                    yy(idx) = real(self%shifts_patches_for_fit(2,iframe,i,j)-self%shifts_patches_for_fit(2,1,i,j),dp)
-                    x(1,idx) = pix2polycoords(real(self%patch_centers(i,j,1),dp), self%ldim(1))
-                    x(2,idx) = pix2polycoords(real(self%patch_centers(i,j,2),dp), self%ldim(2))
-                    x(3,idx) = real(iframe-1,dp)
-                    patch_shifts(1,iframe,i,j) = yx(idx)
-                    patch_shifts(2,iframe,i,j) = yy(idx)
-                    patch_centers(i,j,:)       = real(self%patch_centers(i,j,:),dp)
-                end do
-            end do
+            patch_shifts(:,iframe,:,:) = real(self%shifts_patches_for_fit(:,iframe,:,:)-self%shifts_patches_for_fit(:,1,:,:),dp)
         end do
-        sig = 1.d0
-        call svd_multifit(x,yx,sig,polycoeffs(           1:  PATCH_PDIM),v,w,chisq,patch_poly)
-        call svd_multifit(x,yy,sig,polycoeffs(PATCH_PDIM+1:2*PATCH_PDIM),v,w,chisq,patch_poly)
+        patch_centers = real(self%patch_centers,dp)
+        call self%fit_about(1, coeffs, rmsd)
+        polycoeffs = [coeffs(:,1), coeffs(:,2)]
     end subroutine get_poly4star
 
     function get_polyfit_rmsd( self )result( rmsd )

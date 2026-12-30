@@ -200,7 +200,7 @@ contains
         real(dp), parameter :: GRID(NGRID)    = [-0.5_dp, 0.0_dp, 0.5_dp]
         real(dp), parameter :: COEFF_TOL      = 1.e-10_dp
         real,     parameter :: RMSD_TOL       = 32.0 * epsilon(1.0) ! single-precision evaluation/accumulation
-        real(dp), parameter :: RESIDUAL_SCALE = 1.0_dp / 65536.0_dp
+        real(dp), parameter :: RESIDUAL_SCALE = 1.0_dp / 1024.0_dp
         type(motion_model) :: model
         real(dp)           :: coeffs(3,6,2), expected(3,6,2), spatial(6), tau, delta, value(2)
         real(dp)           :: residual(NFRAMES_TEST), expected_rmsd
@@ -262,12 +262,11 @@ contains
                 &'refitting preserves the measured local offsets')
             call assert_int(1, model%fixed_frame, 'refitting leaves stored reference-frame metadata unchanged')
         enddo
-        ! Add a known residual orthogonal to t, t^2 and t^3 on t=-3,...,3.
-        ! sum(t^4)=196 and sum(t^6)=1588, so r=49*t^4-397*t^2 is orthogonal
-        ! to t^2; symmetry handles odd powers. r(0)=0 preserves re-referencing.
+        ! A residual orthogonal to 1, t, t^2 and t^3 on t=-3,...,3, the quartic of discrete orthogonal polynomials.
+        ! It is orthogonal to a constant too, because a patch's shifts are fitted up to an offset of its own.
         do iframe = 1,NFRAMES_TEST
             tau = real(iframe-REF_FRAMES(2),dp)
-            residual(iframe) = (49.0_dp*tau**4 - 397.0_dp*tau**2) * RESIDUAL_SCALE
+            residual(iframe) = (7.0_dp*tau**4 - 67.0_dp*tau**2 + 72.0_dp) / 12.0_dp * RESIDUAL_SCALE
             model%local_offsets_x(iframe,:,:) = local_x(iframe,:,:) + real(residual(iframe))
             model%local_offsets_y(iframe,:,:) = local_y(iframe,:,:) - real(2.0_dp*residual(iframe))
         enddo
@@ -276,7 +275,8 @@ contains
             &'orthogonal residuals leave the fitted X coefficients unchanged')
         call assert_true(all(abs(model%model_coeffs_y-reshape(expected(:,:,2),[18])) <= COEFF_TOL), &
             &'orthogonal residuals leave the fitted Y coefficients unchanged')
-        expected_rmsd = sqrt(2.0_dp*(348.0_dp**2+804.0_dp**2+396.0_dp**2)/7.0_dp) * RESIDUAL_SCALE
+        ! its values are 3, -7, 1, 6, 1, -7, 3
+        expected_rmsd = sqrt(22.0_dp) * RESIDUAL_SCALE
         call assert_real(real(expected_rmsd), model%rmsd_fit(1), RMSD_TOL, 'X fit RMSD matches the known residual')
         call assert_real(real(2.0_dp*expected_rmsd), model%rmsd_fit(2), RMSD_TOL, 'Y fit RMSD matches the known residual')
         call model%kill()

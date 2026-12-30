@@ -123,8 +123,8 @@ contains
         if( with_patches ) then
             select case(trim(params%mcconvention))
                 case('first','relion')
-                    ! the threshold is slighly increased because goodness of fit is always higher
-                    ! when calculated with reference to the first frame
+                    ! Preserve the first-frame convention's existing acceptance threshold.
+                    ! The free patch offsets let the fit use any frame as its origin.
                     fit_threshold = PATCH_FIT_THRESHOLD + 1.0
                 case DEFAULT
                     fit_threshold = PATCH_FIT_THRESHOLD
