@@ -374,8 +374,11 @@ contains
         class(cmdline),    intent(inout) :: cline_rec
         type(resource_plan) :: plan
         character(len=:), allocatable :: why
-        integer :: nthr_master, nstates_run
+        integer :: nthr_master, nstates_run, box
         logical :: l_absent, l_capped
+        ! the maps' box, not the fit's crop
+        box = params%box
+        if( params%rec_states_box > 0 ) box = params%rec_states_box
         nthr_master = params%nthr
         l_absent    = params%l_nthr_absent
         nstates_run = params%nstates
@@ -385,7 +388,7 @@ contains
         if( l_capped )then
             params%nthr = delivery_team(master_threads(params%ncpus))
             params%l_nthr_absent = .false.
-            call plan_children(params, plan)
+            call plan_children(params, plan, box)
             params%nthr = nthr_master
             params%l_nthr_absent = l_absent
             ! auto on the CPU: insertion bounds it there, and it takes every lane
@@ -393,7 +396,7 @@ contains
         endif
         if( .not. l_capped )then
             if( worker_nthr > 0 ) params%nthr = worker_nthr
-            call plan_children(params, plan)
+            call plan_children(params, plan, box)
         endif
         params%nthr    = nthr_master
         params%nstates = nstates_run

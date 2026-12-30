@@ -88,15 +88,16 @@ contains
         endif
     end subroutine add_rec_part
 
-    ! a reconstruct3D part: nptcls particles at the reconstruction grid with
+    ! a reconstruct3D part: nptcls particles at the reconstruction grid (box, smpd) with
     ! nthr threads, the insertion on the device with l_card
-    subroutine children_part_demand( params, nptcls, nthr, l_card, d )
+    subroutine children_part_demand( params, box, smpd, nptcls, nthr, l_card, d )
         class(parameters), intent(in)    :: params
-        integer,           intent(in)    :: nptcls, nthr
+        integer,           intent(in)    :: box, nptcls, nthr
+        real,              intent(in)    :: smpd
         logical,           intent(in)    :: l_card
         class(demand),     intent(inout) :: d
         call d%new('part')
-        call add_rec_part(params, params%box_crop, params%smpd_crop, nptcls, nthr, l_card, d)
+        call add_rec_part(params, box, smpd, nptcls, nthr, l_card, d)
     end subroutine children_part_demand
 
     ! A GPU part's terms on the matching device, on the widest band of the pass (from params%kfromto(1) to the
@@ -238,19 +239,21 @@ contains
         call survey%kill
     end subroutine plan_refine3D
 
-    ! Plan reconstruct3D after its command line has resolved the grid, including inside a workflow.
-    subroutine plan_children( params, plan )
+    ! Plan reconstruct3D after its command line has resolved the grid, including inside a workflow. A caller that
+    ! plans before that command line exists gives the reconstruction's box
+    subroutine plan_children( params, plan, box )
         use simple_node,          only: node, allowance
         use simple_resource_plan, only: resource_plan
         class(parameters),    intent(in)    :: params
         class(resource_plan), intent(inout) :: plan
+        integer, optional,    intent(in)    :: box
         type(node)      :: survey
         type(allowance) :: allowed
         ! A reconstruction worker needs custom kernels for particle preparation and insertion.
         call survey%new(look_gpu=looks_at_gpu(params), needs_kernels=.true.)
         call allowed%new(survey, params%ncpus, params%ngpus)
         call plan_allowed(params, allowed, survey%own_host_bytes(), params%nptcls, .true., .false., plan, &
-            &survey%gpu_why_not())
+            &survey%gpu_why_not(), box)
         call allowed%kill
         call survey%kill
     end subroutine plan_children
@@ -393,8 +396,9 @@ contains
     ! under any key, and is charged so; a model cube that does not fit beside it too, under auto) and each lane's
     ! insertion in its work share (lanes_insert_fit); under yes a cube or an insertion that fails refuses. With l_lanes
     ! the lanes assemble the states of a refine3D iteration: the same PCG fit is a lane's alone, and a lane is charged
-    ! the larger of its part and a state's assembly, as many at once as rec_device_sharers
-    subroutine plan_allowed( params, allowed, held, nactive, l_children, l_lanes, plan, why_no_gpu )
+    ! the larger of its part and a state's assembly, as many at once as rec_device_sharers. box: with l_children, the
+    ! reconstruction's box where it is not the command line's box_crop (the state maps of a fit made at a crop)
+    subroutine plan_allowed( params, allowed, held, nactive, l_children, l_lanes, plan, why_no_gpu, box )
         use simple_node,               only: allowance
         use simple_resource_plan,      only: resource_plan, most_lanes, PLAN_NO_GPU, PLAN_NO_MEMORY
         use simple_defs_resources,     only: RES_SAFETY_PART, RES_SAFETY_MASTER, RES_PARTS_PER_LANE, RES_CACHE_PLAN_FRAC
@@ -408,10 +412,18 @@ contains
         logical,                    intent(in)    :: l_children, l_lanes
         class(resource_plan),       intent(inout) :: plan
         character(len=*), optional, intent(in)    :: why_no_gpu
+        integer,          optional, intent(in)    :: box
         type(demand) :: part_cpu, part_gpu, master, assembly
         character(len=:), allocatable :: why_master, why_insert
-        integer :: nupd, nptcls_part, nlanes, team
+        integer :: nupd, nptcls_part, nlanes, team, box_rec
+        real    :: smpd_rec
         logical :: l_gpu, l_required, l_master_gpu, l_pcg_room, l_tried, l_made
+        box_rec  = params%box_crop
+        smpd_rec = params%smpd_crop
+        if( present(box) )then
+            box_rec  = box
+            smpd_rec = params%smpd * real(params%box) / real(box)
+        endif
         l_required = trim(params%mlx) == 'yes'
         l_gpu      = trim(params%mlx) /= 'no' .and. allowed%gpus() > 0
         if( l_required .and. .not. l_gpu )then
@@ -434,7 +446,7 @@ contains
         why_insert = ''
         l_master_gpu = l_gpu
         if( l_gpu )then
-            call master_gpu_fit(allowed, params%box_crop, .not. l_children, l_pcg_room, l_master_gpu, why_master)
+            call master_gpu_fit(allowed, box_rec, .not. l_children, l_pcg_room, l_master_gpu, why_master)
             ! a PCG the card does not hold leaves the assembly on the host under any key, the parts on the GPU
             if( l_pcg_room .and. .not. l_master_gpu .and. l_required )then
                 call plan%refuse(PLAN_NO_MEMORY, why_master)
@@ -479,13 +491,13 @@ contains
             lane_team   = allowed%team(n)
             if( team > 0 ) lane_team = team
             if( l_gpu )then
-                if( .not. lanes_insert_fit(allowed, n, params%box_crop, why_insert) ) return
+                if( .not. lanes_insert_fit(allowed, n, box_rec, why_insert) ) return
             endif
             l_done = .true.
             if( l_children )then
-                call children_part_demand(params, nptcls_part, lane_team, .false., part_cpu)
-                call children_part_demand(params, nptcls_part, lane_team, l_gpu, part_gpu)
-                call refine3D_final_demand(params, params%box_crop, params%smpd_crop, l_gpu .and. l_master_gpu, held, master)
+                call children_part_demand(params, box_rec, smpd_rec, nptcls_part, lane_team, .false., part_cpu)
+                call children_part_demand(params, box_rec, smpd_rec, nptcls_part, lane_team, l_gpu, part_gpu)
+                call refine3D_final_demand(params, box_rec, smpd_rec, l_gpu .and. l_master_gpu, held, master)
             else
                 call planned_demands(params, nptcls_part, lane_team, l_gpu, l_gpu .and. l_master_gpu, l_lanes, n, &
                     &.true., allowed%shares_host(), held, part_cpu, part_gpu, master, assembly)

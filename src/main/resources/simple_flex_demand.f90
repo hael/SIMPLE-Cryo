@@ -140,7 +140,7 @@ contains
         endif
         ! The state maps come last, on lanes of their own: a GPU that holds none of them stops the run here.
         if( strict .and. base%states > 0 )then
-            call plan_allowed(params,allowed,base%held,size(pinds),.true.,.false.,plan)
+            call plan_allowed(params,allowed,base%held,size(pinds),.true.,.false.,plan,box=box)
             if( .not. plan%fits() )then
                 why = 'state maps: '//plan%why_not()
                 call plan%refuse(PLAN_NO_MEMORY,why)
