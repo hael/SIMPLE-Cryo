@@ -21,6 +21,10 @@ real(dp), parameter :: XD_RANK_REL  = 1.d-12 ! a direction of J below this fract
 
 integer, parameter :: NLANE = 8 ! points factored together, one vector lane each
 
+! The team of a fit: beyond these a short iteration is spent at the barrier. Work is n k d**3
+integer,  parameter :: TEAM_LEAST  = 4
+real(dp), parameter :: THREAD_WORK = 2.d6
+
 type xd_points
     private
     integer               :: d    = 0
@@ -324,7 +328,7 @@ contains
         nk = self%k
         if( pts%d /= d ) THROW_HARD('inconsistent data dimensions; fit')
         nthr = 1
-        !$ nthr = omp_get_max_threads()
+        !$ nthr = min(omp_get_max_threads(), max(TEAM_LEAST, int(min(1.d6, real(n,dp)*real(nk*d**3,dp)/THREAD_WORK))))
         allocate(sw(nk,nthr), sb(NLANE,d,nk,nthr), sBB(NLANE,d,d,nk,nthr))
         trc = 0._dp
         do c = 1, nk
@@ -340,7 +344,7 @@ contains
             sBB  = 0._dp
             ll   = 0._dp
             nbad = 0
-            !$omp parallel do default(shared) private(ib,nl,l,c,ithr,J,h,Lk,yk,logp,rk,rl) &
+            !$omp parallel do num_threads(nthr) default(shared) private(ib,nl,l,c,ithr,J,h,Lk,yk,logp,rk,rl) &
             !$omp& schedule(static) proc_bind(close) reduction(+:ll,nbad)
             do ib = 1, (n + NLANE - 1)/NLANE
                 ithr = 1
