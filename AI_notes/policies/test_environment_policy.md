@@ -145,7 +145,7 @@ convenience and deliberately not a CTest entry.
 | `rec3D_frac_update` | library | the PCG fractional-update gates (additivity of the reconstruction sums, the continuation weighting, full-mass preservation, replay) on a project of 600 blob particles at their true poses that the multi-state fixture builds |
 | `mini_stream_6vxx`, `mini_stream_1jxy` | highlevel | independent embedded-model mini-stream validations |
 | `simulated_workflow_6vxx` | highlevel | simulated particles in movies (640 particles in 16 movies from 400 reprojections at 2048 × 2048 pixels, simulator SNR 0.026 and B-factor 50 Å²) through import, motion correction, CTF, picking, extraction, `solve2D`, `solve3D`, converting only its own embedded atomic model; it exercises the C1-to-C3 symmetry-axis route. The truth correlation, FSC=0.143 resolution, median pair-pose error and pair fraction within 5 degrees are correctness gates. It reseeds the whole workflow with the root seed 20260923, printed in the log. `simulated_workflow_1jxy` (beta-galactosidase, D2, with a second `solve3D` over two worker processes) was removed on 2026-11-17: its pose recovery split in two groups in about a third of seeds; no registered entry runs solve3D distributed since then |
-| `single_workflow_fcc`, `single_workflow_alloy`, `single_workflow_wurtzite` | highlevel | independent SINGLE pipelines on simulated FCC Pt, random-site FCC Pt/Ni and wurtzite CdSe nanoparticles (fcc through `trajectory_solve3D`, whose gates may lose at most 5% of the frames, alloy and wurtzite by hand with the atomicity-prior refinement); the poses are judged by their median rotation error against the truth after one docking of the `autorefine3D_nano` map, up to the rotations of the lattice's group (O for FCC and the alloy, D6 for wurtzite), since these near-symmetric particles are posed only up to them |
+| `single_workflow_fcc`, `single_workflow_alloy`, `single_workflow_wurtzite` | highlevel | independent SINGLE pipelines on simulated FCC Pt, random-site FCC Pt/Ni and wurtzite CdSe nanoparticles (fcc through `trajectory_solve3D`, whose gates may lose at most 8% of the frames that show lattice fringes, alloy and wurtzite by hand with the atomicity-prior refinement); the poses are judged by their median rotation error against the planted poses in the frame fitted to the poses themselves, with no map docked, up to the rotations of the lattice's group (O for FCC and the alloy, D6 for wurtzite), since these near-symmetric particles are posed only up to them |
 | `simulate_particles` | highlevel | `reproject` and `simulate_particles` on the embedded 6VXX volume; `simulate_particles` with three blob volumes and given populations (exact state counts, every image closest to the projection of its own state's volume at its true pose); 50 images without CTF, each correlating better with the reprojection at its own recorded pose than with one at another image's pose |
 | `state_fixture` | highlevel | the multi-state test fixture (`simple_test_state_fixture`): blob phantoms in its search, known-pose and exact-view modes (built twice, the second from the cache) and the compositional and conformational beta-galactosidase states, each truth holding its declared point group and no larger one (its correlation over the group at least 0.99 and at least 0.01 above its correlation over the next larger group) |
 | `multistate_assignment` | highlevel | one deterministic `refine3D refine=prob_neigh prob_neigh_mode=geom objfun=euclid` block on three compositional beta-galactosidase states at planted poses and labels, from fixed references reconstructed once from those assignments; strict state labels and 50/30/20 populations, one map per state, the sigma-to-prob-neigh path, pose preservation, copied-map controls, and exact shared/two-worker assignment agreement are gates |
@@ -1229,26 +1229,57 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
   reprojection and a trajectory, then a map, then `refine3D_nano refine=cont` and the continuous follow-up, and its
   map and poses match the truth. fcc makes the map with `trajectory_solve3D` (raw frames centred, 2D, the
   lattice and model gates, then only the kept frames denoised and refined), and its gates may lose at most
-  5% of the 300 frames (`../notes/completed/trajectory_solve3D.md`, ruling 8; no planted junk). alloy and wurtzite run the stages by
+  8% of the frames that show lattice fringes (no planted junk). alloy and wurtzite run the stages by
   hand: denoising, `analysis2D_nano`, and `autorefine3D_nano` with the atomicity-prior loop
   (`atm_prior=yes`), so both forms stay covered.
-- Checks: the fraction of frames the gates lose (fcc); the frozen 71-Ni/214-Pt FCC site mask (alloy); the
-  products of the atomicity-prior loop (alloy and wurtzite); the transfer table; the map's box and sampling, its correlation with the simulated map (floor 0.90) and FSC
-  (ceiling 5 Å); the median rotation error of the particles in the truth's frame, after one
-  docking of the map to 2 Å and up to the lattice's group (O or D6) and the in-plane rotation by
-  180° (both lattices are nearly centrosymmetric), reported for `autorefine3D_nano` and held for
-  `refine=cont` and the continuous follow-up to at most 0.5° worse than the stage before; each particle is matched
-  to its frame of the trajectory (`trajectory_solve3D` records it as `frame` before it swaps in the denoised
-  kept frames).
+- Checks: of the frames that show fringes, the fraction the gates lose (fcc): a frame shows the fringes of a
+  family of planes of spacing d while the planes are tilted to the beam by less than atan(d/D), D the planted
+  diameter, and counts when that holds for {111} or {200}, by its planted orientation (220 of the 300 frames).
+  The control, the same fraction had the gates also removed the kept class that holds most of those frames,
+  has to stay above the ceiling; the fraction of all frames lost is reported. The frozen 71-Ni/214-Pt FCC site mask (alloy); the
+  products of the atomicity-prior loop (alloy and wurtzite); the transfer table; the map's box and sampling and its
+  correlation with the simulated map after a docking to 5 Å (floor 0.90), its FSC against that map reported; the
+  median rotation error of the particles against their planted poses, up to the lattice's group (O or D6) and
+  the in-plane rotation by 180° (both lattices are nearly centrosymmetric), in the frame fitted to the poses
+  themselves: every particle offers the rotation that carries its pose onto its planted one, in both hands, and
+  the offer of the least median error over all particles is the frame, so no map is docked. For
+  `autorefine3D_nano` the error is held to a ceiling (fcc 11°, alloy 14°, wurtzite 7°: the geometric mean of
+  the profile's worst run and its least control, in whole degrees) and the control, the same error against
+  the planted poses half a trajectory on, has to stay above it; for `refine=cont` and the continuous follow-up
+  it is held to at most 0.75° (fcc), 1.5° (alloy) and 0.5° (wurtzite) worse than the stage before. Each particle is matched to its frame of
+  the trajectory (`trajectory_solve3D` records it as `frame` before it swaps in the denoised kept frames).
+- Replaced gates: the map's FSC against the truth (ceiling 5 Å) and the frame of the poses from a docking of the
+  map to 2 Å. The FSC of the docked map moves in whole shells (3.58, 3.82, 4.41, 5.73 Å) and crossed the
+  ceiling at 2 of 20 alloy seeds (pose errors 6.2° and 6.6°) and 2 of 20 wurtzite seeds (1.3° and 1.5°), while
+  the wurtzite's ranged from 1.0 to 5.7 Å over maps whose poses stayed within 1.3° to 1.5°. The docking to 2 Å
+  put the alloy's poses in a wrong frame in every nightly run (44.4° to 44.7°, where the fitted frame gives 3.0°
+  to 6.7° over the profile), which left its two stage gates without meaning, and added about 3° to the fcc's error (6.9° docked,
+  4.0° fitted, one run).
+  The ceiling of 5% on all frames the gates lose (fcc; `../notes/completed/trajectory_solve3D.md`, ruling 8) held
+  at 8 of 20 seeds. The trajectory is the same at every seed, 30 views of ten frames, and 80 of its frames show
+  neither {111} nor {200} fringes. The model gate correlates between 3 and 1 Å, where their classes hold little
+  (correlations of 0.2 to 0.6 against 0.7 to 0.9), and cuts at the median less three robust spreads: with four such classes
+  among 13 the spread widens and none is cut (the nightly seed), with two or three they go, up to 21% of the
+  frames. Of the 450 frames lost over the 20 seeds, 422 show no fringes; the poses and the map are the same
+  either way.
 - Path: the stages' outputs. Identity: the declared outputs of a one-thread run (deterministic).
-- Profile: fcc 2026-10-18 (byte-identical on the merged code): rotation error median 4.9°,
-  stage-to-stage excess worst +0.19°. wurtzite 2026-10-19 (the merged code no longer clamps the
-  matching low-pass): rotation error median 1.5°, excess worst −0.12°, map correlation worst 0.905,
-  FSC worst 3.0 Å. Random poses err by tens of degrees. The alloy's first complete fixed-seed run
-  on 2026-11-09 is a measurement, not a profile: map correlation 0.9790, FSC=0.143 resolution
-  3.82 Å, FSC=0.5 resolution 6.36 Å and initial median rotation error 10.45°. Its workflow gate
-  passed the inherited FSC=0.143 ceiling, while the external `SIMPLE_data_testing` report failed
-  its separate FSC=0.5 resolution limit of 5.0 Å. A 20-seed alloy profile is pending.
+- Profile, 2026-12-30, 20 seed offsets at one thread on Linux x86 (gfortran 15.3); the macOS and CI machines are
+  not profiled, and their docked errors (fcc 6.4° and 8.5°, wurtzite 2.3°) are upper bounds of theirs. alloy:
+  rotation error median 4.20°, s 0.57, worst 6.72; control median 29.9°, s 0.36, least 28.9; a ceiling is
+  admissible from 7.3° to 27.8°. `refine=cont` less `autorefine3D_nano` median +0.07°, s 0.17, worst +0.81, the
+  follow-up less no follow-up median −0.04°, s 0.14, worst +0.78: the continuous stages do not improve the
+  alloy's poses, and a limit is admissible from 0.99°. Map correlation median 0.9745, worst 0.9724. wurtzite:
+  rotation error median 1.43°, s 0.06, worst 1.52; control median 36.6°, s 1.21, least 33.6; a ceiling is
+  admissible from 1.6° to 30.0°; the two stage differences median −0.26° and −0.28°, worst −0.15 and −0.18;
+  map correlation median 0.970, s 0.009, and 0.887 at seed offset 15, under its floor, with poses at 1.49° and
+  an FSC of 2.5 Å. fcc, with the frames-lost ceiling left open so that every seed reaches the poses (19 seeds;
+  offset 18 stops in `measure_transfer`, `the atoms carry no power`): rotation error median 3.21°, s 0.45,
+  worst 4.10; control median 30.3°, s 0.75, least 27.1; a ceiling is admissible from 4.6° to 24.9°;
+  `refine=cont` less `autorefine3D_nano` median −0.27°, s 0.27, worst +0.18 (a limit is admissible from
+  0.54°), the follow-up less no follow-up median −0.32°, s 0.25, worst −0.06; map correlation worst 0.985.
+  The fcc's frames with fringes lost: median 0, s 0, worst 4.5% (10 of 220, one class whose view the gate's
+  search missed); the control least 14.5%; a ceiling is admissible from 4.5% to 14.5%, and 8% is their geometric
+  mean. All frames lost: 0 to 21%. 19 of the 20 fcc seeds pass; offset 18 stops as above.
 - Cost: fcc 592 s, alloy 967 s and wurtzite 586 s at 1 thread (each reserving 2 cores).
 
 **`simulate_particles`**

@@ -24,11 +24,14 @@ integer,          parameter :: NBATCH   = 7, NLARGE = 48
 real(sp),         parameter :: FORWARD_BOUND = 1.1e-2
 ! The gradient of a batch's loss against the host's backward pass, relative to the host's largest value of the
 ! weight group, on a GPU whose matrix products are of reduced precision: each sample's loss, the kernels with the
-! gate biases and the readout's map, the templates, the scale
+! gate biases and the readout's map, the templates, the scale. The kernels, the gate biases and the map are one
+! group, judged against the largest gradient among them all: a product of reduced precision leaves an error of the
+! size of the terms summed, not of their sum, so a block whose terms cancel to a small gradient carries the error
+! of its neighbours. The device's gradient with the wrong sign has to be outside the bound in every block
 real(sp),         parameter :: LOSS_BOUND = 6.e-3, KERNEL_BOUND = 2.e-2, TEMPLATE_BOUND = 1.1e-2, SCALE_BOUND = 9.e-2
 ! One step of the optimiser from moments of zero moves a weight by the rate against its gradient's sign: a weight
-! whose gradient is this share of its group's largest keeps that sign within the gradient's bound, and its step is
-! then the host's to this share of the rate
+! whose gradient is this share of its own block's largest is one of a clear gradient, and its step has to be the
+! host's to this share of the rate
 real(sp),         parameter :: CLEAR_SHARE = 5.e-2, STEP_SHARE = 1.e-2
 real(sp),         parameter :: TEST_RATE = 1.e-3, TEST_DECAY = 1.e-5
 ! the charge of one sample's forward pass of the tiny network, counted by hand from its layers
@@ -489,7 +492,7 @@ contains
         logical,          allocatable :: rf(:,:)
         real(dp),         allocatable :: losses_h(:)
         character(len=:), allocatable :: message
-        real(sp) :: loss_h, fm_h, loss_d, fm_d, e_loss, e_kern, e_tmpl, e_scale, e_vol, e
+        real(sp) :: loss_h, fm_h, loss_d, fm_d, e_loss, e_kern, e_sign, g_kern, e_tmpl, e_scale, e_vol, e
         integer  :: status, i, b, nch, nshut, nsame, nclear, nbad, ncl, nbd, cin, ci, ik, rlo, rhi
         logical  :: l_same
         write(*,'(A)') 'test_training: '//label
@@ -555,12 +558,18 @@ contains
         call assert_true(status == 0, label//': the device differentiates the batch: '//message)
         if( status /= 0 ) return
         e_loss  = real(maxval(abs(real(losses,dp) - losses_h)) / maxval(abs(losses_h)))
-        e_kern  = 0.
+        ! the kernels, the gate biases and the map against the largest gradient among them; e_sign is the same
+        ! difference of the device's gradient with the wrong sign, in the block that shows it least
+        g_kern  = maxval(abs(gr%dwread))
+        e_kern  = maxval(abs(gd%wread - gr%dwread))
+        e_sign  = maxval(abs(gd%wread + gr%dwread))
         do b = 1,CNN_NBLK
-            e_kern = max(e_kern, maxval(abs(gd%blk(b)%w - gr%blk(b)%dw)) / maxval(abs(gr%blk(b)%dw)))
-            e_kern = max(e_kern, maxval(abs(gd%blk(b)%b - gr%blk(b)%db)) / maxval(abs(gr%blk(b)%db)))
+            g_kern = max(g_kern, maxval(abs(gr%blk(b)%dw)), maxval(abs(gr%blk(b)%db)))
+            e_kern = max(e_kern, maxval(abs(gd%blk(b)%w - gr%blk(b)%dw)), maxval(abs(gd%blk(b)%b - gr%blk(b)%db)))
+            e_sign = min(e_sign, maxval(abs(gd%blk(b)%w + gr%blk(b)%dw)), maxval(abs(gd%blk(b)%b + gr%blk(b)%db)))
         enddo
-        e_kern  = max(e_kern, maxval(abs(gd%wread - gr%dwread)) / maxval(abs(gr%dwread)))
+        e_kern  = e_kern / g_kern
+        e_sign  = e_sign / g_kern
         e_scale = abs(gd%scale - gr%dscale) / abs(gr%dscale)
         e_tmpl  = 0.
         e_vol   = 0.
@@ -569,14 +578,15 @@ contains
         else
             e_tmpl = maxval(abs(gd%tmpl - net%gtmpl)) / maxval(abs(net%gtmpl))
         endif
-        write(*,'(A,ES9.2,A,ES9.2,A,ES9.2,A,ES9.2,A,ES9.2,A,I0,A,I0)') '  against the host''s backward pass: losses ', e_loss, &
-            &', kernels, biases and map ', e_kern, ', templates ', e_tmpl, ', volume ', e_vol, ', scale ', e_scale, &
-            &'; rotations the host''s ', nsame, ' of ', size(rb)
+        write(*,'(A,ES9.2,A,ES9.2,A,ES9.2,A,ES9.2,A,ES9.2,A,ES9.2,A,I0,A,I0)') '  against the host''s backward pass: losses ', e_loss, &
+            &', kernels, biases and map ', e_kern, ' (with the wrong sign ', e_sign, '), templates ', e_tmpl, ', volume ', e_vol, &
+            &', scale ', e_scale, '; rotations the host''s ', nsame, ' of ', size(rb)
         call assert_true(all(ieee_is_finite(losses)) .and. ieee_is_finite(e_kern) .and. ieee_is_finite(e_tmpl) .and. ieee_is_finite(e_vol) &
             &.and. ieee_is_finite(e_scale), label//': the device''s losses and gradients are finite')
         call assert_true(e_loss <= LOSS_BOUND, label//': each sample''s loss is the host''s within its bound')
         if( l_same )then
             call assert_true(e_kern <= KERNEL_BOUND, label//': the kernels'', gate biases'' and readout map''s gradients are the host''s')
+            call assert_true(e_sign > KERNEL_BOUND, label//': a gradient of the wrong sign is outside the bound in every block')
             if( arch /= 'volume' ) call assert_true(e_tmpl <= TEMPLATE_BOUND, label//': the templates'' gradient is the host''s')
             call assert_true(e_scale <= SCALE_BOUND, label//': the scale''s gradient is the host''s')
         else

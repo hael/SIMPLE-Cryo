@@ -761,3 +761,157 @@ Phase 0, done on the dell 2026-12-29 23:34 (the laptop's half is open):
   5.73 A on the dell. The map comparisons of `cont_refine3D_1jxy` and
   `flex_pca_blobs` feed no gate with a limit. `single_workflow_fcc`'s two
   rotation ceilings lie 1.6 and 2.4 spreads from their values.
+
+Phase 2 for the three failures of the baseline, done on the dell 2026-12-30
+03:35 at the maintainer's word ("All three failures"). The work copy is
+`scratch/keep/work` in the run root, the journal `state/journal_phase_2.md`,
+the patch against the base `state/nightly_triage_phase2.patch` (seven files;
+it applies to `091519a5f` and is not applied to the checkout). All three are
+class 6, and each gate is replaced, not moved:
+
+- `single_workflow_alloy` (and the two other suites of the test). The alloy's
+  poses are right: against the planted poses, in the frame fitted to the
+  poses themselves, the median error at the nightly seed is 6.6 degrees, as
+  the fcc's. The docked measures misread it. The FSC of the map docked to 5 A
+  moves in whole shells (3.58, 3.82, 4.41, 5.73 A) and crosses the ceiling of
+  5 A at 2 of 20 alloy seeds and 2 of 20 wurtzite seeds; the wurtzite's
+  ranges from 1.0 to 5.7 A over maps whose poses stay within 1.3 to 1.5
+  degrees. The docking to 2 A that framed the poses put the alloy at 44.4 to
+  44.7 degrees on every CI night, so its two stage gates compared 44.5 with
+  44.6. The replacement (preference 1, the planted truth): the median
+  rotation error in the fitted frame, with no map docked, held for
+  `autorefine3D_nano` to a ceiling a suite, with the same error against the
+  planted poses half a trajectory on as the control row; the stage gates in
+  the same measure; the FSC a report row. The correlation floor stays.
+  Profiles of 20 seed offsets on the dell set the limits by the floor rule:
+  ceilings 11, 14 and 7 degrees (fcc, alloy, wurtzite; errors worst 4.1, 6.7
+  and 1.5, controls least 27.1, 28.9 and 33.6), stage limits 0.75, 1.5 and
+  0.5 degrees (the alloy's continuous stages do not improve its poses:
+  median +0.07, worst +0.81). The card has the numbers.
+- `mlx`, the network device. The absolute error of the device's gradient is
+  1e-4 to 2.4e-3 in every block of every network, whatever the block's own
+  gradient: the failing block (the volume network's third gate biases) has a
+  largest gradient of 3.7e-2 where the network's is 0.129. The old measure
+  divided by each block's own largest. The replacement divides by the largest
+  among the kernels, gate biases and map (1.0e-3 to 9.2e-3 over the six
+  networks, bound 2e-2 unchanged) and adds a control: the device's gradient
+  with the wrong sign is 0.51 to 0.83 in the block that shows it least.
+- `lib_polar_matching`, the fit. The fitted shift is two passes of a step
+  that does not converge, so the distance in pixels between a single and a
+  double precision result follows the pair's curvature: 1e-7 to 1e-5 px in
+  30 cases, 3.1e-5 in the failing one, against a typed 2e-5 with no control.
+  The replacement (preference 2, the outcome): what the device's shift costs
+  in the reference's own loss, at most 1e-2 nat (one percent of the pose's
+  probability). It is 0 to 8.9e-5 nat over the matrix and 3.8 nat for the
+  planted shift scale, which is now asserted.
+
+Run on the work build: `test=gpu_route mlx=yes` (3 582 checks, none failed),
+`lib_polar_matching` (1 982, none failed), the three `single_workflow`
+entries with the final limits (pass), the static gate and the fast gate (15
+of 15). On the head
+with the patch applied (`scratch/keep/head`): the static gate, the fast gate
+15 of 15, the network device and polar matching device suites and the three
+`single_workflow` entries (pass, the values of the base).
+
+On the M5, 12-30, in a scratch export of `091519a5f` with the patch
+(`~/agent_runs/nightly_triage_m5`; Release, Pixi's gfortran 15.3, MLX with
+mlx-fortran `eaed9b333d`): the fast gate 15 of 15; `test=gpu_route mlx=yes`
+passes in 144 s (19 suites; the network device's gradients 2.4e-3 to 7.1e-3
+of the group's largest, with the wrong sign 0.50 to 0.83);
+`test=lib_polar_matching` passes in 346 s (10 suites; the fitted shift's cost
+at most 1.3e-4 nat over 32 cases, its distance at most 1.1e-5 px, the planted
+scale 3.82 nat); the three `single_workflow` entries pass at the nightly
+seed, side by side:
+
+| Suite | Pose error, control (deg) | Continuous, follow-up stage (deg) | Correlation | FSC (A) |
+| --- | --- | --- | --- | --- |
+| fcc | 3.99, 28.5 | 3.83 (limit 4.74), 3.75 (4.64) | 0.987 | 3.82 |
+| alloy | 5.34, 30.3 | 5.71 (6.84), 6.68 (7.87) | 0.975 | 4.41 |
+| wurtzite | 1.52, 38.1 | 1.24 (2.02), 1.21 (2.04) | 0.970 | 4.77 |
+
+Not run: the CI runners, whose values of the new measures are unknown (the
+old shift distance was 2.4e-5 px on the macOS runner; their docked pose
+errors, 6.4 and 8.5 degrees for fcc, are upper bounds), and no profile over
+seeds on macOS.
+
+Found on the way, not repaired:
+
+- `single_workflow_fcc` passes at 8 of 20 seed offsets, on the base as well:
+  11 lose 7 to 21 percent of the frames at `trajectory_solve3D`'s gates
+  (ceiling 5 percent) and offset 18 stops in `measure_transfer` ("the atoms
+  carry no power", after a NaN). The nightly seed loses none.
+  Looked at on 12-30 (dell, the 20 runs of `scratch/profile1`, tools
+  `class_views.py`, `group_low.py`, `view_fringes.py`, `lost_by_view.py`,
+  `gate_try.sh`): the frames go at the model gate, and by the view. The
+  planted trajectory is the same at every offset, 30 views of ten frames 22
+  to 40 degrees apart. Eight of them (7, 11, 17, 18, 21, 23, 25, 29) are more
+  than 9 degrees from every {111} and 5.5 degrees from every {200} fringe
+  condition, so their frames show no 2.3 or 2.0 A fringes; the gate's search
+  correlates between 3 and 1 A, where their class averages hold little. At
+  every offset 2 to 5 of the 12 to 14 classes correlate 0.2 to 0.62 with the
+  start model, against 0.7 to 0.92 for the rest, and 434 of the 450 frames
+  lost over the 20 offsets are of those eight views (16 of views with
+  fringes: 11 at offset 6, 5 at offset 8, a class whose view the search did
+  not find; the same search run again found it). Whether the low classes are
+  cut is decided by the robust spread: with four of them among 13 the MAD
+  widens and none is cut (offsets 0, 5, 15, 18, the nightly seed among them);
+  with two or three the cut rises above them. The final poses and map do not
+  show it (pose error 3.2 degrees with frames lost, 3.4 without; correlation
+  0.986 to 0.989 either way). So the ceiling of 5 percent holds at the nightly
+  seed by the rule's chance, not as a property of a clean trajectory. Not
+  changed: a gate on the frames lost among the views with fringes (0 at 18
+  offsets, at most 5 percent) would state what the trajectory can claim; the
+  rule's behaviour on two modes is the maintainer's. Offset 18 stops later, in
+  autorefine3D_nano's atom detection: 77 weak atoms pruned, "too few strong
+  atoms for the profiles", then NaN in `measure_transfer`; not read further.
+  The test's gate replaced on 12-30, as a patch
+  (`.codex/review/nightly_triage/fcc_fringe_gate.patch`, on top of the Phase 2
+  patch, applied unstaged to the checkout the same day; the skill's line
+  beside it in `fcc_fringe_gate_skill.patch`, not applied). The fraction of all frames lost is a report. The gate is the
+  fraction lost of the frames that show fringes: a frame counts when its
+  planted beam is within atan(d/D) of a {111} or a {200} family, D the
+  planted 20 A, which is 6.5 and 5.6 degrees and gives 220 of the 300 frames
+  (the eight views above are the 80 others). The control is the same fraction
+  had the gates also removed the kept class that holds most of those frames.
+  Profile on the dell (`scratch/profile3`, 20 offsets, head with the patch):
+  lost 0 at 11 offsets, at most 0.045 (offset 6, the class whose view the
+  search missed); control 0.145 to 0.255; ceiling 0.08, the geometric mean of
+  0.045 and 0.145. 19 of 20 pass, offset 18 stops as before. The static gate
+  and the fast gate (15 of 15) pass on that tree, and at the nightly seed the
+  three entries pass (fcc 0 lost, control 0.145, pose 3.97 degrees). On the
+  M5 (scratch tree, Release with MLX) the fast gate passes and the fcc entry
+  passes: 0 lost, control 0.145, pose 3.99 degrees. Not run: CI. The model
+  gate's rule is untouched.
+- `single_workflow_wurtzite` fails the map correlation floor at seed offset
+  15 (0.887 against 0.90) with poses at 1.49 degrees and an FSC of 2.5 A: the
+  same kind of gate as the FSC ceiling, left in place.
+- The CI night of 12-30 on `091519a5f`: the three Ubuntu jobs stop in the
+  fast gate, `unit_motion` suite `movie_stack`, on "and so are its shifts"
+  (three times) and "the folder of a movie does not reach its draws": the
+  shifts of a movie aligned a second time in the process are not the bits of
+  the first, at one thread too. The test came with the batched preprocessing
+  (`75149262f`). Not reproduced on the dell: the head passes with and
+  without MLX, in Debug with traps on that suite, with every allocation
+  scribbled, and at any team. The runner differs in its processor and its C
+  library (2.43 against 2.28). macOS that night as before: `lib_polar_matching`
+  on the fit and the device's memory, `mlx` on its deadline.
+  Later on 12-30: the CI log prints the two calls' frame weights equal to four
+  digits, so the shifts differ by rounding, not by another alignment. A build
+  of the head on the dell tuned as an EPYC 7763 (`-march=znver3`,
+  `scratch/keep/head_zn3`) passes the fast gate as well, also with every
+  allocation taken from the heap. A diagnostic for one CI night is written
+  (`.codex/review/nightly_triage/movie_stack_diag.patch`, the tester only, no
+  assertion changed, not applied): it prints the processor, and for every
+  alignment of `test_repair_draws` where the movie's arrays lie in memory, the
+  aligner's counts and the bits of the weights and shifts; it repeats the
+  alignment at one thread over a held block, and runs the aligner alone on the
+  spectra copied 0, 8, 16 and 24 bytes into a block. With it the suite passes
+  on the M5 and on the dell's tuned build, every repeat bit for bit. Reading:
+  other counts mean another path (a decision or unset memory); equal counts
+  and differences near 1e-6 px that follow the addresses mean compiled loops
+  whose rounding depends on where an array starts, and then the claim of
+  identical bits across calls is the gate to replace.
+- A Debug build with traps stops four other fast suites on the dell
+  (`unit_reconstruction`, `unit_numerics`, `unit_project`,
+  `unit_pftc_align2D3D`), the first in `electron_wavelength_dp`. Not read
+  further.

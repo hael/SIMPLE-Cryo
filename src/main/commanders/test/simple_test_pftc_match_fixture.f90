@@ -15,7 +15,7 @@ use simple_gpu_array_device,       only: gpu_array
 use simple_test_pftc_ref_fixture,  only: pftc_reference, reference_draw, reference_pool
 implicit none
 
-public :: pftc_match_device_host, match_record, match_agreement, compare_match_records
+public :: pftc_match_device_host, match_record, match_agreement, compare_match_records, fit_shift_cost
 public :: pftc_match_device_plant, MATCH_PLANT_NONE, MATCH_PLANT_CUTOFF, MATCH_PLANT_SPACING, MATCH_PLANT_SHIFT_SCALE,&
     &MATCH_PLANT_STATE_CUT
 private
@@ -68,8 +68,9 @@ type, extends(pftc_match_source) :: match_record
     integer,             allocatable :: iptcls(:), first(:), tiles(:,:), irots(:,:), npool(:,:)
     real(dp),            allocatable :: priors(:)
     real(sp),            allocatable :: dists(:,:), lows(:,:), pairs(:,:,:)
-    logical,             allocatable :: norow(:,:) ! (references, particles by label) the pairs that get no row
+    logical,             allocatable :: norow(:,:)             ! (references, particles by label) the pairs that get no row
     integer                          :: nrefs = 0, ntiles = 0
+    integer                          :: box = 0, ref_plant = 0 ! of the stand-in's reference, noted by the stand-in
   contains
     procedure :: run        => run_record
     procedure :: labels     => record_labels
@@ -97,6 +98,7 @@ type :: match_agreement
     real(dp) :: fit_rms    = 0._dp ! the fitted loss, same screen mode and rotation, root mean square in nats
     real(dp) :: fit_max    = 0._dp ! and the largest
     real(dp) :: shift_max  = 0._dp ! the fitted shift, same screen mode and rotation (pixels)
+    real(dp) :: shift_cost = 0._dp ! the reference's loss at the fitted shift less at the stand-in's, largest (nats)
 end type match_agreement
 
 contains
@@ -271,6 +273,63 @@ contains
         if( nfit > 0 )         agree%fit_rms  = sqrt(f2 / real(nfit, dp))
     end subroutine compare_match_records
 
+    ! What the fitted shifts of record a cost against those of b, the stand-in's: the double-precision reference's
+    ! loss at a's shift less its loss at b's, in nats, the largest over the pairs both fitted at the same screen mode
+    ! and rotation. A shift that differs from the stand-in's without a cost is no difference of the fit. The matcher
+    ! that made a is still loaded: it says where the table's references are in the calculator
+    subroutine fit_shift_cost( a, b, temps, agree )
+        class(match_record),   intent(in)    :: a, b
+        real(dp),              intent(in)    :: temps(:)
+        type(match_agreement), intent(inout) :: agree
+        class(pftc_reference), allocatable :: ref
+        real(sp),              allocatable :: wk(:,:)
+        real,                  allocatable :: sigma2(:,:)
+        integer,               allocatable :: tr(:)
+        real(dp) :: sa(2), sb(2)
+        integer  :: kfromto(2), i, l, m, r, k, iref, irot
+        ! without the stand-in's note or the table's references nothing is judged: the cost fails every bound
+        agree%shift_cost = huge(agree%shift_cost)
+        if( b%box < 1 .or. .not. associated(b%calc) ) return
+        allocate(tr(b%nrefs), source=0)
+        l = 0
+        do r = 1, b%calc%get_nrefs()
+            if( .not. b%calc%match_has_ref(r) ) cycle
+            l = l + 1
+            if( l <= b%nrefs ) tr(l) = r
+        enddo
+        if( l /= b%nrefs ) return
+        kfromto = b%calc%get_kfromto()
+        call b%calc%get_sigma2_weights(wk)
+        allocate(sigma2(kfromto(1):kfromto(2),2))
+        do k = kfromto(1), kfromto(2)
+            sigma2(k,:) = real(k) / wk(k,:)
+        enddo
+        allocate(ref)
+        call ref%new(b%calc, sigma2, b%box)
+        call ref%set_plant(b%ref_plant)
+        agree%shift_cost = 0._dp
+        do i = 1, size(a%pairs,3)
+            do l = 1, size(a%pairs,2)
+                iref = nint(a%pairs(PFTC_PAIR_REF,l,i))
+                if( iref < 1 .or. iref > b%nrefs ) cycle
+                m = 0
+                do r = 1, size(b%pairs,2)
+                    if( nint(b%pairs(PFTC_PAIR_REF,r,i)) == iref ) m = r
+                enddo
+                if( m == 0 ) cycle
+                if( nint(a%pairs(PFTC_PAIR_NODE,l,i)) /= nint(b%pairs(PFTC_PAIR_NODE,m,i)) ) cycle
+                irot = nint(a%pairs(PFTC_PAIR_ROT,l,i))
+                if( irot /= nint(b%pairs(PFTC_PAIR_ROT,m,i)) ) cycle
+                sa = real(a%pairs(PFTC_PAIR_X:PFTC_PAIR_Y,l,i), dp)
+                sb = real(b%pairs(PFTC_PAIR_X:PFTC_PAIR_Y,m,i), dp)
+                agree%shift_cost = max(agree%shift_cost, (ref%loss(tr(iref), i, irot, [0._dp,0._dp], sa, kfromto(2)) -&
+                    &ref%loss(tr(iref), i, irot, [0._dp,0._dp], sb, kfromto(2))) * temps(i))
+            enddo
+        enddo
+        call ref%kill
+        deallocate(ref, wk, sigma2, tr)
+    end subroutine fit_shift_cost
+
     ! takes the device (the caller's is left unallocated) and the error to plant
     subroutine new_plant( self, inner, plant, crop )
         class(pftc_match_device_plant),        intent(inout) :: self
@@ -420,6 +479,12 @@ contains
         allocate(ref)
         call ref%new(self%calc, self%sigma2, self%setup%box)
         call ref%set_plant(self%ref_plant)
+        ! what a later reading of the fits by the reference needs (fit_shift_cost)
+        select type( source )
+            class is( match_record )
+                source%box       = self%setup%box
+                source%ref_plant = self%ref_plant
+        end select
         allocate(x(2,self%setup%pftsz,nk,0), wc(self%setup%pftsz,nk,0), scalars(PFTC_NSCALARS,PFTC_MATCH_TILE),&
             &variates(nrefs,PFTC_MATCH_TILE), dists(nrefs,PFTC_MATCH_TILE), irots(nrefs,PFTC_MATCH_TILE),&
             &npool(self%setup%nstates,PFTC_MATCH_TILE), pairs(PFTC_NPAIR,ncap,PFTC_MATCH_TILE), iptcls(PFTC_MATCH_TILE),&

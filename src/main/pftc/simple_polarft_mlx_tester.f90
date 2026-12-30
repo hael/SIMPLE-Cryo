@@ -20,7 +20,7 @@ use simple_pftc_device_factory,     only: make_pftc_match_device
 use simple_rnd,                     only: rnd_key, rnd_scope_key, RND_PROG_REFINE3D, RND_PASS_ALIGN
 use simple_string,                  only: string
 use simple_string_utils,            only: int2str
-use simple_test_pftc_match_fixture, only: pftc_match_device_host, match_record, match_agreement, compare_match_records,&
+use simple_test_pftc_match_fixture, only: pftc_match_device_host, match_record, match_agreement, compare_match_records, fit_shift_cost,&
     &pftc_match_device_plant, MATCH_PLANT_NONE, MATCH_PLANT_CUTOFF, MATCH_PLANT_SPACING, MATCH_PLANT_SHIFT_SCALE, MATCH_PLANT_STATE_CUT
 use simple_test_pftc_ref_fixture,   only: pftc_planted, pftc_planted_spec, PFTC_REF_PLANT_NONE,&
     &pftc_reference, PFTC_REF_PLANT_ROTATION_OFF,&
@@ -40,7 +40,10 @@ integer,          parameter :: SCENARIO_REFUSED   = 5     ! matches after the de
 ! The matching device's stages against the double-precision reference. Rows: the drawn losses' root mean square
 ! in nats, and the changed-draw rule's cap. Pool, screen and fit: how many particles or pairs may differ in a count,
 ! a mode or a rotation; a mode's loss over max(1, loss) and its width in pixels; the fitted losses' root mean
-! square in nats and a fitted shift in pixels
+! square in nats and what a fitted shift costs: the reference's loss at the device's shift less its loss at its own,
+! in nats. The shift is not held to a distance in pixels: the fit's two passes do not converge, and how far apart
+! a run of them in single and one in double precision end depends on the pair's slope and curvature there. A cost
+! of a hundredth of a nat is one percent of the pose's probability
 double precision, parameter :: ROWS_RMS_NATS      = 6.d-4
 ! a particle's residual a shell on the device against the reference at the same pose, relative rms
 double precision, parameter :: RESID_TOL          = 6.d-7
@@ -58,7 +61,7 @@ integer,          parameter :: MATCH_FORM_ALL = 0, MATCH_FORM_ROWS = 1, MATCH_FO
 ! the same two forms with an error planted in the stand-in's record: every pair scored; the drawn loss as the least
 integer,          parameter :: MATCH_FORM_NOROW_PLANT = 3, MATCH_FORM_ROWS_PLANT = 4
 double precision, parameter :: SCREEN_LOSS_TOL = 4.d-7, SCREEN_WIDTH_TOL = 3.d-3
-double precision, parameter :: FIT_RMS_NATS = 1.d-4, FIT_SHIFT_TOL = 2.d-5
+double precision, parameter :: FIT_RMS_NATS = 1.d-4, FIT_SHIFT_COST_NATS = 1.d-2
 ! three states under a margin that some of the planted particles' states fall behind and others do not, with more
 ! pairs refined a state than its probe holds
 integer,          parameter :: NREFINE_CUT = 60
@@ -616,6 +619,7 @@ contains
         if( status == 0 )then
             call rec_gpu%run(fx%calc, nrefs, spec%nstates, nper * spec%nstates, kinds, priors, norow)
             call compare_match_records(rec_gpu, rec_host, temps, agree)
+            call fit_shift_cost(rec_gpu, rec_host, temps, agree)
             ! a refined pair without a row counts with the pairs that have a row on one side only
             do i = 1, spec%nptcls
                 do l = 1, size(rec_gpu%pairs,2)
@@ -665,8 +669,8 @@ contains
             &agree%rows_rms, agree%rows_max, '; particles of another pool ', agree%npool
         write(*,'(A,I0,A,I0,A,I0,A,I0,A,2(1X,ES9.2))') '    refined ', agree%nrefined, ', not by the reference ', agree%nmissing,&
             &', other mode ', agree%nnode, ', other rotation ', agree%nrot, '; screen loss, width (px)', agree%screen_max, agree%width_max
-        write(*,'(A,3(1X,ES9.2),A,F6.3)') '    fitted loss rms, max (nats), shift (px)', agree%fit_rms, agree%fit_max, agree%shift_max,&
-            &'; peak less resident over the work share ', over_tile
+        write(*,'(A,3(1X,ES9.2),A,ES9.2,A,F6.3)') '    fitted loss rms, max (nats), shift (px)', agree%fit_rms, agree%fit_max, agree%shift_max,&
+            &', the shift''s cost (nats) ', agree%shift_cost, '; peak less resident over the work share ', over_tile
         write(*,'(A,I0,A,ES9.2)') '    pairs with a row on one side only, or refined without one ', agree%norow,&
             &'; least losses, largest difference (nats) ', agree%lows_max
         call assert_true(agree%npairs > 0 .and. (agree%nrefined > 0 .or. form == MATCH_FORM_ROWS),&
@@ -682,8 +686,8 @@ contains
             &'screen: the refined pairs and their modes are the reference''s; '//label)
         call assert_true(agree%screen_max <= SCREEN_LOSS_TOL .and. agree%width_max <= SCREEN_WIDTH_TOL,&
             &'screen: a mode''s loss and width are the reference''s within their bounds; '//label)
-        call assert_true(agree%nrot <= SCREEN_SMALL .and. agree%fit_rms <= FIT_RMS_NATS .and. agree%shift_max <= FIT_SHIFT_TOL,&
-            &'fit: its rotation, loss and shift are the reference''s within their bounds; '//label)
+        call assert_true(agree%nrot <= SCREEN_SMALL .and. agree%fit_rms <= FIT_RMS_NATS .and. agree%shift_cost <= FIT_SHIFT_COST_NATS,&
+            &'fit: its rotation and loss are the reference''s within their bounds, and its shift costs no more; '//label)
         call assert_true(over_tile <= 1._dp, 'MLX''s peak less the resident bytes is within the budget''s work share; '//label)
     end subroutine test_gpu_match
 
@@ -711,6 +715,8 @@ contains
         call run_gpu_match(match_spec(36., 80, 96, 1, 'yes '), MATCH_FORM_ALL, PFTC_REF_PLANT_NONE, MATCH_PLANT_SHIFT_SCALE, agree, l_ran, over_tile)
         call assert_true(agree%nmissing + agree%nnode > SCREEN_SMALL .or. agree%screen_max > SCREEN_LOSS_TOL .or. agree%fit_rms > FIT_RMS_NATS,&
             &'a shift not scaled to the crop changes the screen and the fit')
+        write(*,'(A,2(1X,ES9.2))') '    a shift not scaled to the crop: the fitted shift (px) and its cost (nats)', agree%shift_max, agree%shift_cost
+        call assert_true(agree%shift_cost > FIT_SHIFT_COST_NATS, 'a shift not scaled to the crop costs more than the fitted shift''s bound')
         call run_gpu_match(match_spec(36., 80, 96, 1, 'yes '), MATCH_FORM_NOROW_PLANT, PFTC_REF_PLANT_NONE, MATCH_PLANT_NONE, agree, l_ran, over_tile)
         call assert_true(agree%norow > 0, 'pairs scored that get no row are seen')
         call run_gpu_match(match_spec(36., 80, 96, 1, 'yes '), MATCH_FORM_ROWS_PLANT, PFTC_REF_PLANT_NONE, MATCH_PLANT_NONE, agree, l_ran, over_tile)
