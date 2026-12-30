@@ -5,7 +5,7 @@ use simple_defs,          only: dp, DPI, DTINY
 use simple_error,         only: simple_exception
 use simple_srch_sort_loc, only: hpsort, scores2order_stable
 use simple_stat,          only: median
-use simple_xd_gmm,        only: xd_gmm
+use simple_xd_gmm,        only: xd_gmm, xd_points
 implicit none
 
 public :: fit_species_mixture, class_posterior, class_separation, enclosed_fraction, calibrate_threshold
@@ -397,25 +397,28 @@ contains
         subroutine fit_from( mu_o, var_o, w_o, post_o, lnl_o, means0_o )
             real(dp),           intent(out) :: mu_o(kk), var_o(kk), w_o(kk), post_o(size(X1,1),kk), lnl_o
             real(dp), optional, intent(in)  :: means0_o(1,kk)
-            type(xd_gmm) :: g
-            real(dp)     :: m(1,kk), S(1,1,kk), xhat(size(X1,1),1), xcov(1,1,size(X1,1))
+            type(xd_points) :: pts
+            type(xd_gmm)    :: g
+            real(dp)        :: m(1,kk), S(1,1,kk), xhat(size(X1,1),1), xcov(1,1,size(X1,1))
+            call pts%new(X1, R, Nz)
             if( present(tol) )then
                 call g%new(1, kk, MAXITS_EM, tol, PI_MIN_EM)
             else
                 call g%new(1, kk, MAXITS_EM, TOL_EM, PI_MIN_EM)
             endif
             if( present(means0_o) )then
-                call g%init(X1, Nz, means0_o)
+                call g%init(pts, means0_o)
             else
-                call g%init(X1, Nz)
+                call g%init(pts)
             endif
-            call g%fit(X1, R, Nz)
+            call g%fit(pts)
             lnl_o = g%get_loglik()
             call g%get_means(m)
             call g%get_covs(S)
             call g%get_pi(w_o)
-            call g%posterior(X1, R, Nz, xhat, xcov, post_o)
+            call g%posterior(pts, xhat, xcov, post_o)
             call g%kill
+            call pts%kill
             mu_o  = m(1,:)
             var_o = S(1,1,:)
         end subroutine fit_from

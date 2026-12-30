@@ -97,7 +97,9 @@ clustering). There is no `AI_notes/policies/flex_pca_policy.md`.
    `simple_flex_pca_targets` (k-means targets in the latent metric,
    `simple_kmeans`; the diffusion embedding whose k-center cells,
    `simple_kcenter`, give targets; basis rotations), `simple_flex_pca_deconv` (the noise calibration and the
-   latent mixture prior by extreme deconvolution, `simple_xd_gmm`). The
+   latent mixture prior by extreme deconvolution, `simple_xd_gmm`: a particle enters as its data precision and
+   information vector, so no noise covariance is inverted, and directions its data do not measure are left to the prior;
+   the number of components has the best held-out likelihood, the search ending after two decreases in a row). The
    clustering itself is in `../../utils/clustering`.
 2. The distribution contract has one source per module:
    `simple_flex_pca_rounds.f90` (`flex_pca_rounds`: master/worker/nparts,

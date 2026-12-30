@@ -233,6 +233,14 @@ against 2e-5 on every CUDA card (a separate precision question; it is recorded, 
     of 4 and 16 parts differ by 1.4E-07 rms.
   - Before that limit the delivery inside the run took 128 against the base's 184 s in R1 (nine runs of the same code: 114 to 192 s)
     and 67 to 76 against 383 s in R2, which has 4 parts by its 24 cores.
+- **Phase 2, measured 2026-12-30, after Phase 3.** Only step 2 is in the code. Seconds a part over the paired passes of R2:
+
+  | Step | Measured | Ruling |
+  | --- | --- | --- |
+  | 1, wider gather | its submission 6.4 against the base's 5.1 (R1 2.9 against 3.0) | taken out |
+  | 2, lists counted, summed and filled on the card | insertion 2.37 against the base's 10.7 | kept: 78 % less |
+  | 3, three tiles in flight | insertion 1.33 against step 2's 2.37, three rounds each | left out: one second of a 666 s run for .9 GB more a lane |
+
 - **Phase 3, measured 2026-12-30.** Each worker and the master keep the prepared planes (`flex_plane_store`), in memory within the
   charge and in a file of the run folder beyond it. Medians in seconds, on the Phase 1 build in R1 and against the base in R2, where the
   gains of Phases 1 and 3 are separate laps:
