@@ -470,7 +470,6 @@ digraph module_graph {
   "simple_omp_loop_start_tester";
   "simple_online_var";
   "simple_online_var_tester";
-  "simple_opt_de";
   "simple_opt_factory";
   "simple_opt_filter";
   "simple_opt_lbfgsb";
@@ -1636,6 +1635,7 @@ digraph module_graph {
   "simple_commanders_mkcavgs" -> "simple_commanders_api";
   "simple_commanders_mkcavgs" -> "simple_make_cavgs_strategy";
   "simple_commanders_mkcavgs" -> "simple_part_exchange";
+  "simple_commanders_mkcavgs" -> "simple_resource_plan";
   "simple_commanders_motion" -> "simple_cmdline";
   "simple_commanders_motion" -> "simple_commander_base";
   "simple_commanders_motion" -> "simple_core_module_api";
@@ -1904,11 +1904,11 @@ digraph module_graph {
   "simple_commanders_solve2D" -> "simple_defs_environment";
   "simple_commanders_solve2D" -> "simple_eo_partition";
   "simple_commanders_solve2D" -> "simple_gui_communicator";
+  "simple_commanders_solve2D" -> "simple_master_layout";
   "simple_commanders_solve2D" -> "simple_procimgstk";
   "simple_commanders_solve2D" -> "simple_rec_list";
   "simple_commanders_solve2D" -> "simple_refine2d_demand";
   "simple_commanders_solve2D" -> "simple_refine2d_fnames";
-  "simple_commanders_solve2D" -> "simple_refine3d_demand";
   "simple_commanders_solve2D" -> "simple_resource_plan";
   "simple_commanders_solve2D" -> "simple_sigma2_bootstrap";
   "simple_commanders_solve2D" -> "simple_solve2d_chunk";
@@ -2551,9 +2551,6 @@ digraph module_graph {
   "simple_ctf_estimate_fit" -> "simple_lm_solver";
   "simple_ctf_estimate_fit" -> "simple_math";
   "simple_ctf_estimate_fit" -> "simple_memoize_ft_maps";
-  "simple_ctf_estimate_fit" -> "simple_opt_de";
-  "simple_ctf_estimate_fit" -> "simple_opt_spec";
-  "simple_ctf_estimate_fit" -> "simple_rnd";
   "simple_ctf_estimate_fit" -> "simple_starfile_wrappers";
   "simple_ctf_estimate_fit" -> "simple_test_utils";
   "simple_ctf_estimate_fit" -> "simple_timer";
@@ -2562,7 +2559,6 @@ digraph module_graph {
   "simple_ctf_estimate_iter" -> "simple_ctf_estimate_fit";
   "simple_ctf_estimate_iter" -> "simple_image";
   "simple_ctf_estimate_iter" -> "simple_parameters";
-  "simple_ctf_estimate_iter" -> "simple_rnd";
   "simple_ctf_estimate_strategy" -> "simple_binoris_io";
   "simple_ctf_estimate_strategy" -> "simple_cmdline";
   "simple_ctf_estimate_strategy" -> "simple_commanders_api";
@@ -3088,6 +3084,7 @@ digraph module_graph {
   "simple_flex_demand" -> "simple_flex_pca_embed";
   "simple_flex_demand" -> "simple_flex_pca_fit_types";
   "simple_flex_demand" -> "simple_flex_pca_plane_cache";
+  "simple_flex_demand" -> "simple_flex_pca_planes";
   "simple_flex_demand" -> "simple_flex_pca_polar";
   "simple_flex_demand" -> "simple_flex_pca_rounds";
   "simple_flex_demand" -> "simple_flex_pca_stages";
@@ -3167,6 +3164,7 @@ digraph module_graph {
   "simple_flex_insert_device_mlx" -> "simple_flex_insert_device";
   "simple_flex_insert_device_mlx" -> "simple_gpu_array_mlx";
   "simple_flex_insert_device_mlx" -> "simple_gpu_budget";
+  "simple_flex_insert_device_mlx" -> "simple_gpu_kb_window";
   "simple_flex_insert_device_mlx" -> "simple_gpu_kernel_text";
   "simple_flex_insert_device_mlx" -> "simple_gpu_traffic";
   "simple_flex_insert_device_tester" -> "iso_fortran_env";
@@ -3219,6 +3217,7 @@ digraph module_graph {
   "simple_flex_pca_application" -> "simple_test_flex_phantom_fixture";
   "simple_flex_pca_application" -> "simple_test_truth_metrics";
   "simple_flex_pca_application" -> "simple_test_utils";
+  "simple_flex_pca_application" -> "simple_type_defs";
   "simple_flex_pca_application" -> "simple_ui";
   "simple_flex_pca_artifacts" -> "simple_core_module_api";
   "simple_flex_pca_artifacts" -> "simple_parameters";
@@ -3364,12 +3363,12 @@ digraph module_graph {
   "simple_flex_pca_plane_cache" -> "simple_matcher_ptcl_io";
   "simple_flex_pca_plane_cache" -> "simple_parameters";
   "simple_flex_pca_plane_cache" -> "simple_syslib";
+  "simple_flex_pca_planes" -> "iso_fortran_env";
   "simple_flex_pca_planes" -> "simple_builder";
   "simple_flex_pca_planes" -> "simple_core_module_api";
   "simple_flex_pca_planes" -> "simple_flex_pca_plane_cache";
   "simple_flex_pca_planes" -> "simple_image";
   "simple_flex_pca_planes" -> "simple_parameters";
-  "simple_flex_pca_planes" -> "simple_syslib";
   "simple_flex_pca_plot" -> "simple_core_module_api";
   "simple_flex_pca_plot" -> "simple_jpg";
   "simple_flex_pca_plot" -> "simple_math";
@@ -3388,11 +3387,15 @@ digraph module_graph {
   "simple_flex_pca_project_gateway" -> "simple_builder";
   "simple_flex_pca_project_gateway" -> "simple_cmdline";
   "simple_flex_pca_project_gateway" -> "simple_core_module_api";
+  "simple_flex_pca_project_gateway" -> "simple_defs_resources";
   "simple_flex_pca_project_gateway" -> "simple_eo_partition";
   "simple_flex_pca_project_gateway" -> "simple_flex_pca_rounds";
+  "simple_flex_pca_project_gateway" -> "simple_master_layout";
   "simple_flex_pca_project_gateway" -> "simple_parameters";
   "simple_flex_pca_project_gateway" -> "simple_rec3d_strategy";
+  "simple_flex_pca_project_gateway" -> "simple_refine3d_demand";
   "simple_flex_pca_project_gateway" -> "simple_refine3d_fnames";
+  "simple_flex_pca_project_gateway" -> "simple_resource_plan";
   "simple_flex_pca_project_gateway" -> "simple_sigma2_bootstrap";
   "simple_flex_pca_project_gateway" -> "simple_sigma2_files";
   "simple_flex_pca_project_gateway" -> "simple_sp_project";
@@ -4309,7 +4312,10 @@ digraph module_graph {
   "simple_make_cavgs_strategy" -> "simple_part_exchange";
   "simple_make_cavgs_strategy" -> "simple_qsys_env";
   "simple_make_cavgs_strategy" -> "simple_qsys_funs";
+  "simple_make_cavgs_strategy" -> "simple_qsys_lanes";
   "simple_make_cavgs_strategy" -> "simple_qsys_resident_lane";
+  "simple_make_cavgs_strategy" -> "simple_refine2d_demand";
+  "simple_make_cavgs_strategy" -> "simple_refine3d_demand";
   "simple_make_cavgs_strategy" -> "simple_sigma2_bootstrap";
   "simple_make_cavgs_strategy" -> "simple_sp_project";
   "simple_manual_picker" -> "ieee_arithmetic";
@@ -4684,6 +4690,7 @@ digraph module_graph {
   "simple_motion_patched_tester" -> "simple_test_utils";
   "simple_motion_patched_tester" -> "simple_type_defs";
   "simple_movie_stack" -> "ieee_arithmetic";
+  "simple_movie_stack" -> "iso_c_binding";
   "simple_movie_stack" -> "iso_fortran_env";
   "simple_movie_stack" -> "simple_defs";
   "simple_movie_stack" -> "simple_defs_motion";
@@ -4842,12 +4849,7 @@ digraph module_graph {
   "simple_online_var_tester" -> "simple_rnd";
   "simple_online_var_tester" -> "simple_stat";
   "simple_online_var_tester" -> "simple_test_utils";
-  "simple_opt_de" -> "simple_core_module_api";
-  "simple_opt_de" -> "simple_opt_spec";
-  "simple_opt_de" -> "simple_optimizer";
-  "simple_opt_de" -> "simple_rnd";
   "simple_opt_factory" -> "simple_core_module_api";
-  "simple_opt_factory" -> "simple_opt_de";
   "simple_opt_factory" -> "simple_opt_lbfgsb";
   "simple_opt_factory" -> "simple_opt_lm";
   "simple_opt_factory" -> "simple_opt_simplex";
@@ -4870,18 +4872,15 @@ digraph module_graph {
   "simple_opt_simplex" -> "simple_opt_subs";
   "simple_opt_simplex" -> "simple_optimizer";
   "simple_opt_spec" -> "simple_core_module_api";
-  "simple_opt_spec" -> "simple_rnd";
   "simple_opt_subs" -> "simple_core_module_api";
   "simple_opt_subs" -> "simple_opt_spec";
   "simple_opt_tester" -> "ieee_arithmetic";
   "simple_opt_tester" -> "simple_defs";
   "simple_opt_tester" -> "simple_lm_solver";
-  "simple_opt_tester" -> "simple_opt_de";
   "simple_opt_tester" -> "simple_opt_factory";
   "simple_opt_tester" -> "simple_opt_spec";
   "simple_opt_tester" -> "simple_optimizer";
   "simple_opt_tester" -> "simple_pcg_solver";
-  "simple_opt_tester" -> "simple_rnd";
   "simple_opt_tester" -> "simple_string_utils";
   "simple_opt_tester" -> "simple_test_utils";
   "simple_optics_groups" -> "simple_defs";
@@ -6392,6 +6391,7 @@ digraph module_graph {
   "simple_refine2D_demand" -> "simple_polarft_calc";
   "simple_refine2D_demand" -> "simple_ptcl_prep_device";
   "simple_refine2D_demand" -> "simple_ptcl_spectra";
+  "simple_refine2D_demand" -> "simple_qsys_lanes";
   "simple_refine2D_demand" -> "simple_refine3d_demand";
   "simple_refine2D_demand" -> "simple_resource_demand";
   "simple_refine2D_demand" -> "simple_resource_plan";
@@ -6546,6 +6546,7 @@ digraph module_graph {
   "simple_refine3D_starts" -> "simple_string_utils";
   "simple_refine3D_starts" -> "simple_syslib";
   "simple_refine3D_startup" -> "simple_cmdline";
+  "simple_refine3D_startup" -> "simple_external_reference_pose_initialization";
   "simple_refine3D_startup" -> "simple_parameters";
   "simple_refine3D_startup" -> "simple_string";
   "simple_refine3D_startup" -> "simple_test_utils";
@@ -6706,6 +6707,7 @@ digraph module_graph {
   "simple_resource_plan" -> "simple_flex_pca_rounds";
   "simple_resource_plan" -> "simple_flex_solve_device";
   "simple_resource_plan" -> "simple_gpu_budget";
+  "simple_resource_plan" -> "simple_make_cavgs_strategy";
   "simple_resource_plan" -> "simple_master_layout";
   "simple_resource_plan" -> "simple_node";
   "simple_resource_plan" -> "simple_nu_filter_device";
@@ -8756,6 +8758,7 @@ digraph module_graph {
   "simple_xd_gmm" -> "simple_linalg";
   "simple_xd_gmm" -> "simple_stat";
   "simple_xd_gmm_tester" -> "simple_core_module_api";
+  "simple_xd_gmm_tester" -> "simple_linalg";
   "simple_xd_gmm_tester" -> "simple_rnd";
   "simple_xd_gmm_tester" -> "simple_test_utils";
   "simple_xd_gmm_tester" -> "simple_xd_gmm";

@@ -52,9 +52,8 @@ def make_list(folder, movies=('one', 'two'), threads=1, searched=9, accepted='T'
                 'patch search': 7, 'sum for the CTF': 2, 'dose weighting': 3, 'weighted sum': 4}, threads,
                **({} if counted else {'steps': 'THREAD-SECONDS'}))
         record(folder, 'CTF_ESTIMATE', {'micrograph': label + '.a_forctf.mrc', 'size': '{} x {}'.format(*SHAPE),
-               'spectrum size': 512, 'grid scores': 200, 'DE scores': 41, 'continuous evaluations': 16,
-               **({'DE rounds': 5, 'DE bins on the budget': 6 - movies.index(label),
-                   'continuous rounds': 7 + movies.index(label), 'continuous fits on the bound': movies.index(label)}
+               'spectrum size': 512, 'grid scores': 200, 'continuous evaluations': 16,
+               **({'lattice scores': 41, 'continuous rounds': 7 + movies.index(label), 'continuous fits on the bound': movies.index(label)}
                   if counted else {}), **changes}, {}, threads)
 
 
@@ -111,10 +110,9 @@ class Benchmark(unittest.TestCase):
         row, = bench.summarize(self.folder)
         self.assertEqual([row[k] for k in ('input_s', 'shift_and_real_s', 'combined_sums_s',
                          'patch_search_s', 'worker_peak_rss_bytes')], [18, 22, 18, 14, 3456])
-        self.assertEqual((row['ctf_grid_scores'], row['ctf_de_scores'],
+        self.assertEqual((row['ctf_grid_scores'], row['ctf_lattice_scores'],
                           row['ctf_continuous_evaluations']), (400, 82, 32))
         self.assertEqual((row['ctf_continuous_rounds'], row['ctf_continuous_fits_on_the_bound']), (15, 1))
-        self.assertEqual((row['ctf_de_rounds'], row['ctf_de_bins_on_the_budget']), (10, 11))
         self.assertEqual(row['gpu_calls'], '')
         movies = list(bench.summarize(self.folder, True))
         self.assertEqual([m['movie'] for m in movies], ['one.a.mrc', 'two.a.mrc'])
@@ -150,7 +148,8 @@ class Benchmark(unittest.TestCase):
             old.unlink()
         self.make_list(counted=False)
         row, = bench.summarize(self.folder)
-        self.assertEqual((row['ctf_continuous_rounds'], row['ctf_continuous_fits_on_the_bound']), ('', ''))
+        self.assertEqual((row['ctf_lattice_scores'], row['ctf_continuous_rounds'], row['ctf_continuous_fits_on_the_bound']),
+                         ('', '', ''))
         self.assertEqual((row['patch_search_s'], row['patch_discrete_rounds'], row['patch_cont_iterations']), (14, '', 30))
 
     def test_bad_records(self):
@@ -160,7 +159,7 @@ class Benchmark(unittest.TestCase):
         for field, change in [('accounted for : 99', 'accounted for : 94'), ('total time : 100', 'total time : nan'),
                               ('process pid : 23', 'process pid : 2'), ('threads : 1', 'threads : 8'),
                               ('one.a_forctf', 'two.a_forctf'), ('6 x 4', '8 x 6'),
-                              ('DE scores', 'no counter'), ('DE scores : 41', 'DE scores : -1'),
+                              ('grid scores', 'no counter'), ('lattice scores : 41', 'lattice scores : -1'),
                               ('continuous rounds', 'no counter'),
                               ('fits on the bound : 0', 'fits on the bound : -1')]:
             with self.subTest(field=field):

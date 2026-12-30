@@ -48,8 +48,8 @@ the background at each pixel is the mean over a square window of side
 remains is the oscillatory part. The spectrum is normalized to zero mean and
 unit variance inside the annulus `[hp, lp]` so that the fitting objective is
 a correlation rather than a power comparison. The fits read a spectrum as a
-row: its values at the pixels of the annulus, beside the squared spatial
-frequency and the angle of each. A rotational average gives a cheaper 1D
+row: its values at the pixels of the annulus, one of every Friedel pair,
+beside the squared spatial frequency and the angle of each. A rotational average gives a cheaper 1D
 spectrum for initialization.
 
 ## Algorithm
@@ -63,39 +63,48 @@ spectrum for initialization.
    promote the best sample from each bin. A single best start would often
    sit in a narrow basin created by ring aliasing; six starts from distinct
    defocus regions make the global optimum reachable.
-3. **Global 2D search.** From each start, differential evolution over
-   `(dfx, dfy, angast[, phi])` with a population of 103 and a budget of 400
-   trials, within $\pm 2\max(\mathrm{astigtol},\mathrm{df\_step})$ of the start in
-   defocus. The six evolutions run in lockstep. Each builds a block of 103
-   trials from its population as it stands; the trials of all six are scored
-   together; each evolution then takes its trials in their order, a trial
-   replacing its member when it is no worse, and tests its tolerance (the
-   relative spread of its best and worst costs, `1e-5`) after the block. The
-   draws are keyed: each is a function of the run's seed (a constant when
-   the run has none), the micrograph's file name, the bin and the draw's
-   ordinal, so a micrograph is fitted the same way whatever the worker, the
-   order of the list or the thread count. The objective is
+3. **Astigmatism search.** The fit does not work on `(dfx, dfy, angast)`,
+   because without astigmatism the angle has no effect and a solver that
+   starts there cannot move it. It works on the mean defocus $m$ and two
+   astigmatism components $a_1,a_2$, with
+
+    $$
+    d(\theta)=m+a_1\cos 2\theta+a_2\sin 2\theta,\qquad
+    d_{fx}-d_{fy}=2\sqrt{a_1^2+a_2^2},\qquad
+    \mathrm{angast}=\tfrac12\operatorname{atan2}(a_2,a_1).
+    $$
+
+    In every defocus bin the cost is evaluated on a fixed set of starting
+    points: the best sample and the four grid steps to either side of it, since
+    strong astigmatism smears the rotational average and can move its best
+    defocus, each with a triangular lattice of astigmatisms, 0.022 um between
+    neighbours, out to `astigtol`. With the default `astigtol` of 0.05 um that
+    is 171 points a bin and 1026 in all, scored as one batch. The objective is
 
     $$
     \mathrm{cost}=-\operatorname{corr}(P,|\mathrm{CTF}|)
     +\frac{1}{2N}\left(\frac{d_{fx}-d_{fy}}{\mathrm{astigtol}}\right)^2,
     $$
 
-    Here $N$ is the number of Fourier pixels in the annulus and `astigtol`
-    defaults to 0.05 um. Solutions with $\lvert d_{fx}-d_{fy}\rvert>2\,\mathrm{astigtol}$ are
-    rejected outright. The penalty regularizes implausible astigmatism without
-    forcing equality.
-4. **Local refinement.** Six bounded Levenberg-Marquardt solves in lockstep
-   on the same parameters, angle within $\pm 30$ degrees and phase within
-   $\pm\pi/6$ of the start. A round evaluates the trial points of all
-   solves that have not stopped: the cost with the analytic gradient of the
-   normalized correlation (quotient rule) and, as curvature, the
-   Gauss-Newton matrix of the normalized model plus the penalty's Hessian. A
-   solve stops on its relative decrease or its projected gradient, or after
-   62 rounds; the record counts the solves that end on that bound.
-5. **Selection.** The best final correlation among the six refined solutions
-   is the estimate, the first of equal ones. Axes are ordered and the angle
-   canonicalized before publication.
+    where $N$ is the number of Fourier pixels in the annulus. The penalty
+    regularizes implausible astigmatism without forcing equality.
+4. **Local refinement.** The best starts of the three best bins are refined
+   together over $(m,a_1,a_2[,\phi])$ by damped Newton steps, the mean defocus
+   within $\pm 2\max(\mathrm{astigtol},\mathrm{df\_step})$ of the start, each component within as
+   much of zero, and the phase within $\pm\pi/6$ (or one phase step, if larger)
+   of the start. The phase
+   aberration is linear in these parameters, so one pass over the spectrum
+   gives the cost, its gradient and its second derivatives. Where the matrix
+   of second derivatives is not positive definite, the Gauss-Newton matrix
+   takes its place. A solve stops when its relative decrease falls below
+   `1e-6` or its projected gradient vanishes, or after 62 rounds; the record
+   counts the solves that end on that bound.
+5. **Selection.** The best of the refined solutions is the estimate, the first
+   of equal ones. The larger defocus is reported as `dfx`, with its angle in
+   $[0,180)$.
+
+The search draws no random numbers: a micrograph has the same fit in every run,
+whatever the seed, the worker, the order of the list or the thread count.
 
 ## Diagnostics
 
@@ -122,9 +131,11 @@ peak is subtracted from the ice peak to correct for Thon-ring overlap.
 
 With `ctfpatch=yes`, local spectra are formed at half the tile-grid density
 as Gaussian-weighted mixtures of nearby tiles ($w=\exp[-(r/\mathrm{box})^2/2]$), and
-each is fitted for `(dfx, dfy)` alone within 1 um of the global solution,
-holding angle and phase. The patches' fits are one batch of the same
-lockstep solves, started from the global solution. The patch values are then regressed onto a 10-term
+each is fitted for `(dfx, dfy)` alone, holding the angle and the phase of the
+global solution. The mean defocus stays within 1 um of the global one, and half
+the difference of the two defoci within $\pm 2\max(\mathrm{astigtol},\mathrm{df\_step})$ of it.
+The patches' fits are one batch of the same solves, started from the global
+solution. The patch values are then regressed onto a 10-term
 polynomial in normalized position,
 
 $$
@@ -142,5 +153,4 @@ propagating the noise of independent patch fits.
 - Objectives, gradients and curvature, as kernels on rows: `src/main/ctf/simple_ctf_estimate_cost.f90`.
 - Spectrum, search, patch fit, diagnostics: `src/main/ctf/simple_ctf_estimate_fit.f90`.
 - Per-micrograph driver: `src/main/ctf/simple_ctf_estimate_iter.f90`.
-- Differential evolution: `src/main/opt/simple_opt_de.f90`; the Levenberg-Marquardt engine:
-  `src/utils/math/simple_lm_solver.f90`.
+- The damped solver: `src/utils/math/simple_lm_solver.f90`.

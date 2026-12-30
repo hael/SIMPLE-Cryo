@@ -110,8 +110,8 @@ source pointers confined to the last section.
    leave-one-out correlation, then an 18-term space-time polynomial for local
    deformation, accepted only if it reproduces the measured patch motion.
 2. [CTF estimation](ctf_estimation.md). Defocus, astigmatism, and phase
-   shift fitted to the Thon rings by multi-start differential evolution and
-   gradient refinement, with a resolution and ice diagnostic.
+   shift fitted to the Thon rings by a multi-start grid search and Newton
+   refinement, with a resolution and ice diagnostic.
 3. [Particle picking](particle_picking.md). Reference-free segmentation to
    bootstrap, then exhaustive Pearson correlation against class averages or
    map reprojections, evaluated as batched BLAS matrix products, with

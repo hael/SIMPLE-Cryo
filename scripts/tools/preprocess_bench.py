@@ -16,11 +16,12 @@ import sys
 import time
 
 
-COUNTERS = ('grid scores', 'DE scores', 'continuous evaluations')
-# What the fit counts since its searches run in lockstep: the rounds of the evolutions and the defocus bins that
-# took their whole budget of trials, the rounds of the continuous fits and the fits that ended on the bound of
-# rounds. Records written before leave these cells blank.
-LOCKSTEP = ('DE rounds', 'DE bins on the budget', 'continuous rounds', 'continuous fits on the bound')
+COUNTERS = ('grid scores', 'continuous evaluations')
+# What the fit counts since its continuous fits run in lockstep: their rounds and the fits that ended on the bound
+# of rounds. Records written before leave these cells blank.
+LOCKSTEP = ('continuous rounds', 'continuous fits on the bound')
+# the starts scored around the best grid point of every defocus bin; blank in a record of a fit that searched otherwise
+STARTS = ('lattice scores',)
 # What the aligner counts for the whole frames ('global') and for the patches of a movie: of each stage the
 # patches' iterations, the rounds its batches ran, the rows a round scored and what ended on a bound. Records
 # written before the aligner counted them leave these cells blank.
@@ -101,7 +102,7 @@ def read_list(folder):
     keys = [key in c for c, _ in ctf for key in LOCKSTEP]
     if any(keys) and not all(keys):
         raise ValueError('incomplete counts of the CTF fit in lockstep')
-    if any(int(c[key]) < 0 for c, _ in ctf for key in COUNTERS + LOCKSTEP if key in c):
+    if any(int(c[key]) < 0 for c, _ in ctf for key in COUNTERS + STARTS + LOCKSTEP if key in c):
         raise ValueError('negative CTF work count')
     # older records hold the iterations alone
     names = [search + ' ' + key for search in SEARCHES for key in SEARCH_COUNTS]
@@ -158,7 +159,7 @@ def movie_fields(folder, motion, ctf, context, coverage, **extra):
                motion_s=elapsed('total time'),
                ctf_s=round(sum(t['total time'] for _, t in ctf), 6))
     row.update(extra)
-    for name in COUNTERS + LOCKSTEP:
+    for name in COUNTERS + STARTS + LOCKSTEP:
         counts = [int(c[name]) for c, _ in ctf if name in c]
         row['ctf_' + name.lower().replace(' ', '_')] = sum(counts) if counts else ''
     for search in SEARCHES:

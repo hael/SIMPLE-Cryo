@@ -34,14 +34,11 @@ before emitting CSV. Use movie rows to distinguish first-movie setup from later 
   setup, allocation, reading, EER decoding, gain and repair. `shift_and_real_s` and
   `combined_sums_s` group operations whose timing boundaries can move. Adding
   grouped and individual columns would count work twice.
-- `ctf_grid_scores` counts defocus and phase combinations. `ctf_de_scores` counts
-  differential-evolution proposals that reached spectrum scoring. `ctf_continuous_evaluations`
+- `ctf_grid_scores` counts defocus and phase combinations. `ctf_lattice_scores` counts
+  the starting points scored around the best grid point of every defocus bin. `ctf_continuous_evaluations`
   includes global refinement and every fitted patch. A change in elapsed time can
   reflect a different number of evaluations.
-- The CTF fit searches in batches and counts their rounds. `ctf_de_rounds` is the
-  number of times the six defocus bins had their trial solutions scored together, and
-  `ctf_de_bins_on_the_budget` counts the bins that used their whole budget of trials.
-  `ctf_continuous_rounds` counts the rounds of the continuous fits, in which every fit
+- The CTF fit runs its continuous fits in batches. `ctf_continuous_rounds` counts the rounds of the continuous fits, in which every fit
   that has not stopped takes one trial point. `ctf_continuous_fits_on_the_bound` counts
   the fits that used all the rounds a fit may take without meeting their stop.
 - The alignment counts its work for the whole frames, in the columns that start with

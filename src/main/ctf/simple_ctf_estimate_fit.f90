@@ -3,10 +3,7 @@ module simple_ctf_estimate_fit
 use simple_core_module_api
 use simple_image,             only: image, fft_noshift_stack, dampen_central_cross
 use simple_ctf,               only: ctf
-use simple_ctf_estimate_cost, only: ctf_grid_costs, ctf_abs_costs, ctf_fit_sums, ctf_fit_terms
-use simple_opt_spec,          only: opt_spec
-use simple_opt_de,            only: opt_de
-use simple_rnd,               only: rnd_key, rnd_draw_key, RND_FAM_EVOLUTION
+use simple_ctf_estimate_cost, only: CTF_NSUMS, ctf_grid_costs, ctf_phase_basis, ctf_row_costs, ctf_fit_sums, ctf_fit_terms
 use simple_lm_solver,         only: lm_state, lm_box_problem, lm_options, LM_TRIAL
 use simple_math,              only: nsum_blocks, sum_block_range
 use simple_memoize_ft_maps,   only: memoize_ft_maps, ft_map_spafreqsq, ft_map_astigang
@@ -19,36 +16,36 @@ public :: ctf_estimate_fit, run_all_ctf_estimate_fit_tests
 private
 #include "simple_local_flags.inc"
 
-real,           parameter :: TOL = 1.e-5
 integer,        parameter :: NSTEPS     = 200, NBINS=6, POLYDIM = 10
 integer(int64), parameter :: TILE_BATCH_BYTES = 4294967296_int64
-! a defocus bin's evolution: the trials it may take, and those it builds from its population as it stands and
-! has scored together, after which the tolerance is tested
-integer,        parameter :: EVOL_MAXTRIALS = 400, EVOL_BLOCK = 103
-! the continuous fits: the trial points a solve may take, and its stops (relative, in machine epsilons of the
-! cost; on the free gradient)
-integer,        parameter :: CONT_MAXROUNDS = 62
-real(dp),       parameter :: CONT_FACTR = 1.e7_dp, CONT_PGTOL = 1.e-5_dp
+! the starts tried around a defocus bin's best grid point: the steps of the defocus grid to either side, and the
+! spacing of their lattice in astigmatism (microns of half the difference of the defoci); then the bins that go on
+! to a continuous fit from their best start
+integer,        parameter :: START_STEPS      = 4
+real,           parameter :: LATTICE_SPACING  = 0.022
+integer,        parameter :: NFITS            = 3
+! the continuous fits: the trial points a solve may take, and its stops (relative to the cost; on the free gradient)
+integer,        parameter :: CONT_MAXROUNDS   = 62
+real(dp),       parameter :: CONT_RELTOL = 1.e-6_dp, CONT_PGTOL = 1.e-5_dp
 logical,        parameter :: DEBUG_HERE = .false.
 integer :: glob_count = 0 ! debug only
 
 type ctf_estimate_fit
     private
     class(image),    pointer     :: micrograph
-    real,            allocatable :: tiles(:,:,:)     ! the tiles' amplitude spectra, origin at the centre pixel, the tile index last
-    real,            allocatable :: rows(:,:)        ! spectra over the mask's pixels: the micrograph's (0), then a patch a column
-    real,            allocatable :: sq_msk(:)        ! the squared spatial frequency of a pixel of the mask
-    real,            allocatable :: ang_msk(:)       ! and its angle
-    real,            allocatable :: sq1d(:)          ! the squared spatial frequency of a shell of the 1D spectrum
-    type(image)                  :: pspec            ! all micrograph powerspec
-    type(image)                  :: pspec_ctf        ! CTF powerspec
-    type(image)                  :: pspec4ctfres     ! powerspec for CTFres calculation
-    type(ctf)                    :: tfun             ! transfer function object
-    type(ctfparams)              :: parms            ! for storing ctf parameters
-    type(ctfparams), allocatable :: parms_patch(:,:) ! for storing patch ctf parameters
-    type(rnd_key)                :: draw_scope       ! the key of the micrograph's draws, the draw's own fields apart
-    real,            allocatable :: roavg_spec1d(:)  ! 1D rotational average spectrum
-    integer,         allocatable :: inds_msk(:,:)    ! indices of pixels within resolution mask
+    real,            allocatable :: tiles(:,:,:) ! the tiles' amplitude spectra, origin at the centre pixel, the tile index last
+    real,            allocatable :: rows(:,:)    ! spectra over a row's pixels: the micrograph's (0), then a patch a column
+    real,            allocatable :: sq_msk(:)    ! the squared spatial frequency of a pixel of a row
+    real,            allocatable :: ang_msk(:)   ! and its angle
+    real,            allocatable :: sq1d(:)      ! the squared spatial frequency of a shell of the 1D spectrum
+    type(image)                  :: pspec        ! all micrograph powerspec
+    type(image)                  :: pspec_ctf    ! CTF powerspec
+    type(image)                  :: pspec4ctfres ! powerspec for CTFres calculation
+    type(ctf)                    :: tfun         ! transfer function object
+    type(ctfparams)              :: parms        ! for storing ctf parameters
+    type(ctfparams), allocatable :: parms_patch(:,:)              ! for storing patch ctf parameters
+    real,            allocatable :: roavg_spec1d(:)               ! 1D rotational average spectrum
+    integer,         allocatable :: inds_msk(:,:)                 ! indices of a row's pixels: the resolution mask's at negative h
     integer,         allocatable :: tiles_centers(:,:,:)          ! location of tiles centers
     logical,         allocatable :: cc_msk(:,:,:)                 ! redundant (including Friedel symmetry) resolution mask
     logical,         allocatable :: resmsk1D(:)                   ! 1D resolution mask
@@ -76,13 +73,11 @@ type ctf_estimate_fit
     integer                      :: freslims1d(2)   = 0  ! fourier dimensions
     integer                      :: ldim_box(3)     = 0  ! box logical dimensions
     integer                      :: ldim_mic(3)     = 0  ! logical dimensions
-    integer                      :: npix_msk        = 0  ! # pixels in non-redudant resolution mask
+    integer                      :: npix_msk        = 0  ! # pixels in the resolution mask
     logical                      :: exists          = .false.
-    integer                      :: grid_scores = 0, de_scores = 0, continuous_evals = 0
+    integer                      :: grid_scores = 0, lattice_scores = 0, continuous_evals = 0
     ! of the continuous fits in lockstep: the rounds, and the fits that ended on the bound of rounds
     integer                      :: cont_rounds = 0, cont_on_bound = 0
-    ! of the evolutions in lockstep: the rounds, and the bins that took their whole budget of trials
-    integer                      :: de_rounds = 0, de_on_budget = 0
     ! benchmarking (L_BENCH_GLOB): wall seconds of the fit's steps
     real(dp)                     :: rt_setup = 0._dp, rt_tiles = 0._dp, rt_mean = 0._dp, rt_prep = 0._dp, rt_grid = 0._dp
     real(dp)                     :: rt_refine = 0._dp, rt_ctfres = 0._dp, rt_ice = 0._dp, rt_patch = 0._dp
@@ -104,7 +99,6 @@ type ctf_estimate_fit
     procedure, private :: mic2spec
     procedure, private :: to_row
     procedure, private :: srch
-    procedure, private :: evolve
     procedure, private :: fit_rows
     procedure, private :: rows_terms
     procedure          :: fit_patches
@@ -141,7 +135,7 @@ end interface
 
 contains
 
-    subroutine new( self, micrograph, box, parms, dfrange, resrange, astigtol_in, phshift_lims, phshift_step, draw_scope )
+    subroutine new( self, micrograph, box, parms, dfrange, resrange, astigtol_in, phshift_lims, phshift_step )
         class(ctf_estimate_fit), intent(inout) :: self
         class(image), target,    intent(inout) :: micrograph      ! all micrograph powerspec
         integer,                 intent(in)    :: box
@@ -151,7 +145,6 @@ contains
         real,                    intent(in)    :: astigtol_in     ! tolerated astigmatism, 0.05 microns default
         real,                    intent(in)    :: phshift_lims(2) ! phase-shift range (radians)
         real,                    intent(in)    :: phshift_step    ! phase-shift grid step (radians)
-        type(rnd_key),           intent(in)    :: draw_scope      ! the key of the micrograph's draws: the seed, the pass, the micrograph
         integer(timer_int_kind) :: t_tot, t
         integer                 :: i,j,sh
         call self%kill
@@ -179,7 +172,6 @@ contains
         ! The window is validated once per run in simple_parameters.
         if( self%phshift_lims(2) >= TWOPI ) self%phshift_lims(2) = nearest(TWOPI, -1.)
         self%phshift_step = phshift_step
-        self%draw_scope   = draw_scope
         self%micrograph => micrograph
         call self%micrograph%ifft
         self%smpd     = self%micrograph%get_smpd()
@@ -252,9 +244,7 @@ contains
         self%tfun = ctf(self%parms%smpd, self%parms%kV, self%parms%Cs, self%parms%fraca)
         ! generate correlation mask
         call self%gen_resmsk
-        allocate(self%rows(self%npix_msk,0:self%ntotpatch))
-        ! random seed
-        call seed_rnd
+        allocate(self%rows(size(self%inds_msk,2),0:self%ntotpatch))
         self%exists = .true.
         if( L_BENCH_GLOB ) self%rt_setup = toc(t_tot) - self%rt_tiles
     end subroutine new
@@ -465,21 +455,18 @@ contains
     end subroutine fit
 
     ! Patch based refinement: a patch's spectrum is the sum of the tiles weighted by a Gaussian of their distance
-    ! from its centre, prepared as the micrograph's is; every patch then fits its two defoci within a micron of
-    ! the micrograph's
+    ! from its centre, prepared as the micrograph's is; every patch then fits its two defoci from the micrograph's,
+    ! at the micrograph's angle and phase
     subroutine fit_patches( self )
         class(ctf_estimate_fit), intent(inout) :: self
-        type(ctfparams) :: patch_parms(self%ntotpatch)
-        real, allocatable :: spec(:,:,:)
-        real                    :: limits(2,2), cc(self%ntotpatch), sumw, w, dist
+        real,     allocatable :: spec(:,:,:)
+        real(dp), allocatable :: chi0(:), basis(:,:)
+        real(dp)                :: vecs(2,self%ntotpatch), limits(2,2)
+        real                    :: cc(self%ntotpatch), half_range, sumw, w, dist
         integer                 :: pi,pj,ip,i,j,ithr, irows(self%ntotpatch)
         integer(timer_int_kind) :: t
         if( self%ntotpatch <= 0 ) return
         if( L_BENCH_GLOB ) t = tic()
-        limits(1,1) = max(self%df_lims(1),self%parms%dfx-1.)
-        limits(1,2) = max(self%df_lims(1),self%parms%dfy-1.)
-        limits(2,1) = min(self%df_lims(2),self%parms%dfx+1.)
-        limits(2,2) = min(self%df_lims(2),self%parms%dfy+1.)
         ! the patches' rows; one work spectrum a thread
         allocate(spec(self%box,self%box,omp_get_max_threads()))
         !$omp parallel do collapse(2) default(shared) private(pi,pj,ip,ithr,sumw,i,j,w,dist) schedule(static) proc_bind(close)
@@ -506,16 +493,22 @@ contains
             enddo
         enddo
         !$omp end parallel do
-        ! every patch starts from the micrograph's fit and fits its two defoci, in lockstep
-        do ip = 1,self%ntotpatch
-            patch_parms(ip)               = self%parms
-            patch_parms(ip)%l_fit_phshift = .false.
-            irows(ip)                     = ip
-        enddo
-        call self%fit_rows(2, irows, spread(limits, 3, self%ntotpatch), patch_parms, cc)
+        ! every patch starts from the micrograph's fit, and all are fitted in lockstep; along the axis of the
+        ! astigmatism the first component is half the difference of the defoci, and the second is zero
+        half_range  = 2.*max(self%astigtol, self%df_step)
+        vecs(1,:)   = real(0.5*(self%parms%dfx+self%parms%dfy),dp)
+        vecs(2,:)   = real(0.5*(self%parms%dfx-self%parms%dfy),dp)
+        limits(:,1) = real([max(self%df_lims(1),real(vecs(1,1))-1.), min(self%df_lims(2),real(vecs(1,1))+1.)],dp)
+        limits(:,2) = vecs(2,1) + real([-half_range,half_range],dp)
+        irows       = [(ip, ip=1,self%ntotpatch)]
+        call ctf_phase_basis(self%parms, self%parms%angast, self%sq_msk, self%ang_msk, chi0, basis)
+        call self%fit_rows(irows, spread(limits, 3, self%ntotpatch), chi0, basis, vecs, cc)
         do pi=1,self%npatches(1)
             do pj=1,self%npatches(2)
-                self%parms_patch(pi,pj) = patch_parms((pi-1)*self%npatches(2) + pj)
+                ip                          = (pi-1)*self%npatches(2) + pj
+                self%parms_patch(pi,pj)     = self%parms
+                self%parms_patch(pi,pj)%dfx = real(vecs(1,ip) + vecs(2,ip))
+                self%parms_patch(pi,pj)%dfy = real(vecs(1,ip) - vecs(2,ip))
             enddo
         enddo
         call self%fit_polynomial
@@ -543,14 +536,14 @@ contains
         call self%subtr_backgr(prmat(:,:,1))
     end subroutine mic2spec
 
-    ! a spectrum's values over the pixels of the resolution mask, in the mask's order
+    ! a spectrum's values over a row's pixels, in the row's order
     pure subroutine to_row( self, spec, row )
         class(ctf_estimate_fit), intent(in)  :: self
         real,                    intent(in)  :: spec(:,:)
         real,                    intent(out) :: row(:)
         integer :: l, cenbox
         cenbox = self%box/2+1
-        do l = 1,self%npix_msk
+        do l = 1,size(self%inds_msk,2)
             row(l) = spec(self%inds_msk(1,l)+cenbox, self%inds_msk(2,l)+cenbox)
         end do
     end subroutine to_row
@@ -671,11 +664,11 @@ contains
                 endif
             enddo
         enddo
-        ! builds mask indices
+        ! a row's pixels: one of every Friedel pair of the mask, its values at positive h repeat those at negative h
         self%npix_msk = count(self%cc_msk)
-        allocate(self%inds_msk(2,self%npix_msk))
+        allocate(self%inds_msk(2,count(self%cc_msk(1:self%box/2,:,1))))
         cnt = 0
-        do i = 1,self%box
+        do i = 1,self%box/2
             h = i-cenbox
             do j = 1,self%box
                 if( self%cc_msk(i,j,1) )then
@@ -685,9 +678,10 @@ contains
                 endif
             enddo
         enddo
-        ! the memoised maps at the mask's pixels and at the shells of the 1D spectrum
-        allocate(self%sq_msk(self%npix_msk), self%ang_msk(self%npix_msk), self%sq1d(self%freslims1d(1):self%freslims1d(2)))
-        do cnt = 1,self%npix_msk
+        ! the memoised maps at a row's pixels and at the shells of the 1D spectrum
+        allocate(self%sq_msk(size(self%inds_msk,2)), self%ang_msk(size(self%inds_msk,2)), &
+            &self%sq1d(self%freslims1d(1):self%freslims1d(2)))
+        do cnt = 1,size(self%inds_msk,2)
             self%sq_msk(cnt)  = ft_map_spafreqsq(self%inds_msk(1,cnt), self%inds_msk(2,cnt))
             self%ang_msk(cnt) = ft_map_astigang(self%inds_msk(1,cnt), self%inds_msk(2,cnt))
         enddo
@@ -739,11 +733,12 @@ contains
     ! 1D brute force over rotational average, every candidate scored in one batch
     subroutine srch( self )
         class(ctf_estimate_fit), intent(inout) :: self
-        type(ctfparams) :: ctf_parms(NBINS)
-        real, allocatable :: phases(:), grid(:,:)
-        real                    :: dfs(NSTEPS), costs(NSTEPS), best_phases(NSTEPS), cc_fine(NBINS), df_best
-        real                    :: limits(2,4,NBINS), half_range
-        integer                 :: i, loc, start, end, step, cnt, iph, nphases, ndim, irows(NBINS)
+        real,     allocatable :: phases(:), grid(:,:), lattice(:,:)
+        real(dp), allocatable :: chi0(:), basis(:,:), starts(:,:), start_costs(:), limits(:,:,:)
+        real(dp)                :: vecs(4,NFITS), outer(2,4), reach(4), half_range, phase_range
+        real                    :: dfs(NSTEPS), costs(NSTEPS), best_phases(NSTEPS), cc(NFITS)
+        logical                 :: bin_live(NBINS)
+        integer                 :: best_starts(NBINS), irows(NFITS), i, j, k, n, loc, step, nbin, nstart, iph, nphases, ndim
         integer(timer_int_kind) :: t
         if( L_BENCH_GLOB ) t = tic()
         ! no astigmatism
@@ -754,12 +749,9 @@ contains
             nphases = max(1, floor((self%phshift_lims(2)-self%phshift_lims(1))/self%phshift_step + 1.e-4)+1)
         endif
         self%grid_scores = NSTEPS * nphases
-        self%de_scores = 0
-        self%de_rounds        = 0
-        self%de_on_budget     = 0
         self%continuous_evals = 0
-        self%cont_rounds   = 0
-        self%cont_on_bound = 0
+        self%cont_rounds      = 0
+        self%cont_on_bound    = 0
         allocate(phases(nphases), grid(nphases,NSTEPS))
         phases = self%parms%phshift
         if( self%parms%l_fit_phshift )then
@@ -790,156 +782,120 @@ contains
             self%rt_grid = toc(t)
             t = tic()
         endif
-        ! 3/4D search over bins: their evolutions in lockstep, each from the best grid point of its bin
-        step = ceiling(real(NSTEPS)/real(NBINS))
-        cnt = 0
-        do i = 1,NSTEPS,step
-            cnt = cnt+1
-            start = i
-            end   = min(start+step-1,NSTEPS)
-            loc   = start+minloc(costs(start:end),dim=1)-1
-            df_best = dfs(loc)
-            ctf_parms(cnt)         = self%parms
-            ctf_parms(cnt)%dfx     = df_best
-            ctf_parms(cnt)%dfy     = df_best
-            ctf_parms(cnt)%angast  = 0.
-            ctf_parms(cnt)%phshift = best_phases(loc)
+        ! 3/4D search over bins. Astigmatism smears the rings of the rotational average, so that its best defocus
+        ! can be steps away from the micrograph's: a bin tries the steps around it, each with a lattice of
+        ! astigmatisms out to the tolerated one
+        ndim    = merge(4, 3, self%parms%l_fit_phshift)
+        step    = ceiling(real(NSTEPS)/real(NBINS))
+        nbin    = (NSTEPS + step - 1) / step
+        lattice = astig_lattice(self%astigtol)
+        nstart  = (2*START_STEPS + 1) * size(lattice,2)
+        allocate(starts(ndim,nstart*nbin), start_costs(nstart*nbin), limits(2,ndim,NFITS))
+        n = 0
+        do i = 1,nbin
+            loc = (i-1)*step + minloc(costs((i-1)*step+1:min(i*step,NSTEPS)),dim=1)
+            do j = 1,size(lattice,2)
+                do k = -START_STEPS,START_STEPS
+                    n = n + 1
+                    starts(1,n)   = real(min(max(dfs(loc) + real(k)*self%df_step, self%df_lims(1)), self%df_lims(2)),dp)
+                    starts(2:3,n) = real(lattice(:,j),dp)
+                    if( ndim == 4 ) starts(4,n) = real(best_phases(loc),dp)
+                enddo
+            enddo
         enddo
-        call self%evolve(ctf_parms(:cnt))
-        ! then their continuous fits, in lockstep on the micrograph's row
-        half_range = 2.*max(self%astigtol, self%df_step)
-        ndim       = merge(4, 3, self%parms%l_fit_phshift)
-        limits     = 0.
-        do i = 1,cnt
-            limits(1,1,i) = max(self%df_lims(1),ctf_parms(i)%dfx - half_range)
-            limits(1,2,i) = max(self%df_lims(1),ctf_parms(i)%dfy - half_range)
-            limits(2,1,i) = min(self%df_lims(2),ctf_parms(i)%dfx + half_range)
-            limits(2,2,i) = min(self%df_lims(2),ctf_parms(i)%dfy + half_range)
-            limits(1,3,i) = ctf_parms(i)%angast - 30. ! degrees
-            limits(2,3,i) = ctf_parms(i)%angast + 30.
-            if( self%parms%l_fit_phshift )then
-                limits(1,4,i) = max(self%phshift_lims(1), ctf_parms(i)%phshift - max(PI/6.,self%phshift_step))
-                limits(2,4,i) = min(self%phshift_lims(2), ctf_parms(i)%phshift + max(PI/6.,self%phshift_step))
-            endif
+        call ctf_phase_basis(self%parms, 0., self%sq_msk, self%ang_msk, chi0, basis)
+        self%lattice_scores = size(start_costs)
+        call ctf_row_costs(self%astigtol, starts, self%parms%phshift, chi0, basis, self%rows(:,0), start_costs)
+        ! the best bins go on to their continuous fits, in lockstep on the micrograph's row, each in a box around
+        ! its start
+        do i = 1,nbin
+            best_starts(i) = (i-1)*nstart + minloc(start_costs((i-1)*nstart+1:i*nstart), dim=1)
+        enddo
+        half_range   = real(2.*max(self%astigtol, self%df_step),dp)
+        phase_range  = real(max(PI/6.,self%phshift_step),dp)
+        outer(:,1)   = real(self%df_lims,dp)
+        outer(:,2:3) = spread([-half_range,half_range], 2, 2)
+        outer(:,4)   = real(self%phshift_lims,dp)
+        reach        = [half_range, huge(1._dp), huge(1._dp), phase_range]
+        bin_live     = .true.
+        do i = 1,NFITS
+            loc             = minloc(start_costs(best_starts(:nbin)), dim=1, mask=bin_live(:nbin))
+            bin_live(loc)   = .false.
+            vecs(:ndim,i)   = starts(:,best_starts(loc))
+            limits(1,:,i)   = max(outer(1,:ndim), vecs(:ndim,i) - reach(:ndim))
+            limits(2,:,i)   = min(outer(2,:ndim), vecs(:ndim,i) + reach(:ndim))
         enddo
         irows = 0
-        call self%fit_rows(ndim, irows(:cnt), limits(:,:ndim,:cnt), ctf_parms(:cnt), cc_fine(:cnt))
-        do i = 1,cnt
-            call self%tfun%apply_convention(ctf_parms(i)%dfx,ctf_parms(i)%dfy,ctf_parms(i)%angast)
-        enddo
-        ! the best fit, the first of equal ones
-        loc = maxloc(cc_fine(:cnt),dim=1)
-        self%parms  = ctf_parms(loc)
-        self%cc_fit = cc_fine(loc)
+        call self%fit_rows(irows, limits, chi0, basis, vecs(:ndim,:), cc)
+        ! the best fit, the first of equal ones; the angle of the larger defocus is in [0,180)
+        loc = maxloc(cc,dim=1)
+        self%cc_fit       = cc(loc)
+        self%parms%dfx    = real(vecs(1,loc) + sqrt(vecs(2,loc)**2 + vecs(3,loc)**2))
+        self%parms%dfy    = real(vecs(1,loc) - sqrt(vecs(2,loc)**2 + vecs(3,loc)**2))
+        self%parms%angast = rad2deg(real(0.5_dp*atan2(vecs(3,loc), vecs(2,loc))))
+        if( self%parms%angast < 0. ) self%parms%angast  = self%parms%angast + 180.
+        if( ndim == 4 )              self%parms%phshift = canonical_phshift(real(vecs(4,loc)))
         if( L_BENCH_GLOB ) self%rt_refine = toc(t)
     end subroutine srch
 
-    ! The evolutions of the defocus bins on the micrograph's row, in lockstep: bin i starts from parms(i) and
-    ! leaves its best member there, and what the bins that have not stopped hand out, their members and then a
-    ! block of trials each, is scored together. A bin's draws are keyed by the bin, so that the bins evolve as
-    ! each would alone.
-    subroutine evolve( self, parms )
-        class(ctf_estimate_fit), intent(inout) :: self
-        type(ctfparams),         intent(inout) :: parms(:)
-        type(opt_spec), allocatable :: specs(:)
-        type(opt_de),   allocatable :: bins(:)
-        real,           allocatable :: vecs(:,:), costs(:)
-        real    :: limits(4,2), start(4), half_range, cost
-        integer :: counts(size(parms)), i, n, ndim, ntot, nscored
-        n          = size(parms)
-        ndim       = merge(4, 3, self%parms%l_fit_phshift)
-        half_range = 2.*max(self%astigtol, self%df_step)
-        allocate(specs(n), bins(n))
-        do i = 1,n
-            limits(1,:) = [max(self%df_lims(1),parms(i)%dfx - half_range), min(self%df_lims(2),parms(i)%dfx + half_range)]
-            limits(2,:) = [max(self%df_lims(1),parms(i)%dfy - half_range), min(self%df_lims(2),parms(i)%dfy + half_range)]
-            limits(3,:) = [0., 180.] ! degrees
-            limits(4,:) = self%phshift_lims ! radians
-            call specs(i)%specify('de', ndim, limits=limits(:ndim,:), maxits=EVOL_MAXTRIALS, ftol=TOL, nblock=EVOL_BLOCK, &
-                &draw_key=rnd_draw_key(self%draw_scope, 0, RND_FAM_EVOLUTION, reference=i))
-            start      = [parms(i)%dfx, parms(i)%dfy, parms(i)%angast, parms(i)%phshift]
-            specs(i)%x = start(:ndim)
-            call bins(i)%new(specs(i))
-            call bins(i)%begin(specs(i))
-        end do
-        ntot = n * max(specs(1)%npop, specs(1)%nblock)
-        allocate(vecs(ndim,ntot), costs(ntot))
-        do
-            ntot = 0
-            do i = 1,n
-                counts(i) = bins(i)%advance(specs(i), vecs(:,ntot+1:))
-                ntot      = ntot + counts(i)
-            end do
-            if( ntot == 0 ) exit
-            call ctf_abs_costs(self%parms, self%astigtol, self%parms%phshift, vecs(:,:ntot), self%sq_msk, self%ang_msk, &
-                &self%rows(:,0), costs(:ntot), nscored)
-            self%de_scores = self%de_scores + nscored
-            self%de_rounds = self%de_rounds + 1
-            ntot = 0
-            do i = 1,n
-                if( counts(i) > 0 ) call bins(i)%supply(specs(i), costs(ntot+1:ntot+counts(i)))
-                ntot = ntot + counts(i)
-            end do
-        end do
-        do i = 1,n
-            call bins(i)%get_best(start(:ndim), cost)
-            parms(i)%dfx    = start(1)
-            parms(i)%dfy    = start(2)
-            parms(i)%angast = start(3)
-            if( ndim == 4 ) parms(i)%phshift = canonical_phshift(start(4))
-            call self%tfun%apply_convention(parms(i)%dfx, parms(i)%dfy, parms(i)%angast)
-            if( specs(i)%nevals - specs(i)%npop >= EVOL_MAXTRIALS ) self%de_on_budget = self%de_on_budget + 1
-            call bins(i)%kill
-            call specs(i)%kill
-        end do
-    end subroutine evolve
+    ! The points of a triangular lattice of LATTICE_SPACING within radius of the origin, which is the first: the
+    ! astigmatisms (a1, a2) a defocus bin starts from
+    pure function astig_lattice( radius ) result( points )
+        real, intent(in) :: radius
+        real, allocatable :: points(:,:)
+        real    :: candidates(2)
+        integer :: i, j, n, pass, reach
+        reach = ceiling(2.*radius/LATTICE_SPACING)
+        do pass = 1,2
+            n = 1
+            do j = -reach,reach
+                do i = -2*reach,2*reach
+                    candidates = LATTICE_SPACING*[real(i) + 0.5*real(j), 0.5*sqrt(3.)*real(j)]
+                    if( (i == 0 .and. j == 0) .or. norm2(candidates) > radius ) cycle
+                    n = n + 1
+                    if( pass == 2 ) points(:,n) = candidates
+                enddo
+            enddo
+            if( pass == 1 ) allocate(points(2,n), source=0.)
+        enddo
+    end function astig_lattice
 
-    ! The continuous fits of several rows in lockstep. Fit r adjusts the first ndim of dfx, dfy (microns), angast
-    ! (degrees) and phshift (radians) of parms(r), its start, to row irows(r) of the spectra inside limits(:,:,r);
-    ! what it does not adjust stays as parms(r) has it. cc(r) is the correlation it ends with. A round scores the
-    ! trial point of every fit that is not done; a fit that is done takes no further trial
-    subroutine fit_rows( self, ndim, irows, limits, parms, cc )
+    ! The continuous fits of several rows in lockstep. Fit r adjusts vecs(:,r), the first of (mean, a1, a2, phshift)
+    ! in microns and radians as chi0 and basis have them, to row irows(r) of the spectra inside limits(:,:,r). cc(r)
+    ! is the correlation it ends with. A round scores the trial point of every fit that is not done
+    subroutine fit_rows( self, irows, limits, chi0, basis, vecs, cc )
         class(ctf_estimate_fit), intent(inout) :: self
-        integer,                 intent(in)    :: ndim, irows(:)
-        real,                    intent(in)    :: limits(:,:,:)
-        type(ctfparams),         intent(inout) :: parms(:)
+        integer,                 intent(in)    :: irows(:)
+        real(dp),                intent(in)    :: limits(:,:,:), chi0(:), basis(:,:)
+        real(dp),                intent(inout) :: vecs(:,:)
         real,                    intent(out)   :: cc(:)
         type(lm_state),       allocatable :: lm(:)
         type(lm_box_problem), allocatable :: box(:)
         type(lm_options) :: opts
-        real(dp)         :: x(ndim,size(irows)), f(size(irows)), g(ndim,size(irows)), curv(ndim,ndim,size(irows))
+        real(dp)         :: f(size(irows)), g(size(vecs,1),size(irows)), curv(size(vecs,1),size(vecs,1),size(irows))
         logical          :: live(size(irows))
-        integer          :: n, r, round
-        n = size(irows)
+        integer          :: ndim, n, r, round
+        ndim = size(vecs,1)
+        n    = size(irows)
         opts%maxits         = CONT_MAXROUNDS
-        opts%predicted_tol  = CONT_FACTR*epsilon(1._dp)
-        opts%accepted_tol   = CONT_FACTR*epsilon(1._dp)
+        opts%predicted_tol  = CONT_RELTOL
+        opts%accepted_tol   = CONT_RELTOL
         opts%stationary_tol = CONT_PGTOL
         allocate(opts%scale(ndim), source=1._dp)
         allocate(opts%active(ndim), source=.true.)
         allocate(lm(n), box(n))
         do r = 1,n
-            allocate(box(r)%x(ndim), box(r)%trial(ndim), box(r)%lower(ndim), box(r)%upper(ndim))
             box(r)%bounded = .true.
-            box(r)%lower   = real(limits(1,:,r),dp)
-            box(r)%upper   = real(limits(2,:,r),dp)
-            box(r)%x(1)    = real(parms(r)%dfx,dp)
-            box(r)%x(2)    = real(parms(r)%dfy,dp)
-            if( ndim >= 3 )then
-                ! the angle in radians
-                box(r)%lower(3) = real(deg2rad(limits(1,3,r)),dp)
-                box(r)%upper(3) = real(deg2rad(limits(2,3,r)),dp)
-                box(r)%x(3)     = real(deg2rad(parms(r)%angast),dp)
-            endif
-            if( ndim == 4 ) box(r)%x(4) = real(parms(r)%phshift,dp)
+            box(r)%lower   = limits(1,:,r)
+            box(r)%upper   = limits(2,:,r)
             ! a start outside its box is brought to it
-            box(r)%x     = min(max(box(r)%x, box(r)%lower), box(r)%upper)
-            box(r)%trial = box(r)%x
-            x(:,r)       = box(r)%x
+            box(r)%x       = min(max(vecs(:,r), box(r)%lower), box(r)%upper)
+            box(r)%trial   = box(r)%x
+            vecs(:,r)      = box(r)%x
         enddo
         ! the terms at the starts
         live = .true.
-        call self%rows_terms(ndim, irows, parms, x, live, f, g, curv)
+        call self%rows_terms(irows, chi0, basis, vecs, live, f, g, curv)
         do r = 1,n
             call lm(r)%begin(opts, f(r), g(:,r), curv(:,:,r))
             live(r) = lm(r)%advance(box(r)) == LM_TRIAL
@@ -950,9 +906,9 @@ contains
             self%cont_rounds      = self%cont_rounds + 1
             self%continuous_evals = self%continuous_evals + count(live)
             do r = 1,n
-                if( live(r) ) x(:,r) = box(r)%trial
+                if( live(r) ) vecs(:,r) = box(r)%trial
             enddo
-            call self%rows_terms(ndim, irows, parms, x, live, f, g, curv)
+            call self%rows_terms(irows, chi0, basis, vecs, live, f, g, curv)
             do r = 1,n
                 if( .not. live(r) ) cycle
                 call lm(r)%supply(box(r), f(r), g(:,r), curv(:,:,r))
@@ -960,48 +916,47 @@ contains
             enddo
         enddo
         do r = 1,n
-            parms(r)%dfx = real(box(r)%x(1))
-            parms(r)%dfy = real(box(r)%x(2))
-            if( ndim >= 3 ) parms(r)%angast  = rad2deg(real(box(r)%x(3)))
-            if( ndim == 4 ) parms(r)%phshift = canonical_phshift(real(box(r)%x(4)))
-            cc(r) = -real(lm(r)%outcome%f)
+            vecs(:,r) = box(r)%x
+            cc(r)     = -real(lm(r)%outcome%f)
             if( .not. lm(r)%outcome%converged .and. lm(r)%outcome%niter >= CONT_MAXROUNDS )then
                 self%cont_on_bound = self%cont_on_bound + 1
             endif
         enddo
     end subroutine fit_rows
 
-    ! The continuous cost, its gradient and its curvature of every live fit at its point x(:,r). The sums over
-    ! the mask run in fixed blocks of pixels, a thread taking whole blocks of whichever fits, and a fit's blocks
+    ! The continuous cost, its gradient and its curvature of every live fit at its point vecs(:,r). The sums over
+    ! a row run in fixed blocks of pixels, a thread taking whole blocks of whichever fits, and a fit's blocks
     ! are added in their order: the terms are the same for every team
-    subroutine rows_terms( self, ndim, irows, parms, x, live, f, g, curv )
+    subroutine rows_terms( self, irows, chi0, basis, vecs, live, f, g, curv )
         class(ctf_estimate_fit), intent(in)  :: self
-        integer,                 intent(in)  :: ndim, irows(:)
-        type(ctfparams),         intent(in)  :: parms(:)
-        real(dp),                intent(in)  :: x(:,:)
+        integer,                 intent(in)  :: irows(:)
+        real(dp),                intent(in)  :: chi0(:), basis(:,:), vecs(:,:)
         logical,                 intent(in)  :: live(:)
         real(dp),                intent(out) :: f(:), g(:,:), curv(:,:,:)
-        real(dp), allocatable :: block_sq(:,:), block_dot(:,:), block_dcc(:,:,:,:), block_jj(:,:,:,:), block_ja(:,:,:)
-        integer :: nblocks, r, iblock, lo, hi
-        nblocks = nsum_blocks(self%npix_msk)
-        allocate(block_sq(nblocks,size(irows)), block_dot(nblocks,size(irows)), block_dcc(2,4,nblocks,size(irows)), &
-            &block_jj(4,4,nblocks,size(irows)), block_ja(4,nblocks,size(irows)))
+        real(dp), allocatable :: block_sums(:,:,:)
+        real(dp) :: points(4,size(irows))
+        integer  :: ndim, npix, nblocks, r, iblock, lo, hi
+        ndim    = size(vecs,1)
+        npix    = size(self%rows,1)
+        nblocks = nsum_blocks(npix)
+        ! what a fit does not adjust: no second component along the axis of the basis, and the phase shift
+        points(1:3,:)    = 0._dp
+        points(4,:)      = real(self%parms%phshift,dp)
+        points(:ndim,:)  = vecs
+        allocate(block_sums(CTF_NSUMS,nblocks,size(irows)))
         !$omp parallel do collapse(2) default(shared) private(r,iblock,lo,hi) schedule(static) proc_bind(close)
         do r = 1,size(irows)
             do iblock = 1,nblocks
                 if( .not. live(r) ) cycle
-                call sum_block_range(iblock, self%npix_msk, lo, hi)
-                call ctf_fit_sums(parms(r), ndim, x(:,r), .true., self%sq_msk(lo:hi), self%ang_msk(lo:hi), &
-                    &self%rows(lo:hi,irows(r)), block_sq(iblock,r), block_dot(iblock,r), block_dcc(:,:,iblock,r), &
-                    &block_jj(:,:,iblock,r), block_ja(:,iblock,r))
+                call sum_block_range(iblock, npix, lo, hi)
+                call ctf_fit_sums(ndim, npix, points(1:3,r), points(4,r), chi0, basis, self%rows(:,irows(r)), lo, hi, &
+                    &block_sums(:,iblock,r))
             end do
         end do
         !$omp end parallel do
         do r = 1,size(irows)
             if( .not. live(r) ) cycle
-            call ctf_fit_terms(parms(r), self%astigtol, ndim, x(:,r), self%npix_msk, sum(block_sq(:,r)), sum(block_dot(:,r)), &
-                &sum(block_dcc(:,:,:,r), dim=3), sum(block_jj(:,:,:,r), dim=3), sum(block_ja(:,:,r), dim=2), &
-                &f(r), g(:,r), curv(:,:,r))
+            call ctf_fit_terms(ndim, points(1:3,r), self%astigtol, npix, sum(block_sums(:,:,r), dim=2), f(r), g(:,r), curv(:,:,r))
         end do
     end subroutine rows_terms
 
@@ -1758,9 +1713,7 @@ contains
         integer,                 intent(in) :: fnr
         character(len=*),        intent(in) :: prefix
         write(fnr,'(a,i0)') prefix//' grid scores                 : ', self%grid_scores
-        write(fnr,'(a,i0)') prefix//' DE scores                   : ', self%de_scores
-        write(fnr,'(a,i0)') prefix//' DE rounds                   : ', self%de_rounds
-        write(fnr,'(a,i0)') prefix//' DE bins on the budget       : ', self%de_on_budget
+        write(fnr,'(a,i0)') prefix//' lattice scores              : ', self%lattice_scores
         write(fnr,'(a,i0)') prefix//' continuous evaluations      : ', self%continuous_evals
         write(fnr,'(a,i0)') prefix//' continuous rounds           : ', self%cont_rounds
         write(fnr,'(a,i0)') prefix//' continuous fits on the bound: ', self%cont_on_bound

@@ -1,7 +1,6 @@
 !@descr: optimiser specification
 module simple_opt_spec
 use simple_core_module_api
-use simple_rnd, only: rnd_key
 implicit none
 
 public :: opt_spec, costfun
@@ -10,17 +9,16 @@ private
 
 ! struct for all opt specifications
 type :: opt_spec
-    procedure(costfun),      pointer, nopass :: costfun      => null() ! defines cost function
-    procedure(gcostfun),     pointer, nopass :: gcostfun     => null() ! defines the gradient of the cost function
-    procedure(fdfcostfun),   pointer, nopass :: fdfcostfun   => null() ! defines the gradient of the cost function
-    procedure(costfun_8),    pointer, nopass :: costfun_8    => null() ! defines cost function, double precision
-    procedure(gcostfun_8),   pointer, nopass :: gcostfun_8   => null() ! defines the gradient of the cost function, double precision
-    procedure(fdfcostfun_8), pointer, nopass :: fdfcostfun_8 => null() ! defines the gradient of the cost function, double precision
-    procedure(fdfcurvfun_8), pointer, nopass :: fdfcurvfun_8 => null() ! cost, gradient and PSD curvature, double precision ('lm')
-    procedure(opt_callback), pointer, nopass :: opt_callback => null() ! callback function for in-between iteration steps
-    character(len=STDLEN)                    :: str_opt      = ''      ! string descriptor (of optimization routine to be used)
-    character(len=STDLEN)                    :: str_mode     = ''      ! mode string descriptor
-    integer                                  :: ndim             = 0, ldim=0       ! dimension parameters
+    procedure(costfun),      pointer, nopass :: costfun      => null()       ! defines cost function
+    procedure(gcostfun),     pointer, nopass :: gcostfun     => null()       ! defines the gradient of the cost function
+    procedure(fdfcostfun),   pointer, nopass :: fdfcostfun   => null()       ! defines the gradient of the cost function
+    procedure(costfun_8),    pointer, nopass :: costfun_8    => null()       ! defines cost function, double precision
+    procedure(gcostfun_8),   pointer, nopass :: gcostfun_8   => null()       ! defines the gradient of the cost function, double precision
+    procedure(fdfcostfun_8), pointer, nopass :: fdfcostfun_8 => null()       ! defines the gradient of the cost function, double precision
+    procedure(fdfcurvfun_8), pointer, nopass :: fdfcurvfun_8 => null()       ! cost, gradient and PSD curvature, double precision ('lm')
+    procedure(opt_callback), pointer, nopass :: opt_callback => null()       ! callback function for in-between iteration steps
+    character(len=STDLEN)                    :: str_opt      = ''            ! string descriptor (of optimization routine to be used)
+    integer                                  :: ndim             = 0, ldim=0 ! dimension parameters
     real                                     :: ftol             = 1e-5, gtol=1e-5 ! fractional convergence tolerance to be achieved in costfun/gradient
     real(dp)                                 :: factr = 1.0d+7   ! f-tolerance for lbfgsb
     real(dp)                                 :: pgtol = 1.0d-5   ! g-tolerance for lbfgsb
@@ -36,12 +34,9 @@ type :: opt_spec
     integer                                  :: ngevals   = 0    ! total number of gradient function evaluations
     integer                                  :: nstates   = 1    ! number of states
     integer                                  :: npeaks    = 0    ! number of peaks (local optima to identify)
-    integer                                  :: npop      = 0    ! population size (4 evolutionary optimizers)
     integer                                  :: nnn       = 0    ! number of nearest neighbors
     integer                                  :: peakcnt   = 0    ! peak counter
     integer                                  :: lbfgsb_m  = 15   ! m-parameter for lbfgsb algorithm (default: 15)
-    integer                                  :: nblock    = 1    ! DE: the trials built from the population as it stands and scored together
-    type(rnd_key)                            :: draw_key         ! DE: the key of its draws when they are keyed, each the key's next ordinal
     logical,                 allocatable     :: cyclic(:)        ! to indicate which variables are cyclic (Euler angles)
     real,                    allocatable     :: limits(:,:)      ! variable bounds
     real,                    allocatable     :: limits_init(:,:) ! variable bounds for initialisation (randomized bounds)
@@ -50,7 +45,6 @@ type :: opt_spec
     real(dp),                allocatable     :: x_8(:)           ! double precision value for best/final solution
     real,                    allocatable     :: xi(:)            ! search direction used in linmin
     real,                    allocatable     :: xt(:)            ! test point, used in linmin
-    real,                    allocatable     :: population(:,:)  ! output solution population from the evolutionary approaches
     real,                    allocatable     :: peaks(:,:)       ! output peaks (local optimal solutions)
     real,                    allocatable     :: grad_4_tmp(:)    ! temporary storage for single precision gradient
     real,                    allocatable     :: x_4_tmp(:)       ! temporary storage for single precision function value
@@ -58,8 +52,7 @@ type :: opt_spec
     logical                                  :: warn             = .false.
     logical                                  :: converged        = .false. ! converged status
     logical                                  :: callback_changed = .true.  ! 'lm': opt_callback clears it when the objective is unchanged
-    logical                                  :: nostart          = .false. ! x is no start: simplex draws one, DE keeps its random population
-    logical                                  :: keyed            = .false. ! DE: the draws are draw_key's, else the stream's
+    logical                                  :: nostart          = .false. ! x is no start: simplex draws one
     logical                                  :: exists           = .false. ! to indicate existence
   contains
     procedure :: specify
@@ -165,36 +158,32 @@ end interface
 contains
 
     ! specifies the optimization parameters
-    subroutine specify( self, str_opt, ndim, mode, ldim, ftol, gtol, maxits,&
-        &nrestarts, limits, limits_init, cyclic, verbose_arg, debug_arg, npop,&
-        &cfac, warn_arg, nbest, nstates, stepsz, npeaks, nnn, max_step, factr, pgtol, nblock, draw_key )
-        class(opt_spec),            intent(inout) :: self      ! instance
-        character(len=*),           intent(in)    :: str_opt   ! string descriptor (of optimization routine to be used)
-        integer,                    intent(in)    :: ndim      ! problem dimensionality
-        character(len=*), optional, intent(in)    :: mode      ! mode string descriptor
-        integer,          optional, intent(in)    :: ldim      ! second problem dimensionality
-        real,             optional, intent(in)    :: ftol      ! fractional convergence tolerance to be achieved in costfun
-        real,             optional, intent(in)    :: gtol      ! fractional convergence tolerance to be achieved in gradient
-        integer,          optional, intent(in)    :: maxits    ! maximum number of iterations
-        integer,          optional, intent(in)    :: nbest     ! nr of best solutions used to update the CE model
-        integer,          optional, intent(in)    :: nrestarts ! number of restarts
-        integer,          optional, intent(in)    :: nstates   ! nr of states
-        real,             optional, intent(in)    :: limits(ndim,2)      ! variable bounds
-        real,             optional, intent(in)    :: limits_init(ndim,2) ! variable bounds for initialisation (randomized bounds)
-        logical,          optional, intent(in)    :: cyclic(ndim) ! to indicate which variables are cyclic (Euler angles)
-        logical,          optional, intent(in)    :: verbose_arg  ! verbose output of optimizer
-        logical,          optional, intent(in)    :: debug_arg    ! debugging mode
-        logical,          optional, intent(in)    :: warn_arg     ! warning mode
-        integer,          optional, intent(in)    :: npop         ! population size (4 evolutionary optimizers)
-        integer,          optional, intent(in)    :: npeaks       ! number of peaks (local optima to identify)
-        integer,          optional, intent(in)    :: nnn          ! number of nearest neighbors
-        real,             optional, intent(in)    :: cfac         ! convergence factor (bfgs)
-        real,             optional, intent(in)    :: stepsz(ndim) ! step sizes for brute force search
-        real,             optional, intent(in)    :: max_step     ! initial step size
-        real(dp),         optional, intent(in)    :: factr        ! factr (f-tolerance) for lbfgsb optimizer
-        real(dp),         optional, intent(in)    :: pgtol        ! pgtol (g-tolerance) for lbfgsb optimizer
-        integer,          optional, intent(in)    :: nblock       ! trials a block (DE)
-        type(rnd_key),    optional, intent(in)    :: draw_key     ! the key of the draws (DE); without it the stream's
+    subroutine specify( self, str_opt, ndim, ldim, ftol, gtol, maxits,&
+        &nrestarts, limits, limits_init, cyclic, verbose_arg, debug_arg,&
+        &cfac, warn_arg, nbest, nstates, stepsz, npeaks, nnn, max_step, factr, pgtol )
+        class(opt_spec),    intent(inout) :: self      ! instance
+        character(len=*),   intent(in)    :: str_opt   ! string descriptor (of optimization routine to be used)
+        integer,            intent(in)    :: ndim      ! problem dimensionality
+        integer,  optional, intent(in)    :: ldim      ! second problem dimensionality
+        real,     optional, intent(in)    :: ftol      ! fractional convergence tolerance to be achieved in costfun
+        real,     optional, intent(in)    :: gtol      ! fractional convergence tolerance to be achieved in gradient
+        integer,  optional, intent(in)    :: maxits    ! maximum number of iterations
+        integer,  optional, intent(in)    :: nbest     ! nr of best solutions used to update the CE model
+        integer,  optional, intent(in)    :: nrestarts ! number of restarts
+        integer,  optional, intent(in)    :: nstates   ! nr of states
+        real,     optional, intent(in)    :: limits(ndim,2)      ! variable bounds
+        real,     optional, intent(in)    :: limits_init(ndim,2) ! variable bounds for initialisation (randomized bounds)
+        logical,  optional, intent(in)    :: cyclic(ndim)        ! to indicate which variables are cyclic (Euler angles)
+        logical,  optional, intent(in)    :: verbose_arg         ! verbose output of optimizer
+        logical,  optional, intent(in)    :: debug_arg           ! debugging mode
+        logical,  optional, intent(in)    :: warn_arg            ! warning mode
+        integer,  optional, intent(in)    :: npeaks              ! number of peaks (local optima to identify)
+        integer,  optional, intent(in)    :: nnn                 ! number of nearest neighbors
+        real,     optional, intent(in)    :: cfac                ! convergence factor (bfgs)
+        real,     optional, intent(in)    :: stepsz(ndim)        ! step sizes for brute force search
+        real,     optional, intent(in)    :: max_step            ! initial step size
+        real(dp), optional, intent(in)    :: factr               ! factr (f-tolerance) for lbfgsb optimizer
+        real(dp), optional, intent(in)    :: pgtol               ! pgtol (g-tolerance) for lbfgsb optimizer
         call self%kill
         ! take care of optimizer specifics
         select case(str_opt)
@@ -212,10 +201,7 @@ contains
                 ! do nothing
             case('simplex')
                 if( .not. present(limits) ) THROW_HARD('need limits (variable bounds) for simplex opt; specify')
-                self%maxits   = ndim*1000
-            case('de')
-                self%str_mode = 'multimodal'
-                self%maxits   = ndim*1000
+                self%maxits = ndim*1000
             case('linmin')
                 ! do nothing
             case('bforce')
@@ -228,13 +214,8 @@ contains
         ! parse input data
         self%str_opt = str_opt
         self%ndim = ndim
-        ! kill keeps scalars: a re-specified spec forgets an earlier optimiser's population size and no-start flag
-        self%npop    = 0
+        ! kill keeps scalars: a re-specified spec forgets an earlier optimiser's no-start flag
         self%nostart = .false.
-        self%nblock  = 1
-        self%keyed   = present(draw_key)
-        if(present(mode))        self%str_mode  = mode
-        if(present(npop))        self%npop      = npop
         if(present(ldim))        self%ldim      = ldim
         if(present(ftol))        self%ftol      = ftol
         if(present(gtol))        self%gtol      = gtol
@@ -247,8 +228,6 @@ contains
         if(present(nstates))     self%nstates   = nstates
         if(present(nnn))         self%nnn       = nnn
         if(present(max_step))    self%max_step  = max_step
-        if(present(nblock))      self%nblock    = max(1, nblock)
-        if(present(draw_key))    self%draw_key  = draw_key
         if(present(limits))      call self%set_limits(limits)
         if(present(limits_init)) call self%set_limits_init(limits_init)
         allocate( self%cyclic(self%ndim) )
@@ -552,7 +531,6 @@ contains
             if( allocated(self%x_8)           ) deallocate(self%x_8)
             if( allocated(self%xi)            ) deallocate(self%xi)
             if( allocated(self%xt)            ) deallocate(self%xt)
-            if( allocated(self%population)    ) deallocate(self%population)
             if( allocated(self%peaks)         ) deallocate(self%peaks)
             if( allocated(self%grad_4_tmp)    ) deallocate(self%grad_4_tmp)
             if( allocated(self%x_4_tmp)       ) deallocate(self%x_4_tmp)

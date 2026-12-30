@@ -116,10 +116,9 @@ Phase 5 stop record. The frozen reference experiment precedes the integrated one
 
 The [benchmark guide](../../../docs/guides/preprocess_bench.md) describes the reusable
 parts. The timings in `44175b203` remain the source of stage wall times. Standalone
-preprocessing now records the phase/defocus grid size, actual scored differential-evolution
-proposals and joint continuous evaluations. The DE optimizer also counts candidates
-rejected on astigmatism before visiting the spectrum. Counting inside the scoring routine
-excludes those. Both continuous solvers already count joint calls. Each patch contributes
+preprocessing now records the phase/defocus grid size, the scored lattice of starts
+and joint continuous evaluations (until 2026-12-30 the scored proposals of a differential
+evolution, which the gallery measurements below still count). Both continuous solvers already count joint calls. Each patch contributes
 its own count through an integer OpenMP reduction.
 
 The installed Python readers check list accounting, output correspondence, patch decisions,
@@ -475,9 +474,10 @@ Continue to the resident fit even if motion alone loses time. Identify any resid
 Consume the held plain sum directly, at the same precision and origin as the file round trip.
 Pass the logical name, scaled dimensions and sampling through the strategy. Move the effective
 filter and back-transform onto the device. Preserve `gen_tiles` geometry, normalization,
-edge subtraction, tile FFTs, mean and patch spectra. Reuse the fit's grid search, differential evolution and continuous refinement.
+edge subtraction, tile FFTs, mean and patch spectra. Reuse the fit's grid search, lattice of starts and continuous refinement
+([record](../completed/ctf_fit_without_evolution.md); the fit draws no random numbers).
 Measure batched candidate costs, gradients and waits before moving optimizer control. Preserve
-random sequence at one thread, limits, tie order, phase branch, patch polynomial, resolution,
+limits, tie order, phase branch, patch polynomial, resolution,
 ice statistics, diagnostics and row fields. Report exactly which work runs on each side.
 
 Keep the plain sum, tiles, spectra and bulk objective data live through their last consumers.

@@ -1,18 +1,18 @@
 ---
 name: simple-main-opt
-description: Use when working in SIMPLE's src/main/opt subsystem, including the optimizer abstraction, the factory and opt_spec (cost and gradient callbacks, limits, tolerances, the fun_self context), L-BFGS-B, Nelder-Mead simplex, differential evolution, the Levenberg-Marquardt adapter lm of the library engine simple_lm_solver, the rank-1 preconditioned conjugate-gradient engine of the PCG reconstructions, and the nonlinear conjugate-gradient engine of reconstruct3D_wave.
+description: Use when working in SIMPLE's src/main/opt subsystem, including the optimizer abstraction, the factory and opt_spec (cost and gradient callbacks, limits, tolerances, the fun_self context), L-BFGS-B, Nelder-Mead simplex, the Levenberg-Marquardt adapter lm of the library engine simple_lm_solver, the rank-1 preconditioned conjugate-gradient engine of the PCG reconstructions, and the nonlinear conjugate-gradient engine of reconstruct3D_wave.
 ---
 
 # `src/main/opt`: minimisers and the conjugate-gradient engines
 
-Owns the minimisers behind `opt_spec` and `opt_factory` (`lbfgsb`, `simplex`, `de`, `lm`) and two engines on
+Owns the minimisers behind `opt_spec` and `opt_factory` (`lbfgsb`, `simplex`, `lm`) and two engines on
 a client's operator: `pcg_solve` (linear PCG) and `nlcg_solve` (nonlinear CG). `lm` is the factory's
 adapter of the library's Levenberg-Marquardt engine, `lm_solve` in `src/utils/math/simple_lm_solver.f90`,
 which the Cartesian pose solve (`cftc/`) also runs on; its contract is `lm_optimizer.md`. The movie aligner
-(`motion/simple_motion_align_batch`) and the CTF fit's continuous stage are no factory clients: each drives the
-engine's stepped form, `lm_state`, itself, its rows in lockstep. It owns no objective:
+(`motion/simple_motion_align_batch`) and the CTF fit (`ctf/simple_ctf_estimate_fit`) are no factory
+clients: each drives the engine's stepped form, `lm_state`, itself, its rows in lockstep. It owns no objective:
 the cost, its gradient and the meaning and scale of `x` belong to the client (shift searches in `pftc/`,
-the CTF fit's evolutions, `volume/simple_volpft_symsrch`, `quality/`; PCG:
+`volume/simple_volpft_symsrch`, `quality/`; PCG:
 `volume/simple_reconstructor`, `simple_rec_atomic_prior`, `flex/fit/simple_flex_pca_coupled_op`; NLCG:
 `strategies/parallelization/simple_rec3D_wave_strategy`). A wrong result is usually the client's cost
 or gradient: check those first.
@@ -26,33 +26,24 @@ Silent ones first: nothing reports these.
   and limits -> `ptr%minimize(ospec, fun_self, lowest_cost)`; the result is `ospec%x`. `specify` starts
   with `kill`: it nulls the cost pointers and the callback and zeroes `x`.
 - Every optimiser minimises: return a cost (a negated correlation), flip `lowest_cost` back.
-- `ftol`/`gtol` differ by optimiser. Simplex and DE stop when the fractional cost range is below
+- `ftol`/`gtol` differ by optimiser. Simplex stops when the fractional cost range is below
   `ftol`. In `lbfgsb` they are the line search's sufficient-decrease and curvature constants; it stops on
   `factr` (relative decrease in machine epsilons) and `pgtol` (projected gradient), and `maxits` counts
   cost-and-gradient evaluations, not iterations. A client states its convergence through `factr`/`pgtol`
-  and leaves the line search at its standard constants (`ftol=1e-3`, `gtol=0.9`, as the CTF fit does),
+  and leaves the line search at its standard constants (`ftol=1e-3`, `gtol=0.9`),
   unless a measurement says otherwise: the polar shift search keeps a strict line search (`ftol=gtol=1e-5`,
   stated at its `specify`), since the standard one fails there (more evaluations, line-search failures,
   larger shift errors; plan agent_friendly, phase 4). `opt_spec`'s defaults are `ftol=gtol=1e-5`.
 - `x` is the start, the origin included; `ospec%nostart = .true.` (reset by `specify`) says there is
-  none: simplex then draws a random start within the limits, DE keeps its random population. `lbfgsb` starts at
+  none: simplex then draws a random start within the limits. `lbfgsb` starts at
   `ospec%x` (copied into `x_8`; setting only `x_8` has no effect).
-- Bounds: `lbfgsb` needs `limits` (`THROW_HARD`) and keeps both; DE clamps trials to them; simplex uses
+- Bounds: `lbfgsb` needs `limits` (`THROW_HARD`) and keeps both; simplex uses
   `limits` (or `limits_init`) only to place its vertices, the amoeba step is unbounded and the result
-  can leave them. `specify('simplex')` stops without limits; DE reads them unchecked.
+  can leave them. `specify('simplex')` stops without limits.
 - Precision: `lbfgsb` works in double and calls `fdfcostfun_8`, else `costfun_8` + `gcostfun_8`, else
   the single pair on `x` rounded to real. Give cost and gradient in one precision: a mixed pair passes
-  the `lbfgsb` check, then every evaluation returns f = 0, g = 0 with a printed error only. Simplex and
-  DE take only the single-precision `costfun`.
-- DE takes F and CR from `str_mode` (`specify('de')` sets `multimodal`) and the population size from
-  `specify(npop=)`, else from the mode; the start replaces its first random member (all members are
-  drawn first, so the random stream does not depend on it). `maxits` is its budget of trials.
-- `opt_de` can be resumed, so that a client scores several evolutions together: `begin`, then
-  `advance` hands out what to score (the members, then a block of trials) and `supply` takes the costs
-  back, until `advance` returns 0; `get_best` reads the result. `minimize` is that loop on the scalar
-  cost. `specify(nblock=)` sets the trials built from the population as it stands and scored together
-  (1 by default); `specify(draw_key=)` keys the draws (`keyed`), without it they are the stream's. The
-  always-mutated component of a trial takes no draw.
+  the `lbfgsb` check, then every evaluation returns f = 0, g = 0 with a printed error only. Simplex
+  takes only the single-precision `costfun`.
 - `fun_self` is the client's object (`class(*)`), resolved in the cost by `select type` with a
   `class default` `THROW_HARD`. `opt_callback` runs at each accepted `lbfgsb` iterate, `x` updated, and
   may change the objective (the discrete in-plane angle of `pftc_shsrch_grad`); under `lm` it runs after
@@ -71,8 +62,8 @@ Silent ones first: nothing reports these.
   solve before the gradient vanishes (L2 in `lm_optimizer.md`). A coordinate the cost does not depend on
   (zero gradient and curvature) takes a zero step (L6).
 - Threads: a spec and an optimiser hold all their state (L-BFGS-B's saved locals live in the instance):
-  one pair per thread, never shared (`minimize` writes `x`, counters and workspace). Simplex and DE draw
-  random numbers: results depend on the seed and the thread, except a DE under a `draw_key`.
+  one pair per thread, never shared (`minimize` writes `x`, counters and workspace). Simplex draws
+  random numbers: its results depend on the seed and the thread.
 - `opt_factory%new` allocates a new optimiser per call; the caller owns the pointer: `kill`,
   `deallocate` (as `pftc_shsrch_grad` and `volpft_symsrch` do in their `kill`); a `kill` that only nullifies
   leaks the optimiser, and nothing reports it.
@@ -95,14 +86,13 @@ Silent ones first: nothing reports these.
   `ieee_arithmetic`), under 5 % of a polar shift search: not a target for speed
   (`polar_shift_search_host_cost_report.md`).
 - Callers that show the order: `pftc/simple_pftc_shsrch_grad.f90` (pointers set after `specify`),
-  `volume/simple_volpft_symsrch.f90` (one spec and optimiser per thread); the resumed DE:
-  `ctf/simple_ctf_estimate_fit.f90` (`evolve`).
+  `volume/simple_volpft_symsrch.f90` (one spec and optimiser per thread).
 
 ## Tests
 
-- `build/bin/simple_exec test=unit_numerics suite=optimisers` (spec bookkeeping, L-BFGS-B, DE,
+- `build/bin/simple_exec test=unit_numerics suite=optimisers` (spec bookkeeping, L-BFGS-B,
   simplex, `lm` L1-L6, PCG with cold restart) and `suite=nonlinear_conjugate_gradient`; all of `unit_numerics`
-  takes about 2 s. Clients: `test=unit_pftc_align2D3D`, `test=unit_image suite=ctf_fit` (the DE in blocks).
+  takes about 2 s. Clients: `test=unit_pftc_align2D3D`.
 - PCG engine: `test=rec3D_solve`, `test=lib_reconstruction` (its wave reconstruction takes about five
   minutes), `unit_reconstruction`, `unit_heterogeneity`.
 - Each factory client's solver is one private constant (its testers run both): `lm` for `quality_logistic`
