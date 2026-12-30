@@ -789,7 +789,10 @@ particle-image sigma2 bootstrap, then performs one pass over at most 100,000
 active particles at a common 15 A limit. In selected particle records, the
 pass replaces active matching shells with reference-conditioned residual sigma2,
 consolidates those residuals for the first Euclidean stage, and reconstructs a
-data-derived checkpoint. Particles outside the capped cohort retain their
+data-derived checkpoint at the first executable stage's `box_crop`. If that
+stage is native, the checkpoint keeps the CC pass's crop when it has one.
+The project sampling and checkpoint box determine the checkpoint pixel size.
+Particles outside the capped cohort retain their
 image-bootstrap partition records until later refinement updates them. The
 external maps remain fixed during the CC pass and are not blended into the
 checkpoint. The helper copies the planned stage command line but removes its

@@ -1371,7 +1371,8 @@ contains
                 write(logfhandle,'(A)') &
                     &'>>> SOLVE3D EXTERNAL REFERENCES ARE UNTRUSTED UNTIL CC POSE INITIALIZATION COMPLETES'
                 call initialize_poses_against_external_references(params, cline_refine3D, xrefine3D, xrec3D, &
-                    &nptcls_eff, external_refs, external_checkpoint, pose_init_iter)
+                    &nptcls_eff, external_refs, external_checkpoint, pose_init_iter, &
+                    &checkpoint_box=solve3D_stage_box_crop(params, start_stage))
                 params%vols(1:params%nstates) = external_checkpoint
                 do state = 1,params%nstates
                     call cline_refine3D%set('vol'//int2str(state), params%vols(state))

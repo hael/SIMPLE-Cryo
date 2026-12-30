@@ -8,7 +8,7 @@ use simple_master_layout,       only: plan_in_process
 implicit none
 #include "simple_local_flags.inc"
 
-public :: initialize_poses_against_external_references
+public :: initialize_poses_against_external_references, prepare_pose_checkpoint
 private
 
 contains
@@ -21,7 +21,7 @@ contains
     ! biases every orientation it scores (noise-free reprojections of the exact reference: 45 % within
     ! 5 deg with the shift search, 97 % without); the stages that follow refine the shifts
     subroutine initialize_poses_against_external_references( params, parent_cline, xrefine3D, xrec3D, &
-        &nactive, reference_vols, checkpoint_vols, pose_init_iter, lp_init, l_all_rows, l_poseless )
+        &nactive, reference_vols, checkpoint_vols, pose_init_iter, lp_init, l_all_rows, l_poseless, checkpoint_box )
         use simple_default_clines, only: strip_sigma2_anneal_args
         class(parameters),     intent(in)    :: params
         class(cmdline),        intent(inout) :: parent_cline
@@ -33,6 +33,7 @@ contains
         real,    optional,     intent(in)    :: lp_init
         logical, optional,     intent(in)    :: l_all_rows
         logical, optional,     intent(in)    :: l_poseless
+        integer, optional,     intent(in)    :: checkpoint_box
         integer, parameter :: NSAMPLE_POSE_INIT_CAP = 100000
         integer, parameter :: NSPACE_POSE_INIT      = 2500
         real,    parameter :: LP_POSE_INIT          = 15.0
@@ -132,17 +133,7 @@ contains
         call xrefine3D%execute(cline_pose_init)
         call validate_pose_initialized_states(params%projfile, size(reference_vols), nsample_pose_init, l_all)
         cline_checkpoint = cline_pose_init
-        call cline_checkpoint%set('sphere_fsc','yes')
-        call cline_checkpoint%set('prg',         'reconstruct3D')
-        call cline_checkpoint%set('objfun',      'cc')
-        call cline_checkpoint%set('postprocess', 'no')
-        call cline_checkpoint%delete('trail_rec')
-        call cline_checkpoint%delete('refine')
-        call cline_checkpoint%delete('cc_emit_sigma')
-        call cline_checkpoint%delete('ufrac_trec')
-        call cline_checkpoint%delete('box_crop')
-        call cline_checkpoint%delete('smpd_crop')
-        call cline_checkpoint%delete('endit')
+        call prepare_pose_checkpoint(cline_checkpoint, params%box, checkpoint_box)
         call xrec3D%execute(cline_checkpoint)
         do state = 1,size(reference_vols)
             checkpoint_vols(state) = refine3D_state_vol_fname(state)
@@ -154,6 +145,30 @@ contains
         write(logfhandle,'(A)') &
             &'>>> FIXED-REFERENCE CC POSE INITIALIZATION COMPLETE; DATA-DERIVED CHECKPOINT MAPS ARE AUTHORITATIVE'
     end subroutine initialize_poses_against_external_references
+
+    ! Convert the CC pass to its reconstruction. solve3D and refine3D_auto supply the first refinement
+    ! box. If that stage is native, keep any crop of the CC pass. Other callers need a native checkpoint.
+    subroutine prepare_pose_checkpoint( cline, native_box, checkpoint_box )
+        class(cmdline),    intent(inout) :: cline
+        integer,           intent(in)    :: native_box
+        integer, optional, intent(in)    :: checkpoint_box
+        call cline%set('sphere_fsc',  'yes')
+        call cline%set('prg',         'reconstruct3D')
+        call cline%set('objfun',      'cc')
+        call cline%set('postprocess', 'no')
+        call cline%delete('trail_rec')
+        call cline%delete('refine')
+        call cline%delete('cc_emit_sigma')
+        call cline%delete('ufrac_trec')
+        call cline%delete('endit')
+        ! Derive sampling from the project and the chosen box, even when the CC search used another grid.
+        call cline%delete('smpd_crop')
+        if( present(checkpoint_box) )then
+            if( checkpoint_box < native_box ) call cline%set('box_crop', checkpoint_box)
+        else
+            call cline%delete('box_crop')
+        endif
+    end subroutine prepare_pose_checkpoint
 
     subroutine prepare_pose_initialization_coverage( projfile )
         type(string), intent(in) :: projfile

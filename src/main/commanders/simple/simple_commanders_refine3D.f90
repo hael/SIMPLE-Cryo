@@ -529,7 +529,7 @@ contains
             if( nactive < 1 ) THROW_HARD(workflow_label//' pose initialization found no active particles')
             pose_init_refs(1) = init_vol
             call initialize_poses_against_external_references(params, cline, xrefine3D, xrec3D, &
-                &nactive, pose_init_refs, pose_init_checkpoint, 1)
+                &nactive, pose_init_refs, pose_init_checkpoint, 1, checkpoint_box=box_crop)
             init_vol = pose_init_checkpoint(1)
             call cline%set('startit',    2)
             call cline%set('which_iter', 2)

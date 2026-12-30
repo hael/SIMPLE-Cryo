@@ -192,6 +192,11 @@ the particle images still uses the original box. In `solve3D` and `refine3D_auto
 reconstruction inherits your `mlx` setting and plans for its own box. With `mlx=auto`,
 a cropped stage can use the GPU even if the full-size final map needs the CPU.
 
+When you start `solve3D` from external volumes or use `refine3D_auto ref_pose_init=cc`,
+SIMPLE reconstructs the pose checkpoint at the first refinement stage's working box.
+If that stage uses the original box, the checkpoint keeps any crop used for the pose
+search. The final reconstruction uses the original particle box and pixel size.
+
 ## Select a micrograph subset from an oriented project
 
 Select exactly 100 micrographs using existing 3D particle scores and angular

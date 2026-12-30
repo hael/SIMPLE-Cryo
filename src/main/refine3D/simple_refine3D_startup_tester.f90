@@ -63,6 +63,29 @@ contains
         call consumer%kill
         call producer%kill
         call cline%kill
+        call test_pose_checkpoint()
     end subroutine run_all_refine3D_startup_tests
+
+    subroutine test_pose_checkpoint()
+        use simple_cmdline,                                only: cmdline
+        use simple_external_reference_pose_initialization, only: prepare_pose_checkpoint
+        use simple_test_utils,                             only: assert_false, assert_int, assert_true
+        class(cmdline), allocatable :: cline
+        allocate(cline)
+        call cline%set('box_crop', 88)
+        call cline%set('smpd_crop', 3.)
+        call cline%set('nparts', 0)
+        call cline%set('mlx', 'auto')
+        call prepare_pose_checkpoint(cline, 256, checkpoint_box=128)
+        call assert_int(128, cline%get_iarg('box_crop'), 'the checkpoint uses the first refinement stage crop')
+        call assert_false(cline%defined('smpd_crop'), 'the CC sampling cannot follow a changed box')
+        call assert_int(0, cline%get_iarg('nparts'), 'the checkpoint plans independently')
+        call assert_true(cline%get_carg('mlx') == 'auto', 'the checkpoint keeps the requested route')
+        call prepare_pose_checkpoint(cline, 256, checkpoint_box=256)
+        call assert_int(128, cline%get_iarg('box_crop'), 'a native stage can start from the cropped CC checkpoint')
+        call prepare_pose_checkpoint(cline, 256)
+        call assert_false(cline%defined('box_crop'), 'callers without a checkpoint box keep native reconstruction')
+        call cline%kill
+    end subroutine test_pose_checkpoint
 
 end submodule simple_refine3D_startup_tester
