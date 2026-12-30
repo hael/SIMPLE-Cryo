@@ -3,7 +3,7 @@ module simple_commanders_refine3D
 use simple_commanders_api
 use simple_pftc_srch_api
 use simple_refine3D_fnames,                        only: refine3D_state_vol_fname
-use simple_refine3D_stage_plan,                    only: refine3D_stage_plan_entry, plan_refine3D_frequency_stages
+use simple_refine3D_stage_plan,                    only: refine3D_stage_plan_entry, plan_refine3D_frequency_stages, refine3D_initial_grid
 use simple_external_reference_pose_initialization, only: initialize_poses_against_external_references
 use simple_gui_communicator,                       only: gui_communicator
 implicit none
@@ -1076,6 +1076,7 @@ contains
         if( l_gui_comm_active ) call gui_comm%new(params)
         call states_ctrl%validate(params)
         call cline%set('mkdir', 'no')
+        call states_ctrl%set_downscaling(params, cline)
         call states_ctrl%initialize_states(params, cline)
         call states_ctrl%plan(params, cline)
         call states_ctrl%startup_maps(params, cline)
@@ -1133,11 +1134,9 @@ contains
         type(commander_refine3D) :: xrefine3D
         call cline%set('prg', 'refine3D_states_cavgs')
         call refuse_inputs()
-        ! the class-average lineage: flex at the native box on
-        ! the march's lpstart band and in shared memory, every row in every iteration, no stage maps for the GUI
+        ! Class averages use shared-memory FLEX at lpstart, all rows in every iteration and no GUI stage maps.
         policy%label                   = WORKFLOW_LABEL
         policy%flex%min_neff           = FLEX_MIN_NEFF
-        policy%flex%l_native_box       = .true.
         policy%flex%l_lp_lpstart       = .true.
         policy%flex%l_shmem            = .true.
         policy%l_full_batch            = .true.
@@ -1190,6 +1189,7 @@ contains
         params%nptcls   = 2 * ncavgs
         call wp%cap_nparts(params, work_cline)
         if( .not. l_cls3D_labels ) call check_flex_fits()
+        call states_ctrl%set_downscaling(params, work_cline)
         call seed_poses()
         if( l_cls3D_labels ) call copy_cls3D_labels()
         call states_ctrl%resolve_states(work_cline)
@@ -1404,7 +1404,8 @@ contains
             nactive_rows = work_proj%os_ptcl3D%count_state_gt_zero()
             call work_proj%kill
             call initialize_poses_against_external_references(params, work_cline, xrefine3D, xrec3D, &
-                &nactive_rows, ref_vols, checkpoint_vols, 1, lp_init=params%lpstart, l_all_rows=.true., l_poseless=.true.)
+                &nactive_rows, ref_vols, checkpoint_vols, 1, checkpoint_box=params%box_crop, lp_init=params%lpstart, &
+                &l_all_rows=.true., l_poseless=.true.)
             if( l_cls3D_labels ) return
             ! flex's delivered maps reuse the checkpoint's file name
             call simple_copy_file(checkpoint_vols(1), string(MEAN_VOL_FNAME))
@@ -1544,7 +1545,6 @@ contains
         use simple_final_rec,      only: calc_final_rec
         use simple_mskfile_rules,  only: set_mskfile_automsk
         use simple_commanders_rec, only: commander_rec3D
-        use simple_estimate_ssnr,  only: lpstages_setlims
         class(commander_classify3D_refs), intent(inout) :: self
         class(cmdline),                   intent(inout) :: cline
         integer,          parameter   :: NSAMPLE_PER_STATE_CLASSIFY3D_REFS = 10000
@@ -1563,7 +1563,7 @@ contains
         type(commander_refine3D) :: xrefine3D
         type(parameters)         :: params
         type(sp_project)         :: spproj
-        type(lp_crop_inf)        :: lpinfo_master(1)
+        type(lp_crop_inf)        :: initial_grid
         integer                  :: nptcls_eff, iter_glob, state
         call cline%set('prg', 'classify3D_refs')
         ! hard defaults (balance falls back to none without selected class averages)
@@ -1750,12 +1750,12 @@ contains
         end subroutine prepare_classify3D_refs_class_sampling
 
         subroutine set_classify3D_refs_downscaling()
-            call lpstages_setlims(params%box, 1, params%smpd, params%lpstart, params%lpstop, lpinfo_master(1))
-            params%trs = lpinfo_master(1)%trslim
+            initial_grid = refine3D_initial_grid(params%box, params%smpd, params%lpstart, params%lpstop)
+            params%trs = initial_grid%trslim
             call cline%set('trs', params%trs)
-            if( lpinfo_master(1)%l_autoscale )then
-                params%box_crop  = lpinfo_master(1)%box_crop
-                params%smpd_crop = lpinfo_master(1)%smpd_crop
+            if( initial_grid%l_autoscale )then
+                params%box_crop  = initial_grid%box_crop
+                params%smpd_crop = initial_grid%smpd_crop
                 call cline%set('box_crop', params%box_crop)
                 call cline%set('smpd_crop', params%smpd_crop)
                 write(logfhandle,'(A,I0,A,I0,A,F8.4)') &
@@ -1785,7 +1785,7 @@ contains
                 &' EXTERNAL REFERENCES ARE UNTRUSTED UNTIL CC POSE INITIALIZATION COMPLETES'
             write(logfhandle,'(A,F7.2)') '>>> '//WORKFLOW_LABEL//' INITIALIZING POSES WITH LP:', params%lpstart
             call initialize_poses_against_external_references(params, cline, xrefine3D, xrec3D, &
-                &nptcls_eff, init_vols, checkpoint_vols, 1, lp_init=params%lpstart)
+                &nptcls_eff, init_vols, checkpoint_vols, 1, checkpoint_box=initial_grid%box_crop, lp_init=params%lpstart)
             params%vols(1:params%nstates) = checkpoint_vols
             iter_glob = 1
             ! update command line
@@ -1816,7 +1816,7 @@ contains
             type(refine3D_stage_plan_entry), allocatable :: stages(:)
             integer :: startit, lastit, stage
             call plan_refine3D_frequency_stages(params%box, params%smpd, params%lpstart, params%lpstop, &
-                &params%maxits, STEP_IT, iter_glob + 1, lpinfo_master(1), stages)
+                &params%maxits, STEP_IT, iter_glob + 1, initial_grid, stages)
             write(logfhandle,'(A,I0,A,F7.2,A,F7.2)') &
                 &'>>> '//WORKFLOW_LABEL//' FREQUENCY MARCHING NSTAGES/LPSTART/LPSTOP: ',&
                 &size(stages), '/', real(params%lpstart), '/', real(params%lpstop)

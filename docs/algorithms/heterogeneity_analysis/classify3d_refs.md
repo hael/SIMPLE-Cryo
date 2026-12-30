@@ -32,6 +32,11 @@ remain unchanged; after the checkpoint, only data-derived maps act as
 references. Coverage is accepted only when at least 99 percent of sampled
 particles were updated and every state is non-empty.
 
+Checkpoint reconstruction uses the first refinement stage's working box.
+If that stage already uses the original box, a cropped pose search can keep
+its smaller grid for the checkpoint. Final state maps and half-maps always
+use the original box and pixel size.
+
 The subsequent state decisions use the shared whitened Euclidean loss at a
 common bandwidth. Balanced fractional updates and the final all-particle
 [reconstruction](../reconstruction.md) produce the delivered state and half

@@ -126,7 +126,8 @@ consensus map at `lpstart`, through
 cap, every active row must be updated, and `sampled` and `updatecnt` are
 cleared after the checkpoint so the coverage check counts only the march. The
 pass bootstraps sigma2 from the images and reconstructs a checkpoint map from
-the aligned rows. It is iteration 1 of the run.
+the aligned rows on the first frequency stage's grid. This pass counts as
+iteration 1 of the run.
 
 ## 6. State Initialization
 
@@ -136,7 +137,7 @@ policy:
 
 | Setting | Value |
 | --- | --- |
-| `box_crop` | the native box |
+| `box_crop` and `rec_states_box` | the first frequency stage's box for the fit and state maps |
 | `lp` | `lpstart` |
 | `vol1` (mean map) | the pose-seeding checkpoint map, copied to `refine3D_states_cavgs_mean.mrc` |
 | `npreimages` | `nstates` |
@@ -151,7 +152,8 @@ hard labels. The number of states flex delivers becomes the run's `nstates`.
 When the selected sub-averages carry two or more populated `cls3D` labels, flex
 is skipped. The labels are numbered consecutively (an empty label is dropped),
 copied to the active rows of each sub-class (a half flagged with state 0 stays
-inactive), and the startup state maps are reconstructed from them. Flex's
+inactive), and the startup state maps are reconstructed from those labels on
+the first frequency stage's grid. Flex's
 preflight counts the active rows the same way, so a flagged half never counts
 towards a fit.
 
@@ -217,7 +219,7 @@ state is reset first.
 User-side validation must cover:
 
 - the `flex_pca` initialization on the class averages (both fits with at
-  least 100 rows, PCG, the native box, `lp=lpstart`, the
+  least 100 rows, PCG, the first stage grid, `lp=lpstart`, the
   checkpoint map as mean) and the labels path;
 - full-batch coverage and the counter reset after pose seeding;
 - the better-row pick and the logged even/odd overlap;

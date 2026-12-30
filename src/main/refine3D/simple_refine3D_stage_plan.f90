@@ -7,7 +7,7 @@ use simple_type_defs,     only: lp_crop_inf
 implicit none
 #include "simple_local_flags.inc"
 
-public :: refine3D_stage_plan_entry, plan_refine3D_frequency_stages
+public :: refine3D_stage_plan_entry, plan_refine3D_frequency_stages, refine3D_initial_grid
 private
 
 type :: refine3D_stage_plan_entry
@@ -19,6 +19,16 @@ type :: refine3D_stage_plan_entry
 end type refine3D_stage_plan_entry
 
 contains
+
+    ! The first frequency band is independent of the iteration budget, which can depend on FLEX labels.
+    function refine3D_initial_grid( box, smpd, lpstart, lpstop ) result( grid )
+        integer, intent(in) :: box
+        real,    intent(in) :: smpd, lpstart, lpstop
+        type(lp_crop_inf) :: grid
+        type(refine3D_stage_plan_entry), allocatable :: stages(:)
+        call plan_refine3D_frequency_stages(box, smpd, lpstart, lpstop, 1, 1, 1, lp_crop_inf(), stages)
+        grid = stages(1)%lpinfo
+    end function refine3D_initial_grid
 
     subroutine plan_refine3D_frequency_stages( box, smpd, lpstart, lpstop, total_nits, block_nits, &
         &first_iter, master_lpinfo, stages )

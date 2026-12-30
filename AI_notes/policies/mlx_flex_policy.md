@@ -29,10 +29,11 @@ not open this pass.
 The reconstruction owns its route, admission and fallback
 ([reconstruction policy](mlx_reconstruction_policy.md)). `auto` on a queue that is not local becomes
 `no`, since this node's GPU says nothing of a cluster's. A run with `nparts=0` plans delivery's own lanes at the
-native box (`plan_delivery`), once the fit's memory is back. On the GPU it asks for at most `DELIVERY_NPARTS` lanes
+requested reconstruction box (`rec_states_box`, native by default) once the fit's memory is back.
+The state refinement workflows request the first frequency stage's box. On the GPU it asks for at most `DELIVERY_NPARTS` lanes
 of larger teams: every part writes its raw sums of all states to disk, which costs more than further lanes gain. The
 CPU route takes every lane. Under `yes` a card that cannot insert
-at the native box stops the run in the plan, before the fit. The log names delivery's route and layout on lines of their own.
+at the delivery box stops the run in the plan, before the fit. The log names delivery's route and layout on lines of their own.
 When delivery changes, replay identical published weights at the same box and layout, and verify worker
 insertion, master PCG, memory, maps and FSC separately.
 
@@ -44,7 +45,7 @@ zero `nthr` divides the capped cores evenly. Require positive `nthr` for cluster
 Use `project_queue` before startup. The saved queue precedes the parameter (default
 `local`), then `SIMPLE_QSYS`. Confirm `runs_resident()` before dispatch. Size master scratch for its team.
 
-Plan both halves, the joint pass, post-fit work and the native reconstruction.
+Plan both halves, the joint pass, post-fit work and the reconstruction at the delivery box.
 Require at least 100 particles per global mod-4 half, two per shard half and both
 project even/odd labels per shard. Reduce a planned count on invalid shards and
 reject a fixed invalid split. Keep contiguous lists in part order across every

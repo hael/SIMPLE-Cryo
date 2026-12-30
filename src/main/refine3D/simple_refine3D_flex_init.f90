@@ -13,7 +13,7 @@ public :: refine3D_flex_init_policy, run_refine3D_flex_init, refine3D_flex_init_
 ! the flex_pca settings that differ between the callers
 type :: refine3D_flex_init_policy
     integer :: min_neff       = 0       ! minimum effective state size; 0 keeps flex's default
-    logical :: l_native_box   = .false. ! flex works at the native box
+    integer :: working_box    = 0       ! shared fit and delivery box, 0 keeps the FLEX defaults
     logical :: l_lp_lpstart   = .false. ! flex's covariance band is params%lpstart
     logical :: l_shmem        = .false. ! flex runs in shared memory
     logical :: l_pop_floor    = .true.  ! population floor: exactly nstates hard-labelled states
@@ -38,7 +38,7 @@ contains
     subroutine run_refine3D_flex_init( policy, label, params, cline, nstates, state_vols, flex_mean )
         use simple_commanders_flex_pca, only: commander_flex_pca
         use simple_state_weight_set,    only: discard_state_weight_set
-        use simple_defs_flex,           only: FLEX_INIT_MIN_NSTATES, FLEX_INIT_MIN_STATE_FRAC
+        use simple_defs_flex,           only: FLEX_INIT_MIN_NSTATES, FLEX_INIT_MIN_STATE_FRAC, COV_LP_DEFAULT
         use simple_parameters,          only: parameters
         use simple_sp_project,          only: sp_project
         use simple_cmdline,             only: cmdline
@@ -55,8 +55,8 @@ contains
         type(commander_flex_pca) :: xflex
         type(cmdline)            :: cline_flex
         type(sp_project)         :: flex_proj
-        integer                  :: state, flex_box, nstates_flex
-        real                     :: flex_smpd
+        integer                  :: state, flex_box, nstates_flex, map_box
+        real                     :: flex_smpd, map_smpd
         if( nstates < FLEX_INIT_MIN_NSTATES ) THROW_HARD(trim(label)//' flex_pca initialization requires nstates >= 3')
         call flex_proj%read_segment('ptcl3D', params%projfile)
         if( .not. refine3D_flex_init_input_ok(flex_proj) )then
@@ -86,7 +86,17 @@ contains
             endif
         endif
         if( policy%min_neff > 0 ) call cline_flex%set('min_neff', policy%min_neff)
-        if( policy%l_native_box ) call cline_flex%set('box_crop', params%box)
+        map_box = params%box
+        map_smpd = params%smpd
+        if( policy%working_box > 0 )then
+            map_box = policy%working_box
+            map_smpd = params%smpd * real(params%box) / real(map_box)
+            call cline_flex%set('box_crop', map_box)
+            call cline_flex%delete('smpd_crop')
+            call cline_flex%set('rec_states_box', map_box)
+            ! An explicit fit box would otherwise change the default particle covariance band.
+            if( .not. cline_flex%defined('lp') ) call cline_flex%set('lp', COV_LP_DEFAULT)
+        endif
         if( policy%l_lp_lpstart ) call cline_flex%set('lp', params%lpstart)
         if( policy%l_shmem )then
             call cline_flex%delete('nparts')
@@ -112,8 +122,8 @@ contains
             if( .not. file_exists(state_vols(state)) )then
                 THROW_HARD(trim(label)//' flex_pca state volume does not exist')
             endif
-            if( flex_box /= params%box .or. flex_smpd <= 0. .or. abs(flex_smpd - params%smpd) > 1.e-6 )then
-                THROW_HARD(trim(label)//' flex_pca state volumes must match the project particle sampling')
+            if( flex_box /= map_box .or. flex_smpd <= 0. .or. abs(flex_smpd - map_smpd) > 1.e-6 )then
+                THROW_HARD(trim(label)//' flex_pca state volumes must match the requested reconstruction grid')
             endif
             state_vols(state) = simple_abspath(state_vols(state))
         enddo

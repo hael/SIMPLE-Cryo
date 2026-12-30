@@ -59,7 +59,8 @@ service before Euclidean refinement:
 6. commit one hard pose and state assignment per selected particle;
 7. commit the selected particles' Euclidean residuals at those assignments
    over the active matching shells;
-8. reconstruct data-derived checkpoint maps from the assigned cohort;
+8. reconstruct checkpoint maps from the assigned cohort on the first
+   frequency stage's grid, retaining a smaller CC grid if that stage is native;
 9. use those checkpoint maps, rather than the external inputs, as the
    authoritative references for Euclidean refinement.
 

@@ -21,7 +21,7 @@ contains
     ! biases every orientation it scores (noise-free reprojections of the exact reference: 45 % within
     ! 5 deg with the shift search, 97 % without); the stages that follow refine the shifts
     subroutine initialize_poses_against_external_references( params, parent_cline, xrefine3D, xrec3D, &
-        &nactive, reference_vols, checkpoint_vols, pose_init_iter, lp_init, l_all_rows, l_poseless, checkpoint_box )
+        &nactive, reference_vols, checkpoint_vols, pose_init_iter, checkpoint_box, lp_init, l_all_rows, l_poseless )
         use simple_default_clines, only: strip_sigma2_anneal_args
         class(parameters),     intent(in)    :: params
         class(cmdline),        intent(inout) :: parent_cline
@@ -29,11 +29,10 @@ contains
         integer,               intent(in)    :: nactive
         type(string),          intent(in)    :: reference_vols(:)
         type(string),          intent(out)   :: checkpoint_vols(:)
-        integer,               intent(in)    :: pose_init_iter
+        integer,               intent(in)    :: pose_init_iter, checkpoint_box
         real,    optional,     intent(in)    :: lp_init
         logical, optional,     intent(in)    :: l_all_rows
         logical, optional,     intent(in)    :: l_poseless
-        integer, optional,     intent(in)    :: checkpoint_box
         integer, parameter :: NSAMPLE_POSE_INIT_CAP = 100000
         integer, parameter :: NSPACE_POSE_INIT      = 2500
         real,    parameter :: LP_POSE_INIT          = 15.0
@@ -146,12 +145,10 @@ contains
             &'>>> FIXED-REFERENCE CC POSE INITIALIZATION COMPLETE; DATA-DERIVED CHECKPOINT MAPS ARE AUTHORITATIVE'
     end subroutine initialize_poses_against_external_references
 
-    ! Convert the CC pass to its reconstruction. solve3D and refine3D_auto supply the first refinement
-    ! box. If that stage is native, keep any crop of the CC pass. Other callers need a native checkpoint.
+    ! Reconstruct on the first refinement grid. A native first stage can also use a cropped CC map.
     subroutine prepare_pose_checkpoint( cline, native_box, checkpoint_box )
-        class(cmdline),    intent(inout) :: cline
-        integer,           intent(in)    :: native_box
-        integer, optional, intent(in)    :: checkpoint_box
+        class(cmdline), intent(inout) :: cline
+        integer,        intent(in)    :: native_box, checkpoint_box
         call cline%set('sphere_fsc',  'yes')
         call cline%set('prg',         'reconstruct3D')
         call cline%set('objfun',      'cc')
@@ -163,11 +160,7 @@ contains
         call cline%delete('endit')
         ! Derive sampling from the project and the chosen box, even when the CC search used another grid.
         call cline%delete('smpd_crop')
-        if( present(checkpoint_box) )then
-            if( checkpoint_box < native_box ) call cline%set('box_crop', checkpoint_box)
-        else
-            call cline%delete('box_crop')
-        endif
+        if( checkpoint_box < native_box ) call cline%set('box_crop', checkpoint_box)
     end subroutine prepare_pose_checkpoint
 
     subroutine prepare_pose_initialization_coverage( projfile )

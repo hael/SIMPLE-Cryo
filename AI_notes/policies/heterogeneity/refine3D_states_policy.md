@@ -62,11 +62,17 @@ indistinct states and its population floors may drop states. The run
 continues with the number of states flex delivers and stops with an error
 when fewer than two remain.
 
+The first frequency stage determines the initialization grid before state
+populations and the iteration budget are known. A reconstruction from labels
+uses this grid. For FLEX, both the fit (`box_crop`) and the state maps
+(`rec_states_box`) use it, preserving the field of view and the particle
+covariance band. Later blocks use their own planned grids.
+
 The handoff from `flex_pca` uses ordinary project entries. `flex_pca` publishes
 a state weight set: one weight per particle and state, in one file per state
 with a manifest registered in the project's `out` segment. It labels each
 particle with its largest-weight state, or state 0 when the particle has no
-weight. It reconstructs each state's map from the weight set at native sampling
+weight. It reconstructs each state's map from the weight set at the initialization sampling
 (`reconstruct3D m_estimator=flex`, each state from its members: refine3D policy,
 "Per-state M-estimation") and registers the maps and their FSCs as
 ordinary `vol` and `fsc` entries. `refine3D_states` reads those entries as its

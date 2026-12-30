@@ -43,7 +43,7 @@ end type refine3D_states_policy
 type :: refine3D_states_controller
     private
     type(refine3D_states_policy)    :: policy
-    type(lp_crop_inf)               :: lpinfo_multi(2)
+    type(lp_crop_inf)               :: initial_grid
     type(string),       allocatable :: init_vols(:)
     type(class_sample), allocatable :: clssmp_units(:)
     integer                         :: nstates_project    = 0
@@ -67,6 +67,7 @@ type :: refine3D_states_controller
     procedure          :: resolve_sampling
     procedure          :: read_maxits
     procedure          :: validate
+    procedure          :: set_downscaling
     procedure          :: initialize_states
     procedure          :: plan
     procedure          :: startup_maps
@@ -81,7 +82,6 @@ type :: refine3D_states_controller
     procedure, private :: set_sampling
     procedure, private :: prepare_sampling_units
     procedure, private :: report_coverage
-    procedure, private :: set_downscaling
     procedure, private :: initialize_state_volumes
     procedure, private :: project_state_volumes_compatible
     procedure, private :: run_flex_pca
@@ -243,13 +243,12 @@ contains
         endif
     end subroutine initialize_states
 
-    ! the sample per iteration, the stage cap, the downscaling and the coverage report
+    ! the sample per iteration, the stage cap and the coverage report
     subroutine plan( self, params, cline )
         class(refine3D_states_controller), intent(inout) :: self
         class(parameters),                 intent(inout) :: params
         class(cmdline),                    intent(inout) :: cline
         call self%set_sampling(params, cline)
-        call self%set_downscaling(params, cline)
         call self%report_coverage(params)
     end subroutine plan
 
@@ -323,7 +322,7 @@ contains
         endif
         if( allocated(self%clssmp_units) ) call deallocate_class_samples(self%clssmp_units)
         self%policy             = refine3D_states_policy()
-        self%lpinfo_multi       = lp_crop_inf()
+        self%initial_grid       = lp_crop_inf()
         self%nstates_project    = 0
         self%nptcls_eff         = 0
         self%nptcls_per_iter    = 0
@@ -539,21 +538,22 @@ contains
     end subroutine report_coverage
 
     subroutine set_downscaling( self, params, cline )
-        use simple_estimate_ssnr, only: lpstages_setlims
+        use simple_refine3D_stage_plan, only: refine3D_initial_grid
         class(refine3D_states_controller), intent(inout) :: self
         class(parameters),                 intent(inout) :: params
         class(cmdline),                    intent(inout) :: cline
-        call lpstages_setlims(params%box, 2, params%smpd, params%lpstart, params%lpstop, self%lpinfo_multi)
+        self%initial_grid = refine3D_initial_grid(params%box, params%smpd, params%lpstart, params%lpstop)
+        params%box_crop  = self%initial_grid%box_crop
+        params%smpd_crop = self%initial_grid%smpd_crop
+        self%policy%flex%working_box = params%box_crop
         if( self%local_shift_bound >= 0. .and. trim(params%pose_policy).eq.'local' )then
             params%trs = self%local_shift_bound
             call cline%set('trs', params%trs)
         else
-            params%trs = self%lpinfo_multi(2)%trslim
+            params%trs = self%initial_grid%trslim
             call cline%set('trs', params%trs)
         endif
-        if( self%lpinfo_multi(2)%l_autoscale )then
-            params%box_crop  = self%lpinfo_multi(2)%box_crop
-            params%smpd_crop = self%lpinfo_multi(2)%smpd_crop
+        if( self%initial_grid%l_autoscale )then
             call cline%set('box_crop', params%box_crop)
             call cline%set('smpd_crop', params%smpd_crop)
             write(logfhandle,'(A,I0,A,I0,A,F8.4)') &
@@ -590,7 +590,6 @@ contains
         call cline_rec3D%delete('update_frac')
         call cline_rec3D%delete('ufrac_trec')
         call cline_rec3D%delete('endit')
-        call cline_rec3D%delete('box_crop')
         call cline_rec3D%delete('smpd_crop')
         call cline_rec3D%set('objfun', 'cc')
         call cline_rec3D%set('postprocess', 'no')
@@ -673,7 +672,7 @@ contains
             THROW_HARD(self%label()//' frequency-stage cap is below its required minimum')
         endif
         call plan_refine3D_frequency_stages(params%box, params%smpd, params%lpstart, params%lpstop, &
-            &max_total_iters, FREQUENCY_BLOCK_NITS, self%total_iter + 1, self%lpinfo_multi(2), stages)
+            &max_total_iters, FREQUENCY_BLOCK_NITS, self%total_iter + 1, self%initial_grid, stages)
         write(logfhandle,'(A,I0,A,F7.2,A,F7.2)') &
             &'>>> '//self%label()//' FREQUENCY MARCHING NSTAGES/LPSTART/LPSTOP: ', &
             &size(stages), '/', params%lpstart, '/', params%lpstop

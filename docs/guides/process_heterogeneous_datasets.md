@@ -306,6 +306,12 @@ initializes the states before their joint refinement; it needs
 `nstates >= 3`, and the run continues with the number of states flex
 delivers.
 
+Both `refine3D_states` and `refine3D_states_cavgs` use the first refinement
+stage's box for FLEX and its state maps. They use the same box when rebuilding
+missing maps from existing labels. The class-average workflow also uses it for
+the pose checkpoint. A cropped box saves memory during initialization and
+preserves the field of view. Final maps use the original box and pixel size.
+
 The pose policy controls how much orientation can change while states compete:
 
 - `global` is the default and performs a full orientation search.

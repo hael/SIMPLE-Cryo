@@ -70,8 +70,16 @@ contains
         use simple_cmdline,                                only: cmdline
         use simple_external_reference_pose_initialization, only: prepare_pose_checkpoint
         use simple_test_utils,                             only: assert_false, assert_int, assert_true
+        use simple_refine3D_stage_plan,                    only: refine3D_initial_grid
+        use simple_type_defs,                              only: lp_crop_inf
         class(cmdline), allocatable :: cline
+        type(lp_crop_inf) :: grid
         allocate(cline)
+        grid = refine3D_initial_grid(128, 1.5, 12., 4.)
+        call assert_int(88, grid%box_crop, 'initialization uses the first band even when the last needs a larger box')
+        call assert_true(abs(grid%smpd_crop*88. - 192.) < 1.e-4, 'initialization preserves the field of view')
+        grid = refine3D_initial_grid(64, 2., 12., 8.)
+        call assert_int(64, grid%box_crop, 'a small native box stays native throughout initialization')
         call cline%set('box_crop', 88)
         call cline%set('smpd_crop', 3.)
         call cline%set('nparts', 0)
@@ -83,8 +91,11 @@ contains
         call assert_true(cline%get_carg('mlx') == 'auto', 'the checkpoint keeps the requested route')
         call prepare_pose_checkpoint(cline, 256, checkpoint_box=256)
         call assert_int(128, cline%get_iarg('box_crop'), 'a native stage can start from the cropped CC checkpoint')
-        call prepare_pose_checkpoint(cline, 256)
-        call assert_false(cline%defined('box_crop'), 'callers without a checkpoint box keep native reconstruction')
+        call cline%delete('box_crop')
+        call prepare_pose_checkpoint(cline, 256, checkpoint_box=256)
+        call assert_false(cline%defined('box_crop'), 'a native CC pass and native stage keep native reconstruction')
+        call prepare_pose_checkpoint(cline, 256, checkpoint_box=128)
+        call assert_int(128, cline%get_iarg('box_crop'), 'a native CC pass can hand off a cropped checkpoint')
         call cline%kill
     end subroutine test_pose_checkpoint
 
