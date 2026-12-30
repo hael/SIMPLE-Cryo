@@ -86,7 +86,8 @@ Every script sets `SIMPLE_PATH` to the run's build, removes every other SIMPLE b
 - **B, the paired fixture.** `simple_exec test=multistate_workflows suite=shc nthr=1 seed_offset=<k> [key]` for
   `k` = 0 to 19 in both arms, each execution in its own directory, sixteen at a time (`shc_one.sh`), and seed
   offset 0 of the default arm twice, as the check that one thread repeats itself. Of each execution the text
-  outputs are kept (`metrics.tsv`, the logs, the labels per stage) and the rest deleted.
+  outputs are kept (`metrics.tsv`, the logs, the labels per stage) and the rest deleted. `shc_summary.py` reads
+  the block; the truth of a seed offset is in the build's fixture cache (`test_runs/fixture_cache`).
 - **C, F05 de novo.** Three runs an arm, the default arm first, each with its watchers (`dn_f05_one.sh`: the
   stopping rule, the statistics files, the project at each stage end), then `dn_analyze.sh` (accuracy per stage
   and per iteration in `metrics.txt`). The labels, the log, the metrics, the stage projects and the final maps
@@ -149,3 +150,26 @@ Run of 2026-12-29, dell2, `~/agent_runs/ms_validate_b4e9eb4`, base `b4e9eb4c5`, 
 
 - Block A, build: gfortran 15.2.0, 123 s, linker warnings only; the fast gate 15 of 15. The head reads the
   project of 2026-11 and iterates stage 1 at about 9 s an iteration (30,000 of 80,000 particles sampled).
+- Block A, entry (`nthr=8`): exit 0 in 36 min, 518 rows and none failed. The `shc` route, the de novo one with
+  the new stage 5, resolved every state: accuracy and ARI 1.000, map correlations 0.968 to 0.989, median
+  rotation error 0.53 degrees. `states` and `consensus` at 1.000 too.
+- Block A, nightly (`ncunits=16`): exit 0 in 41 min, 23 of 23 entries passed, `pose_student` and
+  `class_student` among them (they failed in 2026-11) and `multistate_assignment`.
+- Block B (2026-12-30, 00:20 to 05:42 EST): 41 executions, all exit 0. The repeat of seed offset 0 gave the
+  same 82 rows and the same labels at every stage end. In all 20 pairs the arms hold the same labels at the end
+  of stages 0 to 4, so each pair differs by stage 5 alone. The test deletes its scratch folder, and the labels
+  per stage with it: a side loop copied them out, and is now part of `shc_one.sh`.
+  - Every true state resolved: 15 of 20 in each arm, on the same seeds (`b` = 0, `c` = 0; the floor is 6). The
+    five others (seeds 2, 3, 5, 12, 17) entered stage 5 at accuracy 0.58 to 0.83, and neither stage 5 resolved
+    them.
+  - Final accuracy: the default is below the control in no pair (mean +0.016). No run of either arm ended below
+    its stage-4 accuracy. The eight pairs that entered stage 5 below 0.99, as seed: stage 4 / default / control:
+    0: 0.734 / 0.990 / 0.876; 2: 0.827 / 0.850 / 0.832; 3: 0.595 / 0.639 / 0.637; 5: 0.579 / 0.703 / 0.588;
+    9: 0.829 / 0.999 / 0.960; 12: 0.760 / 0.800 / 0.800; 17: 0.801 / 0.817 / 0.804; 18: 0.966 / 0.993 / 0.976.
+  - Median rotation error: lower in every pair, 0.33 to 1.36 degrees against 1.38 to 1.77 (mean difference
+    0.78).
+  - Mean wall time of stage 5 at one thread, sixteen at once: 2,971 s against 3,964 s; stages 1 to 4 together
+    2,584 s against 2,546 s.
+  - By the reading of section 5 the default loses no state, and on this fixture it completes an unfinished
+    separation at least as well as `prob` did. The summary is `keep/shc/summary.txt`.
+- Block C started 2026-12-30 05:42 EST with `dn_F05_lm_1`.

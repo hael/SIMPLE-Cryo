@@ -31,8 +31,8 @@ journal `arun` would keep.
 | Kind | an interactive session: an agent session on the maintainer's Mac drives the machines over ssh, keeps a journal in each run root and writes Progress here. No `arun`. Repairs are made in a copy of the export on the machine that shows the failure and come back as one patch against the base, which the maintainer applies |
 | Base | the head of `origin/master` at launch, the same commit on every machine (`5e0e8d6dd`, 2026-12-29, when this was written; Progress records the commit launched). Each machine gets it as a `git archive` export in its run root, and the history is read in the Mac's checkout (decision 15) |
 | Reference | none (decision 20). The gates of five entries changed on 2026-12-29 (Known 2), so an older commit is judged by other gates. The last green CI night is `46a14bde6` (2026-12-15); its reports have expired |
-| Machines | the dell: Oracle Linux 8.10, 24 cores, 62 GiB, an NVIDIA RTX PRO 2000 (16 GB, CUDA 13.5), so MLX runs on a card there, which no CI runner has. A Mac laptop of the maintainer's, for the macOS failures: its name, chip and memory are filled at launch |
-| Run roots | `~/agent_runs/nightly_triage` on the dell (on `/data2`, 678 GB free on 2026-12-29); on the laptop, filled at launch. The scratch is each root's `scratch/` |
+| Machines | the dell: Oracle Linux 8.10, 24 cores, 62 GiB, an NVIDIA RTX PRO 2000 (16 GB, CUDA 13.5), so MLX runs on a card there, which no CI runner has. A Mac laptop of the maintainer's, for the macOS failures: `macbook-triage` (ssh host `macbook` from the Mac), Apple M2, 8 cores (4 and 4), 8 GB, macOS 27.3.1, which is near the CI macOS runner's 7 GB |
+| Run roots | `~/agent_runs/nightly_triage` on the dell (on `/data2`, 678 GB free on 2026-12-29); `~/agent_runs/nightly_triage` on the laptop (184 GB free on 2026-12-30). The scratch is each root's `scratch/` |
 | Phases | 0 2 7 (1 left out: no reference; 3, 4 and 6 left out; 5 only if Phase 2 finds a cause in the workflow) |
 | Target | the entries that fail: on macOS in CI since 2026-12-16 (Known 1), and on Linux with a card, where the `library` and `highlevel` labels have not been run on this code. It is also the first run of the pose gates of 2026-12-29 away from the machines they were profiled on, and the first run under decision 23: the gates that fail on differences without bearing on their claims (Known 1, 3 and 7) |
 | Owners' tests | the test files of Known 2 are Ruben's while he changes them (decision 22) |
@@ -693,7 +693,7 @@ checked on the server), as an archive in
 `/data2/agent_runs_home/nightly_triage/scratch/keep/base`. The laptop is not
 started. The journal is `state/journal_phase_0.md` in the run root.
 
-Phase 0, done on the dell 2026-12-29 23:34 (the laptop's half is open):
+Phase 0, done on the dell 2026-12-29 23:34 (the laptop's half is at the end):
 
 - Steps 1 and 3. The export builds as CI builds it (`compile_clean.sh` in its
   own Pixi environment `cuda`, gfortran 15.3, mlx-fortran for CUDA 13.5): the
@@ -915,3 +915,84 @@ Found on the way, not repaired:
   (`unit_reconstruction`, `unit_numerics`, `unit_project`,
   `unit_pftc_align2D3D`), the first in `electron_wavelength_dp`. Not read
   further.
+
+The laptop's half, launched 2026-12-30 10:05 EST at the maintainer's word
+("It's awake now"). Base `1c171c17a`, the head of `origin/master` then: not
+the dell's `b4e9eb4c5`, since the gates of Phase 2, the diagnostic and the
+flex planner's fix went in between; the dell is not rebuilt. An archive in
+`~/agent_runs/nightly_triage/scratch/keep/base` with the dependencies
+clone-copied from the laptop's own checkout (`.deps`, MLX for Metal built
+there), built by `compile_clean.sh --jobs 4` in its own Pixi environment.
+The laptop's checkout is not touched. Scripts in the root's `tools/`
+(`build_base.sh`, `baseline.sh`, `run_base.sh`); a `caffeinate` holds the
+machine awake for two days.
+
+Phase 0 on the laptop, done 2026-12-30 12:11 (build 10:05 to 10:16, baseline
+10:16 to 12:11, on battery throughout): the static gate passes, the fast gate
+15/15; 31 of 34 entries pass.
+
+- `test=nightly ncunits=8`: 23 of 23 entries pass in 89 min, none left out
+  for memory (largest peak `flex_pca_blobs` 3.97 GiB, `cont_refine3D_1jxy`
+  3.46 GiB). The gates of Phase 2 on their first M2 run: fcc 0 of 220 frames
+  with fringes lost (control 0.145), rotation errors fcc 3.99, 3.83 and 3.75
+  degrees, alloy 5.34, 5.71 and 6.68, wurtzite 1.52, 1.24 and 1.21, each
+  under its limit; map correlations 0.987, 0.975, 0.970.
+- `lib_reconstruction`, 12 of 6 171: every one "fraction cFAR: default plot
+  retained". The laptop has no ghostscript, gnuplot or ImageMagick. Class 2,
+  the machine; CI installs them.
+- `lib_polar_matching`, 1 of 1 973: "the GPU matching device takes the pass"
+  in "rows of 4200 references". The device is refused by size: the rows and
+  one chunk take 826 MB, the node's work share is 716 MB. The failure of the
+  macOS runner (358 MB there), reproduced.
+- `mlx` (196 s under CTest, deadline 300 s) and `test=gpu_route mlx=yes`, 3 of
+  3 541:
+  - "a small share (mlx=yes|auto): 1 sharers leave a share that holds a solve
+    at a padded box of 216" (`simple_gpu_lifetime_tester.f90`): the test
+    divides the node's device until a share falls under 448 MiB and needs
+    three sharers or more; here the device is under two such shares.
+  - "hhcnn: the charge recorded is the step's"
+    (`simple_hhcnn_device_tester.f90`): the test expects the charge of a
+    step on its whole batch; the device tiled the step, as it is written to
+    when the batch does not fit, and recorded the tile's charge. The volume
+    network's step fits and passes.
+- The class of the three device failures: each fixture takes its budget from
+  the node (`gpu%memory_bytes()`) and asserts what holds only on a larger
+  one, while the code does what it is written to do on a small one (refuses
+  by size, tiles, reports one share). A defect of the tests, of decision
+  23's kind: the result follows the machine, not the code. The repair is a
+  budget the test plants from the case's own need, as the fit test beside
+  "rows of 4200 references" does, with the small node as a case of its own.
+  Not started.
+- Not run on the laptop: the 20-seed profiles, Debug, `mlx=no`.
+
+The three device tests, 2026-12-30 (patch
+`.codex/review/nightly_triage/device_tests_budget.patch`, not applied): three
+testers and one line of the test policy's section 2.1.
+
+- `run_gpu_match` (`simple_polarft_mlx_tester.f90`) and `test_memory`
+  (`simple_hhcnn_device_tester.f90`) take the node's device or, where that is
+  smaller, one whose work share is the case's need: the planner's estimate
+  of the pass (`match_work_bytes`), and the charge of a step on the whole
+  batch with the weights. `test_memory` now also asserts that the step ran
+  as one tile.
+- `test_master_pass_small_share` (`simple_gpu_lifetime_tester.f90`) opens the
+  real device through the pass and cannot plant one: where the device holds
+  fewer than three shares of the planted size it says so and returns. The
+  check that such a share holds a solve at a padded box of 104 stays.
+- Shown on the M5 scratch tree (Release, MLX on Metal), the laptop not
+  answering: the laptop's device, 5 726 633 984 bytes, written in place of
+  the node's in the three tests.
+  | Tests | Node | `gpu_route mlx=yes` | `matching device matrix` |
+  |---|---|---|---|
+  | patched | the M5's | 3584 of 3584 | 360 of 360 |
+  | patched | the laptop's, planted | 3541 of 3541 | 360 of 360 |
+  | unpatched | the laptop's, planted | 3538 of 3541 | 350 of 351 |
+  The unpatched row gives the laptop's four failures with its numbers (826 MB
+  against 716 MB, one sharer at 216, the step's peak 319 MB). With the patch
+  and the laptop's device the step is one tile (peak 631 MB of 851 MB
+  charged) and the 4200 references run with a peak of 0.30 of the work
+  share. A planted share of 16 MiB fails the check that stays ("19 sharers
+  leave a share that holds a solve at a padded box of 88").
+- The static gate passes and the fast gate is 15/15 on the scratch tree.
+  Not run: the laptop itself, Linux, CUDA, the CI runner (358 MB work
+  share there; the planted device is the same arithmetic).
