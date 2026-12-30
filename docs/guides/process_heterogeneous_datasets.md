@@ -497,8 +497,8 @@ simple_exec prg=flex_pca mode=single projfile=refined.simple mskdiam=180 nparts=
 With benchmarking enabled, check the worker `BENCH/FLEX_FIT_BENCH_PART*`
 files for GPU E-step and insertion, and `BENCH/FLEX_FIT_BENCH.txt` for GPU
 solves. A later CPU message from `reconstruct3D` refers to state maps.
-The distributed fit has been tested on Apple silicon. NVIDIA hardware
-validation is still pending.
+The distributed fit has been tested on Apple silicon and on an NVIDIA
+RTX PRO 5000 (Blackwell). Other NVIDIA cards have not been tested yet.
 
 With `nparts=0`, SIMPLE tries fewer GPU workers before taking the CPU route
 under `auto`. A fixed partition count keeps your layout. Once the master

@@ -1,7 +1,7 @@
 # flex_pca on a CUDA card: state maps, insertion and plane preparation
 
-Status, 2026-12-29: reviewed and approved by the maintainer, under way. Nothing here has been built or run except where
-a measurement is cited. Base: `0b318d32b`. Supersedes: none. Continues the open NVIDIA items of
+Status, 2026-12-30: done on Blackwell and on master (`994339c7c`); the [report](flex_cuda_report.md) is the verdict. The deconvolution below is a
+follow-on (`8f25cc495`). Open: Metal, H200, A100, L40S. Base: `0b318d32b`. Supersedes: none. Continues the open NVIDIA items of
 [flex_fit_gpu](../completed/flex_fit_gpu.md) and [flex_distributed_gpu](../completed/flex_distributed_gpu.md). Depends on: the PCG
 reconstruction's GPU route (validated on this card by the hemoglobin solve3D of 2026-12-29: yes; for
 `m_estimator=flex` on CUDA: no, on Metal only).
@@ -239,7 +239,7 @@ against 2e-5 on every CUDA card (a separate precision question; it is recorded, 
   | --- | --- | --- |
   | 1, wider gather | its submission 6.4 against the base's 5.1 (R1 2.9 against 3.0) | taken out |
   | 2, lists counted, summed and filled on the card | insertion 2.37 against the base's 10.7 | kept: 78 % less |
-  | 3, three tiles in flight | insertion 1.33 against step 2's 2.37, three rounds each | left out: one second of a 666 s run for .9 GB more a lane |
+  | 3, three tiles in flight | insertion 1.33 against step 2's 2.37, three rounds each | left out, confirmed by the maintainer 2026-12-30: one second of a 666 s run for .9 GB more a lane |
 
 - **Phase 3, measured 2026-12-30.** Each worker and the master keep the prepared planes (`flex_plane_store`), in memory within the
   charge and in a file of the run folder beyond it. Medians in seconds, on the Phase 1 build in R1 and against the base in R2, where the
@@ -263,3 +263,84 @@ against 2e-5 on every CUDA card (a separate precision question; it is recorded, 
   - *Found by that run and corrected:* a worker's held planes (2.7 GB) stood in no record, and a worker took its whole host
     share as room for them, its own demand included. They are now a spare term of the plan: granted what the lanes leave, at the
     cost of no lane, and named in the records of the parts and of the master's embedding.
+- **Phase 6, verdict, closed 2026-12-30.** The [report](flex_cuda_report.md) holds it. R1 411 to 222 s, R2 1015 to 666 s (medians of three
+  interleaved runs an arm); every gate passes on Blackwell except "host within its charge", which the base misses by more. The code is on master
+  (`994339c7c`). Not run: Metal, H200, A100, L40S; the commands are in the report.
+- **Deconvolution, follow-on, 2026-12-30.** Section below, tested on `1c171c17a` and as committed (`8f25cc495`): every gate
+  passes, `gpu_route` in full. R2 687 to 248 s.
+
+## Deconvolution
+
+Follow-on, approved 2026-12-30. After the phases above the deconvolution was three quarters of R2: 508 of its 666 s, all on the CPU.
+
+- **What a component costs.** Before, each particle and component built the covariance of the observation, R Sigma R' + N, factored it
+  and solved for d right-hand sides. Now a particle enters by its information J = R'N^-1R and h = R'N^-1x, which for FLEX are D/a and
+  A z/a without an inversion (A the posterior precision, D = A - P its data part, a the noise scale). With Sigma = CC' a component
+  needs one factor, of M = I + C'JC; the M step sums in the coordinates of C. The loops work on eight particles at once.
+- **The log-likelihood is kept whole.** The terms no component enters (the density of h, and |dh/dx|) are added per particle, because the fit
+  ends on a change relative to |ll|: leaving them out would change when.
+- **Data that do not measure every direction.** J is kept on the directions it measures (above 1e-12 of its largest eigenvalue), the prior
+  decides the others, and the log gives the number of such particles. The old code dropped a particle whose observed covariance had no factor. None of
+  the saved embeddings holds one: the smallest eigenvalue ratio is 3E-04 in 200,457 particles.
+- **One implementation.** `simple_xd_gmm` takes observations as `xd_points`, from R and N (the atomic species of `simple_nano_species`) or from J and h
+  (FLEX); both run the same EM.
+- **Agreement**, with bounds set before any run (1e-9 for one E-step, 1e-6 for a fit at fixed K): old and new differ by at most 4E-13 of a standard
+  deviation at the same parameters and 1.1E-12 after 25 iterations. On all six embeddings of Phase 0 the K and each of the 200,457 labels are the runs' own.
+- **Rejected: inverting Sigma.** The textbook form M = Sigma^-1 + J missed the bound: 1E-08 against an 80-bit reference, because fitted components sit on
+  the ridge with condition numbers up to 9E+07. The form used gives 2E-15, the old code 2E-14. A unit test with an oblique ridge fails for the
+  rejected form.
+
+**Measured** on the raw latents of a base run of each recipe, one at a time, arms interleaved, 24 threads for R2 and 112 for R1; medians of three in
+seconds, spread in brackets. B is the inner step, C the stop rule below on top of it:
+
+| | R2 search | R2 final fit | R2 whole | R1 search | R1 final fit | R1 whole |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| old | 207.3 (1.9) | 278.8 (3.3) | 485.2 (4.0) | 9.1 (.6) | 7.1 (.3) | 16.3 (.4) |
+| B | 34.1 (.9) | 39.5 (2.8) | **73.9** (2.0) | 6.2 (.3) | 1.6 (.0) | **7.9** (.2) |
+| B and C, not proposed | 12.9 (.2) | 14.4 (.7) | 27.5 (.4) | 4.9 (4.8) | 2.6 (.8) | 7.5 (5.6) |
+
+B takes 85 % off R2's deconvolution and 52 % off R1's, with the same K and every label the run's.
+
+**In the whole program**, `994339c7c`'s code against the new one on `1c171c17a`, `mlx=yes`, four interleaved rounds; medians in seconds with their range
+(the third R2 round ran beside another user's build and is kept in):
+
+| | R1 before | R1 now | R2 before | R2 now |
+| --- | ---: | ---: | ---: | ---: |
+| deconvolution | 14.8 (14.1 to 18.2) | 5.1 (4.7 to 5.5) | 497.3 (494 to 514) | 75.2 (74.4 to 80.0) |
+| **whole run** | 239.6 (220 to 263) | 219.4 (206 to 227) | 687.2 (666 to 707) | **248.3** (244 to 342) |
+
+R2 takes 36 % of its former time and, against the base's 1015 s, 24 %. R1's gain is about the deconvolution's own 10 s, within its spread. On the CPU
+(`mlx=no`, one run each) R1 takes 377 s and R2 503 s. Labels, ARI and maps against `994339c7c`'s code: 1.0000 in R1; 4 of 200,457 labels, ARI .9999 and maps 1.0000 in R2.
+
+**A GPU port** could now save at most 75 of R2's 248 s and 5 of R1's 219 s. The delivery (70 s) and the paired iterations (48 s) weigh as much in R2.
+Not for now (the maintainer, 2026-12-30).
+
+**A team sized by the work, added 2026-12-30.** The search fits 10,000 particles a half, few for 112 threads, which wait at every barrier for a core that
+another program holds. With at least 2E+06 units of n K d^3 a thread, and never fewer than four threads, R1's replay takes 5.2 instead of 8.7 s, and 5.9 instead of 18.5 s beside one
+busy core; every label is the same and R2's team is unchanged. On `8f25cc495` with it every gate above passes. In the whole program, one run each on a quiet machine, the deconvolution takes 4.6 s in
+R1 and 77.2 s in R2, both within or near the ranges above: the gain is in small fits and beside other work. R1's labels are the same, R2's differ in 4, as between two
+runs without it.
+
+### When the search over K stops: measured, not proposed
+
+On the same data at K = 20 the routes choose 15, 16, 16 and 8 components, the search ending at its cap on gains of 2E-06 to 1E-03 a
+particle. A rule was fixed before any result: a K brings a gain when it beats the last one that did by more than a standard error of the paired
+held-out differences, two in a row without one end the search, and the smallest K within one standard error of the best is taken.
+
+It was judged on planted mixtures (10 dimensions, 20,000 points, ten seeds a case). A planted component is found when a fitted mean lies
+within half the smallest planted separation:
+
+| Planted | Components | Found, old rule | Found, new rule |
+| --- | ---: | ---: | ---: |
+| 5 well separated | 50 | 50 | 50 |
+| 5 overlapping | 50 | 16 | 16 |
+| 3 and a rare one of 2 % | 40 | 37 | 37 |
+| the same, overlapping | 40 | 30 | **27** |
+| 8 of unequal weight | 80 | 68 | 68 |
+
+The new rule loses three components the old one finds, so it is not proposed and the old rule stays. One Gaussian gives K = 1 and a continuous spread
+3 (old: 3 or 4) in five seeds each. For the record, on the embeddings it would choose 7, 7, 8 and 8 at K = 20 (its component labels agree better between `mlx=no`
+and `yes`: ARI .587 to .640 and .750 to .873) and 3 instead of 5 at K = 10. States and maps were not made with it.
+The start has a limit of its own: it spreads the means along one axis, so for four well separated components on the corners of a
+square the old rule chose 10, 9, 5, 5 and 4 over five seeds.
+The code now logs the iterations of every fit. At K = 20 one half reaches the limit of 150 for several K from 12 on.
