@@ -2,21 +2,46 @@
 
 **Planned, 2026-12-25.** Written against `aba3dc8bb`, revised the same day for `f15d9159c`. Revised 2026-12-26:
 Phase 0 is measured, Phase 1 was built and dropped, and the next run builds the 2D store alone ("The decision of
-2026-12-26" below). Section 4 holds the decisions of 2026-12-25: 9 and 10 stand, 7 is withdrawn, 8 is open until Phase 5.
+2026-12-26" below). Section 4 holds the decisions of 2026-12-25: 9 and 10 stand, 7 is withdrawn, 8 closed with Phase 5.
+Phase 5 is closed and Phase 4 postponed ("The decision of 2026-12-29" below).
 Depends on:
 
 - the kept spectra of 3D (`ptcl_spectra`, validated: yes, in production on both routes);
 - resident lanes (validated: yes, the local backend);
 - `solve2D` on the card (validated: yes on the M5; on the Blackwell by the runs of section 2);
-- a page-locked upload in mlx-fortran (validated: no, does not exist; Phase 4 builds it).
+- a page-locked upload in mlx-fortran (validated: no, does not exist; Phase 4, postponed, would build it).
 
 It touches the matcher and the resource estimators. [part_exchange.md](part_exchange.md) edits the same strategies:
 run one after the other, not side by side.
 
 **Runs.** The run `particle_store` on the Blackwell host did Phases 0 and 1 and ended there. The next run,
-`particle_store_2d`, does Phase 2 as the decision below shortens it. Phase 3 waits for the maintainer. Phase 4 starts in
-mlx-fortran and is a run there; Phase 5 needs Phase 4. Both are planned from the numbers of Phase 3, since the store
-takes away most of what they would speed up. The M5 half of each phase is the maintainer's and holds up no phase.
+`particle_store_2d`, does Phase 2 as the decision below shortens it. Phase 3 waits for the maintainer. Phase 4, if it is
+taken up, starts in mlx-fortran and is a run there. The M5 half of each phase is the maintainer's and holds up no phase.
+
+## The decision of 2026-12-29
+
+The maintainer's. **Phase 5, the card tier, is closed. Phase 4, the upload, is postponed**: no run of it is planned, and it
+starts again only on a new decision. Where this differs from the sections below, it holds.
+
+What is left for either of them to save is a part's particle preparation, the upload and its kernels together:
+
+| | Preparation, s | A part's matching pass, s | Share |
+| --- | ---: | ---: | ---: |
+| PfCRT, 2D | 0.43 | 1.57 | 27 % |
+| EmbB, 2D | 1.10 | 4.03 | 27 % |
+| FlhB, 2D | 2.65 | 9.98 | 27 % |
+| RYPER, 3D, three states, box 120, 3 lanes of 32 threads | 1.2 | 8.2 | 15 % |
+
+The 2D rows are from the [report](particle_store_report.md). The 3D row is the mean of the passes that read next to no particles,
+in two runs of `refine3D_states mlx=yes` at `a173f0d70` on the machine of section 2.
+
+- **Phase 5.** Its verdict asks for more than 30 % of a workflow's matcher passes. Saving the whole preparation would not reach
+  that on any of these sets, so the prototype was not built: the phase is closed on this bound, not on a measurement of a card
+  tier. Decision 8, fewer lanes for a larger store on the card, closes with it.
+- **Phase 4.** It can save at most about 11 of 87 s of `solve2D` on PfCRT and 26 of 200 s on EmbB, some 13 %.
+- **The card's memory was not the reason.** On RYPER with three states the card held at most 15.6 of 51.3 GB, though the plan
+  charged up to 42.3 GB, and more lanes gained nothing: passes of 30.3 and 30.1 s on 3 lanes, 30.5 on 6 and 34.1 on 12. Many more
+  states or larger boxes were not tested.
 
 ## The policy of 2026-12-27
 
@@ -187,7 +212,7 @@ Fixed by the code or by a measurement:
    route alike. On PfCRT it cuts the upload by 6.1 and, after the first pass, the reading to none.
 3. **The card is the second tier, built only if it earns its place.** Scaled by the bytes, the 0.97 s of data movement
    leaves about 0.16 s of a pass of about 1.6 s once the host tier works (estimate). That is under the repository's
-   30 % for a second code path. Larger cropped boxes and faster kernels raise it: Phase 5 decides on measurements.
+   30 % for a second code path. *Not built: Phase 5 is closed, 2026-12-29.*
 4. **A store that is too small keeps a fixed part and streams the rest.** It fills until full and then evicts nothing
    that is still valid. A cache that evicts the least recently used holds nothing useful when passes sweep the set;
    a fixed part of `K` out of `N` particles serves `K/N` of the visits.
@@ -205,10 +230,10 @@ Ruled by the maintainer, 2026-12-25:
    [solve2D_at_scale.md](solve2D_at_scale.md).
 10. **mlx-fortran may be changed** where this plan needs it.
 
-Open:
+Closed with Phase 5, 2026-12-29:
 
 8. **Fewer lanes for a larger store on the card?** Six to thirteen parts ran equally fast here, and each lane costs a
-   runtime reserve of 1 GiB. Decided with Phase 5, on two data sets.
+   runtime reserve of 1 GiB. Without a store on the card the question falls away.
 
 How 7 was carried out in Phase 1 (withdrawn with it):
 
@@ -242,7 +267,7 @@ How 7 was carried out in Phase 1 (withdrawn with it):
 | 3D, `box_crop < box` | as today within a stage; the store lives on only where two stages share a box |
 | 3D, `box_crop = box` | no crop to keep: the raw-image buffer of today, unchanged |
 | Small card | host tier; the card holds the references and the batches in flight, as now |
-| Large card | the host tier; the card tier if Phase 5 adopts it |
+| Large card | the host tier, as on a small card |
 | A few thousand particles | everything is held; start-up and the shared steps are then the cost, not this plan's |
 | Up to the host's budget | everything is held: the budget is half the node's memory over its processes, 2.3 million particles at box 120 on this node |
 | Above it | a fixed part is held, the rest streams from disk |
@@ -275,8 +300,8 @@ them matters.
 | 1 | rounding changes | one part count throughout (decision 7); built and dropped, 2026-12-26 |
 | 2 | identical | 2D takes the store; it outlives a stage |
 | 3 | identical | a store smaller than its pass |
-| 4 | identical | the page-locked upload, in mlx-fortran and SIMPLE |
-| 5 | identical, by verdict | the card tier |
+| 4 | identical | the page-locked upload, in mlx-fortran and SIMPLE; postponed, 2026-12-29 |
+| 5 | identical, by verdict | the card tier; closed, not built, 2026-12-29 |
 
 - **Phase 0, the base.** No source is edited. `solve2D` and `solve3D` (`nstarts=1`) on PfCRT and EmbB, `mlx=no` and
   `yes`, seeds 1 to 3 (EmbB's `solve3D mlx=no`: seed 1). PfCRT reaches a cropped box of 160, so it is the larger box
@@ -311,12 +336,12 @@ them matters.
   on ryper (787,384 particles, box 180, above `nsample`) at the budget the node gives and one at a tenth of it: both
   end, the memory stays within the charge, and the share served is reported. What an upload still costs is measured
   for Phase 4.
-- **Phase 4, the upload.** A reusable page-locked buffer and an explicit copy in mlx-fortran, for what still goes up:
+- **Phase 4, the upload** (postponed, 2026-12-29). A reusable page-locked buffer and an explicit copy in mlx-fortran, for what still goes up:
   first visits, streamed particles, kept spectra and 3D at the full box. It lands in mlx-fortran first, with its
   tests on Metal and CUDA, then in SIMPLE.
   Exit: bytes sent back to the host no more than the bytes fetched, to within the counter's accuracy; identity; the
   seconds of the hand-over and of the page movement before and after, by the probe of section 11.
-- **Phase 5, the card tier.** First a prototype outside the tree: the held spectra stay on the card behind
+- **Phase 5, the card tier** (closed, not built, 2026-12-29). First a prototype outside the tree: the held spectra stay on the card behind
   `ptcl_prep_device`, counted by `gpu_budget%hold_resident`. Compared with Phase 4 on both data sets, 2D and 3D.
   Verdict, fixed now: built in the tree if a workflow's matcher passes gain more than 30 % on a card of its own
   memory; otherwise closed with the numbers.
@@ -669,7 +694,7 @@ its file from a cold disk and was run again.
 
 *Meaning.* `solve2D` reads its particles once a layout, and its matching takes a third less time on the GPU with the same result.
 What is left of preparing is the kept spectra going up: 0.43 of 1.57 s a pass on PfCRT, 1.10 of 4.03 on EmbB, 2.65 of 9.98 on FlhB.
-Whether Phases 4 and 5 are worth that is the maintainer's decision; the report is `particle_store_report.md`.
+Phases 4 and 5 were decided on these numbers ("The decision of 2026-12-29"); the report is `particle_store_report.md`.
 
 ### After Phase 2: a 2D store with room for the whole part
 
