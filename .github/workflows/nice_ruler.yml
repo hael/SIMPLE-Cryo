@@ -6,7 +6,7 @@ on:
       - 'nice/**'
       - '.github/workflows/nice_ruler.yml'
   push:
-    branches: [master]
+    branches: [master, nice/volume-inspection-ruler]
     paths:
       - 'nice/**'
       - '.github/workflows/nice_ruler.yml'
