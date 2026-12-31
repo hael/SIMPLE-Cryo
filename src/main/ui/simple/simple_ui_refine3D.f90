@@ -15,6 +15,17 @@ contains
         call new_refine3D_auto(prgtab)
     end subroutine construct_refine3D_programs
 
+    subroutine add_refine3D_layout_inputs( prg, require_parts )
+        type(ui_program), intent(inout) :: prg
+        logical,          intent(in)    :: require_parts
+        call prg%add_input(UI_COMP, nparts, label_override='Number of parts', &
+            &help_override='Use 0 to plan local workers automatically or a positive count to fix the number of parts', &
+            &required_override=require_parts, group='compute', visibility=UI_VIS_STANDARD)
+        call prg%add_input(UI_COMP, nthr, label_override='Threads per part', &
+            &help_override='Omit or use 0 to divide available cores evenly among local workers. Give a positive count per part on a cluster', &
+            &required_override=.false., group='compute', visibility=UI_VIS_STANDARD, preserve_default=.true.)
+    end subroutine add_refine3D_layout_inputs
+
     subroutine new_refine3D( prgtab )
         class(ui_hash), intent(inout) :: prgtab
         ! PROGRAM SPECIFICATION
@@ -163,8 +174,7 @@ contains
         call refine3D%add_input(UI_MASK, nu_msk_sig, group='mask', visibility=UI_VIS_ADVANCED)
         call refine3D%add_input(UI_MASK, envfsc, group='mask', visibility=UI_VIS_ADVANCED)
         ! computer controls
-        call refine3D%add_input(UI_COMP, nparts, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
-        call refine3D%add_input(UI_COMP, nthr,   required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
+        call add_refine3D_layout_inputs(refine3D, require_parts=.false.)
         call refine3D%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
         call refine3D%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
         call refine3D%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
@@ -342,8 +352,7 @@ contains
         call prg%add_input(UI_MASK, nu_msk_sig, group='mask', visibility=UI_VIS_ADVANCED)
         call prg%add_input(UI_MASK, envfsc, group='mask', visibility=UI_VIS_ADVANCED)
         ! computer controls
-        call prg%add_input(UI_COMP, nparts, group="compute", visibility=UI_VIS_STANDARD)
-        call prg%add_input(UI_COMP, nthr, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
+        call add_refine3D_layout_inputs(prg, require_parts=.true.)
         call prg%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
         call prg%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
         call prg%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)

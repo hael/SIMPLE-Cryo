@@ -15,8 +15,10 @@ The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers worker and m
   or its own probe. Every part gets the same `yes` or `no`. A part handed `yes` stops on refusal
   with the reason, including under a parent `auto`. A barrier waits for the slowest part.
 - Omit `nparts` for shared memory. A positive count fixes the partition. Explicit zero requests a plan
-  on the local resident backend where supported (`reconstruct3D`, `refine3D`, `refine3D_auto`, `solve3D`, `refine2D`, `solve2D`, `make_cavgs`,
+  on the local resident backend where supported (`reconstruct3D`, `refine3D`, `refine3D_auto`,
+  `refine3D_states`, `refine3D_states_cavgs`, `solve3D`, `refine2D`, `solve2D`,
   and where a program's own policy says so). Reject `ncunits` with zero before pickup (`check_plan_keys`).
+  `make_cavgs` also accepts `nparts=0` and plans a CPU pass at the working box size.
   For a fixed layout `ncunits` limits concurrency, otherwise all parts can run together.
 - Positive `nthr` fixes each part's team. Omitted or zero on local divides cores evenly among concurrent
   parts, leaving the remainder unused. A cluster scheduler needs the requested team per task.
@@ -225,12 +227,14 @@ fit checks. The service takes the layout and the lanes before partitioning, send
 its allocation and resolved route, and runs even a one-part plan on the local queue. Omitted
 `nparts` or an explicit one keeps the reconstruction in process.
 
-Under `nparts=0`, `solve3D` and `refine3D_auto` preserve the original team request, `mlx` and
+Under `nparts=0`, `solve3D`, `refine3D_auto`, `refine3D_states` and `refine3D_states_cavgs`
+preserve the original team request (including an omitted `nthr`), `mlx` and
 caps for each refinement and reconstruction. Each plans independently. A cropped stage can
 use the GPU even when native insertion would exceed the device share. The final reconstruction
 plans at native sampling and its resource record uses the native grid. Shared-memory steps
 (symmetry search, reprojection and startup power spectra) take one partition on their own
 command lines and use the given team or the master's allowed cores (`plan_in_process`).
+The shared-memory FLEX fit in `refine3D_states_cavgs` takes that team before dropping `nparts`.
 Explicit `nparts=1` keeps the `calc_pspec` master responsible for establishing the particle halves.
 
 `refine2D` with `nparts=0` plans as `refine3D` does (`plan_refine2D`, `apply_plan` in its distributed master,

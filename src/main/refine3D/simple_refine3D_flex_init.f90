@@ -37,6 +37,7 @@ contains
     ! state_vols returns the absolute paths of the maps, one per delivered state
     subroutine run_refine3D_flex_init( policy, label, params, cline, nstates, state_vols, flex_mean )
         use simple_commanders_flex_pca, only: commander_flex_pca
+        use simple_master_layout,       only: plan_in_process
         use simple_state_weight_set,    only: discard_state_weight_set
         use simple_defs_flex,           only: FLEX_INIT_MIN_NSTATES, FLEX_INIT_MIN_STATE_FRAC, COV_LP_DEFAULT
         use simple_parameters,          only: parameters
@@ -99,6 +100,7 @@ contains
         endif
         if( policy%l_lp_lpstart ) call cline_flex%set('lp', params%lpstart)
         if( policy%l_shmem )then
+            call plan_in_process(cline_flex)
             call cline_flex%delete('nparts')
             call cline_flex%delete('numlen')
         endif

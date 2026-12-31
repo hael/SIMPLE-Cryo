@@ -10,8 +10,7 @@ It works on a SIMPLE project. Run it in the folder that holds the project file, 
 simple_exec prg=refine3D_states \
   pgrp=<value> \
   mskdiam=<number> \
-  nparts=<number> \
-  nthr=<number>
+  nparts=<number>
 ```
 
 ## Required inputs
@@ -20,8 +19,7 @@ simple_exec prg=refine3D_states \
 | --- | --- |
 | `pgrp` | Point-group symmetry of particle(cn\|dn\|t\|o\|i). |
 | `mskdiam` | Mask diameter (in A) for application of a soft-edged circular mask to remove background noise. |
-| `nparts` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
-| `nthr` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
+| `nparts` | Number of parts. Use 0 to plan local workers automatically or a positive count to fix the number of parts. |
 
 ## Common options
 
@@ -29,6 +27,7 @@ simple_exec prg=refine3D_states \
 | --- | --- | --- |
 | `nstates` | `1` | Number of states. Number of conformational/compositional states to reconstruct. |
 | `pose_policy` | `global` | Pose-search policy. Local uses the current geometric neighborhood; global permits full probabilistic matching. `local` or `global`. |
+| `nthr` | — | Threads per part. Omit or use 0 to divide available cores evenly among local workers. Give a positive count per part on a cluster. |
 
 ## Advanced options
 

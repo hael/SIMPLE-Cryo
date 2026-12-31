@@ -106,11 +106,13 @@ contains
     ! Before params%new: refuses volume inputs and derived keys, and translates pose_policy and the
     ! local pose bounds into the matcher's keys
     subroutine normalize_inputs( self, cline )
-        use simple_linalg, only: deg2rad
-        use simple_math,   only: round2even
+        use simple_linalg,        only: deg2rad
+        use simple_math,          only: round2even
+        use simple_resource_plan, only: check_plan_keys
         class(refine3D_states_controller), intent(inout) :: self
         class(cmdline),                    intent(inout) :: cline
         type(string) :: pose_policy_arg
+        call check_plan_keys(cline)
         if( self%policy%l_full_batch .and. cline%defined('cont_view') )then
             if( cline%get_carg('cont_view') /= 'no' ) THROW_HARD('cont_view requires particle images')
         endif

@@ -290,14 +290,17 @@ angular coverage, and particle count before continuing.
 
 ## 5. Separate conformational or binding states
 
-Run `refine3D_states` from the clean single-state project:
+Run `refine3D_states` from the clean single-state project. On a workstation,
+use `nparts=0` and omit `nthr` to let SIMPLE choose the number of parts and
+divide the available cores evenly among them. The same settings work for
+`refine3D_states_cavgs`.
 
 ```bash
 simple_exec prg=refine3D_states \
   projfile=<SINGLE_STATE_SOLVE3D_PROJECT.simple> \
   nstates=<NUMBER_OF_STATES> pose_policy=global \
   pgrp=<POINT_GROUP> mskdiam=<MASK_DIAMETER_A> \
-  nparts=<PARTITIONS> nthr=<THREADS>
+  nparts=0
 ```
 
 Do not pass `vol1` through `volN` to this program. It derives same-lineage
@@ -370,7 +373,7 @@ directory. Then sort the sub-class averages of that project into states:
 simple_exec prg=refine3D_states_cavgs \
   projfile=<CLS_EXPANSION_PROJECT.simple> \
   nstates=<NUMBER_OF_STATES> pgrp=<POINT_GROUP> mskdiam=<MASK_DIAMETER_A> \
-  nparts=<PARTITIONS> nthr=<THREADS>
+  nparts=0
 ```
 
 It needs at least 100 selected sub-class averages, `nstates >= 3` and the
