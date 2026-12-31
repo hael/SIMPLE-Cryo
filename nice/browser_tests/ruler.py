@@ -68,8 +68,16 @@ function onOverlay(ctx) {
     return ctx.canvas.parentElement?.hasAttribute('data-volume-viewport');
 }
 proto.clearRect = function(...args) {
-    if (onOverlay(this)) this.rulerPoints = [];
+    if (onOverlay(this)) {
+        this.rulerPoints = [];
+        window.drawnRulerLines = 0;
+    }
     return clearRect.apply(this, args);
+};
+const stroke = proto.stroke;
+proto.stroke = function(...args) {
+    if (onOverlay(this) && this.strokeStyle === "#f39a36") window.drawnRulerLines++;
+    return stroke.apply(this, args);
 };
 proto.arc = function(x, y, ...args) {
     if (onOverlay(this)) (this.rulerPoints ??= []).push([x, y]);
@@ -85,6 +93,33 @@ proto.fillText = function(text, ...args) {
 
 
 class CalibrationViewerCase(StaticLiveServerTestCase):
+    def calibration_job(self, workspace, number, offset, with_resolution=False):
+        job_dir = Path(workspace.proj.dirc) / workspace.dirc / f"{number}_solve3D"
+        job_dir.mkdir(parents=True)
+        path = job_dir / "rec_final_state01.mrc"
+        data = np.zeros((96, 96, 96), dtype=np.float32)
+        for sign in (-1, 1):
+            x, y, z = (48 + sign * delta // 2 for delta in offset)
+            data[z-4:z+5, y-4:y+5, x-4:x+5] = 1
+        if with_resolution:
+            data[44:53, 44:53, 44:53] = 1
+            resolution = np.zeros_like(data)
+            resolution[:, :, :40] = 3
+            resolution[:, :, 56:] = 6
+            with mrcfile.new(job_dir / "rec_final_state01_nu_locres.mrc") as mrc:
+                mrc.set_data(resolution)
+                mrc.voxel_size = (2.0, 1.5, 1.0)
+        with mrcfile.new(path) as mrc:
+            mrc.set_data(data)
+            mrc.voxel_size = (2.0, 1.5, 1.0)
+            mrc.update_header_stats()
+        state = dict(state=1, box=96, smpd=2.0, volpath=str(path), volpath_min=0, volpath_max=1)
+        return JobModel.objects.create(
+            name="Ruler calibration", dset=workspace, disp=number, dirc=job_dir.name,
+            prog="solve3D", pckg="simple", status="finished", cdat=now(),
+            master_stats={"project_metadata": {"cls3D": {"final": [state]}}},
+        )
+
     @contextmanager
     def calibration_page(self, offset, with_resolution=False):
         with tempfile.TemporaryDirectory() as directory:
@@ -93,31 +128,7 @@ class CalibrationViewerCase(StaticLiveServerTestCase):
             workspace = WorkspaceModel.objects.create(
                 name="Calibration", proj=project, user=user.username, dirc="workspace"
             )
-            job_dir = Path(directory) / "workspace" / "1_solve3D"
-            job_dir.mkdir(parents=True)
-            path = job_dir / "rec_final_state01.mrc"
-            data = np.zeros((96, 96, 96), dtype=np.float32)
-            for sign in (-1, 1):
-                x, y, z = (48 + sign * delta // 2 for delta in offset)
-                data[z-4:z+5, y-4:y+5, x-4:x+5] = 1
-            if with_resolution:
-                data[44:53, 44:53, 44:53] = 1
-                resolution = np.zeros_like(data)
-                resolution[:, :, :40] = 3
-                resolution[:, :, 56:] = 6
-                with mrcfile.new(job_dir / "rec_final_state01_nu_locres.mrc") as mrc:
-                    mrc.set_data(resolution)
-                    mrc.voxel_size = (2.0, 1.5, 1.0)
-            with mrcfile.new(path) as mrc:
-                mrc.set_data(data)
-                mrc.voxel_size = (2.0, 1.5, 1.0)
-                mrc.update_header_stats()
-            state = dict(state=1, box=96, smpd=2.0, volpath=str(path), volpath_min=0, volpath_max=1)
-            job = JobModel.objects.create(
-                name="Ruler calibration", dset=workspace, disp=1, dirc=job_dir.name,
-                prog="solve3D", pckg="simple", status="finished", cdat=now(),
-                master_stats={"project_metadata": {"cls3D": {"final": [state]}}},
-            )
+            job = self.calibration_job(workspace, 1, offset, with_resolution)
             self.client.force_login(user)
             cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
             with sync_playwright() as driver:
@@ -235,3 +246,34 @@ class VolumeRulerTests(CalibrationViewerCase):
             page.get_by_role("button", name="Delete measurement 2").click()
             expect(rows).to_have_count(0)
             expect(page.get_by_role("table", name="Surface measurements")).to_be_hidden()
+
+    def test_saved_rulers_are_isolated_and_deletion_survives_reopen(self):
+        with self.calibration_page((40, 0, 0)) as page:
+            first_url = page.url
+            other = self.calibration_job(WorkspaceModel.objects.get(), 2, (0, 40, 0))
+            other_url = f"{self.live_server_url}/viewbatch/{other.pk}?volume_viewer=1"
+            rows = page.locator("[data-tool=measurement-rows] tr")
+
+            def reopen(url, expected_rows):
+                page.goto(url)
+                page.locator("[data-panel-target=volume3D]").click()
+                expect(page.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
+                page.get_by_text("Display, measure & export", exact=True).click()
+                expect(rows).to_have_count(len(expected_rows))
+                self.assertEqual(rows.all_inner_texts(), expected_rows)
+                page.wait_for_function("n => window.drawnRulerLines === n", arg=len(expected_rows))
+                if expected_rows:
+                    label = rows.first.locator("[data-tool=distances]").inner_text()
+                    page.wait_for_function("t => window.lastRulerDraw?.text === t", arg=label)
+
+            self.measure(page, 80, "+Z", "−Z", horizontal=True)
+            first_row = rows.first.inner_text()
+            reopen(other_url, [])
+            page.goto(other_url)
+            self.measure(page, 60, "+Z", "+Y", horizontal=False)
+            other_row = rows.first.inner_text()
+            reopen(first_url, [first_row])
+            page.get_by_role("button", name="Delete measurement 1", exact=True).click()
+            expect(rows).to_have_count(0)
+            reopen(other_url, [other_row])
+            reopen(first_url, [])
