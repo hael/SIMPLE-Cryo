@@ -53,3 +53,9 @@ single_exec prg=refine2D_nano \
 | --- | --- | --- |
 | `nparts` | `1` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
 | `script` | `no` | Generate script for shared-mem exec on cluster. `yes` or `no`. |
+
+## Developer options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `mlx` | `no` | GPU route through MLX. Use no for CPU, yes to require a GPU for eligible steps or auto to allow CPU fallback. GPU matching requires greedy refinement with shifts, objfun=euclid and tseries=no. One of `no`, `yes`, `auto`. |

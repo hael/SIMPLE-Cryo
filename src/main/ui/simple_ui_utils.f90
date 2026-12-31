@@ -23,9 +23,9 @@ contains
     end subroutine add_ui_program
 
     subroutine add_3D_layout_inputs( prg, require_parts )
-        use simple_ui_params_common, only: nparts, nthr
+        use simple_ui_params_common, only: mlx, nparts, nthr
         use simple_ui_program,       only: UI_COMP
-        use simple_ui_visibility,    only: UI_VIS_STANDARD
+        use simple_ui_visibility,    only: UI_VIS_STANDARD, UI_VIS_DEVELOPER
         type(ui_program), intent(inout) :: prg
         logical,          intent(in)    :: require_parts
         call prg%add_input(UI_COMP, nparts, label_override='Number of parts', &
@@ -34,6 +34,7 @@ contains
         call prg%add_input(UI_COMP, nthr, label_override='Threads per part', &
             &help_override='Omit or use 0 to divide available cores evenly among local workers. Give a positive count per part on a cluster', &
             &required_override=.false., group='compute', visibility=UI_VIS_STANDARD, preserve_default=.true.)
+        call prg%add_input(UI_COMP, mlx, group='compute', visibility=UI_VIS_DEVELOPER)
     end subroutine add_3D_layout_inputs
 
 end module simple_ui_utils

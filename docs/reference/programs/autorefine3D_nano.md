@@ -67,3 +67,4 @@ single_exec prg=autorefine3D_nano \
 | Input | Default | Description |
 | --- | --- | --- |
 | `overlap` | `0.98` | Convergence overlap target. Required overlap of particle assignments for nanoparticle-refinement convergence. |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

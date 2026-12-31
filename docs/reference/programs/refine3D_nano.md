@@ -56,3 +56,9 @@ single_exec prg=refine3D_nano \
 | `cenlp` | `5` Å | Centering low-pass limit. Limit for low-pass filter used in binarisation prior to determination of the center of gravity of the reference volume(s) and centering. |
 | `lp` | `1` Å | Static low-pass limit. |
 | `lpstop` | `0.5` Å | Low-pass limit for frequency limited refinement. Low-pass limit used to limit the resolution during refinement. |
+
+## Developer options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

@@ -143,6 +143,9 @@ contains
         ! computer controls
         call refine2D_nano%add_input(UI_COMP, nparts, required_override=.false., &
             &visibility=UI_VIS_ADVANCED)
+        call refine2D_nano%add_input(UI_COMP, mlx, group='compute', visibility=UI_VIS_DEVELOPER, &
+            &help_override='Use no for CPU, yes to require a GPU for eligible steps or auto to allow CPU fallback. '//&
+            &'GPU matching requires greedy refinement with shifts, objfun=euclid and tseries=no')
         call refine2D_nano%add_input(UI_COMP, nthr, &
             &visibility=UI_VIS_STANDARD)
         call refine2D_nano%add_input(UI_COMP, script, &

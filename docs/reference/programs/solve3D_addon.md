@@ -38,3 +38,9 @@ simple_exec prg=solve3D_addon \
 | `balance` | — | Fractional-update sampling units. Units every fractional-update sample of the searched particles is balanced over (see solve3D); default is the frozen run's value; none needs no 2D solution in the superset project, class and cavg need its 2D classes. One of `none`, `class`, `cavg`. |
 | `nclust` | — | Number of class-average groups. Number of groups of similar class averages formed with balance=cavg; default is the frozen run's value. Used with `balance=cavg`. |
 | `mskdiam` | — | Mask diameter in A of the searched particles and the union maps; default is the frozen run's value (the frozen accumulators are mask-free, so it may differ from the frozen run's). |
+
+## Developer options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

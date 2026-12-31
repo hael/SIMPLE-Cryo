@@ -72,3 +72,4 @@ simple_exec prg=refine3D_states \
 | `local_ang_bound` | `-1` degrees | Local projection-angle bound. Advanced override for the automatically derived local projection-direction neighborhood in degrees. |
 | `local_shift_bound` | `-1` pixels | Local shift bound. Advanced override for the automatically derived local translational half-width in pixels. |
 | `overlap` | `0.99` | State-overlap convergence target. Required overlap of state assignments for convergence during frequency marching. |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

@@ -47,3 +47,4 @@ simple_exec prg=refine3D_states_cavgs \
 | Input | Default | Description |
 | --- | --- | --- |
 | `overlap` | `0.99` | State-overlap convergence target. Required overlap of state assignments for convergence during frequency marching. |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

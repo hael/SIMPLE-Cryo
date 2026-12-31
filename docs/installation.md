@@ -526,8 +526,11 @@ route needs.
 
     SIMPLE builds MLX and mlx-c once and reuses them from `.deps/mlx/`.
 
-The route is chosen at run time by the key `mlx` of `refine3D`, `solve3D`, `refine2D`, `solve2D` and `solve2D_chunks`, for every part
-of a run alike:
+Look for `mlx` in the command's compute options, including the developer options. It selects
+the CPU or GPU for eligible steps in 2D and 3D refinement, reconstruction, classification,
+FLEX and student validation. All parts of a distributed run use the same route.
+For example, `solve3D_addon mlx=auto` chooses a route on the current machine independently
+of the machine used for the frozen solution.
 
 | `mlx=` | What a part does |
 | --- | --- |

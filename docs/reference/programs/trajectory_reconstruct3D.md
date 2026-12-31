@@ -35,3 +35,4 @@ single_exec prg=trajectory_reconstruct3D \
 | `trs` | `5` pixels | Maximum translational shift. Maximum half-width for bund-constrained search of rotational origin shifts. |
 | `lp` | `20` Å | Low-pass limit. Low-pass resolution limit. |
 | `nparts` | `1` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

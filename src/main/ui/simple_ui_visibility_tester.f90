@@ -40,6 +40,7 @@ contains
         call test_phshift_contract()
         call test_cont_surface_contract()
         call test_mirrored_references_contract()
+        call test_mlx_contract()
         call test_solve3D_trs_contract()
         call test_fractionate_model_contract()
         call test_tseries_prep4tracking_contract()
@@ -328,6 +329,10 @@ contains
         call assert_registered_test_category('single_workflow','highlevel','High-level tests', 40, 'suite')
         call assert_registered_test_category('stream_preproc', 'highlevel','High-level tests', 40)
         call assert_registered_test_category('lib_stream',     'class',    'Unit tests', 10)
+        program_name = 'class_student'
+        call get_test_prg_ptr(program_name, registered_prg)
+        call assert_true(associated(registered_prg), 'class_student is registered')
+        if( associated(registered_prg) ) call assert_ui_param(registered_prg%comp_ctrls, 'mlx', 'class_student', expected_type='multi')
         ! the utils category went with its last test program (utils review)
         program_name = 'cavg_registration'
         call get_test_prg_ptr(program_name, registered_prg)
@@ -447,6 +452,32 @@ contains
         enddo
         call choices%kill
     end subroutine test_mirrored_references_contract
+
+    ! A wrapper must publish the same route choices and CPU default as the stage it runs.
+    subroutine test_mlx_contract()
+        character(len=28), parameter :: PROGRAMS(*) = [character(len=28) :: &
+            'refine2D', 'solve2D', 'solve2D_chunks', 'validate_class_student', 'validate_pose_student', &
+            'refine3D', 'refine3D_auto', 'refine3D_states', 'refine3D_states_cavgs', 'classify3D_refs', &
+            'solve3D', 'solve3D_cavgs', 'solve3D_addon', 'reconstruct3D', 'flex_pca', &
+            'refine2D_nano', 'solve3D_nano', 'refine3D_nano', 'autorefine3D_nano', 'trajectory_reconstruct3D']
+        type(string) :: choices
+        logical      :: found
+        integer      :: i
+        write(*,'(A)') 'test_mlx_contract'
+        call make_ui
+        do i = 1, size(PROGRAMS)
+            program_name = trim(PROGRAMS(i))
+            call get_prg_ptr(program_name, registered_prg)
+            call assert_true(associated(registered_prg), trim(PROGRAMS(i))//' is registered')
+            if( .not. associated(registered_prg) ) cycle
+            call find_ui_param(registered_prg%comp_ctrls, 'mlx', found, choices)
+            call assert_true(found, trim(PROGRAMS(i))//' offers mlx')
+            if( .not. found ) cycle
+            call assert_char('|no|yes|auto', choices%to_char(), trim(PROGRAMS(i))//' mlx choices')
+            call assert_ui_param(registered_prg%comp_ctrls, 'mlx', PROGRAMS(i), expected_type='multi', expected_default='no')
+        enddo
+        call choices%kill
+    end subroutine test_mlx_contract
 
     subroutine test_solve3D_trs_contract()
         character(len=16), parameter :: OTHER_PROGRAMS(2) = &

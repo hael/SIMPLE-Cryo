@@ -122,8 +122,13 @@ The [MLX reprojection policy](mlx_reprojection_policy.md) describes the GPU rout
 
 ## 3. The key `mlx`
 
-An input of `refine3D`, `solve3D`, `reconstruct3D`, `refine2D`, `solve2D` and `solve2D_chunks` (and of the programs
-that run them), read once by the pass's route (`compute_route`):
+Every public workflow that uses the route or passes it to an eligible stage exposes the shared
+`mlx` input in its compute controls. The pass reads it once through `compute_route`. The UI
+test `test_mlx_contract` checks the three choices and the CPU default, including the state,
+classification and nanoparticle workflows. `solve3D_addon` accepts the route through its UI
+and takes it from the current command line, independently of the frozen run.
+A controller that builds new job commands without forwarding the key, such as
+`solve3D_stream`, has no such control.
 
 | `mlx=` | Build without MLX | Node without a usable GPU, or without custom kernels | GPU usable, device refused at its construction or load | GPU usable, device loaded |
 | --- | --- | --- | --- | --- |

@@ -124,6 +124,7 @@ contains
         call autorefine3D_nano%add_input(UI_MASK, 'mskdiam_detect', 'num', 'Detect-atoms mask diameter', 'Optional mask diameter in Angstroms passed only to detect_atoms', 'mask diameter in Angstroms{0}', .false., 0., &
             &visibility=UI_VIS_ADVANCED)
         ! computer controls
+        call autorefine3D_nano%add_input(UI_COMP, mlx, group='compute', visibility=UI_VIS_DEVELOPER)
         call autorefine3D_nano%add_input(UI_COMP, nthr, &
             &visibility=UI_VIS_STANDARD)
         call autorefine3D_nano%add_input(UI_COMP, script, &

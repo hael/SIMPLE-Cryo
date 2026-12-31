@@ -53,3 +53,4 @@ simple_exec prg=classify3D_refs \
 | Input | Default | Description |
 | --- | --- | --- |
 | `nsample` | `10000` | Particle sample target per state. Particles sampled per iteration per state. |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

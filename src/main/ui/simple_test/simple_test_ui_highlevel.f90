@@ -246,6 +246,7 @@ contains
             &'reads reported',&
             &'simple_exec test=',& ! executable
             &.false., display_name='Class Student Validation') ! requires sp_project
+        call class_student%add_input(UI_COMP, mlx, required_override=.false.)
         call add_ui_program('class_student', class_student, tsttab, UI_CATEGORY)
     end subroutine new_class_student
 

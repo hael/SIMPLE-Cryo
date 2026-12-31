@@ -254,6 +254,7 @@ contains
         ! computer controls
         call trajectory_reconstruct3D%add_input(UI_COMP, nparts, required_override=.false., &
             &visibility=UI_VIS_DEVELOPER)
+        call trajectory_reconstruct3D%add_input(UI_COMP, mlx, group='compute', visibility=UI_VIS_DEVELOPER)
         call trajectory_reconstruct3D%add_input(UI_COMP, nthr, &
             &visibility=UI_VIS_STANDARD)
         ! add to ui_hash

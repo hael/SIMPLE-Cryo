@@ -33,3 +33,9 @@ single_exec prg=solve3D_nano \
 | `cenlp` | `5` Å | Centering low-pass limit. Limit for low-pass filter used in binarisation prior to determination of the center of gravity of the reference volume(s) and centering. |
 | `lpstart` | `3` Å | Starting low-pass limit. |
 | `lpstop` | `1` Å | Final low-pass limit. |
+
+## Developer options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |

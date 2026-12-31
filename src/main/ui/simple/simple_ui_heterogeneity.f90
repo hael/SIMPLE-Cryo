@@ -154,9 +154,9 @@ contains
             &'parts', .false., 0., group="compute", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
-        call flex_pca%add_input(UI_COMP, mlx, label_override='GPU acceleration of a fresh single fit', &
-            &help_override='Use no for CPU, auto for eligible GPU stages, or yes to require the E-step, insertion and solve '//&
-            &'on GPU. Distributed GPU fits require local workers. State maps are reconstructed on CPU.', &
+        call flex_pca%add_input(UI_COMP, mlx, label_override='GPU acceleration of fitting and state maps', &
+            &help_override='Use no for CPU, auto for eligible GPU stages, or yes to require the GPU. '//&
+            &'Distributed GPU fits require local workers. State-map reconstruction checks GPU capacity separately.', &
             &group="compute", visibility=UI_VIS_ADVANCED)
         call flex_pca%add_input(UI_COMP, nthr, label_override='Threads per fit or worker', &
             &help_override='Omit or use 0 to divide the available cores among local workers. Specify a positive count '//&
@@ -336,6 +336,7 @@ contains
         call classify3D_refs%add_input(UI_MASK, nu_msk_sig, group='mask', visibility=UI_VIS_ADVANCED)
         call classify3D_refs%add_input(UI_MASK, envfsc, group='mask', visibility=UI_VIS_ADVANCED)
         call classify3D_refs%add_input(UI_COMP, nparts, group='compute', visibility=UI_VIS_STANDARD)
+        call classify3D_refs%add_input(UI_COMP, mlx, group='compute', visibility=UI_VIS_DEVELOPER)
         call classify3D_refs%add_input(UI_COMP, nthr, group='compute', visibility=UI_VIS_STANDARD)
         call add_ui_program('classify3D_refs', classify3D_refs, prgtab, UI_CATEGORY)
     end subroutine new_classify3D_refs

@@ -164,7 +164,6 @@ contains
         call refine3D%add_input(UI_MASK, envfsc, group='mask', visibility=UI_VIS_ADVANCED)
         ! computer controls
         call add_3D_layout_inputs(refine3D, require_parts=.false.)
-        call refine3D%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
         call refine3D%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
         call refine3D%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
         ! add to ui_hash
@@ -342,7 +341,6 @@ contains
         call prg%add_input(UI_MASK, envfsc, group='mask', visibility=UI_VIS_ADVANCED)
         ! computer controls
         call add_3D_layout_inputs(prg, require_parts=.true.)
-        call prg%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
         call prg%add_input(UI_COMP, ncpus, group="compute", visibility=UI_VIS_ADVANCED)
         call prg%add_input(UI_COMP, ngpus, group="compute", visibility=UI_VIS_ADVANCED)
     end subroutine add_refine3D_workflow_inputs

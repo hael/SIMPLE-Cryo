@@ -62,7 +62,7 @@ simple_exec prg=flex_pca
 | `ncunits` | `0` | Concurrent parts. Limit the number of fixed parts running together. Leave out with nparts=0. |
 | `ncpus` | `0` | CPU threads of the run. The CPU threads the whole run may use, its master and its parts together; 0 or absent: every processor of the node. |
 | `ngpus` | `-1` | GPUs of the run. The GPUs the run may use; absent: every usable one; 0: none, so that mlx=yes stops and mlx=auto takes the CPU route. |
-| `mlx` | `no` | GPU acceleration of a fresh single fit. Use no for CPU, auto for eligible GPU stages, or yes to require the E-step, insertion and solve on GPU. Distributed GPU fits require local workers. State maps are reconstructed on CPU. One of `no`, `yes`, `auto`. |
+| `mlx` | `no` | GPU acceleration of fitting and state maps. Use no for CPU, auto for eligible GPU stages, or yes to require the GPU. Distributed GPU fits require local workers. State-map reconstruction checks GPU capacity separately. One of `no`, `yes`, `auto`. |
 
 ## Developer options
 

@@ -45,3 +45,4 @@ simple_exec prg=solve3D_cavgs \
 | Input | Default | Description |
 | --- | --- | --- |
 | `overlap` | `0.9` | Convergence overlap target. Required overlap of class-average assignments for solve3D stage convergence. |
+| `mlx` | `no` | GPU route through MLX. Dense polar matching and kernel PCG reconstruction. no = CPU, yes = require GPU for each eligible step, auto = use GPU for steps that pass their device and memory checks. One of `no`, `yes`, `auto`. |
