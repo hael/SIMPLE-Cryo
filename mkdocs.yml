@@ -327,6 +327,7 @@ nav:
                   - pick_positions: reference/programs/pick_positions.md
                   - select2D: reference/programs/select2D.md
       # end of the programs
+      - preprocess: reference/preprocess.md
       - reconstruct3D_wave: reference/reconstruct3D_wave.md
       - reproject: reference/reproject.md
       - simulate_movie: reference/simulate_movie.md

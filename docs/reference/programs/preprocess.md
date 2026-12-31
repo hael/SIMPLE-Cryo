@@ -2,9 +2,11 @@
 
 <!-- Written by scripts/command_reference.py from the program registry. Do not edit. -->
 
-**Preprocess Movies.** `preprocess` is a distributed workflow that executes motion_correct, ctf_estimate and pick in sequence.
+**Preprocess Movies.** `preprocess` is a distributed workflow that executes motion_correct and ctf_estimate in sequence.
 
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
+
+For explanations and worked examples, see [preprocess](../preprocess.md).
 
 ```text
 simple_exec prg=preprocess \

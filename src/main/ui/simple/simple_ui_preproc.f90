@@ -258,9 +258,9 @@ contains
             &'motion_correct', & ! name
             &'Correct anisotropic motion and optionally dose-weight movie frames',& ! summary
             &'is a distributed workflow for anisotropic motion correction of movies.&
-        & If then total dose is given the individual frames will be filtered accordingly&
-        & (dose-weighting strategy). If scale is given, the movie will be Fourier cropped according to&
-        & the down-scaling factor (for super-resolution movies).',& ! help
+        & If the total dose is given the individual frames will be filtered accordingly&
+        & (dose-weighting strategy). If smpd_downscale is given, the movie will be Fourier cropped to&
+        & that sampling (for super-resolution movies).',& ! help
             &'simple_exec',& ! executable
             &.true.,& ! requires sp_project
             &visibility=UI_VIS_STANDARD, display_name='Correct Movie Motion')
@@ -500,8 +500,8 @@ contains
         ! PROGRAM SPECIFICATION
         call preprocess%new(&
             &'preprocess', & ! name
-            &'Run motion correction, CTF estimation, and particle picking in sequence',& ! summary
-            &'is a distributed workflow that executes motion_correct, ctf_estimate and pick'//& ! help
+            &'Run motion correction and CTF estimation in sequence',& ! summary
+            &'is a distributed workflow that executes motion_correct and ctf_estimate'//& ! help
             &' in sequence',&
             &'simple_exec',& ! executable
             &.true., &

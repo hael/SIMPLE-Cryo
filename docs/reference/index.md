@@ -12,6 +12,11 @@ with explanations and worked examples.
 - [update_project](update_project.md) — update project metadata and remap paths
   after relocating dataset files.
 
+## Preprocessing
+
+- [preprocess](preprocess.md) — correct the motion of a project's movies and
+  fit the CTF of the micrographs.
+
 ## Image simulation
 
 - [reproject](reproject.md) — generate projection images from a volume.

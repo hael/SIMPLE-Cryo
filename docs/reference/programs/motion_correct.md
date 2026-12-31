@@ -2,7 +2,7 @@
 
 <!-- Written by scripts/command_reference.py from the program registry. Do not edit. -->
 
-**Correct Movie Motion.** `motion_correct` is a distributed workflow for anisotropic motion correction of movies. If then total dose is given the individual frames will be filtered accordingly (dose-weighting strategy). If scale is given, the movie will be Fourier cropped according to the down-scaling factor (for super-resolution movies).
+**Correct Movie Motion.** `motion_correct` is a distributed workflow for anisotropic motion correction of movies. If the total dose is given the individual frames will be filtered accordingly (dose-weighting strategy). If smpd_downscale is given, the movie will be Fourier cropped to that sampling (for super-resolution movies).
 
 It works on a SIMPLE project. Run it in the folder that holds the project file, or name the file with `projfile=`.
 

@@ -59,7 +59,7 @@ Single-particle cryo-EM, from movies to maps, and the processing beside the micr
 | [particle_sieving](particle_sieving.md) | Automatically retain high-quality particles with the sieving workflow. |
 | [particle_sieving_2](particle_sieving_2.md) | Sieve particles: a seed solve2D, CNN junk labels and the class student for the rest. *For developers.* |
 | [pick](pick.md) | Find particles in micrographs using 2D reference templates. |
-| [preprocess](preprocess.md) | Run motion correction, CTF estimation, and particle picking in sequence. |
+| [preprocess](preprocess.md) | Run motion correction and CTF estimation in sequence. |
 | [reextract](reextract.md) | Re-extract particles using refined positions from integrated micrographs. |
 
 ### Refine 2D Workflows
