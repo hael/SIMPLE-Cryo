@@ -10,6 +10,7 @@ import math
 import os
 import tempfile
 import time
+from itertools import groupby
 from pathlib import Path
 
 import mrcfile
@@ -35,10 +36,22 @@ def landmark_centers(canvas, horizontal):
         y, x = np.where(rgb.max(axis=2) < 225)
         keep = (x > 70) & (x < width - 70) & (y > 28) & (y < height - 45)
         x, y = x[keep], y[keep]
-        first = x < width / 2 if horizontal else y < height / 2
-        if first.sum() < 100 or (~first).sum() < 100:
+        # Two halves of one visible face are not two landmarks. Require two
+        # disjoint silhouette bands along the expected screen axis.
+        along = x if horizontal else y
+        occupied = np.flatnonzero(np.bincount(along) >= 6)
+        bands = []
+        for _, group in groupby(enumerate(occupied), key=lambda item: item[1] - item[0]):
+            band = [value for _, value in group]
+            if len(band) >= 6:
+                bands.append((band[0], band[-1]))
+        if len(bands) != 2 or bands[1][0] - bands[0][1] < 6:
+            previous = None
             continue
-        centers = [(round(x[part].mean()), round(y[part].mean())) for part in (first, ~first)]
+        centers = []
+        for low, high in bands:
+            part = (along >= low) & (along <= high)
+            centers.append((round(x[part].mean()), round(y[part].mean())))
         if centers == previous:
             return centers
         previous = centers
@@ -117,7 +130,6 @@ class VolumeRulerTests(StaticLiveServerTestCase):
         expect(page.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
         page.get_by_text("Display, measure & export", exact=True).click()
         page.locator("[data-volume-isovalue-text]").fill("0.5")
-        page.locator("[data-tool=reset]").click()
         page.locator("[data-tool=projection]").select_option("Orthographic")
         page.locator("[data-volume-axis]").select_option(view)
         page.locator("[data-tool=measure]").check()
