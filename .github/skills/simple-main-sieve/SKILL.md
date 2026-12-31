@@ -80,8 +80,7 @@ then `kill`; `kill` alone leaves them running.
   the cleanup and the rebuild after a rejection, the prefix stop.
 - `test=unit_stream suite=particle_sieving` and `suite=initial_analysis`: the drivers, a partly
   chunked set restored from `chunked_mics.txt`, the restore after a rejected chunk and a crash.
-- `test=stream_chains suite=sieve_to_3d` runs real chunk jobs (after `make -C build install`, tens
-  of minutes). A change to selection moves p05's counts: compare the chain's sieve and pool numbers.
+- For changes to selection, compare the sieve and pool counts in a real stream run.
 
 ## See also
 

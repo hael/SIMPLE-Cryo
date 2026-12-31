@@ -66,12 +66,12 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- `build/bin/simple_exec test=unit_single` (about 1 s; `suite=` `atoms`, `cif2mrc`, `c_alpha_finder`,
-  `species`, `density`); `test=lib_single` (nightly, 20 s; `suite=` `pdb2mrc`, `density_particles`).
-- High-level, by hand with their command line in `commanders/test/simple_test_registry.f90`:
-  `single_atoms_stats` and `_cdsew`/`_cdsez`/`_cdser` (10-46 s), `species_discovery` (1-2 min),
-  `single_workflow_fcc`/`_wurtzite` (11-14 min: `trajectory_solve3D`, `autorefine3D_nano` with the
-  atomic prior). A `convolve` change also moves `state_fixture` and the simulated workflows.
+- `build/bin/simple_exec test=unit_single` (`suite=` `atoms`, `cif2mrc`, `c_alpha_finder`,
+  `species`, `density`, `tracking_denoise`). `test=lib_single` covers `pdb2mrc`, `density_particles`
+  and `prep4tracking`.
+- High-level entries in `commanders/test/simple_test_registry.f90` include `single_atoms_stats`
+  and its `_cdsew`, `_cdsez`, `_cdser` variants, plus `species_discovery`. They do not exercise
+  trajectory reconstruction. A `convolve` change also affects `state_fixture` and the simulated workflows.
 
 ## See also
 

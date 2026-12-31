@@ -29,7 +29,7 @@ implicit none
 public :: canonical_frame, canonical_poses, report_truth_poses
 public :: volume_geometry_matches
 public :: pose_limits, pose_state_mapping, frame_difference, registered_poses, report_registered_poses
-public :: dock_both_hands, compare_to_truth, validate_reconstructed_volume, pair_pose_error, add_gaussian_blob
+public :: dock_both_hands, compare_to_truth, pair_pose_error, add_gaussian_blob
 public :: sym_pair_pose_error, published_final_fsc_matches, final_record_field
 public :: match_states, adjusted_rand_index, mapped_accuracy, accuracy_null, collapsed_accuracy, population_errors
 public :: match_maps, rot_angle, carry_pose, group_errors, group_operators, axis_operator, discrimination
@@ -875,89 +875,6 @@ contains
         ok = .true.
     end function volume_geometry_matches
 
-    ! The final map of a workflow against its simulation truth: the expected
-    ! cubic box and sampling (within smpd_tol), docking in both hands (band
-    ! dock_hp..dock_lp), a whole-volume correlation of at least min_corr and a
-    ! masked FSC=0.143 resolution no worse than max_fsc0143. When corr_lp is
-    ! present, the normalized correlation uses maps identically
-    ! soft-masked to mask_diameter and low-pass filtered to corr_lp. Every
-    ! decision is also a row of gate, named after tag.
-    subroutine validate_reconstructed_volume( truth_fname, reconstruction_fname, expected_smpd, expected_box, &
-        &smpd_tol, mask_diameter, dock_hp, dock_lp, min_corr, max_fsc0143, gate, tag, corr, fsc0143, &
-        &dock_corr_direct, dock_corr_mirrored, dock_corr_selected, passed, corr_lp, corr_gated, fsc_gated )
-        class(string),    intent(in)    :: truth_fname, reconstruction_fname
-        real,             intent(in)    :: expected_smpd, smpd_tol, mask_diameter, dock_hp, dock_lp, min_corr, max_fsc0143
-        integer,          intent(in)    :: expected_box
-        class(test_gate), intent(inout) :: gate
-        character(len=*), intent(in)    :: tag
-        real,             intent(out)   :: corr, fsc0143
-        real,             intent(out)   :: dock_corr_direct, dock_corr_mirrored, dock_corr_selected
-        logical,          intent(out)   :: passed
-        real, optional,   intent(in)    :: corr_lp
-        ! the correlation and the FSC held to their bounds (the default), or reported only (a robustness
-        ! profile, where the profile admits no floor) and left out of passed
-        logical, optional, intent(in) :: corr_gated, fsc_gated
-        character(len=*), parameter :: DOCKED = 'workflow_reconstruction_docked.mrc'
-        real    :: fsc05
-        logical :: geom_ok, corr_ok, fsc_ok, l_corr_gated, l_fsc_gated
-        l_corr_gated = .true.
-        if( present(corr_gated) ) l_corr_gated = corr_gated
-        l_fsc_gated = .true.
-        if( present(fsc_gated) ) l_fsc_gated = fsc_gated
-        passed  = .false.
-        corr    = 0.
-        fsc0143 = 0.
-        dock_corr_direct   = 0.
-        dock_corr_mirrored = 0.
-        dock_corr_selected = 0.
-        corr_ok = .false.
-        fsc_ok  = .false.
-        geom_ok = volume_geometry_matches(truth_fname, reconstruction_fname, expected_smpd, expected_box, smpd_tol)
-        if( geom_ok )then
-            call dock_both_hands(truth_fname, reconstruction_fname, mask_diameter, dock_hp, dock_lp, &
-                &'workflow_reconstruction', string(DOCKED), dock_corr_direct, dock_corr_mirrored)
-            dock_corr_selected = max(dock_corr_direct, dock_corr_mirrored)
-            write(logfhandle,'(a,f7.4,a,f7.2,a,f7.2,a)') '>>> Selected docking correlation: ', dock_corr_selected, &
-                &'; band ', dock_hp, '-', dock_lp, ' A'
-            if( present(corr_lp) )then
-                call compare_to_truth(truth_fname, string(DOCKED), mask_diameter, corr, fsc05, fsc0143, corr_lp)
-                write(logfhandle,'(a,f7.2,a,f7.4,a,f7.4)') '>>> Registered soft-masked band correlation to ', &
-                    &corr_lp, ' A: ', corr, '; minimum ', min_corr
-            else
-                call compare_to_truth(truth_fname, string(DOCKED), mask_diameter, corr, fsc05, fsc0143)
-                write(logfhandle,'(a,f7.4,a,f7.4)') '>>> Registered whole-volume Pearson correlation: ', corr, &
-                    &'; minimum ', min_corr
-            endif
-            corr_ok = ieee_is_finite(corr) .and. corr >= min_corr
-            if( .not. corr_ok .and. l_corr_gated )then
-                write(logfhandle,'(a)') '    FAIL: final-volume correlation is below the required minimum'
-            endif
-            write(logfhandle,'(a,f7.2,a,f7.2,a,f7.2,a)') '>>> Masked truth FSC: 0.500 at ', fsc05, &
-                &' A; 0.143 at ', fsc0143, ' A; maximum ', max_fsc0143, ' A'
-            fsc_ok = ieee_is_finite(fsc0143) .and. fsc0143 > 0. .and. fsc0143 <= max_fsc0143
-            if( .not. fsc_ok .and. l_fsc_gated )then
-                write(logfhandle,'(a)') '    FAIL: final-volume FSC resolution is outside the accepted range'
-            endif
-            passed = (corr_ok .or. .not. l_corr_gated) .and. (fsc_ok .or. .not. l_fsc_gated)
-        endif
-        call gate%check(tag//'_map_written_with_expected_box_and_sampling', geom_ok)
-        if( geom_ok )then
-            if( l_corr_gated )then
-                call gate%metric(tag//'_map_truth_corr', corr, min_corr, corr_ok)
-            else
-                call gate%report(tag//'_map_truth_corr', corr)
-            endif
-            if( l_fsc_gated )then
-                call gate%metric(tag//'_map_truth_fsc0143_A', fsc0143, max_fsc0143, fsc_ok, upper=.true.)
-            else
-                call gate%report(tag//'_map_truth_fsc0143_A', fsc0143)
-            endif
-            call gate%report(tag//'_dock_corr_direct',   dock_corr_direct)
-            call gate%report(tag//'_dock_corr_mirrored', dock_corr_mirrored)
-        endif
-
-    end subroutine validate_reconstructed_volume
-
     ! Median over npairs seeded pairs (i from a, j from b, i /= j) of the
     ! difference, in degrees, between the relative rotation angle of the
     ! estimated poses and that of the true poses; frac5 is the fraction of
@@ -1477,25 +1394,16 @@ contains
 
     ! Per particle, the rotation error (deg) of the estimated pose against the true one up to the
     ! operators ops of the truth's declared point group: min over g of angle(r_est, r_true g).
-    ! With projection_inversion, also up to the in-plane rotation by 180 degrees (Rz180 r_true g):
-    ! the image of a centre-inverted object, so a nearly centrosymmetric object (a crystal lattice)
-    ! is posed only up to it
-    function group_errors( r_est, r_true, ops, projection_inversion ) result( errs )
-        real,              intent(in) :: r_est(:,:,:), r_true(:,:,:), ops(:,:,:)
-        logical, optional, intent(in) :: projection_inversion
-        real, parameter   :: RZ180(3,3) = reshape([-1.,0.,0., 0.,-1.,0., 0.,0.,1.], [3,3])
+    function group_errors( r_est, r_true, ops ) result( errs )
+        real, intent(in) :: r_est(:,:,:), r_true(:,:,:), ops(:,:,:)
         real, allocatable :: errs(:)
         real    :: rtg(3,3)
         integer :: j, g
-        logical :: l_inv
-        l_inv = .false.
-        if( present(projection_inversion) ) l_inv = projection_inversion
         allocate(errs(size(r_est, 3)), source=huge(1.))
         do j = 1, size(r_est, 3)
             do g = 1, size(ops, 3)
                 rtg     = matmul(r_true(:,:,j), ops(:,:,g))
                 errs(j) = min(errs(j), rot_angle(r_est(:,:,j), rtg))
-                if( l_inv ) errs(j) = min(errs(j), rot_angle(r_est(:,:,j), matmul(RZ180, rtg)))
             enddo
         enddo
     end function group_errors

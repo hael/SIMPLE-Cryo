@@ -26,7 +26,6 @@ use simple_stream_sigterm,       only: install_sigterm_handler, restore_sigterm_
 implicit none
 
 public :: commander_stream_p04_refpick_extract
-public :: set_refpick_cline ! the stage's command-line defaults, for the chained stream tests
 private
 #include "simple_local_flags.inc"
 

@@ -130,5 +130,5 @@ Prefer small local changes:
   `cavg_quality_selection`, `cavg_quality_nano` (team against one-thread identity included), `quality_logistic`).
 - No test runs the commander: check a behaviour change with an `analyze` run on a manually selected project,
   and the byte-identity rule above with saved outputs.
-- Callers: `test=stream_chains suite=sieve_to_3d` (the sieve), `single_workflow_fcc` (the nano gates of
-  `trajectory_solve3D`; its gates may lose at most 5% of the frames).
+- For the sieve driver, run `test=unit_stream suite=particle_sieving`. To assess frame loss
+  through the nanoparticle gates, run `trajectory_solve3D` on a known trajectory.

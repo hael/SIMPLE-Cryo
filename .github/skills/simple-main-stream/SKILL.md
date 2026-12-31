@@ -51,7 +51,7 @@ Silent ones first: nothing reports these.
 
 - Stage: `new(cline)` (restart read before `params%new`; `init_gui` takes -1 for no pipe) ->
   `iterate` until `finished` -> `finalize` -> `kill`. A new parameter's default goes in the
-  commander's `set_<stage>_cline` (chain tests use it), and in p00's `make_stage_clines` if the GUI
+  commander's `set_<stage>_cline`, and in p00's `make_stage_clines` if the GUI
   run needs it (forwarded only when given). Restore changes: RESTART header, restart policy §3.
 - `simple_state_assignment` holds p07's method; `automask2D_mskdiam` is shared with
   `make_pickrefs`; p04's `moldiam.txt` is p05's mask (p05 stops without it).
@@ -65,11 +65,9 @@ Silent ones first: nothing reports these.
   `unit_ui` (GUI metadata, assembler); `forked_process` (stream heartbeat);
   `unit_reconstruction suite=state_assignment_rules`.
 - `test=lib_stream`: in-process stages (optics assignment waits a minute).
-- `test=stream_chains` (`suite=sieve_to_3d|movies_to_3d`): stages chained on local worker jobs,
-  after `make -C build install`; tens of minutes each; gated on a planted two-state truth. A chain
-  has hung once after "MOVIES TO PROCESS: 0".
-- `test=stream_preproc` (82 s), `test=mini_stream suite=6vxx|1jxy` (1 min; batch path via
-  `simple_mini_stream_utils`). No test restarts a chained stage or runs the master with stages.
+- `test=stream_preproc` runs preprocessing with local workers. `test=mini_stream suite=6vxx|1jxy`
+  uses the batch path via `simple_mini_stream_utils`. Neither exercises the full pipeline through
+  p07. No automated test runs the master with its stages.
 
 ## See also
 

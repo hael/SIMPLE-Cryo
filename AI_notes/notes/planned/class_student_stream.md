@@ -128,8 +128,7 @@ Each needs an answer (or a measured Phase 0 read) before the phase that uses it.
 | 6 | close | docs, policies, report |
 
 - **Phase 0, the base.**
-  - A real stream (Hans's data, the 2D plan's decision 13), and the registered stream tests (`mini_stream_*`,
-    `stream_chains`) twice on the base.
+  - A real stream (Hans's data, the 2D plan's decision 13), and both `mini_stream_*` entries twice on the base.
   - The breakdown of a pool iteration: read and preparation, the search, the class sums, the job overhead; and the
     sieve's chunk solve2D time against the pool's.
   - The pool particles' shifts at entry against their converged shifts after N pool iterations (the residual of

@@ -195,7 +195,7 @@ Every item is compared with the tree before it, one item at a time.
   self-contained and cite no document. The formatters run on every touched Fortran file.
 - Each phase ends on `scripts/check_tree.sh`, the fast gate, `unit_image`, `unit_stream` and
   `lib_stream suite=pick_and_extract` and `suite=picking_references`. Phases 4 and 6 add `test=stream_preproc`
-  and `test=mini_stream_6vxx`; Phase 7 adds `test=stream_chains` and `test=simulated_workflow suite=6vxx`.
+  and `test=mini_stream suite=6vxx`. Phase 7 adds `test=simulated_workflow suite=6vxx`.
 - Order: segmentation before reference picking before extraction (the maintainer's). Phase 2 serves both
   pickers and comes first.
 - Stops: the fixture cannot be made; a gate that cannot be made to pass; a bytes gate that fails for a cause

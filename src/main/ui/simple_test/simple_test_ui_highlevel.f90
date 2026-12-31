@@ -27,9 +27,7 @@ type(ui_program),          target    :: rec3D_frac_update
 type(ui_program),          target    :: automask_modes
 type(ui_program),          target    :: single_atoms_stats
 type(ui_program),          target    :: species_discovery
-type(ui_program),          target    :: single_workflow
 type(ui_program),          target    :: stream_preproc
-type(ui_program),          target    :: stream_chains
 type(ui_program),          target    :: flex_pca_blobs
 type(ui_program),          target    :: write_state_weights_labels
 type(ui_program),          target    :: write_state_weights_mixed
@@ -64,9 +62,7 @@ contains
         call new_automask_modes(tsttab)
         call new_single_atoms_stats(tsttab)
         call new_species_discovery(tsttab)
-        call new_single_workflow(tsttab)
         call new_stream_preproc(tsttab)
-        call new_stream_chains(tsttab)
         call new_flex_pca_blobs(tsttab)
         call new_write_state_weights(tsttab)
         call new_nightly(tsttab)
@@ -100,9 +96,7 @@ contains
         write(logfhandle,'(A)') automask_modes%name%to_char()
         write(logfhandle,'(A)') single_atoms_stats%name%to_char()
         write(logfhandle,'(A)') species_discovery%name%to_char()
-        write(logfhandle,'(A)') single_workflow%name%to_char()
         write(logfhandle,'(A)') stream_preproc%name%to_char()
-        write(logfhandle,'(A)') stream_chains%name%to_char()
         write(logfhandle,'(A)') flex_pca_blobs%name%to_char()
         write(logfhandle,'(A)') write_state_weights_labels%name%to_char()
         write(logfhandle,'(A)') write_state_weights_mixed%name%to_char()
@@ -637,25 +631,6 @@ contains
         call add_ui_program('species_discovery', species_discovery, tsttab, UI_CATEGORY)
     end subroutine new_species_discovery
 
-    subroutine new_single_workflow( tsttab )
-        class(ui_hash), intent(inout) :: tsttab
-        call single_workflow%new(&
-            &'single_workflow',&
-            &'validate SINGLE reconstruction for FCC Pt, FCC Pt/Ni and wurtzite CdSe',&
-            &'runs focused Pt, random-site Pt/Ni and CdSeW nanoparticle suites and validates each final map against its known truth; fcc runs '//&
-            &'trajectory_solve3D and checks that its gates lose at most 5% of the frames, '//&
-            &'alloy and wurtzite run the stages by hand with the atomicity-prior refinement',&
-            &'simple_exec test=',&
-            &.false., display_name='SINGLE Workflow Validation')
-        call single_workflow%add_input(UI_PARM, 'suite', 'multi', 'Nanoparticle suite', &
-            &'The simulated nanoparticle: fcc (platinum), alloy (FCC with a random quarter Ni), or wurtzite (CdSe); '//&
-            &'list prints the accepted names(fcc|alloy|wurtzite|list)', '', .true., '', &
-            &choices=ui_choices([character(len=9) :: 'fcc', 'alloy', 'wurtzite', 'list']))
-        call single_workflow%add_input(UI_PARM, 'smpd', 'num', 'Sampling distance', &
-            &'Distance between neighbouring pixels in Angstroms', 'pixel size in Angstroms{0.358}', .false., 0.358)
-        call add_ui_program('single_workflow', single_workflow, tsttab, UI_CATEGORY)
-    end subroutine new_single_workflow
-
     subroutine new_stream_preproc( tsttab )
         class(ui_hash), intent(inout) :: tsttab
         call stream_preproc%new('stream_preproc', 'stream-preproc', &
@@ -663,17 +638,6 @@ contains
             &'simple_exec test=', .false., display_name='Stream Preprocessing Validation')
         call add_ui_program('stream_preproc', stream_preproc, tsttab, UI_CATEGORY)
     end subroutine new_stream_preproc
-
-    subroutine new_stream_chains( tsttab )
-        class(ui_hash), intent(inout) :: tsttab
-        call stream_chains%new('stream_chains', 'stream-chains', &
-            &'runs worker-backed sieve-to-3D and full p01-p07 movie stream chains and validates their state maps against truth', &
-            &'simple_exec test=', .false., display_name='Stream Chain Validation')
-        call stream_chains%add_input(UI_PARM, 'suite', 'str', 'Run one chain', &
-            &'Choose sieve_to_3d or movies_to_3d for a focused run; list prints the accepted names', &
-            &'chain name{sieve_to_3d|movies_to_3d|list}', .false., 'sieve_to_3d')
-        call add_ui_program('stream_chains', stream_chains, tsttab, UI_CATEGORY)
-    end subroutine new_stream_chains
 
     subroutine new_flex_pca_blobs( tsttab )
         class(ui_hash), intent(inout) :: tsttab

@@ -29,7 +29,6 @@ use simple_stream_sigterm,          only: install_sigterm_handler, restore_sigte
 implicit none
 
 public :: commander_stream_p01_preprocess
-public :: set_preprocess_stream_cline ! the stage's command-line defaults, for the chained stream tests
 private
 #include "simple_local_flags.inc"
 

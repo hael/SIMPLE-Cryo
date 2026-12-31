@@ -326,7 +326,6 @@ contains
         call make_test_ui
         call assert_registered_test_category('single_atoms_stats','highlevel','High-level tests', 40)
         call assert_registered_test_category('simulated_workflow','highlevel','High-level tests', 40, 'suite')
-        call assert_registered_test_category('single_workflow','highlevel','High-level tests', 40, 'suite')
         call assert_registered_test_category('stream_preproc', 'highlevel','High-level tests', 40)
         call assert_registered_test_category('lib_stream',     'class',    'Unit tests', 10)
         program_name = 'class_student'

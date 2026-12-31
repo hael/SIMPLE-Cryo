@@ -338,15 +338,17 @@ Do not set tighter numerical floors without a supporting profile, or infer a pas
 run from the presence of an assertion. The archived handovers retain fixture details
 and the original tolerance proposals; this section owns their remaining scope.
 
+On 2026-12-31 the maintainer retired the FCC, alloy and wurtzite cases of
+`single_workflow` and both `stream_chains` cases (sieve and movies through 3D).
+The last fixtures are in `3f7a3cfa9`. Revisit end-to-end tests when work on the
+respective pipelines calls for them. Define the scientific claim and a negative
+control then. The old thresholds do not carry over.
+
 ### Already implemented in the inspected source
 
 - `single_atoms_stats` checks density correlation, detection recall/precision and
   positional RMS, with a displaced-atom negative control; binary crystals also
   check their fitted lattice constant and interior coordination number.
-- `single_workflow` has final-map and symmetry-aware relative pose gates. The
-  current fixture uses **300 reprojections**, one thread and trajectory SNR 0.2;
-  it checks the fraction of lost frames. The old 1000-image and 40-thread
-  descriptions must not become new expected values.
 - Stream pick/extract now matches recovered positions to distinct planted particles
   in one coordinate convention. Stream preprocessing has per-movie defocus, motion
   and image-correlation truth checks, including a wrong-movie control.
@@ -360,14 +362,6 @@ These are source observations on 2026-11-17, not fresh runtime sign-offs.
 
 ### SINGLE residual work
 
-- **`single_workflow`:** check counts through reprojection, trajectory, denoising
-  and project import against the current fixture and its frame-retention contract;
-  calibrate an absolute angular-error ceiling against the generating orientations,
-  modulo point-group ambiguity; compare the final detected atomic model with the
-  generating atoms end to end. Existing relative pose and file-existence checks do
-  not cover these claims. Retain Ruben's pixel-size confirmation (`smpd=0.358`)
-  and collect current fcc/wurtzite run evidence, without reusing old profile numbers
-  as floors for the changed fixture.
 - **`single_atoms_stats`:** make detection matching one-to-one; add the Pt
   nearest-neighbour peak at `a/sqrt(2)` (about 2.77 Å for `a=3.92 Å`) with a justified
   tolerance; add a fixed-seed noisy fixture at stated SNR with profiled floors.
@@ -402,12 +396,6 @@ These are source observations on 2026-11-17, not fresh runtime sign-offs.
   all-failed aggregate status, skipped stages not counted as running, and the
   shared pid of `initial_picking`/`opening2D`. The assembler's synthetic failed
   record and the live child's running/finished test already exist.
-- **Chained workflows:** collect current passing evidence for sieve-to-3D and
-  movie-to-3D, including fixture/source provenance. They are now the high-level
-  `stream_chains` entry; the old claim that they live in `lib_stream` and are
-  excluded from nightly is obsolete. Preserve the historical chain-run limits.
-  The retired `abinitio2D_stream` route is not revived; any new chunk-path fixture
-  must target the current stage and be justified separately.
 
 ### Molecular workflows and simulator checks
 
@@ -511,7 +499,7 @@ budgeted here so they are not forgotten:
   retained in the completed record as a validation limit, not active work here;
 - gate 2 of the PCG atomic prior (a synthetic tilt series, true and damaged
   models);
-- the B-factor `single_workflow` case, and identity with `fit_bfactors=no`;
+- a B-factor check when SINGLE trajectory testing resumes, and identity with `fit_bfactors=no`;
 - a two-species `autorefine3D_nano` run;
 - the C-alpha evidence-mask fixture.
 

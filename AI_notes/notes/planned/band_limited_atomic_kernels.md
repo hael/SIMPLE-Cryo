@@ -1,5 +1,9 @@
 # Band-limited atomic kernels for SINGLE
 
+**Update, 2026-12-31.** The maintainer retired the three `single_workflow` cases.
+Their fixtures and thresholds below describe the previous suite. Revisit the
+trajectory checks when work on SINGLE resumes.
+
 Status, 2026-12-03: planned. Base: `97bdea423`. Supersedes: the first draft of this note (commit `7b1381245`,
 R. Meana-Paneda), which framed the model as an element-candidate fit in `detect_atomic_species`; that text is in
 git history. Redrafted the same day on the maintainer's review. Depends on: the density model of `detect_atoms`

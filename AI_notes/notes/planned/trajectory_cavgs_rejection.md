@@ -1,5 +1,9 @@
 # `trajectory_cavgs_rejection`: the nanoparticle class-average rejection as its own program, scored jointly and trained on the maintainer's selections
 
+**Update, 2026-12-31.** The maintainer retired the three `single_workflow` cases.
+Their fixtures and thresholds below describe the previous suite. Revisit the
+trajectory checks when work on SINGLE resumes.
+
 An unattended run on the Dell (`trajectory_cavgs_rejection`), 2026-10-31. It takes the rejection of nanoparticle
 class averages out of `model_cavgs_rejection`, gives it the alignment of each class average to a simulated
 particle as a second measurement beside the lattice features, scores the two together, and sets that score on

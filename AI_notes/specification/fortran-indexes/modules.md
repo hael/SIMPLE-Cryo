@@ -134,9 +134,9 @@
 | `simple_commanders_stream_p05_sieve_cavgs` | main/commanders/stream/simple_commanders_stream_p05_sieve_cavgs.f90 | 2 |
 | `simple_commanders_stream_p06_pool2D` | main/commanders/stream/simple_commanders_stream_p06_pool2D.f90 | 2 |
 | `simple_commanders_stream_p07_solve3D_multistate` | main/commanders/stream/simple_commanders_stream_p07_solve3D_multistate.f90 | 2 |
-| `simple_commanders_test_class` | main/commanders/test/simple_commanders_test_class.f90 | 54 |
+| `simple_commanders_test_class` | main/commanders/test/simple_commanders_test_class.f90 | 52 |
 | `simple_commanders_test_highlevel` | main/commanders/test/simple_commanders_test_highlevel.f90<br>main/commanders/test/simple_commanders_test_highlevel_addon.f90<br>main/commanders/test/simple_commanders_test_highlevel_automask.f90<br>main/commanders/test/simple_commanders_test_highlevel_center.f90<br>main/commanders/test/simple_commanders_test_highlevel_class_student.f90<br>main/commanders/test/simple_commanders_test_highlevel_cont.f90<br>main/commanders/test/simple_commanders_test_highlevel_fixture.f90<br>main/commanders/test/simple_commanders_test_highlevel_flex.f90<br>main/commanders/test/simple_commanders_test_highlevel_frac.f90<br>main/commanders/test/simple_commanders_test_highlevel_masterref.f90<br>main/commanders/test/simple_commanders_test_highlevel_matchbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_msworkflows.f90<br>main/commanders/test/simple_commanders_test_highlevel_pose.f90<br>main/commanders/test/simple_commanders_test_highlevel_rec.f90<br>main/commanders/test/simple_commanders_test_highlevel_recbench.f90<br>main/commanders/test/simple_commanders_test_highlevel_refinement_loop.f90<br>main/commanders/test/simple_commanders_test_highlevel_sieve2.f90<br>main/commanders/test/simple_commanders_test_highlevel_stream.f90<br>main/commanders/test/simple_commanders_test_highlevel_suite.f90<br>main/commanders/test/simple_commanders_test_highlevel_workflow.f90 | 322 |
-| `simple_commanders_test_single` | main/commanders/test/simple_commanders_test_single.f90 | 51 |
+| `simple_commanders_test_single` | main/commanders/test/simple_commanders_test_single.f90 | 40 |
 | `simple_commanders_test_stream` | main/commanders/test/simple_commanders_test_stream.f90 | 7 |
 | `simple_commanders_validate` | main/commanders/simple/simple_commanders_validate.f90 | 3 |
 | `simple_commanders_volops` | main/commanders/simple/simple_commanders_volops.f90 | 11 |
@@ -735,7 +735,6 @@
 | `simple_strategy_sigma2` | main/strategies/parallelization/simple_strategy_sigma2.f90 | 9 |
 | `simple_strategy_student_common` | main/strategies/parallelization/simple_strategy_student_common.f90<br>main/strategies/parallelization/simple_strategy_student_common_tester.f90 | 29 |
 | `simple_stream_api` | main/apis/simple_stream_api.f90 | 0 |
-| `simple_stream_chain_tester` | main/stream/simple_stream_chain_tester.f90 | 25 |
 | `simple_stream_gui_senders` | main/stream/shared/simple_stream_gui_senders.f90 | 4 |
 | `simple_stream_job_sets` | main/stream/shared/simple_stream_job_sets.f90 | 14 |
 | `simple_stream_job_sets_tester` | main/stream/shared/simple_stream_job_sets_tester.f90 | 6 |
@@ -804,10 +803,10 @@
 | `simple_test_sigma2_fixture` | main/commanders/test/simple_test_sigma2_fixture.f90 | 2 |
 | `simple_test_state_fixture` | main/commanders/test/simple_test_state_fixture.f90 | 24 |
 | `simple_test_tools_tester` | main/commanders/test/simple_test_tools_tester.f90 | 13 |
-| `simple_test_truth_metrics` | main/commanders/test/simple_test_truth_metrics.f90 | 43 |
+| `simple_test_truth_metrics` | main/commanders/test/simple_test_truth_metrics.f90 | 42 |
 | `simple_test_truth_metrics_tester` | main/commanders/test/simple_test_truth_metrics_tester.f90 | 19 |
 | `simple_test_ui_class` | main/ui/simple_test/simple_test_ui_class.f90 | 26 |
-| `simple_test_ui_highlevel` | main/ui/simple_test/simple_test_ui_highlevel.f90 | 33 |
+| `simple_test_ui_highlevel` | main/ui/simple_test/simple_test_ui_highlevel.f90 | 31 |
 | `simple_test_utils` | utils/testing/simple_test_utils.f90 | 20 |
 | `simple_test_wave_projector_golden_fixture` | main/commanders/test/simple_test_wave_projector_golden_fixture.f90 | 0 |
 | `simple_tifflib` | fileio/simple_tifflib.f90 | 30 |
@@ -857,7 +856,7 @@
 | `simple_ui_validate` | main/ui/simple/simple_ui_validation.f90 | 4 |
 | `simple_ui_viewer` | main/ui/simple/simple_ui_viewer.f90 | 3 |
 | `simple_ui_visibility` | main/ui/simple_ui_visibility.f90 | 3 |
-| `simple_ui_visibility_tester` | main/ui/simple_ui_visibility_tester.f90 | 28 |
+| `simple_ui_visibility_tester` | main/ui/simple_ui_visibility_tester.f90 | 30 |
 | `simple_ui_volume` | main/ui/simple/simple_ui_volume.f90 | 5 |
 | `simple_umap` | main/flex/simple_umap.f90 | 8 |
 | `simple_variance_mask` | main/volume/simple_variance_mask.f90 | 9 |

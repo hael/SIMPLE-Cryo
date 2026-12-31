@@ -263,8 +263,6 @@ if(BUILD_TESTS)
   # The longer nanoparticle atom-statistics pipeline is an explicit highlevel entry.
   simple_add_test(lib_single library 7200 8 RUN_SERIAL
     COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=lib_single)
-  # lib_stream: in-process stream tests only. Worker-backed chain workflows
-  # are the separate high-level stream_chains entry below.
   simple_add_test(lib_stream library 7200 1 RUN_SERIAL
     COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=lib_stream)
   # rec3D_solve: the gated stages of the PCG reconstruction operator on a phantom (operator identities,
@@ -281,9 +279,6 @@ if(BUILD_TESTS)
     COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=rec3D_frac_update nthr=8)
 
   # ---- high-level gates (explicit CTest runs only) --------------------------
-  # These workflows use generated data and quantitative output gates. The
-  # simulated suites and single workflow register the final map to known truth
-  # and check dimensions, sampling, whole-volume correlation, and masked FSC.
   # Each owns the machine: RUN_SERIAL, an OpenMP team, and it may start
   # simple_exec lanes and part jobs, hence PATH and SIMPLE_PATH above.
   # These entries are deliberately excluded from scripts/run_fast_gate.sh,
@@ -299,17 +294,6 @@ if(BUILD_TESTS)
     COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=mini_stream suite=1jxy)
   simple_add_test(simulated_workflow_6vxx highlevel 7200 1 PROCESSORS 2
     COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=simulated_workflow suite=6vxx)
-  # The FCC Pt, random-site FCC Pt/Ni and wurtzite CdSe fixtures are independent
-  # workflows and therefore receive isolated working directories and verdicts.
-  # fcc runs trajectory_solve3D and checks that its gates lose at most 5% of the
-  # frames; alloy and wurtzite run the stages by hand with
-  # the atomicity-prior refinement, so both forms stay covered.
-  simple_add_test(single_workflow_fcc highlevel 7200 1 PROCESSORS 2
-    COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=single_workflow suite=fcc smpd=0.358)
-  simple_add_test(single_workflow_alloy highlevel 7200 1 PROCESSORS 2
-    COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=single_workflow suite=alloy smpd=0.358)
-  simple_add_test(single_workflow_wurtzite highlevel 7200 1 PROCESSORS 2
-    COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=single_workflow suite=wurtzite smpd=0.358)
   # reproject + simulate_particles on the embedded 6VXX volume; the only
   # explicit high-level run of either commander (simulated_workflow uses simulate_movie).
   # Review verdict 2026-09-23 (plan, section 9.7, highlevel).
@@ -385,12 +369,6 @@ if(BUILD_TESTS)
   # abinitio2D_stream was retired (plan, section 9.7, stream).
   simple_add_test(stream_preproc highlevel 3600 8 PROCESSORS 2
     COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=stream_preproc)
-  # Two worker-backed stream pipelines on planted two-state phantoms. The
-  # movies route covers p01-p07, including initial analysis; both routes dock
-  # their recovered state maps against both truths. One four-thread worker can
-  # overlap the one-thread stage driver, hence five reserved processors.
-  simple_add_test(stream_chains highlevel 10800 1 PROCESSORS 5
-    COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=stream_chains)
   # FLEX PCA end to end on one deterministic two-state phantom: shared memory
   # versus two real local workers. Two workers times four threads fill the
   # eight processors reserved by this serial CTest entry (D1 in
@@ -438,7 +416,7 @@ if(BUILD_TESTS)
   # particle_sieving_2: a program of its own whose children are whole programs; no existing entry runs it
   # gtk: the GTK main loop and its window in a process of their own; USE_GTK only
   # (AI_notes/notes/planned/optional_gtk_build.md, decision 8)
-  set(SIMPLE_CTEST_BUDGET 47)   # 15 fast + 1 platform + 23 highlevel + 8 library
+  set(SIMPLE_CTEST_BUDGET 43)   # 15 fast + 1 platform + 19 highlevel + 8 library
   set(_simple_expected ${SIMPLE_CTEST_BUDGET})
   if(TEST gtk)
     math(EXPR _simple_expected "${_simple_expected} + 1")

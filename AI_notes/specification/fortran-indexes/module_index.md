@@ -4948,11 +4948,11 @@ Uses:
 
 Public symbols:
 - `commander_stream_p01_preprocess` — type
-- `set_preprocess_stream_cline` — subroutine
 
 Private symbols:
 - `exec_stream_p01_preprocess` — subroutine
 - `set_flipgain` — subroutine
+- `set_preprocess_stream_cline` — subroutine
 
 ---
 ## Module: simple_commanders_stream_p02_assign_optics
@@ -5019,10 +5019,10 @@ Uses:
 
 Public symbols:
 - `commander_stream_p04_refpick_extract` — type
-- `set_refpick_cline` — subroutine
 
 Private symbols:
 - `exec_stream_p04_refpick_extract` — subroutine
+- `set_refpick_cline` — subroutine
 
 ---
 ## Module: simple_commanders_stream_p05_sieve_cavgs
@@ -5041,10 +5041,10 @@ Uses:
 
 Public symbols:
 - `commander_stream_p05_sieve_cavgs` — type
-- `set_sieve_cline` — subroutine
 
 Private symbols:
 - `exec_stream_p05_sieve_cavgs` — subroutine
+- `set_sieve_cline` — subroutine
 
 ---
 ## Module: simple_commanders_stream_p06_pool2D
@@ -5063,10 +5063,10 @@ Uses:
 
 Public symbols:
 - `commander_stream_p06_pool2D` — type
-- `set_pool2D_cline` — subroutine
 
 Private symbols:
 - `exec_stream_p06_pool2D` — subroutine
+- `set_pool2D_cline` — subroutine
 
 ---
 ## Module: simple_commanders_stream_p07_solve3D_multistate
@@ -5083,15 +5083,17 @@ Uses:
 - `simple_error`
 - `simple_gui_metadata_stream_solve3d_multistate`
 - `simple_jiffys`
+- `simple_master_layout`
+- `simple_resource_plan`
 - `simple_stream_sigterm`
 - `simple_stream_stage_solve3d`
 
 Public symbols:
 - `commander_stream_p07_solve3D_multistate` — type
-- `set_solve3D_cline` — subroutine
 
 Private symbols:
 - `exec_stream_p07_solve3D_multistate` — subroutine
+- `set_solve3D_cline` — subroutine
 
 ---
 ## Module: simple_commanders_test_class
@@ -5294,7 +5296,6 @@ Uses:
 - `simple_strategy3d_inplane_tester`
 - `simple_strategy3d_matcher`
 - `simple_strategy_student_common`
-- `simple_stream_chain_tester`
 - `simple_stream_job_sets_tester`
 - `simple_stream_master_tester`
 - `simple_stream_meta_plots_tester`
@@ -5348,7 +5349,6 @@ Public symbols:
 - `commander_test_lib_reconstruction` — type
 - `commander_test_lib_single` — type
 - `commander_test_lib_stream` — type
-- `commander_test_stream_chains` — type
 - `commander_test_unit_cart_align3D` — type
 - `commander_test_unit_core` — type
 - `commander_test_unit_heterogeneity` — type
@@ -5374,7 +5374,6 @@ Public symbols:
 - `exec_test_lib_reconstruction` — subroutine
 - `exec_test_lib_single` — subroutine
 - `exec_test_lib_stream` — subroutine
-- `exec_test_stream_chains` — subroutine
 - `exec_test_unit_cart_align3D` — subroutine
 - `exec_test_unit_core` — subroutine
 - `exec_test_unit_heterogeneity` — subroutine
@@ -5414,7 +5413,6 @@ Public symbols:
 - `suites_reconstruction` — subroutine
 - `suites_single` — subroutine
 - `suites_stream` — subroutine
-- `suites_stream_chains` — subroutine
 - `suites_ui` — subroutine
 - `test_euler_shift` — subroutine
 - `unit_suite` — type
@@ -5938,36 +5936,23 @@ Uses:
 - `simple_atoms`
 - `simple_commanders_api`
 - `simple_commanders_atoms`
-- `simple_commanders_project_core`
-- `simple_commanders_project_ptcl`
-- `simple_commanders_reproject`
 - `simple_commanders_sim`
-- `simple_commanders_stkops`
 - `simple_defs_atoms`
 - `simple_imghead`
 - `simple_nano_density`
 - `simple_nano_species`
 - `simple_nanoparticle_utils`
-- `simple_refine3d_fnames`
 - `simple_rnd`
 - `simple_srch_sort_loc`
 - `simple_test_gate`
 - `simple_test_nano_density_fixture`
-- `simple_test_truth_metrics`
 - `simple_test_utils`
-- `single_commanders_nano2d`
-- `single_commanders_nano3d`
-- `single_commanders_trajectory`
-- `single_commanders_trajectory_solve3d`
 
 Public symbols:
 - `commander_test_single_atoms_stats` — type
-- `commander_test_single_workflow` — type
 - `commander_test_species_discovery` — type
 - `exec_test_single_atoms_stats` — subroutine
-- `exec_test_single_workflow` — subroutine
 - `exec_test_species_discovery` — subroutine
-- `make_glc_trajectory_oris` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `exec_test_single_atoms_stats::check_binary_lattice` — subroutine
@@ -5981,15 +5966,6 @@ Local symbols (enclosing procedure scope):
 - `exec_test_single_atoms_stats::compare_density_volumes` — subroutine
 - `exec_test_single_atoms_stats::fail` — subroutine
 - `exec_test_single_atoms_stats::shifted_control` — subroutine
-- `exec_test_single_workflow::enter_workflow_stage` — subroutine
-- `exec_test_single_workflow::fit_pose_frame` — subroutine
-- `exec_test_single_workflow::frames_with_fringes` — function
-- `exec_test_single_workflow::group_pose_error` — function
-- `exec_test_single_workflow::lattice_group` — function
-- `exec_test_single_workflow::pose_pairs` — subroutine
-- `exec_test_single_workflow::return_to_project_dir` — subroutine
-- `exec_test_single_workflow::run_nano_refine` — subroutine
-- `exec_test_single_workflow::run_trajectory_solve3D` — subroutine
 - `exec_test_species_discovery::aperture_intensity` — function
 - `exec_test_species_discovery::check_false_weak` — subroutine
 - `exec_test_species_discovery::compare_products` — subroutine
@@ -31332,76 +31308,6 @@ Uses:
 - `simple_stream_watcher`
 
 ---
-## Module: simple_stream_chain_tester
-
-Files:
-- `main/stream/simple_stream_chain_tester.f90`
-
-Uses:
-- `simple_cmdline`
-- `simple_commanders_reproject`
-- `simple_commanders_sim`
-- `simple_commanders_stream_p01_preprocess`
-- `simple_commanders_stream_p03_initial_analysis`
-- `simple_commanders_stream_p04_refpick_extract`
-- `simple_commanders_stream_p05_sieve_cavgs`
-- `simple_commanders_stream_p06_pool2d`
-- `simple_commanders_stream_p07_solve3d_multistate`
-- `simple_defs`
-- `simple_defs_fname`
-- `simple_defs_stream`
-- `simple_fileio`
-- `simple_image`
-- `simple_ori`
-- `simple_oris`
-- `simple_sp_project`
-- `simple_state_assignment`
-- `simple_stream_stage_initial_analysis`
-- `simple_stream_stage_optics`
-- `simple_stream_stage_pool2d`
-- `simple_stream_stage_preprocess`
-- `simple_stream_stage_refpick`
-- `simple_stream_stage_sieve`
-- `simple_stream_stage_solve3d`
-- `simple_string`
-- `simple_string_utils`
-- `simple_syslib`
-- `simple_test_truth_metrics`
-- `simple_test_utils`
-- `simple_timer`
-- `simple_type_defs`
-- `simple_ui`
-
-Public symbols:
-- `run_all_stream_chain_movie_tests` — subroutine
-- `run_all_stream_chain_sieve_tests` — subroutine
-
-Private symbols:
-- `assert_multistate_truth` — subroutine
-- `base_cline` — subroutine
-- `enter` — subroutine
-- `initial_analysis_cline` — subroutine
-- `interleave_stacks` — function
-- `no_folder` — subroutine
-- `optics_cline` — subroutine
-- `pool_cline` — subroutine
-- `preprocess_cline` — subroutine
-- `refpick_cline` — subroutine
-- `reproject_truth` — function
-- `sieve_cline` — subroutine
-- `simulate_movies` — subroutine
-- `simulate_particle_stack` — function
-- `solve3D_cline` — subroutine
-- `stage_dir` — function
-- `test_movies_to_solve3D` — subroutine
-- `test_sieve_to_solve3D` — subroutine
-- `write_moldiam` — subroutine
-- `write_picking_sets` — subroutine
-- `write_repeated_orientations` — subroutine
-- `write_sieve_state_refs` — subroutine
-- `write_truth_volume` — subroutine
-
----
 ## Module: simple_stream_gui_senders
 
 Files:
@@ -34370,7 +34276,6 @@ Public symbols:
 - `rot_angle` — function
 - `state_recalls` — function
 - `sym_pair_pose_error` — function
-- `validate_reconstructed_volume` — subroutine
 - `volume_geometry_matches` — function
 
 Private symbols:
@@ -34504,12 +34409,10 @@ Public symbols:
 - `new_simulate_particles` — subroutine
 - `new_simulated_workflow` — subroutine
 - `new_single_atoms_stats` — subroutine
-- `new_single_workflow` — subroutine
 - `new_solve3D_addon` — subroutine
 - `new_solve3D_addon_snapshots` — subroutine
 - `new_species_discovery` — subroutine
 - `new_state_fixture` — subroutine
-- `new_stream_chains` — subroutine
 - `new_stream_preproc` — subroutine
 - `new_write_state_weights` — subroutine
 - `print_test_highlevel_programs` — subroutine
@@ -35592,6 +35495,7 @@ Public symbols:
 - `run_all_ui_visibility_tests` — subroutine
 
 Private symbols:
+- `assert_3D_layout` — subroutine
 - `assert_input_binding` — subroutine
 - `assert_input_choice` — subroutine
 - `assert_input_placeholder` — subroutine
@@ -35610,6 +35514,7 @@ Private symbols:
 - `test_cont_surface_contract` — subroutine
 - `test_fractionate_model_contract` — subroutine
 - `test_mirrored_references_contract` — subroutine
+- `test_mlx_contract` — subroutine
 - `test_param_descriptors` — subroutine
 - `test_particle_storage_contract` — subroutine
 - `test_phshift_contract` — subroutine

@@ -70,10 +70,9 @@ Silent ones first: nothing reports these.
   `suite=picking_references` (`make_pickrefs`).
 - `test=unit_stream suite=reference_picking` and `suite=initial_analysis` cover the stages'
   bookkeeping only.
-- Behaviour: `test=simulated_workflow suite=6vxx` (picks with `segdiam`; `picker=new` uses the
-  reprojections as references), `test=mini_stream_6vxx`, `test=stream_chains` (the movie route runs
-  the initial analysis's `segdiam_bin_picker`). `simulated_workflow` is a robustness profile: one run
-  shows breakage, not improvement.
+- `test=simulated_workflow suite=6vxx` picks with `segdiam`. With `picker=new` it uses the
+  reprojections as references. Also run `test=mini_stream suite=6vxx`. Use a multi-seed profile
+  to assess any improvement.
 
 ## See also
 

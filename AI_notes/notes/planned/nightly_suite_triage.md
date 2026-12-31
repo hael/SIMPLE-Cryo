@@ -97,15 +97,13 @@ checks each again):
 
 The nightly is `.github/workflows/ci_test.yml`: Ubuntu and macOS jobs in three
 groups (`library`: the `platform` and `library` labels; `workflows`: the
-high-level `simulated_workflow_` and `single_workflow_` entries; `rest`: every
+high-level `simulated_workflow_` entries; `rest`: every
 other high-level entry). Each job builds Release under Pixi with
 `./compile_clean.sh`, the fast gate included (a failed build runs no test),
 then runs its CTest selection with explicit timeouts and uploads its reports,
 kept 14 days. `ci_build.yml` checks the Debug and GUI builds the same night.
 Re-read the workflow and the registry at the start of every run; group
-membership and the process budget change (on 2026-12-29: 47 entries, 15 fast,
-1 platform, 23 high-level and 8 library, with `gtk` and `mlx` counted where
-the build has them). The contracts are in
+membership and the process budget change. The contracts are in
 `AI_notes/policies/test_environment_policy.md` (the workflows in its section
 6.3, the test cards in 6.5), the registry rows in
 `src/main/commanders/test/simple_test_registry.f90`, the CTest registrations in
@@ -154,9 +152,8 @@ Rulings of 2026-11-02 on the first run's report (carried out in `4f3fed7e5`):
    touches code.
 10. `classify3D_refs` and the probability-table fill stay proposals: a workflow
     and a library-tier fixture, not quick tests.
-11. The stream chain tests (`lib_stream`'s chain sub-suite, `stream_chains`)
-    belong to Joe and Ruben: a failure there is described with its evidence,
-    not repaired.
+11. The maintainer retired the stream chains and the three SINGLE trajectory
+    workflows on 2026-12-31. Earlier run records below retain their results.
 
 Rulings of 2026-11-19:
 
@@ -186,9 +183,8 @@ they hold once he commits this file:
     on one machine only is classed by platform once the other machine passes
     the same entry at the same base.
 22. A failure in a test that its owner is changing (section 1 names the files)
-    is described with its evidence, not repaired, as decision 11 says of the
-    stream chains. Where decision 23 applies to such a test, the owner gets the
-    evidence and the proposed gate; the run does not edit the file.
+    is reported to the owner with its evidence. Where decision 23 applies,
+    include the proposed gate. Leave the file to its owner.
 
 Ruling of 2026-12-29 (Hans):
 

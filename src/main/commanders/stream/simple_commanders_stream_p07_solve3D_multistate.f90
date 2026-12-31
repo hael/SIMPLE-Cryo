@@ -40,7 +40,6 @@ implicit none
 #include "simple_local_flags.inc"
 
 public :: commander_stream_p07_solve3D_multistate
-public :: set_solve3D_cline ! the stage's command-line defaults, for the chained stream tests
 private
 
 type, extends(commander_base) :: commander_stream_p07_solve3D_multistate

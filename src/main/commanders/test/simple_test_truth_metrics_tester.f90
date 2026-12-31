@@ -404,14 +404,12 @@ contains
         errs = group_errors(re, rt, ops)
         call assert_true(median(errs) > 25., 'a wrong frame is an error under the declared group')
         ! the in-plane partner Rz180 r g: an error (twice the angle between the beam axis in the
-        ! particle's frame and the nearest two-fold, zero where they coincide), zero under projection inversion
+        ! particle's frame and the nearest two-fold, zero where they coincide)
         do j = 1, 12
             re(:,:,j) = matmul(reshape([-1.,0.,0., 0.,-1.,0., 0.,0.,1.], [3,3]), matmul(rt(:,:,j), ops(:,:,1 + mod(j, 4))))
         enddo
         errs = group_errors(re, rt, ops)
-        call assert_true(median(errs) > 1., 'the in-plane partner is an error without projection inversion')
-        errs = group_errors(re, rt, ops, projection_inversion=.true.)
-        call assert_real(0., maxval(errs), 0.1, 'the in-plane partner scores zero under projection inversion')
+        call assert_true(median(errs) > 1., 'an in-plane half-turn is not a point-group operation for every pose')
         call vs%kill
     end subroutine test_group_error
 

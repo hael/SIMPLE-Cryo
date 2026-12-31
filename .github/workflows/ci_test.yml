@@ -33,10 +33,10 @@ jobs:
             label: 'platform|library'
           - group: workflows
             label: highlevel
-            regex: '^(simulated_workflow|single_workflow)_'
+            regex: '^simulated_workflow_'
           - group: rest
             label: highlevel
-            skip: '^(simulated_workflow_|single_workflow_)'
+            skip: '^simulated_workflow_'
 
     steps:
       - uses: actions/checkout@v5

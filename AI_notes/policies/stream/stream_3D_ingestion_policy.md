@@ -258,9 +258,7 @@ completed iteration left it.
     the renumbering, the sub-class budget, the mask diameter, the fit rules (the outlier cut, the
     30% cap, the worst first, no non-candidate rejected, none when all fit; the ambiguity flag),
     the first set's cut at whole stacks, the class averages by state and the jobs' command lines;
-  - `unit_pftc_align2D3D` "cavgs state match": the matching (section 10, item 3);
-  - `lib_stream` "sieve to 3D" and "movies to 3D" (`simple_stream_chain_tester`) run the jobs,
-    until the first assignment is refined.
+  - `unit_pftc_align2D3D` "cavgs state match": the matching (section 10, item 3).
   - The scoring of a publication with the pool model has no unit test.
 
 ## 7. Known gaps
@@ -301,9 +299,8 @@ completed iteration left it.
   pool model's verdict is logged beside it until the comparison settles which to keep.
 - **A p07 restart** takes the newest publication first, as the pool selects it, without the pool
   model; with references on disk it is assigned at once, otherwise the route runs on it.
-- **The jobs are not tested end to end in the stage's unit tests:** the command lines of
-  cls_expansion, `assign_cavgs_states` and refine3D, and the reading of their results, are
-  exercised only by the chained stream tests.
+- **End-to-end coverage.** No automated stream test runs the sequence of `cls_expansion`,
+  `assign_cavgs_states` and `refine3D` jobs through ingestion of the results by p07.
 
 ## 8. 3D snapshots
 

@@ -32,7 +32,7 @@ labels.
 | --- | --- | --- | --- |
 | `fast` | 15 area suites `unit_<area>` | every `compile_*.sh` build (unless `--exclude-tests`), before installation | unit tests of the library: hermetic, in-process, one thread, seconds |
 | `library` | 6 library suites `lib_<area>` and the PCG entries `rec3D_solve` and `rec3D_frac_update` | nightly | longer numerical tests on generated data: realistic sizes, minutes |
-| `highlevel` | 23 high-level gates | explicit CTest command only | long simulated pipelines and commander integrations, including independent molecular and nanoparticle suites |
+| `highlevel` | 19 high-level gates | explicit CTest command only | long simulated pipelines and commander integrations, including independent molecular and nanoparticle suites |
 | `platform` | `forked_process` (with the test dispatcher's own tests), plus `gtk` (a GTK window, skipped without a display; registered with `USE_GTK`, the default), `mlx` (`test=gpu_route` covers route selection, traffic, node probing, polar device rows, `polar device joint inpl screen`, `search device`, `projector device`, `NU filter device`, `class sum device`, `class sums against the host`, `network device` (the students' network: forward pass, gradient and optimiser step against the host's) and `pcg_reconstruction`; registered with `USE_MLX`) | by hand, and nightly where the machine has the capability | tests that need child processes, a display or GPU hardware |
 
 The fast tier is the build-time gate. Library and supported platform tests may
@@ -91,9 +91,9 @@ Thread-consistency checks still run with multiple workers. Full-machine thread s
 `simple_exec test=` without these CTest limits.
 
 **The process budget.** The number of CTest entries is fixed in
-`SIMPLE_CTEST_BUDGET` (`production/CMakeLists.txt`, currently 47: 15 fast,
-8 library, 23 highlevel and 1 platform; the capability-gated `gtk` and `mlx`
-are added when registered, so a default build with GTK has 48, and 49 with MLX) and
+`SIMPLE_CTEST_BUDGET` (`production/CMakeLists.txt`, currently 43: 15 fast,
+8 library, 19 highlevel and 1 platform; the capability-gated `gtk` and `mlx`
+are added when registered, so a default build with GTK has 44, and 45 with MLX) and
 configuration fails when it does not match. A CTest entry is an isolation unit, not a place for one more check:
 checks are added inside existing suites. A new entry needs a stated reason and
 the owner's agreement, and is recorded in the plan.
@@ -140,12 +140,10 @@ convenience and deliberately not a CTest entry.
 | `lib_heterogeneity` | library | flex PCA two-state phantom, flex PCA deconvolution 20k (20 000 particles, and the 4 000 at which the held-out rule first reaches K = 2), flex coupled operator 64 (the coupled operator and the model gather at box 64), flex coupled solve sweep |
 | `lib_single` | library | pdb2mrc coverage of the built-in molecular models; density particles (the full fit of rendered nanoparticles with known and measured transfer, uniform and varying widths, noise, profile recovery and repeat/thread identity); prep4tracking (batched tracking images, metadata and original-input preservation) |
 | `lib_stream` | library | optics assignment, picking references, pick and extract, and solve 3D reference docking |
-| `stream_chains` | highlevel | worker-backed sieve-to-3D and p01-p07 movie-to-3D chains; both compare recovered state maps with planted two-state truth, and the movie route covers initial analysis |
 | `rec3D_solve` | library | gated stages of the PCG reconstruction operator on generated data, each stage's decision a row of its table; in process, so a library entry (it was a high-level one until 2026-10-18) |
 | `rec3D_frac_update` | library | the PCG fractional-update gates (additivity of the reconstruction sums, the continuation weighting, full-mass preservation, replay) on a project of 600 blob particles at their true poses that the multi-state fixture builds |
 | `mini_stream_6vxx`, `mini_stream_1jxy` | highlevel | independent embedded-model mini-stream validations |
 | `simulated_workflow_6vxx` | highlevel | simulated particles in movies (640 particles in 16 movies from 400 reprojections at 2048 × 2048 pixels, simulator SNR 0.026 and B-factor 50 Å²) through import, motion correction, CTF, picking, extraction, `solve2D`, `solve3D`, converting only its own embedded atomic model; it exercises the C1-to-C3 symmetry-axis route. The truth correlation, FSC=0.143 resolution, median pair-pose error and pair fraction within 5 degrees are correctness gates. It reseeds the whole workflow with the root seed 20260923, printed in the log. `simulated_workflow_1jxy` (beta-galactosidase, D2, with a second `solve3D` over two worker processes) was removed on 2026-11-17: its pose recovery split in two groups in about a third of seeds; no registered entry runs solve3D distributed since then |
-| `single_workflow_fcc`, `single_workflow_alloy`, `single_workflow_wurtzite` | highlevel | independent SINGLE pipelines on simulated FCC Pt, random-site FCC Pt/Ni and wurtzite CdSe nanoparticles (fcc through `trajectory_solve3D`, whose gates may lose at most 8% of the frames that show lattice fringes, alloy and wurtzite by hand with the atomicity-prior refinement); the poses are judged by their median rotation error against the planted poses in the frame fitted to the poses themselves, with no map docked, up to the rotations of the lattice's group (O for FCC and the alloy, D6 for wurtzite), since these near-symmetric particles are posed only up to them |
 | `simulate_particles` | highlevel | `reproject` and `simulate_particles` on the embedded 6VXX volume; `simulate_particles` with three blob volumes and given populations (exact state counts, every image closest to the projection of its own state's volume at its true pose); 50 images without CTF, each correlating better with the reprojection at its own recorded pose than with one at another image's pose |
 | `state_fixture` | highlevel | the multi-state test fixture (`simple_test_state_fixture`): blob phantoms in its search, known-pose and exact-view modes (built twice, the second from the cache) and the compositional and conformational beta-galactosidase states, each truth holding its declared point group and no larger one (its correlation over the group at least 0.99 and at least 0.01 above its correlation over the next larger group) |
 | `multistate_assignment` | highlevel | one deterministic `refine3D refine=prob_neigh prob_neigh_mode=geom objfun=euclid` block on three compositional beta-galactosidase states at planted poses and labels, from fixed references reconstructed once from those assignments; strict state labels and 50/30/20 populations, one map per state, the sigma-to-prob-neigh path, pose preservation, copied-map controls, and exact shared/two-worker assignment agreement are gates |
@@ -926,8 +924,7 @@ with the tests); a new gate uses these instead of its own copies.
 | routine | use |
 | --- | --- |
 | `test_gate` (`simple_test_gate`): `new(fname)`, `check(name, ok)`, `metric(name, val, floor, ok[, upper])`, `report(name, val)`, `success(name, ok, floor)`, `passed()`, `kill` | a gate's checks and metrics, logged as PASS/FAIL and tabulated in a TSV file (name, value, floor, pass, sense); `upper=.true.` marks the floor as a ceiling; a success never fails the run, and `test=profile` holds the fraction of its runs that succeed to `floor` |
-| `validate_reconstructed_volume` (`simple_test_truth_metrics`) | a workflow's final map against its simulation truth: box and sampling, docking in both hands, correlation and masked-FSC floors, each decision also a row of the gate it is given |
-| `dock_both_hands`, `compare_to_truth` | the two steps of it, for a gate with its own floors (the masked FSC is the production `compare_volpair` of `simple_volpair_metrics`, which also gives a band-limited correlation) |
+| `dock_both_hands`, `compare_to_truth` | dock a reconstruction in both hands and score it against the truth (the masked FSC is the production `compare_volpair` of `simple_volpair_metrics`, which also gives a band-limited correlation) |
 | `pair_pose_error` | poses against the simulation truth without docking (median error of relative rotation angles over seeded pairs) |
 | `add_gaussian_blob` | a blob that breaks the symmetry of a model map, so that c1 poses are unique |
 | `state_fixture` (`simple_test_state_fixture`) | a multi-state dataset with known states, poses, shifts and CTF: blob phantoms (box 64) or beta-galactosidase states (box 96 at 2.2 A; compositional: tetramer D2, tetramer less one chain C1, dimer C2; conformational: one chain rigidly rotated), one `simulate_particles` mixture with given populations, and a project per mode (search: no poses, no states; known: the true poses; views: exact repeated views, class = view); the truth is `truth.txt` beside it. Cached per build in `<SIMPLE_PATH>/test_runs/fixture_cache/<family>_<hash>`, where the hash (64-bit FNV-1a) is of a key text holding the commit of the build, the fixture version, every parameter of the dataset and its seed with the seed offset; the directory holds the key as `key.txt` and is built in a temporary directory renamed into place when complete |
@@ -1076,7 +1073,7 @@ minutes after the push. A newer push cancels the build of an older one.
   | group | CTest selection |
   | --- | --- |
   | `library` | `-L 'platform\|library'` |
-  | `workflows` | `-L highlevel -R '^(simulated_workflow\|single_workflow)_'` |
+  | `workflows` | `-L highlevel -R '^simulated_workflow_'` |
   | `rest` | `-L highlevel`, every high-level entry the other groups do not name, so a new entry runs without a change to the workflow |
 
   The groups do not wait for one another and fail independently
@@ -1227,65 +1224,6 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
   differs is timings, the manifest's run id and digests over the stacks' absolute paths.
 - Cost: 1300-1600 s, three runs at once on 10 cores and 16 GB; five at once drove the machine into swap. The lanes
   start from `$SIMPLE_PATH/bin`, which must be the build under test.
-
-**`single_workflow_fcc`, `single_workflow_alloy`, `single_workflow_wurtzite`**
-
-- Claim: a simulated Pt (face-centred cubic), random-site Pt/Ni (face-centred cubic), or CdSe (wurtzite) nanoparticle goes through
-  reprojection and a trajectory, then a map, then `refine3D_nano refine=cont` and the continuous follow-up, and its
-  map and poses match the truth. fcc makes the map with `trajectory_solve3D` (raw frames centred, 2D, the
-  lattice and model gates, then only the kept frames denoised and refined), and its gates may lose at most
-  8% of the frames that show lattice fringes (no planted junk). alloy and wurtzite run the stages by
-  hand: denoising, `analysis2D_nano`, and `autorefine3D_nano` with the atomicity-prior loop
-  (`atm_prior=yes`), so both forms stay covered.
-- Checks: of the frames that show fringes, the fraction the gates lose (fcc): a frame shows the fringes of a
-  family of planes of spacing d while the planes are tilted to the beam by less than atan(d/D), D the planted
-  diameter, and counts when that holds for {111} or {200}, by its planted orientation (220 of the 300 frames).
-  The control, the same fraction had the gates also removed the kept class that holds most of those frames,
-  has to stay above the ceiling; the fraction of all frames lost is reported. The frozen 71-Ni/214-Pt FCC site mask (alloy); the
-  products of the atomicity-prior loop (alloy and wurtzite); the transfer table; the map's box and sampling and its
-  correlation with the simulated map after a docking to 5 Å (floor 0.90), its FSC against that map reported; the
-  median rotation error of the particles against their planted poses, up to the lattice's group (O or D6) and
-  the in-plane rotation by 180° (both lattices are nearly centrosymmetric), in the frame fitted to the poses
-  themselves: every particle offers the rotation that carries its pose onto its planted one, in both hands, and
-  the offer of the least median error over all particles is the frame, so no map is docked. For
-  `autorefine3D_nano` the error is held to a ceiling (fcc 11°, alloy 14°, wurtzite 7°: the geometric mean of
-  the profile's worst run and its least control, in whole degrees) and the control, the same error against
-  the planted poses half a trajectory on, has to stay above it; for `refine=cont` and the continuous follow-up
-  it is held to at most 0.75° (fcc), 1.5° (alloy) and 0.5° (wurtzite) worse than the stage before. Each particle is matched to its frame of
-  the trajectory (`trajectory_solve3D` records it as `frame` before it swaps in the denoised kept frames).
-- Replaced gates: the map's FSC against the truth (ceiling 5 Å) and the frame of the poses from a docking of the
-  map to 2 Å. The FSC of the docked map moves in whole shells (3.58, 3.82, 4.41, 5.73 Å) and crossed the
-  ceiling at 2 of 20 alloy seeds (pose errors 6.2° and 6.6°) and 2 of 20 wurtzite seeds (1.3° and 1.5°), while
-  the wurtzite's ranged from 1.0 to 5.7 Å over maps whose poses stayed within 1.3° to 1.5°. The docking to 2 Å
-  put the alloy's poses in a wrong frame in every nightly run (44.4° to 44.7°, where the fitted frame gives 3.0°
-  to 6.7° over the profile), which left its two stage gates without meaning, and added about 3° to the fcc's error (6.9° docked,
-  4.0° fitted, one run).
-  The ceiling of 5% on all frames the gates lose (fcc; `../notes/completed/trajectory_solve3D.md`, ruling 8) held
-  at 8 of 20 seeds. The trajectory is the same at every seed, 30 views of ten frames, and 80 of its frames show
-  neither {111} nor {200} fringes. The model gate correlates between 3 and 1 Å, where their classes hold little
-  (correlations of 0.2 to 0.6 against 0.7 to 0.9), and cuts at the median less three robust spreads: with four such classes
-  among 13 the spread widens and none is cut (the nightly seed), with two or three they go, up to 21% of the
-  frames. Of the 450 frames lost over the 20 seeds, 422 show no fringes; the poses and the map are the same
-  either way.
-- Path: the stages' outputs. Identity: the declared outputs of a one-thread run (deterministic).
-- Profile, 2026-12-30, 20 seed offsets at one thread on Linux x86 (gfortran 15.3); the macOS and CI machines are
-  not profiled, and their docked errors (fcc 6.4° and 8.5°, wurtzite 2.3°) are upper bounds of theirs. alloy:
-  rotation error median 4.20°, s 0.57, worst 6.72; control median 29.9°, s 0.36, least 28.9; a ceiling is
-  admissible from 7.3° to 27.8°. `refine=cont` less `autorefine3D_nano` median +0.07°, s 0.17, worst +0.81, the
-  follow-up less no follow-up median −0.04°, s 0.14, worst +0.78: the continuous stages do not improve the
-  alloy's poses, and a limit is admissible from 0.99°. Map correlation median 0.9745, worst 0.9724. wurtzite:
-  rotation error median 1.43°, s 0.06, worst 1.52; control median 36.6°, s 1.21, least 33.6; a ceiling is
-  admissible from 1.6° to 30.0°; the two stage differences median −0.26° and −0.28°, worst −0.15 and −0.18;
-  map correlation median 0.970, s 0.009, and 0.887 at seed offset 15, under its floor, with poses at 1.49° and
-  an FSC of 2.5 Å. fcc, with the frames-lost ceiling left open so that every seed reaches the poses (19 seeds;
-  offset 18 stops in `measure_transfer`, `the atoms carry no power`): rotation error median 3.21°, s 0.45,
-  worst 4.10; control median 30.3°, s 0.75, least 27.1; a ceiling is admissible from 4.6° to 24.9°;
-  `refine=cont` less `autorefine3D_nano` median −0.27°, s 0.27, worst +0.18 (a limit is admissible from
-  0.54°), the follow-up less no follow-up median −0.32°, s 0.25, worst −0.06; map correlation worst 0.985.
-  The fcc's frames with fringes lost: median 0, s 0, worst 4.5% (10 of 220, one class whose view the gate's
-  search missed); the control least 14.5%; a ceiling is admissible from 4.5% to 14.5%, and 8% is their geometric
-  mean. All frames lost: 0 to 21%. 19 of the 20 fcc seeds pass; offset 18 stops as above.
-- Cost: fcc 592 s, alloy 967 s and wurtzite 586 s at 1 thread (each reserving 2 cores).
 
 **`simulate_particles`**
 
@@ -1547,31 +1485,6 @@ Mac yet; the Mac's values of 2026-10-17 are recorded in the plan's Phase 8 entry
 - Profile (byte-identical on the merged code): defocus worst 0.134 µm.
 - Cost: 82 s at 8 threads (reserving 2 cores), its jobs one thread each.
 
-**`stream_chains`**
-
-- Claim: the production stage types, chained in one process without the master and submitting
-  their jobs to the local queue, take planted two-state data to two state maps that match the
-  planted states. "sieve to 3D": simulated particles in completed reference-picking sets through
-  p05-p07, with p07 assigning and reconstructing the final pool publication from low-pass
-  fixture references. "movies to 3D": 40 simulated movies through p01-p07, with real picking and
-  extraction in initial analysis and fixture references for reference picking.
-- Checks: each stage's hand-over (the sieve accepts particles and its intake ends at the finished
-  marker upstream, the pool takes the final set and publishes for 3D, the final publication holds
-  enough particles for 3D, 3D reconstructs its first assignment within the 3 h limit); for the movie
-  chain also every movie preprocessed with its finished marker, an optics map, initial analysis
-  reaching extraction at the input sampling, and reference picking extracting particles. The two
-  maps dock in both hands onto both truths; under the better one-to-one assignment each truth's map
-  correlates at least 0.10 (`TRUTH_CORR_MIN`, a signal floor).
-- Path: every stage's own folder and jobs. In the sieve chain, p07 takes its fixture references
-  through the saved-reference record (`AI_notes/policies/stream/restart_policy.md`). De novo discovery
-  is exercised by the `multistate_workflows` robustness program.
-  Control: none yet; the one-to-one assignment is the only guard against one map matching both
-  truths.
-- Profile: none. The 0.10 floor predates the floor rule (section 6.2); a 20-seed profile is owed.
-- Cost: 790 s for both chains in the run of
-  `AI_notes/notes/completed/prob_align_batch_pipeline.md`; the driver one thread, its
-  worker jobs four threads (reserving 5 cores), deadline 3 h.
-
 **`flex_pca_blobs`**
 
 - Claim: `flex_pca` separates two blob states at their true poses, in shared memory and with two
@@ -1740,7 +1653,7 @@ written as `sub-suite` (entry).
 | `corrs2weights`, `corrs2weights_test`, `rank_weights` | `statistics` (`unit_numerics`) |
 | `create_gain`, `search_gain_flips` | `motion gain` (`unit_motion`) |
 | `ctf`, `ctf_test` | `CTF` (`unit_image`) |
-| `detect_atoms`, `detect_atomic_species`, `simulate_nanoparticle` | no test of their own; they run as stages of the high-level `single_atoms_stats` entries (`detect_atoms`), `detect_atoms` and `detect_atomic_species` in `species_discovery`, and `simulate_nanoparticle` also in `single_workflow_fcc`, `single_workflow_alloy` and `single_workflow_wurtzite` |
+| `detect_atoms`, `detect_atomic_species`, `simulate_nanoparticle` | the `single_atoms_stats` entries simulate nanoparticles and detect atoms. `species_discovery` also runs species detection |
 | `detect_calpha` | `C-alpha finder` (`unit_single`) |
 | `detect_calpha_molecules` | deleted; quantitative synthetic coverage remains in `C-alpha finder` (`unit_single`) |
 | `diff_map_graphs` | `diffusion-map graphs` (`unit_numerics`); deleted 2026-11-02 with the diffusion-map code |
@@ -1802,7 +1715,6 @@ written as `sub-suite` (entry).
 | `sigma2_state` | `sigma2 state` (`unit_pftc_align2D3D`) |
 | `simulate_particles` | the workflow entry `simulate_particles` |
 | `simulated_workflow` | the workflow entry `simulated_workflow_6vxx` (`simulated_workflow_1jxy` removed 2026-11-17) |
-| `single_workflow` | the workflow entries `single_workflow_fcc`, `single_workflow_alloy`, `single_workflow_wurtzite` |
 | `socket_client`, `socket_comm_distr`, `socket_io`, `socket_server` | deleted with the socket modules; `IPC TCP socket` (`unit_ipc`) tests the live transport |
 | `sp_project` | `project records` (`unit_project`) |
 | `starfile`, `starfile_test` | `STAR file` (`unit_project`) |

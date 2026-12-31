@@ -130,7 +130,7 @@ Check the solve peak with benchmark laps detached too. The lazy graph can retain
 - The application tester's phantom (`commanders/test/simple_test_flex_phantom_fixture.f90`) also
   feeds `lib_reconstruction` (`fractional_reconstruction`, `fraction_dose_export`) and the high-level
   state fixture.
-- `trajectory_denoise`: `single_workflow_fcc` and `_wurtzite` run it, which is its coverage.
+- `trajectory_denoise` has no end-to-end test. Check changes on a trajectory.
 
 ## See also
 

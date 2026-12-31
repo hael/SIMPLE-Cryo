@@ -155,7 +155,7 @@ behaviour before changing placement.
 | 4 | Remove part submission, polling and any internal entries used solely by those scripts. Update checks, queue, resource and stream policies and docs. | Preserve job records and scientific partials. Prove a planted part script writer fails the static gate. Recheck both builds and installation. |
 
 **Baselines.** Build Release and Debug, run static and fast gates and verify the test-disabled build.
-Repeat fixed-seed one-thread 1JXY, distributed refine3D and stream chains twice. Freeze repeatable products
+Repeat fixed-seed one-thread 1JXY and distributed refine3D twice. Freeze repeatable products
 before changes and compare byte for byte excluding paths, PIDs, times and provenance. Run the real stream
 twice at default concurrency. Record throughput, wait times, master-loss and cancellation latency, direct
 and worker submissions and scheduler IDs. Stop on unexplained baseline variation.
@@ -167,8 +167,7 @@ lost lane and report its exit code or signal when available. No part may
 write a submission script, completion marker, exit-status file or job record. Self-submission needs a real
 exit status. The current `script=yes` pipeline through `tee` cannot supply it.
 
-**Real stream checks.** `simple_stream_chain_tester.f90` bypasses the master and uses one part for pool 2D
-and 3D. Run the master locally and on a scheduler, with both connected and unreachable workers. Require
+**Real stream checks.** Run the master locally and on a scheduler, with both connected and unreachable workers. Require
 16 preprocessing and 8 picking sets in flight under load, progress of the 48- and 64-CPU jobs, and no
 duplicate publication. Cancel pending and running jobs, restart mid-iteration, kill a worker, test late
 registration and reject undersized allocations before computation. Sibling jobs must finish.

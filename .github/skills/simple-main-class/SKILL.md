@@ -59,8 +59,8 @@ Silent ones first.
 - `build/bin/simple_exec test=unit_reconstruction suite=class_average_carry_over` (cavg_sums round trip,
   refusals, owner blend, padding; the suite about 9 s), `unit_pftc_align2D3D suite=cavgs_state_match` (2.5 s),
   `unit_project suite=class_compatibility`.
-- Workflow: `simulated_workflow` (shared-memory solve2D), `mini_stream_*` and `stream_chains` (the pool's
-  distributed refine2D master, carried sums, `cavger_pad_carried_sums`).
+- `test=simulated_workflow suite=6vxx` exercises shared-memory solve2D. For the pool's handling of
+  class averages, see `test=unit_stream suite=pool_2d` and `suite=pool_2d_object`.
 
 ## See also
 

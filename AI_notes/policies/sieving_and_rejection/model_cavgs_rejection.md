@@ -520,8 +520,7 @@ kept only if both keep it. Then the prune; only the kept frames are denoised bef
   peak, lattice-gate state, correlation, best orientation and shift, model-gate state) and class-average/
   reprojection pairs of the rejected classes and of twenty kept ones. `apply` writes the raw lattice peak as
   `lattice_peak` on every scored `cls2D` row beside `diam`.
-- The workflow test (`single_workflow`, suite `fcc`) runs the program on a simulated trajectory without planted
-  junk and asserts that the gates lose at most 5% of its frames, beside the map's floors and the pose checks.
+- No end-to-end test currently measures frame loss through both gates on a simulated trajectory.
 
 ## Example Commands
 

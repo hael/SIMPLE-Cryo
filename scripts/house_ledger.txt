@@ -21,7 +21,7 @@ char_constructor 2 src/fileio/simple_epu_xml_tester.f90
 char_constructor 6 src/main/commanders/test/simple_test_tools_tester.f90
 char_constructor 5 src/main/volume/simple_frozen_accum_tester.f90
 
-# file_header: 1065 in 118 files
+# file_header: 1041 in 117 files
 file_header 6 src/fileio/simple_imgfile.f90
 file_header 6 src/fileio/simple_imghead.f90
 file_header 8 src/main/apis/simple_private_exec_api.f90
@@ -101,7 +101,6 @@ file_header 20 src/main/stream/shared/simple_optics_maps.f90
 file_header 10 src/main/stream/shared/simple_stream_gui_senders.f90
 file_header 23 src/main/stream/shared/simple_stream_job_sets.f90
 file_header 10 src/main/stream/shared/simple_stream_meta_plots.f90
-file_header 24 src/main/stream/simple_stream_chain_tester.f90
 file_header 87 src/main/stream/stages/simple_stream_stage_initial_analysis.f90
 file_header 2 src/main/stream/stages/simple_stream_stage_initial_analysis_tester.f90
 file_header 25 src/main/stream/stages/simple_stream_stage_optics.f90
