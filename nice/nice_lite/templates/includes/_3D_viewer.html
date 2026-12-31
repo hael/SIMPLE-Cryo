@@ -32,6 +32,7 @@
 <p data-volume-metadata hidden></p>
 
 {% include 'includes/_volume_inspection.html' %}
+    <div style="display:flex;flex:1;min-width:0;min-height:0">
     <div data-volume-viewport
      class="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-md border border-streamdivider bg-white"
      style="min-height:22rem">
@@ -41,6 +42,8 @@
     <p class="pointer-events-none absolute bottom-2 right-3 rounded bg-black/60 px-2 py-1 text-[9px] text-gray-300">
         Mol* · drag to rotate · scroll to zoom
     </p>
+</div>
+    {% include 'includes/_contour_comparison.html' %}
 </div>
 <div class="mt-2 flex flex-shrink-0 flex-row items-center justify-center">
     <div class="mr-2 text-[11px] text-streamlabel">iso surface</div>

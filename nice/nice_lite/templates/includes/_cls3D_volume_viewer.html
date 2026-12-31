@@ -124,6 +124,7 @@
 
     {# isolation keeps Mol*'s own z-indexes inside the viewport, under the download menu. #}
     {% include 'includes/_volume_inspection.html' %}
+    <div style="display:flex;flex:1;min-width:0;min-height:0">
     <div data-volume-viewport
          class="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-md bg-white"
          style="min-height:22rem;isolation:isolate">
@@ -142,4 +143,6 @@
             Mol* · drag to rotate · scroll to zoom
         </p>
     </div>
+    {% include 'includes/_contour_comparison.html' %}
+</div>
 </div>

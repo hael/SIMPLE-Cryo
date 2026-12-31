@@ -333,24 +333,18 @@ function startingCameraSnapshot(scene, camera) {
     };
 }
 
-async function initializeMolstarVolumeViewer(root) {
-    const sourceSelect = root.querySelector("[data-volume-source]");
-    const backgroundSelect = root.querySelector("[data-volume-background]");
-    const isovalueInput = root.querySelector("[data-volume-isovalue]");
-    const isovalueText = root.querySelector("[data-volume-isovalue-text]");
-    const resetButton = root.querySelector("[data-volume-reset]");
-    const viewport = root.querySelector("[data-volume-viewport]");
-    const host = root.querySelector("[data-volume-molstar]");
-    const metadata = root.querySelector("[data-volume-metadata]");
-    const loadingIndicator = root.querySelector("[data-volume-loading]");
-    if (!window.molstar?.Viewer || [
-        sourceSelect, backgroundSelect, isovalueInput, isovalueText,
-        resetButton, viewport, host, metadata,
-    ].some((element) => !element)) {
-        return;
-    }
+function shiftVolumeGrid(grid) {
+    grid.cells = {...grid.cells, data: Uint8Array.from(grid.cells.data, (value) => value + 128)};
+    grid.stats = {
+        ...grid.stats,
+        min: grid.stats.min + 128,
+        max: grid.stats.max + 128,
+        mean: grid.stats.mean + 128,
+    };
+}
 
-    const viewer = await window.molstar.Viewer.create(host, {
+async function createVolumeViewer(element) {
+    const viewer = await window.molstar.Viewer.create(element, {
         layoutIsExpanded: false,
         layoutShowControls: false,
         layoutShowRemoteState: false,
@@ -380,7 +374,133 @@ async function initializeMolstarVolumeViewer(root) {
         },
     });
 
+    return viewer;
+}
+
+function initializeContourComparison(root, left, source, leftValue) {
+    const find = name => root.querySelector("[data-compare-" + name + "]");
+    const pane = find("pane"), host = find("host"), toggle = find("toggle");
+    const value = find("value"), bookmarks = find("bookmarks"), status = find("status");
+    const leftHost = root.querySelector("[data-volume-viewport]");
+    const leftBookmarks = root.querySelector("[data-volume-bookmarks]");
+    const label = document.createElement("span");
+    label.className = "pointer-events-none absolute top-2 left-2 z-10 rounded bg-white px-2 py-1 text-[11px]";
+    label.style.color = "#18242b";
+    let right, option, driver, listeners, resize, changes, work = Promise.resolve();
+    const subscriptions = [];
+    function syncBookmarks() {
+        bookmarks.replaceChildren(...Array.from(leftBookmarks.options, o => o.cloneNode(true)));
+        bookmarks.value = value.value;
+    }
+    function synchronize(from, to) {
+        if (driver !== from) return;
+        const snapshot = from.camera.getSnapshot();
+        const target = to.camera.state;
+        const changed = Object.keys(snapshot).some(key => Array.isArray(snapshot[key])
+            ? snapshot[key].some((v, i) => v !== target[key][i])
+            : snapshot[key] !== target[key]);
+        if (changed) {
+            to.camera.setState(snapshot, 0);
+            to.requestDraw();
+        }
+    }
+    function stop() {
+        listeners?.abort();
+        resize?.disconnect();
+        changes?.disconnect();
+        while (subscriptions.length) subscriptions.pop().unsubscribe();
+        right?.dispose();
+        right = null;
+        host.replaceChildren();
+        label.remove();
+        pane.hidden = true;
+        toggle.setAttribute("aria-pressed", "false");
+        status.textContent = "";
+        left.handleResize();
+    }
+    function enqueue(task) {
+        work = work.then(task).catch(error => {
+            stop();
+            status.textContent = "Could not display contour comparison.";
+            console.error("Contour comparison failed.", error);
+        });
+        return work;
+    }
+    async function start() {
+        option = selectedVolumeOption(source);
+        pane.hidden = false;
+        status.textContent = "Loading comparison…";
+        right = await createVolumeViewer(host);
+        await right.loadVolumeFromUrl({url: option.value, format: "ccp4", isBinary: true}, [],
+            {entryId: option.dataset.volumeName});
+        const volume = right.plugin.managers.volume.hierarchy.current.volumes[0];
+        shiftVolumeGrid(volume.cell.obj.data.grid);
+        const alternate = Array.from(leftBookmarks.options).find(o => o.value && Number(o.value) !== Number(leftValue.value));
+        value.min = leftValue.min;
+        value.max = leftValue.max;
+        value.value = alternate?.value ?? leftValue.value;
+        syncBookmarks();
+        await addMolstarSurface(right, volume, densityToInt8(option, Number(value.value)) + 128);
+        const a = left.plugin.canvas3d, b = right.plugin.canvas3d;
+        driver = a;
+        listeners = new AbortController();
+        for (const [element, scene, peer] of [[root, a, b], [pane, b, a]]) {
+            for (const event of ["pointerdown", "wheel", "keydown"]) {
+                element.addEventListener(event, e => {
+                    if (scene === b || !pane.contains(e.target)) driver = scene;
+                }, {capture: true, passive: true, signal: listeners.signal});
+            }
+            subscriptions.push(scene.didDraw.subscribe(() => synchronize(scene, peer)));
+        }
+        const updateLabel = () => { label.textContent = "Left contour " + formatDensity(Number(leftValue.value)); };
+        root.addEventListener("input", updateLabel, {signal: listeners.signal});
+        root.addEventListener("change", updateLabel, {signal: listeners.signal});
+        updateLabel();
+        leftHost.appendChild(label);
+        changes = new MutationObserver(syncBookmarks);
+        changes.observe(leftBookmarks, {childList: true});
+        resize = new ResizeObserver(() => right?.handleResize());
+        resize.observe(host);
+        left.handleResize();
+        right.handleResize();
+        synchronize(a, b);
+        toggle.setAttribute("aria-pressed", "true");
+        status.textContent = option.dataset.volumeName;
+    }
+    toggle.onclick = () => enqueue(() => right ? stop() : start());
+    function setLevel() {
+        if (!right || !Number.isFinite(value.valueAsNumber) || !value.validity.valid) return;
+        const level = value.valueAsNumber;
+        bookmarks.value = value.value;
+        enqueue(() => right && updateMolstarIsovalue(right, densityToInt8(option, level) + 128));
+    }
+    value.oninput = setLevel;
+    bookmarks.onchange = () => {
+        if (bookmarks.value) { value.value = bookmarks.value; setLevel(); }
+    };
+    return {close: () => enqueue(() => { if (right) stop(); })};
+}
+
+async function initializeMolstarVolumeViewer(root) {
+    const sourceSelect = root.querySelector("[data-volume-source]");
+    const backgroundSelect = root.querySelector("[data-volume-background]");
+    const isovalueInput = root.querySelector("[data-volume-isovalue]");
+    const isovalueText = root.querySelector("[data-volume-isovalue-text]");
+    const resetButton = root.querySelector("[data-volume-reset]");
+    const viewport = root.querySelector("[data-volume-viewport]");
+    const host = root.querySelector("[data-volume-molstar]");
+    const metadata = root.querySelector("[data-volume-metadata]");
+    const loadingIndicator = root.querySelector("[data-volume-loading]");
+    if (!window.molstar?.Viewer || [
+        sourceSelect, backgroundSelect, isovalueInput, isovalueText,
+        resetButton, viewport, host, metadata,
+    ].some((element) => !element)) {
+        return;
+    }
+
+    const viewer = await createVolumeViewer(host);
     const inspection = initializeInspection(root, viewer, isovalueInput, sourceSelect);
+    const comparison = initializeContourComparison(root, viewer, sourceSelect, isovalueInput);
     const display = initializeVolumeDisplay(root, viewer, resetCameraView);
     function resetCameraView() {
         resetCamera(0);
@@ -426,6 +546,7 @@ async function initializeMolstarVolumeViewer(root) {
             return;
         }
 
+        await comparison.close();
         await display.clear();
         inspection.clear();
         sourceSelect.disabled = true;
@@ -453,13 +574,7 @@ async function initializeMolstarVolumeViewer(root) {
             );
             // Mol* reverses surface orientation for negative contours. Shift
             // both voxels and contours so rendering is independent of that sign.
-            grid.cells = {...grid.cells, data: Uint8Array.from(voxels, (value) => value + 128)};
-            grid.stats = {
-                ...grid.stats,
-                min: grid.stats.min + 128,
-                max: grid.stats.max + 128,
-                mean: grid.stats.mean + 128,
-            };
+            shiftVolumeGrid(grid);
             configureIsovalueControl(option, isovalueInput, isovalueText, value);
             await addMolstarSurface(viewer, volume, densityToInt8(option, value) + 128);
             applyBackground();
@@ -531,6 +646,7 @@ async function initializeMolstarVolumeViewer(root) {
     window.addEventListener("pagehide", () => {
         window.clearTimeout(isovalueUpdateTimer);
         resizeObserver?.disconnect();
+        comparison.close();
         display.dispose();
         viewer.dispose();
     }, {once: true});

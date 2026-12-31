@@ -85,3 +85,78 @@ class ContourHistoryTests(CalibrationViewerCase):
             expect(redo).to_be_disabled()
             undo.click()
             check("0.6")
+
+
+def exercise_comparison(page, low, high):
+    # Observe Mol*'s actual cameras and surface transforms while driving its normal UI.
+    observe = """(() => {
+        const Viewer = window.molstar.Viewer, create = Viewer.create;
+        window.compareViewers = [];
+        Viewer.create = async function(...args) {
+            const viewer = await create.apply(this, args);
+            window.compareViewers.push(viewer);
+            return viewer;
+        };
+        window.levels = () => compareViewers.map(v => v.plugin.managers.volume.hierarchy.current
+            .volumes[0]?.representations[0]?.cell.transform.params.type.params.isoValue.absoluteValue);
+        window.poses = () => compareViewers.map(v => {
+            const {position, target, up} = v.plugin.canvas3d.camera.state;
+            return {position: [...position], target: [...target], up: [...up],
+                    zoom: Math.hypot(...position.map((x,i) => x-target[i]))};
+        });
+    })();"""
+    def instrument(route):
+        response = route.fetch()
+        route.fulfill(response=response, body=observe + response.text())
+
+    page.route("**/molstar_volume_viewer.js*", instrument)
+    page.reload()
+    page.locator("[data-panel-target=volume3D]").click()
+    number = page.locator("[data-volume-isovalue-text]")
+    expect(number).to_be_enabled(timeout=60000)
+    for level in [high, low]:
+        number.fill(level)
+        page.get_by_role("button", name="Save contour", exact=True).click()
+    left = page.locator("[data-volume-bookmarks]")
+    left.select_option(low)
+    toggle = page.get_by_role("button", name="Compare contours")
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-pressed", "true", timeout=60000)
+    right = page.locator("[data-compare-bookmarks]")
+    right.select_option(high)
+    page.wait_for_function("levels().length === 2 && levels().every(Number.isFinite) && levels()[0] < levels()[1]")
+    lo, hi = page.evaluate("levels()")
+
+    def gesture(pane, action):
+        box = page.locator(pane + " canvas").first.bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        before = page.evaluate("poses()[0]")
+        page.mouse.move(x, y)
+        if action == "zoom":
+            page.mouse.wheel(0, -180)
+        else:
+            button = "right" if action == "pan" else "left"
+            page.mouse.down(button=button)
+            page.mouse.move(x + 50, y + 24, steps=10)
+            page.mouse.up(button=button)
+        page.wait_for_function("""([old, action]) => {
+            const [a,b] = poses();
+            const dist = (p,q) => Math.hypot(...p.map((v,i) => v-q[i]));
+            const changed = action === 'pan' ? dist(a.target,old.target) :
+                action === 'zoom' ? Math.abs(a.zoom-old.zoom) : dist(a.position,old.position);
+            return changed > 0.1 && ['position','target','up'].every(k => dist(a[k],b[k]) < 0.001);
+        }""", arg=[before, action])
+
+    gesture("[data-volume-molstar]", "rotate")
+    gesture("[data-compare-host]", "pan")
+    gesture("[data-volume-molstar]", "zoom")
+    right.select_option(low)
+    page.wait_for_function("v => levels().every(x => x === v)", arg=lo)
+    left.select_option(high)
+    page.wait_for_function("([hi,lo]) => levels()[0] === hi && levels()[1] === lo", arg=[hi, lo])
+
+
+class ContourComparisonTests(CalibrationViewerCase):
+    def test_linked_cameras_and_independent_bookmarks(self):
+        with self.calibration_page((40, 0, 0)) as page:
+            exercise_comparison(page, "0.3", "0.7")

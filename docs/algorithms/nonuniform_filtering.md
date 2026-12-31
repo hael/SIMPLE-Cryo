@@ -133,7 +133,13 @@ samples the local cutoff in Å. Blue marks the lower end of the colour range
 **High** to use the same colour scale across maps. The legend stays fixed as
 you change contour or rotate, and is included in exported images.
 
-To compare density levels from the same view, adjust the contour and use **Undo
+Choose **Compare contours** to open the same reconstruction in two panes.
+Use the main contour and bookmark controls for the left pane and the controls
+above the right pane for its surface. When available, the right pane starts
+with a different saved contour. Rotate, pan, or zoom in either pane to move
+both cameras together. Click **Compare contours** again to return to one pane.
+
+To revisit density levels in one pane, adjust the contour and use **Undo
 contour** and **Redo contour**. Releasing a slider or committing a numeric edit
 records one level. Selecting a bookmarked level also records an edit. Loading
 another map starts a fresh history. The σ readout shows how many standard
