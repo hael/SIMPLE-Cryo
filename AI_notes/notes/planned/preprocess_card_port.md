@@ -14,9 +14,11 @@ and 13, from a reading of Warp's source (section 10), were tried on the host fir
 defocus surface, by the run of [joint fits and the warp's read](../rejected/preprocess_joint_fits.md). It kept
 none of the three, and the maintainer closed them on 2026-12-31 ("Drop all three", the warp keeps its bilinear
 read; "lets get this one the card instead"): Phases 1 and 2 port the host's method as it is. Questions of
-method are no part of this plan: the two that a reading of MotionCor3 left have
-[their own plan](patch_search_after_motioncor3.md), one host run that comes before this one ("Both in one
-run", 2026-12-31), and what it keeps is what Phase 1 ports. Nothing is started.
+method are no part of this plan: the two that a reading of MotionCor3 left had
+[their own plan](patch_search_after_motioncor3.md) and one host run ("Both in one run", 2026-12-31), which
+took both changes out by their gates; the maintainer ruled the same day that the continuous patch search
+stays. Phase 1 ports the patch search as it is: both stages on every patch, every frame a measurement.
+Nothing is started.
 
 ## 1. Why
 
@@ -510,8 +512,8 @@ What Warp does that this code does not:
      own, at the micrograph's angle and phase, and regressed a 10-term polynomial on each: the same contrast
      as in item 1, and each patch had its own size of astigmatism. Ruled 2026-12-31 ("We should not be
      fitting astigmatism individually for each CTF patch"): a patch fits its mean defocus alone, and one
-     polynomial of the mean carries the micrograph's astigmatism. The change is made and tested, and goes
-     in as Part 0 of [the host run](patch_search_after_motioncor3.md) that comes before this one.
+     polynomial of the mean carries the micrograph's astigmatism. The change was kept as Part 0 of
+     [the host run](patch_search_after_motioncor3.md) that came before this one.
    - *Thickness.* The rings are multiplied by sinc(πλq²t) for a slab of thickness t, which the fit estimates.
      The first zero is at q = 1/√(λt): inside a band that ends at 5 Å only for ice thicker than about 1000 Å
      (200 kV) to 1270 Å (300 kV).
