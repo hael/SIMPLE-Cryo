@@ -69,6 +69,7 @@ function onOverlay(ctx) {
 }
 proto.clearRect = function(...args) {
     if (onOverlay(this)) {
+        window.lastRulerDraw = null;
         this.rulerPoints = [];
         window.drawnRulerLines = 0;
     }
@@ -93,10 +94,8 @@ proto.fillText = function(text, ...args) {
 
 
 class CalibrationViewerCase(StaticLiveServerTestCase):
-    def calibration_job(self, workspace, number, offset, with_resolution=False):
-        job_dir = Path(workspace.proj.dirc) / workspace.dirc / f"{number}_solve3D"
-        job_dir.mkdir(parents=True)
-        path = job_dir / "rec_final_state01.mrc"
+    def calibration_state(self, job_dir, state, offset, with_resolution=False):
+        path = job_dir / f"rec_final_state{state:02d}.mrc"
         data = np.zeros((96, 96, 96), dtype=np.float32)
         for sign in (-1, 1):
             x, y, z = (48 + sign * delta // 2 for delta in offset)
@@ -113,22 +112,29 @@ class CalibrationViewerCase(StaticLiveServerTestCase):
             mrc.set_data(data)
             mrc.voxel_size = (2.0, 1.5, 1.0)
             mrc.update_header_stats()
-        state = dict(state=1, box=96, smpd=2.0, volpath=str(path), volpath_min=0, volpath_max=1)
+        return dict(state=state, box=96, smpd=2.0, volpath=str(path), volpath_min=0, volpath_max=1)
+
+    def calibration_job(self, workspace, number, offset, with_resolution=False, second_state=None):
+        job_dir = Path(workspace.proj.dirc) / workspace.dirc / f"{number}_solve3D"
+        job_dir.mkdir(parents=True)
+        states = [self.calibration_state(job_dir, 1, offset, with_resolution)]
+        if second_state is not None:
+            states.append(self.calibration_state(job_dir, 2, second_state))
         return JobModel.objects.create(
             name="Ruler calibration", dset=workspace, disp=number, dirc=job_dir.name,
             prog="solve3D", pckg="simple", status="finished", cdat=now(),
-            master_stats={"project_metadata": {"cls3D": {"final": [state]}}},
+            master_stats={"project_metadata": {"cls3D": {"final": states}}},
         )
 
     @contextmanager
-    def calibration_page(self, offset, with_resolution=False, other_offset=None):
+    def calibration_page(self, offset, with_resolution=False, other_offset=None, second_state=None):
         with tempfile.TemporaryDirectory() as directory:
             project = ProjectModel.objects.create(name="Calibration", dirc=directory, date=now())
             user = get_user_model().objects.create_user(username="ruler-test")
             workspace = WorkspaceModel.objects.create(
                 name="Calibration", proj=project, user=user.username, dirc="workspace"
             )
-            job = self.calibration_job(workspace, 1, offset, with_resolution)
+            job = self.calibration_job(workspace, 1, offset, with_resolution, second_state)
             if other_offset is not None:
                 other = self.calibration_job(workspace, 2, other_offset)
                 self.other_job_url = f"{self.live_server_url}/viewbatch/{other.pk}?volume_viewer=1"
@@ -161,6 +167,9 @@ class VolumeRulerTests(CalibrationViewerCase):
         page.locator("[data-panel-target=volume3D]").click()
         expect(page.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
         page.get_by_text("Display, measure & export", exact=True).click()
+        self.measure_open_map(page, expected, view, rotated_view, horizontal)
+
+    def measure_open_map(self, page, expected, view, rotated_view, horizontal):
         page.locator("[data-volume-isovalue-text]").fill("0.5")
         page.locator("[data-tool=projection]").select_option("Orthographic")
         page.locator("[data-volume-axis]").select_option(view)
@@ -180,7 +189,7 @@ class VolumeRulerTests(CalibrationViewerCase):
         page.locator("[data-tool=measure]").uncheck()
         # Use a camera preset to exercise a repeatable rotation on software GPU runners.
         page.locator("[data-volume-axis]").select_option(rotated_view)
-        page.wait_for_function("""old => window.lastRulerDraw.points.every(
+        page.wait_for_function("""old => window.lastRulerDraw?.points.every(
             ([x,y], i) => Math.hypot(x-old[i][0], y-old[i][1]) > 3)""", arg=before["points"])
         self.assertEqual(page.evaluate("window.lastRulerDraw.text"), label)
         expect(output).to_have_text(label)
@@ -279,3 +288,31 @@ class VolumeRulerTests(CalibrationViewerCase):
             expect(rows).to_have_count(0)
             reopen(other_url, [other_row])
             reopen(first_url, [])
+
+    def test_saved_rulers_follow_state_switches_within_one_job(self):
+        with self.calibration_page((40, 0, 0), second_state=(0, 40, 0)) as page:
+            rows = page.locator("[data-tool=measurement-rows] tr")
+
+            def switch_to(state, expected_rows):
+                page.locator(f'[data-state-selector="{state}"]:visible').click()
+                selected = page.locator("[data-volume-source] option:checked")
+                expect(selected).to_have_attribute("data-volume-state", str(state))
+                expect(page.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
+                expect(rows).to_have_count(len(expected_rows))
+                self.assertEqual(rows.all_inner_texts(), expected_rows)
+                page.wait_for_function("n => window.drawnRulerLines === n", arg=len(expected_rows))
+                if expected_rows:
+                    label = rows.first.locator("[data-tool=distances]").inner_text()
+                    page.wait_for_function("t => window.lastRulerDraw?.text === t", arg=label)
+
+            self.measure(page, 80, "+Z", "−Z", horizontal=True)
+            first_row = rows.first.inner_text()
+            switch_to(2, [])
+            self.measure_open_map(page, 60, "+Z", "+Y", horizontal=False)
+            second_row = rows.first.inner_text()
+            switch_to(1, [first_row])
+            switch_to(2, [second_row])
+            page.get_by_role("button", name="Delete measurement 1", exact=True).click()
+            expect(rows).to_have_count(0)
+            switch_to(1, [first_row])
+            switch_to(2, [])
