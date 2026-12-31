@@ -330,6 +330,67 @@ function initializeVolumeDisplay(root, viewer, resetView) {
     function distance([a, b]) {
         return Math.hypot(...a.map((v, i) => v - b[i])).toFixed(2);
     }
+    let nextMeasurementId = 1;
+    function addMeasurement(pair) {
+        measurements.push(pair);
+        const id = nextMeasurementId++;
+        const row = control("measurement-rows").insertRow();
+        const heading = document.createElement("th");
+        heading.scope = "row";
+        heading.textContent = String(id);
+        row.appendChild(heading);
+        const length = distance(pair);
+        const cell = row.insertCell();
+        cell.dataset.tool = "distances";
+        cell.textContent = length + " Å";
+        const [start, end] = pair.map(point => point.map(value => value.toFixed(2)));
+        row.insertCell().textContent = start.join(", ");
+        row.insertCell().textContent = end.join(", ");
+        const actions = row.insertCell();
+        const button = (label, handler) => {
+            const el = document.createElement("button");
+            el.type = "button";
+            el.textContent = label;
+            el.setAttribute("aria-label", label + " measurement " + id);
+            el.onclick = handler;
+            actions.appendChild(el);
+        };
+        button("Copy", async () => {
+            const header = ["Distance (Å)", "Start X (Å)", "Start Y (Å)", "Start Z (Å)",
+                "End X (Å)", "End Y (Å)", "End Z (Å)"];
+            const text = header.join("\t") + "\n" + [length, ...start, ...end].join("\t");
+            try {
+                if (navigator.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(text);
+                } else {
+                    // NICE can also run on HTTP on a laboratory network.
+                    const field = document.createElement("textarea");
+                    field.value = text;
+                    field.style.cssText = "position:fixed;left:-9999px";
+                    actions.appendChild(field);
+                    try {
+                        field.select();
+                        if (!document.execCommand("copy")) throw Error("Clipboard unavailable");
+                    } finally {
+                        field.remove();
+                    }
+                }
+                report("Copied measurement " + id + ".");
+            } catch {
+                report("Clipboard unavailable. Select the row values to copy them.");
+            }
+        });
+        actions.appendChild(document.createTextNode(" · "));
+        button("Delete", () => {
+            measurements.splice(measurements.indexOf(pair), 1);
+            row.remove();
+            control("measurement-list").hidden = measurements.length === 0;
+            redraw();
+            scene.requestDraw();
+            report("Deleted measurement " + id + ".");
+        });
+        control("measurement-list").hidden = false;
+    }
     const frame = scene.didDraw.subscribe(redraw);
     const clicks = scene.interaction.click.subscribe(
         ({ position, current: loci }) => {
@@ -345,11 +406,8 @@ function initializeVolumeDisplay(root, viewer, resetView) {
             )
                 return;
             if (firstPoint) {
-                measurements.push([firstPoint, [...position]]);
+                addMeasurement([firstPoint, [...position]]);
                 firstPoint = null;
-                control("distances").textContent = measurements
-                    .map((pair) => distance(pair) + " Å")
-                    .join(" · ");
             } else firstPoint = [...position];
             redraw();
         },
@@ -357,7 +415,9 @@ function initializeVolumeDisplay(root, viewer, resetView) {
     function resetMeasurements() {
         measurements.length = 0;
         firstPoint = null;
-        control("distances").textContent = "";
+        control("measurement-rows").replaceChildren();
+        control("measurement-list").hidden = true;
+        nextMeasurementId = 1;
         redraw();
     }
     function updateAvailability() {

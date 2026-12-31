@@ -54,8 +54,17 @@
             <button type="button" data-tool="spin" aria-pressed="false">Rotate</button>
             <button type="button" data-tool="png">Save PNG</button>
             <button type="button" data-tool="video">Record turntable</button>
-            <output data-tool="distances"></output>
             <span role="status" data-tool="status"></span>
+        </div>
+        <div data-tool="measurement-list" hidden style="max-height:8rem;overflow:auto">
+            <table aria-label="Surface measurements" style="border-spacing:.75rem .25rem;border-collapse:separate;text-align:left;font-variant-numeric:tabular-nums">
+                <thead><tr>
+                    <th scope="col">Measurement</th><th scope="col">Distance (Å)</th>
+                    <th scope="col">Start (X, Y, Z · Å)</th><th scope="col">End (X, Y, Z · Å)</th>
+                    <th scope="col">Actions</th>
+                </tr></thead>
+                <tbody data-tool="measurement-rows"></tbody>
+            </table>
         </div>
     </details>
 </fieldset>

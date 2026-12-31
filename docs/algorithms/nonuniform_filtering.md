@@ -140,6 +140,12 @@ another map starts a fresh history. The σ readout shows how many standard
 deviations the selected contour lies above or below the mean of all finite voxels
 in the original density map. A constant map has no defined σ readout.
 
+With the ruler active, pick two surface points to add a measurement. Each row
+shows the distance and the start and end coordinates (X, Y, Z), all in Å.
+**Copy** copies that row as tab-separated values with column headings, ready to
+paste into a spreadsheet. **Delete** removes the row and its line from the map.
+Rotating the map preserves the measurements. Loading another map clears them.
+
 ### Softening the cutoff outside the molecule
 
 With `filt_mode=nonuniform` or `nonuniform_lpset`, `automsk=density` uses

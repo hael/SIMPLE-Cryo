@@ -31,7 +31,8 @@ def landmark_centers(canvas, horizontal):
     deadline = time.monotonic() + 15
     previous = None
     while time.monotonic() < deadline:
-        rgb = np.asarray(Image.open(io.BytesIO(canvas.screenshot())).convert("RGB"))
+        screenshot = canvas.screenshot(style="[data-volume-viewport] > canvas { visibility: hidden !important; }")
+        rgb = np.asarray(Image.open(io.BytesIO(screenshot)).convert("RGB"))
         height, width = rgb.shape[:2]
         # Exclude the toolbars on the edges. The fixture has an otherwise white background.
         y, x = np.where(rgb.max(axis=2) < 225)
@@ -181,3 +182,49 @@ class VolumeRulerTests(CalibrationViewerCase):
 
     def test_xyz_diagonal(self):
         self.check_ruler((24, 24, 32), math.sqrt(48**2 + 36**2 + 32**2), "+Z", "+X")
+
+    def test_measurement_rows_copy_and_delete(self):
+        with self.calibration_page((40, 0, 0)) as page:
+            page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=self.live_server_url)
+            page.locator("[data-panel-target=volume3D]").click()
+            expect(page.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
+            page.get_by_text("Display, measure & export", exact=True).click()
+            page.locator("[data-volume-isovalue-text]").fill("0.5")
+            page.locator("[data-tool=projection]").select_option("Orthographic")
+            page.locator("[data-volume-axis]").select_option("+Z")
+            page.locator("[data-tool=measure]").check()
+            canvas = page.locator("[data-volume-molstar] canvas").first
+            rows = page.locator("[data-tool=measurement-rows] tr")
+            for index in (0, 1):
+                points = landmark_centers(canvas, horizontal=True)
+                box = canvas.bounding_box()
+                # Shift the second endpoint slightly for a distinguishable second ruler.
+                for j, (x, y) in enumerate(points):
+                    page.mouse.click(box["x"] + x - 6*index*j, box["y"] + y)
+                expect(rows).to_have_count(index + 1)
+            saved_row = rows.nth(1).inner_text()
+            saved_distance = rows.nth(1).locator("[data-tool=distances]").inner_text()
+            self.assertNotEqual(rows.first.locator("[data-tool=distances]").inner_text(), saved_distance)
+            for index in (0, 1):
+                row = rows.nth(index)
+                cells = row.locator("td")
+                length = float(cells.nth(0).inner_text().split()[0])
+                start, end = [[float(v) for v in cells.nth(j).inner_text().split(", ")] for j in (1, 2)]
+                self.assertAlmostEqual(length, math.dist(start, end), delta=0.025)
+                if index == 0:
+                    # Known centers of the +Z faces on a (2, 1.5, 1) Å grid.
+                    np.testing.assert_allclose(start, [56, 72, 52.5], atol=0.6)
+                    np.testing.assert_allclose(end, [136, 72, 52.5], atol=0.6)
+                row.get_by_role("button", name=f"Copy measurement {index + 1}").click()
+                expect(page.locator("[data-tool=status]")).to_have_text(f"Copied measurement {index + 1}.")
+                header, data = page.evaluate("navigator.clipboard.readText()").splitlines()
+                self.assertEqual(header.split("\t"), ["Distance (Å)", "Start X (Å)", "Start Y (Å)",
+                                                     "Start Z (Å)", "End X (Å)", "End Y (Å)", "End Z (Å)"])
+                self.assertEqual([float(v) for v in data.split("\t")], [length, *start, *end])
+            page.get_by_role("button", name="Delete measurement 1").click()
+            expect(rows).to_have_count(1)
+            self.assertEqual(rows.first.inner_text(), saved_row)
+            page.wait_for_function("label => window.lastRulerDraw?.text === label", arg=saved_distance)
+            page.get_by_role("button", name="Delete measurement 2").click()
+            expect(rows).to_have_count(0)
+            expect(page.get_by_role("table", name="Surface measurements")).to_be_hidden()
