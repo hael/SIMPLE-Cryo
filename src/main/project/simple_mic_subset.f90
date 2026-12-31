@@ -10,7 +10,7 @@ use simple_eo_partition,           only: eo_partition_status, EO_COMPLETE
 use simple_srch_sort_loc,          only: hpsort
 implicit none
 private
-public :: build_mic_support, rank_mic_support, select_mic_support, apply_mic_subset
+public :: build_mic_support, select_mic_support, apply_mic_subset
 
 contains
 
@@ -141,7 +141,11 @@ contains
             eligible(i) = .true.
             particle_mic(i) = m
             populations(m) = populations(m) + 1
-            support(b,m) = support(b,m) + real(weight,dp)
+            if( coverage .and. score_key /= 'none' )then
+                support(b,m) = support(b,m) + real(weight,dp)/(1._dp+real(weight,dp))
+            else
+                support(b,m) = support(b,m) + 1._dp
+            endif
         enddo
         call orientation%kill
         call directions%kill
@@ -149,116 +153,13 @@ contains
         status = 0
     end subroutine build_mic_support
 
-    ! Reads project metadata; runs the unchanged particle engine on isolated half-specific candidate copies.
-    subroutine rank_mic_support(project, nselect, nspace, pgrp, score_key, state, populations, eligible, &
-        particle_mic, support, particle_target, status, message)
-        use simple_ptcl_subset, only: select_ptcl_subset
-        class(sp_project), intent(inout) :: project
-        integer,           intent(in)    :: nselect, nspace, state
-        character(len=*),  intent(in)    :: pgrp, score_key
-        integer,           intent(in)    :: populations(:), particle_mic(:)
-        logical,           intent(in)    :: eligible(:)
-        real(dp),          intent(inout) :: support(:,:)
-        integer,           intent(out)   :: particle_target, status
-        character(len=*),  intent(out)   :: message
-        class(sp_project), allocatable :: candidates
-        class(oris),       allocatable :: directions
-        logical,           allocatable :: selected(:), recommended(:)
-        type(sym)        :: symmetry
-        type(ori)        :: orientation
-        character(len=9) :: engine_score
-        integer          :: np, ncandidates, i, half, cell, half_pop(0:1), requests(0:1)
-        real             :: weight
-        status = 1
-        particle_target = 0
-        message = ''
-        np = project%os_ptcl3D%get_noris()
-        ncandidates = count(populations>0)
-        if( nselect < 1 .or. nselect > ncandidates )then
-            message = 'nmics exceeds eligible micrographs or is not positive'; return
-        endif
-        if( size(eligible) /= np .or. size(particle_mic) /= np .or. size(support,2) /= size(populations) )then
-            message = 'inconsistent micrograph candidate arrays'; return
-        endif
-        allocate(candidates,directions)
-        if( nspace < 2 .or. mod(nspace,2) /= 0 )then
-            message = 'coverage requires a positive even nspace'; return
-        endif
-        if( .not.is_valid_pointgroup(pgrp) )then
-            message = 'invalid point-group symmetry'; return
-        endif
-        if( eo_partition_status(project,message) /= EO_COMPLETE ) return
-        call symmetry%new(pgrp)
-        call directions%new(nspace,is_ptcl=.false.)
-        call symmetry%build_refspiral(directions)
-        if( size(support,1) /= 2*directions%get_noris() )then
-            message = 'inconsistent micrograph direction/half cells'; return
-        endif
-        half_pop = 0
-        do i = 1,np
-            if( .not.eligible(i) ) cycle
-            if( particle_mic(i) < 1 .or. particle_mic(i) > size(populations) )then
-                message = 'invalid eligible particle micrograph mapping'; return
-            endif
-            half = project%os_ptcl3D%get_eo(i)
-            if( half < 0 .or. half > 1 )then
-                message = 'invalid eligible particle half'; return
-            endif
-            half_pop(half) = half_pop(half)+1
-        enddo
-        particle_target = max(count(half_pop>0),nint(real(count(eligible),dp)*real(nselect,dp)/real(ncandidates,dp)))
-        requests(0) = min(half_pop(0),(particle_target+1)/2)
-        requests(1) = min(half_pop(1),particle_target-requests(0))
-        requests(0) = min(half_pop(0),particle_target-requests(1))
-        candidates%os_stk = project%os_stk
-        candidates%os_ptcl2D = project%os_ptcl2D
-        candidates%os_ptcl3D = project%os_ptcl3D
-        engine_score = score_key
-        if( score_key == 'none' )then
-            engine_score = 'corr'
-            call candidates%os_ptcl3D%set_all2single('corr',1.)
-        endif
-        allocate(recommended(np),source=.false.)
-        do half = 0,1
-            if( requests(half) == 0 ) cycle
-            do i = 1,np
-                call candidates%os_ptcl2D%set_state(i,0)
-                call candidates%os_ptcl3D%set_state(i,0)
-                if( .not.eligible(i) ) cycle
-                if( project%os_ptcl3D%get_eo(i) /= half ) cycle
-                call candidates%os_ptcl2D%set_state(i,project%os_ptcl2D%get_state(i))
-                call candidates%os_ptcl3D%set_state(i,state)
-            enddo
-            call select_ptcl_subset(candidates,requests(half),nspace,pgrp,trim(engine_score),state, &
-                selected,status,message,rebalance_eo=.false.)
-            if( status /= 0 ) exit
-            recommended = recommended .or. selected
-        enddo
-        if( status == 0 )then
-            support = 0._dp
-            do i = 1,np
-                if( .not.recommended(i) ) cycle
-                weight = 1.
-                if( score_key /= 'none' ) weight = project%os_ptcl3D%get(i,score_key)
-                call project%os_ptcl3D%get_ori(i,orientation)
-                cell = 2*(symmetry%find_closest_proj(directions,orientation)-1) + &
-                    project%os_ptcl3D%get_eo(i) + 1
-                support(cell,particle_mic(i)) = support(cell,particle_mic(i)) + real(weight,dp)
-            enddo
-        endif
-        call orientation%kill
-        call candidates%kill
-        call directions%kill
-        call symmetry%kill
-    end subroutine rank_mic_support
-
     pure real(dp) function mic_subset_objective(total, scale) result(value)
         real(dp), intent(in) :: total(:), scale
         value = sum(log(1._dp + total/scale))
     end function mic_subset_objective
 
     subroutine select_mic_support(support, nselect, count_only, max_nodes, chosen, value, upper_bound, &
-        proven, nodes, status, candidate_mask)
+        proven, nodes, status)
         real(dp),             intent(in)  :: support(:,:)
         integer,              intent(in)  :: nselect, max_nodes
         logical,              intent(in)  :: count_only
@@ -266,23 +167,19 @@ contains
         real(dp),             intent(out) :: value, upper_bound
         logical,              intent(out) :: proven
         integer,              intent(out) :: nodes, status
-        logical, optional,    intent(in)  :: candidate_mask(:)
         integer,  allocatable :: indices(:), selected(:), best(:)
         real(dp), allocatable :: h(:,:), suffix(:,:), largest(:,:), total(:), masses(:)
         real(dp) :: scale, gain, best_gain, tolerance
-        integer  :: n, nc, m, k, pick
+        integer  :: n, nc, m, k, pick, slot
+        logical, allocatable :: in_subset(:)
+        real(dp) :: tree_size
         logical  :: limited
         allocate(chosen(size(support,2)), source=.false.)
         value = 0._dp; upper_bound = 0._dp; proven = .false.; nodes = 0; status = 1
         if( nselect < 1 .or. max_nodes < 1 .or. size(support,1) < 1 ) return
         if( .not.all(ieee_is_finite(support)) ) return
         if( any(support < 0._dp) ) return
-        if( present(candidate_mask) )then
-            if( size(candidate_mask) /= size(support,2) ) return
-            indices = pack([(m,m=1,size(support,2))],candidate_mask)
-        else
-            indices = pack([(m,m=1,size(support,2))],sum(support,dim=1)>0._dp)
-        endif
+        indices = pack([(m,m=1,size(support,2))],sum(support,dim=1)>0._dp)
         n = size(indices)
         if( nselect > n ) return
         masses = sum(support,dim=1)
@@ -296,26 +193,68 @@ contains
         h = support(:,indices)
         scale = max(tiny(1._dp), sum(h)*real(nselect,dp)/real(n,dp)/real(nc,dp))
         allocate(total(nc), source=0._dp)
+        if( n == nselect )then
+            chosen(indices) = .true.
+            value = mic_subset_objective(sum(h,dim=2),scale)
+            upper_bound = value; proven = .true.; status = 0
+            return
+        endif
         allocate(selected(nselect), best(nselect), source=0)
+        allocate(in_subset(n),source=.false.)
         do k = 1,nselect
             pick = 0; best_gain = -huge(1._dp)
             do m = 1,n
-                if( any(best == m) ) cycle
+                if( in_subset(m) ) cycle
                 gain = mic_subset_objective(total+h(:,m),scale)
                 if( gain > best_gain )then
                     best_gain = gain; pick = m
                 endif
             enddo
-            best(k) = pick; total = total+h(:,pick)
+            best(k) = pick; total = total+h(:,pick); in_subset(pick) = .true.
         enddo
         value = mic_subset_objective(total,scale)
+        upper_bound = mic_subset_objective(min(sum(h,dim=2),real(nselect,dp)*maxval(h,dim=2)),scale)
+        tolerance = 1.e-12_dp*max(1._dp,upper_bound)
+        ! An unpruned fixed-size search visits at most binomial(n+1,nselect) viable prefixes.
+        tree_size = 1._dp
+        do k = 1,min(nselect,n-nselect+1)
+            tree_size = tree_size*(real(n,dp)+2._dp-real(k,dp))/real(k,dp)
+            if( tree_size > real(max_nodes,dp)+0.5_dp ) exit
+        enddo
+        if( tree_size > real(max_nodes,dp)+0.5_dp )then
+            ! First improving exchange in deterministic order. Each trial spends one search node.
+            do while( nodes < max_nodes .and. value+tolerance < upper_bound )
+                pick = 0
+                swaps: do slot = 1,nselect
+                    do m = 1,n
+                        if( in_subset(m) ) cycle
+                        nodes = nodes+1
+                        gain = mic_subset_objective(max(0._dp,total-h(:,best(slot)))+h(:,m),scale)
+                        if( gain > value+tolerance )then
+                            pick = m
+                            exit swaps
+                        endif
+                        if( nodes == max_nodes ) exit swaps
+                    enddo
+                enddo swaps
+                if( pick == 0 ) exit
+                in_subset(best(slot)) = .false.
+                best(slot) = pick
+                in_subset(pick) = .true.
+                total = sum(h(:,best),dim=2)
+                value = mic_subset_objective(total,scale)
+            enddo
+            chosen(indices(best)) = .true.
+            proven = value+tolerance >= upper_bound
+            if( proven ) upper_bound = value
+            status = 0
+            return
+        endif
         allocate(suffix(nc,n+1), largest(nc,n+1), source=0._dp)
         do m = n,1,-1
             suffix(:,m) = suffix(:,m+1)+h(:,m)
             largest(:,m) = max(largest(:,m+1),h(:,m))
         enddo
-        upper_bound = mic_subset_objective(min(suffix(:,1),real(nselect,dp)*largest(:,1)),scale)
-        tolerance = 1.e-12_dp*max(1._dp,upper_bound)
         limited = .false.
         total = 0._dp
         call search(1,0)

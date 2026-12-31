@@ -654,8 +654,7 @@ contains
         call select_micrographs%new('select_micrographs', &
             'Select a micrograph subset from an existing project', &
             'Select exactly nmics micrographs into a separate project, retaining eligible particles in state. '// &
-            'quality_coverage calls the particle selector within each existing half using a target derived from nmics. '// &
-            'It balances support from those recommendations across symmetry-aware viewing bins and particle halves. '// &
+            'quality_coverage balances all eligible particles across symmetry-aware viewing directions and existing halves. '// &
             'particles exactly maximizes active particle count. Search limits are reported; image stacks and input stay unchanged.', &
             'simple_exec',.true.,visibility=UI_VIS_ADVANCED,display_name='Select Micrograph Subset')
         call select_micrographs%add_input(UI_FILE,projfile,visibility=UI_VIS_STANDARD)
@@ -666,7 +665,7 @@ contains
             'quality_coverage uses angular support; particles maximizes eligible particle count','',.false.,'quality_coverage', &
             choices=ui_choices([character(len=16) :: 'quality_coverage','particles']),visibility=UI_VIS_STANDARD)
         call select_micrographs%add_input(UI_PARM,'subset_score','multi','Particle score', &
-            'Existing positive finite score used as support; none gives unit support. Scores are not calibrated probabilities.', &
+            'Positive finite scores contribute score/(1+score); none gives unit support.', &
             '',.false.,'corr',choices=ui_choices([character(len=9) :: 'corr','corr_cart','none']),visibility=UI_VIS_ADVANCED)
         call select_micrographs%add_input(UI_PARM,'state','num','Target structural state', &
             'Keep eligible particles of this state only','positive integer',.false.,1.,visibility=UI_VIS_STANDARD)
@@ -677,10 +676,10 @@ contains
             'Point-group symmetry used for viewing-direction coverage','e.g. c1',.false.,'c1', &
             visibility=UI_VIS_ADVANCED,preserve_default=.true.)
         call select_micrographs%add_input(UI_PARM,'subset_max_nodes','num','Search node budget', &
-            'Global search budget; reaching it returns a reported unproven incumbent','positive integer',.false.,100000., &
+            'Budget for exact search nodes or local swap trials','positive integer',.false.,100000., &
             visibility=UI_VIS_ADVANCED)
         call select_micrographs%add_input(UI_FILE,'outfile','file','Subset project', &
-            'New .simple project; defaults to the input name with _mic_subset appended', &
+            'New .simple project; also writes .micrographs.txt with selected absolute intg paths', &
             'e.g. selected.simple',.false.,'',visibility=UI_VIS_ADVANCED,preserve_default=.true.)
         call add_ui_program('select_micrographs',select_micrographs,prgtab,UI_CATEGORY)
     end subroutine new_select_micrographs

@@ -16,7 +16,7 @@ contains
     subroutine exec_select_micrographs(self, cline)
         use simple_parameters, only: parameters
         use simple_sp_project, only: sp_project
-        use simple_mic_subset, only: build_mic_support, rank_mic_support, select_mic_support, apply_mic_subset
+        use simple_mic_subset, only: build_mic_support, select_mic_support, apply_mic_subset
         use simple_defs,       only: dp, logfhandle
         use simple_string,     only: string
         use simple_error,      only: simple_exception
@@ -32,9 +32,9 @@ contains
         integer,           allocatable :: populations(:), particle_mic(:)
         logical,           allocatable :: eligible(:), chosen(:)
         character(len=:),  allocatable :: source_name
-        type(string)       :: output, mic_report, coverage_report, name, source_dir
+        type(string)       :: output, mic_report, coverage_report, mic_list, name, source_dir
         character(len=512) :: message
-        integer            :: status, nodes, i, unit, bin, half, particle_target
+        integer            :: status, nodes, i, unit, bin, half
         real(dp)           :: value, upper_bound, scale
         logical            :: proven, output_supplied
         output_supplied = cline%defined('outfile')
@@ -62,25 +62,39 @@ contains
         endif
         mic_report = output//'.micrographs.csv'
         coverage_report = output//'.coverage.csv'
-        if( file_exists(output) .or. file_exists(mic_report) .or. file_exists(coverage_report) )then
+        mic_list = output//'.micrographs.txt'
+        if( file_exists(output) .or. file_exists(mic_report) .or. file_exists(coverage_report) .or. &
+            file_exists(mic_list) )then
             call simple_exception('subset output or report already exists; choose a new outfile', __FILENAME__, __LINE__)
         endif
         call project%read(params%projfile)
         call build_mic_support(project,trim(params%subset_mode),trim(params%subset_score),params%state, &
              params%nspace,trim(params%pgrp),support,populations,eligible,particle_mic,status,message,bin_eulers)
         if( status /= 0 ) call simple_exception(trim(message), __FILENAME__, __LINE__)
-        particle_target = 0
-        if( trim(params%subset_mode) == 'quality_coverage' )then
-            call rank_mic_support(project,params%nmics,params%nspace,trim(params%pgrp),trim(params%subset_score), &
-                params%state,populations,eligible,particle_mic,support,particle_target,status,message)
-            if( status /= 0 ) call simple_exception(trim(message), __FILENAME__, __LINE__)
-            write(logfhandle,'(A,I0)') '>>> DERIVED BALANCED PARTICLE TARGET: ',particle_target
-        endif
         call select_mic_support(support,params%nmics,trim(params%subset_mode)=='particles', &
-             params%subset_max_nodes,chosen,value,upper_bound,proven,nodes,status,candidate_mask=populations>0)
+             params%subset_max_nodes,chosen,value,upper_bound,proven,nodes,status)
         if( status /= 0 )then
             call simple_exception('nmics exceeds eligible micrographs or selection inputs are invalid', __FILENAME__, __LINE__)
         endif
+        source_dir = stemname(simple_abspath(params%projfile))
+        call absolute_data_paths(project%os_stk,source_dir)
+        call absolute_data_paths(project%os_mic,source_dir)
+        do i = 1,size(chosen)
+            if( .not.chosen(i) ) cycle
+            if( .not.project%os_mic%isthere(i,'intg') )then
+                call simple_exception('selected micrograph lacks an intg path for the path list', __FILENAME__, __LINE__)
+            endif
+            name = project%os_mic%get_str(i,'intg')
+            if( name%strlen_trim() == 0 )then
+                call simple_exception('selected micrograph has an empty intg path for the path list', __FILENAME__, __LINE__)
+            endif
+            if( name%to_char([1,1]) /= '/' )then
+                call simple_exception('selected micrograph intg path is not absolute', __FILENAME__, __LINE__)
+            endif
+            if( index(name%to_char(),char(10)) > 0 .or. index(name%to_char(),char(13)) > 0 )then
+                call simple_exception('selected micrograph intg path contains a line break', __FILENAME__, __LINE__)
+            endif
+        enddo
         before = sum(support,dim=2)
         after = matmul(support,merge(1._dp,0._dp,chosen))
         scale = 1._dp
@@ -93,7 +107,7 @@ contains
         write(unit,'(A,A)') '# subset_score=',trim(params%subset_score)
         write(unit,'(A,I0)') '# state=',params%state
         write(unit,'(A,A)') '# pgrp=',trim(params%pgrp)
-        write(unit,'(A,I0)') '# derived_particle_target=',particle_target
+        write(unit,'(A)') '# support_method=all_eligible'
         write(unit,'(A,ES24.16)') '# support_scale=',scale
         write(unit,'(A,L1)') '# proven_optimal=',proven
         write(unit,'(A,I0)') '# search_nodes=',nodes
@@ -117,17 +131,23 @@ contains
                 bin_eulers(1,bin),',',bin_eulers(2,bin),',',before(i),',',after(i)
         enddo
         call fclose(unit)
-        source_dir = stemname(simple_abspath(params%projfile))
-        call absolute_data_paths(project%os_stk,source_dir)
-        call absolute_data_paths(project%os_mic,source_dir)
+        call fopen(unit,mic_list,status='new',action='write')
+        do i = 1,size(chosen)
+            if( .not.chosen(i) ) cycle
+            name = project%os_mic%get_str(i,'intg')
+            write(unit,'(A)') trim(name%to_char())
+        enddo
+        call fclose(unit)
         call apply_mic_subset(project,chosen,eligible,particle_mic)
         call project%update_projinfo(output)
         call project%write(output)
+        call cline%set('outfile',output)
         write(logfhandle,'(A,I0,A,I0)') '>>> SELECTED MICROGRAPHS / ELIGIBLE PARTICLES: ', &
             count(chosen),' / ',sum(pack(populations,chosen))
         write(logfhandle,'(A,L1,A,I0)') '>>> PROVEN OBJECTIVE OPTIMUM: ',proven,'; SEARCH NODES: ',nodes
-        if( .not.proven ) write(logfhandle,'(A)') '>>> SEARCH LIMIT: subset is an incumbent, not a proven global optimum'
+        if( .not.proven ) write(logfhandle,'(A)') '>>> HEURISTIC SEARCH: returning the best subset found'
         write(logfhandle,'(A,A)') '>>> SUBSET PROJECT: ',output%to_char()
+        write(logfhandle,'(A,A)') '>>> SELECTED MICROGRAPH PATHS: ',mic_list%to_char()
         call project%kill
         call simple_end('**** SIMPLE_SELECT_MICROGRAPHS NORMAL STOP ****')
     end subroutine exec_select_micrographs

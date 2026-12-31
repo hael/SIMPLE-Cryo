@@ -107,7 +107,8 @@ contains
         if( name%has_substr('report')       ) return
         if( .not. cline%defined('projfile') ) return
         call cline%gen_job_descr(job_descr, name)
-        projfile = cline%get_carg('projfile')  
+        projfile = cline%get_carg('projfile')
+        if( name == 'select_micrographs' ) projfile = cline%get_carg('outfile')
         if( file_exists(projfile) )then
             call spproj%read_non_data_segments(projfile)
             call spproj%append_job_descr2jobproc(job_descr)

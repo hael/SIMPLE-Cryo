@@ -216,12 +216,10 @@ probabilities. `subset_score=none` gives each eligible particle unit support.
 Coverage selection requires updated particles with finite orientations and
 complete existing project half-set provenance. It never creates a new split.
 
-The particle recommendation target is the eligible particle count multiplied
-by $\mathrm{nmics}/\text{eligible micrographs}$, rounded to the nearest integer, with at least
-one recommendation per populated half. The unchanged particle selector ranks
-particles separately within each existing half. Unavailable half quotas are
-redistributed. The derived target appears in the log and micrograph report;
-it does not set the final particle count.
+Every eligible particle contributes to its micrograph's direction and half-set
+support. With a score, the contribution is `score/(1+score)` for a positive,
+finite score. `subset_score=none` contributes one per eligible particle.
+Selection reads the project’s existing particle poses, scores and halves.
 
 The default output is `my_project_mic_subset.simple` beside the input. Use
 `outfile=another_subset.simple` for a different destination. The input and
@@ -230,21 +228,22 @@ particle poses, structural labels and halves; excluded rows are deselected.
 Inherited output products, state weights and registered sigma state are
 cleared, so reconstruct the selected particles before assessing map quality.
 
-The output project has accompanying `.micrographs.csv` and `.coverage.csv`
-reports containing selected micrographs, eligible particle counts, direction
-coordinates and recommendation support before/after selection. `nspace=64` controls the
+The output project has an accompanying `.micrographs.txt` file with one absolute
+path to each selected integrated micrograph per line, in project order. It lists
+processed micrographs rather than raw movie files. The `.micrographs.csv` and `.coverage.csv`
+reports contain selected micrographs, eligible particle counts, direction
+coordinates and eligible-particle support before/after selection. `nspace=64` controls the
 symmetry-aware direction grid and must be even. Set the correct molecular
 symmetry with `pgrp=`.
 
-The optimizer balances quality-weighted engine recommendations across separate
-direction/half cells using a logarithmic objective. All eligible particles in
-selected micrographs are retained, including those outside the recommendations.
-Micrographs with no recommendations can fill unused places to keep exactly
-`nmics`; ties use original micrograph order. It starts with a deterministic greedy subset,
-then searches globally. `subset_max_nodes=100000` limits search work. The log
-and micrograph report explicitly say whether the optimum of this objective
-was proved; otherwise the subset is the best solution found within that
-budget. This score does not guarantee an improved reconstructed volume.
+The optimizer balances the support across separate direction and half cells
+using a logarithmic objective. All eligible particles in selected micrographs
+are retained. It starts with a deterministic greedy subset. When exhaustive
+search fits within `subset_max_nodes`, it can prove the optimum. Otherwise it
+tries improving micrograph exchanges within that node budget and reports the
+best subset found. An unproven result is identified in the log and report.
+This objective does not guarantee an improved reconstructed volume.
+
 This operation uses `mkdir=no`; choose an output path instead of an execution
 directory. Existing output projects or reports are never overwritten.
 
