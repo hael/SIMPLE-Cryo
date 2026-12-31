@@ -77,7 +77,11 @@ contains
     ! needs two at least, and the GUI's status holds MAX_STATES_SOLVE3D_MULTISTATE (20). So is a
     ! given nspace, which the local refinement's reference spiral needs even.
     subroutine set_solve3D_cline( cline )
+        use simple_master_layout, only: plan_in_process
+        use simple_resource_plan, only: check_plan_keys
         class(cmdline), intent(inout) :: cline
+        call check_plan_keys(cline)
+        call plan_in_process(cline)
         call cline%set('oritype', 'mic')
         call cline%set('mkdir',   'yes')
         if( .not. cline%defined('nstates')  ) call cline%set('nstates',  P07_NSTATES)

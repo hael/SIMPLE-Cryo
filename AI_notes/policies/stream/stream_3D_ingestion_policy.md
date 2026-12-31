@@ -166,7 +166,9 @@ completed iteration left it.
 
    **Settings:** the commander checks 2 <= `nstates` <= 20 (the GUI status holds
    `MAX_STATES_SOLVE3D_MULTISTATE`); `nstates` (default `P07_NSTATES`, 3) is the reference
-   volumes' states at most, and the states that hold class averages are kept. The jobs run on
+   volumes' states at most, and the states that hold class averages are kept. For the
+   `solve3D_stream` controller, `nparts=0` selects one local team on the allowed cores when
+   `nthr` is omitted or zero. The jobs keep their independent settings. They run on
    `nparts3D` parts (default 8; a job is distributed only with more than one) and `nthr3D`
    threads (default 8), with the pool's mask diameter; the matching runs in shared memory on
    `nthr3D` threads. Every other setting is a named constant of the stage.

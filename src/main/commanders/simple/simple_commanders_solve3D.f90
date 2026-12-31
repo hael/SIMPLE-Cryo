@@ -2,6 +2,7 @@
 module simple_commanders_solve3D
 use simple_commanders_api
 use simple_solve3D_utils
+use simple_resource_plan,                          only: check_plan_keys
 use simple_final_rec,                              only: calc_final_rec, calc_final_rec_addon
 use simple_external_reference_pose_initialization, only: initialize_poses_against_external_references
 use simple_commanders_project_core,                only: commander_selection
@@ -96,6 +97,7 @@ contains
         real                    :: eo_angdist, eo_state_overlap       ! the last stage's even/odd agreement (-1: not measured)
         real                    :: eo_angdist_same, eo_angdist_median ! the angular distance over the halves in one state
         logical                 :: l_reseed, l_reseeded, l_collapsed
+        call check_plan_keys(cline)
         if( cline%defined('mskfile') ) THROW_HARD(mskfile_program_refusal('solve3D_cavgs', .false., .false.))
         if( cline%defined('part') )then
             THROW_HARD('solve3D_cavgs distributed execution is master-only; remove part from command line')
@@ -598,6 +600,7 @@ contains
         subroutine configure_cavgs_distributed_clines
             integer :: nparts_eff
             if( .not. cline%defined('nparts') ) return
+            if( params%nparts == 0 ) return ! each distributed child plans for its own grid
             nparts_eff = min(params%nparts, max(1, params%nptcls))
             if( nparts_eff < params%nparts )then
                 write(logfhandle,'(A,I0,A,I0)') '>>> REDUCING NPARTS FROM ', params%nparts, &
@@ -719,6 +722,7 @@ contains
         ! the execution environment. A setting of the frozen solution comes
         ! from its manifest; refusal is by key, so an inherited value cannot be
         ! confirmed silently.
+        call check_plan_keys(cline)
         call get_prg_ptr(string('solve3D_addon'), ui_addon)
         if( .not. associated(ui_addon) ) THROW_HARD('the solve3D_addon user interface is not registered')
         keys = cline%get_keys()
@@ -890,7 +894,6 @@ contains
 
     ! for generation of an initial 3d model from particles
     subroutine exec_solve3D( self, cline )
-        use simple_resource_plan, only: check_plan_keys
         use simple_master_layout, only: master_threads
         use simple_mskfile_rules, only: mskfile_program_refusal
         class(commander_solve3D), intent(inout) :: self
@@ -1245,7 +1248,6 @@ contains
         if( cline%defined('nstages') .and. nstages_refine3D >= solve3D_symsrch_stage(l_srch4symaxis) ) l_run_final_rec = .true.
         ! prepare class command lines
         call prep_class_command_lines(params, cline, params%projfile)
-        if( params%nparts == 0 ) call resolve_planned_children()
         ! fall over if there are no particles
         if( spproj%os_ptcl3D%get_noris() < 1 ) THROW_HARD('Particles could not be found in the project')
         ! take care of class-biased particle sampling; without a 2D solution

@@ -25,8 +25,8 @@ simple_exec prg=solve3D \
 | --- | --- | --- |
 | `nsample` | `0` | Number of particles to sample each iteration. |
 | `nstates` | `1` | Number of states. Number of conformational/compositional states to reconstruct. |
-| `nparts` | `1` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
-| `nthr` | `1` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
+| `nparts` | `1` | Number of parts. Use 0 to plan local workers automatically or a positive count to fix the number of parts. |
+| `nthr` | — | Threads per part. Omit or use 0 to divide available cores evenly among local workers. Give a positive count per part on a cluster. |
 | `nthr_ini3D` | `0` | Number of threads for ini3D phase, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
 
 ## Advanced options

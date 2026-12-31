@@ -218,10 +218,16 @@ contains
         call assert_registered_category('flex_pca', 'heterogeneity', 'Heterogeneity Analysis', 65)
         call assert_registered_category('refine3D_states', 'heterogeneity', 'Heterogeneity Analysis', 65)
         call assert_registered_category('refine3D_states_cavgs', 'heterogeneity', 'Heterogeneity Analysis', 65)
-        call assert_registered_required_keys('refine3D', [character(len=7) :: 'pgrp', 'mskdiam'])
-        call assert_registered_required_keys('refine3D_auto', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
-        call assert_registered_required_keys('refine3D_states', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
-        call assert_registered_required_keys('refine3D_states_cavgs', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
+        call assert_3D_layout('solve3D', [character(len=7) :: 'pgrp', 'mskdiam'])
+        call assert_3D_layout('solve3D_cavgs', [character(len=7) :: 'pgrp', 'mskdiam'])
+        call assert_3D_layout('solve3D_addon', [character(len=15) :: 'projfile', 'projfile_frozen'])
+        call assert_3D_layout('solve3D_nano', [character(len=7) :: 'mskdiam'], 'single_exec')
+        call assert_3D_layout('solve3D_stream', [character(len=10) :: 'dir_target'])
+        call assert_3D_layout('refine3D', [character(len=7) :: 'pgrp', 'mskdiam'])
+        call assert_3D_layout('refine3D_nano', [character(len=7) :: 'pgrp', 'mskdiam'], 'single_exec')
+        call assert_3D_layout('refine3D_auto', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
+        call assert_3D_layout('refine3D_states', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
+        call assert_3D_layout('refine3D_states_cavgs', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
         call assert_registered_category('classify3D_refs', 'heterogeneity', 'Heterogeneity Analysis', 65)
         call assert_registered_category('ptcl_consensus', 'heterogeneity', 'Heterogeneity Analysis', 65)
         call assert_registered_required_keys('ptcl_consensus', [character(len=7) :: 'projtab', 'nthr'])
@@ -627,11 +633,22 @@ contains
         endif
     end subroutine assert_registered_test_category
 
+    subroutine assert_3D_layout( name, expected_keys, executable )
+        character(len=*),           intent(in) :: name
+        character(len=*),           intent(in) :: expected_keys(:)
+        character(len=*), optional, intent(in) :: executable
+        call assert_registered_required_keys(name, expected_keys, executable)
+        if( .not. associated(registered_prg) ) return
+        call assert_ui_param(registered_prg%comp_ctrls, 'nparts', name, expected_type='num')
+        call assert_ui_param(registered_prg%comp_ctrls, 'nthr', name, expected_type='num')
+    end subroutine assert_3D_layout
+
     ! a public program's executable and its required keys, in any order (the private worker of the same
     ! name is checked against them)
-    subroutine assert_registered_required_keys( name, expected_keys )
-        character(len=*), intent(in) :: name
-        character(len=*), intent(in) :: expected_keys(:)
+    subroutine assert_registered_required_keys( name, expected_keys, executable )
+        character(len=*),           intent(in) :: name
+        character(len=*),           intent(in) :: expected_keys(:)
+        character(len=*), optional, intent(in) :: executable
         type(string), allocatable :: required_keys(:)
         integer :: i, j, nrequired
         logical :: found
@@ -639,7 +656,11 @@ contains
         call get_prg_ptr(program_name, registered_prg)
         call assert_true(associated(registered_prg), trim(name)//' is registered')
         if( .not. associated(registered_prg) ) return
-        call assert_char('simple_exec', registered_prg%executable%to_char(), trim(name)//' executable')
+        if( present(executable) )then
+            call assert_char(executable, registered_prg%executable%to_char(), trim(name)//' executable')
+        else
+            call assert_char('simple_exec', registered_prg%executable%to_char(), trim(name)//' executable')
+        endif
         nrequired = registered_prg%get_nrequired_keys()
         call assert_int(size(expected_keys), nrequired, trim(name)//' required input count')
         if( nrequired < 1 ) return

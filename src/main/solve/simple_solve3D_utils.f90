@@ -272,6 +272,7 @@ contains
         call cline_reproject%set('oritab',          'final_oris.txt')
         call cline_reproject%set('nstates',           params%nstates)
         call cline_reproject%delete('projfile')
+        if( params%nparts == 0 ) call resolve_planned_children()
     end subroutine prep_class_command_lines
 
     ! Only the shared-memory steps need a team here. Keep the original request for

@@ -546,7 +546,8 @@ cache.
 
 The number of parts and the threads of each part are used as you give them (`nparts`, `nthr`), or estimated. With
 `nparts=0`, `reconstruct3D`, `refine3D`, `refine3D_auto`, `refine3D_states`, `refine3D_states_cavgs`,
-`solve3D`, `refine2D` and `solve2D` estimate the number of parts from the node's memory, on the
+`refine3D_nano`, `solve3D`, `solve3D_cavgs`, `solve3D_addon`, `solve3D_nano`, `refine2D` and
+`solve2D` estimate the number of parts from the node's memory, on the
 route `mlx` names: as
 many parts as the host's memory holds, and under `mlx=yes` or `mlx=auto` as the GPU's memory holds too. All parts of
 a run take one route: under `mlx=auto` it is decided once for the run, and a part that then cannot use the GPU stops
@@ -557,6 +558,9 @@ out and the cores are divided evenly over the parts; cores the division leaves o
 runs at the same speed. `solve2D_chunks` runs no more chunks at once on the GPU than its memory holds, whatever
 `nchunks_in_parallel` asks for. `ncpus` caps the CPU threads of the whole run and `ngpus` the GPUs;
 `simple_exec prg=info_machine ncpus=8 ngpus=0` prints what a run would be allowed.
+
+For `solve3D_stream`, setting `nparts=0` and omitting `nthr` gives the controller one team on
+the available cores. Its jobs still use `nparts3D` and `nthr3D`, which both default to 8.
 
 The GPU route has been measured on Apple silicon only; it is not validated on NVIDIA cards, where `mlx=auto` is not
 recommended yet. To build without it, pass `--exclude-mlx` to the build scripts or `-DUSE_MLX=OFF` to CMake (with

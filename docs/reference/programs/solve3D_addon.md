@@ -9,8 +9,7 @@ It works on a SIMPLE project. Run it in the folder that holds the project file, 
 ```text
 simple_exec prg=solve3D_addon \
   projfile=<file> \
-  projfile_frozen=<file> \
-  nthr=<number>
+  projfile_frozen=<file>
 ```
 
 ## Required inputs
@@ -19,14 +18,14 @@ simple_exec prg=solve3D_addon \
 | --- | --- |
 | `projfile` | Superset project. SIMPLE project file whose particles are a superset of the frozen set in projfile_frozen; the particles it adds are searched and, when the run completes, it is replaced by the run's project. |
 | `projfile_frozen` | Frozen solution project. Project of a completed solve3D run (its run directory copy) whose particles are frozen. |
-| `nthr` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
 
 ## Common options
 
 | Input | Default | Description |
 | --- | --- | --- |
 | `nsample` | `0` | Number of particles to sample each iteration. |
-| `nparts` | `1` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |
+| `nparts` | `1` | Number of parts. Use 0 to plan local workers automatically or a positive count to fix the number of parts. |
+| `nthr` | — | Threads per part. Omit or use 0 to divide available cores evenly among local workers. Give a positive count per part on a cluster. |
 
 ## Advanced options
 

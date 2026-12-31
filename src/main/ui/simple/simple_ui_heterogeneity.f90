@@ -1,7 +1,6 @@
 !@descr: module defining the user interfaces for heterogeneity-analysis programs in the simple_exec suite
 module simple_ui_heterogeneity
 use simple_ui_modules
-use simple_ui_refine3D,    only: add_refine3D_layout_inputs
 use simple_defs_flex,      only: COV_LP_DEFAULT
 use simple_defs_consensus, only: DEFAULT_CONSENSUS
 implicit none
@@ -251,7 +250,7 @@ contains
         call refine3D_states%add_input(UI_MASK, nu_evidence_lp, group='mask', visibility=UI_VIS_ADVANCED)
         call refine3D_states%add_input(UI_MASK, nu_msk_sig, group='mask', visibility=UI_VIS_ADVANCED)
         call refine3D_states%add_input(UI_MASK, envfsc, group='mask', visibility=UI_VIS_ADVANCED)
-        call add_refine3D_layout_inputs(refine3D_states, require_parts=.true.)
+        call add_3D_layout_inputs(refine3D_states, require_parts=.true.)
         call add_ui_program('refine3D_states', refine3D_states, prgtab, UI_CATEGORY)
     end subroutine new_refine3D_states
 
@@ -287,7 +286,7 @@ contains
             &.false., 6., group='filter', visibility=UI_VIS_ADVANCED)
         call refine3D_states_cavgs%add_input(UI_FILT, ml_reg, group='filter', visibility=UI_VIS_ADVANCED)
         call refine3D_states_cavgs%add_input(UI_MASK, mskdiam, group='mask', visibility=UI_VIS_STANDARD)
-        call add_refine3D_layout_inputs(refine3D_states_cavgs, require_parts=.true.)
+        call add_3D_layout_inputs(refine3D_states_cavgs, require_parts=.true.)
         call add_ui_program('refine3D_states_cavgs', refine3D_states_cavgs, prgtab, UI_CATEGORY)
     end subroutine new_refine3D_states_cavgs
 

@@ -34,6 +34,7 @@ contains
             &.true.,& ! requires sp_project
             &visibility=UI_VIS_STANDARD, display_name='Solve 3D Map Determination')
         ! INPUT PARAMETER SPECIFICATIONS
+        call add_3D_layout_inputs(solve3D, require_parts=.false.)
         call add_solve3D_base_inputs(solve3D, l_stream_compatible=.false., l_include_nsample=.true., l_include_rec=.true.)
         call solve3D%add_input(UI_SRCH, 'nspace', 'num', 'Continuous view bank size', &
             &'Directions per state when cont_view is active', '# projections', .false., 1000., group='search', visibility=UI_VIS_ADVANCED)
@@ -82,6 +83,8 @@ contains
             &'Number of training particles. Selected 2D classes supply a balanced sample. A posed stack without '//&
             &'classes uses a repeatable random sample. The remaining selected particles are predicted unseen', &
             &'# particles', .true., 0., group='search', visibility=UI_VIS_STANDARD)
+        call validate_pose_student%add_input(UI_COMP, nparts, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
+        call validate_pose_student%add_input(UI_COMP, nthr,   required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
         call add_solve3D_base_inputs(validate_pose_student, l_stream_compatible=.false., l_include_nsample=.false., &
             &l_include_rec=.true.)
         call validate_pose_student%add_input(UI_SRCH, 'student_arch', 'multi', 'Pose student architecture', &
@@ -255,8 +258,6 @@ contains
         ! mask controls
         call prg%add_input(UI_MASK, mskdiam, group="mask", visibility=UI_VIS_STANDARD)
         ! computer controls
-        call prg%add_input(UI_COMP, nparts, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
-        call prg%add_input(UI_COMP, nthr,   required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
         call prg%add_input(UI_COMP, 'nthr_ini3D', 'num', 'Number of threads for ini3D phase, give 0 if unsure', 'Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of &
         &logical threads in a socket.', '# shared-memory CPU threads', .false., 0., group="compute", visibility=UI_VIS_STANDARD)
     end subroutine add_solve3D_base_inputs
@@ -320,8 +321,7 @@ contains
             &'value (the frozen accumulators are mask-free, so it may differ from the frozen run''s)', &
             &group="mask", visibility=UI_VIS_ADVANCED)
         ! computer controls
-        call solve3D_addon%add_input(UI_COMP, nparts, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
-        call solve3D_addon%add_input(UI_COMP, nthr,                                 group="compute", visibility=UI_VIS_STANDARD)
+        call add_3D_layout_inputs(solve3D_addon, require_parts=.false.)
         ! add to ui_hash
         call add_ui_program('solve3D_addon', solve3D_addon, prgtab, UI_CATEGORY)
     end subroutine new_solve3D_addon
@@ -376,8 +376,7 @@ contains
         ! mask controls
         call solve3D_cavgs%add_input(UI_MASK, mskdiam, group="mask", visibility=UI_VIS_STANDARD)
         ! computer controls
-        call solve3D_cavgs%add_input(UI_COMP, nparts, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
-        call solve3D_cavgs%add_input(UI_COMP, nthr, group="compute", visibility=UI_VIS_STANDARD)
+        call add_3D_layout_inputs(solve3D_cavgs, require_parts=.false.)
         ! add to ui_hash
         call add_ui_program('solve3D_cavgs', solve3D_cavgs, prgtab, UI_CATEGORY)
     end subroutine new_solve3D_cavgs

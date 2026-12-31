@@ -9,8 +9,7 @@ It works on a SIMPLE project. Run it in the folder that holds the project file, 
 ```text
 single_exec prg=refine3D_nano \
   pgrp=<value> \
-  mskdiam=<number> \
-  nthr=<number>
+  mskdiam=<number>
 ```
 
 ## Required inputs
@@ -19,7 +18,13 @@ single_exec prg=refine3D_nano \
 | --- | --- |
 | `pgrp` | Point-group symmetry of particle(cn\|dn\|t\|o\|i). |
 | `mskdiam` | Mask diameter (in A) for application of a soft-edged circular mask to remove background noise. |
-| `nthr` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
+
+## Common options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `nparts` | `1` | Number of parts. Use 0 to plan local workers automatically or a positive count to fix the number of parts. |
+| `nthr` | — | Threads per part. Omit or use 0 to divide available cores evenly among local workers. Give a positive count per part on a cluster. |
 
 ## Advanced options
 
@@ -51,9 +56,3 @@ single_exec prg=refine3D_nano \
 | `cenlp` | `5` Å | Centering low-pass limit. Limit for low-pass filter used in binarisation prior to determination of the center of gravity of the reference volume(s) and centering. |
 | `lp` | `1` Å | Static low-pass limit. |
 | `lpstop` | `0.5` Å | Low-pass limit for frequency limited refinement. Low-pass limit used to limit the resolution during refinement. |
-
-### Computing
-
-| Input | Default | Description |
-| --- | --- | --- |
-| `nparts` | `1` | Number of computing nodes. Number of partitions for distributed memory execution. One part typically corresponds to one CPU socket in the distributed system. On a single-socket machine there may be speed benefits to dividing the jobs into a few (2-4) partitions, depending on memory capacity. |

@@ -132,7 +132,12 @@ contains
         ! <empty>: the jobs' low-pass limits are the stage's constants
         ! mask controls
         ! computer controls
-        call solve3D_stream%add_input(UI_COMP, nthr, group="compute", visibility=UI_VIS_STANDARD)
+        call solve3D_stream%add_input(UI_COMP, nparts, label_override='Controller parts', &
+            &help_override='Use 0 to plan the local controller team. The jobs use nparts3D and nthr3D', &
+            &required_override=.false., group='compute', visibility=UI_VIS_STANDARD)
+        call solve3D_stream%add_input(UI_COMP, nthr, label_override='Controller threads', &
+            &help_override='With nparts=0, omit or use 0 for the available cores', &
+            &required_override=.false., group='compute', visibility=UI_VIS_STANDARD, preserve_default=.true.)
         call solve3D_stream%add_input(UI_COMP, 'nparts3D', 'num', 'Partitions of each 3D job', &
             &'Number of partitions of each 3D job (solve2D, cls_expansion, solve3D_cavgs, reconstruct3D){8}', '# partitions', .false., 8., group="compute", &
             &visibility=UI_VIS_DEVELOPER, preserve_default=.true.)

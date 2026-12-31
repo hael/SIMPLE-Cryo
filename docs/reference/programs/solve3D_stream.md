@@ -10,8 +10,7 @@ It works on a SIMPLE project. Run it in the folder that holds the project file, 
 
 ```text
 simple_exec prg=solve3D_stream \
-  dir_target=<file> \
-  nthr=<number>
+  dir_target=<file>
 ```
 
 ## Required inputs
@@ -19,7 +18,13 @@ simple_exec prg=solve3D_stream \
 | Input | Description |
 | --- | --- |
 | `dir_target` | Target directory. Directory where the pool2D application is running. |
-| `nthr` | Number of threads per computing node, give 0 if unsure. Number of shared-memory OpenMP threads with close affinity per partition. Typically the same as the number of logical threads in a socket. |
+
+## Common options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `nparts` | `1` | Controller parts. Use 0 to plan the local controller team. The jobs use nparts3D and nthr3D. |
+| `nthr` | — | Controller threads. With nparts=0, omit or use 0 for the available cores. |
 
 ## Developer options
 

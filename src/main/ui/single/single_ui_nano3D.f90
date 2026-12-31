@@ -49,10 +49,7 @@ contains
         call solve3D_nano%add_input(UI_MASK, mskdiam, &
             &visibility=UI_VIS_STANDARD)
         ! computer controls
-        call solve3D_nano%add_input(UI_COMP, nparts, required_override=.false., &
-            &visibility=UI_VIS_ADVANCED)
-        call solve3D_nano%add_input(UI_COMP, nthr, &
-            &visibility=UI_VIS_STANDARD)
+        call add_3D_layout_inputs(solve3D_nano, require_parts=.false.)
         ! add to ui_hash
         call add_ui_program('solve3D_nano', solve3D_nano, prgtab, UI_CATEGORY)
     end subroutine new_solve3D_nano
@@ -196,10 +193,7 @@ contains
         call refine3D_nano%add_input(UI_MASK, mskdiam, &
             &visibility=UI_VIS_STANDARD)
         ! computer controls
-        call refine3D_nano%add_input(UI_COMP, nparts, required_override=.false., &
-            &visibility=UI_VIS_ADVANCED)
-        call refine3D_nano%add_input(UI_COMP, nthr, &
-            &visibility=UI_VIS_STANDARD)
+        call add_3D_layout_inputs(refine3D_nano, require_parts=.false.)
         ! add to ui_hash
         call add_ui_program('refine3D_nano', refine3D_nano, prgtab, UI_CATEGORY)
     end subroutine new_refine3D_nano
