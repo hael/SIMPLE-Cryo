@@ -159,6 +159,11 @@ reprojection model and the PCG master; a pass with no GPU form opens its route w
 look. On the GPU route the caller then opens the step's session (below), the device is made and its references
 loaded.
 
+A process probes the card until a look finds it usable. That look is kept: every later look of the process (a
+route, a survey of the node, the survey's record) returns it and calls nothing of the library, so its
+`library_calls` are 0. What is free on a card is not part of a look: `plan_bytes` reads it when the plan asks. A
+look that found no usable GPU is not kept, and a forked child probes for itself.
+
 *The session of a GPU step* (`gpu_session` in `src/main/mlx/simple_gpu_device.f90`). The library's default device
 and its cache limit are the process's, not a device's. One owner a step opens a session before its first device and
 kills it after its last use of the card: `new` saves the default device in effect and selects the GPU, the first
@@ -244,15 +249,17 @@ node that can start the program reaches it. The rules:
   no switch that turns the cache off.
 - A cache never stops a run, under `mlx=yes` and `mlx=auto` alike: without a directory the process compiles as it
   did before the cache and goes on. `info_machine` reads `kernel cache: <directory>`, or `kernel cache: none:` with
-  the library's reason, and a part on the GPU route logs the same (section 5); the line is absent on Metal and in
+  the library's reason, and a part on the GPU route logs the same (section 5), as does each `flex_pca` pass that
+  takes the GPU route (master and workers); the line is absent on Metal and in
   a CPU-only MLX, which keep no cache.
 - On an installation several users run, the first user on a GPU owns the directory and has the cache; the others
   run without one unless they name their own with MLX's variable.
 - Results are the same bytes with an empty and a filled cache. An entry that fails the library's check is
   removed and compiled again. A clean build removes the directory with the build folder; nothing evicts entries.
-- A process that looks more than once names the directory at its first look; a later look reads the directory in
-  effect. Where the first look had none, a later one says that and not the reason, which it cannot ask for again
-  (`info_machine` looks once and has it).
+- A process names the directory at its first look, and a kept look carries its line to every later one, the
+  reason for a missing directory included. Only after a look that found no usable GPU does a later one probe
+  again: it reads the directory in effect and, where there is none, says that and not the reason, which it cannot
+  ask for again (`info_machine` looks once and has it).
 
 ## 4. The seam
 
@@ -503,8 +510,8 @@ roughly. One run a column: no spread, and the resolutions judge nothing (section
 - The kernel cache is one user's. On an installation several users run, the first on a GPU owns `mlx_kernels`
   and the others compile in every process until they name a directory of their own with `MLX_PTX_CACHE_DIR`.
   Nothing evicts an entry and there is no size limit (nine kernels, 2.8 MB, after the tests and a strep run).
-- A process that looks at the GPU twice (a shared-memory run: the reprojection model, then the matcher) learns
-  the reason for a missing directory at its first look only; the part's line then names `info_machine`.
+- A process whose first look found neither a usable GPU nor a directory learns the reason at that look only: a
+  later look that finds the GPU names `info_machine` in the part's line.
 - Under `mlx=auto` a distributed master that chose the GPU route hands its parts `yes`: a part whose device is
   refused at its node stops, and nothing reruns its particles on the CPU. On a queue whose parts run on other nodes
   than the master's, the master's look judges their nodes by its own.

@@ -42,7 +42,6 @@ type :: gpu_device
     character(len=:), allocatable :: why                         ! what the probe found missing, empty when nothing
     character(len=:), allocatable :: kernel_cache                ! the kernel cache's directory, 'none: ' and why, or empty (no cache)
     integer(int64)                :: memory_size       = -1
-    integer(int64)                :: memory_free       = -1      ! over all processes; -1 where the device does not say
     integer(int64)                :: max_buffer_length = -1
     integer(int64)                :: max_working_set   = -1
     integer                       :: ndevices          = 0
@@ -87,14 +86,35 @@ type :: gpu_session
     procedure :: kill          => kill_session
 end type gpu_session
 
+! the first look of this process that found a usable GPU, and the process that made it
+type(gpu_device), save :: kept_look
+integer,          save :: kept_pid = -1
+
 contains
 
-    ! looks at the node's GPU; one thread, outside any parallel region
+    ! looks at the node's GPU; one thread, outside any parallel region. A process probes until a look finds the GPU
+    ! usable: that look is kept, and a later one returns it without a call of the library. A forked child looks anew
     subroutine new( self )
+        use simple_posix, only: c_getpid
         class(gpu_device), intent(inout) :: self
+        logical :: kept
         call self%kill
-        call self%probe
-        self%exists = .true.
+        kept = .false.
+        if( kept_look%exists ) kept = kept_pid == int(c_getpid())
+        select type( self )
+            type is( gpu_device )
+                if( kept )then
+                    self        = kept_look
+                    self%ncalls = 0
+                else
+                    call self%probe
+                    self%exists = .true.
+                    if( self%usable )then
+                        kept_look = self
+                        kept_pid  = int(c_getpid())
+                    endif
+                endif
+        end select
     end subroutine new
 
     ! the device as label and value pairs, in the order a log prints them
@@ -207,13 +227,13 @@ contains
     end function memory_bytes
 
     ! the memory a layout may divide: a card's memory less what other processes, this one's waiting lanes among them,
-    ! held at the look; -1 when unknown
+    ! hold now (read at this call, never an earlier look's); -1 when unknown
     integer(int64) function plan_bytes( self )
         use simple_gpu_budget, only: gpu_plan_bytes
         class(gpu_device), intent(in) :: self
         integer(int64) :: peak, active, cached
         call gpu_memory_now(peak, active, cached)
-        plan_bytes = gpu_plan_bytes(self%memory_bytes(), self%memory_free, max(0_int64, active) + max(0_int64, cached), &
+        plan_bytes = gpu_plan_bytes(self%memory_bytes(), gpu_free_bytes(), max(0_int64, active) + max(0_int64, cached), &
             &self%shares_host_memory())
     end function plan_bytes
 
@@ -231,7 +251,7 @@ contains
         if( allocated(self%backend) ) shares_host_memory = self%backend == 'Metal'
     end function shares_host_memory
 
-    ! the calls into the library the look made (none in a build without MLX)
+    ! the calls into the library the look made (none in a build without MLX, and none where the look is the kept one)
     integer function library_calls( self )
         class(gpu_device), intent(in) :: self
         library_calls = self%ncalls
@@ -247,7 +267,6 @@ contains
         if( allocated(self%why)          ) deallocate(self%why)
         if( allocated(self%kernel_cache) ) deallocate(self%kernel_cache)
         self%memory_size       = -1
-        self%memory_free       = -1
         self%max_buffer_length = -1
         self%max_working_set   = -1
         self%ndevices          = 0
@@ -313,6 +332,16 @@ contains
         cached = mlx_cache_memory()
 #endif
     end subroutine gpu_memory_now
+
+    ! what is free on the device now, over all processes (a card with its own memory reports it); -1 where the device
+    ! does not say or this process has no usable GPU
+    integer(int64) function gpu_free_bytes()
+        gpu_free_bytes = -1_int64
+#ifdef USE_MLX
+        if( .not. l_looked ) return
+        gpu_free_bytes = mlx_device_info_size(MLX_DEVICES%gpu, 'free_memory')
+#endif
+    end function gpu_free_bytes
 
     ! the bytes of this process's footprint that are the library's buffers, in use and cached: none where the GPU has
     ! its own memory or is unavailable. A demand that charges the device's terms leaves them out of what is held
@@ -475,8 +504,6 @@ contains
             ! Metal reports memory_size, a CUDA card total_memory
             self%memory_size       = mlx_device_info_size(gpu, 'memory_size')
             if( self%memory_size <= 0 ) self%memory_size = mlx_device_info_size(gpu, 'total_memory')
-            ! a card alone reports what is free, over all processes
-            self%memory_free       = mlx_device_info_size(gpu, 'free_memory')
             self%max_buffer_length = mlx_device_info_size(gpu, 'max_buffer_length')
             self%max_working_set   = mlx_device_info_size(gpu, 'max_recommended_working_set_size')
         endif

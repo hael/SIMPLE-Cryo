@@ -32,6 +32,7 @@ contains
             call r%look(gpu%is_usable(), gpu%has_kernels(), .true., gpu%why_not())
             call assert_true(r%on_gpu() .eqv. (gpu%is_usable() .and. gpu%has_kernels()), 'the route follows the look at this node')
             call check_kernel_cache(gpu)
+            call check_second_look(gpu)
             if( .not. gpu%is_usable() )then
                 call gpu_memory_now(peak, active, cached)
                 call assert_true(all([peak, active, cached] == -1_int64), 'an unavailable GPU has no allocator readings')
@@ -86,6 +87,31 @@ contains
             call assert_true(index(cache, 'none: ') == 1 .and. len(cache) > 6, 'a look without a kernel cache says why: '//cache)
         endif
     end subroutine check_kernel_cache
+
+    ! A second look in the same process: a usable GPU's first look is kept, so the second calls no library and
+    ! describes the same device; a look that found no usable GPU is made again
+    subroutine check_second_look( first )
+        use simple_string, only: string
+        type(gpu_device), intent(in) :: first
+        type(string), allocatable :: labels(:), values(:), labels_again(:), values_again(:)
+        type(gpu_device) :: again
+        integer          :: i
+        call again%new
+        call assert_true(again%is_usable() .eqv. first%is_usable(), 'a second look finds the GPU as the first did')
+        if( first%is_usable() )then
+            call assert_true(again%library_calls() == 0, 'after a usable look a second one calls no library')
+            call assert_true(again%has_kernels() .eqv. first%has_kernels(), 'and keeps what the first found of custom kernels')
+            call first%describe(labels, values)
+            call again%describe(labels_again, values_again)
+            call assert_true(size(labels_again) == size(labels), 'and describes as many lines')
+            do i = 1, min(size(labels), size(labels_again))
+                call assert_char(values(i)%to_char(), values_again(i)%to_char(), 'the kept look''s '//labels(i)%to_char())
+            end do
+        else
+            call assert_true(again%library_calls() == 1, 'a look that found no usable GPU is made again')
+        endif
+        call again%kill
+    end subroutine check_second_look
 
     ! the key (no, yes, auto) by the build (with or without MLX) by the node (usable or not, with or without
     ! custom kernels): the route, whether it waits for a look, whether the owner stops, and what it says

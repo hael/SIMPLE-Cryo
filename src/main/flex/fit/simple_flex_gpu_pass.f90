@@ -73,7 +73,7 @@ contains
     subroutine open_pass( self, key, shares, worker, master, cache_cap, device_cap )
         class(flex_gpu_pass), target, intent(inout) :: self
         character(len=*),             intent(in)    :: key
-        character(len=:), allocatable :: message
+        character(len=:), allocatable :: message, kernel_cache
         integer,                  intent(in) :: shares
         logical,                  intent(in) :: worker, master
         integer(int64), optional, intent(in) :: cache_cap, device_cap
@@ -82,7 +82,8 @@ contains
         self%worker = worker
         self%master = master
         call self%traffic%new
-        call open_gpu_route(key, .true., shares, self%route, self%budget, self%traffic, cache_cap=cache_cap)
+        call open_gpu_route(key, .true., shares, self%route, self%budget, self%traffic, cache_cap=cache_cap, &
+            &kernel_cache=kernel_cache)
         if( self%route%on_gpu() )then
             call self%session%new(status, message)
             if( status /= 0 )then
@@ -124,6 +125,10 @@ contains
         endif
         if( self%route%refused() ) THROW_HARD(self%route%why())
         write(logfhandle,'(a)') '>>> FLEX COMPUTE ROUTE '//self%route%describe()
+        ! on CUDA, where a process without a directory compiles every kernel it evaluates
+        if( self%route%on_gpu() )then
+            if( len(kernel_cache) > 0 ) write(logfhandle,'(a)') '>>> GPU KERNEL CACHE '//kernel_cache
+        endif
     end subroutine open_pass
 
     ! A refusal belongs to one stage. Keep the session and the other factories available.
