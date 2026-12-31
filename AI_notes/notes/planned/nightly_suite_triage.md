@@ -997,3 +997,29 @@ planted laptop device was not repeated at the head.
 - The static gate passes and the fast gate is 15/15 on the scratch tree.
   Not run: the laptop itself, Linux, CUDA, the CI runner (358 MB work
   share there; the planted device is the same arithmetic).
+
+### CI follow-up, 2026-12-31
+
+- The Ubuntu push at `711f43590` and the nightly and GUI builds at
+  `fea01481d` stopped at the same CTF negative control. The two ways of
+  grouping a spectrum can round to identical bits. Both still have to agree
+  with the blocked sum to the original tolerance. A separate row with
+  unit model values puts −1 and 2⁻⁵⁶ on opposite sides of the midpoint.
+  Two chunks cancel the leading 1 against −1 first. Three lose the small
+  term in the middle chunk. The serial and forced-team bit checks stand.
+- The macOS nightly at `fea01481d` predates the matching matrix repair in
+  `3056f3c42`. Its other failure was the `mlx` deadline during the large
+  projector case. The planted polar calculator left both thread counts at
+  one. Its destructor now restores both, so the projector can use the eight
+  threads CTest gives it. The projector also reuses one bank and one
+  reference transform, and releases the cubes before projecting the volume.
+  The maintainer approved 600 seconds for `mlx` on macOS. Other platforms
+  keep 300 seconds. All cases and numerical limits stand.
+- Local macOS Release verification passed the static gate, all 15 fast
+  suites and the CTF and polar reference suites at 1, 2, 4 and 8 threads.
+  Before the repair, both thread restoration checks failed. Removing the
+  small term failed the new CTF check. The matching matrix on `711f43590`
+  passed 360 checks. With the changes, CTest `mlx` passed in 124 s.
+  In paired `mlx=yes` runs the projector went from 55.16 to 15.61 s
+  (136 checks) and the full suite from 172 to 120 s (3,600 checks).
+  Linux and the hosted runners remain unverified.

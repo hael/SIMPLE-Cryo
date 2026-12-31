@@ -6397,6 +6397,7 @@ Private symbols:
 
 Local symbols (enclosing procedure scope):
 - `build_spectrum::in_fit` — function
+- `test_block_sums::group_by_team` — subroutine
 
 ---
 ## Module: simple_ctf_estimate_fit

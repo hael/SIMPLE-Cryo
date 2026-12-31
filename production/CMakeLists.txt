@@ -403,7 +403,12 @@ if(BUILD_TESTS)
     # traffic, the look at the node and the polar calculator's device. Without a usable GPU it checks that
     # mlx=auto takes the CPU route and says why; `test=gpu_route mlx=yes` is the mode that fails there.
     # Eight threads: the references in double precision on the host are most of its time.
-    simple_add_test(mlx platform 300 8 RUN_SERIAL
+    set(_mlx_timeout 300)
+    if(APPLE)
+      # The hosted macOS runner has repeatedly exhausted 300 s on the full Metal suite.
+      set(_mlx_timeout 600)
+    endif()
+    simple_add_test(mlx platform ${_mlx_timeout} 8 RUN_SERIAL
       COMMAND $<TARGET_FILE:${SIMPLE_EXE}> test=gpu_route)
   endif()
 

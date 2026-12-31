@@ -2,7 +2,8 @@
 ! The reference measures devices, so it is measured first: its rows, draws, pool, screened loss, loss at a shift
 ! and residual against the calculator's own on planted calculators, and one planted error that must show.
 module simple_test_pftc_ref_fixture_tester
-use simple_defs,                   only: sp, dp
+use simple_defs,                   only: sp, dp, nthr_glob
+!$ use omp_lib,                    only: omp_get_max_threads, omp_set_num_threads
 use simple_image,                  only: image
 use simple_ori_utils,              only: euler2m
 use simple_reconstructor,          only: reconstructor
@@ -54,8 +55,19 @@ contains
 
     subroutine run_all_pftc_reference_tests()
         type(pftc_planted_spec) :: spec
+        integer                 :: saved_global
+        !$ integer :: saved_team
         write(*,'(A)') '**** running all polar reference tests ****'
+        ! The single-thread fixture must leave the next suite its own thread settings.
+        saved_global = nthr_glob
+        !$ saved_team = omp_get_max_threads()
+        nthr_glob = 3
+        !$ call omp_set_num_threads(2)
         call test_case(spec, 'cropped, two states, 224 rotations')
+        call assert_int(3, nthr_glob, 'the planted calculator restores nthr_glob')
+        !$ call assert_int(2, omp_get_max_threads(), 'the planted calculator restores the OpenMP team')
+        nthr_glob = saved_global
+        !$ call omp_set_num_threads(saved_team)
         ! the planted errors act on every pair: two references and a particle in each half show them
         spec%nspace = 2
         spec%nptcls = 2

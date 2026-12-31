@@ -4,7 +4,8 @@
 ! rotations and none of the calculator's kernels. pftc_planted makes a calculator whose particles are references
 ! at known poses under noise, at a chosen crop, rotation count, number of states and transfer-function mode.
 module simple_test_pftc_ref_fixture
-use simple_defs,               only: sp, dp, DPI, DTWOPI, KBWINSZ, KBALPHA, OSMPL_PAD_FAC
+use simple_defs,               only: sp, dp, DPI, DTWOPI, KBWINSZ, KBALPHA, OSMPL_PAD_FAC, nthr_glob
+!$ use omp_lib,                only: omp_get_max_threads, omp_set_num_threads
 use simple_defs_pftc,          only: PFTC_SCREEN_ROT_STRIDE, PFTC_FIT_NODE_STEP, PFTC_FIT_QUAD_REACH, PFTC_FIT_STEP_REACH, PFTC_FIT_NPASS
 use simple_pftc_device,        only: pftc_shift_lattice, PFTC_POOL_STATE_CAP
 use simple_cmdline,            only: cmdline
@@ -90,6 +91,7 @@ type :: pftc_planted
     integer,             allocatable :: true_ref(:), true_rot(:)
     real,                allocatable :: true_shift(:,:)
     integer                          :: nrefs = 0, nptcls = 0
+    integer,             private     :: saved_global = 0, saved_team = 1
   contains
     procedure :: new  => new_planted
     procedure :: kill => kill_planted
@@ -1050,6 +1052,9 @@ contains
         real    :: dfx, rho, phi, sdev
         integer :: pftsz, iref, ieo, i, k, p, ih, interpklim
         call self%kill
+        ! parameters%new sets both counts for the calculator's lifetime.
+        self%saved_global = nthr_glob
+        !$ self%saved_team = omp_get_max_threads()
         self%nrefs  = spec%nspace * spec%nstates
         self%nptcls = spec%nptcls
         allocate(cline, self%p, self%calc, spproj)
@@ -1151,7 +1156,11 @@ contains
             call self%calc%kill
             deallocate(self%calc)
         endif
-        if( allocated(self%p)          ) deallocate(self%p)
+        if( allocated(self%p) )then
+            deallocate(self%p)
+            nthr_glob = self%saved_global
+            !$ call omp_set_num_threads(self%saved_team)
+        endif
         if( allocated(self%sigma2)     ) deallocate(self%sigma2)
         if( allocated(self%true_ref)   ) deallocate(self%true_ref)
         if( allocated(self%true_rot)   ) deallocate(self%true_rot)

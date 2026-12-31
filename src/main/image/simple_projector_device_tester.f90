@@ -64,9 +64,9 @@ contains
 
     subroutine run_all_projector_device_tests()
         integer :: saved_team, saved_global
-        write(*,'(A)') '**** running all projector device tests ****'
         saved_team   = 1
         !$ saved_team = omp_get_max_threads()
+        write(*,'(A,I0,A)') '**** running all projector device tests with ', saved_team, ' host thread(s) ****'
         saved_global = nthr_glob
         call test_factory_without_gpu_build()
         call test_host_bank(saved_team)
@@ -503,7 +503,7 @@ contains
         integer(int64),   intent(in) :: small_tile
         type(bank_fixture),      allocatable, target :: f
         class(projector_device), allocatable         :: device, device_small
-        complex(sp),             allocatable         :: hostb(:,:,:), devb(:,:,:), againb(:,:,:)
+        complex(sp),             allocatable         :: hostb(:,:,:), devb(:,:,:)
         character(len=:),        allocatable         :: message
         type(gpu_device) :: gpu
         type(gpu_traffic), target :: traffic, traffic_small
@@ -519,7 +519,7 @@ contains
         allocate(f)
         call make_fixture(f, sizes, nstates, mirr, nteam)
         nk = f%kfromto(2) - f%kfromto(1) + 1
-        allocate(hostb(f%pftsz,nk,f%nspace), devb(f%pftsz,nk,f%nspace), againb(f%pftsz,nk,f%nspace))
+        allocate(hostb(f%pftsz,nk,f%nspace), devb(f%pftsz,nk,f%nspace))
         if( .not. session%is_open() ) call session%new(status, message)
         call make_projector_device(KBWINSZ, KBALPHA, PROJECTOR_DEVICE_TILE_BYTES, gpu%largest_buffer_bytes(), traffic, device, status, message)
         call assert_true(status == 0 .and. allocated(device), 'the factory makes the projector device')
@@ -533,7 +533,7 @@ contains
             endif
             call gpu%kill
             call kill_fixture(f)
-            deallocate(f, hostb, devb, againb)
+            deallocate(f, hostb, devb)
             return
         endif
         nties = 0_int64; nsamples = 0_int64
@@ -558,10 +558,11 @@ contains
                         &'the mirrored sections of the two routes differ as their partners do')
                 endif
                 if( state == 1 .and. half == 1 )then
-                    call project_bank(f, state, half, againb, device)
-                    call assert_true(all(againb == devb), 'a second projection gives the same bits')
-                    call project_bank(f, state, half, againb, device_small)
-                    call assert_true(all(againb == devb), 'tiles of another size give the same bits')
+                    ! Reuse the host bank after its last comparison (448 MB for the large case).
+                    call project_bank(f, state, half, hostb, device)
+                    call assert_true(all(hostb == devb), 'a second projection gives the same bits')
+                    call project_bank(f, state, half, hostb, device_small)
+                    call assert_true(all(hostb == devb), 'tiles of another size give the same bits')
                 endif
             end do
         end do
@@ -586,7 +587,7 @@ contains
         call assert_true(traffic%peak_bytes() <= vol_bytes + min(bank_bytes, PROJECTOR_DEVICE_TILE_BYTES) + MIB, &
             &'alive at once on the GPU: one expanded volume and one tile''s bank')
         call gpu%kill
-        deallocate(hostb, devb, againb)
+        deallocate(hostb, devb)
         call kill_fixture(f)
         deallocate(f)
         call session%kill
@@ -604,7 +605,7 @@ contains
         logical,          intent(in) :: mirr
         type(bank_fixture),      allocatable, target :: f
         class(projector_device), allocatable         :: device
-        complex(sp),             allocatable         :: cube(:,:,:), unconj(:,:,:), hostb(:,:,:), devb(:,:,:)
+        complex(sp),             allocatable         :: cube(:,:,:), hostb(:,:,:), devb(:,:,:)
         complex(dp),             allocatable         :: refc(:,:,:)
         character(len=:),        allocatable         :: message
         type(gpu_device) :: gpu
@@ -612,7 +613,7 @@ contains
         type(gpu_session), target :: session
         type(bank_verdict) :: v
         real(dp)           :: err_ref, err_host, err_centre, err_conj, cube_bound
-        integer            :: status, nk, n, nn, r, h, i
+        integer            :: status, nk, n, nn, r, i
         character(len=32)  :: num
         call traffic%new
         if( .not. gpu_here(gpu, 'test_gpu_volume ('//tag//')') ) return
@@ -642,6 +643,9 @@ contains
             call assert_true(all(lbound(cube) == -r) .and. all(ubound(cube) == r), 'the cube spans the reach on every axis')
             call assert_true(all(lbound(cube) == lbound(f%base_exp)) .and. all(ubound(cube) == ubound(f%base_exp)), &
                 &'as the host''s expanded cube')
+            ! Check the shifted volume first so the unshifted reference serves both remaining comparisons.
+            call ref_pad_cube(f%vol, refc, REF_PLANT_CUBE_CENTRE)
+            err_centre = rel_rms_c(cube, refc)
             ! the card's single-precision transform of the padded volume against the reference's
             cube_bound = ref_cube_rounding_bound(nn)
             call ref_pad_cube(f%vol, refc, REF_PLANT_NONE)
@@ -652,15 +656,10 @@ contains
             write(num,'(ES10.3)') cube_bound
             write(*,'(A)') '  '//tag//': the transform''s rounding bound '//trim(num)
             call assert_true(err_ref <= cube_bound, 'the device''s cube is the double-precision reference''s within the bound')
-            ! the plants
-            call ref_pad_cube(f%vol, refc, REF_PLANT_CUBE_CENTRE)
-            err_centre = rel_rms_c(cube, refc)
-            call ref_pad_cube(f%vol, refc, REF_PLANT_NONE)
-            unconj = cube
-            do h = -r, -1
-                unconj(h,:,:) = conjg(cube(h,:,:))
-            end do
-            err_conj = rel_rms_c(unconj, refc)
+            ! The fetched cube is disposable. The bank below starts from the volume.
+            cube(-r:-1,:,:) = conjg(cube(-r:-1,:,:))
+            err_conj = rel_rms_c(cube, refc)
+            deallocate(cube, refc)
             call assert_true(err_centre > cube_bound, 'plant: a volume one voxel off centre exceeds the bound')
             call assert_true(err_conj   > cube_bound, 'plant: unconjugated mates exceed the bound')
         endif

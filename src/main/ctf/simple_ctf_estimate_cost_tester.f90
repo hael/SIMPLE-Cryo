@@ -198,8 +198,7 @@ contains
         call assert_true(curv(2,2) > 0._dp .and. curv(3,3) > 0._dp, 'and both components have a curvature')
     end subroutine test_isotropic_slope
 
-    ! A cost sums over the row in fixed blocks, so a forced team gives the serial bits. The plant is the same sum
-    ! in a team's grouping, one partial sum a thread added in thread order, which changes with the team.
+    ! A cost sums over the row in fixed blocks, so a forced team gives the serial bits.
     subroutine test_block_sums()
         !$ use omp_lib, only: omp_get_max_threads, omp_set_num_threads
         integer,  parameter   :: NVECS = 8
@@ -207,7 +206,7 @@ contains
         real(dp), allocatable :: chi0(:), basis(:,:)
         type(ctfparams) :: parms
         real(dp)        :: vecs(4,NVECS), costs(NVECS), serial(NVECS), alone(1), grouped(2,2:3), part(2), blocked(2)
-        integer         :: team, ithr, lo, hi, n, i, iblock
+        integer         :: team, lo, hi, n, i, iblock, mid
         !$ integer :: nthr_saved
         write(*,'(A)') 'test_block_sums'
         call build_spectrum(row, sq, ang, TRUE_DFX, TRUE_DFY, TRUE_ANGAST, TRUE_PHASE, .false.)
@@ -236,17 +235,38 @@ contains
             call ctf_row_sums(n, vecs(1:3,1), vecs(4,1), chi0, basis, row, lo, hi, part(1), part(2))
             blocked = blocked + part
         enddo
-        grouped = 0._dp
+        call group_by_team()
         do team = 2,3
-            do ithr = 1,team
-                lo = (ithr - 1) * (n / team) + min(ithr - 1, mod(n, team)) + 1
-                hi = ithr * (n / team) + min(ithr, mod(n, team))
-                call ctf_row_sums(n, vecs(1:3,1), vecs(4,1), chi0, basis, row, lo, hi, part(1), part(2))
-                grouped(:,team) = grouped(:,team) + part
-            enddo
+            call assert_true(all(abs(grouped(:,team) - blocked) <= 1.d-12 * abs(blocked)), 'team and block sums agree to rounding')
         enddo
-        call assert_true(any(grouped(:,2) /= grouped(:,3)), 'plant: the cost''s sums grouped by the team change with it')
-        call assert_true(all(abs(grouped(:,2) - blocked) <= 1.d-12 * abs(blocked)), 'and they are the same sums to rounding')
+        ! The spectrum can round identically for both teams. With |CTF| = 1, two chunks cancel
+        ! 1 and -1 before adding the small term. In three chunks the middle one loses it to -1.
+        mid = (n + 1) / 2
+        chi0 = 0.5_dp * DPI
+        basis = 0._dp
+        vecs(:,1) = 0._dp
+        row = 0.
+        row(1) = 1.
+        row(mid) = -1.
+        row(mid + 1) = 2.**(-56)
+        call group_by_team()
+        call assert_true(grouped(2,2) > 0._dp .and. grouped(2,3) == 0._dp, 'plant: only two chunks retain the small term')
+
+    contains
+
+        subroutine group_by_team()
+            integer :: ithr
+            grouped = 0._dp
+            do team = 2,3
+                do ithr = 1,team
+                    lo = (ithr - 1) * (n / team) + min(ithr - 1, mod(n, team)) + 1
+                    hi = ithr * (n / team) + min(ithr, mod(n, team))
+                    call ctf_row_sums(n, vecs(1:3,1), vecs(4,1), chi0, basis, row, lo, hi, part(1), part(2))
+                    grouped(:,team) = grouped(:,team) + part
+                enddo
+            enddo
+        end subroutine group_by_team
+
     end subroutine test_block_sums
 
     ! the fit's row for a synthetic spectrum of the model at (dfx, dfy, angast, phshift), with its pixels' squared
