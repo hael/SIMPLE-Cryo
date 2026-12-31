@@ -65,6 +65,11 @@ Benchmark datasets processed from end to end:
 [![Run & Display SIMPLE Data Sets](https://github.com/rmeanapa/SIMPLE_data_testing/actions/workflows/data_testing_frce.yml/badge.svg)](https://github.com/rmeanapa/SIMPLE_data_testing/actions/workflows/data_testing_frce.yml)
 https://rmeanapa.github.io/SIMPLE_data_testing/
 
+`solve3D` on seven datasets, on CPU nodes and three GPU types, scored against consensus poses:
+
+[![Consensus-pose CPU and GPU nightly CI](https://github.com/rmeanapa/SIMPLE_data_testing/actions/workflows/auto_valid_nightly.yml/badge.svg)](https://github.com/rmeanapa/SIMPLE_data_testing/actions/workflows/auto_valid_nightly.yml)
+https://rmeanapa.github.io/SIMPLE_data_testing/auto_valid/
+
 The public unit tests are archived on Zenodo: https://zenodo.org/records/18789533
 
 ## Documentation
