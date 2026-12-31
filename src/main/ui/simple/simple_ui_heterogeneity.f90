@@ -292,6 +292,7 @@ contains
 
     subroutine new_classify3D_refs( prgtab )
         class(ui_hash), intent(inout) :: prgtab
+        type(ui_param) :: reference_states
         call classify3D_refs%new(&
             &'classify3D_refs',&
             &'Classify particles against supplied references and reconstruct the resulting state maps',&
@@ -305,7 +306,12 @@ contains
         call classify3D_refs%add_input(UI_SRCH, 'maxits', 'num', 'Maximum iterations', &
             &'Total number of frequency-marched classification iterations; must be >= 1', 'iterations{50}', &
             &.false., 50., group='search', visibility=UI_VIS_ADVANCED, preserve_default=.true.)
-        call classify3D_refs%add_input(UI_SRCH, nstates, required_override=.true., group='search', visibility=UI_VIS_STANDARD)
+        call reference_states%set_param('nstates', 'num', 'Number of states', &
+            &'By default the number of supplied references; at least 2, with every reference vol1..volN given', '', .false., 0.)
+        reference_states%has_default = .false.
+        call reference_states%set_placeholder('', '3')
+        call classify3D_refs%add_input(UI_SRCH, reference_states, preserve_default=.true., group='search', &
+            &visibility=UI_VIS_STANDARD)
         call classify3D_refs%add_input(UI_SRCH, 'nsample', 'num', 'Particle sample target per state', &
             &'Particles sampled per iteration per state', 'particles{10000}', .false., 10000., group='search', &
             &visibility=UI_VIS_DEVELOPER, preserve_default=.true.)
@@ -335,9 +341,7 @@ contains
         call classify3D_refs%add_input(UI_MASK, nu_evidence_lp, group='mask', visibility=UI_VIS_ADVANCED)
         call classify3D_refs%add_input(UI_MASK, nu_msk_sig, group='mask', visibility=UI_VIS_ADVANCED)
         call classify3D_refs%add_input(UI_MASK, envfsc, group='mask', visibility=UI_VIS_ADVANCED)
-        call classify3D_refs%add_input(UI_COMP, nparts, group='compute', visibility=UI_VIS_STANDARD)
-        call classify3D_refs%add_input(UI_COMP, mlx, group='compute', visibility=UI_VIS_DEVELOPER)
-        call classify3D_refs%add_input(UI_COMP, nthr, group='compute', visibility=UI_VIS_STANDARD)
+        call add_3D_layout_inputs(classify3D_refs, require_parts=.true.)
         call add_ui_program('classify3D_refs', classify3D_refs, prgtab, UI_CATEGORY)
     end subroutine new_classify3D_refs
 

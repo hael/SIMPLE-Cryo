@@ -229,6 +229,7 @@ contains
         call assert_3D_layout('refine3D_auto', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
         call assert_3D_layout('refine3D_states', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
         call assert_3D_layout('refine3D_states_cavgs', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
+        call assert_3D_layout('classify3D_refs', [character(len=7) :: 'pgrp', 'mskdiam', 'nparts'])
         call assert_registered_category('classify3D_refs', 'heterogeneity', 'Heterogeneity Analysis', 65)
         call assert_registered_category('ptcl_consensus', 'heterogeneity', 'Heterogeneity Analysis', 65)
         call assert_registered_required_keys('ptcl_consensus', [character(len=7) :: 'projtab', 'nthr'])

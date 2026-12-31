@@ -1545,6 +1545,7 @@ contains
         use simple_final_rec,      only: calc_final_rec
         use simple_mskfile_rules,  only: set_mskfile_automsk
         use simple_commanders_rec, only: commander_rec3D
+        use simple_resource_plan,  only: check_plan_keys
         class(commander_classify3D_refs), intent(inout) :: self
         class(cmdline),                   intent(inout) :: cline
         integer,          parameter   :: NSAMPLE_PER_STATE_CLASSIFY3D_REFS = 10000
@@ -1565,6 +1566,8 @@ contains
         type(sp_project)         :: spproj
         type(lp_crop_inf)        :: initial_grid
         integer                  :: nptcls_eff, iter_glob, state
+        call check_plan_keys(cline)
+        if( .not. cline%defined('nstates') ) call set_nstates_from_references
         call cline%set('prg', 'classify3D_refs')
         ! hard defaults (balance falls back to none without selected class averages)
         call cline%set('balance',         'class')
@@ -1632,6 +1635,18 @@ contains
         call spproj%kill
         call simple_end('**** SIMPLE_CLASSIFY3D_REFS NORMAL STOP ****')
     contains
+
+        ! one state per reference: the highest volN given, so that a gap in the set is refused as an incomplete one
+        subroutine set_nstates_from_references()
+            integer :: istate, nrefs
+            nrefs = 0
+            do istate = 1, MAXS
+                if( cline%defined('vol'//int2str(istate)) ) nrefs = istate
+            enddo
+            if( nrefs < 2 ) THROW_HARD(WORKFLOW_LABEL//' requires at least two references: vol1, vol2, ...')
+            call cline%set('nstates', nrefs)
+            write(logfhandle,'(A,I0)') '>>> '//WORKFLOW_LABEL//' NSTATES FROM REFERENCES: ', nrefs
+        end subroutine set_nstates_from_references
 
         subroutine set_classify3D_refs_nstates( nptcls_eff, state_pops )
             integer,              intent(inout) :: nptcls_eff

@@ -33,7 +33,10 @@ also produced so the classification can be inspected scientifically.
 
 ## 2. Input Contract
 
-- `nstates >= 2` is required.
+- At least two references are required. `nstates` may be omitted: it is then the highest `volN` given, so
+  a gap in the set is refused as incomplete. A given `nstates` must be `>= 2`.
+- `nparts=0` plans the layout of every stage on the local backend, with `nthr` optional and `ncunits` refused
+  ([resources policy](../resources_policy.md)).
 - A complete external `vol1..volN` set is required.
 - Partial reference sets are rejected.
 - Every reference must exist and match the project particle box and sampling.

@@ -164,7 +164,7 @@ its queue refuses, stops the run with the part's number and where its output is.
 
 On a workstation, set `nparts=0` and omit `nthr` to let SIMPLE choose the number of parts and
 divide the available cores evenly among them. This works for `solve2D`, `refine2D`, `solve3D`,
-`refine3D`, `refine3D_auto`, `refine3D_states` and `refine3D_states_cavgs`.
+`refine3D`, `refine3D_auto`, `refine3D_states`, `refine3D_states_cavgs` and `classify3D_refs`.
 SIMPLE estimates what each stage needs and checks free memory before every iteration.
 Workers use the CPU unless you request the GPU with `mlx=yes` or `mlx=auto`.
 Use `ncpus` and `ngpus` to cap resources, or a positive `nthr` to fix the threads per part.

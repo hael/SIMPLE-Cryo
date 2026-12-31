@@ -16,7 +16,7 @@ The [FLEX policy](mlx_flex_policy.md#local-resident-workers) covers worker and m
   with the reason, including under a parent `auto`. A barrier waits for the slowest part.
 - Omit `nparts` for shared memory. A positive count fixes the partition. Explicit zero requests a plan
   on the local resident backend where supported (`reconstruct3D`, `refine3D`, `refine3D_auto`,
-  `refine3D_states`, `refine3D_states_cavgs`, `refine3D_nano`, `solve3D`, `solve3D_cavgs`,
+  `refine3D_states`, `refine3D_states_cavgs`, `classify3D_refs`, `refine3D_nano`, `solve3D`, `solve3D_cavgs`,
   `solve3D_addon`, `solve3D_nano`, `refine2D`, `solve2D`,
   and where a program's own policy says so). Reject `ncunits` with zero before pickup (`check_plan_keys`).
   `make_cavgs` also accepts `nparts=0` and plans a CPU pass at the working box size.
@@ -229,7 +229,7 @@ its allocation and resolved route, and runs even a one-part plan on the local qu
 `nparts` or an explicit one keeps the reconstruction in process.
 
 Under `nparts=0`, `solve3D` (including the add-on and nanoparticle wrappers), `solve3D_cavgs`,
-`refine3D_auto`, `refine3D_states` and `refine3D_states_cavgs`
+`refine3D_auto`, `refine3D_states`, `refine3D_states_cavgs` and `classify3D_refs`
 preserve the original team request (including an omitted `nthr`), `mlx` and
 caps for each refinement and reconstruction. Each plans independently. A cropped stage can
 use the GPU even when native insertion would exceed the device share. The final reconstruction

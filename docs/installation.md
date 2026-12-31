@@ -548,7 +548,7 @@ example to a node's local disk. Deleting the folder is safe: the next run fills 
 cache.
 
 The number of parts and the threads of each part are used as you give them (`nparts`, `nthr`), or estimated. With
-`nparts=0`, `reconstruct3D`, `refine3D`, `refine3D_auto`, `refine3D_states`, `refine3D_states_cavgs`,
+`nparts=0`, `reconstruct3D`, `refine3D`, `refine3D_auto`, `refine3D_states`, `refine3D_states_cavgs`, `classify3D_refs`,
 `refine3D_nano`, `solve3D`, `solve3D_cavgs`, `solve3D_addon`, `solve3D_nano`, `refine2D` and
 `solve2D` estimate the number of parts from the node's memory, on the
 route `mlx` names: as
