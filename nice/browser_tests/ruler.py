@@ -121,7 +121,7 @@ class CalibrationViewerCase(StaticLiveServerTestCase):
         )
 
     @contextmanager
-    def calibration_page(self, offset, with_resolution=False):
+    def calibration_page(self, offset, with_resolution=False, other_offset=None):
         with tempfile.TemporaryDirectory() as directory:
             project = ProjectModel.objects.create(name="Calibration", dirc=directory, date=now())
             user = get_user_model().objects.create_user(username="ruler-test")
@@ -129,6 +129,9 @@ class CalibrationViewerCase(StaticLiveServerTestCase):
                 name="Calibration", proj=project, user=user.username, dirc="workspace"
             )
             job = self.calibration_job(workspace, 1, offset, with_resolution)
+            if other_offset is not None:
+                other = self.calibration_job(workspace, 2, other_offset)
+                self.other_job_url = f"{self.live_server_url}/viewbatch/{other.pk}?volume_viewer=1"
             self.client.force_login(user)
             cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
             with sync_playwright() as driver:
@@ -248,10 +251,9 @@ class VolumeRulerTests(CalibrationViewerCase):
             expect(page.get_by_role("table", name="Surface measurements")).to_be_hidden()
 
     def test_saved_rulers_are_isolated_and_deletion_survives_reopen(self):
-        with self.calibration_page((40, 0, 0)) as page:
+        with self.calibration_page((40, 0, 0), other_offset=(0, 40, 0)) as page:
             first_url = page.url
-            other = self.calibration_job(WorkspaceModel.objects.get(), 2, (0, 40, 0))
-            other_url = f"{self.live_server_url}/viewbatch/{other.pk}?volume_viewer=1"
+            other_url = self.other_job_url
             rows = page.locator("[data-tool=measurement-rows] tr")
 
             def reopen(url, expected_rows):
