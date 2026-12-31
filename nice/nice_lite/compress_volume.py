@@ -5,7 +5,7 @@ from pathlib import Path
 
 import mrcfile
 import numpy as np
-from django.http import FileResponse, HttpResponse
+from django.http import FileResponse, HttpResponse, JsonResponse
 from django.utils.cache import patch_cache_control
 
 
@@ -44,6 +44,37 @@ def spherical_mask(shape):
     return ((z - center[0]) ** 2
             + (y - center[1]) ** 2
             + (x - center[2]) ** 2 <= radius ** 2)
+
+
+def density_statistics_response(path, requested_version=None):
+    """Population statistics of finite source voxels, before display masking and quantization."""
+    version = volume_cache_version(path)
+    count, mean, squared_deviation = 0, 0.0, 0.0
+    with mrcfile.mmap(path) as volume:
+        voxels = volume.data.reshape(-1)
+        # Merge block moments so the temporary float64 arrays stay bounded on large maps.
+        for start in range(0, voxels.size, 1024 * 1024):
+            block = voxels[start:start + 1024 * 1024]
+            if np.iscomplexobj(block):
+                block = np.abs(block)
+            finite = block[np.isfinite(block)].astype(np.float64, copy=False)
+            if not finite.size:
+                continue
+            block_mean = float(finite.mean())
+            delta = block_mean - mean
+            total = count + finite.size
+            squared_deviation += float(finite.var()) * finite.size + delta**2 * count * finite.size / total
+            mean += delta * finite.size / total
+            count = total
+    if volume_cache_version(path) != version or (requested_version and requested_version != version):
+        return HttpResponse(status=409)
+    response = JsonResponse({"mean": mean if count else None,
+                             "sigma": (squared_deviation / count)**0.5 if count else None})
+    if version and version == requested_version:
+        patch_cache_control(response, private=True, max_age=VOLUME_BROWSER_CACHE_SECONDS)
+    else:
+        patch_cache_control(response, private=True, no_store=True)
+    return response
 
 
 def compressed_volume_response(input_file, requested_version=None):

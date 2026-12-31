@@ -68,7 +68,56 @@ function initializeInspection(root, viewer, input, source) {
     const axis = panel.querySelector("[data-volume-axis]");
     const clip = panel.querySelector("[data-volume-clip]");
     const storageNotice = panel.querySelector("[data-volume-bookmark-notice]");
+    const undo = panel.querySelector("[data-contour-undo]");
+    const redo = panel.querySelector("[data-contour-redo]");
+    const sigma = panel.querySelector("[data-contour-sigma]");
+    const history = [];
+    let cursor = -1;
+    let statistics = null;
+    let statisticsRequest;
     let bookmarkPrefix;
+
+    function syncHistory() {
+        const preview = cursor >= 0 && Number(input.value) !== history[cursor];
+        undo.disabled = cursor < 1 && !preview;
+        redo.disabled = preview || cursor + 1 >= history.length;
+    }
+
+    function commit() {
+        const value = Number(input.value);
+        if (cursor >= 0 && value !== history[cursor]) {
+            history.splice(cursor + 1);
+            history.push(value);
+            cursor = history.length - 1;
+        }
+        syncHistory();
+    }
+
+    function syncSigma() {
+        sigma.textContent = statistics
+            ? ((Number(input.value) - statistics.mean) / statistics.sigma).toFixed(2) + " σ"
+            : "σ unavailable";
+    }
+
+    async function loadStatistics(option) {
+        if (!volumeDensityRange(option)) return;
+        const url = new URL(option.value, location.href);
+        url.searchParams.set("statistics", "density");
+        const controller = new AbortController();
+        statisticsRequest = controller;
+        try {
+            const response = await fetch(url, {signal: controller.signal});
+            if (!response.ok) return;
+            const result = await response.json();
+            if (!controller.signal.aborted && Number.isFinite(result.mean)
+                && Number.isFinite(result.sigma) && result.sigma > 0) {
+                statistics = result;
+                syncSigma();
+            }
+        } catch (error) {
+            if (!controller.signal.aborted) console.warn("Contour statistics unavailable.", error);
+        }
+    }
     const bars = document.createElement("canvas");
     bars.width = canvas.width;
     bars.height = canvas.height;
@@ -76,6 +125,8 @@ function initializeInspection(root, viewer, input, source) {
     function sync() {
         const value = Number(input.value);
         const index = densityToInt8(selectedVolumeOption(source), value) + 128;
+        syncHistory();
+        syncSigma();
         level.value = String(Math.round(index));
         level.setAttribute("aria-valuetext", formatDensity(value));
         context.clearRect(0, 0, canvas.width, canvas.height);
@@ -90,6 +141,15 @@ function initializeInspection(root, viewer, input, source) {
         input.value = String(value);
         input.dispatchEvent(new Event("input", {bubbles: true}));
     }
+
+    // Input previews are continuous; native change events mark a completed gesture.
+    level.addEventListener("change", commit);
+    input.addEventListener("change", commit);
+    undo.addEventListener("click", () => {
+        if (Number(input.value) === history[cursor]) cursor--;
+        choose(history[cursor]);
+    });
+    redo.addEventListener("click", () => choose(history[++cursor]));
 
     level.addEventListener("input", () => choose(
         int8ToDensity(selectedVolumeOption(source), Number(level.value) - 128)
@@ -111,7 +171,10 @@ function initializeInspection(root, viewer, input, source) {
         }
     });
     bookmarks.addEventListener("change", () => {
-        if (bookmarks.value !== "") choose(bookmarks.value);
+        if (bookmarks.value !== "") {
+            choose(bookmarks.value);
+            commit();
+        }
     });
     axis.addEventListener("change", () => {
         if (!axis.value) return;
@@ -130,7 +193,14 @@ function initializeInspection(root, viewer, input, source) {
 
     return {
         sync,
+        commit,
         clear() {
+            statisticsRequest?.abort();
+            statistics = null;
+            history.length = 0;
+            cursor = -1;
+            syncSigma();
+            syncHistory();
             panel.disabled = true;
             bookmarks.length = 1;
             bookmarks.value = "";
@@ -165,6 +235,9 @@ function initializeInspection(root, viewer, input, source) {
                 const height = Math.log1p(count) / maximum * bars.height;
                 plot.fillRect(bin * 2, bars.height - height, 2, height);
             });
+            history.push(Number(input.value));
+            cursor = 0;
+            loadStatistics(option);
             panel.disabled = false;
             sync();
         },
@@ -419,6 +492,10 @@ async function initializeMolstarVolumeViewer(root) {
         isovalueInput.value = String(value);
         scheduleIsovalueUpdate(Number(isovalueInput.value));
     });
+    isovalueText.addEventListener("change", () => {
+        isovalueText.value = formatDensity(Number(isovalueInput.value));
+        inspection.commit();
+    });
     resetButton.addEventListener("click", async () => {
         if (defaultDensityValue === null) {
             return;
@@ -429,6 +506,7 @@ async function initializeMolstarVolumeViewer(root) {
             defaultDensityValue,
         );
         try {
+            inspection.commit();
             inspection.sync();
             await applyIsovalue(defaultDensityValue);
             isovalueInput.disabled = false;

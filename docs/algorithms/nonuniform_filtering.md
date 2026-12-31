@@ -133,6 +133,13 @@ samples the local cutoff in Å. Blue marks the lower end of the colour range
 **High** to use the same colour scale across maps. The legend stays fixed as
 you change contour or rotate, and is included in exported images.
 
+To compare density levels from the same view, adjust the contour and use **Undo
+contour** and **Redo contour**. Releasing a slider or committing a numeric edit
+records one level. Selecting a bookmarked level also records an edit. Loading
+another map starts a fresh history. The σ readout shows how many standard
+deviations the selected contour lies above or below the mean of all finite voxels
+in the original density map. A constant map has no defined σ readout.
+
 ### Softening the cutoff outside the molecule
 
 With `filt_mode=nonuniform` or `nonuniform_lpset`, `automsk=density` uses
