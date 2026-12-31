@@ -35,7 +35,9 @@ check already state; a rule that a check enforces is one line that names the che
 - A note is the living plan while it is in `planned/`. Moved to `completed/` or `rejected/`, it shrinks to its record:
   what was decided and why, what was measured on which data, what was rejected and the mechanism, the commits that
   carry it. The plan's text and its Progress journal go; git keeps them, and the record names the commit to restore
-  them from. A note with no decision, measurement or negative result left once its work is in the code is deleted.
+  them from. Where the work wrote a report, the report is that record: made to read without the plan, it moves
+  alone, and the plan is deleted in the same change. A note with no decision, measurement or negative result left
+  once its work is in the code is deleted.
 - `.ignore` at the top of the repository lists `AI_notes/notes/completed/` and `AI_notes/notes/rejected/`, so that
   searches built on ripgrep (an agent's search tool among them) skip the history unless they are pointed at it.
 
@@ -86,7 +88,8 @@ The profile of a repository names further entries that its site generator needs 
 
 - `doc_layout`: the top of `AI_notes/`, of `AI_notes/notes/` and of `docs/` holds only the entries above (and the
   profile's), the landing pages and both `CLAUDE.md` files exist and import this policy, and no `doc/` folder is
-  left at the top of the repository.
+  left at the top of the repository. In `completed/` and `rejected/` no report (`<work>_report.md`) has its plan
+  (`<work>.md`) beside it; the ledger holds the pairs older than that rule (`report_record`).
 - `human_docs`: a page under `docs/` (outside `media/`) carries none of the record's labels (a section sign, a path
   into the record or a record's folder name, a date outside the release notes, a verification banner, `TODO`), and
   every relative link of it resolves.

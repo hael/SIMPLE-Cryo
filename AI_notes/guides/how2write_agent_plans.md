@@ -328,6 +328,11 @@ order, because this is what later notes cited and reused:
 Reports written this way made the negative results reusable: both failed multi-state
 runs fed the next plan's rulings.
 
+When the work is closed, the report is the record that stays and the plan is deleted
+(the documentation policy). So the report reads without the plan: where it cites a rule
+or a section of the plan, it says what that ruled. The close adds the commit to restore
+the plan from.
+
 ## 9. Interactive sessions
 
 The same elements, scaled. A session that specifies, codes, builds and tests in one

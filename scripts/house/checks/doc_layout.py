@@ -5,7 +5,9 @@ The folders of each area are those of scripts/house/documentation_policy.md, the
     profile adds (DOCS_EXTRA, what a site generator needs);
   - AI_notes/README.md, a landing page of docs/ (README.md or index.md) and AI_notes/notes/README.md exist;
   - AI_notes/CLAUDE.md and docs/CLAUDE.md import the documentation policy, so that it loads with either area;
-  - no doc/ folder is left at the top of the repository: the record is AI_notes/, the pages for people docs/.
+  - no doc/ folder is left at the top of the repository: the record is AI_notes/, the pages for people docs/;
+  - in notes/completed/ and notes/rejected/ no report (<work>_report.md) has its plan (<work>.md) beside it: the
+    report is the record of closed work. The pairs older than the rule are in the ledger (report_record).
 Files that git tracks or would track are read; the check's own plants are checked on every run.
 """
 import os
@@ -25,6 +27,9 @@ TOPS = {
     HUMAN: ['README.md', 'index.md', 'CLAUDE.md', 'algorithms', 'guides', 'reference', 'release_notes', 'tutorials',
             'media'],
 }
+LEDGER_RULES = ['report_record']
+CLOSED = (NOTES + '/notes/completed/', NOTES + '/notes/rejected/')
+REPORT = '_report.md'
 NEEDED = [NOTES + '/README.md', NOTES + '/CLAUDE.md', NOTES + '/notes/README.md', HUMAN + '/CLAUDE.md']
 IMPORT = re.compile(r'^@(\S+)\s*$', re.M)
 
@@ -50,6 +55,16 @@ def layout_problems(paths, extra=()):
         if p.startswith('doc/'):
             out.append('doc/: the record belongs in %s/ and the pages for people in %s/ (%s)' % (NOTES, HUMAN, p))
             break
+    return out
+
+
+def plans_beside_reports(paths):
+    """{report: [(1, text)]} of every report of closed work whose plan is still beside it"""
+    have, out = set(paths), {}
+    for p in sorted(have):
+        plan = p[:-len(REPORT)] + '.md'
+        if p.startswith(CLOSED) and p.endswith(REPORT) and plan in have:
+            out[p] = [(1, 'the plan %s is still beside its report' % os.path.basename(plan))]
     return out
 
 
@@ -82,6 +97,12 @@ def selftest():
         if not any(word in p for p in layout_problems(paths)):
             print('doc_layout: the plant "%s" is not caught' % word)
             failed += 1
+    pair = ['AI_notes/notes/%s/w.md', 'AI_notes/notes/%s/w_report.md']
+    if sorted(plans_beside_reports([p % d for p in pair for d in ('completed', 'rejected', 'planned')])) != \
+            ['AI_notes/notes/completed/w_report.md', 'AI_notes/notes/rejected/w_report.md'] or \
+            plans_beside_reports(['AI_notes/notes/completed/w_report.md', 'AI_notes/notes/completed/v.md']):
+        print('doc_layout: a plan beside its report is judged wrongly')
+        failed += 1
     if not imports_policy('AI_notes', '@../scripts/house/documentation_policy.md\n') or \
             imports_policy('docs', '@../scripts/house/fortran_policy.md\n'):
         print('doc_layout: an import of the policy is judged wrongly')
@@ -101,4 +122,6 @@ def run(ctx):
         print('doc_layout: ' + p)
     if ctx.verbose and not problems:
         print('doc_layout: %s/ and %s/ have the shared folders' % (NOTES, HUMAN))
-    return 1 if problems else 0
+    status = ctx.judge('report_record', plans_beside_reports(files),
+                       'the report is the record of closed work: delete its plan in the same change')
+    return 1 if problems else status
