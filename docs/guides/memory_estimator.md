@@ -137,8 +137,9 @@ current RSS at telemetry start. `peak_rss_bytes` is also retained for capacity
 planning. Failed cases remain in the CSV and make the harness exit nonzero, so
 a partially completed grid is not lost.
 
-By default, `motion_correct` downsamples movies finer than 1.3 A/pixel. The
-harness fixes and records that target with `--smpd-downscale 1.3`. Consequently,
+`motion_correct` keeps the sampling of a movie unless `smpd_downscale` gives
+another, and never samples finer than the movie. The harness asks for 1.3
+A/pixel and records that target with `--smpd-downscale 1.3`. Consequently,
 the CSV includes both input dimensions and `effective_xdim`/`effective_ydim`;
 the latter often explain memory use more accurately.
 

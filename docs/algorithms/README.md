@@ -106,12 +106,14 @@ source pointers confined to the last section.
 
 **Preprocessing: from movie to particle.**
 
-1. [Motion correction](motion_correction.md). A translation per frame from
+1. [Motion correction](motion_correction.md). Frames padded and resampled
+   onto a grid that suits the Fourier transform, a translation per frame from
    leave-one-out correlation, then an 18-term space-time polynomial for local
    deformation, accepted only if it reproduces the measured patch motion.
 2. [CTF estimation](ctf_estimation.md). Defocus, astigmatism, and phase
    shift fitted to the Thon rings by a multi-start grid search and Newton
-   refinement, with a resolution and ice diagnostic.
+   refinement, with a resolution and ice diagnostic and a surface of defocus
+   over the micrograph.
 3. [Particle picking](particle_picking.md). Reference-free segmentation to
    bootstrap, then exhaustive Pearson correlation against class averages or
    map reprojections, evaluated as batched BLAS matrix products, with

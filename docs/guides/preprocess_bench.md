@@ -202,8 +202,10 @@ right, since an error that both runs share leaves the bytes equal.
 
 ### A candidate against the base's own spread
 
-Motion correction and the CTF fit start from random draws, so two runs of the same
-build with different seeds differ. A changed method is judged against that spread.
+Motion correction starts from random draws that depend on the seed, so two runs of the
+same build with different seeds differ. The CTF fit draws no random numbers, but it is
+made on the sum that motion correction leaves and differs with it. A changed method is
+judged against that spread.
 Run the base with two or more seeds and write a baseline for each movie. Then compare
 the candidate with the base run of the same seed.
 
