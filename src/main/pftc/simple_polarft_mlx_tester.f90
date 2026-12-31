@@ -539,8 +539,9 @@ contains
         integer,          allocatable :: kinds(:), irefs(:)
         real(dp),         allocatable :: priors(:), temps(:)
         logical,          allocatable :: norow(:,:)
-        real    :: sigma_px, radius_disk
-        integer :: status, i, r, l, nrefs, nper, nrefine
+        integer(int64) :: device_bytes, work
+        real           :: sigma_px, radius_disk
+        integer        :: status, i, r, l, nrefs, nper, nrefine
         l_ran     = .false.
         over_tile = 0._dp
         call traffic%new
@@ -600,7 +601,15 @@ contains
         endif
         if( form == MATCH_FORM_ROWS_PLANT ) rec_host%lows = rec_host%dists
         call fx%calc%drop_matcher
-        call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
+        ! the node's device, or where that is smaller the one the planner's estimate of this pass asks for: whether the
+        ! device takes the pass follows the pass, not the machine
+        device_bytes = gpu%memory_bytes()
+        if( device_bytes > 0_int64 )then
+            work         = match_work_bytes(fx%calc%get_pftsz(), fx%calc%get_kfromto(), spec%box, spec%box_crop, fx%p%msk_crop,&
+                &fx%p%trs, radius_disk, spec%nspace, spec%nstates)
+            device_bytes = max(device_bytes, 2_int64 * work + gpu_runtime_reserve(gpu%shares_host_memory()))
+        endif
+        call budget%new(device_bytes, gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
         if( .not. session%is_open() ) call session%new(status, message)
         call make_pftc_match_device(session, budget, traffic, device, status, message)
         if( status == 0 )then

@@ -460,6 +460,11 @@ wherever it lives.
   tolerance.
 - **Pins what the routine guarantees**, not what it happened to produce: not
   the outcome of a random start, an unconverged iteration or a timing.
+- **Does not follow the machine**: a check holds on every machine the suite
+  runs on. A device test whose case needs more memory than the node's device
+  has plants its budget from the case's own need; where a premise can only
+  come from the real device (three parts that share it), the test says that
+  there is nothing to plant and returns.
 - **Includes a negative control where one is cheap**: an unrelated image does
   not correlate, a constant sample has no foreground, an atom's density does
   not correlate with a window beside it.

@@ -362,9 +362,16 @@ contains
             padded = m
         end do
         n = padded / 2
-        call assert_true(nshare > 2 .and. padded >= 104, label//': '//int2str(nshare)//' sharers leave a share that holds '//&
-            &'a solve at a padded box of '//int2str(padded))
-        if( nshare < 3 .or. padded < 104 ) return
+        ! three sharers at least, so that fewer can keep the operators: a device too small for three such shares has
+        ! nothing to plant, which is the machine's and no fault of the pass
+        if( nshare < 3 )then
+            write(*,'(A)') label//': the device holds '//int2str(nshare)//' share(s) of the planted size, three are needed: '//&
+                &'nothing to plant'
+            return
+        endif
+        call assert_true(padded >= 104, label//': '//int2str(nshare)//' sharers leave a share that holds a solve at a '//&
+            &'padded box of '//int2str(padded))
+        if( padded < 104 ) return
         call assert_false(rec_device_hold_fit(padded, share - rec_device_resident_bytes(padded), &
             &nu_filter_device_bytes(n, NU_DEVICE_LABELS)), label//': that share has no room for a state''s operators')
         call set_gpu_library_state(.false., START_CAP(1))

@@ -966,8 +966,13 @@ Phase 0 on the laptop, done 2026-12-30 12:11 (build 10:05 to 10:16, baseline
 - Not run on the laptop: the 20-seed profiles, Debug, `mlx=no`.
 
 The three device tests, 2026-12-30 (patch
-`.codex/review/nightly_triage/device_tests_budget.patch`, not applied): three
-testers and one line of the test policy's section 2.1.
+`.codex/review/nightly_triage/device_tests_budget.patch`, applied to the
+checkout 2026-12-31, unstaged, at head `d20a54a3e`): three testers and one
+line of the test policy's section 2.1. The runs below are of base
+`1c171c17a`. At the head with the patch (M5 scratch tree, Release, MLX,
+2026-12-31): static gate and fast gate 15/15, `gpu_route mlx=yes` 3600 of
+3600, `matching device matrix` 360 of 360, on the M5's own device; the
+planted laptop device was not repeated at the head.
 
 - `run_gpu_match` (`simple_polarft_mlx_tester.f90`) and `test_memory`
   (`simple_hhcnn_device_tester.f90`) take the node's device or, where that is

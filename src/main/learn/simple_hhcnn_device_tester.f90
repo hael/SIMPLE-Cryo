@@ -5,7 +5,7 @@ use simple_test_utils,             only: assert_true, assert_false, assert_int
 use simple_rnd,                    only: ran3, gasdev, seed_rnd_fixed
 use simple_compute_route,          only: gpu_route_built
 use simple_fileio,                 only: del_file
-use simple_gpu_budget,             only: gpu_budget
+use simple_gpu_budget,             only: gpu_budget, gpu_runtime_reserve
 use simple_gpu_device,             only: gpu_session, gpu_device
 use simple_gpu_traffic,            only: gpu_traffic, GPU_SENT_WEIGHTS, GPU_SENT_FEATURES, GPU_FETCHED_LOGITS
 use simple_hhcnn_device,           only: hhcnn_weight_bytes, hhcnn_forward_bytes, hhcnn_largest_bytes, hhcnn_forward_tile, hhcnn_even_tile,&
@@ -728,13 +728,25 @@ contains
         type(hhcnn_net_shape) :: shape
         real(sp), allocatable :: x(:,:,:,:), g(:,:), side(:), t(:,:)
         real(sp)       :: loss, fm
-        integer(int64) :: charge, resident
+        integer(int64) :: charge, resident, device_bytes
         integer        :: i, nvox, ntaps
         write(*,'(A)') 'test_memory: '//label
         call seed_rnd_fixed(20270101)
         call traffic%new
-        call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
         call make_net(net, dims, arch, .true., .false., 20270102_int64)
+        call net%device_shape(shape)
+        nvox  = 0
+        ntaps = 0
+        if( arch == 'volume' )then
+            nvox  = size(net%voxels,2)
+            ntaps = net%sections%ntaps()
+        endif
+        ! the node's device, or where that is smaller one whose work share is a step on the whole batch: the step is
+        ! then one tile on every machine
+        device_bytes = gpu%memory_bytes()
+        if( device_bytes > 0_int64 ) device_bytes = max(device_bytes, 2_int64 * (hhcnn_weight_bytes(shape) +&
+            &hhcnn_train_bytes(shape, NLARGE, nvox, ntaps)) + gpu_runtime_reserve(gpu%shares_host_memory()))
+        call budget%new(device_bytes, gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
         allocate(x(dims(1),dims(2),net%planes,NLARGE), g(dims(2),NLARGE), side(NLARGE), t(dims(3),NLARGE), source=0.)
         call random_batch(x, g)
         do i = 1,NLARGE
@@ -742,7 +754,6 @@ contains
         enddo
         call to_device(net, session, budget, traffic, 'memory')
         if( net%on_device() )then
-            call net%device_shape(shape)
             resident = budget%resident_bytes()
             call assert_true(resident >= hhcnn_weight_bytes(shape), label//': the network''s resident bytes are on the budget')
             call net%predict_batch(NLARGE, x, g)
@@ -753,14 +764,9 @@ contains
             call assert_true(traffic%peak_bytes() > 0_int64, label//': the device noted the library''s peak')
             call assert_true(traffic%peak_bytes() <= charge, label//': the forward pass''s peak is within the device''s charge')
             ! a step on the batch
-            nvox  = 0
-            ntaps = 0
-            if( arch == 'volume' )then
-                nvox  = size(net%voxels,2)
-                ntaps = net%sections%ntaps()
-            endif
             call assert_true(net%training_fits(NLARGE), label//': a step on the batch fits the budget')
             call net%train_batch(NLARGE, x, g, side, t, TEST_RATE, TEST_DECAY, loss, fm)
+            call assert_int(NLARGE, net%card%tile, label//': the step''s batch is one tile')
             charge = budget%resident_bytes() + hhcnn_train_bytes(shape, NLARGE, nvox, ntaps)
             write(*,'(A,I0,A,I0,A,F6.3,A,F6.2)') '  a step: the library''s peak ', traffic%peak_bytes(), ' bytes of ', charge, ' charged: ', &
                 &real(traffic%peak_bytes(),dp) / real(charge,dp), '; over the forward pass''s charge ', &
