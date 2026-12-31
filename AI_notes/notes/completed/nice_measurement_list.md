@@ -10,3 +10,7 @@ The browser regression test picks two pairs on an anisotropic calibration map,
 checks coordinates, distance and clipboard output, and removes each row.
 On streptavidin, the two measurements were 25.95 and 34.65 Å. Deleting the
 first preserved the second row and its endpoints.
+
+Measurements persist as individual localStorage records scoped by SIMPLE user and
+versioned map URL. The viewer restores full-precision endpoints on load. Clearing
+the display during navigation leaves records intact. Explicit deletion removes them.

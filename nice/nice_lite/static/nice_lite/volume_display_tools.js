@@ -331,9 +331,43 @@ function initializeVolumeDisplay(root, viewer, resetView) {
         return Math.hypot(...a.map((v, i) => v - b[i])).toFixed(2);
     }
     let nextMeasurementId = 1;
-    function addMeasurement(pair) {
+    let measurementPrefix;
+    const recordKeys = new Map();
+    function restoreMeasurements(option) {
+        const user = root.querySelector("[data-volume-inspection]").dataset.bookmarkUser;
+        measurementPrefix = "simple:ruler:v1:" + JSON.stringify([user, option.value]) + ":";
+        try {
+            const records = [];
+            for (const key of Object.keys(localStorage)) {
+                if (!key.startsWith(measurementPrefix)) continue;
+                let record;
+                try { record = JSON.parse(localStorage.getItem(key)); } catch { continue; }
+                if (!Number.isSafeInteger(record?.id) || record.id < 1 ||
+                    !Array.isArray(record.pair) || record.pair.length !== 2 ||
+                    !record.pair.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) continue;
+                records.push({ ...record, key });
+            }
+            records.sort((a, b) => a.id - b.id || a.key.localeCompare(b.key));
+            for (const { id, pair, key } of records) {
+                nextMeasurementId = Math.max(nextMeasurementId, id);
+                addMeasurement(pair, key);
+            }
+        } catch {
+            report("Browser storage is unavailable. Measurements will last for this session.");
+        }
+    }
+    function addMeasurement(pair, savedKey) {
         measurements.push(pair);
         const id = nextMeasurementId++;
+        const key = savedKey || measurementPrefix + Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+        if (savedKey) recordKeys.set(pair, key);
+        if (!savedKey) {
+            try {
+                localStorage.setItem(key, JSON.stringify({ id, pair }));
+                recordKeys.set(pair, key);
+            }
+            catch { report("Measurement added for this session. Browser storage is unavailable."); }
+        }
         const row = control("measurement-rows").insertRow();
         const heading = document.createElement("th");
         heading.scope = "row";
@@ -382,6 +416,9 @@ function initializeVolumeDisplay(root, viewer, resetView) {
         });
         actions.appendChild(document.createTextNode(" · "));
         button("Delete", () => {
+            try { if (recordKeys.has(pair)) localStorage.removeItem(key); }
+            catch { report("Could not delete the saved measurement from browser storage."); return; }
+            recordKeys.delete(pair);
             measurements.splice(measurements.indexOf(pair), 1);
             row.remove();
             control("measurement-list").hidden = measurements.length === 0;
@@ -413,6 +450,7 @@ function initializeVolumeDisplay(root, viewer, resetView) {
         },
     );
     function resetMeasurements() {
+        recordKeys.clear();
         measurements.length = 0;
         firstPoint = null;
         control("measurement-rows").replaceChildren();
@@ -724,7 +762,15 @@ function initializeVolumeDisplay(root, viewer, resetView) {
                     : { name: "off", params: {} },
             },
         });
-    control("clear").onclick = resetMeasurements;
+    control("clear").onclick = () => {
+        try {
+            for (const key of recordKeys.values()) localStorage.removeItem(key);
+        } catch {
+            report("Could not clear all saved measurements from browser storage.");
+            return;
+        }
+        resetMeasurements();
+    };
     // Preserve the user's focus bindings outside measurement mode. A normal
     // primary click otherwise starts a camera transition after the first pick.
     const behaviors = viewer.plugin.state.behaviors;
@@ -876,6 +922,7 @@ function initializeVolumeDisplay(root, viewer, resetView) {
             calibrated = ["volumeVoxelX", "volumeVoxelY", "volumeVoxelZ"].every(
                 (k) => Number(option.dataset[k]) > 0,
             );
+            restoreMeasurements(option);
             control("metadata").textContent = formatVolumeMetadata(option);
             updateAvailability();
             redraw();

@@ -144,7 +144,7 @@ With the ruler active, pick two surface points to add a measurement. Each row
 shows the distance and the start and end coordinates (X, Y, Z), all in Å.
 **Copy** copies that row as tab-separated values with column headings, ready to
 paste into a spreadsheet. **Delete** removes the row and its line from the map.
-Rotating the map preserves the measurements. Loading another map clears them.
+Rotating the map preserves the measurements. Reopening the same reconstruction restores its rows and ruler lines in the same browser and SIMPLE account. Each map version keeps its own measurements.
 
 ### Softening the cutoff outside the molecule
 
