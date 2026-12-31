@@ -226,9 +226,11 @@ They use the stored phase automatically.
 ### 7.1 Possible future evolution: shared-phase refinement after patch fitting
 
 The current patch-based estimator first fits one micrograph-level CTF and then
-holds its phase shift and astigmatism angle fixed while fitting local `dfx` and
-`dfy`. The resulting patch defocus values define the spatial defocus
-polynomials. This remains the supported behavior.
+holds its phase shift and its astigmatism, size and angle, fixed while fitting
+one number a patch, the local mean defocus. The patches' mean defoci define one
+spatial polynomial; the `dfx` and `dfy` polynomials are that surface with half
+the micrograph's difference of defoci added and subtracted. No patch fits an
+astigmatism of its own. This remains the supported behavior.
 
 A possible future evolution is a final refinement of the single shared
 exposure phase after the spatial defocus surface has been determined. This may
@@ -239,8 +241,9 @@ the initial micrograph-level fit.
 The candidate staged algorithm is:
 
 1. fit the micrograph-level defocus, astigmatism, and optional phase as now
-2. fit local patch defoci while holding the shared phase fixed
-3. fit the spatial `dfx` and `dfy` polynomials
+2. fit the local mean defocus of every patch while holding the shared phase
+   and astigmatism fixed
+3. fit the spatial polynomial of the mean defocus
 4. hold the defocus surface fixed and optimize exactly one phase against an
    aggregate objective over the valid patch spectra, evaluating each patch at
    its local defocus

@@ -273,25 +273,25 @@ distance of the tile's centre from the patch's and $b$ the box. Tiles with a
 weight below 0.01 are left out. The spectrum is cleaned and normalized as the
 micrograph's is, with $b$ the box of step 2.
 
-Every patch fits two numbers, its mean defocus and half the difference of
-its two defoci, at the angle and the phase of the micrograph's fit. All
-patches start from the micrograph's fit and are refined in lockstep by the
-solver of step 6. The mean stays within 1 micron of the micrograph's and
-inside `[dfmin, dfmax]`, and the half difference within
-$2\max(\mathrm{astigtol},\Delta)$ of the micrograph's.
+Every patch fits one number, its mean defocus. The astigmatism, its angle
+and the phase are those of the micrograph's fit. All patches start from the
+micrograph's mean defocus and are refined in lockstep by the solver of
+step 6. The mean stays within 1 micron of the micrograph's and inside
+`[dfmin, dfmax]`.
 
-The patches' `dfx` and `dfy` are then each regressed onto ten terms in the
-position $(x,y)$ of the patch, which runs from $-1/2$ to $1/2$ over the
-micrograph:
+The patches' mean defoci are then regressed onto ten terms in the position
+$(x,y)$ of the patch, which runs from $-1/2$ to $1/2$ over the micrograph:
 
 $$
 \{1,x,x^2,x^3,y,y^2,y^3,xy,xy^2,x^2y\}.
 $$
 
-The micrograph's fit and the two polynomials are written to a small text
-file. When particles are extracted, each particle takes `dfx` and `dfy` from
-the polynomials at its centre, and the angle and the phase from the
-micrograph.
+The polynomial of `dfx` is this surface with half the micrograph's
+difference of defoci added to its constant term, and that of `dfy` the
+surface with the same half subtracted. The micrograph's fit and the two
+polynomials are written to a small text file. When particles are extracted,
+each particle takes `dfx` and `dfy` from the polynomials at its centre, and
+the angle and the phase from the micrograph.
 
 ### 11. What a micrograph leaves
 
@@ -340,6 +340,11 @@ the correlation of a real spectrum and decides only where the data do not.
 gradient of a few hundred nanometers across a micrograph. The fit of a single
 patch is noisy, because it sees few tiles. A low-order surface through all
 patches follows the gradient without passing that noise on to the particles.
+
+**One astigmatism for the micrograph.** Astigmatism belongs to the lens, and
+the height of the specimen, which is what changes across a micrograph, moves
+both defoci by the same amount. A patch that fitted its own astigmatism would
+fit noise: it sees a small part of the signal the micrograph's fit has.
 
 **No random numbers.** A fit that is the same in every run can be compared
 between builds, machines and thread counts bit for bit, and a micrograph

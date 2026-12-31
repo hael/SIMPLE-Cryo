@@ -75,11 +75,12 @@ contains
     end subroutine gradient_micrograph
 
     ! The gradient micrograph fitted: the errors of the mean defocus, of the astigmatism's two components (the difference of the defoci times the cosine and the sine of twice
-    ! the angle), of the patches' mean defocus at ten places across the field (microns), and of the phase
-    ! (radians); on_bound is the number of the patches' continuous fits that ended on their bound of rounds
+    ! the angle), of the patches' mean defocus at ten places across the field (microns), of the phase (radians),
+    ! and how far the difference of the patches' defoci is from the micrograph's at those places (microns);
+    ! on_bound is the number of the patches' continuous fits that ended on their bound of rounds
     subroutine planted_errors( l_phase, errs, on_bound )
         logical, intent(in)  :: l_phase
-        real,    intent(out) :: errs(4)
+        real,    intent(out) :: errs(5)
         integer, intent(out) :: on_bound
         class(ctf_estimate_fit), allocatable :: fit
         type(image)     :: micrograph
@@ -105,12 +106,14 @@ contains
         errs(2) = max(abs((parms%dfx - parms%dfy)*cos(2.*deg2rad(parms%angast)) - GASTIG*cos(2.*deg2rad(GANGAST))), &
             &abs((parms%dfx - parms%dfy)*sin(2.*deg2rad(parms%angast)) - GASTIG*sin(2.*deg2rad(GANGAST))))
         errs(3) = 0.
+        errs(5) = 0.
         do i = 1,5
             do j = 1,2
                 x = real(GLDIM(1))*(0.1 + 0.2*real(i-1))
                 y = real(GLDIM(2))*(0.3 + 0.4*real(j-1))
                 call fit%pix2polyvals(x, y, dfx, dfy)
                 errs(3) = max(errs(3), abs(0.5*(dfx + dfy) - planted_df(x)))
+                errs(5) = max(errs(5), abs((dfx - dfy) - (parms%dfx - parms%dfy)))
             enddo
         enddo
         errs(4) = 0.
@@ -122,15 +125,16 @@ contains
 
     ! What was planted comes back no worse than the fit recovered it on this micrograph when its bins and patches
     ! were refined one at a time (the largest of that fit's errors over three seeds), plus a margin: what two
-    ! correct fits may differ by, in microns and in radians. The patches' fits start at the micrograph's and none
-    ! uses all its rounds; a bin's fit that starts away from the answer may, and whether it does turns on the last
-    ! bits of the arithmetic, so the bins' are not counted
+    ! correct fits may differ by, in microns and in radians. The patches fit no astigmatism: their two defoci
+    ! differ by the micrograph's everywhere, up to the rounding of single precision. The patches' fits start at
+    ! the micrograph's and none uses all its rounds; a bin's fit that starts away from the answer may, and whether
+    ! it does turns on the last bits of the arithmetic, so the bins' are not counted
     subroutine test_planted_fit( l_phase )
         logical, intent(in) :: l_phase
-        real, parameter :: MARGIN_DF = 0.001, MARGIN_PHASE = 0.05
+        real, parameter :: MARGIN_DF = 0.001, MARGIN_PHASE = 0.05, ASTIG_ROUNDING = 1.e-5
         real, parameter :: ERR_FIXED(4)  = [1.7839e-3, 5.5202e-3, 3.0068e-2, 0.]
         real, parameter :: ERR_FITTED(4) = [4.8760e-3, 4.8768e-3, 2.8485e-2, 2.9841e-2]
-        real    :: errs(4), base(4)
+        real    :: errs(5), base(4)
         integer :: on_bound
         write(*,'(A,L1)') 'test_planted_fit, phase fitted: ', l_phase
         base = merge(ERR_FITTED, ERR_FIXED, l_phase)
@@ -139,6 +143,7 @@ contains
         call assert_true(errs(1) <= base(1) + MARGIN_DF, 'the planted mean defocus is recovered')
         call assert_true(errs(2) <= base(2) + MARGIN_DF, 'the planted astigmatism is recovered, size and angle')
         call assert_true(errs(3) <= base(3) + MARGIN_DF, 'the patches recover the planted rise of the defocus across the field')
+        call assert_true(errs(5) <= ASTIG_ROUNDING, 'the patches have the micrograph''s astigmatism at every place')
         if( l_phase ) call assert_true(errs(4) <= base(4) + MARGIN_PHASE, 'the planted phase shift is recovered')
     end subroutine test_planted_fit
 

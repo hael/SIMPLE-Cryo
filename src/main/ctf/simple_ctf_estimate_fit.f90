@@ -455,14 +455,14 @@ contains
     end subroutine fit
 
     ! Patch based refinement: a patch's spectrum is the sum of the tiles weighted by a Gaussian of their distance
-    ! from its centre, prepared as the micrograph's is; every patch then fits its two defoci from the micrograph's,
-    ! at the micrograph's angle and phase
+    ! from its centre, prepared as the micrograph's is; every patch then fits its mean defocus from the micrograph's,
+    ! with the micrograph's astigmatism, angle and phase
     subroutine fit_patches( self )
         class(ctf_estimate_fit), intent(inout) :: self
         real,     allocatable :: spec(:,:,:)
         real(dp), allocatable :: chi0(:), basis(:,:)
-        real(dp)                :: vecs(2,self%ntotpatch), limits(2,2)
-        real                    :: cc(self%ntotpatch), half_range, sumw, w, dist
+        real(dp)                :: vecs(1,self%ntotpatch), limits(2,1), astig
+        real                    :: cc(self%ntotpatch), sumw, w, dist
         integer                 :: pi,pj,ip,i,j,ithr, irows(self%ntotpatch)
         integer(timer_int_kind) :: t
         if( self%ntotpatch <= 0 ) return
@@ -493,22 +493,22 @@ contains
             enddo
         enddo
         !$omp end parallel do
-        ! every patch starts from the micrograph's fit, and all are fitted in lockstep; along the axis of the
-        ! astigmatism the first component is half the difference of the defoci, and the second is zero
-        half_range  = 2.*max(self%astigtol, self%df_step)
+        ! every patch starts from the micrograph's mean defocus and adjusts that alone, all in lockstep. The
+        ! micrograph's astigmatism goes into the phase no patch adjusts: along its axis the first component is
+        ! half the difference of the defoci, and the second is zero
+        astig       = real(0.5*(self%parms%dfx-self%parms%dfy),dp)
         vecs(1,:)   = real(0.5*(self%parms%dfx+self%parms%dfy),dp)
-        vecs(2,:)   = real(0.5*(self%parms%dfx-self%parms%dfy),dp)
         limits(:,1) = real([max(self%df_lims(1),real(vecs(1,1))-1.), min(self%df_lims(2),real(vecs(1,1))+1.)],dp)
-        limits(:,2) = vecs(2,1) + real([-half_range,half_range],dp)
         irows       = [(ip, ip=1,self%ntotpatch)]
         call ctf_phase_basis(self%parms, self%parms%angast, self%sq_msk, self%ang_msk, chi0, basis)
+        chi0        = chi0 + astig*basis(:,2)
         call self%fit_rows(irows, spread(limits, 3, self%ntotpatch), chi0, basis, vecs, cc)
         do pi=1,self%npatches(1)
             do pj=1,self%npatches(2)
                 ip                          = (pi-1)*self%npatches(2) + pj
                 self%parms_patch(pi,pj)     = self%parms
-                self%parms_patch(pi,pj)%dfx = real(vecs(1,ip) + vecs(2,ip))
-                self%parms_patch(pi,pj)%dfy = real(vecs(1,ip) - vecs(2,ip))
+                self%parms_patch(pi,pj)%dfx = real(vecs(1,ip) + astig)
+                self%parms_patch(pi,pj)%dfy = real(vecs(1,ip) - astig)
             enddo
         enddo
         call self%fit_polynomial
@@ -939,7 +939,7 @@ contains
         ndim    = size(vecs,1)
         npix    = size(self%rows,1)
         nblocks = nsum_blocks(npix)
-        ! what a fit does not adjust: no second component along the axis of the basis, and the phase shift
+        ! what a fit does not adjust: the phase shift, and no astigmatism beyond what its caller put into chi0
         points(1:3,:)    = 0._dp
         points(4,:)      = real(self%parms%phshift,dp)
         points(:ndim,:)  = vecs
@@ -1541,11 +1541,12 @@ contains
         
     end subroutine calc_icefrac
     
-    ! fit dfx/y to 2 polynomials
+    ! The patches' mean defocus as one polynomial over the micrograph. The two defoci are that surface with half
+    ! the micrograph's astigmatism to either side, in the constant term
     subroutine fit_polynomial( self )
         class(ctf_estimate_fit), intent(inout) :: self
-        real(dp) :: x(2,self%ntotpatch), yx(self%ntotpatch), yy(self%ntotpatch), sig(self%ntotpatch)
-        real(dp) :: v(POLYDIM,POLYDIM), w(POLYDIM), chi_sq
+        real(dp) :: x(2,self%ntotpatch), y(self%ntotpatch), sig(self%ntotpatch)
+        real(dp) :: v(POLYDIM,POLYDIM), w(POLYDIM), chi_sq, astig
         integer  :: pi,pj, cnt
         cnt = 0
         do pi=1,self%npatches(1)
@@ -1553,13 +1554,15 @@ contains
                 cnt = cnt + 1
                 call self%pix2poly(real(self%centers(pi,pj,1),dp),real(self%centers(pi,pj,2),dp),&
                     &x(1,cnt),x(2,cnt))
-                yx(cnt) = real(self%parms_patch(pi,pj)%dfx,dp)
-                yy(cnt) = real(self%parms_patch(pi,pj)%dfy,dp)
+                y(cnt) = 0.5d0*(real(self%parms_patch(pi,pj)%dfx,dp) + real(self%parms_patch(pi,pj)%dfy,dp))
             enddo
         enddo
         sig = 1.d0
-        call svd_multifit(x,yx,sig,self%polyx,v,w,chi_sq,poly)
-        call svd_multifit(x,yy,sig,self%polyy,v,w,chi_sq,poly)
+        call svd_multifit(x,y,sig,self%polyx,v,w,chi_sq,poly)
+        astig         = 0.5d0*(real(self%parms%dfx,dp) - real(self%parms%dfy,dp))
+        self%polyy    = self%polyx
+        self%polyx(1) = self%polyx(1) + astig
+        self%polyy(1) = self%polyy(1) - astig
     end subroutine fit_polynomial
 
     function poly(p,n) result( res )
