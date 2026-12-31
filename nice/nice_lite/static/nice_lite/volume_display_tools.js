@@ -166,6 +166,9 @@ function initializeVolumeDisplay(root, viewer, resetView) {
         pen = overlay.getContext("2d");
     maximum.hidden = true;
     const measurements = [];
+    const resolutionColors = [0x2166ac, 0xe67e22];
+    const cssColor = (hex) => "#" + hex.toString(16).padStart(6, "0");
+    let resolutionVolume, resolutionRange;
     let current,
         primary,
         mask,
@@ -285,6 +288,28 @@ function initializeVolumeDisplay(root, viewer, resetView) {
                 y - 5 * scale,
             );
         }
+        if (resolutionRange && !isMaximum()) {
+            const [low, high] = resolutionRange;
+            const bar = pen.createLinearGradient(14 * scale, 0, 174 * scale, 0);
+            resolutionColors.forEach((color, i) =>
+                bar.addColorStop(i, cssColor(color)),
+            );
+            pen.fillStyle = "#172129";
+            pen.fillRect(8 * scale, 8 * scale, 174 * scale, 70 * scale);
+            label("Local resolution (Å)", 14 * scale, 24 * scale);
+            pen.fillStyle = bar;
+            pen.fillRect(14 * scale, 29 * scale, 160 * scale, 10 * scale);
+            label(String(low), 14 * scale, 54 * scale);
+            const right = String(high);
+            label(
+                right,
+                174 * scale - pen.measureText(right).width,
+                54 * scale,
+            );
+            pen.fillStyle = "#999999";
+            pen.fillRect(14 * scale, 61 * scale, 10 * scale, 10 * scale);
+            label("No value", 30 * scale, 71 * scale);
+        }
         if (capture) {
             capture.drawImage(
                 isMaximum() ? maximum : surface,
@@ -339,6 +364,9 @@ function initializeVolumeDisplay(root, viewer, resetView) {
         const mip = isMaximum();
         control("measure").disabled = mip || !calibrated;
         control("mask").disabled = mip;
+        control("locres").disabled = mip;
+        control("locres-range").hidden = mip || !resolutionRange;
+        control("color").disabled = Boolean(resolutionRange);
         control("threshold").disabled = mip || !control("mask").checked;
         control("opacity").disabled = control("threshold").disabled;
     }
@@ -361,6 +389,138 @@ function initializeVolumeDisplay(root, viewer, resetView) {
             })
             .commit();
     }
+    async function setDensityTheme(colorTheme) {
+        const rep = primary.representations[0].cell.transform;
+        await viewer.plugin
+            .build()
+            .to(rep.ref)
+            .update({ ...rep.params, colorTheme })
+            .commit();
+    }
+
+    async function readResolution() {
+        const url = new URL(current.value, location.href);
+        url.searchParams.set("overlay", "local-resolution");
+        const response = await fetch(url);
+        if (!response.ok) {
+            throw Error(
+                response.status === 409
+                    ? "Local resolution and density grids differ."
+                    : response.status === 404
+                      ? "No matching SIMPLE local-resolution map."
+                      : "Could not load the local-resolution map.",
+            );
+        }
+        const blob = URL.createObjectURL(await response.blob());
+        try {
+            await viewer.loadVolumeFromUrl(
+                { url: blob, format: "ccp4", isBinary: true },
+                [],
+                { entryId: "local-resolution" },
+            );
+        } finally {
+            URL.revokeObjectURL(blob);
+        }
+        const added =
+            viewer.plugin.managers.volume.hierarchy.current.volumes.at(-1);
+        const grid = added.cell.obj.data.grid;
+        const values =
+            grid.cells.data instanceof Float32Array
+                ? grid.cells.data
+                : Float32Array.from(grid.cells.data);
+        let lo = Infinity,
+            hi = -Infinity;
+        for (let i = 0; i < values.length; i++) {
+            const value = values[i];
+            if (!Number.isFinite(value) || value <= 0) {
+                // Mol*'s external-volume theme uses defaultColor for missing samples.
+                values[i] = NaN;
+            } else {
+                lo = Math.min(lo, value);
+                hi = Math.max(hi, value);
+            }
+        }
+        if (!Number.isFinite(lo))
+            throw Error("The map has no positive local-resolution values.");
+        grid.cells = { ...grid.cells, data: values };
+        control("locres-low").value = String(Number(lo.toPrecision(5)));
+        const low = control("locres-low").valueAsNumber;
+        const high = Number(hi.toPrecision(5));
+        control("locres-high").value = String(high > low ? high : low + 1);
+        return added;
+    }
+
+    async function applyResolutionRange() {
+        const low = control("locres-low").valueAsNumber;
+        const high = control("locres-high").valueAsNumber;
+        if (!(
+            Number.isFinite(low) &&
+            Number.isFinite(high) &&
+            low > 0 &&
+            high > low
+        )) {
+            if (resolutionRange) {
+                control("locres-low").value = resolutionRange[0];
+                control("locres-high").value = resolutionRange[1];
+            }
+            throw Error(
+                "Enter two positive Å values with high greater than low.",
+            );
+        }
+        const theme =
+            viewer.plugin.representation.volume.themes.colorThemeRegistry.get(
+                "external-volume",
+            );
+        await setDensityTheme({
+            name: "external-volume",
+            params: {
+                ...theme.defaultValues,
+                volume: { ref: resolutionVolume.cell.transform.ref },
+                coloring: {
+                    name: "absolute-value",
+                    params: {
+                        domain: { name: "custom", params: [low, high] },
+                        list: { kind: "interpolate", colors: resolutionColors },
+                    },
+                },
+                defaultColor: 0x999999,
+            },
+        });
+        resolutionRange = [low, high];
+        report("");
+        updateAvailability();
+        scene.requestDraw();
+    }
+
+    control("locres").onchange = () =>
+        queue(async () => {
+            try {
+                if (control("locres").checked) {
+                    resolutionVolume ??= await readResolution();
+                    await applyResolutionRange();
+                } else {
+                    await setDensityTheme({
+                        name: "uniform",
+                        params: {
+                            value: parseInt(
+                                control("color").value.slice(1),
+                                16,
+                            ),
+                        },
+                    });
+                    resolutionRange = null;
+                }
+            } catch (error) {
+                control("locres").checked = Boolean(resolutionRange);
+                report(error.message);
+            }
+            updateAvailability();
+            scene.requestDraw();
+        });
+    for (const name of ["locres-low", "locres-high"]) {
+        control(name).onchange = () => queue(applyResolutionRange);
+    }
+
     function styleMask() {
         if (!mask) return;
         const level = control("threshold").valueAsNumber;
@@ -508,21 +668,30 @@ function initializeVolumeDisplay(root, viewer, resetView) {
     // Preserve the user's focus bindings outside measurement mode. A normal
     // primary click otherwise starts a camera transition after the first pick.
     const behaviors = viewer.plugin.state.behaviors;
-    const focus = Array.from(behaviors.cells.values()).find(cell =>
-        cell.transform.transformer.id.endsWith(".camera-focus-loci")
+    const focus = Array.from(behaviors.cells.values()).find((cell) =>
+        cell.transform.transformer.id.endsWith(".camera-focus-loci"),
     );
     const focusParams = focus?.transform.params;
     async function setMeasurementFocus(active) {
         if (!focusParams) return;
-        const params = active ? {
-            ...focusParams,
-            bindings: Object.fromEntries(Object.entries(focusParams.bindings).map(
-                ([name, binding]) => [name, {...binding, triggers: []}]
-            )),
-        } : focusParams;
-        await viewer.plugin.runTask(behaviors.updateTree(
-            behaviors.build().to(focus.transform.ref).update(params)
-        ));
+        const params = active
+            ? {
+                  ...focusParams,
+                  bindings: Object.fromEntries(
+                      Object.entries(focusParams.bindings).map(
+                          ([name, binding]) => [
+                              name,
+                              { ...binding, triggers: [] },
+                          ],
+                      ),
+                  ),
+              }
+            : focusParams;
+        await viewer.plugin.runTask(
+            behaviors.updateTree(
+                behaviors.build().to(focus.transform.ref).update(params),
+            ),
+        );
     }
     control("measure").onchange = () => {
         queue(() => setMeasurementFocus(control("measure").checked));
@@ -563,6 +732,7 @@ function initializeVolumeDisplay(root, viewer, resetView) {
         });
     }
     control("png").onclick = async () => {
+        await pending;
         if (capture) return;
         try {
             const canvas = await captureFrame();
@@ -578,6 +748,7 @@ function initializeVolumeDisplay(root, viewer, resetView) {
         }
     };
     control("video").onclick = async () => {
+        await pending;
         if (capture) return;
         const snapshot = camera.getSnapshot(),
             wasSpinning = isSpinning();
@@ -657,6 +828,9 @@ function initializeVolumeDisplay(root, viewer, resetView) {
             current = null;
             primary = null;
             mask = null;
+            resolutionVolume = null;
+            resolutionRange = null;
+            control("locres").checked = false;
             spin(false);
             resetMeasurements();
             projection?.dispose();

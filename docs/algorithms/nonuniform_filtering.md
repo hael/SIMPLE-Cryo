@@ -125,6 +125,14 @@ written by [map postprocessing](postprocessing.md) with one global cutoff; the
 local-resolution map `_nu_locres` shows where the half-maps support finer or
 coarser detail than that cutoff.
 
+In the NICE job’s **3D volumes** tab, open **Display, measure & export** and enable
+**Local resolution** in surface mode. NICE looks beside the density for its
+matching `_nu_locres.mrc` output and checks that the grids align. The surface
+samples the local cutoff in Å. Blue marks the lower end of the colour range
+(finer detail), orange the higher end, and grey a missing value. Set **Low** and
+**High** to use the same colour scale across maps. The legend stays fixed as
+you change contour or rotate, and is included in exported images.
+
 ### Softening the cutoff outside the molecule
 
 With `filt_mode=nonuniform` or `nonuniform_lpset`, `automsk=density` uses

@@ -5,6 +5,7 @@ From nice/ run python manage.py test browser_tests.ruler --settings=nice_project
 NICE_CHROMIUM can point to an existing Chromium executable. The job page loads its
 pinned Mol* assets from the same CDN as an interactive session.
 """
+from contextlib import contextmanager
 import io
 import math
 import os
@@ -82,8 +83,9 @@ proto.fillText = function(text, ...args) {
 """
 
 
-class VolumeRulerTests(StaticLiveServerTestCase):
-    def check_ruler(self, offset, expected, view, rotated_view, horizontal=False):
+class CalibrationViewerCase(StaticLiveServerTestCase):
+    @contextmanager
+    def calibration_page(self, offset, with_resolution=False):
         with tempfile.TemporaryDirectory() as directory:
             project = ProjectModel.objects.create(name="Calibration", dirc=directory, date=now())
             user = get_user_model().objects.create_user(username="ruler-test")
@@ -97,6 +99,14 @@ class VolumeRulerTests(StaticLiveServerTestCase):
             for sign in (-1, 1):
                 x, y, z = (48 + sign * delta // 2 for delta in offset)
                 data[z-4:z+5, y-4:y+5, x-4:x+5] = 1
+            if with_resolution:
+                data[44:53, 44:53, 44:53] = 1
+                resolution = np.zeros_like(data)
+                resolution[:, :, :40] = 3
+                resolution[:, :, 56:] = 6
+                with mrcfile.new(job_dir / "rec_final_state01_nu_locres.mrc") as mrc:
+                    mrc.set_data(resolution)
+                    mrc.voxel_size = (2.0, 1.5, 1.0)
             with mrcfile.new(path) as mrc:
                 mrc.set_data(data)
                 mrc.voxel_size = (2.0, 1.5, 1.0)
@@ -121,9 +131,16 @@ class VolumeRulerTests(StaticLiveServerTestCase):
                     context.add_init_script(OBSERVE_DRAW)
                     page = context.new_page()
                     page.goto(f"{self.live_server_url}/viewbatch/{job.pk}?volume_viewer=1")
-                    self.measure(page, expected, view, rotated_view, horizontal)
+                    yield page
                 finally:
                     browser.close()
+
+
+
+class VolumeRulerTests(CalibrationViewerCase):
+    def check_ruler(self, offset, expected, view, rotated_view, horizontal=False):
+        with self.calibration_page(offset) as page:
+            self.measure(page, expected, view, rotated_view, horizontal)
 
     def measure(self, page, expected, view, rotated_view, horizontal):
         page.locator("[data-panel-target=volume3D]").click()

@@ -91,9 +91,26 @@ def associated_mask_response(volume_path):
     for suffix in ('_unfil', '_pproc', '_even', '_odd'):
         stem = stem.removesuffix(suffix)
     mask = volume.with_name(stem + '_mask' + volume.suffix)
-    if mask == volume or mask.is_symlink() or not mask.is_file():
-        return HttpResponse("No associated mask for this reconstruction.", status=404)
-    with mrcfile.mmap(volume) as density, mrcfile.mmap(mask) as overlay:
+    return _registered_overlay_response(volume, mask, "Mask")
+
+
+def local_resolution_response(volume_path):
+    """Resolve only SIMPLE's same-state Å map beside an already authorized volume."""
+    volume = Path(volume_path)
+    # nu_filt3D appends the suffix to outvol; reconstruction jobs also emit
+    # <state>_nu_filt.mrc and <state>_nu_locres.mrc as sibling products.
+    stems = (volume.stem, volume.stem.removesuffix("_nu_filt"))
+    for stem in dict.fromkeys(stems):
+        candidate = volume.with_name(stem + "_nu_locres" + volume.suffix)
+        if candidate.is_file() and not candidate.is_symlink():
+            return _registered_overlay_response(volume, candidate, "Local resolution")
+    return HttpResponse("No matching SIMPLE local-resolution map.", status=404)
+
+
+def _registered_overlay_response(volume, path, label):
+    if path == volume or path.is_symlink() or not path.is_file():
+        return HttpResponse(f"No associated {label.lower()} for this reconstruction.", status=404)
+    with mrcfile.mmap(volume) as density, mrcfile.mmap(path) as overlay:
         for field in ('nx', 'ny', 'nz', 'mapc', 'mapr', 'maps', 'nxstart', 'nystart',
                       'nzstart', 'mx', 'my', 'mz', 'cella', 'cellb', 'origin'):
             a, b = density.header[field], overlay.header[field]
@@ -102,5 +119,5 @@ def associated_mask_response(volume_path):
             else:
                 matches = a == b
             if not matches:
-                return HttpResponse("Mask and reconstruction grids differ.", status=409)
-    return FileResponse(mask.open('rb'), content_type='application/octet-stream')
+                return HttpResponse(f"{label} and reconstruction grids differ.", status=409)
+    return FileResponse(path.open('rb'), content_type='application/octet-stream')

@@ -34,6 +34,11 @@
             <button type="button" data-tool="reset">Reset view</button>
             <label>Projection <select data-tool="projection"><option>Perspective</option><option>Orthographic</option></select></label>
             <label>Mode <select data-tool="mode"><option>Surface</option><option>Maximum intensity</option></select></label>
+            <label><input type="checkbox" data-tool="locres"> Local resolution</label>
+            <span data-tool="locres-range" hidden>
+                <label>Low (Å) <input data-tool="locres-low" type="number" step="any" min="0" style="width:5em"></label>
+                <label>High (Å) <input data-tool="locres-high" type="number" step="any" min="0" style="width:5em"></label>
+            </span>
             <label>Lighting <select data-tool="lighting"><option>Studio</option><option>Soft</option><option>Flat</option></select></label>
             <label>Surface <input type="color" data-tool="color" value="#808080"></label>
             <label>Background <input type="color" data-tool="background" value="#ffffff"></label>

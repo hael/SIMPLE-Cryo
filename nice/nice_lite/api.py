@@ -32,7 +32,7 @@ from .helpers                       import print_error
 from .data_structures.batchjob      import BatchJob
 from .data_structures.project       import Project
 from .data_structures.streamjob     import StreamJob
-from .compress_volume               import associated_mask_response, compressed_volume_response
+from .compress_volume               import associated_mask_response, compressed_volume_response, local_resolution_response
 from .volume_download               import VOLUME_ZIP_MAX_FILES
 from .volume_download               import volume_download_response
 from .volume_download               import volume_zip_response
@@ -255,6 +255,8 @@ def volume(request, src):
         return HttpResponse(status=404)
 
     try:
+        if request.GET.get("overlay") == "local-resolution":
+            return local_resolution_response(safe_path)
         if request.GET.get("overlay") == "mask":
             return associated_mask_response(safe_path)
         return compressed_volume_response(safe_path, request.GET.get('v'))
