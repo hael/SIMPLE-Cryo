@@ -56,8 +56,9 @@ Silent ones first: nothing reports these.
   (`projector_volume_fit`, its message `projector_fit_refusal`), which both entries that select the route (the
   master's pass, `open_model_projector`) and the resource plan call.
 - Stack kernels: public procedures of `simple_image` on arrays with the image index last, no `image`
-  object (`fft_crop_frames`, `ifft_stack`, `fft_noshift_stack`, `ifft_noshift_stack`, `shift_stack`,
-  `dose_weight_stack`, `warp_stack_and_sum`; the list with each one's layout: the reference). The
+  object (`fft_crop_frames`, `crop_spectra`, `ifft_stack`, `fft_noshift_stack`, `ifft_noshift_stack`,
+  `shift_stack`, `dose_weight_stack`, `warp_stack_and_sum`; the list with each one's layout: the
+  reference). The
   transforms plan per call inside the unnamed `omp critical`, and every kernel opens its own parallel
   region: call them outside a parallel region.
 - `image_bin` syncs `bimat` from rmat only once: after changing rmat call `set_imat`.

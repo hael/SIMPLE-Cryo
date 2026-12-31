@@ -108,9 +108,12 @@ frames, its patches' windows or a micrograph's tiles as one array (`motion/simpl
 inside the unnamed `omp critical`, and every kernel opens its own region. Each transform is taken on
 one thread's plan, so the bits do not depend on the team.
 
-- `fft_crop_frames(frames, cstack)`: the half spectra of images in real space, cropped in Fourier space
-  to `cstack`'s size, each as `fft` then `clip` leave an image (origin at the centre pixel, divided by
-  the pixel count). Even sizes (THROW_HARD).
+- `fft_crop_frames(frames, padded, cstack)`: the half spectra of images in real space, padded on the
+  high side with their mean to the size `padded` and cropped in Fourier space to `cstack`'s size, each
+  as `fft` then `clip` leave an image (origin at the padded centre pixel, divided by the padded pixel
+  count). Even sizes (THROW_HARD).
+- `crop_spectra(cstack, cropped)`: half spectra cropped to `cropped`'s size: the components
+  `fft_crop_frames` keeps at that size, with their bits.
 - `ifft_stack(cstack, rstack)`: back to real space as `ifft` leaves an image (not scaled, origin at the
   centre pixel); the spectra are kept. Even sizes (THROW_HARD).
 - `fft_noshift_stack(rstack, cstack)`, `ifft_noshift_stack(cstack, rstack, live)`: as `fft_noshift`
@@ -118,11 +121,15 @@ one thread's plan, so the bits do not depend on the team.
   images are transformed, and their spectra are destroyed).
 - `shift_stack(ldim, shvecs, cstack)`: image i moved as `shift2Dserial` moves an image,
   out(x) = in(x + shvecs(:,i)).
-- `dose_weight_stack(ldim, smpd, total_dose, voltage, cstack)`: the exposure filter of
+- `dose_weight_stack(ldim, lengths, total_dose, voltage, cstack)`: the exposure filter of
   `apply_dose_weighing`'s mode GG, each frame's dose `total_dose` over their number; both take the
-  weights from `gg_dose_weights`.
-- `warp_stack_and_sum(frames, weights, ..., poly_coeffs, mic)`: the frames in real space warped by the
-  polynomial model of local motion with bilinear interpolation, weighted and summed in their order.
+  weights from `gg_dose_weights`. `lengths` is the field's two sides in Angstrom, as
+  `apply_dose_weighing` and `apply_frame_bfactor_weights` take it: a frequency is an index over its
+  axis's side, so the pixels need not be square.
+- `warp_stack_and_sum(frames, weights, ..., poly_coeffs, extent, mic)`: the frames in real space warped
+  by the polynomial model of local motion with bilinear interpolation, weighted and summed in their
+  order into `mic`, of their size or trimmed on its high side. The model's coordinates run from -0.5 at
+  the first pixel to 0.5 at `extent` pixels from it on each axis: the native field in the frames' pixels.
 - `dampen_central_cross(spec(:,:))`: the array form of `dampen_pspec_central_cross`, which calls it.
 
 ## Smaller contracts

@@ -24,6 +24,8 @@ over one of these (an empty-input guard, a fixed-length buffer), not a re-implem
 | the class-average CNN (scripts/sscnn): weights file, forward pass, group probabilities | `cavg_cnn` | `simple_cavg_cnn` |
 | a class average and its halves as that CNN's input (numpy's Fourier resampling exactly, any size, then its scaling) | `cavg_cnn_input` | `simple_cavg_cnn_input` |
 | does a window (corner coord, box) fit in the image | `window_inside` | `simple_image` |
+| a size a transform of a frame is fast at (even, factors 2, 3, 5, 7); a movie side's output, work and micrograph sizes | `find_larger_efficient_size`, `scaled_frame_sizes` | `simple_magic_boxes` |
+| a box or patch size from the table of magic boxes | `find_larger_magic_box` | `simple_magic_boxes` |
 | stop on a stack header with no images or a zero dimension | `check_stack_dims` | `simple_imghead` |
 | elapsed seconds without touching the shared timer (threads) | `clock_count`, `clock_seconds_since` | `simple_timer` |
 | the cores a run may use under `ncpus`; the threads of each of n lanes (cores divided evenly, the remainder unused) | `capped_cores`, `even_team` | `simple_map_reduce` |

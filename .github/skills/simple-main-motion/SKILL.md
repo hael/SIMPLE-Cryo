@@ -6,12 +6,12 @@ description: Use when working in SIMPLE's src/main/motion or src/main/preprocess
 # `src/main/motion` and `src/main/preprocess`: motion correction and particle extraction
 
 `motion/` corrects one movie without references: `motion_correct_iter` (one movie, its products and
-micrograph row), `movie_stack` (the movie as two arrays, the scaled frames and their half spectra:
+micrograph row), `movie_stack` (the movie as two arrays, the frames on the work grid and their half spectra:
 frames, gain, defects, scaling, whole-frame then patch alignment, sums), `motion_align_batch` (every
 patch and frame aligned together on arrays; its kernels on rows are a submodule), `motion_patched`,
 `motion_model` (the `.mmodel`), `simple_motion_correct` (the detector repair `cure_outliers` and the
-tile spectrum `motion_correct_mic2spec`), `motion_correct_utils` (gain, EER fractions, polynomial
-basis), the gain-flip analysis,
+tile spectrum `motion_correct_mic2spec`), `motion_correct_utils` (gain, EER fractions, the polynomial
+basis and its fit), the gain-flip analysis,
 `eer_factory` (EER movies) and `motion_align_nano` (SINGLE time series). `preprocess/` holds
 `ptcl_extractor` (particles from the
 micrograph, or from the movie through the `.mmodel`) and `pspec_thumb_iter`. `motion/` also holds
@@ -31,15 +31,28 @@ Silent ones first: nothing reports these.
   A path that flips without the reset flips twice. X reverses the first index, Y the second; a
   non-EER gain must match the frames (`THROW_HARD`). The stream resolves `flip_auto` and `generate`
   before workers start.
-- Motion runs on the scaled grid (after EER upsampling), which has two samplings. The sums and the row
-  use `smpd/scale_movies`: `motion_correct_iter%iterate` overwrites the caller's `ctfparams%smpd` with
-  it (`movie_stack%get_smpd()`) and the row gets `smpd`, `xdim`, `ydim`: the CTF fit of `forctf` uses
-  that same `ctfparams`. The alignment of whole frames and patches, the dose weights and the `.mmodel`
-  use what the Fourier crop leaves, `smpd*nx/nx_scaled`: the two differ when the scaled size was
-  rounded to even. `trs` is in movie pixels. Offsets, coefficients and
-  patch geometry in the `.mmodel` are scaled-grid pixels; STAR export converts copies to movie
-  pixels with frame 1 as reference. Never rescale model arrays in place; consumers use the saved
-  model geometry, not the project's sampling.
+- A side of a movie (after EER upsampling) has five sizes, made by `scaled_frame_sizes`
+  (`simple_magic_boxes`) a side at a time: native `N`; padded `P` (the smallest even product of 2, 3, 5
+  and 7 at or above `N`; the frame is padded on its high side with its mean inside `fft_crop_frames`);
+  output `O` (the even size nearest `P * scale_movies`); work `W` (the smallest such efficient size at or
+  above `O`, `P` at most); micrograph `M` (the even floor of `N * O/P`). The frames are aligned, shifted
+  and warped at `W`; the sums are inverted at `O` and trimmed to `M`. The first sample is the origin at
+  every size: a position is `1 + (x - 1) * ratio`, a displacement times the ratio, each axis with its
+  own.
+- The solvers and the warp know work pixels. `movie_stack` converts on hand-over (`P/W` to the model,
+  `O/W` to the row, the acceptance test and `bid`); the `.mmodel` (file version 2) and the STAR file hold
+  native pixels, with frame 1 as reference, and the polynomial runs over the native field; the extractor
+  converts on load by `O/P`. No other routine converts, and none rescales model arrays in place:
+  consumers use the model's saved sizes, not the project's sampling. `trs` is in movie pixels.
+- The row's `smpd` is the asked sampling, `smpd/scale_movies` (`movie_stack%get_smpd()`, which
+  `motion_correct_iter%iterate` writes over the caller's `ctfparams%smpd` for the CTF fit of `forctf`),
+  with `xdim` and `ydim` the micrograph's size. The micrograph's own pixel is the native one times `P/O`.
+  Weights (dose, B-factor) take the field's two lengths in Angstrom, never a size times one sampling.
+- `fit_patch_poly` (`motion_correct_utils`) is the one fit of the polynomial: for the warp, in work
+  pixels, and for the first-frame export and the model's refit at extraction. Each patch has a free
+  offset, and a shift is left out by the length of its residual in movie pixels, so a caller gives the
+  size of its pixel in movie pixels (`movie_per_pixel`). A fit that judged in its own pixels would keep
+  other shifts than the refit of the saved model.
 - Offsets are frame displacements: frames are shifted by their negative, the extractor windows at
   `corner - offset`. `mcconvention=simple` refers them to the central frame; `first`/`relion`
   re-reference to frame 1 before the frames are shifted.
@@ -50,8 +63,8 @@ Silent ones first: nothing reports these.
   and, with `total_dose`, dose weights. Both sums weight the stack with `dose_weight_stack`, the
   extractor (`prepare_frames`) its images with `apply_dose_weighing(..., mode='GG')`; the two take
   their weights from `gg_dose_weights` (`image/simple_image_ops.f90`): change the weights there.
-- Patches are accepted only when both fit RMSDs are below 4 scaled pixels (5 for `first`/`relion`),
-  after one retry on a halved grid; else the sums are global-only. Consumers honour
+- Patches are accepted only when both fit RMSDs are below 4 pixels of the micrograph (5 for
+  `first`/`relion`), after one retry on a halved grid; else the sums are global-only. Consumers honour
   `patch_accepted`: rejected patch arrays may still be in the model.
 - One `movie_stack` object holds one movie, and nothing of a movie is kept at module level.
   `motion_correct_iter` holds it for one `iterate` and kills and deallocates it at the end. Its
@@ -62,9 +75,18 @@ Silent ones first: nothing reports these.
   its draws whatever the worker, the order of the list or the thread count; renaming it changes them.
 - The `.mmodel` is the only motion metadata SIMPLE reads (`mc_starfile` is for other software).
   Readers reject other `FILE_VERSION`s: a layout change bumps it and the tester's binary fixture.
+  Version 1 holds scaled-grid pixels and is refused with a message that tells the user to repeat motion
+  correction; it is never converted.
 - Extractor: `init_mic`; `init_mov` falls back to `init_mic` with only a warning when `mcmodel` is
   missing; `init_model` (`fractionate_model`) stops. Coordinates are box-file corners on the
-  `intg` grid; centre = corner + box/2, +1 for `pix2polycoords`; motion is referred to the model's
+  `intg` grid. `centre_on_frames` is the one place that makes a box's centre: `corner + box/2` on the
+  micrograph's grid, both zero-based, times the frames' pixels in a micrograph pixel; plus one for the
+  polynomial. With `mov_sampling=native` (only with `extractfrommov=yes`) the frames stay at `P`, the
+  centre is scaled by `P/O` an axis, its whole part places the window and the rest goes into the
+  sub-pixel shift; the box is the even size nearest `box / scale` by the nominal ratio. A native stack's
+  row holds the native sampling and box; `xpos`, `ypos` stay on the micrograph's grid as the centre less
+  half the stack's box. Only `reextract` with the mode reads native particles rightly. Motion is
+  referred to the model's
   `fixed_frame` (central), so `extractfrommov=yes` needs `mcconvention=simple`: motion correction records
   the convention on the micrograph row and `init_mov` stops on `first`/`relion` (which register `intg` to
   frame 1); a row of an earlier run without the key passes.
