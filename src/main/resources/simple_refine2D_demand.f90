@@ -12,7 +12,7 @@ implicit none
 
 public :: refine2D_part_demand, refine2D_master_demand
 public :: plan_refine2D, plan_refine2D_allowed, admit_refine2D, adopt_refine2D_layout, refine2D_exchange_room
-public :: chunks_side_by_side, chunks_allowed
+public :: chunks_side_by_side, chunks_allowed, hand_chunk_layout
 private
 
 contains
@@ -383,10 +383,10 @@ contains
     end subroutine adopt_refine2D_layout
 
     ! How many of nasked whole 2D runs (the chunks of solve2D_chunks) run side by side on the GPU of this node, each
-    ! a run of nptcls_run particles at nthr_run threads a process in the classes and boxes params describes: the
-    ! most, at most nasked, whose share of the device holds a run's device demand (chunks_allowed). nparts_run: the
-    ! parts of a run, which share the device among themselves alone, so one such run takes it at a time. 0 with
-    ! why: not one fits, or the caps and the build leave no usable GPU
+    ! a run of nptcls_run particles at nthr_run threads a process (0: the cores divided evenly over the processes at
+    ! once) in the classes and boxes params describes: the most, at most nasked, whose share of the device holds a run's
+    ! device demand (chunks_allowed). nparts_run: the parts of a run, which share the device among themselves alone, so
+    ! one such run takes it at a time. 0 with why: not one fits, or the caps and the build leave no usable GPU
     subroutine chunks_side_by_side( params, nptcls_run, nthr_run, nasked, nparts_run, nruns, why )
         use simple_node,            only: node, allowance
         use simple_refine3D_demand, only: looks_at_gpu
@@ -431,11 +431,12 @@ contains
             nruns = merge(1, max(1, nasked), nparts_run > 1)
             return
         endif
-        nthr        = max(1, nthr_run)
         nptcls_part = max(1, (max(1, nptcls_run) + max(1, nparts_run) - 1) / max(1, nparts_run))
-        call refine2D_part_demand(params, nptcls_part, nthr, .true., 0_int64, 0_int64, part)
         do n = merge(1, max(1, nasked), nparts_run > 1), 1, -1
             nprocs = n * max(1, nparts_run)
+            nthr   = nthr_run
+            if( nthr < 1 ) nthr = allowed%team(nprocs)
+            call refine2D_part_demand(params, nptcls_part, nthr, .true., 0_int64, 0_int64, part)
             share  = gpu_share_bytes(allowed%device_bytes(), nprocs, allowed%shares_host())
             batch  = lane_batch(params, allowed, nprocs, nptcls_part, nthr)
             need   = byte_sum(byte_charge(RES_SAFETY_PART, part%device_bytes(batch)), gpu_cache_cap(part%device_bytes(batch)))
@@ -452,5 +453,24 @@ contains
         end do
         call part%kill
     end subroutine chunks_allowed
+
+    ! The parts and threads of a chunk's solve2D on its command line child, nruns chunks at once on ncores cores. The
+    ! parts are those of params (none for one part, 0 for a chunk that plans them). A team already on child stays.
+    ! Without one the cores are divided evenly over the chunks: the share is the team of a chunk without parts and
+    ! the cap (ncpus) of one that divides it over its own parts
+    subroutine hand_chunk_layout( params, ncores, nruns, child )
+        use simple_cmdline,    only: cmdline
+        use simple_map_reduce, only: even_team
+        class(parameters), intent(in)    :: params
+        integer,           intent(in)    :: ncores, nruns
+        class(cmdline),    intent(inout) :: child
+        integer :: share
+        logical :: l_team
+        share  = even_team(ncores, nruns)
+        l_team = child%get_iarg('nthr') > 0
+        if( params%nparts /= 1 ) call child%set('nparts', params%nparts)
+        if( .not. l_team ) call child%set('nthr', merge(share, 0, params%nparts == 1))
+        if( .not. l_team .or. params%ncpus > 0 ) call child%set('ncpus', share)
+    end subroutine hand_chunk_layout
 
 end module simple_refine2D_demand

@@ -191,7 +191,10 @@ simple_exec prg=solve2D_chunks \
 
 `nchunks=0` lets SIMPLE choose enough balanced chunks to target roughly 100
 classes per chunk. Peak process use is approximately
-`nchunks_in_parallel * nparts`, so set both values deliberately.
+`nchunks_in_parallel * nparts`, so set both values deliberately. On a single
+workstation, give `nparts=0` and leave `nthr` out instead: the chunks then run
+one at a time, and each chooses its own number of parts and threads for the
+whole machine. Add `mlx=yes` to run them on the GPU.
 
 A data-set-specific learned rejection model can make repeated chunk cleanup
 consistent. Training is an advanced, supervised step: it requires projects in

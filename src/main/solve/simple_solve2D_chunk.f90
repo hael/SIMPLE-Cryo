@@ -91,9 +91,10 @@ contains
         self%spproj%projinfo = master_spproj%projinfo
         self%spproj%compenv  = master_spproj%compenv
         exec = 'simple_exec'
-        if( self%p_ptr%nparts_chunk == 1 )then
-            ! shared memory
-            call self%qenv%new(self%p_ptr, self%p_ptr%nparts_chunk, exec_bin=exec, qsys_nthr=self%p_ptr%nthr2D)
+        if( self%p_ptr%nparts_chunk <= 1 )then
+            ! one job: a run in shared memory, or with nparts=0 one that plans its parts for this node (refused here on
+            ! a queue other than the local one)
+            call self%qenv%new(self%p_ptr, 1, exec_bin=exec, qsys_nthr=self%p_ptr%nthr2D)
             call self%spproj%compenv%set(1,'qsys_name','local')
         else
             ! we need to override the qsys_name for non local distributed execution

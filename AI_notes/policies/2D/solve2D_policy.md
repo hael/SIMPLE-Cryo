@@ -244,7 +244,8 @@ A part's share of the device is the device over the parts of its own run. `solve
 `nchunks_in_parallel` above 1 (the default is one chunk at a time) runs several runs at once: on the GPU route as
 many as have a share of the device that holds a chunk, each counting the others in its share (`ncunits` on a
 chunk's command line); chunks of several parts take the device one at a time; where it holds none, `mlx=yes` stops
-and `mlx=auto` runs the chunks on the host ([resources policy](../resources_policy.md), the planned layout).
+and `mlx=auto` runs the chunks on the host; with `nparts=0` each chunk plans its parts and they run one at a time
+([resources policy](../resources_policy.md), the planned layout).
 
 #### The planned layout (`nparts=0`)
 

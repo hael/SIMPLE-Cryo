@@ -243,7 +243,8 @@ contains
             &'Maximum number of chunks executed at the same time. Each chunk uses nparts parts, so the &
             &peak load is about nchunks_in_parallel*nparts processes. Defaults to 1 (one chunk at a time). &
             &Set to 0 to run all chunks in parallel. With mlx=yes or auto no more chunks run at once than the &
-            &GPU holds, and chunks of several parts take it in turn.', &
+            &GPU holds, and chunks of several parts take it in turn. With nparts=0 each chunk plans its parts for &
+            &the whole node, so the chunks run one at a time.', &
             &'# of parallel chunks (0=all){1}', .false., 1., &
             &visibility=UI_VIS_ADVANCED)
         ! <no additional inputs>
@@ -277,8 +278,13 @@ contains
         ! mask controls
         call solve2D_chunks%add_input(UI_MASK, mskdiam, group="cluster 2D", visibility=UI_VIS_STANDARD)
         ! computer controls
-        call solve2D_chunks%add_input(UI_COMP, nparts, required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
-        call solve2D_chunks%add_input(UI_COMP, nthr, group="compute", visibility=UI_VIS_STANDARD)
+        call solve2D_chunks%add_input(UI_COMP, nparts, label_override='Parts per chunk', &
+            &help_override='Use 0 to let each chunk plan its parts for this machine, or a positive count to fix them', &
+            &required_override=.false., group="compute", visibility=UI_VIS_STANDARD)
+        call solve2D_chunks%add_input(UI_COMP, nthr, label_override='Threads per part', &
+            &help_override='Omit or use 0 to divide the available cores evenly among the chunks and parts that run at once. &
+            &Give a positive count per part on a cluster', &
+            &required_override=.false., group="compute", visibility=UI_VIS_STANDARD, preserve_default=.true.)
         call solve2D_chunks%add_input(UI_COMP, mlx, group="compute", visibility=UI_VIS_DEVELOPER)
         call solve2D_chunks%add_input(UI_COMP, 'walltime', 'num', 'Walltime', 'Maximum execution time for job scheduling and &
         &management(29mins){1740}', 'in seconds(29mins){1740}', .false., 1740., group="compute", &

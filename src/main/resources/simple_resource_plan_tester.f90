@@ -406,6 +406,7 @@ contains
         call test_planned_cavgs
         call test_planned_large_refine2D
         call test_chunks_side_by_side
+        call test_chunk_layout
     end subroutine run_all_resource_plan_tests
 
     ! the parameters of a 2D pass of 35,504 particles in 300 classes, cropped from 256 to 120 pixels, a dense table
@@ -819,6 +820,8 @@ contains
         call allowed%new(described, 0, -1)
         call chunks_allowed(params, allowed, 10000, 10, 4, 1, nruns, why)
         call assert_int(4, nruns, 'four chunks without parts share the unified GPU')
+        call chunks_allowed(params, allowed, 10000, 0, 4, 1, nruns, why)
+        call assert_int(4, nruns, 'and so they do where no team is given')
         call chunks_allowed(params, allowed, 10000, 10, 4, 3, nruns, why)
         call assert_int(1, nruns, 'chunks of three parts take the GPU one at a time')
         call allowed%kill
@@ -858,6 +861,44 @@ contains
         call described%kill
         call part%kill
     end subroutine test_chunks_side_by_side
+
+    ! A chunk's command line: nparts=0 reaches the chunk, a given team stays, and without one the 30 cores are divided
+    ! over the chunks at once
+    subroutine test_chunk_layout()
+        use simple_cmdline,         only: cmdline
+        use simple_parameters,      only: parameters
+        use simple_refine2D_demand, only: hand_chunk_layout
+        class(parameters), allocatable :: params
+        class(cmdline),    allocatable :: child
+        write(*,'(A)') 'test_chunk_layout'
+        allocate(params, child)
+        params%nparts = 0
+        call child%set('nthr', 0)
+        call hand_chunk_layout(params, 30, 1, child)
+        call assert_true(child%defined('nparts'), 'a chunk is told to plan its parts')
+        call assert_int(0,  child%get_iarg('nparts'), 'with nparts=0')
+        call assert_int(0,  child%get_iarg('nthr'),   'and divides the cores over them itself')
+        call assert_int(30, child%get_iarg('ncpus'),  'under every core of the node')
+        call child%kill
+        params%nparts = 1
+        call child%set('nthr', 0)
+        call hand_chunk_layout(params, 30, 4, child)
+        call assert_false(child%defined('nparts'), 'a chunk of one part runs in shared memory')
+        call assert_int(7, child%get_iarg('nthr'), 'four chunks at once take seven of 30 cores each')
+        call child%kill
+        params%nparts = 3
+        call child%set('nthr', 0)
+        call hand_chunk_layout(params, 30, 2, child)
+        call assert_int(3,  child%get_iarg('nparts'), 'a chunk of three parts keeps them')
+        call assert_int(0,  child%get_iarg('nthr'),   'and divides its share over them itself')
+        call assert_int(15, child%get_iarg('ncpus'),  'of half the cores beside another chunk')
+        call child%kill
+        call child%set('nthr', 8)
+        call hand_chunk_layout(params, 30, 2, child)
+        call assert_int(8, child%get_iarg('nthr'), 'a given team stays')
+        call assert_false(child%defined('ncpus'), 'without a cap nobody asked for')
+        call child%kill
+    end subroutine test_chunk_layout
 
     ! the master's team is every core of the allowance under ncpus; a process's particle buffer is its lane's host
     ! share under a plan, half the task memory a cluster queue grants, or the node's memory over twice its processes

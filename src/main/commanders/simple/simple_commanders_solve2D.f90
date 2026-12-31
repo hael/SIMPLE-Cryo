@@ -890,6 +890,7 @@ contains
     ! chunk_<N>/chunk.simple projects.
     subroutine exec_solve2D_chunks( self, cline )
         use simple_rec_list,      only: rec_list, project_rec
+        use simple_resource_plan, only: check_plan_keys
         use simple_solve2D_chunk, only: solve2D_chunk
         class(commander_solve2D_chunks), intent(inout) :: self
         class(cmdline),                  intent(inout) :: cline
@@ -911,7 +912,6 @@ contains
         call cline%set('objfun',       'euclid')
         call cline%set('numlen',       5)
         if( .not. cline%defined('refine') ) call cline%set('refine', 'prob_neigh')
-        call cline%set('nthr2D',       cline%get_iarg('nthr'))
         if( .not. cline%defined('mkdir')          ) call cline%set('mkdir',         'yes')
         if( .not. cline%defined('center')         ) call cline%set('center',        'yes')
         if( .not. cline%defined('center_type')    ) call cline%set('center_type',   'seg')
@@ -920,6 +920,8 @@ contains
         if( .not. cline%defined('nptcls_per_cls') ) call cline%set('nptcls_per_cls',500)
         if( .not. cline%defined('nparts')         ) call cline%set('nparts',        1)
         if( .not. cline%defined('sigma2_anneal')  ) call cline%set('sigma2_anneal', 'yes')
+        ! a planned layout (nparts=0) takes no ncunits
+        call check_plan_keys(cline)
         ! parse
         call params%new(cline)
         if( params%nchunks < 0 ) THROW_HARD('nchunks must be >= 0; use 0 or omit it for automatic selection; exec_solve2D_chunks')
@@ -957,14 +959,19 @@ contains
         ! Cap on the number of chunks running at the same time (0 = all at once)
         nchunks_in_parallel = ntot_chunks
         if( params%nchunks_in_parallel > 0 ) nchunks_in_parallel = min(params%nchunks_in_parallel, ntot_chunks)
+        ! a chunk that plans its parts takes the whole node
+        if( params%nparts == 0 .and. nchunks_in_parallel > 1 )then
+            write(logfhandle,'(A)') '>>> CHUNKS RUN ONE AT A TIME: with nparts=0 each plans its parts for the whole node'
+            nchunks_in_parallel = 1
+        endif
         ! on the GPU route, as many at once as the device holds
         if( trim(params%mlx) /= 'no' ) call share_gpu_among_chunks
+        call share_cores_among_chunks
         ! Reinitialize each chunk with a class count derived from its own active-particle count.
         do ichunk = 1,ntot_chunks
             ncls_chunk = max(1, floor(real(nptcls_per_chunk_vec(ichunk)) / real(params%nptcls_per_cls)))
             call init_one_chunk(ichunk, ncls_chunk)
         enddo
-        params%nthr2D = params%nthr ! ?? cf. Joe
         if( nchunks_in_parallel < ntot_chunks )then
             write(logfhandle,'(A,I8)')'>>> MAX PARALLEL CHUNKS    : ', nchunks_in_parallel
         endif
@@ -1024,6 +1031,24 @@ contains
             ! a chunk without parts counts the chunks beside it in its share of the device and of the host's memory
             if( nchunks_in_parallel > 1 ) call cline_refine2D_chunk%set('ncunits', nchunks_in_parallel)
         end subroutine share_gpu_among_chunks
+
+        ! The parts and the threads of each chunk's solve2D, from the chunks that run at once on this node. A chunk
+        ! without parts is a job of the project's queue: on a cluster it has a node to itself
+        subroutine share_cores_among_chunks
+            use simple_master_layout,   only: master_threads
+            use simple_qsys_env,        only: project_queue
+            use simple_refine2D_demand, only: hand_chunk_layout
+            type(string) :: queue
+            integer      :: nruns_node
+            nruns_node = nchunks_in_parallel
+            queue      = project_queue(params, spproj_glob)
+            if( params%nparts == 1 .and. queue%to_char() /= 'local' ) nruns_node = 1
+            call hand_chunk_layout(params, master_threads(params%ncpus), nruns_node, cline_refine2D_chunk)
+            ! the threads a chunk's job asks its queue for
+            params%nthr2D = cline_refine2D_chunk%get_iarg('nthr')
+            if( params%nthr2D < 1 ) params%nthr2D = cline_refine2D_chunk%get_iarg('ncpus')
+            call queue%kill
+        end subroutine share_cores_among_chunks
 
         subroutine init_one_chunk( ichunk, ncls_chunk )
             integer, intent(in) :: ichunk, ncls_chunk
@@ -1255,9 +1280,6 @@ contains
         if( cline%defined('walltime') ) call template%compenv%set(1,'walltime', params%walltime)
         ! chunk master command line
         call cline_refine2D_chunk%set('prg', 'solve2D')
-        if( params%nparts > 1 )then
-            call cline_refine2D_chunk%set('nparts',        params%nparts)
-        endif
         if( cline%defined('cls_init') )then
             call cline_refine2D_chunk%set('cls_init',      params%cls_init)
         else
@@ -1317,14 +1339,15 @@ contains
         if(envlen > 0) then
             call cline_refine2D_chunk%set('nthr', str2int(chunk_nthr_env))
         else
-            call cline_refine2D_chunk%set('nthr', params%nthr) ! cf comment just below about nthr2D
+            ! 0 where the command line gives none: the threads are shared out once the chunks at once are known
+            call cline_refine2D_chunk%set('nthr', merge(0, params%nthr, params%l_nthr_absent)) ! cf comment just below about nthr2D
         end if
         ! Initialize subsets
         if( allocated(chunks) ) deallocate(chunks)
         allocate(chunks(params%nchunks))
         ! deal with nthr2d .ne. nthr
         ! Joe: the whole nthr/2d is confusing. Why not pass the number of threads to chunk%init?
-        params%nthr2D = cline_refine2D_chunk%get_iarg('nthr') ! only used here   for backwards compatibility
+        params%nthr2D = max(1, cline_refine2D_chunk%get_iarg('nthr')) ! only used here   for backwards compatibility
         do ichunk = 1,params%nchunks
             call chunks(ichunk)%init_chunk(params, cline_refine2D_chunk, ichunk, template)
         enddo

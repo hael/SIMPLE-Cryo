@@ -260,7 +260,12 @@ so where that is fewer. Each such chunk gets `ncunits`, the chunks at once, so t
 the host's memory count the others (`runs_side_by_side`). Chunks of several parts cannot be told of each other:
 they take the GPU one at a time. Where the device holds no chunk, or `ngpus=0` or the build leaves none,
 `mlx=yes` stops before a chunk starts and `mlx=auto` runs the chunks on the host. A device that does not report
-its memory refuses no chunk. With `mlx=no` nothing is looked at and nothing changes.
+its memory refuses no chunk. With `mlx=no` the GPU is not looked at.
+With `nparts=0` each chunk's `solve2D` plans its own parts. A plan takes the whole node, so the chunks run one at a
+time on either route, whatever `nchunks_in_parallel` asks for, and a project of another queue is refused before a
+chunk starts. `hand_chunk_layout` writes the layout keys of a chunk: a given `nthr` as it is; without one the
+allowed cores are divided evenly over the chunks at once, and the share is the team of a chunk without parts and the
+`ncpus` of one with parts, which divides it itself. A chunk without parts on a cluster queue has its node to itself.
 
 For stage one of `solve3D` with `nstarts>1`, `plan_refine3D_starts` puts a whole run on each lane.
 Share the stage's concurrent cores under `ncpus`, using all allowed cores for `nparts=0`. Choose
