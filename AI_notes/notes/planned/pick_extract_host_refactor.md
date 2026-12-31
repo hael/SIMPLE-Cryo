@@ -3,9 +3,9 @@
 Status, 2026-12-31: carried out as an unattended run on the dell, at the maintainer's word of that day ("We need
 to launch this on the dell as an autonomous run"), all eight phases. Base: `d20a54a3e` and this note. Supersedes:
 none. Depends on: the records by step of [the stream's profile](stream_preprocess_profile.md) (`44175b203`,
-validated: yes). [The joint fits](preprocess_joint_fits.md) run on the M5 at the same time and share
-`simple_image.f90`, the extractor's tester, the reader of the records and its guide: the two diffs are merged by
-hand at the hand-over, and this run lists what it changed in those files. This is the host part of step 6 of
+validated: yes). [The joint fits](../rejected/preprocess_joint_fits.md) ran on the M5 at the same time on shared
+files (`simple_image.f90`, the extractor's tester, the reader of the records and its guide) and were rejected on
+2026-12-31 with nothing left in the tree: there is no second diff to merge. This is the host part of step 6 of
 [the port's order of work](gpu_port_status.md). It writes no device; the card's plan is written from its last
 phase.
 

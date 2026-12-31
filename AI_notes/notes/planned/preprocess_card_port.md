@@ -9,10 +9,14 @@ the maintainer's standing rule, a departure from the plan guide). Supersedes
 [the GPU port's order of work](gpu_port_status.md). Depends on [preprocessing in batches](preprocess_batched.md)
 and on the work grid, both on master (validated on the gallery by their runs' rules; the maintainer ran
 `preprocess` through the GUI on 2026-12-30 and found it in order; the x86 blocks are open). Decisions 1, 3, 4,
-6, 7, 9 and 11 wait for the maintainer. Decisions 12 and 13, from a reading of Warp's source (section 10), were
-ruled on 2026-12-30: both are tried on the host first, with a joint fit of the defocus surface, by the run
-planned in [joint fits and the warp's read](preprocess_joint_fits.md). They change what Phases 1 and 2 port, so
-this plan is revised after that run's report and nothing here starts before it.
+6, 7, 9 and 11 wait for the maintainer; decision 8 was changed on 2026-12-31 and waits with them. Decisions 12
+and 13, from a reading of Warp's source (section 10), were tried on the host first, with a joint fit of the
+defocus surface, by the run of [joint fits and the warp's read](../rejected/preprocess_joint_fits.md). It kept
+none of the three, and the maintainer closed them on 2026-12-31 ("Drop all three", the warp keeps its bilinear
+read; "lets get this one the card instead"): Phases 1 and 2 port the host's method as it is. Questions of
+method are no part of this plan: the two that a reading of MotionCor3 left have
+[their own plan](patch_search_after_motioncor3.md), one host run that comes before this one ("Both in one
+run", 2026-12-31), and what it keeps is what Phase 1 ports. Nothing is started.
 
 ## 1. Why
 
@@ -191,11 +195,15 @@ Each has a recommendation. "Waits" marks the ones the request did not settle or 
    `ctf_estimate` gets nothing, since none of it is ported. One worker is qualified (`nparts=1`). `nparts>1`
    runs with each part's share of the budget and is measured once, not qualified. Nothing passes the key in the
    stream: that is step 3b, after the card has an owner there.
-8. **The baseline.** Six seeds of the base at `mlx=no` on the scientific block, as ruled for the host run
-   (2026-12-29, Hans: "Six-seed baseline"). It is tested on two held-out seeds before it is frozen; if the
-   unchanged base fails it there, the baseline is made from eight seeds and tested on two more, and a second
-   failure is a stop. The CTF fit draws nothing: its fields vary only through the sums the aligner's draws
-   move, and a field without spread is held to the tool's floor.
+8. **The baseline (changed 2026-12-31; waits).** Ten seeds of the base at `mlx=no` on the scientific block,
+   frozen as their spread, without a held-out test. The earlier text (six seeds, tested on two more, then eight
+   and two more, a second failure a stop) stopped the host run of 2026-12-31 on the unchanged base: the spread
+   of six seeds failed 3 of 400 rows at the next two seeds and that of eight seeds 1 of 400. A field of the
+   route outside the baseline at seed 1 is not a failure yet: both arms go to seeds 2 to 8, the means are
+   compared at three of the base's deviations or the field's tolerance, and the base's own two sets of eight
+   seeds (1 to 8, 9 to 16) are compared by the same rule first; where the base fails against itself the field
+   judges nothing on that movie. The CTF fit draws nothing: its fields vary only through the sums the aligner's
+   draws move, and a field without spread is held to the tool's floor.
 9. **CUDA and Linux (waits: who runs the Blackwell).** The run is on the M5. The Linux gate of the CPU build is
    run at the hand-over. The Blackwell check (section 8, Phase 3) is the maintainer's to place; by the
    campaign's rule the flow is not closed before it.
@@ -212,16 +220,15 @@ Each has a recommendation. "Waits" marks the ones the request did not settle or 
     off the kernel text until the hand-over; an edit on master to any other shared file is met when the run's
     diff is refitted, and stops nothing.
 
-12. **The warp's reading of a frame (2026-12-30, the maintainer: on the host first).** The host reads
-    bilinearly, and that damps the micrograph's amplitude. The interpolation is settled on the host before
-    Phase 2 writes the warp's kernel, since the host loop is the definition the kernel is held to: part B of
-    [the host run](preprocess_joint_fits.md), with its own validation.
-13. **A joint fit of the local model (2026-12-30, the maintainer: on the host first).** Part A of the same run.
-    If it is kept, Phase 1's port needs `load`, `discrete` and `eval`, and neither `solve` for the patches nor,
-    perhaps, the shared solver text of decision 4 (the whole frame's continuous stage stays and is small); the
-    patch search may also become too small on the host to be worth a chain, as the CTF fits did. Not taken:
-    porting the search as it is and looking at the joint fit afterwards, at the price of a `solve` that may
-    then go.
+12. **The warp's reading of a frame (ruled 2026-12-31: bilinear).** Tried on the host first at the
+    maintainer's word of 2026-12-30, as part B of [the host run](../rejected/preprocess_joint_fits.md). A
+    prefiltered cubic spline gave the sums their amplitude back (0.86 to 0.97 of the power at 0.75 of Nyquist
+    against 0.45 to 0.80), no gain in the correlation of the half sums on any list, and 9 to 31 % more seconds
+    at four threads. The maintainer: "the warp keeps its bilinear read". Phase 2's kernel is held to the host's
+    bilinear loop.
+13. **A joint fit of the local model (ruled 2026-12-31: none).** Part A of the same run, from two starts: it
+    fits noise in the model's own coefficients and lost the planted study at every noise level. The maintainer:
+    "Drop all three". Phase 1 ports the search as it is, with `solve` for the patches.
 
 Defaults taken without a question: the gallery lists, keys and blocks of the host runs; the comparison tool's
 floors and caps; `mcconvention=simple`; `ctfpatch=yes`; timings only from runs `quiet` passes.
@@ -266,12 +273,15 @@ key turned; only the identity rule compares two builds.
   columns of the candidate's `BENCH` are blank. Shown to fail once in Phase 0: one pixel changed in a copy of
   an `intg` returns 1.
 - **Repeat rule.** `--identity` on two runs of `mlx=yes` at seed 1 returns 0, and `--thread-identity` on its
-  runs at 4 and at 30 threads returns 0. Where a difference comes from the order of a reduction the library
-  chooses, the kernel takes the reduction over in a fixed order.
+  runs at 4 and at 30 threads names no product but the thumbnail. On the Pixi build the base's own `_thumb.jpg`
+  differs between 16 and 17 threads (FFTW's bits for the display spectrum's box, planned on the team; the host
+  run's record), so it is excepted and reported. Where a difference comes from the order of a reduction the
+  library chooses, the kernel takes the reduction over in a fixed order.
 - **Quality rule.** `preprocess_compare.py --within baseline.json <mlx=no>/2_preprocess <mlx=yes>/2_preprocess`
-  returns 0 on the scientific block at seed 1. The baseline is written by `--spread` from seeds 1 to 6 of the
-  base (decision 8) and frozen with its hash in the run's scratch. A field's tolerance is the larger of the
-  tool's floor and twice the movie's spread. A field marked `wide` is listed in the report with its spread.
+  returns 0 on the scientific block at seed 1, or the fields it names pass decision 8's rule over eight seeds.
+  The baseline is written by `--spread` from seeds 1 to 10 of the base (decision 8) and frozen with its hash in
+  the run's scratch. A field's tolerance is the larger of the tool's floor and twice the movie's spread. A
+  field marked `wide` is listed in the report with its spread.
 - **Truth rule.** The device suites recover the planted values of the host's fixtures within the bounds the
   host's suites assert: `unit_motion suite=motion_alignment` and `suite=motion_patches` for the searches,
   `suite=movie_stack` for the frames. Same fixtures, same bounds, in `test=gpu_route`.
@@ -322,7 +332,7 @@ the run meets that nobody measured is set at about three times its first measure
   called through it unchanged. No routine but `movie_stack` converts between work, native and micrograph
   pixels, on the card as on the host.
 - Stops: the off-state identity is lost and cannot be restored; a gate cannot run as written; the view device's
-  bits change under decision 4 and the shared text cannot be withdrawn cleanly; decision 8's second failure.
+  bits change under decision 4 and the shared text cannot be withdrawn cleanly.
 - Not stops: a chain that fails the chain rule or the quality rule (it is not kept); an unmeasured bound (set
   by the run); a needed change in mlx-fortran (decision 10); an edit on master to a shared GPU file (decision
   11).
@@ -334,7 +344,7 @@ the run meets that nobody measured is set at about three times its first measure
 - **Phase 0, baseline.** A Release build with MLX and the Pixi compiler, as the checkout's `build/` is
   configured; the commits of SIMPLE and mlx-fortran recorded. Static gate, fast gate, `test=unit_motion`,
   `test=unit_image`, `test=gpu_route mlx=yes`, each twice. One scratch project a list. The baseline: seeds 1 to
-  6, tested on seeds 7 and 8. The timing block twice at 30 and at 4 threads under `quiet`; the chains' seconds
+  10 (decision 8). The timing block twice at 30 and at 4 threads under `quiet`; the chains' seconds
   and floors, a movie at a time. `preprocess_bench.py` gets a mode that reads two runs an arm and applies the
   chain rule, with planted cases in `scripts/tests/test_preprocess_bench.py` (a chain 31 % faster passes, 29 %
   fails, one list slower than its floor fails, a run `quiet` refused is refused). The identity rule on base
@@ -364,7 +374,7 @@ the run meets that nobody measured is set at about three times its first measure
   sums of a movie without an accepted patch model), `shift` (every frame by minus its shift), the frames in
   real space (the `n` inverses at `W`, which stay on the card), the dose weights (the host's `gg_dose_weights`,
   applied on the card) and the frames again, `warp_sum` (a custom kernel with the host's reading of a frame,
-  bilinear today (decision 12), and its clamp at the edge; the polynomial and the weights come from the host; one call a sum), `kill`. The patch
+  bilinear (decision 12), and its clamp at the edge; the polynomial and the weights come from the host; one call a sum), `kill`. The patch
   search then cuts and transforms its windows on the card, from the frames that are there, and the whole-frame
   search takes its rows from the spectra that are there. A sum comes back at the work size, and the host crops
   it and inverts it at `O` as it does now. Before the windows' transforms are trusted, the batched forward
@@ -464,9 +474,10 @@ What Warp does that this code does not:
    quarters and 43 to 81 % at Nyquist. Noise is damped with the signal, but each frame by its own amount, so some
    signal to noise goes too: by the same estimate 1 % of its power at half the Nyquist frequency, 4 to 12 % at
    three quarters and 8 to 30 % at nine tenths, of which a cubic spline read would keep all but 0 to 2 % and 4
-   to 16 % (the table in [the host run's plan](preprocess_joint_fits.md)). The envelope the CTF fit, the dose
-   weights and every B-factor downstream see changes as well. Particles taken from the movie
-   (`extractfrommov=yes`) do not pass through the warp.
+   to 16 %. The envelope the CTF fit, the dose weights and every B-factor downstream see changes as well.
+   Particles taken from the movie (`extractfrommov=yes`) do not pass through the warp. Measured on images by
+   [the host run](../rejected/preprocess_joint_fits.md): the amplitude's loss is as estimated, and the half
+   sums' correlation did not rise under the spline (decision 12).
 3. **EER frames are made on the card from electron positions.** The positions go up, are spread on a grid
    about twice the output size with a compact kernel, and one transform with the kernel divided out gives
    the output. The 4x sub-pixel positions are used without a 16K image. This code renders at 4K on the host
@@ -495,9 +506,12 @@ What Warp does that this code does not:
      defoci, six bins, a lattice of 1026 astigmatism starts) and uses the same two astigmatism components.
    - *The field.* After a fit shared by all patches, the unknowns are the nodes of a defocus grid over the
      field (about 5 a side per 4000 Å at 30 electrons/Å² or more) with one astigmatism, phase and thickness
-     for the micrograph, fitted to all patches' spectra at once. This code fits two defoci a patch on their
-     own, at the micrograph's angle and phase, and regresses a 10-term polynomial on them: the same contrast
-     as in item 1, and each patch has its own size of astigmatism.
+     for the micrograph, fitted to all patches' spectra at once. This code fitted two defoci a patch on their
+     own, at the micrograph's angle and phase, and regressed a 10-term polynomial on each: the same contrast
+     as in item 1, and each patch had its own size of astigmatism. Ruled 2026-12-31 ("We should not be
+     fitting astigmatism individually for each CTF patch"): a patch fits its mean defocus alone, and one
+     polynomial of the mean carries the micrograph's astigmatism. The change is made and tested, and goes
+     in as Part 0 of [the host run](patch_search_after_motioncor3.md) that comes before this one.
    - *Thickness.* The rings are multiplied by sinc(πλq²t) for a slab of thickness t, which the fit estimates.
      The first zero is at q = 1/√(λt): inside a band that ends at 5 Å only for ice thicker than about 1000 Å
      (200 kV) to 1270 Å (300 kV).
@@ -526,3 +540,12 @@ leaves the row out, and draws that are keyed.
 - 2026-12-30, before any run: the probe of section 1, in session, on the M5. Not a route: transforms, an upload
   and a call's floor through mlx-fortran, a few seconds of the card. A card with its own memory and CUDA were not
   measured.
+- 2026-12-31, the host run of decisions 12 and 13 ([its record](../rejected/preprocess_joint_fits.md)), stopped
+  by the maintainer in its fourth phase with nothing kept. For this plan: the search and the bilinear read are
+  ported as they are; decision 8 and the quality, repeat and stop rules were rewritten for what stopped that
+  run (a held-out test of a seed spread; the thumbnail between 16 and 17 threads). The base's seconds under
+  `quiet` at `d20a54a3e`, five movies, a worker without reading: at four threads B 12.0, R 42.2, S20 20.9, S40
+  12.7, C 4.8; at thirty 5.3, 18.2, 8.1, 5.2, 2.2. Timed runs were refused while macOS's `mediaanalysisd` held
+  more than a core. Left on the M5 in `~/agent_runs/preprocess_joint_fits/scratch/keep`: the run tools as last
+  used, the verdict scripts with their planted cases (paired comparison, quality over seeds, thread), and the
+  ten-seed baseline of that base.
