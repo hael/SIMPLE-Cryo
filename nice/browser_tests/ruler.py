@@ -83,7 +83,7 @@ proto.fillText = function(text, ...args) {
 
 
 class VolumeRulerTests(StaticLiveServerTestCase):
-    def check_ruler(self, offset, expected, view, horizontal=False):
+    def check_ruler(self, offset, expected, view, rotated_view, horizontal=False):
         with tempfile.TemporaryDirectory() as directory:
             project = ProjectModel.objects.create(name="Calibration", dirc=directory, date=now())
             user = get_user_model().objects.create_user(username="ruler-test")
@@ -121,11 +121,11 @@ class VolumeRulerTests(StaticLiveServerTestCase):
                     context.add_init_script(OBSERVE_DRAW)
                     page = context.new_page()
                     page.goto(f"{self.live_server_url}/viewbatch/{job.pk}?volume_viewer=1")
-                    self.measure(page, expected, view, horizontal)
+                    self.measure(page, expected, view, rotated_view, horizontal)
                 finally:
                     browser.close()
 
-    def measure(self, page, expected, view, horizontal):
+    def measure(self, page, expected, view, rotated_view, horizontal):
         page.locator("[data-panel-target=volume3D]").click()
         expect(page.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
         page.get_by_text("Display, measure & export", exact=True).click()
@@ -146,24 +146,21 @@ class VolumeRulerTests(StaticLiveServerTestCase):
         before = page.evaluate("window.lastRulerDraw")
         self.assertEqual(before["text"], label)
         page.locator("[data-tool=measure]").uncheck()
-        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-        page.mouse.move(x, y)
-        page.mouse.down()
-        page.mouse.move(x + 65, y + 55, steps=20)
-        page.mouse.up()
+        # Use a camera preset to exercise a repeatable rotation on software GPU runners.
+        page.locator("[data-volume-axis]").select_option(rotated_view)
         page.wait_for_function("""old => window.lastRulerDraw.points.every(
             ([x,y], i) => Math.hypot(x-old[i][0], y-old[i][1]) > 3)""", arg=before["points"])
         self.assertEqual(page.evaluate("window.lastRulerDraw.text"), label)
         expect(output).to_have_text(label)
 
     def test_x(self):
-        self.check_ruler((40, 0, 0), 80, "+Z", horizontal=True)
+        self.check_ruler((40, 0, 0), 80, "+Z", "−Z", horizontal=True)
 
     def test_y(self):
-        self.check_ruler((0, 40, 0), 60, "+Z")
+        self.check_ruler((0, 40, 0), 60, "+Z", "+Y")
 
     def test_z(self):
-        self.check_ruler((0, 0, 40), 40, "+Y")
+        self.check_ruler((0, 0, 40), 40, "+Y", "+X")
 
     def test_xyz_diagonal(self):
-        self.check_ruler((24, 24, 32), math.sqrt(48**2 + 36**2 + 32**2), "+Z")
+        self.check_ruler((24, 24, 32), math.sqrt(48**2 + 36**2 + 32**2), "+Z", "+X")
