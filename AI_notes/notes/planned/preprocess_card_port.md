@@ -5,10 +5,11 @@ the day of launch, recorded by the run with the commit of mlx-fortran it builds 
 maintainer's standing rule, a departure from the plan guide). Supersedes [the stopped M2 plan](preprocess_on_card.md)
 as the plan of step 3a of [the GPU port's order of work](gpu_port_status.md). Depends on
 [preprocessing in batches](preprocess_batched.md) (validated: yes on the gallery, by its thread, truth and
-quality rules; its x86 block and a downstream run on real data are open). Waits for
-[the work grid](motion_work_grid.md), which goes first (2026-12-30, the maintainer: "it needs to be dealt with
-before we worry too much about mlx and the card"); the card's measurements of section 1 are redone on that code
-before a start. Decisions 1, 4, 6, 7 and 9 wait for the maintainer.
+quality rules; its x86 block and a downstream run on real data are open). Starts from
+[the work grid](motion_work_grid.md), which went first (2026-12-30, the maintainer: "it needs to be dealt with
+before we worry too much about mlx and the card") and was carried out by an unattended run the same day
+([its report](motion_work_grid_report.md); committed the same day at the maintainer's word); the host's and the
+card's measurements of section 1 are redone on that code before a start (Progress, below). Decisions 1, 4, 6, 7 and 9 wait for the maintainer.
 
 ## 1. Why
 
@@ -335,6 +336,20 @@ No CTest entry is added: the suites join `test=gpu_route`. The class folders' `m
 
 (one entry a phase, written by the run)
 
+- 2026-12-30, the base after the work grid's run (its report, section 7). Section 1's tables are of the code
+  before it. A movie of `n` frames now takes `n` forward transforms at the padded size `P` (rows at `P`, of which
+  only the columns of the work size `W` are transformed; the frame is padded with its mean on the high side
+  inside the buffers), `n` inverses at `W` for the aligned frames and `n` more with dose weighting, one forward
+  at `W` a warped sum where `W` differs from the output size `O`, and one inverse at `O` a sum (three a movie;
+  one where `W = O`). On the gallery: B `P` 3750 x 3840, `W` 2560 x 2646, `O` 2552 x 2614, micrograph 2524 x
+  2612; R 11520 x 8192, 3600 x 2560, 3588 x 2552, 3588 x 2548; S 4096 x 4096, 2352 x 2352, 2306 x 2306; C 1250 x
+  1200 at all three, micrograph 1240 x 1200. `P` and `W` are efficient by construction; `O` is not (2306 = 2 x
+  1153) and is touched three times a movie. The model and the STAR file are in native pixels (file version 2),
+  the patches lie over the native field in work pixels, and the two searches work on rows as before. To measure
+  again on this code before a start: the host's seconds a step (the work grid's closing block gives the worker,
+  the reduction, the frames' inverse and the sums; the other rows of section 1's table are read again from a
+  run's records); the card's forward at `P` with the padding in its buffers, R's above all, which was slow on the
+  card at either size; its inverse at `W`; the sums' inverse at `O`.
 - 2026-12-30, before any run: the probe of section 1, in session, on the M5. Not a route: transforms, an upload
   and a call's floor through mlx-fortran, a few seconds of the card. A card with its own memory and CUDA were not
   measured.
