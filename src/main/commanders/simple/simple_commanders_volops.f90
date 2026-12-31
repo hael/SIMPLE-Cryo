@@ -6,6 +6,7 @@ use simple_simple_volinterp,     only: rotvol
 use simple_projector,            only: projector
 use simple_dock_vols,            only: dock_vols
 use simple_postprocess_strategy, only: run_postprocess
+use simple_map_ridges,           only: map_ridges
 implicit none
 #include "simple_local_flags.inc"
 
@@ -33,6 +34,11 @@ type, extends(commander_base) :: commander_postprocess_pdb
   contains
     procedure :: execute      => exec_postprocess_pdb
 end type commander_postprocess_pdb
+
+type, extends(commander_base) :: commander_skeletonize
+  contains
+    procedure :: execute      => exec_skeletonize
+end type commander_skeletonize
 
 type, extends(commander_base) :: commander_symaxis_search
   contains
@@ -65,6 +71,45 @@ type, extends(commander_base) :: commander_volops
 end type commander_volops
 
 contains
+
+    ! ridge skeleton of a volume: each voxel holds the number of directions (0 to 13) along which it is
+    ! a local maximum, and voxels below thres (when given) are zero
+    subroutine exec_skeletonize( self, cline )
+        class(commander_skeletonize), intent(inout) :: self
+        class(cmdline),               intent(inout) :: cline
+        type(parameters) :: params
+        type(image)      :: vol, skel
+        real, allocatable :: rmat(:,:,:), scores(:,:,:)
+        real    :: smpd
+        integer :: ldim(3), nsections
+        if( .not. cline%defined('mkdir')  ) call cline%set('mkdir', 'yes')
+        if( .not. cline%defined('outvol') ) call cline%set('outvol', 'skeleton.mrc')
+        call params%new(cline)
+        call find_ldim_nptcls(params%vols(1), ldim, nsections)
+        if( ldim(3) < 3 ) THROW_HARD('skeletonize needs a 3D volume')
+        if( cline%defined('smpd') )then
+            smpd = params%smpd
+        else
+            smpd = find_img_smpd(params%vols(1))
+        endif
+        if( smpd <= 0. ) THROW_HARD('the header lacks the sampling distance; provide smpd; skeletonize')
+        call vol%new(ldim, smpd)
+        call vol%read(params%vols(1))
+        rmat = vol%get_rmat()
+        allocate(scores(ldim(1),ldim(2),ldim(3)))
+        if( cline%defined('thres') )then
+            call map_ridges(rmat, scores, level=params%thres)
+        else
+            call map_ridges(rmat, scores)
+        endif
+        call skel%new(ldim, smpd)
+        call skel%set_rmat(scores, .false.)
+        call skel%write(params%outvol, del_if_exists=.true.)
+        write(logfhandle,'(A,I0,A)') '>>> SKELETON: ', count(scores > 0.), ' voxels with a nonzero ridge count'
+        call vol%kill
+        call skel%kill
+        call simple_end('**** SIMPLE_SKELETONIZE NORMAL STOP ****')
+    end subroutine exec_skeletonize
 
     ! centers a 3D volume and associated particle document
     subroutine exec_centervol( self, cline )

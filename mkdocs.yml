@@ -266,6 +266,7 @@ nav:
                   - center: reference/programs/center.md
                   - detect_calpha: reference/programs/detect_calpha.md
                   - reproject: reference/programs/reproject.md
+                  - skeletonize: reference/programs/skeletonize.md
                   - volops: reference/programs/volops.md
               - "Other Utilities":
                   - cif2pdb: reference/programs/cif2pdb.md

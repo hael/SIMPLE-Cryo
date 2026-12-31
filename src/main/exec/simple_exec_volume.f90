@@ -1,7 +1,7 @@
 !@descr: execution of volume manipulation commanders
 module simple_exec_volume
 use simple_cmdline,              only: cmdline
-use simple_commanders_volops,    only: commander_centervol, commander_volops
+use simple_commanders_volops,    only: commander_centervol, commander_skeletonize, commander_volops
 use simple_commanders_reproject, only: commander_reproject
 use simple_commanders_atoms,     only: commander_detect_calpha
 implicit none
@@ -12,6 +12,7 @@ private
 type(commander_centervol)     :: xcenter
 type(commander_detect_calpha) :: xdetect_calpha
 type(commander_reproject)     :: xreproject
+type(commander_skeletonize)   :: xskeletonize
 type(commander_volops)        :: xvolops
 
 contains
@@ -31,6 +32,8 @@ contains
                 call xdetect_calpha%execute(cline)
             case( 'reproject' )
                 call xreproject%execute(cline)
+            case( 'skeletonize' )
+                call xskeletonize%execute(cline)
             case( 'volops' )
                 call xvolops%execute(cline)
             case default

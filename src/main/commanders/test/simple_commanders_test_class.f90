@@ -117,6 +117,7 @@ use simple_nu_state_filter_tester,            only: test_nu_envelope_fallback, t
 use simple_nu_filter,                         only: run_all_nu_filter_tests, run_all_nu_filter_lib_tests, &
     &run_all_nu_filter_device_tests
 use simple_halfmap_enhancer_tester,           only: run_all_halfmap_enhancer_tests
+use simple_map_ridges_tester,                 only: run_all_map_ridges_tests
 use simple_solve3D_addon_report,              only: run_all_solve3D_addon_dock_tests
 use simple_rec_halfset_tester,                only: run_all_rec_halfset_tests
 use simple_rec_sparse_tester,                 only: run_all_rec_sparse_tests
@@ -436,6 +437,7 @@ contains
         call add_suite(s, n, 'masks',                run_all_mask_tests)
         call add_suite(s, n, 'nano mask',            run_all_nano_mask_tests)
         call add_suite(s, n, 'volume shape',         run_all_volume_shape_tests)
+        call add_suite(s, n, 'map ridges',           run_all_map_ridges_tests)
         call add_suite(s, n, 'binary image',         run_all_image_bin_tests)
         call add_suite(s, n, 'segmentation',         run_all_segmentation_tests)
         call add_suite(s, n, 'CTF',                  run_all_ctf_tests)

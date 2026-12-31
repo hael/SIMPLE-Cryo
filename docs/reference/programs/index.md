@@ -238,6 +238,7 @@ Single-particle cryo-EM, from movies to maps, and the processing beside the micr
 | [center](center.md) | Center a volume and propagate shifts to particle images. |
 | [detect_calpha](detect_calpha.md) | Find candidate alpha-carbon positions with a built-in Buccaneer-style density target. |
 | [reproject](reproject.md) | Generate projections from a 3D volume at chosen orientations. |
+| [skeletonize](skeletonize.md) | Trace the ridges of a density map. |
 | [volops](volops.md) | Edit, filter, transform, or resample a 3D volume. |
 
 ### Other Utilities

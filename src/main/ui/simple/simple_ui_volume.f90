@@ -7,6 +7,7 @@ type(category_descriptor), parameter :: UI_CATEGORY = category_descriptor('volum
 type(ui_program),          target    :: center
 type(ui_program),          target    :: detect_calpha
 type(ui_program),          target    :: reproject
+type(ui_program),          target    :: skeletonize
 type(ui_program),          target    :: volops
 
 contains
@@ -16,6 +17,7 @@ contains
         call new_center(prgtab)
         call new_detect_calpha(prgtab)
         call new_reproject(prgtab)
+        call new_skeletonize(prgtab)
         call new_volops(prgtab)
     end subroutine construct_volume_programs
 
@@ -59,6 +61,29 @@ contains
         ! add to ui_hash
         call add_ui_program('center', center, prgtab, UI_CATEGORY)
     end subroutine new_center
+
+    subroutine new_skeletonize( prgtab )
+        class(ui_hash), intent(inout) :: prgtab
+        call skeletonize%new(&
+            &'skeletonize',&
+            &'Trace the ridges of a density map',&
+            &'writes a map in which each voxel holds the number of neighbour directions, out of 13, along which '//&
+            &'the input density is a local maximum. High counts follow ridges and filaments of density',&
+            &'simple_exec',&
+            &.false., visibility=UI_VIS_ADVANCED, display_name='Skeletonize Density Map')
+        call skeletonize%add_input(UI_IMG, 'vol1', 'file', 'Volume', 'Volume to skeletonize', &
+            &'input volume e.g. vol.mrc', .true., '', visibility=UI_VIS_STANDARD)
+        call skeletonize%add_input(UI_IMG, outvol, required_override=.false., &
+            &visibility=UI_VIS_STANDARD)
+        call skeletonize%add_input(UI_PARM, smpd, required_override=.false., &
+            &help_override='Sampling distance in Angstroms. By default, read from the input volume header.', &
+            &visibility=UI_VIS_ADVANCED)
+        call skeletonize%add_input(UI_SRCH, 'thres', 'num', 'Minimum density', &
+            &'Voxels of the input below this density get zero; by default all voxels are scored', &
+            &'density value', .false., 0., visibility=UI_VIS_STANDARD)
+        call skeletonize%add_input(UI_COMP, nthr, visibility=UI_VIS_STANDARD)
+        call add_ui_program('skeletonize', skeletonize, prgtab, UI_CATEGORY)
+    end subroutine new_skeletonize
 
     subroutine new_detect_calpha(prgtab)
         class(ui_hash), intent(inout) :: prgtab
