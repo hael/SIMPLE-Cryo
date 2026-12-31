@@ -2,7 +2,8 @@
 module simple_particle_extractor
 use simple_core_module_api
 use simple_timer,                only: clock_count, clock_seconds_since
-use simple_image,                only: image
+use simple_image,                only: image, fft_crop_frames
+use simple_defs_motion,          only: MOTION_BATCH_BYTES
 use simple_eer_factory,          only: eer_decoder
 use simple_motion_correct_utils, only: correct_gain, pix2polycoords, apply_patch_poly
 use simple_motion_model,         only: motion_model
@@ -14,9 +15,11 @@ private
 public :: ptcl_extractor
 public :: run_all_particle_extractor_tests
 
-integer, parameter :: POLYDIM    = 18
-real,    parameter :: NSIGMAS    = 6.0
-logical, parameter :: DEBUG_HERE = .false.
+integer,        parameter :: POLYDIM          = 18
+! the bytes the buffers of one batch of frames may take while the frames are cropped: every frame is still held then
+integer(int64), parameter :: CROP_BATCH_BYTES = MOTION_BATCH_BYTES/16_int64
+real,           parameter :: NSIGMAS          = 6.0
+logical,        parameter :: DEBUG_HERE       = .false.
 
 type :: ptcl_extractor
     private
@@ -25,18 +28,21 @@ type :: ptcl_extractor
     type(image), allocatable :: particles_frames(:,:)
     type(motion_model)       :: mmodel
     real,        allocatable :: weights(:), isoshifts(:,:)
-    real(dp),    allocatable :: frac_c(:), frac_b(:) ! (nframes) contrast and B-factor of the measured dose curve
+    real(dp),    allocatable :: frac_c(:), frac_b(:)        ! (nframes) contrast and B-factor of the measured dose curve
     integer,     allocatable :: hotpix_coords(:,:)
     logical,     allocatable :: particle_mask(:,:,:)
     type(string)             :: gainrefname, moviename, docname
     type(image)              :: gain
     type(eer_decoder)        :: eer
     real(dp)                 :: polyx(POLYDIM), polyy(POLYDIM)
-    real                     :: smpd_physical = 0.   ! original input sampling, before any EER upsampling or Fourier cropping
+    real                     :: smpd_physical = 0.          ! original input sampling, before any EER upsampling or Fourier cropping
     real                     :: smpd_out
     real                     :: scale
+    real(dp)                 :: frame_per_native(2) = 1._dp ! the frames' pixels in a native pixel, an axis: the micrograph's, or one
+    real(dp)                 :: frame_per_mic(2)    = 1._dp ! the frames' pixels in a pixel of the micrograph, an axis
     real                     :: total_dose, doseperframe, kv
     integer                  :: ldim(3), ldim_sc(3), box, box_pd
+    integer                  :: box_mic = 0                 ! the box on the micrograph's grid, on which the corners are given
     integer                  :: nframes, nhotpix, align_frame
     integer                  :: eer_fraction, eer_upsampling=1
     logical                  :: l_dose_weighted = .false.
@@ -74,9 +80,12 @@ type :: ptcl_extractor
     procedure, private :: add_eer_gain_defects
     procedure, private :: cure_outliers_from_coords, cure_outlier_coords
     procedure, private :: evaluate_local_shift_1, evaluate_local_shift_2
+    procedure, private :: centre_on_frames
     generic            :: evaluate_local_shift => evaluate_local_shift_1, evaluate_local_shift_2
     procedure          :: get_nframes
     procedure          :: get_box
+    procedure          :: get_smpd
+    procedure          :: get_frame_per_mic
     procedure          :: from_mov, from_model
     procedure          :: get_l_neg
     procedure          :: does_exist
@@ -110,7 +119,7 @@ contains
         self%l_mov = .false.
         self%l_neg = (params%pcontrast .eq. 'black')
         self%box   = params%box
-        call self%load_model_metadata(params)
+        call self%load_model_metadata(params, .false.)
         if( .not.file_exists(self%moviename) ) THROW_HARD('Movie is absent!')
         if( params%tof > self%nframes ) THROW_HARD('TOF is large than the number of frames!')
         self%total_dose = self%mmodel%accumulated_dose
@@ -162,7 +171,7 @@ contains
         endif
         self%l_neg = (params%pcontrast .eq. 'black')
         self%box   = params%box
-        call self%load_model_metadata(params)
+        call self%load_model_metadata(params, trim(params%mov_sampling).eq.'native')
         if( .not.file_exists(self%moviename) )then
             THROW_HARD('Motion model movie is absent: '//self%moviename%to_char())
         endif
@@ -190,6 +199,7 @@ contains
         if( box <= 0 ) THROW_HARD('Particle box must be positive!')
         call self%kill
         self%box   = box
+        self%box_mic = box
         self%l_neg = neg
         self%l_mov = .false.
         call self%init_mask
@@ -207,22 +217,40 @@ contains
         call tmp%kill
     end subroutine init_mask
 
-    subroutine load_model_metadata( self, params )
+    ! The model's sizes and what follows from them. The box was given on the micrograph's grid. With native the
+    ! frames stay on the native grid and the particles are cut there, in the even box nearest the given one over
+    ! the nominal ratio of the two samplings; else on the micrograph's grid, in the given box
+    subroutine load_model_metadata( self, params, native )
         use simple_parameters, only: parameters
         class(ptcl_extractor),     intent(inout) :: self
         class(parameters), target, intent(in)    :: params
+        logical,                   intent(in)    :: native
         call self%mmodel%read(self%docname, params)
         if( self%mmodel%nframes < 1 ) THROW_HARD('Motion model contains no movie frames!')
-        if( self%mmodel%binning <= 0. ) THROW_HARD('Invalid motion model binning!')
         self%l_model       = .true.
         self%moviename     = self%mmodel%movie
         self%gainrefname   = self%mmodel%gain
         self%l_gain        = .not.self%gainrefname%is_blank()
         self%ldim          = [self%mmodel%ldim_movie, 1]
-        self%ldim_sc       = [self%mmodel%ldim,       1]
-        self%smpd_out      = self%mmodel%smpd
-        self%scale         = 1. / self%mmodel%binning
+        self%scale         = self%mmodel%smpd_movie / self%mmodel%smpd
         self%l_scale       = abs(self%scale - 1.) > 0.001
+        self%box_mic       = self%box
+        if( native )then
+            ! the model's displacements and places are the frames' own; a place of the micrograph is a native one
+            ! by the saved padded size over the saved output size, from the first sample
+            self%ldim_sc          = [self%mmodel%ldim_padded, 1]
+            self%smpd_out         = self%mmodel%smpd_movie
+            self%frame_per_native = 1._dp
+            self%frame_per_mic    = real(self%mmodel%ldim_padded,dp) / real(self%mmodel%ldim_out,dp)
+            self%box              = round2even(real(self%box_mic) / self%scale)
+        else
+            ! The model is in native pixels, the particles are cut on the micrograph's grid: the saved output size
+            ! over the saved padded size takes a displacement, and a place from the first sample, to that grid
+            self%ldim_sc          = [self%mmodel%ldim_out, 1]
+            self%smpd_out         = self%mmodel%smpd
+            self%frame_per_native = real(self%mmodel%ldim_out,dp) / real(self%mmodel%ldim_padded,dp)
+            self%frame_per_mic    = 1._dp
+        endif
         self%nframes       = self%mmodel%nframes
         self%doseperframe  = self%mmodel%dose_per_frame
         self%kv            = self%mmodel%voltage
@@ -254,8 +282,8 @@ contains
         if( DEBUG_HERE ) print *,'movie model parsed'
     end subroutine load_model_metadata
 
-    ! Ensure that global & local offsets are always consistent with
-    ! the alignment reference frame
+    ! The model's motion referred to the alignment reference frame and converted, here and nowhere else, from
+    ! the model's native pixels to the frames' own: the micrograph's, or the native ones as they are
     subroutine prepare_motion( self, reference_frame )
         class(ptcl_extractor), intent(inout) :: self
         integer,               intent(in)    :: reference_frame
@@ -269,17 +297,16 @@ contains
                 &size(self%mmodel%drift_offsets_y) /= self%nframes )then
                 THROW_HARD('Motion model drift-offset dimensions do not match!')
             endif
-            self%isoshifts(1,:) = self%mmodel%drift_offsets_x
-            self%isoshifts(2,:) = self%mmodel%drift_offsets_y
+            self%isoshifts(1,:) = real(self%frame_per_native(1) * self%mmodel%drift_offsets_x)
+            self%isoshifts(2,:) = real(self%frame_per_native(2) * self%mmodel%drift_offsets_y)
         endif
         self%polyx = 0.d0
         self%polyy = 0.d0
         if( self%l_poly )then
             call self%mmodel%refit_polynomial(self%align_frame)
-            self%polyx = self%mmodel%model_coeffs_x
-            self%polyy = self%mmodel%model_coeffs_y
+            self%polyx = self%frame_per_native(1) * self%mmodel%model_coeffs_x
+            self%polyy = self%frame_per_native(2) * self%mmodel%model_coeffs_y
         endif
-        ! Shifts and refitted coefficients already use scaled pixels.
         self%isoshifts(1,:) = self%isoshifts(1,:) - self%isoshifts(1,self%align_frame)
         self%isoshifts(2,:) = self%isoshifts(2,:) - self%isoshifts(2,self%align_frame)
     end subroutine prepare_motion
@@ -322,31 +349,48 @@ contains
         endif
     end subroutine apply_gain_correction
 
+    ! The frames padded, and cropped to the saved output size unless they stay native, by the routine that reduces
+    ! a movie for its correction, a batch at a time, then weighted when asked for. Frames that are neither scaled
+    ! nor weighted stay as they were read
     subroutine prepare_frames( self, apply_dose_weighting )
         class(ptcl_extractor), intent(inout) :: self
         logical,               intent(in)    :: apply_dose_weighting
-        integer :: iframe
+        complex, allocatable :: spectra(:,:,:)
+        complex, pointer     :: pcmat(:,:,:)
+        integer(int64) :: bytes_frame
+        real           :: lengths(2)
+        integer        :: iframe, first, last, nbatch, nhc
         self%l_dose_weighted = .false.
-        if( .not.apply_dose_weighting .and. all(self%ldim == self%ldim_sc) ) return
-        !$omp parallel do schedule(guided) default(shared) private(iframe) proc_bind(close)
-        do iframe = 1,self%nframes
-            call self%frames(iframe)%fft
-            call self%frames(iframe)%clip_inplace(self%ldim_sc)
-            if( .not.apply_dose_weighting ) call self%frames(iframe)%ifft
-        enddo
-        !$omp end parallel do
-        if( self%l_eer )then
-            if( .not.is_equal(self%frames(1)%get_smpd(), self%smpd_out) )then
-                THROW_HARD('Scaled EER sampling does not match the motion model!')
-            endif
-        endif
+        if( .not.apply_dose_weighting .and. all(self%ldim_sc(1:2) == self%mmodel%ldim_padded) ) return
+        nhc = self%ldim_sc(1)/2 + 1
+        ! the kept columns of a native frame's rows, and the half spectrum at the frames' size
+        bytes_frame = 8_int64*nhc*self%ldim(2) + 8_int64*nhc*self%ldim_sc(2)
+        nbatch      = int(max(1_int64, min(int(self%nframes,int64), CROP_BATCH_BYTES/bytes_frame)))
+        allocate(spectra(nhc,self%ldim_sc(2),nbatch))
+        do first = 1,self%nframes,nbatch
+            last = min(self%nframes, first + nbatch - 1)
+            call fft_crop_frames(self%frames(first:last), self%mmodel%ldim_padded, spectra(:,:,:last-first+1))
+            !$omp parallel do schedule(static) default(shared) private(iframe,pcmat) proc_bind(close)
+            do iframe = first,last
+                call self%frames(iframe)%new(self%ldim_sc, self%smpd_out, wthreads=.false.)
+                call self%frames(iframe)%zero_and_flag_ft
+                call self%frames(iframe)%get_cmat_ptr(pcmat)
+                pcmat(:,:,1) = spectra(:,:,iframe-first+1)
+                if( .not.apply_dose_weighting ) call self%frames(iframe)%ifft
+            enddo
+            !$omp end parallel do
+        end do
+        deallocate(spectra)
         if( apply_dose_weighting )then
+            ! the field's two sides in A, those of the padded frame that was transformed: the frames' weights are
+            ! the micrograph's
+            lengths = real(self%mmodel%ldim_padded) * self%mmodel%smpd_movie
             if( allocated(self%frac_c) )then
                 call self%frames(1)%apply_frame_bfactor_weights(self%nframes, self%frames,&
-                    &[1,self%nframes], self%frac_c, self%frac_b)
+                    &[1,self%nframes], lengths, self%frac_c, self%frac_b)
             else
                 call self%frames(1)%apply_dose_weighing(self%nframes, self%frames,&
-                    &[1,self%nframes], self%total_dose, self%kv, mode='GG')
+                    &[1,self%nframes], lengths, self%total_dose, self%kv, mode='GG')
             endif
             !$omp parallel do schedule(guided) default(shared) private(iframe) proc_bind(close)
             do iframe = 1,self%nframes
@@ -671,16 +715,14 @@ contains
         class(image),          intent(inout) :: ptcl_out
         integer,               intent(in)    :: t              ! frame number/time
         real(dp) :: cx,cy
-        real     :: shift(2), aniso_shift(2), center(2), rpos(2)
+        real     :: shift(2), aniso_shift(2), center(2), rpos(2), rest(2)
         integer  :: pos(2), foo, ithr
         if( any(ptcl_out%get_ldim() /= [self%box,self%box,1]) )then
             THROW_HARD('Inconsistent dimensions!')
         endif
         ithr = omp_get_thread_num() + 1
         ! particle center
-        center = real(ptcl_pos_in + self%box/2) ! base 0
-        cx     = center(1) + 1.d0 ! base 1
-        cy     = center(2) + 1.d0 ! base 1
+        call self%centre_on_frames(ptcl_pos_in, center, rest, cx, cy)
         ! particle corner
         rpos = center - real(self%box_pd/2)
         ! shift & coordinates
@@ -689,6 +731,7 @@ contains
             call self%evaluate_local_shift(t, cx, cy, aniso_shift)
             shift = shift - aniso_shift
         endif
+        shift = shift + rest
         pos   = nint(shift) ! extraction coordinate
         shift = shift - real(pos) ! sub-pixel
         ! extract particle frame
@@ -710,7 +753,7 @@ contains
         class(image),          intent(inout) :: ptcl_out
         logical, parameter :: local_polynomial = .false.
         real(dp) :: cx,cy, polyx(POLYDIM), polyy(POLYDIM)
-        real     :: shift(2), aniso_shift(2), center(2), rpos(2)
+        real     :: shift(2), aniso_shift(2), center(2), rpos(2), rest(2)
         integer  :: pos(2), foo, t, ithr
         ithr = omp_get_thread_num() + 1
         ! sanity check
@@ -718,13 +761,14 @@ contains
             THROW_HARD('Inconsistent dimensions!')
         endif
         ! particle center
-        center = real(ptcl_pos_in + self%box/2) ! base 0
-        cx     = center(1) + 1.d0 ! base 1
-        cy     = center(2) + 1.d0 ! base 1
+        call self%centre_on_frames(ptcl_pos_in, center, rest, cx, cy)
         if( self%l_poly )then
             if( local_polynomial )then
-                ! Fits a local polynomial to the current particle
-                call self%mmodel%refit_weighted_polynomial(self%align_frame, cx, cy, polyx, polyy)
+                ! Fits a local polynomial to the current particle, about its native place
+                call self%mmodel%refit_weighted_polynomial(self%align_frame, 1.d0 + (cx-1.d0)/self%frame_per_native(1),&
+                    &1.d0 + (cy-1.d0)/self%frame_per_native(2), polyx, polyy)
+                polyx = self%frame_per_native(1) * polyx
+                polyy = self%frame_per_native(2) * polyy
             else
                 ! use global polynomial
                 polyx = self%polyx
@@ -743,6 +787,7 @@ contains
                 call self%evaluate_local_shift(t, cx, cy, polyx, polyy, aniso_shift)
                 shift = shift - aniso_shift
             endif
+            shift = shift + rest
             pos   = nint(shift) ! extraction coordinate
             shift = shift - real(pos) ! sub-pixel
             ! extract particle frame
@@ -759,6 +804,22 @@ contains
         call self%particle(ithr)%ifft
         call self%particle(ithr)%clip(ptcl_out)
     end subroutine extract_ptcl
+
+    ! The centre of a box whose corner is given on the micrograph's grid, both counted from zero: the corner plus
+    ! half the box there, times the frames' pixels in a micrograph pixel on each axis. centre is its whole pixel on
+    ! the frames' grid and rest what is left, which goes into the sub-pixel shift; (cx,cy) is the place counted from one
+    pure subroutine centre_on_frames( self, corner, centre, rest, cx, cy )
+        class(ptcl_extractor), intent(in)  :: self
+        integer,               intent(in)  :: corner(2)
+        real,                  intent(out) :: centre(2), rest(2)
+        real(dp),              intent(out) :: cx, cy
+        real(dp) :: place(2)
+        place  = real(corner + self%box_mic/2,dp) * self%frame_per_mic
+        centre = real(floor(place))
+        rest   = real(place - real(floor(place),dp))
+        cx     = place(1) + 1._dp
+        cy     = place(2) + 1._dp
+    end subroutine centre_on_frames
 
     !  Sign change & normalizations
     subroutine post_process( self, img )
@@ -983,6 +1044,8 @@ contains
         call self%evaluate_local_shift_2( iframe, x, y, self%polyx(:), self%polyy(:), shift )
     end subroutine evaluate_local_shift_1
 
+    ! (x,y) is a one-based place on the frames' grid; the polynomial's coordinates run over the native field,
+    ! whose extent in the frames' pixels is the native one times the frames' pixels in a native pixel
     pure subroutine evaluate_local_shift_2( self, iframe, x, y, px, py, shift )
         class(ptcl_extractor), intent(in)  :: self
         integer,               intent(in)  :: iframe
@@ -990,8 +1053,8 @@ contains
         real,                  intent(out) :: shift(2)
         real(dp) :: t, xx, yy
         t = real(iframe-self%align_frame, dp)
-        xx = pix2polycoords(x, self%ldim_sc(1))
-        yy = pix2polycoords(y, self%ldim_sc(2))
+        xx = pix2polycoords(x, real(self%ldim(1)-1,dp) * self%frame_per_native(1))
+        yy = pix2polycoords(y, real(self%ldim(2)-1,dp) * self%frame_per_native(2))
         shift(1) = apply_patch_poly(px, xx,yy,t)
         shift(2) = apply_patch_poly(py, xx,yy,t)
     end subroutine evaluate_local_shift_2
@@ -1001,10 +1064,24 @@ contains
         get_nframes = self%nframes
     end function get_nframes
 
+    ! the box of the particles that are delivered, in their own pixels
     pure integer function get_box(self)
         class(ptcl_extractor), intent(in) :: self
         get_box = self%box
     end function get_box
+
+    ! the sampling of the particles that are delivered from the movie's frames
+    pure real function get_smpd(self)
+        class(ptcl_extractor), intent(in) :: self
+        get_smpd = self%smpd_out
+    end function get_smpd
+
+    ! the pixels of the delivered particles in a pixel of the micrograph, an axis
+    pure function get_frame_per_mic(self) result( ratio )
+        class(ptcl_extractor), intent(in) :: self
+        real(dp) :: ratio(2)
+        ratio = self%frame_per_mic
+    end function get_frame_per_mic
 
     pure logical function from_mov(self)
         class(ptcl_extractor), intent(in) :: self
@@ -1113,11 +1190,14 @@ contains
         self%ldim          = 0
         self%ldim_sc       = 0
         self%box           = 0
+        self%box_mic       = 0
         self%box_pd        = 0
         self%total_dose    = 0.
         self%doseperframe   = 0.
         self%kv            = 0.
         self%scale          = 1.
+        self%frame_per_native = 1._dp
+        self%frame_per_mic  = 1._dp
         self%align_frame    = 0
         self%eer_fraction  = 0
         self%eer_upsampling = 1

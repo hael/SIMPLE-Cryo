@@ -32,3 +32,9 @@ simple_exec prg=reextract \
 | `extractfrommov` | `no` | Extract from the movies. Extract the particles from the motion-corrected movie fractions instead of the micrographs. `yes` or `no`. |
 | `dose_weighting` | `gg` | Movie fraction weights. Weight the movie fractions by Grant & Grigorieff or by the dose curve dose_filter3D measured. `gg` or `measured`. Used with `extractfrommov=yes`. |
 | `dose_curve` | — | Measured dose curve. Dose curve written by dose_filter3D, read with dose_weighting=measured. Used with `dose_weighting=measured`. |
+
+## Developer options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `mov_sampling` | `micrograph` | Sampling of particles from the movies. With extractfrommov=yes: particles at the sampling of the micrograph or at the native one of the movie, in a box of the same extent. `micrograph` or `native`. Used with `extractfrommov=yes`. |

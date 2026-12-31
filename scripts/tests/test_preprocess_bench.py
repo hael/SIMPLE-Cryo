@@ -17,7 +17,8 @@ import preprocess_bench as bench
 import preprocess_compare as compare
 
 
-FRAMES, SHAPE, GRID = 7, (6, 4), (3, 3)
+# A movie of NATIVE pixels of 1 A, scaled to SHAPE pixels; the CTF document's sampling, 2 A, is the nominal one.
+FRAMES, NATIVE, SHAPE, GRID, NOMINAL = 7, (200, 180), (100, 90), (3, 3), 2.
 
 
 def record(folder, family, context, times, threads=1, steps='PATCH SEARCH STEPS (s; parts of the patch search above)'):
@@ -33,68 +34,128 @@ def record(folder, family, context, times, threads=1, steps='PATCH SEARCH STEPS 
         f.write(text)
 
 
-def make_list(folder, movies=('one', 'two'), threads=1, searched=9, accepted='T', counted=True, **changes):
+def make_list(folder, movies=('one', 'two'), threads=1, searched=9, accepted='T', counted=True, scaled=SHAPE,
+              native=NATIVE, sizes=None, **changes):
     """counted: the motion records hold the aligner's counts and the patch search's steps, as records written
-    since the aligner counts do; without it they are the older layout, with thread-seconds after the timings."""
+    since the aligner counts do; without it they are the older layout, with thread-seconds after the timings.
+    sizes: the padded and the work size of a correction whose output and micrograph are scaled: the record then
+    holds the sizes of the correction and the transforms at each, where an older one holds the scaled size."""
     count = len(movies)
     counts = {search + ' ' + name: 10*i + j for i, search in enumerate(bench.SEARCHES)
               for j, name in enumerate(bench.SEARCH_COUNTS) if (search, name) != ('patch', 'continuous iterations')}
     record(folder, 'PREPROCESS', {'exposures given': count, 'movies motion corrected': count,
            'micrographs CTF estimated': count, 'stream': 'F', 'peak RSS (bytes)': 3456}, {}, threads)
+    grids = ({'scaled size': '{} x {}'.format(*scaled)} if sizes is None else
+             {name + ' size': '{} x {}'.format(*size) for name, size in zip(('padded', 'work', 'output', 'micrograph'),
+                                                                         tuple(sizes) + (scaled, scaled))})
+    transforms = ({'transforms, native size': FRAMES, 'transforms, scaled size': 2*FRAMES} if sizes is None else
+                  {'transforms, padded size': FRAMES, 'transforms, work size': 2*FRAMES + 2, 'transforms, output size': 3})
     for label in movies:
-        record(folder, 'MOTION_CORRECT', {'movie': label + '.a.mrc', 'native size': '10 x 8',
-               'scaled size': '{} x {}'.format(*SHAPE), 'frames': FRAMES, 'patches searched': searched,
+        record(folder, 'MOTION_CORRECT', {'movie': label + '.a.mrc', 'native size': '{} x {}'.format(*native),
+               **grids, 'frames': FRAMES, 'patches searched': searched,
                'patches': '3 x 3', 'patch continuous iterations': 15, 'patch model accepted': accepted,
-               **(dict(counts, **{'native frames a batch': 2 + movies.index(label), 'transforms, native size': FRAMES,
-                                  'transforms, scaled size': 2*FRAMES}) if counted else {})},
+               **(dict(counts, **{'native frames a batch': 2 + movies.index(label), **transforms}) if counted else {})},
                {'setup': 1, 'header and dimensions': 1, 'frame allocation': 1, 'frame reading': 2,
                 'EER decoding': 1, 'gain correction': 2, 'outlier curation': 1,
                 'transform and crop': 4, 'frame shift': 5, 'frames to real space': 6,
                 'patch search': 7, 'sum for the CTF': 2, 'dose weighting': 3, 'weighted sum': 4}, threads,
                **({} if counted else {'steps': 'THREAD-SECONDS'}))
-        record(folder, 'CTF_ESTIMATE', {'micrograph': label + '.a_forctf.mrc', 'size': '{} x {}'.format(*SHAPE),
+        record(folder, 'CTF_ESTIMATE', {'micrograph': label + '.a_forctf.mrc', 'size': '{} x {}'.format(*scaled),
                'spectrum size': 512, 'grid scores': 200, 'continuous evaluations': 16,
                **({'lattice scores': 41, 'continuous rounds': 7 + movies.index(label), 'continuous fits on the bound': movies.index(label)}
                   if counted else {}), **changes}, {}, threads)
 
 
+def grey(x, y):
+    """The fixture's micrograph at a place in Angstrom: five grey levels in stripes of 2 A along x."""
+    return int(x / 2 + 1e-9) % 5
+
+
 def make_run(folder, movies=('one', 'two'), threads=1, searched=9, drift=0., weights=None, speed=0., noise=0.,
-             dfx=2., dfy=1., ctfres=4., phase=0.):
-    """A list's output directory written from the documented layouts: a model whose patches all move by speed
-    pixels a frame along x, a global drift of drift pixels a frame, a CTF document and a micrograph."""
+             dfx=2., dfy=1., ctfres=4., phase=0., scaled=SHAPE, tilt=0., climb=0., converted=True, image=grey,
+             native=NATIVE, box=2, version=1, padded=None):
+    """A list's output directory written from the documented layouts, for a movie stated physically: a global
+    drift of drift nominal pixels a frame; patches that move along x by speed nominal pixels a frame, and by
+    tilt more from the middle of the native field to its last sample along x, and along y by climb from the
+    middle to the last sample along y; a CTF document; and a micrograph that samples image, a function of the
+    place in Angstrom, plus noise on every other pixel. A model of file version 1 holds that in pixels of its
+    scaled grid and a polynomial over that array. One of version 2 holds it in native pixels and a polynomial
+    over the native field, with the sizes of its correction: the frame padded to padded and cropped to scaled,
+    the micrograph's size. With converted false either holds the nominal numbers as they are."""
     folder.mkdir()
     (folder / 'BENCH').mkdir()
-    make_list(folder / 'BENCH', movies, threads, searched)
     count = GRID[0] * GRID[1]
-    centres = ([1 + (SHAPE[0]-1) * (i % GRID[0]) / (GRID[0]-1) for i in range(count)] +
-               [1 + (SHAPE[1]-1) * (i // GRID[0]) / (GRID[1]-1) for i in range(count)])
+    padded = padded or native
+    # a correction that writes version 2 records its sizes: the frames are worked on the padded grid here
+    make_list(folder / 'BENCH', movies, threads, searched, scaled=scaled, native=native,
+              sizes=None if version == 1 else (padded, padded))
+    # the grid the model's positions are on, its pixel in Angstrom (the native pixel is 1 A), and the micrograph's
+    grid = scaled if version == 1 else native
+    pixel = [n / m for n, m in zip(native, grid)]
+    pitch = [n / m for n, m in zip(native if version == 1 else padded, scaled)]
+    centres = ([1 + (grid[0]-1) * (i % GRID[0]) / (GRID[0]-1) for i in range(count)] +
+               [1 + (grid[1]-1) * (i // GRID[0]) / (GRID[1]-1) for i in range(count)])
+    # a nominal pixel in the model's pixels, an axis; a place as a fraction of the native field less a half, from
+    # a one-based position on the model's grid and from the polynomial's own coordinate
+    unit = [NOMINAL / p for p in pixel] if converted else [1., 1.]
+    stretch = [(m - 1) * n / (m * (n - 1)) if converted else 1. for n, m in zip(native, grid)]
+    places = [[(c - 1) * pixel[axis] / (native[axis] - 1) - .5 if converted else (c - 1) / (grid[axis] - 1) - .5
+               for c in centres[axis*count:(axis+1)*count]] for axis in range(2)]
     for label in movies:
         name = label + '.a'
-        data = struct.pack('<ii', 1, 0)
+        data = struct.pack('<ii', version, 0)
         for text in (name + '.mrc', 'gain.mrc', 'dose'):
             data += struct.pack('<i', len(text)) + text.encode()
-        data += struct.pack('<fiifiif', 1., 10, 8, 1., SHAPE[0], SHAPE[1], 1.)
+        if version == 1:
+            data += struct.pack('<fiifiif', 1., native[0], native[1], pitch[0], scaled[0], scaled[1], pitch[0])
+        else:
+            # native, padded, output, micrograph and work sizes, then the micrograph's nominal sampling
+            data += struct.pack('<f10if', 1., *native, *padded, *scaled, *scaled, *scaled, NOMINAL)
         data += struct.pack('<ii5fffiBBBii', FRAMES, FRAMES, 0., 0., 0., 0., 0., 0., 0., 1, 0, 0, 1, 0, 1)
-        data += struct.pack('<{}f'.format(2*FRAMES), *[drift * i for i in range(FRAMES)] * 2)
+        data += struct.pack('<{}f'.format(2*FRAMES), *[drift * i * u for u in unit for i in range(FRAMES)])
         data += struct.pack('<{}f'.format(FRAMES), *(weights or [1/FRAMES] * FRAMES))
-        data += struct.pack('<5i', count, GRID[0], GRID[1], 2, 2) + bytes(16 * count)
+        # the patches' counts, in version 1 their size, and their bounds, which no reader uses
+        data += struct.pack('<3i', count, GRID[0], GRID[1]) + (struct.pack('<2i', box, box) if version == 1 else b'')
+        data += bytes(16 * count)
         data += struct.pack('<{}f'.format(2*count), *centres)
-        data += struct.pack('<36d', speed, *[0.] * 35)
-        data += struct.pack('<{}f'.format(FRAMES*count), *[speed * i for i in range(FRAMES)] * count)
-        data += bytes(4 * FRAMES * count) + struct.pack('<i', 0)
+        coefficients = [0.] * 36
+        # along x the terms t and x*t, along y the terms t and y*t
+        coefficients[0] = (speed + tilt * (stretch[0] - 1) / 2) * unit[0]
+        coefficients[3] = tilt * stretch[0] * unit[0]
+        coefficients[18] = climb * (stretch[1] - 1) / 2 * unit[1]
+        coefficients[27] = climb * stretch[1] * unit[1]
+        data += struct.pack('<36d', *coefficients)
+        data += struct.pack('<{}f'.format(FRAMES*count),
+                            *[(speed + tilt * place) * i * unit[0] for place in places[0] for i in range(FRAMES)])
+        data += struct.pack('<{}f'.format(FRAMES*count),
+                            *[climb * place * i * unit[1] for place in places[1] for i in range(FRAMES)])
+        data += struct.pack('<i', 0)
         (folder / (name + '.mmodel')).write_bytes(data)
         terms = ['p{}{}={}'.format(axis, i, value if i == 1 else 0)
                  for axis, value in [('x', dfx), ('y', dfy)] for i in range(1, 11)]
         (folder / (name + '_ctf.txt')).write_text(
-            'forctf={}_forctf.mrc xdim={} ydim={} smpd=2 kv=300 cs=2.7 fraca=.1 dfx={} dfy={} angast=30 '
-            'phshift={} ctfcc=.3 ctfres={} icefrac=.1 '.format(name, SHAPE[0], SHAPE[1], dfx, dfy, phase, ctfres)
-            + ' '.join(terms))
-        plane = [(i % 5) + noise * (i % 2) for i in range(SHAPE[0] * SHAPE[1])]
+            'forctf={}_forctf.mrc xdim={} ydim={} smpd={} kv=300 cs=2.7 fraca=.1 dfx={} dfy={} angast=30 '
+            'phshift={} ctfcc=.3 ctfres={} icefrac=.1 '.format(name, scaled[0], scaled[1], NOMINAL, dfx, dfy, phase,
+                                                               ctfres) + ' '.join(terms))
+        plane = [image(i * pitch[0], j * pitch[1]) + noise * (i % 2) for j in range(scaled[1]) for i in range(scaled[0])]
         (folder / (name + '_intg.mrc')).write_bytes(
-            struct.pack('<256i', SHAPE[0], SHAPE[1], 1, 2, *([0]*252)) + struct.pack('<24f', *plane))
+            struct.pack('<256i', scaled[0], scaled[1], 1, 2, *([0]*252)) + struct.pack('<{}f'.format(len(plane)), *plane))
         for suffix in ('.star', '_ctf_estimate_diag.jpg', '_thumb.jpg'):
             (folder / (name + suffix)).write_bytes(b'same bytes')
     return folder
+
+
+def run_compare(*words):
+    """The exit status of the comparison and its table as rows."""
+    out = io.StringIO()
+    with mock.patch.object(sys, 'argv', ['preprocess_compare.py'] + [str(w) for w in words]), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        try:
+            status = compare.main()
+        except SystemExit as stop:
+            status = stop.code
+    lines = [line.split(',') for line in out.getvalue().splitlines()]
+    return status, [dict(zip(lines[0], line)) for line in lines[1:]]
 
 
 class Benchmark(unittest.TestCase):
@@ -145,6 +206,7 @@ class Benchmark(unittest.TestCase):
         path.write_text(text)
         self.assertEqual([row[k] for k in ('native_transforms', 'scaled_transforms', 'frames_a_batch')],
                          [2*FRAMES, 4*FRAMES, 2])
+        self.assertEqual([row[k] for k in ('padded_transforms', 'work', 'micrograph')], ['', '', ''])
         for old in self.folder.glob('*_BENCH_PART1.txt'):
             old.unlink()
         self.make_list(counted=False)
@@ -153,13 +215,55 @@ class Benchmark(unittest.TestCase):
                          ('', '', ''))
         self.assertEqual((row['patch_search_s'], row['patch_discrete_rounds'], row['patch_cont_iterations']), (14, '', 30))
 
+    def test_sizes_of_the_correction(self):
+        """A record with the padded, work, output and micrograph sizes: their columns and the transforms at each
+        size, summed over the list. Refused: a size out of its order, the output smaller than the micrograph
+        among them, a frame not transformed once, sums with fewer than two inverses (than one, where the work
+        size is the output size), a micrograph the CTF was not fitted on, and a row that is missing."""
+        self.make_list(sizes=((210, 190), (120, 96)))
+        row, = bench.summarize(self.folder)
+        self.assertEqual([row[k] for k in ('padded', 'work', 'output', 'micrograph')],
+                         ['210 x 190', '120 x 96', '100 x 90', '100 x 90'])
+        self.assertEqual([row[k] for k in ('padded_transforms', 'work_transforms', 'output_transforms',
+                                           'native_transforms', 'scaled_transforms')],
+                         [2*FRAMES, 2*(2*FRAMES + 2), 6, '', ''])
+        self.assertEqual(next(bench.summarize(self.folder, True))['work'], '120 x 96')
+        path = self.folder / 'MOTION_CORRECT_BENCH_PART1.txt'
+        text = path.read_text()
+        # a movie worked on at its output size delivers a warped sum as it is: one inverse there, for the display
+        same = text.replace('work size : 120 x 96', 'work size : 100 x 90').replace('transforms, output size : 3', 'transforms, output size : 1')
+        path.write_text(same)
+        row, = bench.summarize(self.folder)
+        self.assertEqual(row['output_transforms'], 2)
+        path.write_text(same.replace('transforms, output size : 1', 'transforms, output size : 0', 1))
+        with self.assertRaises(ValueError):
+            bench.read_list(self.folder)
+        # a list whose movies were worked on two sizes: the list's column says so, a movie's row has its own
+        path.write_text(text.replace('work size : 120 x 96', 'work size : 128 x 96', 1))
+        row, = bench.summarize(self.folder)
+        self.assertEqual([row[k] for k in ('padded', 'work', 'output')], ['210 x 190', 'mixed', '100 x 90'])
+        self.assertEqual([r['work'] for r in bench.summarize(self.folder, True)], ['128 x 96', '120 x 96'])
+        for field, change in [('work size : 120 x 96', 'work size : 98 x 96'), ('work size : 120 x 96', 'work size : 120 x 192'),
+                              ('padded size : 210 x 190', 'padded size : 198 x 190'),
+                              ('micrograph size : 100 x 90', 'micrograph size : 100 x 92'),
+                              ('micrograph size : 100 x 90', 'micrograph size : 100 x 88'),
+                              ('output size : 100 x 90', 'output size : 100 x 88'),
+                              ('transforms, padded size : {}'.format(FRAMES), 'transforms, padded size : {}'.format(FRAMES - 1)),
+                              ('transforms, output size : 3', 'transforms, output size : 1'),
+                              ('transforms, work size', 'no count'), ('output size : 100 x 90', 'no size : 100 x 90')]:
+            with self.subTest(field=field, change=change):
+                self.assertEqual(text.count(field), 2)
+                path.write_text(text.replace(field, change, 1))
+                with self.assertRaises(ValueError):
+                    bench.read_list(self.folder)
+
     def test_bad_records(self):
         self.make_list()
         path = self.folder / 'CTF_ESTIMATE_BENCH_PART1.txt'
         text = path.read_text()
         for field, change in [('accounted for : 99', 'accounted for : 94'), ('total time : 100', 'total time : nan'),
                               ('process pid : 23', 'process pid : 2'), ('threads : 1', 'threads : 8'),
-                              ('one.a_forctf', 'two.a_forctf'), ('6 x 4', '8 x 6'),
+                              ('one.a_forctf', 'two.a_forctf'), ('100 x 90', '98 x 90'),
                               ('grid scores', 'no counter'), ('lattice scores : 41', 'lattice scores : -1'),
                               ('continuous rounds', 'no counter'),
                               ('fits on the bound : 0', 'fits on the bound : -1')]:
@@ -232,13 +336,224 @@ class Products(unittest.TestCase):
                 path.write_text('forctf=test_forctf.mrc xdim=8 ydim=6 smpd=1 kv=300 cs=2.7 fraca=.1 '
                                 'dfx={} dfy={} angast={} phshift=0 ctfcc=.3 ctfres=4 icefrac=.1 '.format(x, y, angle)
                                 + ' '.join(terms))
-                _, values = compare.ctf_values(path, 'test', (8, 6), 512)
+                _, values = compare.ctf_values(compare.document(path), 'test', (8, 6), 512)
                 self.assertEqual(values['mean_um'], [1.5])
                 self.assertAlmostEqual(values['astig_cos_um'][0], math.cos(math.radians(10)), 12)
                 self.assertAlmostEqual(values['astig_sin_um'][0], math.sin(math.radians(10)), 12)
                 self.assertEqual(values['ctfres'], [128])
                 self.assertEqual(values['major_grid_um'], [2]*25)
                 self.assertEqual(values['minor_grid_um'], [1]*25)
+
+
+# the floors and caps of the fields on the lattice, the interior's and the edge's alike
+LATTICE_FLOORS_AND_CAPS = ([('mean', (.0005, .01)), ('norm', (.006, .05))] +
+                           [(lag, (.013, .1)) for lag in ('lag1x', 'lag2x', 'lag1y', 'lag2y')])
+
+
+def scene(x, y):
+    """A micrograph as a function of the place in Angstrom: waves of 138, 107 and 82 A, five cells of the
+    lattice and more, and a ripple too fine for the pixels, which two samplings see differently as they do a
+    micrograph's noise. A wave of two or three cells would not do: a cell's mean by area weakens it by up to
+    1 % where the cell's borders fall between pixels, and one of the two fixtures has them on the pixels' own."""
+    return 3 + math.sin(x/22 + 1) * math.cos(y/17) + .5 * math.sin((x + y) / 13) + .05 * math.sin(1.9*x) * math.sin(2.3*y)
+
+
+class TwoGrids(unittest.TestCase):
+    """Two runs that hold one movie on two grids: its motion compared at common places in nominal pixels, and
+    its sums of two sizes on one lattice. Each case with the pair that must agree and the faults that must not."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def within(self, base, candidate):
+        baseline = self.root / 'baseline.json'
+        if not baseline.exists():
+            run_compare('--spread', baseline, base, base)
+        status, rows = run_compare('--within', baseline, base, candidate)
+        return status, {row['field']: row for row in rows if row['movie'] == 'one.a.mrc'}
+
+    def test_motion_at_common_places(self):
+        """A drift of 0.3 nominal pixels a frame, a local motion along x of 0.1 a frame at the middle of the
+        field and 0.3 at its last sample, and one along y of nothing at the middle and 0.25 at the last sample,
+        held on 100 x 90 and on 80 x 60 pixels. A pixel of the second grid is 1.25 nominal pixels along x and
+        1.5 along y, and its polynomial runs over another array with another stretch on each axis."""
+        motion = dict(drift=.3, speed=.1, tilt=.4, climb=.5)
+        wide = make_run(self.root / 'wide', **motion)
+        status, rows = run_compare(wide, make_run(self.root / 'narrow', scaled=(80, 60), **motion))
+        self.assertEqual(status, 0)
+        for row in rows:
+            for field in ('drift_px', 'local_px', 'export_px', 'total_px', 'refit_x_px', 'refit_y_px'):
+                self.assertLess(float(row[field]), 1e-5, field)
+            # The two grids' patches are paired as they are: the last ones are a native pixel apart along y,
+            # where the motion grows by 0.5 / 179 a pixel and a frame, 0.017 at the seventh frame.
+            self.assertAlmostEqual(float(row['raw_patch_px']), 6 * .5 / 179, 3)
+            self.assertEqual((row['intg_rms'], row['intg_max']), ('n/a', 'n/a'))
+        _, found = self.within(wide, self.root / 'narrow')
+        self.assertEqual([found[f]['verdict'] for f in ('drift_px', 'local_px', 'total_px', 'raw_patch_px')], ['ok'] * 4)
+        # The fault: the second grid's numbers taken for nominal pixels over the native field. The drift of the
+        # last frame along y reads 1.5 * 1.8. The local motion of that frame at the last sample reads
+        # 1.25 * 6 * (0.1 + 0.4 * 0.50759) along x, 0.47 too much, and 1.5 * 6 * 0.5 * 0.51130 along y, 0.80 too much.
+        _, found = self.within(wide, make_run(self.root / 'copied', scaled=(80, 60), converted=False, **motion))
+        self.assertAlmostEqual(float(found['drift_px']['value']), .9, 5)
+        self.assertAlmostEqual(7.5 * (.1 + .4 * (199*80/(200*79) - .5)) - 1.8, .47278, 4)
+        self.assertAlmostEqual(float(found['local_px']['value']), 9 * .5 * (179*60/(180*59) - .5) - 1.5, 5)
+        self.assertEqual([found[f]['verdict'] for f in ('drift_px', 'local_px', 'total_px', 'raw_patch_px')], ['outside'] * 4)
+
+    def test_both_versions_of_the_model(self):
+        """The same movie held by a file of version 1, in scaled pixels over the scaled array, and by files of
+        version 2, in native pixels over the native field: on the same micrograph grid and on another. A native
+        pixel is half a nominal one here, on both axes."""
+        motion = dict(drift=.3, speed=.1, tilt=.4, climb=.5)
+        old = make_run(self.root / 'old', **motion)
+        for name, scaled in (('new', SHAPE), ('new and narrow', (80, 60))):
+            status, rows = run_compare(old, make_run(self.root / name, version=2, scaled=scaled, **motion))
+            self.assertEqual(status, 0)
+            for row in rows:
+                for field in ('drift_px', 'local_px', 'export_px', 'total_px', 'refit_x_px', 'refit_y_px'):
+                    self.assertLess(float(row[field]), 1e-5, field)
+        self.assertEqual([row['intg_rms'] for row in rows], ['n/a'] * 2)
+        status, rows = run_compare(old, self.root / 'new')
+        # The same micrograph. The patches are paired as they are: the last ones of the fixture's two files are a
+        # native pixel apart along y, where the motion grows by 0.5 / 179 a pixel and a frame.
+        for row in rows:
+            self.assertEqual(float(row['intg_rms']), 0.)
+            self.assertAlmostEqual(float(row['raw_patch_px']), 6 * .5 / 179, 3)
+        # The fault: the file of version 2 holding the nominal numbers. Read as native pixels they are half:
+        # the drift of the last frame 0.9 too little, the local motion along y at the last sample 0.75.
+        _, found = self.within(old, make_run(self.root / 'copied', version=2, converted=False, **motion))
+        self.assertAlmostEqual(float(found['drift_px']['value']), .9, 5)
+        self.assertAlmostEqual(float(found['local_px']['value']), .9, 5)
+        self.assertEqual([found[f]['verdict'] for f in ('drift_px', 'local_px', 'total_px', 'raw_patch_px')], ['outside'] * 4)
+        # a file of a version the comparison does not know is an incompatible input
+        newest = self.root / 'new' / 'one.a.mmodel'
+        newest.write_bytes(struct.pack('<ii', 3, 0) + newest.read_bytes()[8:])
+        self.assertEqual(run_compare(old, self.root / 'new')[0], 2)
+
+    def test_frames_without_a_weight(self):
+        """A frame that has no weight in either run enters no sum: its shift is listed apart and judges nothing.
+        The drift of the fixture grows by its rate a frame, so two runs whose rates differ by 0.009 pixel differ
+        by 0.045 in the sixth frame and by 0.054, above the floor of 0.05, in the seventh."""
+        idle = [1/6] * 6 + [0.]
+        base = make_run(self.root / 'base', weights=idle)
+        status, found = self.within(base, make_run(self.root / 'idle', drift=.009, weights=idle))
+        self.assertAlmostEqual(float(found['drift_px']['value']), .045, 6)
+        self.assertAlmostEqual(float(found['drift_idle_px']['value']), .054, 6)
+        self.assertEqual((found['drift_px']['verdict'], found['drift_idle_px']['verdict']), ('ok', 'reported'))
+        # the other fields a frame are as they were: the whole motion of the seventh frame is still judged
+        self.assertEqual((status, [f for f, row in found.items() if row['verdict'] == 'outside']), (1, ['total_px']))
+        _, rows = run_compare(base, self.root / 'idle')
+        self.assertAlmostEqual(float(rows[0]['drift_idle_px']), .054, 6)
+        # with a weight in one of the two runs the frame judges, and no frame is listed apart
+        status, found = self.within(base, make_run(self.root / 'weighted', drift=.009))
+        self.assertAlmostEqual(float(found['drift_px']['value']), .054, 6)
+        self.assertEqual((status, found['drift_px']['verdict'], 'drift_idle_px' in found), (1, 'outside', False))
+        _, rows = run_compare(base, self.root / 'weighted')
+        self.assertEqual(rows[0]['drift_idle_px'], 'n/a')
+
+    def test_defoci_of_two_pitches(self):
+        """Two micrographs of one field whose pixels differ by one per cent along x, 2.02 A against 2 A, both
+        fitted at the asked 2 A: at the base's mean defocus of 1.5 um the five fields in microns may differ by
+        2 x 1.5 x 0.01 = 0.03 um more than their tolerance of 0.001. Between two micrographs of one pitch they
+        may not."""
+        base = make_run(self.root / 'base')
+        fields = ('mean_um', 'astig_cos_um', 'astig_sin_um', 'major_grid_um', 'minor_grid_um')
+        # dfx larger by 0.02 um at 30 degrees: the mean moves by 0.01, the astigmatism by 0.01 and 0.0173, the grid by 0.02
+        _, found = self.within(base, make_run(self.root / 'strained', version=2, padded=(202, 180), dfx=2.02))
+        self.assertEqual([found[f]['verdict'] for f in fields], ['ok'] * 5)
+        for field in fields:
+            self.assertAlmostEqual(float(found[field]['allowance']), .03, 9)
+            self.assertAlmostEqual(float(found[field]['tolerance']), .031, 9)
+        self.assertAlmostEqual(float(found['astig_sin_um']['value']), .02 * math.sin(math.radians(60)), 9)
+        self.assertEqual(found['ctfcc']['allowance'], '')
+        # beyond what the pixel explains
+        _, found = self.within(base, make_run(self.root / 'beyond', version=2, padded=(202, 180), dfx=2.08))
+        self.assertEqual([found[f]['verdict'] for f in fields], ['outside'] * 4 + ['ok'])
+        # one pitch: no allowance, and the same change of the fit is outside
+        _, found = self.within(base, make_run(self.root / 'same pitch', version=2, dfx=2.02))
+        self.assertEqual([found[f]['verdict'] for f in fields], ['outside'] * 4 + ['ok'])
+        self.assertEqual([found[f]['allowance'] for f in fields], [''] * 5)
+        self.assertAlmostEqual(float(found['mean_um']['tolerance']), .001, 9)
+
+    def test_record_against_model(self):
+        """The record of a correction names the grid of its sums, which the model's file holds too: the output
+        size beside a file of version 2. A record whose sums are on another grid than the model's is an
+        incompatible input, though the record alone is in order."""
+        old = make_run(self.root / 'old')
+        new = make_run(self.root / 'new', version=2)
+        self.assertEqual(run_compare(old, new)[0], 0)
+        path = new / 'BENCH' / 'MOTION_CORRECT_BENCH_PART1.txt'
+        text = path.read_text()
+        field = 'output size : {} x {}'.format(*SHAPE)
+        self.assertEqual(text.count(field), 2)
+        path.write_text(text.replace(field, 'output size : {} x {}'.format(SHAPE[0] + 2, SHAPE[1])))
+        bench.read_list(new / 'BENCH')
+        self.assertEqual(run_compare(old, new)[0], 2)
+
+    def test_a_padded_frame(self):
+        """A file of version 2 whose frame was padded from 400 x 360 to 420 x 378 pixels before the crop to
+        200 x 180: the micrograph's pixel is the native one times the padded size over the output size, 2.1 A,
+        and it shows a wider field than the micrograph of 2 A it is compared with. The lattice holds the two."""
+        sizes = dict(native=(400, 360), movies=('one',), scaled=(200, 180), image=scene)
+        base = make_run(self.root / 'base', **sizes)
+        status, found = self.within(base, make_run(self.root / 'padded', version=2, padded=(420, 378), **sizes))
+        self.assertEqual({found[f]['verdict'] for f in compare.LATTICE}, {'reported'})
+        self.assertEqual(status, 1)
+        self.assertEqual(found['intg_rms']['verdict'], 'outside')
+        for field in compare.LATTICE:
+            self.assertLessEqual(float(found[field]['value']), float(found[field]['tolerance']), field)
+
+    def test_sums_of_two_sizes(self):
+        """One scene sampled on 200 x 180 and on 198 x 178 pixels over the same 400 x 360 A: the lattice holds
+        the two to its floors, and no pixels are paired. Then the faults, each in the field it belongs to."""
+        sizes = dict(native=(400, 360), movies=('one',))
+        base = make_run(self.root / 'base', scaled=(200, 180), image=scene, **sizes)
+        status, found = self.within(base, make_run(self.root / 'other', scaled=(198, 178), image=scene, **sizes))
+        self.assertEqual(status, 0)
+        self.assertEqual({found[f]['verdict'] for f in compare.LATTICE}, {'ok'})
+        self.assertEqual([found[f]['verdict'] for f in ('intg_rms', 'intg_max')], ['n/a', 'n/a'])
+        self.assertEqual(float(found['intg_norm_in']['tolerance']), .006)
+        interior = {f for f in compare.LATTICE if f.endswith('_in')}
+        lags = {f for f in compare.LATTICE if '_lag' in f}
+        # a fault's image, the fields it must put outside and those it must leave alone
+        faults = dict(
+            brighter=(lambda x, y: scene(x, y) + .01, {'intg_mean_in', 'intg_mean_edge'}, set(compare.LATTICE)),
+            stronger=(lambda x, y: 3 + 1.05 * (scene(x, y) - 3), {'intg_norm_in', 'intg_norm_edge'}, set(compare.LATTICE)),
+            smoother=(lambda x, y: scene(x, y) - .5 * math.sin((x + y) / 13), lags, {'intg_mean_in'}),
+            # the last 24 A along x at the scene's level, as a margin left in a sum would be
+            margin=(lambda x, y: scene(x, y) if x < 376 else 3., {'intg_mean_edge', 'intg_norm_edge'}, interior))
+        for name, (image, must, alone) in faults.items():
+            with self.subTest(fault=name):
+                status, found = self.within(base, make_run(self.root / name, scaled=(198, 178), image=image, **sizes))
+                self.assertEqual(status, 1)
+                self.assertEqual({found[f]['verdict'] for f in must}, {'outside'})
+                self.assertEqual({found[f]['verdict'] for f in alone - must}, {'ok'})
+        # Sums of one size are judged pixel by pixel, and the lattice is listed beside that.
+        status, found = self.within(base, make_run(self.root / 'same size', scaled=(200, 180), image=faults['stronger'][0], **sizes))
+        self.assertEqual({found[f]['verdict'] for f in compare.LATTICE}, {'reported'})
+        self.assertEqual((status, found['intg_rms']['verdict']), (0, 'ok'))
+        self.assertGreater(float(found['intg_norm_in']['value']), float(found['intg_norm_in']['tolerance']))
+
+    def test_lattice(self):
+        """Cells of 16 A over pixels of 2 A and of 2.5 A: a cell's mean by area, and the regions' numbers."""
+        self.assertEqual(compare.spans(10, 2., -1., 16., 1), [(0, 7, 1., 1., 1/8)])
+        (first, last, head, tail, scale), = compare.spans(10, 2.5, -1., 16., 1)
+        self.assertEqual((first, last), (0, 6))
+        self.assertAlmostEqual(head, .9, 12)
+        self.assertAlmostEqual(tail, .5, 12)
+        self.assertAlmostEqual(scale, 1/6.4, 12)
+        with self.assertRaises(ValueError):
+            compare.spans(10, 2., -1., 16., 2)
+        # a lattice of 11 x 11 cells whose value is the column's index: the interior is columns 4 to 6
+        rows = [[float(i) for i in range(11)] for _ in range(11)]
+        found = compare.regions(rows)
+        self.assertEqual(found['in'][:2], [5., math.sqrt(2/3)])
+        # lag 1 along x pairs 4 with 5 and 5 with 6: (-1 * 0 + 0 * 1) / 2 over 2/3; lag 2 pairs 4 with 6
+        self.assertEqual(found['in'][2:4], [0., -1.5])
+        self.assertAlmostEqual(found['in'][4], 1., 12)
+        self.assertAlmostEqual(found['in'][5], 1., 12)
+        with self.assertRaises(ValueError):
+            compare.regions([row[:10] for row in rows])
 
 
 class Rules(unittest.TestCase):
@@ -253,16 +568,7 @@ class Rules(unittest.TestCase):
                     make_run(self.root / 'seed3'))
 
     def status(self, *words):
-        """The exit status of the comparison and its table as rows."""
-        out = io.StringIO()
-        with mock.patch.object(sys, 'argv', ['preprocess_compare.py'] + [str(w) for w in words]), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            try:
-                status = compare.main()
-            except SystemExit as stop:
-                status = stop.code
-        lines = [line.split(',') for line in out.getvalue().splitlines()]
-        return status, [dict(zip(lines[0], line)) for line in lines[1:]]
+        return run_compare(*words)
 
     def verdicts(self, name, **changes):
         status, rows = self.status('--within', self.baseline, self.base, make_run(self.root / name, **changes))
@@ -283,7 +589,9 @@ class Rules(unittest.TestCase):
         defoci = ('mean_um', 'astig_cos_um', 'astig_sin_um', 'major_grid_um', 'minor_grid_um')
         expected = dict([(f, (.05, .2)) for f in shifts] + [(f, (.001, .02)) for f in defoci] +
                         [('phase_rad', (.05, .5)), ('weights', (.05, .5)), ('intg_rms', (.13, .5)),
-                         ('ctfres', (1, 3)), ('ctfcc', (.01, .1)), ('icefrac', (.01, .1))])
+                         ('ctfres', (1, 3)), ('ctfcc', (.01, .1)), ('icefrac', (.01, .1))] +
+                        [('intg_{}_{}'.format(name, region), pair) for region in ('in', 'edge')
+                         for name, pair in LATTICE_FLOORS_AND_CAPS])
         self.assertEqual(compare.BOUNDS, expected)
         frozen = json.loads(self.baseline.read_text())
         frozen['bounds']['weights'] = [5, 5]
@@ -388,6 +696,8 @@ class Rules(unittest.TestCase):
                          (0, 'ok', 'n/a'))
         # No pair of seeds shared a grid, so the baseline has no spread of the raw shifts to hold the base's grid to.
         self.assertEqual(self.verdicts('first grid')[1]['one.a', 'raw_patch_px'], 'no baseline')
+        # A patch's size in pixels follows from the grid a run worked on: it is no part of the decision.
+        self.assertEqual(self.verdicts('larger patches', searched=13, box=4)[1]['one.a', 'patch_decision'], 'ok')
 
     def test_resolution_is_held_one_way(self):
         """512 pixels of 2 A at 4 A are 256 shells: more than a shell poorer fails, any gain passes. With seeds

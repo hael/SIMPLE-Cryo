@@ -122,6 +122,7 @@ contains
         call reg%add_char('mlx', self%mlx)
         call reg%add_yesno('ml_reg', self%ml_reg)
         call reg%add_char('mcconvention', self%mcconvention)
+        call reg%add_char('mov_sampling', self%mov_sampling)
         call reg%add_char('multi_moldiams', self%multi_moldiams)
         call reg%add_char('multivol_mode', self%multivol_mode)
         call reg%add_yesno('neg', self%neg)

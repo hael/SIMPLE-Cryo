@@ -1123,14 +1123,14 @@ contains
         if( self%ldim(3) == 1 ) xyz(3) = 0.
     end subroutine masscen
 
-    ! The frames of a stack in real space (the frame index last), each warped by the polynomial model of local
-    ! motion with bilinear interpolation, weighted and summed into mic in the frames' order. A frame is read at
-    ! its pixel plus the model's displacement from the frame's time to that of interp_fixed_frame
-    module subroutine warp_stack_and_sum( frames, weights, interp_fixed_frame, fixed_frame, poly_coeffs, mic )
+    ! The frames of a stack in real space (the frame index last), warped by the polynomial model of local motion
+    ! with bilinear interpolation, weighted and summed in their order into mic, of their size or trimmed on its high
+    ! side. The model's coordinates run from -0.5 at the first pixel to 0.5 at extent pixels from it along each axis
+    module subroutine warp_stack_and_sum( frames, weights, interp_fixed_frame, fixed_frame, poly_coeffs, extent, mic )
         real, contiguous, intent(in)  :: frames(:,:,:)
         real,             intent(in)  :: weights(:)
         integer,          intent(in)  :: interp_fixed_frame, fixed_frame
-        real(dp),         intent(in)  :: poly_coeffs(18,2)
+        real(dp),         intent(in)  :: poly_coeffs(18,2), extent(2)
         real,             intent(out) :: mic(:,:)
         real(dp) :: dtvec(3), t, ti, dt, dt2, dt3
         real(dp) :: A1_c0, A1_c1, A1_c2, A2_c0, A2_c1, A2_c2
@@ -1139,9 +1139,9 @@ contains
         integer  :: ldim(2), i, j, iframe
         real     :: w, pixx, pixy
         ldim   = [size(frames,1), size(frames,2)]
-        if( any(shape(mic) /= ldim) .or. size(weights) /= size(frames,3) ) THROW_HARD('the sum or the weights do not match the frames; warp_stack_and_sum')
-        inv_nx = 1.0_dp / real(ldim(1)-1, dp)
-        inv_ny = 1.0_dp / real(ldim(2)-1, dp)
+        if( any(shape(mic) > ldim) .or. size(weights) /= size(frames,3) ) THROW_HARD('the sum or the weights do not match the frames; warp_stack_and_sum')
+        inv_nx = 1.0_dp / extent(1)
+        inv_ny = 1.0_dp / extent(2)
         mic = 0.
         ti = real(interp_fixed_frame-fixed_frame, dp)
         do iframe = 1,size(frames,3)
@@ -1166,7 +1166,7 @@ contains
             B2xy  = dot_product(poly_coeffs(16:18,2), dtvec)
             !$omp parallel do default(shared) private(i,j,x,y,A1,A2,D1,D2,pixx,pixy)&
             !$omp proc_bind(close) schedule(static)
-            do j = 1, ldim(2)
+            do j = 1, size(mic,2)
                 y  = real(j-1,dp) * inv_ny - 0.5_dp
                 ! A = c0 + y*(c1 + y*c2)
                 A1 = A1_c0 + y*(A1_c1 + y*A1_c2)
@@ -1174,7 +1174,7 @@ contains
                 ! Fold B*xy term into row-level constant; Horner on x becomes x*(D + Bx2*x)
                 D1 = B1x + B1xy*y
                 D2 = B2x + B2xy*y
-                do i = 1, ldim(1)
+                do i = 1, size(mic,1)
                     x    = real(i-1,dp) * inv_nx - 0.5_dp
                     ! Horner on x: eliminates x2 and xy; 2 mults instead of 5
                     pixx = real(i) + real(A1 + x*(D1 + B1x2*x))

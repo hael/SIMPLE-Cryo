@@ -22,7 +22,11 @@ contracts are kept in the maintainers' record.
 ## Model
 
 Let `g(t)` be the stored global drift and `d_p(t)` the stored local displacement
-at patch center `p`. All displacements are in pixels of the scaled movie.
+at patch center `p`. The saved model holds displacements and positions in
+native pixels of the movie, with the sizes of the grids its motion correction
+used. They are converted once, when the model is loaded, to pixels of the
+micrograph: a displacement is multiplied by the output size over the padded
+size of its side.
 The reference frame `r` is the saved model's fixed frame, not the start of
 each output block. Global drift is re-referenced as
 
@@ -43,8 +47,11 @@ y=\frac{Y-1}{N_y-1}-\frac12.
 \end{gathered}
 $$
 
-`X,Y` are one-based pixel coordinates and `Nx,Ny` are the scaled movie
-dimensions. Denote the fitted vector field by `L(X,Y,t)`. The time basis
+`X,Y` are one-based native pixel coordinates and `Nx,Ny` are the dimensions
+of the native frame: the polynomial runs over the frame as it was recorded,
+from its first sample to its last. A place `X_m` of the micrograph is the
+native place $1+(X_m-1)\,P/O$, with `P` the padded and `O` the output size
+of that side. Denote the fitted vector field by `L(X,Y,t)`. The time basis
 makes $L(X,Y,r)=0$. If patch correction was rejected or is unavailable,
 $L=0$ and only global drift is applied. Refitting updates the in-memory
 coefficients and per-axis fit RMSDs; it does not alter the measured offsets,
@@ -84,18 +91,24 @@ $$
 
 Both residual translations receive the same correction. If the box size
 changes, add $(\mathrm{box}_{\mathrm{old}}-\mathrm{box}_{\mathrm{new}})/2$ to the new corner to preserve its center.
-These coordinates are zero-based in the scaled-movie coordinate system.
-By convention, particle shifts are also in scaled-movie pixels, so a
-translation and a box corner can be combined without conversion.
+These coordinates are zero-based on the micrograph's grid.
+By convention, particle shifts are also in micrograph pixels, so a
+translation and a box corner can be combined without conversion. The
+particles are therefore expected at the micrograph's sampling.
 
 ### Prepare the movie
 
-Read the saved model, its movie, and its gain reference when present. Decode
+Read the saved model, its movie, and its gain reference when present. A
+model written by an earlier build holds its numbers on that build's scaled
+grid and is refused with a message that says so: run motion correction again
+before fractionating movie frames. Decode
 EER with the stored grouping and upsampling settings. Apply gain correction
 and cure the stored detector-outlier coordinates, also including zero-valued
 EER gain defects. Defect replacement uses neighboring non-outlier pixels,
-with random replacement for insufficient neighborhoods. Fourier-crop the
-frames to the stored scaled dimensions when necessary.
+with random replacement for insufficient neighborhoods. Where motion
+correction scaled the movie, pad the frames to the stored padded size and
+Fourier-crop them to the stored output size, as it did; the frames of a movie
+that was not scaled stay as they were read.
 
 The model contains dose metadata and frame-quality weights, but this
 re-extraction path currently does not apply dose weighting or use the

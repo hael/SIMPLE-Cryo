@@ -26,8 +26,14 @@ STARTS = ('lattice scores',)
 # patches' iterations, the rounds its batches ran, the rows a round scored and what ended on a bound. Records
 # written before the aligner counted them leave these cells blank.
 SEARCHES = ('global', 'patch')
-# the full-frame transforms a movie took, at the native and at the scaled size
-TRANSFORMS = (('native_transforms', 'transforms, native size'), ('scaled_transforms', 'transforms, scaled size'))
+# The full-frame transforms a movie took at each of its sizes: at the padded size, where the native frames are
+# reduced, at the work size and at the output size. Records written while a movie was worked on, summed and
+# delivered on one scaled grid count the native and the scaled size instead.
+TRANSFORMS = (('padded_transforms', 'transforms, padded size'), ('work_transforms', 'transforms, work size'),
+              ('output_transforms', 'transforms, output size'))
+SCALED_TRANSFORMS = (('native_transforms', 'transforms, native size'), ('scaled_transforms', 'transforms, scaled size'))
+# a movie's sizes in such a record, as columns
+SIZES = (('padded', 'padded size'), ('work', 'work size'), ('output', 'output size'), ('micrograph', 'micrograph size'))
 SEARCH_COUNTS = ('discrete iterations', 'discrete rounds', 'discrete trials', 'discrete rows on the bound',
                  'continuous iterations', 'continuous rounds', 'continuous trials',
                  'continuous solves on the bound', 'continuous rows on the bound')
@@ -92,7 +98,8 @@ def read_list(folder):
     for (m, _), (c, _) in zip(motion, ctf):
         if int(m['frames']) < 1:
             raise ValueError('invalid frame count')
-        if m['scaled size'] != c['size']:
+        # the CTF is fitted on the micrograph that was delivered: the scaled grid of an older record
+        if m['micrograph size' if 'micrograph size' in m else 'scaled size'] != c['size']:
             raise ValueError('motion and CTF grid mismatch')
         if Path(m['movie']).stem + '_forctf.mrc' != Path(c['micrograph']).name:
             raise ValueError('motion and CTF input order mismatch')
@@ -112,12 +119,27 @@ def read_list(folder):
     if any(int(m[name]) < 0 for m, _ in motion for name in names if name in m):
         raise ValueError('negative alignment count')
     # records written since a movie is a stack count its transforms: one a native frame, and at least the sums'
-    keys = [name in m for m, _ in motion for _, name in TRANSFORMS]
+    keys = [name in m for m, _ in motion for _, name in SCALED_TRANSFORMS]
     if any(keys) and not all(keys):
         raise ValueError('incomplete transform counts')
     if any(int(m['transforms, native size']) != int(m['frames']) or int(m['transforms, scaled size']) < 2
            for m, _ in motion if 'transforms, native size' in m):
         raise ValueError('a native frame is transformed once, and the sums take two transforms at least')
+    # records with the sizes of the correction: all of them, in their order, and the transforms at each
+    keys = [name in m for m, _ in motion for _, name in SIZES + TRANSFORMS]
+    if any(keys) and not all(keys):
+        raise ValueError('incomplete sizes or transform counts')
+    for m, _ in motion:
+        if 'work size' not in m:
+            continue
+        native, padded, work, output, micrograph = (tuple(int(n) for n in m[name].split(' x ')) for name in
+                                                    ('native size',) + tuple(name for _, name in SIZES))
+        if not all(n <= p and o <= w <= p and g <= o for n, p, w, o, g in zip(native, padded, work, output, micrograph)):
+            raise ValueError('the work size lies from the output size to the padded size, the micrograph within the output')
+        # the sum for display takes an inverse at the output size, and so does every later sum but a warped one
+        # of a movie whose work size is its output size, which is delivered as it was warped
+        if int(m['transforms, padded size']) != int(m['frames']) or int(m['transforms, output size']) < (1 if work == output else 2):
+            raise ValueError('a native frame is transformed once, and the sums take their inverses at the output size')
     return context, totals, motion, ctf, min(t['% accounted for'] for _, _, t in data)
 
 
@@ -168,9 +190,12 @@ def movie_fields(folder, motion, ctf, context, coverage, **extra):
                 continue  # patch_cont_iterations, which older records have too
             counts = [int(m[search + ' ' + name]) for m, _ in motion if search + ' ' + name in m]
             row[search + '_' + name.replace(' ', '_')] = sum(counts) if counts else ''
-    for field, name in TRANSFORMS:
+    for field, name in SCALED_TRANSFORMS + TRANSFORMS:
         counts = [int(m[name]) for m, _ in motion if name in m]
         row[field] = sum(counts) if counts else ''
+    for field, name in SIZES:
+        found = sorted({m[name] for m, _ in motion if name in m})
+        row[field] = found[0] if len(found) == 1 else ('mixed' if found else '')
     batches = [int(m['native frames a batch']) for m, _ in motion if 'native frames a batch' in m]
     row['frames_a_batch'] = min(batches) if batches else ''
     return row

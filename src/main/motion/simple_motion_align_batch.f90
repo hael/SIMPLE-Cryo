@@ -93,10 +93,11 @@ type :: motion_align_batch
     real(dp)                          :: rt_steps(NALIGN_STEPS) = 0._dp ! seconds of align's steps
     real                              :: hp = -1., lpstart = -1., lpstop = -1.
     real                              :: bfactor               = -1.    ! b-factor of the weights (below zero: none)
-    real                              :: smpd                  = 0.
+    real                              :: smpd                  = 0.     ! of the frames' first axis, which counts the bands
+    real                              :: lengths(2)            = 0.     ! a patch's two sides in Angstrom
     real                              :: scale_factors(2)      = 1.     ! the correlation map's size over the patch's, per axis
-    real                              :: scale_movies          = 1.
-    real                              :: trs                   = 10.    ! half-width of the discrete search, pixels of the frame
+    real                              :: movie_pixel(2)        = 1.     ! a pixel of the movie in pixels of the frame, per axis
+    real                              :: trs(2)                = 10.    ! half-width of the discrete search, pixels of the frame
     integer                           :: ldim(2)               = 0      ! size of a patch
     integer                           :: ldim_sc(2)            = 0      ! size of a correlation map
     integer                           :: nframes               = 0
@@ -199,13 +200,14 @@ end interface
 
 contains
 
-    ! Patches of ldim pixels at smpd, their first pixels in corners (one patch a column), nframes frames each.
-    ! The resolution limits other than hp, the search's half-width and the weighting are the parameters'
-    subroutine new( self, params, ldim, smpd, nframes, corners, hp, bfactor, fixed_frame, fitshifts )
+    ! Patches of ldim pixels, their first pixels in corners (one patch a column), nframes frames each. smpd is
+    ! the frames' sampling on each axis; movie_pixel a pixel of the movie in pixels of the frames on each axis,
+    ! for the search's half-widths, which like the other resolution limits and the weighting are the parameters'
+    subroutine new( self, params, ldim, smpd, movie_pixel, nframes, corners, hp, bfactor, fixed_frame, fitshifts )
         class(motion_align_batch), intent(inout) :: self
         class(parameters),         intent(in)    :: params
         integer,                   intent(in)    :: ldim(2), nframes, corners(:,:), fixed_frame
-        real,                      intent(in)    :: smpd, hp, bfactor
+        real,                      intent(in)    :: smpd(2), movie_pixel(2), hp, bfactor
         logical,                   intent(in)    :: fitshifts
         call self%kill
         if( nframes < 2 ) THROW_HARD('nframes < 2; simple_motion_align_batch: new')
@@ -213,17 +215,18 @@ contains
             THROW_HARD('inconsistent resolutions limits; simple_motion_align_batch: new')
         endif
         self%ldim         = ldim
-        self%smpd         = smpd
+        self%smpd         = smpd(1)
+        self%lengths      = real(ldim)*smpd
         self%nframes      = nframes
         self%npatches     = size(corners,2)
         self%corners      = corners
         self%hp           = hp
-        self%lpstart      = max(2.*smpd, params%lpstart)
-        self%lpstop       = max(2.*smpd, params%lpstop)
+        self%lpstart      = max(2.*smpd(1), params%lpstart)
+        self%lpstop       = max(2.*smpd(1), params%lpstop)
         self%bfactor      = -1.
         if( bfactor > 1.e-6 ) self%bfactor = bfactor
-        self%trs          = params%scale_movies*params%trs
-        self%scale_movies = params%scale_movies
+        self%movie_pixel  = movie_pixel
+        self%trs          = movie_pixel*params%trs
         self%iwcrit       = params%wcrit_enum
         self%fixed_frame  = fixed_frame
         ! too few frames for a cubic over time
@@ -293,12 +296,12 @@ contains
         call all_components(hmax, kmax, hk)
         allocate(w(size(hk,2)))
         top = min(self%ldim_sc(1)/2, self%ldim_sc(2)/2-1)
-        call motion_align_row_weights(self%ldim, self%smpd, self%hp, self%lpstop, self%bfactor, top, hk, w)
+        call motion_align_row_weights(self%ldim, self%smpd, self%lengths, self%hp, self%lpstop, self%bfactor, top, hk, w)
         where( hk(2,:) > self%ldim_sc(2)/2-1 ) w = 0.
         call make_band(hk, w > 0., self%disc)
         allocate(self%wdisc(self%disc%ncomp,2), self%kmap(self%disc%ncomp))
         self%wdisc(:,LP_STOP) = pack(w, w > 0.)
-        call motion_align_row_weights(self%ldim, self%smpd, self%hp, self%lpstart, self%bfactor, top, self%disc%hk, &
+        call motion_align_row_weights(self%ldim, self%smpd, self%lengths, self%hp, self%lpstart, self%bfactor, top, self%disc%hk, &
             &self%wdisc(:,LP_START))
         self%kmap = self%disc%hk(2,:) + 1 + merge(self%ldim_sc(2), 0, self%disc%hk(2,:) < 0)
         deallocate(hk, w)
@@ -318,9 +321,9 @@ contains
             if( sq < hplimsq .or. sq > lplimsq ) cycle
             w(i) = 1.
             if( self%bfactor > 1.e-6 )then
-                spafreq = real(h)/real(self%ldim(1))/self%smpd
+                spafreq = real(h)/self%lengths(1)
                 wh      = exp(-spafreq*spafreq*self%bfactor/4.)
-                spafreq = real(k)/real(self%ldim(2))/self%smpd
+                spafreq = real(k)/self%lengths(2)
                 wk      = exp(-spafreq*spafreq*self%bfactor/4.)
                 w(i)    = wh * wk
             endif
@@ -350,8 +353,8 @@ contains
         do irow = 1,nrows
             allocate(self%box(irow)%x(2), self%box(irow)%trial(2), self%box(irow)%lower(2), self%box(irow)%upper(2))
             self%box(irow)%bounded = .true.
-            self%box(irow)%lower   = -real(TRS_CONT*self%scale_movies,dp)
-            self%box(irow)%upper   =  real(TRS_CONT*self%scale_movies,dp)
+            self%box(irow)%lower   = -real(TRS_CONT*self%movie_pixel,dp)
+            self%box(irow)%upper   =  real(TRS_CONT*self%movie_pixel,dp)
             self%box(irow)%x       = 0._dp
             self%box(irow)%trial   = 0._dp
             call self%lm(irow)%begin(self%lm_opts, 0._dp, [0._dp,0._dp], reshape([0._dp,0._dp,0._dp,0._dp], [2,2]))

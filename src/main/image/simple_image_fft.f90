@@ -80,82 +80,117 @@ contains
         !$omp end critical
     end subroutine fft_noshift_stack
 
-    ! The half spectra of 2D images of one size, cropped in Fourier space to cstack's size, each as fft and then
-    ! clip leave an image: the origin at the centre pixel, over the pixel count. The images are read where they
-    ! are, in real space. Every row is transformed and the columns of the cropped grid are kept; those columns
-    ! are transformed and the rows of the cropped grid kept. A thread transforms whole rows and whole columns on
-    ! one thread's plans, so the bits depend neither on the team nor on which images are given together. Even
-    ! sizes; call it outside a parallel region
-    module subroutine fft_crop_frames( frames, cstack )
+    ! The half spectra of 2D images of one size, padded on the high side with their mean to the size padded and cropped
+    ! in Fourier space to cstack's size, as fft and clip leave an image: the origin at the padded centre pixel, over its
+    ! pixel count. The bits depend neither on the team nor on the batch. Even sizes; call it outside a parallel region
+    module subroutine fft_crop_frames( frames, padded, cstack )
         class(image),                              intent(in)  :: frames(:)
+        integer,                                   intent(in)  :: padded(2)
         complex(kind=c_float_complex), contiguous, intent(out) :: cstack(:,:,:)
         integer,                       parameter           :: NCOLS = 16 ! columns a thread gathers, transforms and stores together
-        complex(kind=c_float_complex), allocatable         :: rows(:,:,:)
+        complex(kind=c_float_complex), allocatable         :: rows(:,:,:), tail(:)
+        real,                          allocatable         :: fill(:)
         complex(kind=c_float_complex), pointer, contiguous :: crow(:,:), ccol(:,:,:), ccol_out(:,:,:)
         real(kind=c_float),            pointer, contiguous :: rrow(:,:)
         type(c_ptr) :: rowin, rowout, colbuf, plan_row, plan_col
         real        :: rn, sgn
-        integer     :: i, j, h, h0, b, nb, k, kin, kout, ithr, nthr, nx, ny, nxc, nyc, nhc, nrow
+        integer     :: i, j, h, h0, b, nb, k, kin, kout, ithr, nthr, nx, ny, nxc, nyc, nhc, nrow, nxin, nyin, nlead
         if( size(cstack,3) /= size(frames) ) THROW_HARD('one half spectrum an image; fft_crop_frames')
         if( size(frames) == 0 ) return
-        nx  = frames(1)%ldim(1)
-        ny  = frames(1)%ldim(2)
+        nxin = frames(1)%ldim(1)
+        nyin = frames(1)%ldim(2)
+        if( padded(1) < nxin .or. padded(2) < nyin ) THROW_HARD('the padded size is smaller than the images; fft_crop_frames')
+        nx  = padded(1)
+        ny  = padded(2)
         nhc = size(cstack,1)
         nyc = size(cstack,2)
         nxc = 2*(nhc-1)
         do i = 1,size(frames)
-            if( frames(i)%ft .or. frames(i)%ldim(1) /= nx .or. frames(i)%ldim(2) /= ny .or. frames(i)%ldim(3) /= 1 )then
+            if( frames(i)%ft .or. frames(i)%ldim(1) /= nxin .or. frames(i)%ldim(2) /= nyin .or. frames(i)%ldim(3) /= 1 )then
                 THROW_HARD('2D images of one size in real space; fft_crop_frames')
             endif
         end do
         if( mod(nx,2) /= 0 .or. mod(ny,2) /= 0 .or. mod(nyc,2) /= 0 ) THROW_HARD('odd image dimensions; fft_crop_frames')
         if( nxc > nx .or. nyc > ny ) THROW_HARD('the cropped grid is larger than the images; fft_crop_frames')
         nthr = omp_get_max_threads()
-        ! the kept components of the images' rows, between the two passes
-        allocate(rows(nhc,ny,size(frames)))
+        ! The images are read once, where they are, and no padded image is made. The kept components of their
+        ! own rows wait between the two passes; an image's mean is known after the first
+        allocate(rows(nhc,nyin,size(frames)), fill(size(frames)), tail(nhc))
+        fill = 0.
         ! A row is transformed out of place: in place the transform may take a buffer of its own every time it
         ! runs, and a team then waits on the allocator. A thread's two buffers are an even count of complex numbers
         ! long, so that every thread's are aligned as the first's
         nrow = 2*((nx/2+1)/2 + 1)
+        ! A column's buffer is a cache line longer than the column: the columns a thread holds together would
+        ! else lie a power of two apart where the size is one, and share the cache's sets
+        nlead = ny + 8
         !$omp critical
         rowin  = fftwf_alloc_complex(int(nrow,c_size_t)*int(nthr,c_size_t))
         rowout = fftwf_alloc_complex(int(nrow,c_size_t)*int(nthr,c_size_t))
-        colbuf = fftwf_alloc_complex(int(ny,c_size_t)*int(NCOLS,c_size_t)*int(nthr,c_size_t))
+        colbuf = fftwf_alloc_complex(int(nlead,c_size_t)*int(NCOLS,c_size_t)*int(nthr,c_size_t))
         call c_f_pointer(rowin,  rrow, [2*nrow,nthr])
         call c_f_pointer(rowout, crow, [nrow,nthr])
-        call c_f_pointer(colbuf, ccol, [ny,NCOLS,nthr])
+        call c_f_pointer(colbuf, ccol, [nlead,NCOLS,nthr])
         ! the columns are transformed in place: a second view of the buffer for the transform's output
-        call c_f_pointer(colbuf, ccol_out, [ny,NCOLS,nthr])
+        call c_f_pointer(colbuf, ccol_out, [nlead,NCOLS,nthr])
         plan_row = fftwf_plan_dft_r2c_1d(nx, rrow, crow, FFTW_ESTIMATE)
         plan_col = fftwf_plan_dft_1d(ny, ccol, ccol_out, FFTW_FORWARD, FFTW_ESTIMATE)
         !$omp end critical
         rn = real(nx)*real(ny)
-        ! two loops over all the images, not two an image: a loop ends with its slowest thread
+        if( nx > nxin )then
+            ! the kept components of a row that is one in its tail and zero before it
+            rrow(:nxin,1)     = 0.
+            rrow(nxin+1:nx,1) = 1.
+            call fftwf_execute_dft_r2c(plan_row, rrow(:,1), crow(:,1))
+            tail = crow(:nhc,1)
+        endif
+        ! Two loops over all the images, not two an image: a loop ends with its slowest thread. A thread transforms
+        ! whole rows and whole columns on one thread's plans
         !$omp parallel default(shared) private(i,j,h,h0,b,nb,k,kin,kout,ithr,sgn) proc_bind(close)
         ithr = omp_get_thread_num() + 1
         !$omp do collapse(2) schedule(static)
         do i = 1,size(frames)
-            do j = 1,ny
-                rrow(:nx,ithr) = frames(i)%rmat(:nx,j,1)
+            do j = 1,nyin
+                rrow(:nxin,ithr)     = frames(i)%rmat(:nxin,j,1)
+                rrow(nxin+1:nx,ithr) = 0.
                 call fftwf_execute_dft_r2c(plan_row, rrow(:,ithr), crow(:,ithr))
                 rows(:,j,i) = crow(:nhc,ithr)
             end do
         end do
         !$omp end do
+        !$omp single
+        if( nx > nxin .or. ny > nyin )then
+            ! a row's zero frequency is its sum; the rows are added in their order, the same under any team
+            do i = 1,size(frames)
+                fill(i) = real(sum(real(rows(1,:,i),dp)) / (real(nxin,dp)*real(nyin,dp)))
+            end do
+        endif
+        !$omp end single
         ! NCOLS columns at a time; the origin moves to the centre pixel with the sign of h + k
         !$omp do collapse(2) schedule(static)
         do i = 1,size(frames)
             do h0 = 1,nhc,NCOLS
                 nb = min(NCOLS, nhc - h0 + 1)
-                do j = 1,ny
+                do j = 1,nyin
                     ccol(j,:nb,ithr) = rows(h0:h0+nb-1,j,i)
                 end do
+                if( nx > nxin )then
+                    ! the tail of every row holds the mean
+                    do b = 1,nb
+                        ccol(:nyin,b,ithr) = ccol(:nyin,b,ithr) + fill(i)*tail(h0+b-1)
+                    end do
+                endif
+                if( ny > nyin )then
+                    ! an added row holds the mean throughout: its transform is its zero frequency alone
+                    ccol(nyin+1:ny,:nb,ithr) = cmplx(0.,0.)
+                    if( h0 == 1 ) ccol(nyin+1:ny,1,ithr) = cmplx(fill(i)*real(nx), 0.)
+                endif
                 do b = 1,nb
                     call fftwf_execute_dft(plan_col, ccol(:,b,ithr), ccol_out(:,b,ithr))
                 end do
                 do k = -nyc/2,nyc/2-1
-                    kin  = k + 1 + merge(ny,  0, k < 0)
-                    kout = k + 1 + merge(nyc, 0, k < 0)
+                    kin  = spectrum_row(k, ny)
+                    kout = spectrum_row(k, nyc)
                     do b = 1,nb
                         h   = h0 + b - 2
                         sgn = real(1 - 2*mod(h + abs(k), 2))
@@ -203,6 +238,36 @@ contains
         call fftwf_destroy_plan(plan)
         !$omp end critical
     end subroutine ifft_noshift_stack
+
+    ! The row that holds the components of frequency k along the second axis in a half spectrum of n rows: zero
+    ! and the positive frequencies first, then the negative ones from minus the Nyquist frequency. A crop to m rows
+    ! keeps the frequencies from -m/2 to m/2 - 1
+    elemental integer function spectrum_row( k, n )
+        integer, intent(in) :: k, n
+        spectrum_row = k + 1 + merge(n, 0, k < 0)
+    end function spectrum_row
+
+    ! Half spectra held as fft leaves an image, the image index last, cropped to the size of cropped: the columns
+    ! from zero to the cropped grid's Nyquist frequency and the rows from minus it to one short of it are copied,
+    ! which are the components fft_crop_frames keeps, with their values: the origin is the centre pixel of either grid
+    module subroutine crop_spectra( cstack, cropped )
+        complex(kind=c_float_complex), contiguous, intent(in)  :: cstack(:,:,:)
+        complex(kind=c_float_complex), contiguous, intent(out) :: cropped(:,:,:)
+        integer :: i, k, nhc, ny, nyc
+        nhc = size(cropped,1)
+        ny  = size(cstack,2)
+        nyc = size(cropped,2)
+        if( size(cropped,3) /= size(cstack,3) ) THROW_HARD('one cropped half spectrum a half spectrum; crop_spectra')
+        if( mod(ny,2) /= 0 .or. mod(nyc,2) /= 0 ) THROW_HARD('odd image dimensions; crop_spectra')
+        if( nhc > size(cstack,1) .or. nyc > ny ) THROW_HARD('the cropped grid is larger than the spectra; crop_spectra')
+        !$omp parallel do collapse(2) default(shared) private(i,k) schedule(static) proc_bind(close)
+        do i = 1,size(cstack,3)
+            do k = -nyc/2,nyc/2-1
+                cropped(:,spectrum_row(k, nyc),i) = cstack(:nhc,spectrum_row(k, ny),i)
+            end do
+        end do
+        !$omp end parallel do
+    end subroutine crop_spectra
 
     ! The real images of a stack of half spectra held as fft leaves an image, each as ifft leaves an image: not
     ! scaled, the origin at the centre pixel. The spectra are kept: a thread transforms its copy of one, taken

@@ -13,7 +13,7 @@ public :: motion_correct_iter
 private
 #include "simple_local_flags.inc"
 
-real,             parameter :: PATCH_FIT_THRESHOLD = 4.0 ! threshold for polynomial fitting in pixels
+real,             parameter :: PATCH_FIT_THRESHOLD = 4.0 ! of the patch fit's residual on an axis, in the micrograph's pixels
 real,             parameter :: SMPD4VIZ_NANO       = 0.9
 character(len=*), parameter :: speckind            = 'sqrt'
 

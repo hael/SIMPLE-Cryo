@@ -32,11 +32,12 @@ contains
         end select
     end subroutine eer_scale_movie_convention
 
-    ! Converts a pixel coordinate to the normalized stage coordinate
-    pure real(dp) function pix2polycoords( pixel_coord, image_dim )
-        real(dp), intent(in) :: pixel_coord
-        integer,  intent(in) :: image_dim
-        pix2polycoords = (pixel_coord-1.d0) / real(image_dim-1,dp) - 0.5d0
+    ! A one-based position as the polynomial's coordinate, from -0.5 at the first native sample to 0.5 at the last.
+    ! extent is the distance between those two in the pixels the position is given in: the native size less one
+    ! for a native position, and that times a grid's size over the padded size for a position on that grid
+    pure real(dp) function pix2polycoords( pixel_coord, extent )
+        real(dp), intent(in) :: pixel_coord, extent
+        pix2polycoords = (pixel_coord-1.d0) / extent - 0.5d0
     end function pix2polycoords
 
     ! Polynomial basis for the 18-parameter local-motion model
@@ -81,16 +82,19 @@ contains
     ! The local-motion polynomial of the patches' measured shifts (frame, axis, patch), the patches at the
     ! normalized coordinates x and y, time counted from ref_frame, where the polynomial is zero. A patch's shifts
     ! are known up to a constant, so each patch has a free offset: no single frame's error moves its track.
-    subroutine fit_patch_poly( x, y, ref_frame, shifts, coeffs, rmsd )
+    ! The shifts, the polynomial and rmsd are in the caller's pixels, which need not be square. A shift is left out
+    ! by its distance from the fit in movie pixels, movie_per_pixel(axis) of which make a pixel of the shifts: the
+    ! fit on a grid of the correction then leaves out the shifts that the fit of the saved model leaves out.
+    subroutine fit_patch_poly( x, y, ref_frame, shifts, movie_per_pixel, coeffs, rmsd )
         use simple_linalg, only: svbksb
         real(dp), intent(in)  :: x(:), y(:)
         integer,  intent(in)  :: ref_frame
-        real,     intent(in)  :: shifts(:,:,:)
+        real,     intent(in)  :: shifts(:,:,:), movie_per_pixel(2)
         real(dp), intent(out) :: coeffs(18,2)
         real,     intent(out) :: rmsd(2) ! over all shifts, the rejected ones included
         integer,  parameter :: MAXITS      = 20         ! rounds of rejection
         real(dp), parameter :: NSIGMAS_REJ = 4._dp      ! a shift further than this from the fit is left out
-        real(dp), parameter :: SIGMA_MIN   = 1.e-2_dp   ! in pixels: shifts that fit closer than this are all kept
+        real(dp), parameter :: SIGMA_MIN   = 1.e-2_dp   ! in movie pixels: shifts that fit closer than this are all kept
         real(dp), parameter :: MEDIAN2D    = 1.17741_dp ! median length of a 2D normal vector over its sigma
         real(dp), parameter :: SVTOL       = 1.e-10_dp
         real(dp) :: t(3,size(shifts,1)), spatial(6,size(x)), res(size(shifts,1),2,size(x)), dist(size(shifts,1),size(x))
@@ -123,7 +127,7 @@ contains
                 enddo
             enddo
             call residuals
-            dist      = sqrt(res(:,1,:)**2 + res(:,2,:)**2)
+            dist      = sqrt((movie_per_pixel(1)*res(:,1,:))**2 + (movie_per_pixel(2)*res(:,2,:))**2)
             keep_prev = keep
             keep      = dist <= NSIGMAS_REJ * max(SIGMA_MIN, median(reshape(dist, [nframes*npatches])) / MEDIAN2D)
             if( all(keep .eqv. keep_prev) ) exit
@@ -351,7 +355,7 @@ contains
             end do
         end do
         allocate(w(size(hk,2)))
-        call motion_align_row_weights(ldim(1:2), smpd, hp, lp, bfactor, minval(nr_lims(1:2,2)), hk, w)
+        call motion_align_row_weights(ldim(1:2), smpd, real(ldim(1:2))*smpd, hp, lp, bfactor, minval(nr_lims(1:2,2)), hk, w)
         weights = 0.
         do i = 1,size(hk,2)
             phys = reference%comp_addr_phys(hk(1,i),hk(2,i),0)
@@ -359,13 +363,12 @@ contains
         end do
     end subroutine motion_align_weights
 
-    ! The alignment weights of the Fourier components hk (index pairs (h,k), one a column) of frames of ldim at
-    ! smpd: the squared B-factor (bfactor) weight times the squared band-pass between hp and lp, with 3-index
-    ! cosine edges; zero outside the band and at the origin. top is the largest index of the grid the low-pass
-    ! edge may start from
-    subroutine motion_align_row_weights( ldim, smpd, hp, lp, bfactor, top, hk, weights )
+    ! The alignment weights of components hk ((h,k), one a column) of frames of ldim: the squared B-factor weight at
+    ! the frequency h and k give over their sides in A (lengths), times the squared band-pass from hp to lp, a circle
+    ! of indices counted at smpd on the shorter axis with 3-index cosine edges; top bounds the low-pass edge's start
+    subroutine motion_align_row_weights( ldim, smpd, lengths, hp, lp, bfactor, top, hk, weights )
         integer, intent(in)  :: ldim(2), top, hk(:,:)
-        real,    intent(in)  :: smpd, hp, lp, bfactor
+        real,    intent(in)  :: smpd, lengths(2), hp, lp, bfactor
         real,    intent(out) :: weights(:)
         integer, parameter :: BPWIDTH = 3
         real    :: w, bfacw, rsh, rhplim, rlplim, width, spafreqsq,spafreqh,spafreqk
@@ -390,8 +393,8 @@ contains
             if( shsq > lplimsq ) cycle
             if( shsq == 0 )      cycle
             ! B-factor weight
-            spafreqh  = real(h) / real(ldim(1)) / smpd
-            spafreqk  = real(k) / real(ldim(2)) / smpd
+            spafreqh  = real(h) / lengths(1)
+            spafreqk  = real(k) / lengths(2)
             spafreqsq = spafreqh*spafreqh + spafreqk*spafreqk
             bfacw     = max(0.,exp(-spafreqsq*bfactor/4.))
             ! filter weight

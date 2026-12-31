@@ -631,11 +631,12 @@ contains
     ! Dose-weighing
     !=================
 
-    subroutine apply_dose_weighing( self, nframes, frames, frange, total_dose, voltage, mode )
+    subroutine apply_dose_weighing( self, nframes, frames, frange, lengths, total_dose, voltage, mode )
         class(image),     intent(inout) :: self       ! is never used here, only for function call convenience
         integer,          intent(in)    :: nframes
         class(image),     intent(inout) :: frames(nframes)
         integer,          intent(in)    :: frange(2)
+        real,             intent(in)    :: lengths(2) ! the field's two sides in A: a frequency is an index over its axis's side
         real,             intent(in)    :: total_dose ! in e-/A2
         real,             intent(in)    :: voltage    ! in kV
         character(len=*), intent(in)    :: mode
@@ -644,16 +645,15 @@ contains
         real(dp) :: s, sksq, r, q, term
         real(dp) :: freq, critical_exposure, dose_per_frame_cs, weight_sum
         real(dp) :: limhsq_cs, limksq_cs
-        real     :: smpd, limhsq, limksq, dose_per_frame
+        real     :: limhsq, limksq, dose_per_frame
         integer  :: ldim(3), hphys, kphys, h, k, i, j, nsel
         integer  :: nxphys, nyphys, ldimx, ldimy, ldimx_half, ldimy_half
         if (.not. frames(frange(1))%is_ft()) THROW_HARD('Frames should be in Fourier space')
-        smpd       = frames(frange(1))%smpd
         ldim       = frames(frange(1))%ldim
-        limhsq     = (real(ldim(1)) * smpd)**2
-        limksq     = (real(ldim(2)) * smpd)**2
-        limhsq_cs  = (real(ldim(1), dp) * real(smpd, dp))**2
-        limksq_cs  = (real(ldim(2), dp) * real(smpd, dp))**2
+        limhsq     = lengths(1)**2
+        limksq     = lengths(2)**2
+        limhsq_cs  = real(lengths(1), dp)**2
+        limksq_cs  = real(lengths(2), dp)**2
         nsel       = frange(2) - frange(1) + 1
         nxphys     = frames(frange(1))%array_shape(1)
         nyphys     = frames(frange(1))%array_shape(2)
@@ -762,17 +762,17 @@ contains
 
     ! The exposure filter of apply_dose_weighing's mode GG on a stack of half spectra, the frame index last: every
     ! frame of the stack is weighted, the dose a frame being total_dose over their number. ldim is the frames'
-    ! size in real space, smpd their sampling
-    module subroutine dose_weight_stack( ldim, smpd, total_dose, voltage, cstack )
+    ! size in real space, lengths the field's two sides in Angstrom: a frequency is an index over its axis's side
+    module subroutine dose_weight_stack( ldim, lengths, total_dose, voltage, cstack )
         integer,                                   intent(in)    :: ldim(2)
-        real,                                      intent(in)    :: smpd, total_dose, voltage
+        real,                                      intent(in)    :: lengths(2), total_dose, voltage
         complex(kind=c_float_complex), contiguous, intent(inout) :: cstack(:,:,:)
         real(dp) :: q, r
         real     :: limhsq, limksq, dose_per_frame
         integer  :: hphys, kphys, h, k, i, nsel
         if( size(cstack,1) /= ldim(1)/2+1 .or. size(cstack,2) /= ldim(2) ) THROW_HARD('the half spectra do not match the size; dose_weight_stack')
-        limhsq         = (real(ldim(1)) * smpd)**2
-        limksq         = (real(ldim(2)) * smpd)**2
+        limhsq         = lengths(1)**2
+        limksq         = lengths(2)**2
         nsel           = size(cstack,3)
         dose_per_frame = total_dose / real(nsel)
         if (is_equal(voltage, 200.0)) then
@@ -796,12 +796,14 @@ contains
     end subroutine dose_weight_stack
 
     ! Weights from a per-frame contrast c and B-factor (A^2), of unit squared sum over frange at every frequency:
-    ! w_f(k) = c_f exp(-B_f k^2/4) / sqrt(sum_g c_g^2 exp(-B_g k^2/2)). Frames outside frange are untouched.
-    module subroutine apply_frame_bfactor_weights( self, nframes, frames, frange, cfrac, bfrac )
+    ! w_f(k) = c_f exp(-B_f k^2/4) / sqrt(sum_g c_g^2 exp(-B_g k^2/2)). Frames outside frange are untouched. A
+    ! frequency is an index over its axis's side of the field in A (lengths)
+    module subroutine apply_frame_bfactor_weights( self, nframes, frames, frange, lengths, cfrac, bfrac )
         class(image), intent(inout) :: self ! the call handle only, as for apply_dose_weighing
         integer,      intent(in)    :: nframes
         class(image), intent(inout) :: frames(nframes)
         integer,      intent(in)    :: frange(2)
+        real,         intent(in)    :: lengths(2)
         real(dp),     intent(in)    :: cfrac(nframes), bfrac(nframes)
         real(dp) :: e(nframes), s, den, limhsq, limksq
         integer  :: ldim(3), nxphys, nyphys, ldimx_half, ldimy_half, hphys, kphys, h, k, i
@@ -809,8 +811,8 @@ contains
         if( .not. frames(frange(1))%is_ft() ) THROW_HARD('Frames should be in Fourier space')
         if( any(cfrac(frange(1):frange(2)) <= 0._dp) ) THROW_HARD('Frame contrasts must be positive')
         ldim       = frames(frange(1))%ldim
-        limhsq     = (real(ldim(1),dp) * real(frames(frange(1))%smpd,dp))**2
-        limksq     = (real(ldim(2),dp) * real(frames(frange(1))%smpd,dp))**2
+        limhsq     = real(lengths(1),dp)**2
+        limksq     = real(lengths(2),dp)**2
         nxphys     = frames(frange(1))%array_shape(1)
         nyphys     = frames(frange(1))%array_shape(2)
         ldimx_half = ldim(1) / 2

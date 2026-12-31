@@ -273,7 +273,8 @@ contains
             call frames(iframe)%set_rmat(pixels, .false.)
             call frames(iframe)%write(movie, iframe, del_if_exists=(iframe == 1))
         enddo
-        call model%new(params, movie, [SIDE,SIDE], METADATA_SMPD, nframes, [SIDE,SIDE], METADATA_SMPD, nframes, 1, 300., 0., 0)
+        call model%new(params, movie, [SIDE,SIDE], METADATA_SMPD, nframes, [SIDE,SIDE], [SIDE,SIDE], [SIDE,SIDE], [SIDE,SIDE], &
+            &METADATA_SMPD, nframes, 1, 300., 0., 0)
         call model%write(model_file//'.star', model_file, .false.)
         call model%kill
         do iframe = 1, nframes

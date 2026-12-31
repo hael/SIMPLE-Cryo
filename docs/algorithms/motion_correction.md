@@ -16,16 +16,49 @@ simpler model is used.
 Frames are gain-corrected, optionally EER-fractionated, hot-pixel cured
 (values outside 6 standard deviations replaced by a local window median/random
 value), optionally truncated by dose, and scaled by cropping their Fourier
-transforms to the grid that `scale_movies` asks for. The scaling takes a fixed
-number of frames at a time, bounded in bytes: the rows of a batch are
-transformed, only the columns of the scaled grid are kept and transformed, and
-the full-size frames are released. From there on the movie is two arrays, the
-half transforms of the scaled frames and, once the patches need them, the
-frames themselves. The central frame is the fixed reference (frame 1 under the
-RELION convention).
+transforms. The scaling takes a fixed number of frames at a time, bounded in
+bytes: the rows of a batch are transformed, only the columns that are kept are
+transformed, and the full-size frames are released. From there on the movie is
+two arrays, the half transforms of the scaled frames and, once the patches
+need them, the frames themselves. The central frame is the fixed reference
+(frame 1 under the RELION convention).
 
 A frame must have an even number of pixels on both sides. A movie with an odd
 side is refused with an error that names it, before its frames are read.
+
+## The sizes of a movie
+
+A fast Fourier transform is quick only at sizes that are products of small
+primes, and few detectors have such sizes: a transform of 3710 pixels can cost
+a few times one of 3750. A movie is therefore corrected on grids chosen for
+the transform, and the micrograph is delivered on the sampling that was asked
+for. Each side of the frame has five sizes, chosen one side at a time. A size
+is called efficient here when it is even and a product of 2, 3, 5 and 7 alone.
+
+| Size | What it is |
+| --- | --- |
+| native | the frame as it was recorded, or as the EER decoder delivers it |
+| padded | the smallest efficient size at or above the native one; the frame is padded on its high side with its mean while it is transformed |
+| output | the even size nearest the padded size times `scale_movies`, which is the asked sampling; a sum is cropped to it in Fourier space and brought to real space here |
+| work | the smallest efficient size at or above the output size; the frames are aligned, shifted and warped here |
+| micrograph | the part of the output image that the detector covers, an even size; the padding is cut off again |
+
+A movie that is not scaled is padded and nothing else: its work and output
+sizes are the padded size and its micrograph has the native size.
+
+The micrograph can be a few pixels smaller than the native size times
+`scale_movies`. A frame of 3710 by 3838 pixels at 0.885 A, asked for at 1.3 A,
+is padded to 3750 by 3840, summed at 2552 by 2614 and delivered as 2524 by
+2612 pixels, where the plain product is 2525.7 by 2612.8. What is cut is the
+padding and, because the size is even, less than two pixels of the frame's
+far edge. The project records the asked sampling for the
+micrograph. Its true pixel is the native one times the padded size over the
+output size on each side, and differs from the asked sampling by less than one
+pixel over the whole side: a few parts in ten thousand.
+
+The first sample of a frame is the origin at every size, so a position on one
+grid is found on another by the ratio of the two sizes alone, and the two
+sides have ratios of their own.
 
 ## Global alignment
 
@@ -85,8 +118,9 @@ kept. The global shifts are applied to all frames before local estimation.
 
 ## Local patch alignment
 
-The field of view is tiled into patches of about 200 A on a side (at least
-200 pixels after scaling), $n_x=\lfloor\mathrm{width}/(200\,\text{Å})\rfloor$, and the same
+The field of view, the native frame without its padding, is tiled into
+patches of about 200 A on a side (at least 200 pixels at the asked sampling),
+$n_x=\lfloor\mathrm{width}/(200\,\text{Å})\rfloor$, and the same
 two-phase aligner is run on all patches together, with the frame weights of
 the global alignment. The patches are cut from the frames and transformed in
 one batch; every frame of every patch becomes a row of the Fourier components
@@ -110,7 +144,8 @@ u_d(x,y,t) &= \sum_{k=1}^{18} c_{d,k}\phi_k(x,y,t),\\
 \end{aligned}
 $$
 
-in normalized patch coordinates with $t$ measured from the fixed frame, so
+in coordinates that run from $-1/2$ to $1/2$ over the native frame, from its
+first sample to its last, with $t$ measured from the fixed frame, so
 that $u=0$ there by construction. The spatial terms describe the doming of the
 support film under the beam. The time terms capture fast initial motion and
 slower drift. This is the MotionCor2 model (Zheng et al., Nature Methods 14,
@@ -123,7 +158,8 @@ the image. The offset absorbs the arbitrary origin of the measured track.
 
 The first fit uses every shift. Each subsequent fit uses shifts whose
 two-dimensional residual length is at most $4\sigma$, with
-$\sigma=\max(0.01,\mathrm{median}(\lVert r\rVert)/1.17741)$ in scaled pixels.
+$\sigma=\max(0.01,\mathrm{median}(\lVert r\rVert)/1.17741)$ in native pixels,
+whatever grid the correction works on.
 The divisor converts the median radius to the per-axis standard deviation
 for isotropic Gaussian errors. Both coordinates of a shift enter or leave
 together. The fit stops when the selection stabilizes or after 20 fits.
@@ -133,7 +169,7 @@ together. The fit stops when the selection stabilizes or after 20 fits.
 The acceptance test uses the root-mean-square residual on each axis after
 removing the fitted patch offsets. It counts every shift, including those
 excluded from the fit. Both axes must
-be below 4 pixels (5 under the RELION convention). If not, the patch grid is
+be below 4 pixels of the micrograph (5 under the RELION convention). If not, the patch grid is
 halved in each direction and the fit retried once; if it still fails, the
 local model is discarded and the global translation alone is applied. A
 polynomial that cannot reproduce the patch trajectories is more likely to be
@@ -157,8 +193,32 @@ the frames are made from them once more before they are warped: a
 deformation that varies over the field does not commute with a filter, so the
 order, filter and then warp, is part of the definition of the micrograph.
 
+## The saved motion model
+
+Each corrected movie leaves a binary motion model beside its micrograph: the
+frame shifts, the patch trajectories, the polynomial and the five sizes. Its
+displacements and positions are in native pixels, whatever grids the
+correction worked on, so that particles can later be cut from the movie's own
+frames: `extract` and `reextract` with `extractfrommov=yes`, and
+`fractionate_model`, read it. A STAR file with the same motion in native
+pixels is written for other software.
+
+A model written by an earlier build holds its numbers on that build's scaled
+grid and is refused with a message that says so. Micrographs, particle stacks
+and everything made from them stay valid. Only the programs that go back to
+the movie's frames need the new model: run motion correction again before
+extracting or fractionating movie frames in a project that was preprocessed
+with an earlier build.
+
+Particles are cut from the frames on the micrograph's sampling.
+`mov_sampling=native`, an option for developers, cuts them on the movie's own
+sampling instead, in a box of the same extent.
+
 ## Implementation
 
+- The sizes of a side: `src/utils/math/simple_magic_boxes.f90`. The motion model and its file:
+  `src/main/motion/simple_motion_model.f90`; particles from the frames:
+  `src/main/preprocess/simple_particle_extractor.f90`.
 - One movie as two arrays, from reading to the sums: `src/main/motion/simple_movie_stack.f90`;
   the workflow of a movie: `src/main/motion/simple_motion_correct_iter.f90`; the repair of
   detector outliers: `src/main/motion/simple_motion_correct.f90`.

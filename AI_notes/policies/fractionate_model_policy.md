@@ -79,7 +79,13 @@ Input is a SIMPLE project with movie/stack associations, binary `mcmodel`
 records, particle box coordinates, and congruent 2D/3D particle row counts. Processed
 movies, saved models, and required gain files must be accessible. Binary model
 reading validates its supported format; STAR exports and legacy polynomial
-sidecars are not interchangeable extraction inputs.
+sidecars are not interchangeable extraction inputs. A model file of version 1,
+which holds scaled-grid pixels, stops the run with the model reader's message:
+motion correction is repeated before movie frames are fractionated.
+The particles are at the micrograph's sampling: a corner, a box and a shift
+are read as micrograph pixels and the stacks are written at the project's
+sampling. Particles extracted with `mov_sampling=native` are not an input: the
+application has no native mode and nothing stops it on them.
 
 The public UI exposes `oritype`, `pgrp`, `mskdiam`, `nparts`, and `nthr`,
 along with extraction controls. `mskdiam`, `nparts` and `nthr` are required;
@@ -135,13 +141,15 @@ producer/consumer conventions in the motion-correction policy:
 
 - Apply gain correction and repair the recorded detector defects, including
   the supported EER gain-defect handling, on the appropriate decoded grid.
-- Fourier-scale frames to the model's saved working geometry when needed.
+- Fourier-scale frames to the model's saved output size when needed.
 - Re-reference global drift to the model's saved fixed frame. Refit accepted
   local patch measurements consistently at that reference; rejected or absent
   local correction uses global drift alone.
 - Apply the displacement at the particle center as an extraction translation
-  and a residual Fourier phase shift. Do not add another binning or EER scale
-  factor to saved working-grid displacements.
+  and a residual Fourier phase shift. The model holds native pixels: the
+  extractor converts a displacement once, on load, by the saved output size
+  over the saved padded size of its axis. Add no other binning or EER scale
+  factor.
 
 Zero each output particle before summing its block in frame order with equal
 weights. Add each corrected particle frame directly to the active block sum.

@@ -1,4 +1,6 @@
 !@descr: patched-based anisotropic motion correction
+! Everything here is in pixels of the grid the frames are given on. The polynomial's two coordinates run over the
+! native field, whose extent in those pixels the caller gives: the array may be wider than the field.
 module simple_motion_patched
 use simple_core_module_api
 use simple_parameters,           only: parameters
@@ -13,9 +15,8 @@ public :: motion_patched
 #include "simple_local_flags.inc"
 
 ! module global constants
-real,    parameter :: TOL         = 1e-6 ! tolerance parameter
-real,    parameter :: TRS_DEFAULT = 5.
-integer, parameter :: PATCH_PDIM  = 18   ! dimension of fitted polynomial
+real,    parameter :: TOL        = 1e-6 ! tolerance parameter
+integer, parameter :: PATCH_PDIM = 18   ! dimension of fitted polynomial
 
 type :: motion_patched
     private
@@ -30,16 +31,17 @@ type :: motion_patched
     integer,           allocatable :: lims_patches(:,:,:,:)      ! patches corners
     type(string)                   :: shift_fname
     integer                        :: nframes
-    integer                        :: ldim(3)                    ! size of entire frame, reference
+    integer                        :: ldim(3)                    ! of the native field in the frames' pixels: what the patches are laid over
+    real(dp)                       :: extent(2) = 0._dp          ! first to last native sample, in the frames' pixels
     integer                        :: ldim_patch(3)              ! size of one patch
     integer                        :: npatch(2)                  ! # of patches in the x/y dimension
     integer                        :: fixed_frame        = 1     ! frame of reference for alignment
     integer                        :: interp_fixed_frame = 1     ! frame of reference for interpolation
-    real                           :: smpd               = 0.
+    real                           :: smpd(2)            = 0.    ! of the frames, an axis
+    real                           :: movie_pixel(2)     = 1.    ! a pixel of the movie in pixels of the frames, an axis
     real                           :: bfactor            = -1.
     real(dp)                       :: poly_coeffs(PATCH_PDIM,2)  ! coefficients of fitted polynomial
     real                           :: polyfit_rmsd(2)            ! polynomial fitting goodness of fit
-    real                           :: trs
     real                           :: lp
     real,              public      :: hp
     logical                        :: has_global_shifts
@@ -82,15 +84,20 @@ contains
 
     ! CONSTRUCTORS
 
-    subroutine new( self, params, npatch, trs )
-        class(motion_patched),       intent(inout) :: self
-        class(parameters), target,   intent(in)    :: params
-        integer,                     intent(in)    :: npatch(2)
-        real,              optional, intent(in)    :: trs
+    ! extent is the distance from the first native sample to the last along each axis, in pixels of the frames
+    ! that will be given: the denominator of the polynomial's coordinates. movie_pixel is a pixel of the movie in
+    ! those pixels along each axis, in which the patch search states its half-widths
+    subroutine new( self, params, npatch, extent, movie_pixel )
+        class(motion_patched),     intent(inout) :: self
+        class(parameters), target, intent(in)    :: params
+        integer,                   intent(in)    :: npatch(2)
+        real(dp),                  intent(in)    :: extent(2)
+        real,                      intent(in)    :: movie_pixel(2)
         call self%kill()
-        self%npatch = npatch
-        self%trs    = TRS_DEFAULT
-        if (present(trs)) self%trs = trs
+        if( any(extent <= 0._dp) ) THROW_HARD('the field has no extent; motion_patched: new')
+        self%npatch      = npatch
+        self%extent      = extent
+        self%movie_pixel = movie_pixel
         self%p_ptr => params
         allocate(self%updateres(self%npatch(1),self%npatch(2)),&
                 &self%patch_centers(self%npatch(1),self%npatch(2),2),&
@@ -120,11 +127,11 @@ contains
 
     ! DRIVERS
 
-    ! The frames are a stack in real space, the frame index last, of sampling smpd. draw_scope keys the patches'
-    ! random start shifts: the run's seed, the movie and this pass over it
+    ! The frames are a stack in real space, the frame index last, of sampling smpd on each axis. draw_scope keys
+    ! the patches' random start shifts: the run's seed, the movie and this pass over it
     subroutine correct( self, hp, smpd, frames, shift_fname, draw_scope, global_shifts )
         class(motion_patched),       intent(inout) :: self
-        real,                        intent(in)    :: hp, smpd
+        real,                        intent(in)    :: hp, smpd(2)
         real, contiguous,            intent(in)    :: frames(:,:,:)
         class(string),               intent(inout) :: shift_fname
         type(rnd_key),               intent(in)    :: draw_scope
@@ -144,7 +151,8 @@ contains
             self%has_global_shifts = .true.
         end if
         self%nframes = size(frames,3)
-        self%ldim    = [size(frames,1), size(frames,2), 1]
+        ! the frames' pixels up to the last native sample: a padded margin beyond it is no data for a patch
+        self%ldim    = [min(size(frames,1), 1 + floor(self%extent(1))), min(size(frames,2), 1 + floor(self%extent(2))), 1]
         self%smpd    = smpd
         call self%allocate_patches()
         ! determines patch geometry
@@ -191,14 +199,14 @@ contains
         integer                  :: corners(2,product(self%npatch)), iframe, i, j, ipatch
         self%shifts_patches = 0.
         ! no lower frequency than a patch holds
-        self%hp = min(self%hp, real(self%ldim_patch(1))*self%smpd)
+        self%hp = min(self%hp, real(self%ldim_patch(1))*self%smpd(1))
         do j = 1,self%npatch(2)
             do i = 1,self%npatch(1)
                 corners(:,(j-1)*self%npatch(1)+i) = self%lims_patches(i,j,:,1)
             end do
         end do
-        call aligner%new(self%p_ptr, self%ldim_patch(1:2), self%smpd, self%nframes, corners, self%hp, self%bfactor, &
-            &self%fixed_frame, self%fitshifts)
+        call aligner%new(self%p_ptr, self%ldim_patch(1:2), self%smpd, self%movie_pixel, self%nframes, corners, self%hp, &
+            &self%bfactor, self%fixed_frame, self%fitshifts)
         call aligner%align(frames, draw_scope, self%frameweights)
         ! summed in the patches' order
         corr_sum = 0._dp
@@ -243,12 +251,12 @@ contains
         do j = 1,self%npatch(2)
             do i = 1,self%npatch(1)
                 ip             = (j-1)*self%npatch(1) + i
-                x(ip)          = pix2polycoords(real(self%patch_centers(i,j,1),dp), self%ldim(1))
-                y(ip)          = pix2polycoords(real(self%patch_centers(i,j,2),dp), self%ldim(2))
+                x(ip)          = pix2polycoords(real(self%patch_centers(i,j,1),dp), self%extent(1))
+                y(ip)          = pix2polycoords(real(self%patch_centers(i,j,2),dp), self%extent(2))
                 shifts(:,:,ip) = transpose(self%shifts_patches_for_fit(:,:,i,j))
             enddo
         enddo
-        call fit_patch_poly(x, y, ref_frame, shifts, coeffs, rmsd)
+        call fit_patch_poly(x, y, ref_frame, shifts, 1./self%movie_pixel, coeffs, rmsd)
     end subroutine fit_about
 
     subroutine plot_shifts( self )
@@ -353,10 +361,13 @@ contains
         endif
     end subroutine plot_shifts
 
-    ! STAR and the binary model use frame one as the origin of the local displacements.
-    subroutine get_poly4star( self, polycoeffs, patch_shifts, patch_centers )
+    ! What the model and STAR take of a search: the patches' shifts from the first frame and their polynomial, zero
+    ! at the first frame, and the patches that were fitted, their centres and their first and last samples
+    ! (patch_lims(i,j,axis,1:2)) as one-based positions on the frames' grid
+    subroutine get_poly4star( self, polycoeffs, patch_shifts, patch_centers, patch_lims )
         class(motion_patched), intent(inout) :: self
         real(dp), allocatable, intent(inout) :: polycoeffs(:), patch_shifts(:,:,:,:), patch_centers(:,:,:)
+        integer,  allocatable, intent(inout) :: patch_lims(:,:,:,:)
         real(dp) :: coeffs(PATCH_PDIM,2)
         real     :: rmsd(2)
         integer  :: iframe
@@ -365,6 +376,7 @@ contains
         if( allocated(patch_centers) ) deallocate(patch_centers)
         allocate(polycoeffs(2*PATCH_PDIM),patch_shifts(2,self%nframes,self%npatch(1),self%npatch(2)),&
             &patch_centers(self%npatch(1),self%npatch(2),2),source=0.d0)
+        patch_lims = self%lims_patches
         do iframe = 1, self%nframes
             patch_shifts(:,iframe,:,:) = real(self%shifts_patches_for_fit(:,iframe,:,:)-self%shifts_patches_for_fit(:,1,:,:),dp)
         end do
@@ -386,8 +398,8 @@ contains
         real,                  intent(out) :: shift(2)
         real(dp) :: t, xx, yy
         t  = real(iframe-self%fixed_frame, dp)
-        xx = pix2polycoords(real(x,dp), self%ldim(1))
-        yy = pix2polycoords(real(y,dp), self%ldim(2))
+        xx = pix2polycoords(real(x,dp), self%extent(1))
+        yy = pix2polycoords(real(y,dp), self%extent(2))
         shift(1) = apply_patch_poly(self%poly_coeffs(:,1), xx,yy,t)
         shift(2) = apply_patch_poly(self%poly_coeffs(:,2), xx,yy,t)
     end subroutine get_local_shift
@@ -398,7 +410,7 @@ contains
         real, contiguous,      intent(in)  :: frames(:,:,:)
         real,                  intent(in)  :: weights(:)
         real,                  intent(out) :: mic(:,:)
-        call warp_stack_and_sum(frames, weights, self%interp_fixed_frame, self%fixed_frame, self%poly_coeffs, mic)
+        call warp_stack_and_sum(frames, weights, self%interp_fixed_frame, self%fixed_frame, self%poly_coeffs, self%extent, mic)
     end subroutine gen_micrograph
 
     subroutine set_size_frames_ref( self )
@@ -408,9 +420,9 @@ contains
         self%ldim_patch(1) = round2even(real(self%ldim(1)) / real(self%npatch(1)))
         self%ldim_patch(2) = round2even(real(self%ldim(2)) / real(self%npatch(2)))
         self%ldim_patch(3) = 1
-        ! fftw friendly size
-        self%ldim_patch(1) = find_larger_magic_box(self%ldim_patch(1))
-        self%ldim_patch(2) = find_larger_magic_box(self%ldim_patch(2))
+        ! fftw friendly size, and no larger than the field: an axis of one patch would else reach beyond it
+        self%ldim_patch(1) = min(find_larger_magic_box(self%ldim_patch(1)), 2*(self%ldim(1)/2))
+        self%ldim_patch(2) = min(find_larger_magic_box(self%ldim_patch(2)), 2*(self%ldim(2)/2))
         ! along X
         ! limits & center first patches
         self%lims_patches(1,:,1,1) = 1
@@ -526,6 +538,7 @@ contains
         self%has_frameweights = .false.
         self%existence        = .false.
         self%npatch = 0
+        self%extent = 0._dp
         self%lp     = -1.
         self%p_ptr => null()
     end subroutine kill

@@ -34,3 +34,9 @@ simple_exec prg=extract \
 | `outside` | `no` | Extract outside stage boundaries. Extract boxes outside the micrograph boundaries. `yes` or `no`. |
 | `backgr_subtr` | `no` | Perform micrograph background subtraction(new picker only). Perform micrograph background subtraction before picking/extraction. `yes` or `no`. |
 | `wfloat16` | `no` | Write float16 particle stacks. Write particle stacks as MRC mode 12 IEEE binary16 data. `yes` or `no`. |
+
+## Developer options
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `mov_sampling` | `micrograph` | Sampling of particles from the movies. With extractfrommov=yes: particles at the sampling of the micrograph or at the native one of the movie, in a box of the same extent. `micrograph` or `native`. |

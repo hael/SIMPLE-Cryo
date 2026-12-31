@@ -171,8 +171,9 @@ contains
         real                    :: ptcl_pos(2), stk_mean,stk_sdev,stk_max,stk_min,dfx,dfy,prog
         integer                 :: ldim(3), lfoo(3), fromto(2)
         integer                 :: nframes, imic, iptcl, nptcls,nmics,nmics_here,box, i, iptcl_g
-        integer                 :: cnt, nmics_tot, ifoo, state, iptcl_glob, nptcls2extract
-        logical                 :: l_ctfpatch, l_gid_present, l_ogid_present, prog_write
+        integer                 :: cnt, nmics_tot, ifoo, state, iptcl_glob, nptcls2extract, stk_box
+        real                    :: stk_smpd
+        logical                 :: l_ctfpatch, l_gid_present, l_ogid_present, prog_write, l_native, l_stk_known
         integer(timer_int_kind) :: t_mic, t
         real(dp)                :: rt_boxes, rt_buffers, rt_read, rt_windows, rt_write, rt_rows
         ! init
@@ -275,6 +276,12 @@ contains
             endif
             call micrograph%new([ldim(1),ldim(2),1], params%smpd)
             if( trim(params%extractfrommov).ne.'yes' ) call extractor%init_mic(params%box, (params%pcontrast .eq. 'black'))
+            ! The box and the sampling of the particles that are written: the box given on the micrograph's grid
+            ! and the project's sampling, or what the extractor delivers at the movie's native sampling
+            l_native    = trim(params%mov_sampling).eq.'native'
+            l_stk_known = .not. l_native
+            stk_box     = params%box
+            stk_smpd    = params%smpd
             iptcl_glob = 0
             prog = 0.0
             do imic = 1,nmics_here
@@ -339,7 +346,7 @@ contains
                     rt_boxes = toc(t_mic)
                     t = tic()
                 endif
-                call prepimgbatch(nptcls2extract)
+                if( .not. l_native ) call prepimgbatch(nptcls2extract)
                 if( L_BENCH_GLOB )then
                     rt_buffers = toc(t)
                     rt_read    = 0._dp
@@ -350,6 +357,18 @@ contains
                         THROW_HARD('extractfrommov=yes does not support ctf=flip')
                     endif
                     call extractor%init_mov(o_mic, params)
+                    if( l_native )then
+                        if( .not. extractor%from_mov() ) THROW_HARD('mov_sampling=native needs the motion model of every micrograph; exec_extract')
+                        if( l_stk_known )then
+                            if( extractor%get_box() /= stk_box .or. abs(extractor%get_smpd() - stk_smpd) > 1.e-6*stk_smpd )then
+                                THROW_HARD('mov_sampling=native needs movies of one native sampling and scale; exec_extract')
+                            endif
+                        endif
+                        stk_box     = extractor%get_box()
+                        stk_smpd    = extractor%get_smpd()
+                        l_stk_known = .true.
+                        call prepimgbatch(nptcls2extract)
+                    endif
                 endif
                 if( extractor%from_mov() )then
                     call extractor%extract_particles(ptcl_inds, nint(boxdata), imgs, stk_min,stk_max,stk_mean,stk_sdev)
@@ -367,7 +386,8 @@ contains
                     rt_windows = toc(t)
                     t = tic()
                 endif
-                call stkio_w%open(stack, params%smpd, 'write', box=params%box, wfloat16=trim(params%wfloat16).eq.'yes')
+                ctfparms%smpd = stk_smpd
+                call stkio_w%open(stack, stk_smpd, 'write', box=stk_box, wfloat16=trim(params%wfloat16).eq.'yes')
                 do i = 1,nptcls2extract
                     call stkio_w%write(i, imgs(i))
                 enddo
@@ -397,8 +417,8 @@ contains
                     ! index in physical stack
                     call spproj%os_ptcl2D%set(iptcl_g, 'indstk', i)
                     call spproj%os_ptcl3D%set(iptcl_g, 'indstk', i)
-                    ! picking position
-                    call spproj%set_boxcoords(iptcl_g, nint(ptcl_pos))
+                    ! picking position: on the micrograph's grid, the corner that with half the written box gives the centre
+                    call spproj%set_boxcoords(iptcl_g, nint(ptcl_pos) + (params%box - stk_box)/2)
                     ! CTF parameters
                     if( l_ctfpatch )then
                         ptcl_pos = ptcl_pos+1.+real(params%box/2)
@@ -480,7 +500,7 @@ contains
             write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
             write(fnr,'(a,a)')       PREFIX//' micrograph                  : ', fname%to_char()
             write(fnr,'(a,i0,a,i0)') PREFIX//' micrograph size             : ', ldim(1), ' x ', ldim(2)
-            write(fnr,'(a,i0)')      PREFIX//' box                         : ', params%box
+            write(fnr,'(a,i0)')      PREFIX//' box                         : ', stk_box
             write(fnr,'(a,i0)')      PREFIX//' particles                   : ', nptcls2extract
             write(fnr,'(a,l1)')      PREFIX//' from movie                  : ', extractor%from_mov()
             call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
@@ -519,7 +539,7 @@ contains
                 allocate(imgs(batchsz))
                 !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
                 do i = 1,batchsz
-                    call imgs(i)%new([params%box, params%box, 1], params%smpd, wthreads=.false.)
+                    call imgs(i)%new([stk_box, stk_box, 1], stk_smpd, wthreads=.false.)
                 end do
                 !$omp end parallel do
             endif

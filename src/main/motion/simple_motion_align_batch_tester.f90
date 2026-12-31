@@ -32,6 +32,7 @@ contains
         call test_leave_one_out()
         call test_map_peak()
         call test_row_weights()
+        call test_frame_scale()
         call test_solve_begun_again()
         call test_planted_tracks([160,94], 0.5, ERR_TRACKS(1))
         call test_planted_tracks([94,160], 0.5, ERR_TRACKS(2))
@@ -98,7 +99,7 @@ contains
         call fixture_params(params, 8., CORRW_CRIT)
         drift = 0.
         call drifting_scene(11, drift, 0.5, vals)
-        call aligner%new(params, LDIM_PATCH, 1., NF, CORNERS, 60., 0., 1, .false.)
+        call aligner%new(params, LDIM_PATCH, [1.,1.], [1.,1.], NF, CORNERS, 60., 0., 1, .false.)
         call aligner%alloc_batch(.false.)
         call aligner%gather_windows(vals, 1, 2)
         call aligner%fill_rows(aligner%disc, 2)
@@ -122,7 +123,7 @@ contains
         call aligner%kill
         ! whole frames, handed over as spectra: the continuous band, without a b-factor
         call spectra_of(vals, spectra)
-        call aligner%new(params, LDIM, 1., NF, reshape([1,1], [2,1]), 60., 0., 1, .false.)
+        call aligner%new(params, LDIM, [1.,1.], [1.,1.], NF, reshape([1,1], [2,1]), 60., 0., 1, .false.)
         call aligner%alloc_batch(.true.)
         call aligner%fill_rows(aligner%cont, 1, spectra, aligner%wcont)
         err   = 0._dp
@@ -155,7 +156,7 @@ contains
         drift = 0.
         call drifting_scene(12, drift, 0.5, vals(:,:,1:1))
         vals(:,:,2) = cshift(cshift(vals(:,:,1), ROLL(1), 1), ROLL(2), 2)
-        call aligner%new(params, LDIM, 1., 2, reshape([1,1], [2,1]), 60., 0., 1, .false.)
+        call aligner%new(params, LDIM, [1.,1.], [1.,1.], 2, reshape([1,1], [2,1]), 60., 0., 1, .false.)
         call aligner%alloc_batch(.false.)
         call aligner%gather_windows(vals, 1, 1)
         call aligner%fill_rows(aligner%cont, 1)
@@ -267,7 +268,7 @@ contains
         drift(:,1) = [(0.2*real(i), i=1,NF)]
         drift(:,2) = [(-0.1*real(i), i=1,NF)]
         call drifting_scene(13, drift, 1., vals)
-        call aligner%new(params, LDIM, 1., NF, reshape([1,1], [2,1]), 60., 0., 1, .false.)
+        call aligner%new(params, LDIM, [1.,1.], [1.,1.], NF, reshape([1,1], [2,1]), 60., 0., 1, .false.)
         call aligner%alloc_batch(.false.)
         call aligner%gather_windows(vals, 1, 1)
         aligner%shifts = 0.
@@ -354,23 +355,29 @@ contains
     ! same numbers on an image's grid as on a list of components
     subroutine test_row_weights()
         integer, parameter :: LDIM(2) = [128,96], HK(2,7) = reshape([0,1, 2,0, 5,0, 10,-10, 0,24, 20,10, 0,30], [2,7])
-        real,    parameter :: SMPD = 1., HP = 48., LP = 4., BFAC = 50.
+        real,    parameter :: SMPD = 1., HP = 48., LP = 4., BFAC = 50., SIDES(2) = [140.,90.]
         type(image) :: grid
         real, allocatable :: on_grid(:,:)
         real    :: w(7), wb(7), s2
         integer :: i, phys(3)
         write(*,'(A)') 'test_row_weights'
         ! the limits are Fourier indices of the shorter side: 96/48 = 2 and 96/4 = 24, the edges three indices wide
-        call motion_align_row_weights(LDIM, SMPD, HP, LP, 0., 47, HK, w)
+        call motion_align_row_weights(LDIM, SMPD, real(LDIM)*SMPD, HP, LP, 0., 47, HK, w)
         call assert_true(w(1) == 0. .and. w(2) == 0. .and. abs(w(5)) < 1.e-10 .and. w(7) == 0., &
             &'no weight below the high-pass limit, at either limit, or beyond the low-pass limit')
         call assert_true(w(3) == 1. .and. abs(w(4) - 1.) < 1.e-6, 'a weight of one in the flat of the band')
         call assert_true(w(6) > 0. .and. w(6) < 1. .and. abs(w(6) - (0.5*(1.+cos(acos(-1.)*(sqrt(500.)-21.)/3.)))**2) < 1.e-5, &
             &'a raised cosine, squared, on the low-pass edge')
-        call motion_align_row_weights(LDIM, SMPD, HP, LP, BFAC, 47, HK, wb)
+        call motion_align_row_weights(LDIM, SMPD, real(LDIM)*SMPD, HP, LP, BFAC, 47, HK, wb)
         s2 = (10./128.)**2 + (10./96.)**2
         call assert_true(abs(wb(4) - exp(-s2*BFAC/4.)**2) < 1.e-6 .and. all(wb <= w), &
             &'times the squared envelope of the b-factor at the component''s spatial frequency')
+        ! pixels that are not square: a frequency is an index over the side of its axis, and the band does not move
+        call motion_align_row_weights(LDIM, SMPD, SIDES, HP, LP, BFAC, 47, HK, wb)
+        s2 = (10./SIDES(1))**2 + (10./SIDES(2))**2
+        call assert_true(abs(wb(4) - exp(-s2*BFAC/4.)**2) < 1.e-6 .and. abs(wb(3) - exp(-(5./SIDES(1))**2*BFAC/4.)**2) < 1.e-6 .and. &
+            &all((wb > 0.) .eqv. (w > 0.)), 'with the two sides of the field in Angstrom, each axis has its own frequency')
+        call motion_align_row_weights(LDIM, SMPD, real(LDIM)*SMPD, HP, LP, BFAC, 47, HK, wb)
         call grid%new([LDIM(1),LDIM(2),1], SMPD, wthreads=.false.)
         call grid%zero_and_flag_ft
         phys = grid%get_array_shape()
@@ -382,6 +389,36 @@ contains
         end do
         call grid%kill
     end subroutine test_row_weights
+
+    ! Frames of 96 x 80 pixels of 1.25 and 1.6 A are 120 and 128 A long: a component of the continuous stage is
+    ! weighted at its frequency on those lengths. A search of 8 pixels of a movie whose pixel is 0.75 and 0.5 of
+    ! the frames' is 6 and 4 of theirs wide, and a continuous solve 3.75 and 2.5
+    subroutine test_frame_scale()
+        integer,                   parameter   :: LDIM(2) = [96,80], NF = 4
+        real,                      parameter   :: SAMPLING(2) = [1.25,1.6], PIXEL(2) = [0.75,0.5], BFAC = 60.
+        class(parameters),         allocatable :: params
+        class(motion_align_batch), allocatable :: aligner
+        real(dp) :: expected, worst
+        integer  :: i, nskew
+        write(*,'(A)') 'test_frame_scale'
+        allocate(params, aligner)
+        call fixture_params(params, 8., UNIFORM_CRIT)
+        call aligner%new(params, LDIM, SAMPLING, PIXEL, NF, reshape([1,1], [2,1]), 60., BFAC, 2, .false.)
+        worst = 0._dp
+        nskew = 0
+        do i = 1,aligner%cont%ncomp
+            expected = exp(-(real(aligner%cont%hk(1,i),dp)/120._dp)**2*real(BFAC,dp)/4._dp) * &
+                &exp(-(real(aligner%cont%hk(2,i),dp)/128._dp)**2*real(BFAC,dp)/4._dp)
+            worst    = max(worst, abs(real(aligner%wcont(i),dp) - expected))
+            if( abs(aligner%cont%hk(2,i)) >= 8 ) nskew = nskew + 1
+        end do
+        call assert_true(nskew > 100 .and. worst < 1.e-6_dp, 'a b-factor weight at the frequency on the two lengths of the frames')
+        call assert_true(all(aligner%trs == [6.,4.]), 'the search''s half-width in pixels of the frames, an axis')
+        call aligner%alloc_batch(.true.)
+        call assert_true(all(aligner%box(1)%upper == [3.75_dp,2.5_dp]) .and. all(aligner%box(1)%lower == [-3.75_dp,-2.5_dp]), &
+            &'and a continuous solve''s')
+        call aligner%kill
+    end subroutine test_frame_scale
 
     ! A row's solve is begun again at every outer iteration: a state that has finished one solve and begins
     ! another gives the points, the cost and the counts of a fresh state
@@ -461,7 +498,7 @@ contains
         end do
         call drifting_scene(21, truth, noise, vals)
         do source = 1,2
-            call aligner%new(params, ldim, 1., NF, reshape([1,1], [2,1]), 60., 0., FIXED, .true.)
+            call aligner%new(params, ldim, [1.,1.], [1.,1.], NF, reshape([1,1], [2,1]), 60., 0., FIXED, .true.)
             if( source == 1 )then
                 call spectra_of(vals, spectra)
                 call aligner%align(spectra, rnd_scope_key(SEED, RND_PROG_MOTION, RND_PASS_GLOBAL, 3))
@@ -501,7 +538,7 @@ contains
             end do
             call spectra_of(vals, spectra)
             do request = 1,2
-                call aligner%new(params, THIN(:,icase), 1., nframes, reshape([1,1], [2,1]), 60., 0., 2, request == 1)
+                call aligner%new(params, THIN(:,icase), [1.,1.], [1.,1.], nframes, reshape([1,1], [2,1]), 60., 0., 2, request == 1)
                 call assert_true(aligner%fitshifts .eqv. (request == 1 .and. nframes >= 12), &
                     &'the cubic over time is fitted when asked for and there are twelve frames')
                 call aligner%align(spectra, rnd_scope_key(SEED, RND_PROG_MOTION, RND_PASS_GLOBAL, 4))
@@ -539,7 +576,7 @@ contains
             vals(:,:,i) = vals(:,:,1)
         end do
         call spectra_of(vals, spectra)
-        call aligner%new(params, LDIM, 1., NF, reshape([1,1], [2,1]), 60., 0., FIXED, .false.)
+        call aligner%new(params, LDIM, [1.,1.], [1.,1.], NF, reshape([1,1], [2,1]), 60., 0., FIXED, .false.)
         call aligner%alloc_batch(.true.)
         call aligner%fill_rows(aligner%cont, 1, spectra, aligner%wcont)
         aligner%frameweights(:,1) = WEIGHTS
@@ -585,7 +622,7 @@ contains
         drift = 0.
         call drifting_scene(91, drift, noise, vals)
         call spectra_of(vals, spectra)
-        call aligner%new(params, LDIM, 1., NF, reshape([1,1], [2,1]), 60., 0., FIXED, .false.)
+        call aligner%new(params, LDIM, [1.,1.], [1.,1.], NF, reshape([1,1], [2,1]), 60., 0., FIXED, .false.)
         call aligner%alloc_batch(.true.)
         call aligner%fill_rows(aligner%cont, 1, spectra, aligner%wcont)
         aligner%frameweights = 1./real(NF)
@@ -632,7 +669,7 @@ contains
             if( icase == 7 ) spectra(:,:,1) = cmplx(ieee_value(0.,ieee_quiet_nan),0.)
             do team = 1,3,2
                 !$ call omp_set_num_threads(team)
-                call aligner%new(params, LDIM, 1., NF, reshape([1,1], [2,1]), 16., 0., 2, .true.)
+                call aligner%new(params, LDIM, [1.,1.], [1.,1.], NF, reshape([1,1], [2,1]), 16., 0., 2, .true.)
                 if( icase >= 4 .and. icase <= 6 )then
                     call aligner%align(spectra, rnd_scope_key(SEED, RND_PROG_MOTION, RND_PASS_PATCH, 1), supplied)
                 else
@@ -689,7 +726,7 @@ contains
         end do
         call drifting_scene(61, drift, 1., vals)
         ! two patches on the same pixels
-        call aligner%new(params, LDIM, 1., NF, reshape([1,1,1,1], [2,2]), 60., 0., FIXED, .true.)
+        call aligner%new(params, LDIM, [1.,1.], [1.,1.], NF, reshape([1,1,1,1], [2,2]), 60., 0., FIXED, .true.)
         call aligner%start_shifts(rnd_scope_key(SEED, RND_PROG_MOTION, RND_PASS_PATCH, 11), 1, NPATCHES, .false.)
         first = aligner%shifts
         call assert_true(any(first(:,:,1) /= first(:,:,2)), 'every patch draws its own start shifts')
@@ -749,7 +786,7 @@ contains
         end do
         weights = 1./real(NF)
         do icase = 1,size(PER_BATCH)
-            call aligner%new(params, LDIM_PATCH, 1., NF, corners, 60., 0., FIXED, .true.)
+            call aligner%new(params, LDIM_PATCH, [1.,1.], [1.,1.], NF, corners, 60., 0., FIXED, .true.)
             ! the bound that lets a batch hold this many patches: the bytes of one patch's rows, and half as much
             call aligner%alloc_batch(.false.)
             bytes_patch = (4_int64*size(aligner%win) + 8_int64*size(aligner%spec) + 8_int64*size(aligner%rows) + &

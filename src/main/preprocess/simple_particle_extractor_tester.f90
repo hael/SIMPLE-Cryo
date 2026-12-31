@@ -1,4 +1,4 @@
-!@descr: unit tests for binary-model fallback and initialization in simple_particle_extractor
+!@descr: unit tests for binary-model fallback and initialization in simple_particle_extractor, and the planted movie's particles through its motion model
 submodule (simple_particle_extractor) simple_particle_extractor_tester
 use simple_parameters,     only: parameters
 use simple_test_utils,     only: assert_true, assert_false, assert_int
@@ -27,6 +27,12 @@ contains
         call test_binary_model_constructors()
         call test_particle_frame_cache()
         call test_movie_outlier_curation()
+        call test_round_trip_particles()
+        call test_round_trip_native()
+        call test_native_box()
+        call test_saved_sizes_replayed()
+        call test_frame_weights_of_the_field()
+        call test_unreadable_model_stops()
         logfhandle = saved_log
         close(scratch_log)
     end subroutine run_all_particle_extractor_tests
@@ -237,7 +243,7 @@ contains
         params%fraction_dose_target = DOSE
         params%total_dose = real(NFR)*DOSE
         params%eer_upsampling = 1
-        call model%new(params, movie, [NX,NY], PIXEL_SIZE, NFR, [NX,NY], PIXEL_SIZE, NFR, REF_FRAME, 300., DOSE, 0, gain=gain)
+        call model%new(params, movie, [NX,NY], PIXEL_SIZE, NFR, [NX,NY], [NX,NY], [NX,NY], [NX,NY], PIXEL_SIZE, NFR, REF_FRAME, 300., DOSE, 0, gain=gain)
         call model%set_drift_offsets(real(DRIFT(1,:)), real(DRIFT(2,:)))
         call model%set_frameweights(FRAME_WEIGHTS)
         ! The constructor, not the saved DW flag or live flip parameter, selects preparation.
@@ -427,7 +433,7 @@ contains
                 call frames(iframe)%set_rmat(movie_pixels(:,:,:,iframe), .false.)
                 call frames(iframe)%write(movie, iframe, del_if_exists=(iframe == 1))
             enddo
-            call model%new(params, movie, [NX,NY], SAMPLINGS(icase), NFR, [NX,NY], SAMPLINGS(icase), NFR, REF_FRAME, 300., 0., 0)
+            call model%new(params, movie, [NX,NY], SAMPLINGS(icase), NFR, [NX,NY], [NX,NY], [NX,NY], [NX,NY], SAMPLINGS(icase), NFR, REF_FRAME, 300., 0., 0)
             call model%write(star_file, model_file, .false.)
             call del_file(star_file)
             call extractor%init_model(omic, params)
@@ -560,6 +566,515 @@ contains
             enddo
         end subroutine check_direct_sums
     end subroutine test_particle_frame_cache
+
+    ! The planted movie's motion as a model holds it, in native pixels with patch centres that are no whole pixels
+    subroutine planted_model( movie, model, params, movie_file, padded, work, out, mic )
+        use simple_test_motion_fixture, only: planted_movie
+        class(planted_movie),      intent(in)    :: movie
+        class(motion_model),       intent(inout) :: model
+        class(parameters), target, intent(in)    :: params
+        class(string),             intent(in)    :: movie_file
+        integer,                   intent(in)    :: padded(2), work(2), out(2), mic(2)
+        integer, parameter   :: NPATCH(2) = [3,3]
+        real,    allocatable :: drift(:,:), local_x(:,:,:), local_y(:,:,:), coords(:,:,:), bounds(:,:,:,:)
+        real(dp) :: place(2), d(2)
+        integer  :: nframes, iframe, i, j
+        nframes = movie%get_nframes()
+        call model%new(params, movie_file, movie%get_ldim(), 1., nframes, padded, work, out, mic, 1./movie%get_scale(), &
+            &nframes, movie%get_fixed_frame(), 300., 0., 0)
+        call model%add_patches(NPATCH(1), NPATCH(2))
+        allocate(drift(nframes,2), local_x(nframes,NPATCH(1),NPATCH(2)), local_y(nframes,NPATCH(1),NPATCH(2)), &
+            &coords(NPATCH(1),NPATCH(2),2), bounds(NPATCH(1),NPATCH(2),2,2))
+        do j = 1,NPATCH(2)
+            do i = 1,NPATCH(1)
+                ! centres at a sixth, a half and five sixths of the native field
+                coords(i,j,:)   = real(1._dp + real(2*[i,j]-1,dp)/6._dp*real(movie%get_ldim()-1,dp))
+                bounds(i,j,:,1) = coords(i,j,:) - 60.25
+                bounds(i,j,:,2) = coords(i,j,:) + 60.25
+            end do
+        end do
+        do iframe = 1,nframes
+            drift(iframe,:) = real(movie%drift(iframe))
+            do j = 1,NPATCH(2)
+                do i = 1,NPATCH(1)
+                    place = real(coords(i,j,:),dp)
+                    d     = movie%local(place(1), place(2), iframe) - movie%local(place(1), place(2), 1)
+                    local_x(iframe,i,j) = real(d(1))
+                    local_y(iframe,i,j) = real(d(2))
+                end do
+            end do
+        end do
+        call model%set_patch_geometry(coords, bounds)
+        call model%set_drift_offsets(drift(:,1), drift(:,2))
+        call model%set_local_offsets(local_x, local_y)
+        call model%refit_polynomial(1)
+    end subroutine planted_model
+
+    ! The largest difference, over the frames and the boxes whose corners are given counted from zero, between the
+    ! shift the extractor holds for a box's centre and the planted drift and local motion there: a place and a
+    ! displacement of the micrograph are native ones times the output size over the padded size that were planted
+    function planted_shift_error( extractor, movie, coords, box, padded, out ) result( err )
+        use simple_test_motion_fixture, only: planted_movie
+        class(ptcl_extractor), intent(in) :: extractor
+        class(planted_movie),  intent(in) :: movie
+        integer,               intent(in) :: coords(:,:), box, padded(2), out(2)
+        real     :: err, aniso(2)
+        real(dp) :: ratio(2), centre(2), place(2), d(2)
+        integer  :: iframe, i
+        ratio = real(padded,dp)/real(out,dp)
+        err   = 0.
+        do i = 1,size(coords,2)
+            centre = real(coords(:,i) + box/2,dp)
+            place  = 1._dp + centre*ratio
+            do iframe = 1,extractor%nframes
+                call extractor%evaluate_local_shift(iframe, centre(1) + 1._dp, centre(2) + 1._dp, aniso)
+                d   = (movie%drift(iframe) + movie%local(place(1), place(2), iframe))/ratio
+                err = max(err, real(maxval(abs(real(extractor%isoshifts(:,iframe) + aniso,dp) - d))))
+            end do
+        end do
+    end function planted_shift_error
+
+    ! The planted movie and a model of its planted motion: four particles near the micrograph's corners, given
+    ! as box corners, through the extractor's own entry. The shift of each in every frame is the planted one at
+    ! the box's centre, converted on load; the particles are the scene at rest in their boxes
+    subroutine test_round_trip_particles()
+        use simple_test_motion_fixture, only: planted_movie
+        use simple_test_utils,          only: assert_real
+        !$ use omp_lib,                 only: omp_get_max_threads, omp_set_num_threads
+        integer, parameter :: BOX_TEST = 24, INSET = 10, NPTCLS = 4
+        ! A particle off its place by d pixels loses about 2 (pi f d)^2 of its correlation with the scene, f the
+        ! scene's cycles a pixel: at 0.11 a pixel, the middle of its band, the bound refuses 0.065 pixel
+        real, parameter :: CORR_PLACED = 0.999
+        ! a micrograph pixel, for what goes through single precision and a fit in double
+        real,                  parameter           :: EXACT = 1.e-4
+        class(ptcl_extractor), allocatable         :: extractor, mic_extractor
+        class(parameters),     allocatable, target :: params
+        class(motion_model),   allocatable         :: model
+        type(image),           allocatable         :: actual(:), expected(:)
+        integer,               allocatable         :: pinds(:)
+        real,                  allocatable         :: vals(:,:,:), a(:,:,:), b(:,:,:)
+        type(planted_movie) :: movie
+        type(image)         :: frame
+        type(ori)           :: omic
+        type(string)        :: movie_file, model_file, star_file
+        real(dp)            :: cx, cy
+        real                :: vmin, vmax, vmean, vsdev, corr, smpd, centre(2), part(2)
+        integer             :: coords(2,NPTCLS), ldim(2), padded(2), work(2), out(2), mic(2), nframes, iframe, i
+        !$ integer :: saved_omp
+        write(*,'(A)') 'test_round_trip_particles'
+        !$ saved_omp = omp_get_max_threads()
+        !$ call omp_set_num_threads(1)
+        allocate(extractor, mic_extractor, params, model, actual(NPTCLS), expected(NPTCLS))
+        call movie%new
+        ldim    = movie%get_ldim()
+        call movie%get_sizes(padded, work, out, mic)
+        nframes = movie%get_nframes()
+        smpd    = 1./movie%get_scale()
+        movie_file = 'tmp_particle_extractor_round_trip.mrc'
+        model_file = 'tmp_particle_extractor_round_trip.mmodel'
+        star_file  = 'tmp_particle_extractor_round_trip.star'
+        allocate(vals(ldim(1),ldim(2),1))
+        call frame%new([ldim(1),ldim(2),1], 1., wthreads=.false.)
+        do iframe = 1,nframes
+            call movie%frame(iframe, 0._dp, .true., [1._dp,1._dp], vals(:,:,1))
+            call frame%set_rmat(vals, .false.)
+            call frame%write(movie_file, iframe, del_if_exists=(iframe == 1))
+        end do
+        call frame%kill
+        params%box                  = BOX_TEST
+        params%pcontrast            = 'white'
+        params%tof                  = nframes
+        params%flipgain             = 'no'
+        params%fraction_dose_target = 0.
+        params%total_dose           = 0.
+        params%eer_upsampling       = 1
+        call planted_model(movie, model, params, movie_file, padded, work, out, mic)
+        call model%write(star_file, model_file, .true.)
+        call del_file(star_file)
+        call omic%new(is_ptcl=.false.)
+        call omic%set('mcmodel', model_file)
+        ! box corners, counted from zero as a project holds them
+        coords(:,1) = [INSET, INSET]
+        coords(:,2) = [mic(1) - BOX_TEST - INSET, INSET]
+        coords(:,3) = [INSET, mic(2) - BOX_TEST - INSET]
+        coords(:,4) = [mic(1) - BOX_TEST - INSET, mic(2) - BOX_TEST - INSET]
+        pinds = [(i, i=1,NPTCLS)]
+        call extractor%init_mov(omic, params)
+        call assert_true(extractor%from_mov() .and. extractor%l_poly, 'the particles are extracted from the frames through the patch model')
+        call assert_real(smpd, extractor%smpd_out, 0., 'at the micrograph''s nominal sampling')
+        call assert_true(extractor%get_box() == BOX_TEST .and. all(extractor%ldim_sc(1:2) == out), &
+            &'in the given box, from frames of the output size')
+        do i = 1,NPTCLS
+            call extractor%centre_on_frames(coords(:,i), centre, part, cx, cy)
+            call assert_true(all(centre == real(coords(:,i) + BOX_TEST/2)) .and. all(part == 0.), &
+                &'a box''s centre on the micrograph''s grid is its corner plus half the box, a whole pixel')
+            call assert_true(cx == real(coords(1,i) + BOX_TEST/2 + 1,dp) .and. cy == real(coords(2,i) + BOX_TEST/2 + 1,dp), &
+                &'the motion is read at that centre, counted from one')
+        end do
+        call assert_real(0., planted_shift_error(extractor, movie, coords, BOX_TEST, padded, out), EXACT, &
+            &'a particle''s shift in a frame is the planted drift and local motion at its centre, in the micrograph''s pixels')
+        do i = 1,NPTCLS
+            call actual(i)%new([BOX_TEST,BOX_TEST,1], smpd, wthreads=.false.)
+            call expected(i)%new([BOX_TEST,BOX_TEST,1], smpd, wthreads=.false.)
+        end do
+        deallocate(vals)
+        allocate(vals(mic(1),mic(2),1))
+        ! the micrograph's pixels are the output's: the padded size over the output size in native pixels each
+        call movie%rest(real(padded,dp)/real(out,dp), vals(:,:,1))
+        ! The scene's pixels of a box, its corner counted from zero, cut here and not by the extractor's window;
+        ! only the normalisation after the cut is shared
+        call mic_extractor%init_mic(BOX_TEST, .false.)
+        call extractor%extract_particles(pinds, coords, actual, vmin, vmax, vmean, vsdev)
+        do i = 1,NPTCLS
+            call expected(i)%set_rmat(vals(coords(1,i)+1:coords(1,i)+BOX_TEST,coords(2,i)+1:coords(2,i)+BOX_TEST,:), .false.)
+            call mic_extractor%post_process(expected(i))
+            a    = actual(i)%get_rmat()
+            b    = expected(i)%get_rmat()
+            a    = a - sum(a)/real(size(a))
+            b    = b - sum(b)/real(size(b))
+            corr = sum(a*b)/sqrt(sum(a*a)*sum(b*b))
+            call assert_true(corr > CORR_PLACED, 'a particle near a corner of the micrograph is the scene at rest in its box')
+            call actual(i)%kill
+            call expected(i)%kill
+        end do
+        call extractor%kill
+        call mic_extractor%kill
+        call model%kill
+        call movie%kill
+        call omic%kill
+        call del_file(movie_file)
+        call del_file(model_file)
+        !$ call omp_set_num_threads(saved_omp)
+    end subroutine test_round_trip_particles
+
+    ! The same movie and model at the movie's own sampling. A box's centre on the micrograph's grid, counted from
+    ! zero, is a place of the native field by the padded size over the output size an axis, and no whole pixel:
+    ! the shifts are the planted native ones there and the particles the scene at rest, a native pixel a sample
+    subroutine test_round_trip_native()
+        use simple_test_motion_fixture, only: planted_movie
+        use simple_test_utils,          only: assert_real
+        !$ use omp_lib,                 only: omp_get_max_threads, omp_set_num_threads
+        ! A box of 30 micrograph pixels of 1/0.72 native ones is 41.7 native pixels: 42, in a window of 48
+        integer, parameter :: BOX_TEST = 30, BOX_NATIVE = 42, BOX_WINDOW = 48, INSET = 10, NPTCLS = 4
+        ! A particle off its place by d pixels loses about 2 (pi f d)^2 of its correlation with the scene, f the
+        ! scene's cycles a pixel: at 0.07 a native pixel, the middle of its band, the bound refuses 0.1 pixel
+        real, parameter :: CORR_PLACED = 0.999
+        ! a native pixel, for what goes through single precision and a fit in double
+        real, parameter :: EXACT = 1.e-4
+        ! a centre's part of a pixel stays this far from a whole one: a rounded centre is off by more than the bound sees
+        real,                  parameter           :: OFF_GRID = 0.1
+        class(ptcl_extractor), allocatable         :: extractor, mic_extractor
+        class(parameters),     allocatable, target :: params
+        class(motion_model),   allocatable         :: model
+        type(image),           allocatable         :: actual(:), expected(:)
+        integer,               allocatable         :: pinds(:)
+        real,                  allocatable         :: vals(:,:,:), a(:,:,:), b(:,:,:)
+        type(planted_movie) :: movie
+        type(image)         :: frame
+        type(ori)           :: omic
+        type(string)        :: movie_file, model_file, star_file
+        real(dp)            :: place(2,NPTCLS), ratio(2), d(2), cx, cy
+        real                :: vmin, vmax, vmean, vsdev, corr, centre(2), part(2), aniso(2), err
+        integer             :: coords(2,NPTCLS), ldim(2), padded(2), work(2), out(2), mic(2), nframes, iframe, i
+        !$ integer :: saved_omp
+        write(*,'(A)') 'test_round_trip_native'
+        !$ saved_omp = omp_get_max_threads()
+        !$ call omp_set_num_threads(1)
+        allocate(extractor, mic_extractor, params, model, actual(NPTCLS), expected(NPTCLS))
+        call movie%new
+        ldim    = movie%get_ldim()
+        call movie%get_sizes(padded, work, out, mic)
+        nframes = movie%get_nframes()
+        movie_file = 'tmp_particle_extractor_native.mrc'
+        model_file = 'tmp_particle_extractor_native.mmodel'
+        star_file  = 'tmp_particle_extractor_native.star'
+        allocate(vals(ldim(1),ldim(2),1))
+        call frame%new([ldim(1),ldim(2),1], 1., wthreads=.false.)
+        do iframe = 1,nframes
+            call movie%frame(iframe, 0._dp, .true., [1._dp,1._dp], vals(:,:,1))
+            call frame%set_rmat(vals, .false.)
+            call frame%write(movie_file, iframe, del_if_exists=(iframe == 1))
+        end do
+        call frame%kill
+        deallocate(vals)
+        params%box                  = BOX_TEST
+        params%mov_sampling         = 'native'
+        params%pcontrast            = 'white'
+        params%tof                  = nframes
+        params%flipgain             = 'no'
+        params%fraction_dose_target = 0.
+        params%total_dose           = 0.
+        params%eer_upsampling       = 1
+        call planted_model(movie, model, params, movie_file, padded, work, out, mic)
+        call model%write(star_file, model_file, .true.)
+        call del_file(star_file)
+        call omic%new(is_ptcl=.false.)
+        call omic%set('mcmodel', model_file)
+        ! box corners on the micrograph's grid, counted from zero as a project holds them
+        coords(:,1) = [INSET, INSET]
+        coords(:,2) = [mic(1) - BOX_TEST - INSET, INSET]
+        coords(:,3) = [INSET, mic(2) - BOX_TEST - INSET]
+        coords(:,4) = [mic(1) - BOX_TEST - INSET, mic(2) - BOX_TEST - INSET]
+        pinds = [(i, i=1,NPTCLS)]
+        ratio = real(padded,dp)/real(out,dp)
+        call extractor%init_mov(omic, params)
+        call assert_true(extractor%from_mov() .and. extractor%l_poly, 'the native particles are extracted from the frames through the patch model')
+        call assert_real(1., extractor%get_smpd(), 0., 'at the movie''s own sampling, exactly')
+        call assert_int(BOX_NATIVE, extractor%get_box(), 'in the even box nearest the given one over the nominal scale')
+        call assert_int(BOX_WINDOW, extractor%box_pd, 'cut from a window that follows the native box')
+        call assert_true(all(extractor%ldim_sc(1:2) == padded) .and. all(extractor%frames(1)%get_ldim() == [padded(1),padded(2),1]), &
+            &'from frames of the padded size, which are not scaled')
+        err = 0.
+        do i = 1,NPTCLS
+            ! zero-based on both grids: only the place the polynomial takes is counted from one
+            place(:,i) = real(coords(:,i) + BOX_TEST/2,dp)*ratio
+            call extractor%centre_on_frames(coords(:,i), centre, part, cx, cy)
+            call assert_true(all(centre == aint(centre)) .and. all(part >= 0.) .and. all(part < 1.), &
+                &'a centre is a whole native pixel for the window and a part of one for the sub-pixel shift')
+            call assert_real(0., real(maxval(abs(real(centre,dp) + real(part,dp) - place(:,i)))), EXACT, &
+                &'a box''s centre scales from the first sample: the micrograph''s by the padded size over the output size')
+            call assert_true(all(min(part, 1. - part) > OFF_GRID), 'and is no whole native pixel in this fixture')
+            call assert_real(0., real(max(abs(cx - (place(1,i) + 1._dp)), abs(cy - (place(2,i) + 1._dp)))), 1.e-9, &
+                &'the motion is read at that centre plus one, not at the scaled one-based centre')
+            do iframe = 1,nframes
+                call extractor%evaluate_local_shift(iframe, place(1,i) + 1._dp, place(2,i) + 1._dp, aniso)
+                d   = movie%drift(iframe) + movie%local(place(1,i) + 1._dp, place(2,i) + 1._dp, iframe)
+                err = max(err, real(maxval(abs(real(extractor%isoshifts(:,iframe) + aniso,dp) - d))))
+            end do
+        end do
+        call assert_real(0., err, EXACT, 'a native particle''s shift in a frame is the planted drift and local motion at its centre, unscaled')
+        do i = 1,NPTCLS
+            call actual(i)%new([BOX_NATIVE,BOX_NATIVE,1], 1., wthreads=.false.)
+            call expected(i)%new([BOX_NATIVE,BOX_NATIVE,1], 1., wthreads=.false.)
+        end do
+        allocate(vals(BOX_NATIVE,BOX_NATIVE,1))
+        ! only the normalisation after the cut is shared with the extractor
+        call mic_extractor%init_mic(BOX_NATIVE, .false.)
+        call extractor%extract_particles(pinds, coords, actual, vmin, vmax, vmean, vsdev)
+        do i = 1,NPTCLS
+            ! the native box's first sample: the centre less half the box, as a one-based place of the scene
+            call movie%rest_from(1._dp + place(:,i) - real(BOX_NATIVE/2,dp), [1._dp,1._dp], vals(:,:,1))
+            call expected(i)%set_rmat(vals, .false.)
+            call mic_extractor%post_process(expected(i))
+            a    = actual(i)%get_rmat()
+            b    = expected(i)%get_rmat()
+            a    = a - sum(a)/real(size(a))
+            b    = b - sum(b)/real(size(b))
+            corr = sum(a*b)/sqrt(sum(a*a)*sum(b*b))
+            call assert_true(corr > CORR_PLACED, 'a native particle is the scene at rest about its centre, a native pixel a sample')
+            call actual(i)%kill
+            call expected(i)%kill
+        end do
+        call extractor%kill
+        call mic_extractor%kill
+        call model%kill
+        call movie%kill
+        call omic%kill
+        call del_file(movie_file)
+        call del_file(model_file)
+        !$ call omp_set_num_threads(saved_omp)
+    end subroutine test_round_trip_native
+
+    ! The native box is one even size and no axis sets it: the even size nearest the given box over the nominal
+    ! scale, 0.72 here. Of 28 that is 38.9, so 38, where the second axis's own ratio, 240/172, gives 39.07 and 40;
+    ! of 208 it is 288.9, so 288, where either axis's ratio gives more than 289 and 290
+    subroutine test_native_box()
+        use simple_test_motion_fixture, only: planted_movie
+        integer,               parameter           :: GIVEN(3) = [24,28,208], NATIVE(3) = [34,38,288]
+        class(ptcl_extractor), allocatable         :: extractor
+        class(parameters),     allocatable, target :: params
+        class(motion_model),   allocatable         :: model
+        type(planted_movie) :: movie
+        type(string)        :: movie_file, model_file, star_file
+        real(dp)            :: per_mic(2)
+        integer             :: padded(2), work(2), out(2), mic(2), funit, ios, i
+        write(*,'(A)') 'test_native_box'
+        allocate(extractor, params, model)
+        call movie%new
+        call movie%get_sizes(padded, work, out, mic)
+        model_file = 'tmp_particle_extractor_box.mmodel'
+        star_file  = 'tmp_particle_extractor_box.star'
+        movie_file = 'tmp_particle_extractor_box.mrc'
+        params%flipgain             = 'no'
+        params%fraction_dose_target = 0.
+        params%total_dose           = 0.
+        params%eer_upsampling       = 1
+        ! the model as init_mov loads it, without the movie's frames: a placeholder stands for the movie
+        open(newunit=funit, file=movie_file%to_char(), status='replace', action='write', iostat=ios)
+        call assert_int(0, ios, 'the movie''s placeholder is written')
+        close(funit)
+        call planted_model(movie, model, params, movie_file, padded, work, out, mic)
+        call model%write(star_file, model_file, .true.)
+        call del_file(star_file)
+        do i = 1,size(GIVEN)
+            extractor%docname = model_file
+            extractor%box     = GIVEN(i)
+            call extractor%load_model_metadata(params, .true.)
+            call assert_int(NATIVE(i), extractor%get_box(), 'the native box is the even size nearest the given one over the nominal scale')
+            call assert_int(GIVEN(i), extractor%box_mic, 'the corners stay those of the given box on the micrograph''s grid')
+            per_mic = extractor%get_frame_per_mic()
+            call assert_true(all(per_mic == real(padded,dp)/real(out,dp)) .and. all(extractor%frame_per_native == 1._dp), &
+                &'a micrograph pixel is the padded size over the output size in native ones, an axis at a time')
+            call extractor%kill
+            extractor%docname = model_file
+            extractor%box     = GIVEN(i)
+            call extractor%load_model_metadata(params, .false.)
+            per_mic = extractor%get_frame_per_mic()
+            call assert_true(extractor%get_box() == GIVEN(i) .and. extractor%box_mic == GIVEN(i) .and. all(per_mic == 1._dp), &
+                &'without the mode the box and the grid are the micrograph''s')
+            call extractor%kill
+        end do
+        call model%kill
+        call movie%kill
+        call del_file(movie_file)
+        call del_file(model_file)
+    end subroutine test_native_box
+
+    ! A model of a correction that padded the frame, worked on a grid of its own and trimmed its output: the two
+    ! axes have different ratios at every step. The extractor replays the saved sizes: a shift and a place are
+    ! native ones times the output size over the padded size, whatever the micrograph was trimmed to
+    subroutine test_saved_sizes_replayed()
+        use simple_test_motion_fixture, only: planted_movie
+        use simple_test_utils,          only: assert_real
+        integer,               parameter           :: BOX_TEST = 24, INSET = 10, NPTCLS = 5
+        real,                  parameter           :: EXACT = 1.e-4
+        class(ptcl_extractor), allocatable         :: extractor
+        class(parameters),     allocatable, target :: params
+        class(motion_model),   allocatable         :: model
+        type(planted_movie) :: movie
+        type(string)        :: movie_file, model_file, star_file
+        real(dp)            :: per_axis(2,3)
+        integer             :: coords(2,NPTCLS), padded(2), work(2), out(2), mic(2), funit, ios
+        write(*,'(A)') 'test_saved_sizes_replayed'
+        allocate(extractor, params, model)
+        call movie%new
+        call movie%get_sizes(padded, work, out, mic)
+        per_axis(:,1) = real(padded,dp)/real(out,dp)
+        per_axis(:,2) = real(movie%get_ldim(),dp)/real(mic,dp)
+        per_axis(:,3) = real(padded,dp)/real(work,dp)
+        call assert_true(all(padded > movie%get_ldim()) .and. all(mic < out) .and. all(work > out) .and. &
+            &all(abs(per_axis(1,:)/per_axis(2,:) - 1._dp) > 0.003_dp) .and. all(abs(per_axis(:,1)/per_axis(:,2) - 1._dp) > 0.001_dp), &
+            &'the model''s sizes pad and trim both axes, and no two of its ratios are the same')
+        model_file = 'tmp_particle_extractor_sizes.mmodel'
+        star_file  = 'tmp_particle_extractor_sizes.star'
+        params%flipgain             = 'no'
+        params%fraction_dose_target = 0.
+        params%total_dose           = 0.
+        params%eer_upsampling       = 1
+        ! the model's motion as init_mov loads it, without the movie's frames: a placeholder stands for the movie
+        movie_file = 'tmp_particle_extractor_sizes.mrc'
+        open(newunit=funit, file=movie_file%to_char(), status='replace', action='write', iostat=ios)
+        call assert_int(0, ios, 'the movie''s placeholder is written')
+        close(funit)
+        call planted_model(movie, model, params, movie_file, padded, work, out, mic)
+        call model%write(star_file, model_file, .true.)
+        call del_file(star_file)
+        extractor%docname = model_file
+        extractor%box     = BOX_TEST
+        call extractor%load_model_metadata(params, .false.)
+        call extractor%prepare_motion(extractor%mmodel%fixed_frame)
+        call assert_true(all(extractor%ldim_sc(1:2) == out) .and. extractor%l_poly, 'the frames go to the saved output size')
+        coords(:,1) = [INSET, INSET]
+        coords(:,2) = [mic(1) - BOX_TEST - INSET, INSET]
+        coords(:,3) = [INSET, mic(2) - BOX_TEST - INSET]
+        coords(:,4) = [mic(1) - BOX_TEST - INSET, mic(2) - BOX_TEST - INSET]
+        coords(:,5) = (mic - BOX_TEST)/2
+        call assert_real(0., planted_shift_error(extractor, movie, coords, BOX_TEST, padded, out), EXACT, &
+            &'a shift and a place of the micrograph are native ones times the saved output size over the saved padded size')
+        call extractor%kill
+        call model%kill
+        call movie%kill
+        call del_file(movie_file)
+        call del_file(model_file)
+    end subroutine test_saved_sizes_replayed
+
+    ! Frames of 48 x 40 pixels of 1.2 A cropped to 36 x 28 keep three quarters of one axis and seven tenths of the
+    ! other. A wave of whole cycles comes back times the frame's dose weight at its frequency on the field's two
+    ! sides, 57.6 and 48 A, which the cropped frames' own size and sampling (57.6 and 44.8 A) do not give
+    subroutine test_frame_weights_of_the_field()
+        use simple_test_utils, only: assert_real
+        integer,               parameter   :: NATIVE(2) = [48,40], CROPPED(2) = [36,28], NFR = 4, CYCLES(2) = [5,4]
+        real,                  parameter   :: PIXEL_SIZE = 1.2, DOSE = 6.
+        class(ptcl_extractor), allocatable :: extractor
+        real,                  allocatable :: pixels(:,:,:), found(:,:,:)
+        real(dp) :: frequency, critical_dose, dw(NFR), twopi, arg, re, im, err
+        integer  :: i, j, iframe
+        write(*,'(A)') 'test_frame_weights_of_the_field'
+        allocate(extractor, pixels(NATIVE(1),NATIVE(2),1))
+        twopi = 2._dp*acos(-1._dp)
+        do j = 1,NATIVE(2)
+            do i = 1,NATIVE(1)
+                pixels(i,j,1) = real(cos(twopi*sum(real(CYCLES*[i-1,j-1],dp)/real(NATIVE,dp)) + 0.4_dp))
+            end do
+        end do
+        extractor%nframes            = NFR
+        extractor%ldim               = [NATIVE(1),NATIVE(2),1]
+        extractor%ldim_sc            = [CROPPED(1),CROPPED(2),1]
+        extractor%l_eer              = .false.
+        extractor%total_dose         = real(NFR)*DOSE
+        extractor%kv                 = 300.
+        extractor%smpd_out           = 1.6
+        extractor%mmodel%ldim_padded = NATIVE
+        extractor%mmodel%ldim_out    = CROPPED
+        extractor%mmodel%smpd_movie  = PIXEL_SIZE
+        allocate(extractor%frames(NFR))
+        do iframe = 1,NFR
+            call extractor%frames(iframe)%new(extractor%ldim, PIXEL_SIZE, wthreads=.false.)
+            call extractor%frames(iframe)%set_rmat(pixels, .false.)
+        end do
+        call extractor%prepare_frames(.true.)
+        frequency     = sqrt(sum((real(CYCLES,dp)/(real(NATIVE,dp)*real(PIXEL_SIZE,dp)))**2))
+        critical_dose = 0.245_dp*frequency**(-1.665_dp) + 2.81_dp
+        do iframe = 1,NFR
+            dw(iframe) = exp(-real(iframe-1,dp)*real(DOSE,dp)/(2._dp*critical_dose))
+        end do
+        dw  = dw/sqrt(sum(dw**2))
+        err = 0._dp
+        do iframe = 1,NFR
+            found = extractor%frames(iframe)%get_rmat()
+            re    = 0._dp
+            im    = 0._dp
+            do j = 1,CROPPED(2)
+                do i = 1,CROPPED(1)
+                    arg = twopi*sum(real(CYCLES*[i-1,j-1],dp)/real(CROPPED,dp))
+                    re  = re + real(found(i,j,1),dp)*cos(arg)
+                    im  = im + real(found(i,j,1),dp)*sin(arg)
+                end do
+            end do
+            err = max(err, abs(2._dp*sqrt(re*re + im*im)/real(product(CROPPED),dp) - dw(iframe)))
+        end do
+        call assert_true(all(shape(found) == [CROPPED(1),CROPPED(2),1]) .and. dw(1) - dw(NFR) > 0.3_dp, &
+            &'the frames are cropped, and the dose weights of the wave fall by a third of its amplitude over the frames')
+        call assert_real(0., real(err), 1.e-5, 'a frame is weighted at the frequencies of the field''s two sides in Angstrom')
+        call extractor%kill
+    end subroutine test_frame_weights_of_the_field
+
+    ! A model file that is there and cannot be read, one of version 1, stops the extraction from frames: the
+    ! fallback to the micrograph is for a model that is absent
+    subroutine test_unreadable_model_stops()
+        class(parameters), allocatable, target :: params
+        type(convention_extract) :: child
+        type(string)             :: model_file
+        integer                  :: funit, ios
+        write(*,'(A)') 'test_unreadable_model_stops'
+        allocate(params)
+        params%box       = 8
+        params%pcontrast = 'white'
+        model_file = 'tmp_particle_extractor_version_1.mmodel'
+        open(newunit=funit, file=model_file%to_char(), access='stream', form='unformatted', status='replace', action='write', iostat=ios)
+        call assert_int(0, ios, 'the version 1 fixture is written')
+        write(funit) 1, 0
+        close(funit)
+        call child%omic%new(is_ptcl=.false.)
+        call child%omic%set('mcmodel', model_file)
+        child%params => params
+        call child%start(name=string('EXTRACT_MODEL_VERSION_1'))
+        call child%await_final_status()
+        call assert_int(FORK_STATUS_FAILED, child%status(), 'extraction from frames stops on a model file of version 1')
+        call child%destroy
+        call child%omic%kill
+        call del_file(model_file)
+    end subroutine test_unreadable_model_stops
 
     subroutine assert_dose_weighting_report( extractor, applied, model_dw )
         class(ptcl_extractor), intent(in) :: extractor

@@ -1,11 +1,12 @@
-!@descr: unit tests of simple_math: the float32 exponential against double exp and compensated sums against closed forms
+!@descr: unit tests of simple_math: the float32 exponential against double exp and compensated sums against closed forms; the sizes of a movie's frames
 ! Over a million arguments drawn uniformly on [0, 80) and the edges of the range reduction, the array exponential is
 ! held to a fixed bound of units in the last place of the double exp of the same argument (not calibrated), exactly 1
 ! at 0 and exactly 0 from 80 on.
 module simple_math_tester
 use simple_test_utils
-use simple_defs, only: dp
-use simple_math, only: exp_neg_array, sum_compensated, cumsum_compensated, nsum_blocks, sum_block_range
+use simple_defs,        only: dp
+use simple_math,        only: exp_neg_array, sum_compensated, cumsum_compensated, nsum_blocks, sum_block_range
+use simple_magic_boxes, only: find_larger_efficient_size, scaled_frame_sizes
 implicit none
 private
 public :: run_all_math_tests
@@ -17,7 +18,74 @@ contains
         call test_exp_neg_array()
         call test_compensated_sums()
         call test_sum_blocks()
+        call test_frame_sizes()
     end subroutine run_all_math_tests
+
+    ! The efficient size at or above a size against the sorted products of 2, 3, 5 and 7 made here; then the sizes
+    ! of an axis for seven detectors at their scales, each padded and not, against values computed by hand
+    subroutine test_frame_sizes()
+        integer, parameter :: TOP = 13000, NCASES = 12
+        ! a detector's side, the sampling of its movie and the sampling asked for
+        integer, parameter :: NATIVE(NCASES) = [3710, 3838, 11520, 8184, 4096, 1240, 1200, 5760, 4092, 7420, 7676, 362]
+        real,    parameter :: SMPD(NCASES)   = [0.885, 0.885, 0.405, 0.405, 0.732, 1.5, 1.5, 0.83, 0.83, 0.5, 0.5, 0.72]
+        real,    parameter :: ASKED(NCASES)  = [1.3, 1.3, 1.3, 1.3, 1.3, 1.5, 1.5, 1.3, 1.3, 1.3, 1.3, 1.]
+        ! padded to an efficient size: the padded, output, work and micrograph sizes
+        integer, parameter :: PADDED(NCASES) = [3750, 3840, 11520, 8192, 4096, 1250, 1200, 5760, 4096, 7500, 7680, 378]
+        integer, parameter :: OUT(NCASES)    = [2552, 2614, 3588, 2552, 2306, 1250, 1200, 3678, 2616, 2884, 2954, 272]
+        integer, parameter :: WORK(NCASES)   = [2560, 2646, 3600, 2560, 2352, 1250, 1200, 3750, 2646, 2916, 3000, 280]
+        integer, parameter :: MIC(NCASES)    = [2524, 2612, 3588, 2548, 2306, 1240, 1200, 3678, 2612, 2852, 2952, 260]
+        ! not padded: the output size, which is the micrograph's, and the work size
+        integer, parameter :: OUT_BARE(NCASES)  = [2526, 2612, 3588, 2550, 2306, 1240, 1200, 3678, 2612, 2854, 2952, 260]
+        integer, parameter :: WORK_BARE(NCASES) = [2560, 2646, 3600, 2560, 2352, 1240, 1200, 3750, 2646, 2880, 3000, 270]
+        logical :: efficient(TOP)
+        integer :: found(3), i2, i3, i5, i7, n, next, icase
+        write(*,'(A)') 'test_frame_sizes'
+        efficient = .false.
+        i2 = 2
+        do while( i2 <= TOP )
+            i3 = i2
+            do while( i3 <= TOP )
+                i5 = i3
+                do while( i5 <= TOP )
+                    i7 = i5
+                    do while( i7 <= TOP )
+                        efficient(i7) = .true.
+                        i7 = 7*i7
+                    end do
+                    i5 = 5*i5
+                end do
+                i3 = 3*i3
+            end do
+            i2 = 2*i2
+        end do
+        next = TOP
+        do while( .not. efficient(next) )
+            next = next - 1
+        end do
+        do n = next,1,-1
+            if( efficient(n) ) next = n
+            if( find_larger_efficient_size(n) /= next )then
+                call assert_int(next, find_larger_efficient_size(n), 'the smallest even product of 2, 3, 5 and 7 at or above a size')
+                exit
+            endif
+        end do
+        call assert_int(1, n + 1, 'every size up to 12 960 has its efficient size')
+        call assert_true(all(find_larger_efficient_size([3710, 3838, 8184, 4096, 1240, 2526, 2612, 2306, 2550, 1]) == &
+            &[3750, 3840, 8192, 4096, 1250, 2560, 2646, 2352, 2560, 2]), 'the gallery''s sizes have the efficient sizes worked out by hand')
+        do icase = 1,NCASES
+            call assert_int(PADDED(icase), find_larger_efficient_size(NATIVE(icase)), 'a detector''s side is padded to its efficient size')
+            call scaled_frame_sizes(NATIVE(icase), PADDED(icase), SMPD(icase)/ASKED(icase), found(1), found(2), found(3))
+            call assert_true(all(found == [OUT(icase), WORK(icase), MIC(icase)]), 'the output, work and micrograph sizes of a padded side')
+            call scaled_frame_sizes(NATIVE(icase), NATIVE(icase), SMPD(icase)/ASKED(icase), found(1), found(2), found(3))
+            call assert_true(all(found == [OUT_BARE(icase), WORK_BARE(icase), OUT_BARE(icase)]), 'and of a side that is not padded')
+            ! the landing: the asked sampling within a pixel of the output, an efficient work size between, the native share
+            call scaled_frame_sizes(NATIVE(icase), PADDED(icase), SMPD(icase)/ASKED(icase), found(1), found(2), found(3))
+            call assert_true(abs(real(found(1)) - real(PADDED(icase))*SMPD(icase)/ASKED(icase)) <= 1. .and. found(2) >= found(1) .and. &
+                &found(2) <= PADDED(icase) .and. efficient(found(2)) .and. mod(found(3),2) == 0 .and. &
+                &found(3)*PADDED(icase) <= NATIVE(icase)*found(1) .and. (found(3)+2)*PADDED(icase) > NATIVE(icase)*found(1), &
+                &'the sizes land as their rule says')
+        end do
+    end subroutine test_frame_sizes
 
     ! The blocks of a sum cover its elements once, in order, with the same bounds for any count of elements
     ! above them: only the last block is short, and no elements make no block.

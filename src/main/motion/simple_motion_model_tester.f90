@@ -1,4 +1,4 @@
-!@descr: unit tests for geometry, binary persistence and polynomial refitting of simple_motion_model
+!@descr: unit tests for geometry, binary persistence and polynomial refitting of simple_motion_model, and the planted movie's motion read back from both of its files
 module simple_motion_model_tester
 use, intrinsic :: iso_fortran_env, only: int8, int32, int64
 use simple_core_module_api
@@ -21,6 +21,13 @@ type, extends(forked_process) :: grouped_movie
     procedure :: execute => correct_grouped_movie
 end type grouped_movie
 
+! the reading of a model's binary file, which must stop on a file of version 1
+type, extends(forked_process) :: model_reading
+    type(string) :: fname
+  contains
+    procedure :: execute => read_model_file
+end type model_reading
+
 contains
 
     subroutine run_all_motion_model_tests()
@@ -31,8 +38,50 @@ contains
         call test_binary_roundtrip_with_rejected_patch()
         call test_binary_roundtrip_without_optional_arrays()
         call test_refit_polynomial_known_coefficients()
+        call test_round_trip_files()
+        call test_version_1_refused()
         call test_nframesgrp_outside_tseries()
     end subroutine run_all_motion_model_tests
+
+    ! A file whose header says version 1 stops its reader; the same reader takes a file of this version
+    subroutine test_version_1_refused()
+        type(model_reading) :: child
+        integer             :: funit, ios, version
+        write(*,'(A)') 'test_version_1_refused'
+        do version = 1,2
+            child%fname = 'tmp_motion_model_version.mmodel'
+            if( version == 1 )then
+                open(newunit=funit, file=child%fname%to_char(), access='stream', form='unformatted', status='replace', action='write', iostat=ios)
+                if( ios /= 0 ) THROW_HARD('cannot create the version 1 fixture')
+                write(funit) 1, 0
+                call write_reference_string(funit, 'tmp_motion_model_movie.mrc')
+                call write_reference_string(funit, '')
+                call write_reference_string(funit, 'no')
+                close(funit)
+            else
+                call write_reference_binary(child%fname, .true., .true., 'no')
+            endif
+            call child%start(name=string('MODEL_VERSION_'//int2str(version)))
+            call child%await_final_status()
+            if( version == 1 )then
+                call assert_int(FORK_STATUS_FAILED, child%status(), 'a motion model file of version 1 stops its reader')
+            else
+                call assert_true(child%status() /= FORK_STATUS_FAILED, 'and the reader takes a file of this version')
+            endif
+            call child%destroy
+            call del_file(child%fname)
+        end do
+    end subroutine test_version_1_refused
+
+    subroutine read_model_file( self, cline )
+        class(model_reading), intent(inout) :: self
+        class(cmdline),       intent(inout) :: cline
+        class(motion_model), allocatable         :: model
+        class(parameters),   allocatable, target :: params
+        allocate(model, params)
+        call model%read(self%fname, params)
+        call model%kill
+    end subroutine read_model_file
 
     ! nframesgrp groups the frames of a time series: elsewhere the grouped movie would be recorded as the movie
     subroutine test_nframesgrp_outside_tseries()
@@ -82,7 +131,7 @@ contains
         call assert_char('no', model%flipgain, 'motion model gain flipping defaults to no')
         do imode = 1,size(FLIP_MODES)
             params%flipgain = FLIP_MODES(imode)
-            call model%new(params, movie, [6,4], 1.5, 1, [6,4], 1.5, 1, 1, 300., 1., 0, gain=gain)
+            call model%new(params, movie, [6,4], 1.5, 1, [6,4], [6,4], [6,4], [6,4], 1.5, 1, 1, 300., 1., 0, gain=gain)
             call assert_char(EXPECTED_MODES(imode), model%flipgain,&
                 &'constructor stores the gain flipping mode in uppercase')
             params%flipgain = FLIP_MODES(mod(imode,size(FLIP_MODES))+1)
@@ -116,7 +165,7 @@ contains
         type(string)              :: movie, binfile, starfile
         real(dp)                  :: value
         real                      :: smpd_decoded
-        integer                   :: icase, funit, ios, ivalue, iobject, ldim_decoded(2)
+        integer                   :: icase, funit, ios, ivalue, iobject, ldim_decoded(2), output(2)
         logical                   :: ok
         write(*,'(A)') 'test_movie_geometry'
         allocate(model, reread, params)
@@ -141,15 +190,17 @@ contains
             if( ios /= 0 ) THROW_HARD('cannot create motion model geometry fixture')
             close(funit)
             params%eer_upsampling = MODES(icase)
-            call model%new(params, movie, INPUT_DIMS, PHYSICAL_SMPD, 2, [OUTPUT_X(icase),OUTPUT_Y(icase)], OUTPUT_SMPD(icase), 2, 1, 300., 1., 1)
+            output = [OUTPUT_X(icase),OUTPUT_Y(icase)]
+            call model%new(params, movie, INPUT_DIMS, PHYSICAL_SMPD, 2, [MOVIE_X(icase),MOVIE_Y(icase)], output, output, output, &
+                &OUTPUT_SMPD(icase), 2, 1, 300., 1., 1)
             call assert_true(model%eer .eqv. (icase < 4), 'only EER movie geometry uses the upsampling mode')
             call assert_true(all(model%ldim_movie == [MOVIE_X(icase),MOVIE_Y(icase)]),&
                 &'constructor stores decoded dimensions after exactly one EER conversion')
             call assert_real(MOVIE_SMPD(icase), model%smpd_movie, 0., 'constructor stores decoded movie sampling')
-            call assert_true(all(model%ldim == [OUTPUT_X(icase),OUTPUT_Y(icase)]),&
-                &'scaled dimensions are those of the aligned frames')
-            call assert_real(OUTPUT_SMPD(icase), model%smpd, 0., 'scaled sampling is that of the aligned frames')
-            call assert_real(BINNING(icase), model%binning, 0., 'binning is relative to the decoded movie grid')
+            call assert_true(all(model%ldim_out == output) .and. all(model%ldim_mic == output) .and. all(model%ldim_work == output),&
+                &'the output, micrograph and work sizes are those the correction gave')
+            call assert_true(all(model%ldim_padded == [MOVIE_X(icase),MOVIE_Y(icase)]), 'and the padded size, on the decoded grid')
+            call assert_real(OUTPUT_SMPD(icase), model%smpd, 0., 'the sampling is the micrograph''s nominal one')
             call model%set_drift_offsets([0.,1.], [0.,-0.5])
             call model%write(starfile, binfile, .false.)
             params%eer_upsampling = 1
@@ -157,7 +208,9 @@ contains
             call assert_true(all(reread%ldim_movie == [MOVIE_X(icase),MOVIE_Y(icase)]),&
                 &'binary reading does not upsample saved movie dimensions again')
             call assert_real(MOVIE_SMPD(icase), reread%smpd_movie, 0., 'binary reading preserves decoded sampling')
-            call assert_real(BINNING(icase), reread%binning, 0., 'binary reading preserves decoded-grid binning')
+            call assert_true(all(reread%ldim_padded == [MOVIE_X(icase),MOVIE_Y(icase)]) .and. all(reread%ldim_out == output) .and. &
+                &all(reread%ldim_mic == output) .and. all(reread%ldim_work == output), 'binary reading preserves the four sizes')
+            call assert_real(OUTPUT_SMPD(icase), reread%smpd, 0., 'binary reading preserves the nominal sampling')
             call assert_int(MODES(icase), reread%eer_upsampling, 'binary reading preserves the saved EER mode')
             call starfile_table__new(table)
             call starfile_table__read(table, starfile, 'general')
@@ -173,8 +226,8 @@ contains
             call assert_true(ok, 'STAR stores decoded movie sampling')
             if( ok ) call assert_double(real(MOVIE_SMPD(icase),dp), value, 'STAR sampling matches its decoded dimensions')
             ok = starfile_table__getValue_double(table, EMDL_MICROGRAPH_BINNING, value)
-            call assert_true(ok, 'STAR stores decoded-grid binning')
-            if( ok ) call assert_double(real(BINNING(icase),dp), value, 'STAR binning retains its decoded-grid meaning')
+            call assert_true(ok, 'STAR stores a binning')
+            if( ok ) call assert_double(real(BINNING(icase),dp), value, 'STAR binning is the nominal sampling over the decoded one')
             call starfile_table__delete(table)
             call starfile_table__new(table)
             call starfile_table__read(table, starfile, 'global_shift')
@@ -183,7 +236,7 @@ contains
             call assert_true(iobject >= 0, 'geometry STAR output contains the second frame')
             ok = starfile_table__getValue_double(table, EMDL_MICROGRAPH_SHIFT_X, value)
             call assert_true(ok, 'STAR stores the second frame drift')
-            if( ok ) call assert_double(real(BINNING(icase),dp), value, 'STAR drift remains in decoded movie pixels')
+            if( ok ) call assert_double(1._dp, value, 'STAR drift is the model''s native drift as it is, whatever the binning')
             call starfile_table__delete(table)
             call model%kill()
             call reread%kill()
@@ -216,7 +269,7 @@ contains
             &-2,  5, -3,   4, -1,  2,   7, -4,  1, &
             &-6,  2,  3,   3, -5,  2,  -1,  4, -2], [3,6]) / 1024.0_dp
         model%nframes = NFRAMES_TEST
-        model%ldim = [129,97] ! non-square dimensions catch an X/Y normalization mix-up
+        model%ldim_movie = [129,97] ! non-square dimensions catch an X/Y normalization mix-up
         model%nx_patch = NGRID
         model%ny_patch = NGRID
         model%npatch = NGRID*NGRID
@@ -226,7 +279,7 @@ contains
         model%exists = .true.
         do j = 1,NGRID
             do i = 1,NGRID
-                model%patch_coords(i,j,:) = real(1.0_dp + (GRID([i,j])+0.5_dp)*real(model%ldim-1,dp))
+                model%patch_coords(i,j,:) = real(1.0_dp + (GRID([i,j])+0.5_dp)*real(model%ldim_movie-1,dp))
                 spatial = [1.0_dp, GRID(i), GRID(i)**2, GRID(j), GRID(j)**2, GRID(i)*GRID(j)]
                 do iframe = 1,NFRAMES_TEST
                     tau = real(iframe-1,dp)
@@ -281,6 +334,149 @@ contains
         call assert_real(real(2.0_dp*expected_rmsd), model%rmsd_fit(2), RMSD_TOL, 'Y fit RMSD matches the known residual')
         call model%kill()
     end subroutine test_refit_polynomial_known_coefficients
+
+    ! The planted movie's motion in native pixels, as its correction hands it over, read back from both files:
+    ! from the binary file as it is, with centres and bounds that are no whole pixels; from the STAR file the
+    ! drift from the first frame and the polynomial over the native field, with a binning applied to no number
+    subroutine test_round_trip_files()
+        use simple_motion_correct_utils, only: apply_patch_poly, pix2polycoords
+        use simple_test_motion_fixture,  only: planted_movie
+        use simple_starfile_wrappers,    only: starfile_table_type, starfile_table__new, starfile_table__delete,&
+            &starfile_table__read, starfile_table__firstobject, starfile_table__nextobject, starfile_table__getValue_double,&
+            &EMDL_MICROGRAPH_SHIFT_X, EMDL_MICROGRAPH_SHIFT_Y, EMDL_MICROGRAPH_MOTION_COEFF, EMDL_MICROGRAPH_BINNING
+        integer, parameter :: NPATCH(2) = [3,3]
+        ! a native pixel, for what goes through single precision and a fit in double
+        real, parameter :: EXACT = 1.e-4, RMSD(2) = [0.03125, 0.0703125]
+        ! The STAR file's text holds six decimals of a coefficient: half a unit of the last in each of the
+        ! 18, times a monomial of at most 1, 1/2 or 1/4 and a power of seven frames up to the cube
+        real,                parameter           :: STAR_TEXT = 5.e-7 * 2.75 * 399.
+        class(motion_model), allocatable         :: model, reread
+        class(parameters),   allocatable, target :: params
+        real,                allocatable         :: drift(:,:), local_x(:,:,:), local_y(:,:,:), coords(:,:,:), bounds(:,:,:,:)
+        type(planted_movie)       :: movie
+        type(starfile_table_type) :: table
+        type(string)              :: movie_file, binfile, starfile
+        real(dp)                  :: extent(2), place(2), d(2), first(2), found(2), star_drift(2), star_coeffs(36), binning, t
+        real                      :: err(2), nominal
+        integer                   :: ldim(2), padded(2), work(2), out(2), mic(2), nframes, fixed, iframe, i, j, funit, ios, iobject
+        logical                   :: ok, ok_too
+        write(*,'(A)') 'test_round_trip_files'
+        allocate(model, reread, params)
+        call movie%new
+        ldim    = movie%get_ldim()
+        ! four sizes that all differ, so that none can stand for another
+        call movie%get_sizes(padded, work, out, mic)
+        nframes = movie%get_nframes()
+        fixed   = movie%get_fixed_frame()
+        extent  = real(ldim-1,dp)
+        nominal = 1./movie%get_scale()
+        params%fraction_dose_target = 0.
+        params%total_dose           = 0.
+        params%eer_upsampling       = 1
+        movie_file = 'tmp_motion_model_round_trip.mrc'
+        binfile    = 'tmp_motion_model_round_trip.mmodel'
+        starfile   = 'tmp_motion_model_round_trip.star'
+        ! Constructor metadata only: nothing reads this placeholder.
+        open(newunit=funit, file=movie_file%to_char(), status='replace', action='write', iostat=ios)
+        if( ios /= 0 ) THROW_HARD('cannot create the round-trip movie placeholder')
+        close(funit)
+        call model%new(params, movie_file, ldim, 1., nframes, padded, work, out, mic, nominal, nframes, fixed, 300., 0., 0)
+        call model%add_patches(NPATCH(1), NPATCH(2))
+        allocate(drift(nframes,2), local_x(nframes,NPATCH(1),NPATCH(2)), local_y(nframes,NPATCH(1),NPATCH(2)), &
+            &coords(NPATCH(1),NPATCH(2),2), bounds(NPATCH(1),NPATCH(2),2,2))
+        do j = 1,NPATCH(2)
+            do i = 1,NPATCH(1)
+                ! centres at a sixth, a half and five sixths of the field: no whole pixels
+                coords(i,j,:)   = real(1._dp + real(2*[i,j]-1,dp)/6._dp*extent)
+                bounds(i,j,:,1) = coords(i,j,:) - 60.25
+                bounds(i,j,:,2) = coords(i,j,:) + 60.25
+            end do
+        end do
+        do iframe = 1,nframes
+            drift(iframe,:) = real(movie%drift(iframe))
+            do j = 1,NPATCH(2)
+                do i = 1,NPATCH(1)
+                    ! a patch's offsets are those of its centre, from the first frame
+                    place = real(coords(i,j,:),dp)
+                    d     = movie%local(place(1), place(2), iframe) - movie%local(place(1), place(2), 1)
+                    local_x(iframe,i,j) = real(d(1))
+                    local_y(iframe,i,j) = real(d(2))
+                end do
+            end do
+        end do
+        call model%set_patch_geometry(coords, bounds)
+        call model%set_drift_offsets(drift(:,1), drift(:,2))
+        call model%set_local_offsets(local_x, local_y)
+        call model%refit_polynomial(1)
+        call model%set_fit_rmsd(RMSD)
+        call model%write(starfile, binfile, .true.)
+        call reread%read(binfile, params)
+        call assert_int(fixed, reread%fixed_frame, 'the binary file keeps the fixed frame')
+        call assert_true(reread%patch_accepted .and. all(reread%ldim_movie == ldim) .and. all(reread%ldim_padded == padded) .and. &
+            &all(reread%ldim_out == out) .and. all(reread%ldim_mic == mic) .and. all(reread%ldim_work == work), &
+            &'and the acceptance of the patch model and each of the five sizes, none of which is another''s')
+        call assert_real(nominal, reread%smpd, 0., 'and the micrograph''s nominal sampling')
+        call assert_true(all(reread%patch_coords == coords) .and. all(reread%patch_bounds == bounds) .and. any(coords /= anint(coords)), &
+            &'and the patches'' centres and bounds as the positions they are, no whole pixels')
+        call assert_true(all(reread%rmsd_fit == RMSD), 'and the fit''s residual of each axis')
+        call assert_true(all(reread%drift_offsets_x == drift(:,1)) .and. all(reread%drift_offsets_y == drift(:,2)) .and. &
+            &all(reread%local_offsets_x == local_x) .and. all(reread%local_offsets_y == local_y), &
+            &'and the drift and the local offsets in native pixels, the bits it was given')
+        ! the STAR file's tables
+        call starfile_table__new(table)
+        call starfile_table__read(table, starfile, 'general')
+        iobject = int(starfile_table__firstobject(table))
+        ok      = starfile_table__getValue_double(table, EMDL_MICROGRAPH_BINNING, binning)
+        call assert_true(ok .and. iobject >= 0, 'the STAR file holds a binning')
+        call assert_real(nominal, real(binning), 1.e-5, 'which is the nominal sampling over the native one')
+        call starfile_table__delete(table)
+        call starfile_table__new(table)
+        call starfile_table__read(table, starfile, 'local_motion_model')
+        iobject = int(starfile_table__firstobject(table))
+        do i = 1,36
+            ok = starfile_table__getValue_double(table, EMDL_MICROGRAPH_MOTION_COEFF, star_coeffs(i))
+            call assert_true(ok .and. iobject >= 0, 'the STAR file holds 36 coefficients of local motion')
+            iobject = int(starfile_table__nextobject(table))
+        end do
+        call starfile_table__delete(table)
+        call starfile_table__new(table)
+        call starfile_table__read(table, starfile, 'global_shift')
+        iobject = int(starfile_table__firstobject(table))
+        call reread%refit_polynomial(fixed)
+        err = 0.
+        do iframe = 1,nframes
+            ok     = starfile_table__getValue_double(table, EMDL_MICROGRAPH_SHIFT_X, star_drift(1))
+            ok_too = starfile_table__getValue_double(table, EMDL_MICROGRAPH_SHIFT_Y, star_drift(2))
+            call assert_true(ok .and. ok_too .and. iobject >= 0, 'the STAR file holds a drift for every frame')
+            iobject = int(starfile_table__nextobject(table))
+            d = movie%drift(iframe) - movie%drift(1)
+            call assert_real(0., real(maxval(abs(star_drift - d))), EXACT, 'the STAR file holds the planted native drift from the first frame, on both axes')
+            do j = 1,4
+                do i = 1,5
+                    place = 1._dp + real([(i-1)*(ldim(1)-1)/4, (j-1)*(ldim(2)-1)/3],dp)
+                    d     = movie%local(place(1), place(2), iframe)
+                    first = movie%local(place(1), place(2), 1)
+                    t     = real(iframe - fixed,dp)
+                    found(1) = real(apply_patch_poly(reread%model_coeffs_x, pix2polycoords(place(1), extent(1)), pix2polycoords(place(2), extent(2)), t),dp)
+                    found(2) = real(apply_patch_poly(reread%model_coeffs_y, pix2polycoords(place(1), extent(1)), pix2polycoords(place(2), extent(2)), t),dp)
+                    err(1)   = max(err(1), real(maxval(abs(found - d))))
+                    t        = real(iframe - 1,dp)
+                    found(1) = real(apply_patch_poly(star_coeffs(1:18), pix2polycoords(place(1), extent(1)), pix2polycoords(place(2), extent(2)), t),dp)
+                    found(2) = real(apply_patch_poly(star_coeffs(19:36), pix2polycoords(place(1), extent(1)), pix2polycoords(place(2), extent(2)), t),dp)
+                    err(2)   = max(err(2), real(maxval(abs(found - (d - first)))))
+                end do
+            end do
+        end do
+        call starfile_table__delete(table)
+        call assert_real(0., err(1), EXACT, 'the binary file''s offsets refit over the native field to the planted local motion from the fixed frame')
+        call assert_real(0., err(2), EXACT + STAR_TEXT, 'the STAR file''s polynomial over the native field is the planted local motion from the first frame')
+        call model%kill
+        call reread%kill
+        call movie%kill
+        call del_file(movie_file)
+        call del_file(binfile)
+        call del_file(starfile)
+    end subroutine test_round_trip_files
 
     subroutine test_binary_roundtrip_with_optional_arrays()
         write(*,'(A)') 'test_binary_roundtrip_with_optional_arrays'
@@ -355,27 +551,29 @@ contains
         type(string),     intent(in) :: fname
         logical,          intent(in) :: with_optional_arrays, patch_accepted
         character(len=*), intent(in) :: flipgain
-        integer,          allocatable :: patch_bounds(:,:,:,:), outlier_coords(:,:)
+        integer,          allocatable :: outlier_coords(:,:)
         real,             allocatable :: drift_x(:), drift_y(:), frameweights(:)
-        real,             allocatable :: patch_coords(:,:,:), local_x(:,:,:), local_y(:,:,:)
+        real,             allocatable :: patch_bounds(:,:,:,:), patch_coords(:,:,:), local_x(:,:,:), local_y(:,:,:)
         character(len=:), allocatable :: gain
         integer(int8) :: flag
         integer       :: funit, ios, i, noutliers
         integer       :: file_version, model_version
-        integer       :: ldim_movie(2), ldim(2), ldim_patch(2)
+        integer       :: ldim_movie(2), ldim_padded(2), ldim_out(2), ldim_mic(2), ldim_work(2)
         integer       :: nframes, total_nframes, npatch, nx_patch, ny_patch
         integer       :: fixed_frame, eer_fraction, eer_upsampling
-        real          :: smpd_movie, smpd, binning
+        real          :: smpd_movie, smpd
         real          :: voltage, dose_per_frame, target_dose_per_frame
         real          :: total_dose, accumulated_dose, rmsd_fit(2)
         real(dp)      :: coeffs_x(18), coeffs_y(18)
-        file_version         = 1
+        file_version         = 2
         model_version        = 0
         smpd_movie           = 1.5
         ldim_movie           = [9, 7]
-        smpd                 = 1.5
-        ldim                 = [9, 7]
-        binning              = 1.0
+        ldim_padded          = [10, 8]
+        ldim_out             = [8, 6]
+        ldim_mic             = [6, 6]
+        ldim_work            = [8, 8]
+        smpd                 = 1.75
         nframes              = 3
         total_nframes        = 4
         voltage              = 300.0
@@ -387,7 +585,6 @@ contains
         fixed_frame          = 2
         eer_fraction         = 0
         eer_upsampling       = 1
-        ldim_patch           = [4, 4]
         allocate(drift_x(nframes), drift_y(nframes), frameweights(nframes))
         drift_x              = [0.0, 0.25, -0.5]
         drift_y              = [0.0, -0.75, 0.125]
@@ -404,7 +601,7 @@ contains
             allocate(patch_coords(nx_patch,ny_patch,2))
             allocate(local_x(nframes,nx_patch,ny_patch), local_y(nframes,nx_patch,ny_patch))
             allocate(outlier_coords(2,noutliers))
-            patch_bounds  = reshape([(i, i=1,size(patch_bounds))], shape(patch_bounds))
+            patch_bounds  = reshape([(real(i) / 4.0, i=1,size(patch_bounds))], shape(patch_bounds))
             patch_coords  = reshape([(real(i) / 10.0, i=1,size(patch_coords))], shape(patch_coords))
             local_x       = reshape([(real(i) / 20.0, i=1,size(local_x))], shape(local_x))
             local_y       = -local_x
@@ -423,7 +620,7 @@ contains
         call write_reference_string(funit, 'tmp_motion_model_movie.mrc')
         call write_reference_string(funit, gain)
         call write_reference_string(funit, trim(flipgain))
-        write(funit) smpd_movie, ldim_movie, smpd, ldim, binning
+        write(funit) smpd_movie, ldim_movie, ldim_padded, ldim_out, ldim_mic, ldim_work, smpd
         write(funit) nframes, total_nframes
         write(funit) voltage, dose_per_frame, target_dose_per_frame, total_dose, accumulated_dose
         write(funit) rmsd_fit, fixed_frame
@@ -436,7 +633,7 @@ contains
         write(funit) eer_fraction, eer_upsampling
         write(funit) drift_x, drift_y
         write(funit) frameweights
-        write(funit) npatch, nx_patch, ny_patch, ldim_patch
+        write(funit) npatch, nx_patch, ny_patch
         if( with_optional_arrays )then
             write(funit) patch_bounds, patch_coords
             write(funit) coeffs_x, coeffs_y

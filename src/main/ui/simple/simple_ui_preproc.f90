@@ -150,6 +150,11 @@ contains
         call extract%add_input(UI_PARM, backgr_subtr, group="extract", &
             &visibility=UI_VIS_ADVANCED)
         call extract%add_input(UI_PARM, wfloat16, group="extract", visibility=UI_VIS_ADVANCED)
+        call extract%add_input(UI_PARM, 'mov_sampling', 'multi', 'Sampling of particles from the movies', &
+            &'With extractfrommov=yes: particles at the sampling of the micrograph or at the native one of the movie, &
+            &in a box of the same extent(micrograph|native){micrograph}', &
+            &'(micrograph|native){micrograph}', .false., 'micrograph', group="extract", visibility=UI_VIS_DEVELOPER, &
+            &choices=ui_choices([character(len=10) :: 'micrograph', 'native']))
         ! <no additional inputs>
         ! <empty>
         ! search controls
@@ -625,6 +630,12 @@ contains
             &'Dose curve written by dose_filter3D, read with dose_weighting=measured', &
             &'e.g. dose_series_curve.txt', .false., '', group="reextract", visibility=UI_VIS_ADVANCED, &
             &activation=ui_activation_equals_any('dose_weighting', [character(len=8) :: 'measured']))
+        call reextract%add_input(UI_PARM, 'mov_sampling', 'multi', 'Sampling of particles from the movies', &
+            &'With extractfrommov=yes: particles at the sampling of the micrograph or at the native one of the movie, &
+            &in a box of the same extent(micrograph|native){micrograph}', &
+            &'(micrograph|native){micrograph}', .false., 'micrograph', group="reextract", visibility=UI_VIS_DEVELOPER, &
+            &activation=ui_activation_equals_any('extractfrommov', [character(len=3) :: 'yes']), &
+            &choices=ui_choices([character(len=10) :: 'micrograph', 'native']))
         ! <no additional inputs>
         ! <empty>
         ! search controls

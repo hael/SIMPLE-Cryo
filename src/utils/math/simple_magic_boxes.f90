@@ -1,11 +1,13 @@
 !@descr: box sizes optimised for FFTW perfomance
 module simple_magic_boxes
-use simple_math,  only: find, round2even
-use simple_error, only: simple_exception
+use, intrinsic :: iso_fortran_env, only: int64
+use simple_math,                   only: find, round2even
+use simple_error,                  only: simple_exception
 use simple_defs
 implicit none
 
 public :: find_larger_magic_box, find_magic_box, magic_pftsz
+public :: find_larger_efficient_size, scaled_frame_sizes
 public :: cropped_mask_radius
 public :: print_magic_box_range, find_magic_boxes4scale, autoscale
 private
@@ -60,6 +62,38 @@ contains
         msk_crop      = cropped_mask_radius(msk,box,box_crop)
         magic_pftsz_crop = magic_pftsz_msk(msk_crop)
     end function magic_pftsz_crop
+
+    ! The smallest even size at or above n whose only prime factors are 2, 3, 5 and 7: a size at which a transform
+    ! of a frame is fast. It is searched, not looked up: the table of boxes admits other factors and ends
+    elemental function find_larger_efficient_size( n ) result( best )
+        integer, intent(in) :: n
+        integer :: best, rest, factor
+        best = max(2, n + mod(n,2))
+        do
+            rest = best
+            do factor = 2,7
+                if( factor == 4 .or. factor == 6 ) cycle
+                do while( mod(rest,factor) == 0 )
+                    rest = rest/factor
+                end do
+            end do
+            if( rest == 1 ) exit
+            best = best + 2
+        end do
+    end function find_larger_efficient_size
+
+    ! An axis of a movie's frames in motion correction. out, of a sum's spectrum, is the even size nearest padded
+    ! times scale; work, of the frames, the smallest efficient size from out to padded, and padded where there is
+    ! none; mic, of the micrograph, the even floor of the native frame's share of out
+    elemental subroutine scaled_frame_sizes( native, padded, scale, out, work, mic )
+        integer, intent(in)  :: native, padded
+        real,    intent(in)  :: scale
+        integer, intent(out) :: out, work, mic
+        out  = min(padded, round2even(real(padded)*scale))
+        work = find_larger_efficient_size(out)
+        if( work > padded ) work = padded
+        mic  = 2*int((int(native,int64)*int(out,int64))/(2_int64*int(padded,int64)))
+    end subroutine scaled_frame_sizes
 
     elemental function find_larger_magic_box( trial_box ) result( best_box )
         integer, intent(in) :: trial_box

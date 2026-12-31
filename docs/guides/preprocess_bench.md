@@ -53,11 +53,22 @@ before emitting CSV. Use movie rows to distinguish first-movie setup from later 
   one patch. A row on the bound used all its iterations, and a solve on the bound all
   its rounds, without meeting the stop. These counts should be equal in two runs of a
   list and at two thread counts.
-- `native_transforms` and `scaled_transforms` count the full-frame Fourier transforms
-  of a list at the movie's size and at the scaled size. A movie takes one transform a
-  frame at its own size. `frames_a_batch` is the smallest number of frames that were
-  reduced to the scaled size together. The reader refuses a record whose transforms at
-  the movie's size differ from its frames.
+- A movie is corrected on four grids, and the columns `padded`, `work`, `output` and
+  `micrograph` give their sizes: the frames as they are transformed, the smaller grid
+  on which they are aligned, weighted and warped, the grid of the sums at the sampling
+  that was asked for, and the micrograph that is written. A list whose movies differ
+  in a size shows `mixed`. `padded_transforms`, `work_transforms` and
+  `output_transforms` count the full-frame Fourier transforms of a list at the first
+  three sizes. A movie takes one transform a frame at the padded size, and each sum
+  takes one inverse at the output size. A sum of frames warped by the patch model
+  takes none where the work size is the output size: it is delivered as it was
+  warped. `frames_a_batch` is the smallest number of frames that were reduced to the
+  work size together. The reader refuses a record whose transforms at the padded
+  size differ from its frames, whose sums took fewer inverses than they must, whose
+  work size lies outside the range from the output size to the padded size, or
+  whose micrograph is not the grid of the CTF fit.
+- Logs of builds that corrected a movie on one scaled grid have `native_transforms`
+  and `scaled_transforms` instead, and the four size columns are blank.
 - Logs written before a count existed leave its column blank.
 - Optional device columns report recorded calls, transfers, waits and peaks when
   present. A blank is an unmeasured value. Wait time overlaps the stage timers.
@@ -103,13 +114,37 @@ preprocess_compare.py reference/2_preprocess candidate/2_preprocess > difference
 preprocess_compare.py --identity reference/2_preprocess repeat/2_preprocess > repeat.csv
 ```
 
-The comparison expects matching movie and gain paths, identical movie order, the little-endian motion file
-version 1 with model version 0, and float32 integrated MRC images. It checks the
-stored polynomial against a fit referenced to the first frame, then refits the offsets
-at the motion model's fixed frame. `raw_patch_px` reports the largest local offset
-difference on matching accepted grids. `local_px` measures the fitted displacement
-difference on a 5 by 5 grid over all frames. A rejected local fit contributes no local
-motion. The refit residual columns report differences between independent estimates.
+The comparison expects matching movie and gain paths, identical movie order, a little-endian motion file
+of version 1 or 2 with model version 0, and float32 integrated MRC images. The two runs must agree on what was
+acquired and asked for: the movie's size, sampling, frames and dose, and the sampling, voltage, aberration
+and amplitude contrast the CTF was fitted with. They may differ in how the movie was represented while it
+was corrected, such as the size of the scaled frames and the version of the motion file.
+
+The two versions of the motion file hold the same motion in different ways, and the comparison reads each
+in its own. A file of version 1 holds pixels of the scaled frames and a polynomial over the scaled array.
+A file of version 2 holds pixels of the native frame and a polynomial over the native field, with the sizes
+of its correction: the padded frame, the output of the crop and the delivered micrograph. Its micrograph's
+pixel is the native one times the padded size over the output size, on each axis. A build of SIMPLE reads
+one version only, so a file from an older build is compared here and not reused there.
+
+The comparison checks the stored polynomial against a fit referenced to the first frame, then refits the
+offsets at the motion model's fixed frame. `raw_patch_px` reports the largest local offset
+difference on matching accepted grids, which are grids with the same number of patches. `local_px`
+measures the fitted displacement difference on a 5 by 5 grid over all frames. A rejected local fit
+contributes no local motion. The refit residual columns report differences between independent estimates.
+
+Two runs may hold the same motion in different pixels, so every shift is compared as a physical
+displacement at a common place. The 5 by 5 grid is laid over the movie's own field, from the first
+native pixel to the last, and each run's polynomial is evaluated at those places in its own coordinates.
+A shift is converted to Angstrom with the pixel size of the grid it was stored on, one axis at a time,
+and divided by the micrograph's nominal sampling, the one its CTF document holds. The columns ending in
+`_px` are therefore in nominal micrograph pixels whatever grid a run worked on, and the floors below keep
+their meaning.
+
+`drift_px` is the largest difference of the whole-frame shifts over the frames that have a weight in at
+least one of the two runs. A frame whose weight is zero in both enters no sum, so its shift judges nothing:
+the largest difference over such frames is written apart as `drift_idle_px`, which reads `n/a` when every
+frame has a weight. The other columns of a frame's motion are taken over all frames.
 
 The mean defocus and the defoci of the patch polynomial use microns. Astigmatism is
 compared as the difference of the two defoci times the cosine and the sine of twice
@@ -121,6 +156,30 @@ columns ending in `rms_px` give the RMS of a shift difference beside its largest
 `intg_rms` is the RMS pixel difference over the standard deviation of the first
 run's micrograph, and `intg_max` is the largest pixel difference in the micrograph's
 own units. Inspect both. A small RMS can hide a single large edge error.
+
+### Micrographs of two sizes
+
+Two runs can deliver micrographs of slightly different sizes and pixel sizes for one movie. Their pixels
+cannot be paired, so `intg_rms` and `intg_max` read `n/a`, and the two are compared on one physical
+lattice instead. The first sample of both micrographs is the same place. Over the field the two have in
+common, each micrograph is averaged by area onto square cells of 8 nominal pixels. The cells within 4
+cells of the border of that field, 32 nominal pixels, form the edge, and the others the interior. Each
+region gives six numbers, in the columns ending in `_in` and `_edge`:
+
+- `intg_mean` is the difference of the two means over the first run's standard deviation on the lattice.
+- `intg_norm` is the ratio of the two standard deviations less one.
+- `intg_lag1x`, `intg_lag2x`, `intg_lag1y` and `intg_lag2y` are the differences of the correlation of a
+  cell with its first and its second neighbour along each axis.
+
+A wrong mean or scale shows in the first two numbers, a smoothed or sharpened sum in the correlations,
+and a fault that only touches the border, such as a margin left in a sum, in the edge alone. The numbers
+are computed for micrographs of one size too, where they are listed beside `intg_rms`.
+
+Averaging by area is not an exact resampling. How much of the finest detail a cell keeps depends on
+where its borders fall between the pixels, so two samplings of the same image differ a little in these
+numbers. The floors of the table below allow for that. The lattice does not compare the two micrographs
+place by place and says nothing about their finest detail. A shifted sum or a loss near the highest
+frequencies needs another control.
 
 A change in patch decisions returns status 1. With `--identity`, changes to the model,
 STAR, integrated image, CTF document, CTF diagnostic or thumbnail also return 1.
@@ -160,13 +219,16 @@ may differ by. Above the cap a tolerance says little.
 
 | Fields | Floor | Cap |
 | --- | --- | --- |
-| `drift_px`, `local_px`, `export_px`, `total_px` with their RMS columns, `raw_patch_px` | 0.05 | 0.2 |
+| `drift_px`, `local_px`, `export_px`, `total_px` with their RMS columns, `raw_patch_px`, in nominal pixels | 0.05 | 0.2 |
 | `mean_um`, `astig_cos_um`, `astig_sin_um`, `major_grid_um`, `minor_grid_um` | 0.001 | 0.02 |
 | `phase_rad` | 0.05 | 0.5 |
 | `weights` | 0.05 | 0.5 |
 | `intg_rms` | 0.13 | 0.5 |
 | `ctfres` | 1 | 3 |
 | `ctfcc`, `icefrac` | 0.01 | 0.1 |
+| `intg_mean_in`, `intg_mean_edge` | 0.0005 | 0.01 |
+| `intg_norm_in`, `intg_norm_edge` | 0.006 | 0.05 |
+| `intg_lag1x`, `intg_lag2x`, `intg_lag1y`, `intg_lag2y`, each with `_in` and `_edge` | 0.013 | 0.1 |
 
 `--within` writes one row for each movie and field. The tolerance of a field is the
 larger of its floor and twice the movie's spread. It is written beside the value and
@@ -176,14 +238,30 @@ to. The status is 1 when a field is outside its tolerance, when the candidate's 
 decision is not one the baseline holds, when the baseline lacks the movie or the
 field's spread, and when a movie of the baseline is not in the runs. A baseline
 written with other floors or caps than the table's is refused as an incompatible
-input. `intg_max` is listed for each movie and judges nothing.
+input. `intg_max` is listed for each movie and judges nothing, and so is `drift_idle_px`
+for a movie that has frames without a weight.
 
-Two fields are read in their own way. `ctfres` is held in one direction: the candidate
+Both runs fit the CTF at the sampling that was asked for, while the pixel of a micrograph
+is the native one times the padded size over the output size along each axis. Two runs
+that correct a movie at different sizes can therefore deliver micrographs whose pixels
+differ a little, and the defocus fitted along an axis follows the square of the pixel.
+For two such micrographs the tolerance of the five fields in microns is widened by twice
+the base run's mean defocus times the sum of the two axes' relative pixel differences.
+The amount is written in the column `allowance`, which is empty for two micrographs of
+one pitch: nothing changes for them.
+
+Some fields are read in their own way. `ctfres` is held in one direction: the candidate
 may not be poorer than the baseline's poorest value by more than the tolerance, and a
 gain always passes. `raw_patch_px` reads `n/a` when the candidate took a patch grid
 that the baseline holds but the base run did not take. The patches of two grids
 cannot be paired, so the shifts on the comparison's own 5 by 5 grid, the drift, the
-weights and the micrograph judge that movie.
+weights and the micrograph judge that movie. A patch decision is whether the local model
+was accepted, the number of patches along each axis and the number searched. The size of
+a patch in pixels follows from the grid a run worked on and is not part of it.
+
+The micrograph is judged by `intg_rms` when the two runs deliver one size, and the fields
+on the lattice are then written with the verdict `reported`. When the sizes differ,
+`intg_rms` reads `n/a` and the fields on the lattice are held to their tolerances.
 
 ## Isolate transform cost
 

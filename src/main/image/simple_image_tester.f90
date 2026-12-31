@@ -646,11 +646,13 @@ contains
 
     ! Closed-form weights pin the legacy GG branch and the normalized CryoSPARC curve.
     subroutine test_dose_weighing_modes()
-        integer,          parameter :: NFRAMES                  = 5
-        integer,          parameter :: NVOLTAGES                = 3
-        integer,          parameter :: LDIM(3)                  = [8,6,1]
-        integer,          parameter :: FRANGE(2)                = [2,4]
-        real,             parameter :: PIXEL_SIZE               = 1.25
+        integer, parameter :: NFRAMES    = 5
+        integer, parameter :: NVOLTAGES  = 3
+        integer, parameter :: LDIM(3)    = [8,6,1]
+        integer, parameter :: FRANGE(2)  = [2,4]
+        real,    parameter :: PIXEL_SIZE = 1.25
+        ! the field's two sides in A: the second is not the frames' size times their sampling
+        real,             parameter :: SIDES(2)                 = [10.,7.2]
         real,             parameter :: TOTAL_DOSE               = 25.
         real,             parameter :: VOLTAGES(NVOLTAGES)      = [100.,200.,300.]
         character(len=2), parameter :: CS_MODES(NVOLTAGES)      = ['CS','cs','CS']
@@ -677,11 +679,11 @@ contains
                 call cs(iframe,ivoltage)%set_cmat(BASE)
             enddo
             call gg_upper(1,ivoltage)%apply_dose_weighing(NFRAMES, gg_upper(:,ivoltage), FRANGE, &
-                &TOTAL_DOSE, VOLTAGES(ivoltage), mode='GG')
+                &SIDES, TOTAL_DOSE, VOLTAGES(ivoltage), mode='GG')
             call gg_lower(1,ivoltage)%apply_dose_weighing(NFRAMES, gg_lower(:,ivoltage), FRANGE, &
-                &TOTAL_DOSE, VOLTAGES(ivoltage), mode='gg')
+                &SIDES, TOTAL_DOSE, VOLTAGES(ivoltage), mode='gg')
             call cs(1,ivoltage)%apply_dose_weighing(NFRAMES, cs(:,ivoltage), FRANGE, &
-                &TOTAL_DOSE, VOLTAGES(ivoltage), mode=CS_MODES(ivoltage))
+                &SIDES, TOTAL_DOSE, VOLTAGES(ivoltage), mode=CS_MODES(ivoltage))
         enddo
         array_shape      = gg_upper(1,1)%get_array_shape()
         ldimx_half       = LDIM(1) / 2
@@ -698,8 +700,7 @@ contains
                 k = kphys - 1 - merge(LDIM(2), 0, kphys - 1 > ldimy_half)
                 do hphys = 1,array_shape(1)
                     h = hphys - 1 - merge(LDIM(1), 0, hphys - 1 > ldimx_half)
-                    freq = sqrt((real(h,dp)/(real(LDIM(1),dp)*real(PIXEL_SIZE,dp)))**2 + &
-                        &(real(k,dp)/(real(LDIM(2),dp)*real(PIXEL_SIZE,dp)))**2)
+                    freq = sqrt((real(h,dp)/real(SIDES(1),dp))**2 + (real(k,dp)/real(SIDES(2),dp))**2)
                     if( h == 0 .and. k == 0 )then
                         r_gg = 1.0d0
                         r_cs = 1.0d0
@@ -761,10 +762,12 @@ contains
     ! are untouched, and a thread team gives the serial result bit for bit.
     subroutine test_frame_bfactor_weights()
         !$ use omp_lib, only: omp_get_max_threads, omp_set_num_threads
-        integer,  parameter :: NFRAMES        = 5
-        integer,  parameter :: LDIM(3)        = [10,6,1]
-        integer,  parameter :: FRANGE(2)      = [2,4]
-        real,     parameter :: PIXEL_SIZE     = 1.25
+        integer, parameter :: NFRAMES    = 5
+        integer, parameter :: LDIM(3)    = [10,6,1]
+        integer, parameter :: FRANGE(2)  = [2,4]
+        real,    parameter :: PIXEL_SIZE = 1.25
+        ! the field's two sides in A: the second is not the frames' size times their sampling
+        real,     parameter :: SIDES(2)       = [12.5,7.2]
         real(dp), parameter :: CFRAC(NFRAMES) = [1.0_dp, 0.9_dp, 0.8_dp, 0.6_dp, 0.5_dp]
         real(dp), parameter :: BFRAC(NFRAMES) = [0._dp, 5._dp, 20._dp, 60._dp, 90._dp]
         complex,  parameter :: BASE           = cmplx(1.25,-0.75)
@@ -783,9 +786,9 @@ contains
         enddo
         !$ nthr_saved = omp_get_max_threads()
         !$ call omp_set_num_threads(1)
-        call serial(1)%apply_frame_bfactor_weights(NFRAMES, serial, FRANGE, CFRAC, BFRAC)
+        call serial(1)%apply_frame_bfactor_weights(NFRAMES, serial, FRANGE, SIDES, CFRAC, BFRAC)
         !$ call omp_set_num_threads(4)
-        call team(1)%apply_frame_bfactor_weights(NFRAMES, team, FRANGE, CFRAC, BFRAC)
+        call team(1)%apply_frame_bfactor_weights(NFRAMES, team, FRANGE, SIDES, CFRAC, BFRAC)
         !$ call omp_set_num_threads(nthr_saved)
         array_shape    = serial(1)%get_array_shape()
         max_error      = 0.
@@ -795,8 +798,7 @@ contains
             k = kphys - 1 - merge(LDIM(2), 0, kphys - 1 > LDIM(2)/2)
             do hphys = 1,array_shape(1)
                 h = hphys - 1 - merge(LDIM(1), 0, hphys - 1 > LDIM(1)/2)
-                s = (real(h,dp)/(real(LDIM(1),dp)*real(PIXEL_SIZE,dp)))**2 + &
-                    &(real(k,dp)/(real(LDIM(2),dp)*real(PIXEL_SIZE,dp)))**2
+                s = (real(h,dp)/real(SIDES(1),dp))**2 + (real(k,dp)/real(SIDES(2),dp))**2
                 e     = CFRAC * exp(-BFRAC * s / 4._dp)
                 sumsq = sum(e(FRANGE(1):FRANGE(2))**2)
                 actual_sumsq = 0.

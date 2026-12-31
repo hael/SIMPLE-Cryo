@@ -94,6 +94,7 @@ contains
         if( .not. cline%defined('extractfrommov') ) call cline%set('extractfrommov',  'no')
         if( .not. cline%defined('backgr_subtr')   ) call cline%set('backgr_subtr',    'no')
         if( .not. cline%defined('wfloat16')       ) call cline%set('wfloat16',        'no')
+        call validate_mov_sampling(cline)
         if( cline%defined('ctf') )then
             if( cline%get_carg('ctf').ne.'flip' .and. cline%get_carg('ctf').ne.'no' )then
                 THROW_HARD('Only CTF=NO/FLIP are allowed')
@@ -128,6 +129,7 @@ contains
         if( .not. cline%defined('extractfrommov') ) call cline%set('extractfrommov',  'no')
         if( .not. cline%defined('backgr_subtr')   ) call cline%set('backgr_subtr',    'no')
         if( .not. cline%defined('wfloat16')       ) call cline%set('wfloat16',        'no')
+        call validate_mov_sampling(cline)
         strategy = create_reextract_strategy(cline)
         call strategy%initialize(params, cline)
         call strategy%execute(params, cline)
@@ -136,6 +138,22 @@ contains
         call simple_end(strategy%end_message())
         if( allocated(strategy) ) deallocate(strategy)
     end subroutine exec_reextract
+
+    ! The sampling of particles cut from the movie's frames is the micrograph's or the native one, and the native
+    ! one is asked for only with the frames: checked on the command line, after extractfrommov has its default
+    subroutine validate_mov_sampling( cline )
+        class(cmdline), intent(in) :: cline
+        type(string) :: sampling
+        if( .not. cline%defined('mov_sampling') ) return
+        sampling = cline%get_carg('mov_sampling')
+        select case(sampling%to_char())
+            case('micrograph')
+            case('native')
+                if( cline%get_carg('extractfrommov').ne.'yes' ) THROW_HARD('mov_sampling=native needs extractfrommov=yes')
+            case default
+                THROW_HARD('mov_sampling must be micrograph or native')
+        end select
+    end subroutine validate_mov_sampling
 
     ! Stream only application
     subroutine exec_pick_extract( self, cline )

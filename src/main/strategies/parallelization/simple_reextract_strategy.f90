@@ -128,12 +128,13 @@ contains
                 THROW_HARD('Only CTF=NO/FLIP are allowed')
             endif
         endif
+        l_movies = .false.
+        if( cline%defined('extractfrommov') ) l_movies = cline%get_carg('extractfrommov').eq.'yes'
         if( cline%defined('osmpd') )then
             if( .not.cline%defined('box') ) THROW_HARD('BOX must be defined with OSMPD!')
+            if( l_movies ) THROW_HARD('Particle scaling to osmpd and extraction of movie frames is not supported: mov_sampling=native gives the movie''s own sampling')
         endif
         if( cline%defined('dose_weighting') )then
-            l_movies = .false.
-            if( cline%defined('extractfrommov') ) l_movies = cline%get_carg('extractfrommov').eq.'yes'
             weighting = cline%get_carg('dose_weighting')
             select case(weighting%to_char())
                 case('gg')
@@ -183,17 +184,18 @@ contains
         type(string)         :: mic_name, imgkind, ext, message
         type(string)         :: stack
         real                 :: prev_shift(2),shift2d(2),shift3d(2),prev_shift_sc(2), translation(2), prev_center_sc(2)
-        real                 :: stk_min, stk_max, stk_mean, stk_sdev, scale
+        real                 :: stk_min, stk_max, stk_mean, stk_sdev, scale, stk_smpd
+        real(dp)             :: to_frames(2), prev_per_mic(2)
         integer              :: prev_pos(2), new_pos(2), ishift(2), ldim(3), prev_center(2), new_center(2), ldim_sc(3)
         integer              :: i, nframes, imic, iptcl, nmics, prev_box, box_foo, cnt, nmics_tot, stk_ind
-        integer              :: fromp, top, istk, nptcls2extract, nptcls, nrejected
-        logical              :: l_3d, l_scale_particles, l_movie_frames, l_measured
+        integer              :: fromp, top, istk, nptcls2extract, nptcls, nrejected, stk_box
+        logical              :: l_3d, l_scale_particles, l_movie_frames, l_measured, l_native, l_stk_known
         l_movie_frames    = trim(params%extractfrommov).eq.'yes'
         l_measured        = trim(params%dose_weighting).eq.'measured'
+        l_native          = trim(params%mov_sampling).eq.'native'
         l_scale_particles = cline%defined('osmpd')
         if( l_scale_particles )then
             if( .not.cline%defined('box') ) THROW_HARD('BOX must be defined with OSMPD!')
-            if( l_movie_frames ) THROW_HARD('Particle scaling and extraction of movie frames is not supported!')
         endif
         if( l_movie_frames .and. (trim(params%ctf).eq.'flip') )then
             THROW_HARD('extractfrommov=yes does not support ctf=flip!')
@@ -255,12 +257,19 @@ contains
                     stk_ind = mic2stk_inds(imic)
                     call spproj_in%os_stk%get_ori(stk_ind, o_stk)
                     box_foo = o_stk%get_int('box')
+                    ! with the native sampling the box is given, and kept, on the micrograph's grid
+                    if( l_native ) box_foo = box_on_mic(box_foo, o_stk%get('smpd'), o_mic%get('smpd'))
                     if( prev_box == 0 ) prev_box = box_foo
                     if( prev_box /= box_foo ) THROW_HARD('Inconsistent box size; exec_reextract')
                 endif
             enddo
             if( .not.cline%defined('box') ) params%box = prev_box
             if( is_odd(params%box) ) THROW_HARD('Box size must be of even dimension! exec_reextract')
+            ! The box and the sampling of the particles that are written: the box and the project's sampling, or
+            ! what the extractor delivers at the movie's native sampling
+            l_stk_known = .not. l_native
+            stk_box     = params%box
+            stk_smpd    = params%smpd
             scale = 1. ! set per micrograph below when l_scale_particles
             write(logfhandle,'(A)')'>>> EXTRACTING... '
             call spproj_in%read_segment('ptcl2D', params%projfile)
@@ -296,6 +305,33 @@ contains
                 prev_box = o_stk%get_int('box')
                 fromp    = o_stk%get_fromp()
                 top      = o_stk%get_top()
+                if( l_native )then
+                    ! the movie is read before the places are made: its model holds the two grids' exact ratio
+                    if( l_measured )then
+                        call extractor%init_mov(o_mic, params, curve)
+                    else
+                        call extractor%init_mov(o_mic, params)
+                    endif
+                    if( .not. extractor%from_mov() ) THROW_HARD('mov_sampling=native needs the motion model of every micrograph; exec_reextract')
+                    if( l_stk_known )then
+                        if( extractor%get_box() /= stk_box .or. abs(extractor%get_smpd() - stk_smpd) > 1.e-6*stk_smpd )then
+                            THROW_HARD('mov_sampling=native needs movies of one native sampling and scale; exec_reextract')
+                        endif
+                    endif
+                    stk_box     = extractor%get_box()
+                    stk_smpd    = extractor%get_smpd()
+                    l_stk_known = .true.
+                    ! A pixel of the new particles, and one of the previous ones, in pixels of the micrograph on
+                    ! each axis: the previous ones were cut on the micrograph's grid or on the native one
+                    to_frames = extractor%get_frame_per_mic()
+                    if( abs(o_stk%get('smpd')/ctfparms%smpd - 1.) <= 1.e-3 )then
+                        prev_per_mic = 1._dp
+                    else if( abs(o_stk%get('smpd')/stk_smpd - 1.) <= 1.e-3 )then
+                        prev_per_mic = 1._dp/to_frames
+                    else
+                        THROW_HARD('mov_sampling=native needs particles at the micrograph''s sampling or at the movie''s; exec_reextract')
+                    endif
+                endif
                 ext      = fname2ext(basename(mic_name))
                 stack    = string(EXTRACT_STK_FBODY)//get_fbody(basename(mic_name), ext)//STK_EXT
                 if( allocated(boxcoords) ) deallocate(boxcoords)
@@ -312,7 +348,24 @@ contains
                     else
                         prev_shift = spproj_in%os_ptcl2D%get_2Dshift(iptcl)
                     endif
-                    if( l_scale_particles )then
+                    if( l_native )then
+                        ! As without scaling, on the micrograph's grid: the previous corner plus half the previous
+                        ! box is the centre there, and the shifts go from the previous pixels to the new ones
+                        prev_center      = prev_pos + prev_box/2
+                        ishift           = nint(prev_per_mic * real(prev_shift,dp))
+                        new_center       = prev_center - ishift
+                        new_pos          = new_center - params%box/2
+                        ptcl_mask(iptcl) = window_inside(ldim, new_pos, params%box)
+                        if( ptcl_mask(iptcl) )then
+                            if( l_3d )then
+                                shift2d = real(to_frames * (prev_per_mic * real(spproj_in%os_ptcl2D%get_2Dshift(iptcl),dp) - real(ishift,dp)))
+                                shift3d = real(to_frames * (prev_per_mic * real(prev_shift,dp)                             - real(ishift,dp)))
+                            else
+                                shift2d = real(to_frames * (prev_per_mic * real(prev_shift,dp)                             - real(ishift,dp)))
+                                shift3d = real(to_frames * (prev_per_mic * real(spproj_in%os_ptcl3D%get_2Dshift(iptcl),dp) - real(ishift,dp)))
+                            endif
+                        endif
+                    else if( l_scale_particles )then
                         prev_center      = prev_pos + prev_box/2
                         prev_center_sc   = scale * real(prev_center)
                         prev_shift_sc    = scale * real(prev_shift)
@@ -346,7 +399,8 @@ contains
                         endif
                     endif
                     if( ptcl_mask(iptcl) )then
-                        call spproj_in%set_boxcoords(iptcl, new_pos)
+                        ! the corner that with half the written box gives the centre on the micrograph's grid
+                        call spproj_in%set_boxcoords(iptcl, new_pos + (params%box - stk_box)/2)
                         call spproj_in%os_ptcl2D%set_shift(iptcl, shift2d)
                         call spproj_in%os_ptcl3D%set_shift(iptcl, shift3d)
                     else
@@ -370,7 +424,9 @@ contains
                     enddo
                     ptcl_inds = ptcl_inds - fromp + 1
                     call prepimgbatch_local(nptcls2extract, l_scale_particles)
-                    if( l_measured )then
+                    if( l_native )then
+                        ! read above
+                    else if( l_measured )then
                         call extractor%init_mov(o_mic, params, curve)
                     else if( l_movie_frames )then
                         call extractor%init_mov(o_mic, params)
@@ -404,7 +460,7 @@ contains
                     if( l_scale_particles )then
                         call stkio_w%open(stack, params%osmpd, 'write', box=params%box, wfloat16=trim(params%wfloat16).eq.'yes')
                     else
-                        call stkio_w%open(stack, params%smpd, 'write', box=params%box, wfloat16=trim(params%wfloat16).eq.'yes')
+                        call stkio_w%open(stack, stk_smpd, 'write', box=stk_box, wfloat16=trim(params%wfloat16).eq.'yes')
                     endif
                     do i = 1, nptcls2extract
                         call stkio_w%write(i, build%imgbatch(i))
@@ -413,11 +469,15 @@ contains
                     if( l_scale_particles )then
                         call spproj_in%os_stk%set(stk_ind,'smpd',params%osmpd)
                         call micrograph_sc%update_header_stats(stack, [stk_min, stk_max, stk_mean, stk_sdev])
+                    else if( l_native )then
+                        call spproj_in%os_stk%set(stk_ind,'smpd',stk_smpd)
+                        ! the header takes the sampling of the image that updates it: a particle's, not the micrograph's
+                        call build%imgbatch(1)%update_header_stats(stack, [stk_min, stk_max, stk_mean, stk_sdev])
                     else
                         call micrograph%update_header_stats(stack, [stk_min, stk_max, stk_mean, stk_sdev])
                     endif
                     call spproj_in%os_stk%set(stk_ind,'stk',       simple_abspath(stack,check_exists=.false.))
-                    call spproj_in%os_stk%set(stk_ind,'box',       params%box)
+                    call spproj_in%os_stk%set(stk_ind,'box',       stk_box)
                     call spproj_in%os_stk%set(stk_ind,'nptcls',    nptcls2extract)
                     call spproj_in%os_stk%set(stk_ind,'nptcls_stk',nptcls2extract)
                     call spproj_in%os_mic%set(imic,   'nptcls',    nptcls2extract)
@@ -477,7 +537,7 @@ contains
             integer :: i
             logical :: doprep
             real    :: smpd_batch
-            smpd_batch = params%smpd
+            smpd_batch = stk_smpd
             if( l_scaled ) smpd_batch = params%osmpd
             doprep = .false.
             if( .not. allocated(build%imgbatch) )then
@@ -490,11 +550,20 @@ contains
                 allocate(build%imgbatch(batchsz))
                 !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
                 do i = 1, batchsz
-                    call build%imgbatch(i)%new([params%box, params%box, 1], smpd_batch, wthreads=.false.)
+                    call build%imgbatch(i)%new([stk_box, stk_box, 1], smpd_batch, wthreads=.false.)
                 end do
                 !$omp end parallel do
             endif
         end subroutine prepimgbatch_local
+
+        ! A box of the previous particles in pixels of the micrograph: itself where the two samplings are one,
+        ! else the even size nearest it times the stack's sampling over the micrograph's
+        integer function box_on_mic( box, smpd_stk, smpd_mic )
+            integer, intent(in) :: box
+            real,    intent(in) :: smpd_stk, smpd_mic
+            box_on_mic = box
+            if( abs(smpd_stk/smpd_mic - 1.) > 1.e-3 ) box_on_mic = round2even(real(box)*smpd_stk/smpd_mic)
+        end function box_on_mic
 
         subroutine killimgbatch_local
             integer :: i

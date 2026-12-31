@@ -14,7 +14,7 @@ use simple_winfuns,     only: winfuns
 implicit none
 
 public :: image, unmemoize_mask_coords, unmemoize_powspec_coords, window_inside
-public :: fft_noshift_stack, ifft_noshift_stack, fft_crop_frames, ifft_stack, shift_stack, dose_weight_stack
+public :: fft_noshift_stack, ifft_noshift_stack, fft_crop_frames, crop_spectra, ifft_stack, shift_stack, dose_weight_stack
 public :: warp_stack_and_sum, dampen_central_cross
 private
 #include "simple_local_flags.inc"
@@ -815,10 +815,16 @@ interface
         logical,                                   intent(in)    :: live(:)
     end subroutine ifft_noshift_stack
 
-    module subroutine fft_crop_frames( frames, cstack )
+    module subroutine fft_crop_frames( frames, padded, cstack )
         class(image),                              intent(in)  :: frames(:)
+        integer,                                   intent(in)  :: padded(2)
         complex(kind=c_float_complex), contiguous, intent(out) :: cstack(:,:,:)
     end subroutine fft_crop_frames
+
+    module subroutine crop_spectra( cstack, cropped )
+        complex(kind=c_float_complex), contiguous, intent(in)  :: cstack(:,:,:)
+        complex(kind=c_float_complex), contiguous, intent(out) :: cropped(:,:,:)
+    end subroutine crop_spectra
 
     module subroutine ifft_stack( cstack, rstack )
         complex(kind=c_float_complex), contiguous, intent(in)    :: cstack(:,:,:)
@@ -2189,27 +2195,29 @@ interface
 
     !--- Dose weighing ---!
 
-    module subroutine apply_dose_weighing( self, nframes, frames, frange, total_dose, voltage, mode )
+    module subroutine apply_dose_weighing( self, nframes, frames, frange, lengths, total_dose, voltage, mode )
         class(image),     intent(inout) :: self
         integer,          intent(in)    :: nframes
         class(image),     intent(inout) :: frames(nframes)
         integer,          intent(in)    :: frange(2)
+        real,             intent(in)    :: lengths(2)
         real,             intent(in)    :: total_dose
         real,             intent(in)    :: voltage
         character(len=*), intent(in)    :: mode
     end subroutine apply_dose_weighing
 
-    module subroutine apply_frame_bfactor_weights( self, nframes, frames, frange, cfrac, bfrac )
+    module subroutine apply_frame_bfactor_weights( self, nframes, frames, frange, lengths, cfrac, bfrac )
         class(image), intent(inout) :: self
         integer,      intent(in)    :: nframes
         class(image), intent(inout) :: frames(nframes)
         integer,      intent(in)    :: frange(2)
+        real,         intent(in)    :: lengths(2)
         real(dp),     intent(in)    :: cfrac(nframes), bfrac(nframes)
     end subroutine apply_frame_bfactor_weights
 
-    module subroutine dose_weight_stack( ldim, smpd, total_dose, voltage, cstack )
+    module subroutine dose_weight_stack( ldim, lengths, total_dose, voltage, cstack )
         integer,                                   intent(in)    :: ldim(2)
-        real,                                      intent(in)    :: smpd, total_dose, voltage
+        real,                                      intent(in)    :: lengths(2), total_dose, voltage
         complex(kind=c_float_complex), contiguous, intent(inout) :: cstack(:,:,:)
     end subroutine dose_weight_stack
 
@@ -2413,11 +2421,11 @@ interface
         logical, optional, intent(in)    :: mask_in(:,:,:)
     end subroutine masscen
 
-    module subroutine warp_stack_and_sum( frames, weights, interp_fixed_frame, fixed_frame, poly_coeffs, mic )
+    module subroutine warp_stack_and_sum( frames, weights, interp_fixed_frame, fixed_frame, poly_coeffs, extent, mic )
         real, contiguous, intent(in)  :: frames(:,:,:)
         real,             intent(in)  :: weights(:)
         integer,          intent(in)  :: interp_fixed_frame, fixed_frame
-        real(dp),         intent(in)  :: poly_coeffs(18,2)
+        real(dp),         intent(in)  :: poly_coeffs(18,2), extent(2)
         real,             intent(out) :: mic(:,:)
     end subroutine warp_stack_and_sum
 

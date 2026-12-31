@@ -1,4 +1,7 @@
-!@descr: Motion correction polynomial model
+!@descr: the motion model of one movie: its drift and local motion in native pixels, the sizes its correction used, and its binary and STAR files
+! Every displacement, coefficient, residual and position it holds is in pixels of the decoded native frame: its
+! setters, its refit and both writers multiply by nothing. The sizes of the correction are saved for the readers
+! to replay.
 module simple_motion_model
 use, intrinsic :: iso_fortran_env, only: int8, int32
 use simple_core_module_api
@@ -10,9 +13,12 @@ public :: motion_model
 private
 #include "simple_local_flags.inc"
 
-integer, parameter :: MODEL_VERSION = 0  ! Attempt at versioning the model
-integer, parameter :: FILE_VERSION  = 1  ! Version 1 adds flipgain after the gain filename
-integer, parameter :: MODELSZ       = 18 ! number of the models polynomial coefficients
+integer,          parameter :: MODEL_VERSION = 0  ! of the polynomial's terms
+integer,          parameter :: FILE_VERSION  = 2  ! native pixels, the correction's sizes, patch centres and bounds as positions
+integer,          parameter :: MODELSZ       = 18 ! number of the models polynomial coefficients
+! what a file of version 1 is refused with
+character(len=*), parameter :: VERSION1_REFUSED = 'Motion model file version 1 uses scaled-grid coordinates. This build requires &
+    &version 2, which uses native movie coordinates. Repeat motion correction before extracting or fractionating movie frames.'
 
 type :: motion_model
     class(parameters), pointer     :: p_ptr => null()
@@ -21,12 +27,16 @@ type :: motion_model
     type(string)                   :: movie
     type(string)                   :: gain
     character(len=STDLEN)          :: flipgain = 'no'
-    ! Decoded movie geometry and scaled motion-correction geometry
+    ! The decoded native frame, whose pixels are the model's unit
     real                           :: smpd_movie
     integer                        :: ldim_movie(2)
-    real                           :: smpd
-    integer                        :: ldim(2)
-    real                           :: binning
+    ! The sizes of the correction, an axis: the padded frame, the output of the Fourier crop and the delivered
+    ! micrograph, from which a reader takes its ratios; the work grid, which no reader needs
+    integer                        :: ldim_padded(2) = 0
+    integer                        :: ldim_out(2)    = 0
+    integer                        :: ldim_mic(2)    = 0
+    integer                        :: ldim_work(2)   = 0
+    real                           :: smpd                                             ! the micrograph's nominal sampling
     integer                        :: nframes
     integer                        :: total_nframes
     ! Dose
@@ -42,13 +52,13 @@ type :: motion_model
     ! Stage drift
     real,              allocatable :: drift_offsets_x(:), drift_offsets_y(:)
     real,              allocatable :: frameweights(:)
-    ! Local motion & patches
+    ! Local motion & patches: the centres and the first and last samples of the patches that were fitted, as
+    ! one-based native positions
     integer                        :: npatch         = 0, nx_patch=0, ny_patch=0
-    integer                        :: ldim_patch(2) = 0
-    integer,           allocatable :: patch_bounds(:,:,:,:)                            ! Patch boundaries
-    real,              allocatable :: patch_coords(:,:,:)                              ! Patch center coordinates
+    real,              allocatable :: patch_bounds(:,:,:,:)
+    real,              allocatable :: patch_coords(:,:,:)
     real,              allocatable :: local_offsets_x(:,:,:), local_offsets_y(:,:,:)   ! Local offsets
-    real                           :: rmsd_fit(2)    = 0.0
+    real                           :: rmsd_fit(2)    = 0.0                             ! of the polynomial fit, an axis
     logical                        :: patch_accepted = .true.
     ! Polynomial models
     integer                        :: fixed_frame                                      ! Index of reference frame
@@ -59,11 +69,12 @@ type :: motion_model
   contains
     procedure          :: new
     procedure          :: add_patches
-    procedure, private :: determine_patch_coordinates
+    procedure          :: set_patch_geometry
     procedure          :: set_drift_offsets
     procedure          :: set_local_offsets
     procedure          :: set_frameweights
     procedure          :: set_model_coeffs
+    procedure          :: set_fit_rmsd
     procedure          :: set_outlier_coords
     procedure          :: refit_polynomial
     procedure          :: refit_weighted_polynomial
@@ -77,9 +88,10 @@ end type motion_model
 
 contains
 
-    ! Movie inputs describe the original grid and physical sampling, before EER upsampling.
-    ! nframes frames of ldim pixels at smpd are what was aligned: the scaled frames of the movie
-    subroutine new( self, params, movie, ldim_movie, smpd_movie, nframes, ldim, smpd,&
+    ! Movie inputs describe the original grid and physical sampling, before EER upsampling. The four sizes are
+    ! those of the correction on the decoded grid: padded, work, output and micrograph; smpd is the micrograph's
+    ! nominal sampling
+    subroutine new( self, params, movie, ldim_movie, smpd_movie, nframes, ldim_padded, ldim_work, ldim_out, ldim_mic, smpd,&
         &total_nframes, fixed_frame, voltage, dose_per_frame, eer_fraction, gain )
         use simple_motion_correct_utils, only: eer_scale_movie_convention
         class(motion_model),         intent(inout) :: self
@@ -88,7 +100,7 @@ contains
         integer,                     intent(in)    :: ldim_movie(2)
         real,                        intent(in)    :: smpd_movie
         integer,                     intent(in)    :: nframes
-        integer,                     intent(in)    :: ldim(2)
+        integer,                     intent(in)    :: ldim_padded(2), ldim_work(2), ldim_out(2), ldim_mic(2)
         real,                        intent(in)    :: smpd
         integer,                     intent(in)    :: total_nframes
         integer,                     intent(in)    :: fixed_frame
@@ -111,9 +123,11 @@ contains
         endif
         self%nframes    = nframes
         self%total_nframes = total_nframes
-        self%ldim        = ldim
+        self%ldim_padded = ldim_padded
+        self%ldim_work   = ldim_work
+        self%ldim_out    = ldim_out
+        self%ldim_mic    = ldim_mic
         self%smpd        = smpd
-        self%binning     = self%smpd / self%smpd_movie
         self%fixed_frame = fixed_frame
         self%voltage     = voltage
         self%dose_per_frame = dose_per_frame
@@ -125,6 +139,8 @@ contains
         if( self%nframes < 0 .or. self%nx_patch < 0 .or. self%ny_patch < 0 )then
             THROW_HARD('invalid motion model array dimensions')
         endif
+        if( any(self%ldim_padded < self%ldim_movie) .or. any(self%ldim_out < 1) .or. any(self%ldim_mic < 1) .or. &
+            &any(self%ldim_mic > self%ldim_out) .or. any(self%ldim_work < 1) ) THROW_HARD('invalid motion model sizes')
         allocate(self%drift_offsets_x(self%nframes), self%drift_offsets_y(self%nframes))
         allocate(self%frameweights(self%nframes))
         self%drift_offsets_x = 0.0
@@ -133,17 +149,14 @@ contains
         self%exists = .true.
     end subroutine new
 
+    ! room for nx x ny patches, their geometry, offsets and coefficients zero
     subroutine add_patches( self, nx, ny )
         class(motion_model), intent(inout) :: self
         integer,             intent(in)    :: nx, ny
         self%model_coeffs_x = 0.0d0
         self%model_coeffs_y = 0.0d0
-        if( self%nx_patch == nx .and. self%ny_patch == ny ) then
-            self%patch_bounds = 0
-            self%patch_coords = 0.
-            self%local_offsets_x = 0.
-            self%local_offsets_y = 0.
-        else
+        self%rmsd_fit       = 0.
+        if( self%nx_patch /= nx .or. self%ny_patch /= ny )then
             self%nx_patch = nx
             self%ny_patch = ny
             self%npatch   = self%nx_patch * self%ny_patch
@@ -151,58 +164,28 @@ contains
             if( allocated(self%patch_coords) ) deallocate(self%patch_coords)
             if( allocated(self%local_offsets_x) ) deallocate(self%local_offsets_x)
             if( allocated(self%local_offsets_y) ) deallocate(self%local_offsets_y)
-            allocate(self%patch_bounds(self%nx_patch, self%ny_patch, 2, 2), source=0)
-            allocate(self%patch_coords(self%nx_patch, self%ny_patch, 2),&
+            allocate(self%patch_bounds(self%nx_patch, self%ny_patch, 2, 2), self%patch_coords(self%nx_patch, self%ny_patch, 2),&
                 &self%local_offsets_x(self%nframes, self%nx_patch, self%ny_patch),&
-                &self%local_offsets_y(self%nframes, self%nx_patch, self%ny_patch),source=0.0)
+                &self%local_offsets_y(self%nframes, self%nx_patch, self%ny_patch))
         endif
-        call self%determine_patch_coordinates
+        self%patch_bounds    = 0.
+        self%patch_coords    = 0.
+        self%local_offsets_x = 0.
+        self%local_offsets_y = 0.
     end subroutine add_patches
 
-    subroutine determine_patch_coordinates( self )
+    ! The patches that were fitted: for patch (i,j) and axis a its centre coords(i,j,a) and its first and last
+    ! samples bounds(i,j,a,1:2), one-based native positions
+    subroutine set_patch_geometry( self, coords, bounds )
         class(motion_model), intent(inout) :: self
-        integer :: i,j
-        real    :: cen, dist
-        if( self%nx_patch <= 0 .or. self%ny_patch <= 0 ) then
-            self%ldim_patch = self%ldim
-            return
-        endif
-        self%ldim_patch(1) = round2even(real(self%ldim(1)) / real(self%nx_patch))
-        self%ldim_patch(2) = round2even(real(self%ldim(2)) / real(self%ny_patch))
-        ! fftw friendly size
-        self%ldim_patch(1) = find_larger_magic_box(self%ldim_patch(1))
-        self%ldim_patch(2) = find_larger_magic_box(self%ldim_patch(2))
-        ! along X, limits & center first patches
-        self%patch_bounds(1,:,1,1) = 1
-        self%patch_bounds(1,:,1,2) = self%ldim_patch(1)
-        self%patch_coords(1,:,1)   = real(sum(self%patch_bounds(1,:,1,1:2),dim=2)) / 2.
-        ! limits & center last patches
-        self%patch_bounds(self%nx_patch,:,1,1) = self%ldim(1)-self%ldim_patch(1)+1
-        self%patch_bounds(self%nx_patch,:,1,2) = self%ldim(1)
-        self%patch_coords(self%nx_patch,:,1)  = real(sum(self%patch_bounds(self%nx_patch,:,1,1:2),dim=2)) / 2.
-        ! adjust other centers for uniform intervals
-        dist = real(self%patch_coords(self%nx_patch,1,1)-self%patch_coords(1,1,1)+1) / real(self%nx_patch-1)
-        do i=2,self%nx_patch-1
-            cen = self%patch_coords(1,1,1) + real(i-1)*dist
-            self%patch_bounds(i,:,1,1) = ceiling(cen) - self%ldim_patch(1)/2
-            self%patch_bounds(i,:,1,2) = self%patch_bounds(i,:,1,1) + self%ldim_patch(1) - 1
-            self%patch_coords(i,:,1)  = real(sum(self%patch_bounds(i,:,1,1:2),dim=2)) / 2.
-        enddo
-        ! along Y
-        self%patch_bounds(:,1,2,1) = 1
-        self%patch_bounds(:,1,2,2) = self%ldim_patch(2)
-        self%patch_coords(:,1,2)   = real(sum(self%patch_bounds(:,1,2,1:2),dim=2)) / 2.
-        self%patch_bounds(:,self%ny_patch,2,1) = self%ldim(2)-self%ldim_patch(2)+1
-        self%patch_bounds(:,self%ny_patch,2,2) = self%ldim(2)
-        self%patch_coords(:,self%ny_patch,2)  = real(sum(self%patch_bounds(:,self%ny_patch,2,1:2),dim=2)) / 2.
-        dist = real(self%patch_coords(1,self%ny_patch,2)-self%patch_coords(1,1,2)+1) / real(self%ny_patch-1)
-        do j=2,self%ny_patch-1
-            cen = self%patch_coords(1,1,2) + real(j-1)*dist
-            self%patch_bounds(:,j,2,1) = ceiling(cen) - self%ldim_patch(2)/2
-            self%patch_bounds(:,j,2,2) = self%patch_bounds(:,j,2,1) + self%ldim_patch(2) - 1
-            self%patch_coords(:,j,2)  = real(sum(self%patch_bounds(:,j,2,1:2),dim=2)) /2.
-        enddo
-    end subroutine determine_patch_coordinates
+        real,                intent(in)    :: coords(:,:,:), bounds(:,:,:,:)
+        logical :: valid_dimensions
+        valid_dimensions = all(shape(coords) == [self%nx_patch, self%ny_patch, 2]) .and. &
+            &all(shape(bounds) == [self%nx_patch, self%ny_patch, 2, 2])
+        if( .not.valid_dimensions ) THROW_HARD('motion model patch-geometry dimensions do not match')
+        self%patch_coords = coords
+        self%patch_bounds = bounds
+    end subroutine set_patch_geometry
 
     ! Operations on offsets
 
@@ -241,6 +224,13 @@ contains
         self%model_coeffs_y = coeffs_y
     end subroutine set_model_coeffs
 
+    ! the residual of the patch model's fit, an axis
+    subroutine set_fit_rmsd( self, rmsd )
+        class(motion_model), intent(inout) :: self
+        real,                intent(in)    :: rmsd(2)
+        self%rmsd_fit = rmsd
+    end subroutine set_fit_rmsd
+
     subroutine set_frameweights( self, weights )
         class(motion_model), intent(inout) :: self
         real,                intent(in)    :: weights(:)
@@ -262,6 +252,8 @@ contains
     end subroutine set_outlier_coords
 
     ! Operations on local offsets/polynomial model
+
+    ! the polynomial of the local offsets from ref_frame, over the native field, and its residual
     subroutine refit_polynomial( self, ref_frame )
         use simple_motion_correct_utils, only: pix2polycoords, fit_patch_poly
         class(motion_model), intent(inout) :: self
@@ -278,18 +270,18 @@ contains
         do j = 1, self%ny_patch
             do i = 1, self%nx_patch
                 ip             = (j-1)*self%nx_patch + i
-                x(ip)          = pix2polycoords(real(self%patch_coords(i,j,1),dp), self%ldim(1))
-                y(ip)          = pix2polycoords(real(self%patch_coords(i,j,2),dp), self%ldim(2))
+                x(ip)          = pix2polycoords(real(self%patch_coords(i,j,1),dp), real(self%ldim_movie(1)-1,dp))
+                y(ip)          = pix2polycoords(real(self%patch_coords(i,j,2),dp), real(self%ldim_movie(2)-1,dp))
                 shifts(:,1,ip) = self%local_offsets_x(:,i,j)
                 shifts(:,2,ip) = self%local_offsets_y(:,i,j)
             enddo
         enddo
-        call fit_patch_poly(x, y, ref_frame, shifts, coeffs, self%rmsd_fit)
+        call fit_patch_poly(x, y, ref_frame, shifts, [1.,1.], coeffs, self%rmsd_fit)
         self%model_coeffs_x = coeffs(:,1)
         self%model_coeffs_y = coeffs(:,2)
     end subroutine refit_polynomial
 
-    ! generates a polynomial with distance(from cx/y)-based weighted fitting
+    ! generates a polynomial with distance(from cx/y)-based weighted fitting; (cx,cy) a one-based native position
     subroutine refit_weighted_polynomial( self, ref_frame, cx, cy, px, py )
         use simple_motion_correct_utils, only: patch_poly, pix2polycoords, apply_patch_poly
         class(motion_model), intent(in)    :: self
@@ -308,8 +300,8 @@ contains
         if( .not.allocated(self%local_offsets_x) ) THROW_HARD('Motion model local x offsets are absent')
         if( .not.allocated(self%local_offsets_y) ) THROW_HARD('Motion model local y offsets are absent')
         if( self%npatch /= self%nx_patch*self%ny_patch ) THROW_HARD('Inconsistent motion model patch dimensions')
-        pcx = pix2polycoords(cx, self%ldim(1))
-        pcy = pix2polycoords(cy, self%ldim(2))
+        pcx = pix2polycoords(cx, real(self%ldim_movie(1)-1,dp))
+        pcy = pix2polycoords(cy, real(self%ldim_movie(2)-1,dp))
         ! format data
         idx = 0
         do iframe = 1, self%nframes
@@ -318,8 +310,8 @@ contains
                     idx = idx+1
                     yx(idx)  = real(self%local_offsets_x(iframe,i,j) - self%local_offsets_x(ref_frame,i,j),dp)
                     yy(idx)  = real(self%local_offsets_y(iframe,i,j) - self%local_offsets_y(ref_frame,i,j),dp)
-                    rx       = pix2polycoords(real(self%patch_coords(i,j,1),dp), self%ldim(1))
-                    ry       = pix2polycoords(real(self%patch_coords(i,j,2),dp), self%ldim(2))
+                    rx       = pix2polycoords(real(self%patch_coords(i,j,1),dp), real(self%ldim_movie(1)-1,dp))
+                    ry       = pix2polycoords(real(self%patch_coords(i,j,2),dp), real(self%ldim_movie(2)-1,dp))
                     x(1,idx) = rx
                     x(2,idx) = ry
                     x(3,idx) = real(iframe-ref_frame,dp)
@@ -346,26 +338,25 @@ contains
         call self%write_bin(bin_fname)
     end subroutine write
 
+    ! The STAR file: the drift from the first frame and the coefficients, in native pixels as the model holds
+    ! them. Its one binning is the nominal ratio of the two samplings and is applied to no number
     subroutine write_doc( self, star_fname )
         use simple_starfile_wrappers
         class(motion_model), intent(inout) :: self
         class(string),       intent(in)    :: star_fname
         real(dp), allocatable :: poly_coeffs(:)
         type(starfile_table_type) :: table
-        real(dp)                  :: shift(2), scale
+        real(dp)                  :: shift(2)
         integer                   :: i,iframe, ncoeffs, ndeadpixels, motion_model_version
-        logical                   :: do_scale, l_outliers, l_gain
+        logical                   :: l_outliers, l_gain
         l_outliers = allocated(self%outlier_coords)
         l_gain = .not.self%gain%is_blank()
-        scale        = 1.d0 / real(self%binning)
-        do_scale     = abs(self%binning-1.0) > 1.e-3
         motion_model_version = merge(1, 0, self%patch_accepted) ! 0: stage drift; 1: stage drift + local
         if( motion_model_version == 1 )then
             ncoeffs = 2*MODELSZ
             allocate(poly_coeffs(ncoeffs))
             poly_coeffs(        1:MODELSZ) = self%model_coeffs_x(1:MODELSZ)
             poly_coeffs(MODELSZ+1:ncoeffs) = self%model_coeffs_y(1:MODELSZ)
-            if( do_scale ) poly_coeffs = poly_coeffs / scale
         endif
         call starfile_table__new(table)
         call starfile_table__open_ofile(table, star_fname%to_char())
@@ -379,7 +370,7 @@ contains
         if( l_gain )then
             call starfile_table__setValue_string(table, EMDL_MICROGRAPH_GAIN_NAME,       self%gain%to_char())
         endif
-        call starfile_table__setValue_double(table, EMDL_MICROGRAPH_BINNING,             real(self%binning,dp))
+        call starfile_table__setValue_double(table, EMDL_MICROGRAPH_BINNING,             real(self%smpd/self%smpd_movie,dp))
         call starfile_table__setValue_double(table, EMDL_MICROGRAPH_ORIGINAL_PIXEL_SIZE, real(self%smpd_movie,dp))
         if( self%eer )then
             call starfile_table__setValue_double(table, EMDL_MICROGRAPH_DOSE_RATE,       real(self%target_dose_per_frame, dp))
@@ -405,7 +396,6 @@ contains
             if( iframe <= self%nframes )then
                 shift(1) = real(self%drift_offsets_x(iframe)-self%drift_offsets_x(1), dp)
                 shift(2) = real(self%drift_offsets_y(iframe)-self%drift_offsets_y(1), dp)
-                shift    = shift / scale
                 call starfile_table__setValue_double(table, EMDL_MICROGRAPH_SHIFT_X, shift(1))
                 call starfile_table__setValue_double(table, EMDL_MICROGRAPH_SHIFT_Y, shift(2))
                 if(allocated(self%frameweights)) then
@@ -464,7 +454,7 @@ contains
         call write_string(funit, self%movie)
         call write_string(funit, self%gain)
         call write_string(funit, string(trim(self%flipgain)))
-        write(funit) self%smpd_movie, self%ldim_movie, self%smpd, self%ldim, self%binning
+        write(funit) self%smpd_movie, self%ldim_movie, self%ldim_padded, self%ldim_out, self%ldim_mic, self%ldim_work, self%smpd
         write(funit) self%nframes, self%total_nframes
         write(funit) self%voltage, self%dose_per_frame, self%target_dose_per_frame,&
             &self%total_dose, self%accumulated_dose
@@ -476,7 +466,7 @@ contains
         if( self%nframes > 0 )then
             write(funit) self%drift_offsets_x, self%drift_offsets_y
             write(funit) self%frameweights
-            write(funit) self%npatch, self%nx_patch, self%ny_patch, self%ldim_patch
+            write(funit) self%npatch, self%nx_patch, self%ny_patch
             if( self%npatch > 0 )then
                 write(funit) self%patch_bounds, self%patch_coords
                 write(funit) self%model_coeffs_x, self%model_coeffs_y
@@ -501,6 +491,7 @@ contains
         if( ios /= 0 ) THROW_HARD('cannot open motion model binary file for reading')
         read(funit, iostat=ios) stored_file_version, stored_model_version
         if( ios /= 0 ) THROW_HARD('invalid motion model binary header')
+        if( stored_file_version == 1 ) THROW_HARD(VERSION1_REFUSED)
         if( stored_file_version /= FILE_VERSION .or. stored_model_version /= MODEL_VERSION )then
             write(logfhandle,*)'Unsupported motion model binary version: ', stored_file_version, stored_model_version
             write(logfhandle,*)'Expected file version: ', FILE_VERSION, ' Expected model version: ', MODEL_VERSION
@@ -516,7 +507,7 @@ contains
                 THROW_HARD('invalid gain flipping mode in motion model binary')
         end select
         call stored_flipgain%kill
-        read(funit) self%smpd_movie, self%ldim_movie, self%smpd, self%ldim, self%binning
+        read(funit) self%smpd_movie, self%ldim_movie, self%ldim_padded, self%ldim_out, self%ldim_mic, self%ldim_work, self%smpd
         read(funit) self%nframes, self%total_nframes
         read(funit) self%voltage, self%dose_per_frame, self%target_dose_per_frame,&
             &self%total_dose, self%accumulated_dose
@@ -526,6 +517,8 @@ contains
         read(funit) flag; self%patch_accepted = flag /= 0_int8
         read(funit) self%eer_fraction, self%eer_upsampling
         if( self%nframes < 0 .or. self%total_nframes < self%nframes ) THROW_HARD('invalid motion model frame dimensions')
+        if( any(self%ldim_padded < self%ldim_movie) .or. any(self%ldim_out < 1) .or. any(self%ldim_mic < 1) .or. &
+            &any(self%ldim_mic > self%ldim_out) .or. any(self%ldim_work < 1) ) THROW_HARD('invalid motion model sizes')
         if( allocated(self%drift_offsets_x) ) deallocate(self%drift_offsets_x)
         if( allocated(self%drift_offsets_y) ) deallocate(self%drift_offsets_y)
         if( allocated(self%frameweights) ) deallocate(self%frameweights)
@@ -537,7 +530,6 @@ contains
         self%npatch         = 0
         self%nx_patch       = 0
         self%ny_patch       = 0
-        self%ldim_patch     = 0
         self%model_coeffs_x = 0.0d0
         self%model_coeffs_y = 0.0d0
         if( self%nframes > 0 )then
@@ -545,7 +537,7 @@ contains
             allocate(self%frameweights(self%nframes))
             read(funit) self%drift_offsets_x, self%drift_offsets_y
             read(funit) self%frameweights
-            read(funit) self%npatch, self%nx_patch, self%ny_patch, self%ldim_patch
+            read(funit) self%npatch, self%nx_patch, self%ny_patch
             if( self%npatch < 0 .or. self%nx_patch < 0 .or. self%ny_patch < 0 )then
                 THROW_HARD('invalid motion model patch dimensions')
             endif
@@ -582,9 +574,11 @@ contains
         write(logfhandle,'(a25,1x,a)')       'gain flipping:', trim(self%flipgain)
         write(logfhandle,'(a25,1x,es15.7)')  'movie sampling:', self%smpd_movie
         write(logfhandle,'(a25,2(1x,i0))')   'movie dimensions:', self%ldim_movie
-        write(logfhandle,'(a25,1x,es15.7)')  'sampling:', self%smpd
-        write(logfhandle,'(a25,2(1x,i0))')   'dimensions:', self%ldim
-        write(logfhandle,'(a25,1x,es15.7)')  'binning:', self%binning
+        write(logfhandle,'(a25,2(1x,i0))')   'padded dimensions:', self%ldim_padded
+        write(logfhandle,'(a25,2(1x,i0))')   'work dimensions:', self%ldim_work
+        write(logfhandle,'(a25,2(1x,i0))')   'output dimensions:', self%ldim_out
+        write(logfhandle,'(a25,2(1x,i0))')   'micrograph dimensions:', self%ldim_mic
+        write(logfhandle,'(a25,1x,es15.7)')  'micrograph sampling:', self%smpd
         write(logfhandle,'(a25,1x,i0)')      'frames:', self%nframes
         write(logfhandle,'(a25,1x,i0)')      'total frames:', self%total_nframes
         write(logfhandle,'(a25,1x,es15.7)')  'voltage:', self%voltage
@@ -597,7 +591,6 @@ contains
         write(logfhandle,'(a25,1x,i0)')      'patches:', self%npatch
         write(logfhandle,'(a25,1x,i0)')      'X patches:', self%nx_patch
         write(logfhandle,'(a25,1x,i0)')      'Y patches:', self%ny_patch
-        write(logfhandle,'(a25,2(1x,i0))')   'patch dimensions:', self%ldim_patch
         write(logfhandle,'(a25,2(1x,es15.7))') 'fit RMSD:', self%rmsd_fit
         write(logfhandle,'(a25,1x,i0)')      'fixed frame:', self%fixed_frame
         if( allocated(self%drift_offsets_x) .and. allocated(self%drift_offsets_y) .and.&
@@ -617,7 +610,7 @@ contains
             write(logfhandle,'(a)') '  patch X Y  bounds (X1 X2 Y1 Y2)  coords (X Y)'
             do j = 1,size(self%patch_bounds,2)
                 do i = 1,size(self%patch_bounds,1)
-                    write(logfhandle,'(4x,2(i0,1x),4(i0,1x),2(es15.7,1x))') i, j,&
+                    write(logfhandle,'(4x,2(i0,1x),6(es15.7,1x))') i, j,&
                         &self%patch_bounds(i,j,1,1), self%patch_bounds(i,j,1,2),&
                         &self%patch_bounds(i,j,2,1), self%patch_bounds(i,j,2,2),&
                         &self%patch_coords(i,j,1), self%patch_coords(i,j,2)
@@ -652,8 +645,10 @@ contains
             self%smpd_movie       = 0.
             self%ldim_movie       = 0
             self%smpd             = 0.
-            self%ldim             = 0
-            self%binning          = 0.
+            self%ldim_padded      = 0
+            self%ldim_out         = 0
+            self%ldim_mic         = 0
+            self%ldim_work        = 0
             self%nframes          = 0
             self%total_nframes    = 0
             self%dose_per_frame   = 0.
@@ -663,7 +658,6 @@ contains
             self%npatch           = 0
             self%nx_patch         = 0
             self%ny_patch         = 0
-            self%ldim_patch       = 0
             self%fixed_frame      = 0
             self%rmsd_fit         = 0.
             self%patch_accepted   = .true.
