@@ -71,6 +71,7 @@ contains
         call test_masscen()
         call test_corr()
         call test_win2arr_rad()
+        call test_average_filter()
         call test_file_roundtrip()
         call test_file_roundtrip_sizes()
         call test_fproject()
@@ -1254,6 +1255,47 @@ contains
         call vol%kill
         call img%kill
     end subroutine test_win2arr_rad
+
+    ! The average filter gives every pixel the mean over a square window of the image taken as periodic: against
+    ! the direct sum in double precision written here, on a box that is not square, for windows smaller and wider
+    ! than the image
+    subroutine test_average_filter()
+        integer, parameter   :: LDIM_AVG(3) = [24,18,1], HALF_WIDTHS(3) = [1,4,12]
+        real,    parameter   :: TOL = 1.e-5
+        real,    allocatable :: input(:,:,:), output(:,:,:)
+        type(image) :: img
+        real(dp)    :: expected, maxdev
+        integer     :: iw, w, i, j, s, t
+        write(*,'(A)') 'test_average_filter'
+        allocate(input(LDIM_AVG(1),LDIM_AVG(2),1))
+        do j = 1,LDIM_AVG(2)
+            do i = 1,LDIM_AVG(1)
+                input(i,j,1) = sin(0.7 * real(i)) * cos(1.3 * real(j)) + 0.01 * real(i * j)
+            end do
+        end do
+        call img%new(LDIM_AVG, SMPD, wthreads=.false.)
+        do iw = 1,size(HALF_WIDTHS)
+            w = HALF_WIDTHS(iw)
+            call img%set_rmat(input, .false.)
+            call img%real_space_filter(w, 'average')
+            output = img%get_rmat()
+            maxdev = 0._dp
+            do j = 1,LDIM_AVG(2)
+                do i = 1,LDIM_AVG(1)
+                    expected = 0._dp
+                    do t = j-w,j+w
+                        do s = i-w,i+w
+                            expected = expected + real(input(1+modulo(s-1,LDIM_AVG(1)),1+modulo(t-1,LDIM_AVG(2)),1),dp)
+                        end do
+                    end do
+                    expected = expected / real((2*w+1)**2,dp)
+                    maxdev   = max(maxdev, abs(real(output(i,j,1),dp) - expected))
+                end do
+            end do
+            call assert_true(maxdev < real(TOL,dp), 'the average filter is the mean over the periodic window of half-width '//int2str(w))
+        end do
+        call img%kill
+    end subroutine test_average_filter
 
     !---------------- file I/O ----------------
 

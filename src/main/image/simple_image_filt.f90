@@ -372,14 +372,8 @@ contains
                     end do
                     !$omp end parallel do
                 case('average')
-                    !$omp parallel do collapse(2) default(shared) private(i,j,pixels) schedule(static) proc_bind(close)
-                    do i=1,self%ldim(1)
-                        do j=1,self%ldim(2)
-                            pixels = self%win2arr(i, j, 1, winsz)
-                            img_filt%rmat(i,j,1) = sum(pixels)/rn
-                        end do
-                    end do
-                    !$omp end parallel do
+                    call box_mean_cyclic(self%rmat(:self%ldim(1),:self%ldim(2),1), winsz,&
+                        &img_filt%rmat(:self%ldim(1),:self%ldim(2),1))
                 case('stdev')
                     !$omp parallel do collapse(2) default(shared) private(i,j,pixels,avg,sdev) schedule(static) proc_bind(close)
                     do i=1,self%ldim(1)
@@ -459,6 +453,42 @@ contains
         call self%copy(img_filt)
         call img_filt%kill()
     end subroutine real_space_filter
+
+    ! The mean of src over the square window of half-width hw around every pixel, src taken as periodic: running
+    ! sums in double precision along the first index, then along the second, so a pixel's cost does not grow with
+    ! the window. One thread: a pixel's bits do not depend on the team
+    subroutine box_mean_cyclic( src, hw, dst )
+        real,    intent(in)  :: src(:,:)
+        integer, intent(in)  :: hw
+        real,    intent(out) :: dst(:,:)
+        real(dp), allocatable :: rowsums(:,:), colsums(:)
+        real(dp) :: s, rn
+        integer  :: nx, ny, i, j, d
+        nx = size(src,1)
+        ny = size(src,2)
+        rn = real(2*hw+1,dp)**2
+        allocate(rowsums(nx,ny), colsums(nx))
+        do j = 1,ny
+            s = 0._dp
+            do d = -hw,hw
+                s = s + real(src(1+modulo(d,nx),j),dp)
+            end do
+            rowsums(1,j) = s
+            do i = 2,nx
+                s = s + real(src(1+modulo(i+hw-1,nx),j),dp) - real(src(1+modulo(i-hw-2,nx),j),dp)
+                rowsums(i,j) = s
+            end do
+        end do
+        colsums = 0._dp
+        do d = -hw,hw
+            colsums = colsums + rowsums(:,1+modulo(d,ny))
+        end do
+        dst(:,1) = real(colsums/rn)
+        do j = 2,ny
+            colsums  = colsums + rowsums(:,1+modulo(j+hw-1,ny)) - rowsums(:,1+modulo(j-hw-2,ny))
+            dst(:,j) = real(colsums/rn)
+        end do
+    end subroutine box_mean_cyclic
 
     module function hannw( self, oshoot_in ) result( w )
         class(image), intent(inout)        :: self
