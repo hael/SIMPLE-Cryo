@@ -5,7 +5,7 @@ from pathlib import Path
 
 import mrcfile
 import numpy as np
-from django.http import HttpResponse
+from django.http import FileResponse, HttpResponse
 from django.utils.cache import patch_cache_control
 
 
@@ -83,3 +83,24 @@ def compressed_volume_response(input_file, requested_version=None):
     else:
         patch_cache_control(response, private=True, no_store=True, no_transform=True)
     return response
+
+def associated_mask_response(volume_path):
+    """Serve a same-grid sibling mask associated with this authorized map."""
+    volume = Path(volume_path)
+    stem = volume.stem
+    for suffix in ('_unfil', '_pproc', '_even', '_odd'):
+        stem = stem.removesuffix(suffix)
+    mask = volume.with_name(stem + '_mask' + volume.suffix)
+    if mask == volume or mask.is_symlink() or not mask.is_file():
+        return HttpResponse("No associated mask for this reconstruction.", status=404)
+    with mrcfile.mmap(volume) as density, mrcfile.mmap(mask) as overlay:
+        for field in ('nx', 'ny', 'nz', 'mapc', 'mapr', 'maps', 'nxstart', 'nystart',
+                      'nzstart', 'mx', 'my', 'mz', 'cella', 'cellb', 'origin'):
+            a, b = density.header[field], overlay.header[field]
+            if a.dtype.names:
+                matches = all(np.isclose(a[k], b[k], rtol=1e-6, atol=1e-5) for k in a.dtype.names)
+            else:
+                matches = a == b
+            if not matches:
+                return HttpResponse("Mask and reconstruction grids differ.", status=409)
+    return FileResponse(mask.open('rb'), content_type='application/octet-stream')

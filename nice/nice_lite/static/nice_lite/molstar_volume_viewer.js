@@ -35,7 +35,7 @@ function int8ToDensity(option, value) {
         : value;
 }
 
-function topOnePercentThreshold(values) {
+function voxelHistogram(values) {
     // The volume endpoint sends signed 8-bit voxels, so a histogram avoids
     // sorting or copying the full grid in the browser.
     if (!(values instanceof Int8Array) || !values.length) {
@@ -46,13 +46,129 @@ function topOnePercentThreshold(values) {
         counts[value + 128] += 1;
     }
 
-    let remaining = Math.max(1, Math.ceil(values.length * DEFAULT_VISIBLE_VOXEL_FRACTION));
+    return counts;
+}
+
+function topOnePercentThreshold(counts, voxelCount) {
+    let remaining = Math.max(1, Math.ceil(voxelCount * DEFAULT_VISIBLE_VOXEL_FRACTION));
     for (let value = 127; value >= -128; value--) {
         remaining -= counts[value + 128];
         if (remaining <= 0) {
             return value;
         }
     }
+}
+
+function initializeInspection(root, viewer, input, source) {
+    const panel = root.querySelector("[data-volume-inspection]");
+    const canvas = panel.querySelector("canvas");
+    const context = canvas.getContext("2d");
+    const level = panel.querySelector("[data-volume-histogram-level]");
+    const bookmarks = panel.querySelector("[data-volume-bookmarks]");
+    const axis = panel.querySelector("[data-volume-axis]");
+    const clip = panel.querySelector("[data-volume-clip]");
+    const storageNotice = panel.querySelector("[data-volume-bookmark-notice]");
+    let bookmarkPrefix;
+    const bars = document.createElement("canvas");
+    bars.width = canvas.width;
+    bars.height = canvas.height;
+
+    function sync() {
+        const value = Number(input.value);
+        const index = densityToInt8(selectedVolumeOption(source), value) + 128;
+        level.value = String(Math.round(index));
+        level.setAttribute("aria-valuetext", formatDensity(value));
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bars, 0, 0);
+        context.fillStyle = "#ffc857";
+        context.fillRect(Math.round(index * (canvas.width - 2) / 255), 0, 2, canvas.height);
+        bookmarks.value = Array.from(bookmarks.options).some(o => o.value === input.value)
+            ? input.value : "";
+    }
+
+    function choose(value) {
+        input.value = String(value);
+        input.dispatchEvent(new Event("input", {bubbles: true}));
+    }
+
+    level.addEventListener("input", () => choose(
+        int8ToDensity(selectedVolumeOption(source), Number(level.value) - 128)
+    ));
+    level.addEventListener("focus", () => { canvas.style.outline = "2px solid currentColor"; });
+    level.addEventListener("blur", () => { canvas.style.outline = ""; });
+    panel.querySelector("[data-volume-bookmark]").addEventListener("click", () => {
+        const value = String(Number(input.value));
+        if (!Array.from(bookmarks.options).some(option => option.value === value)) {
+            bookmarks.add(new Option(formatDensity(Number(value)), value));
+        }
+        bookmarks.value = value;
+        try {
+            // Independent keys let simultaneous tabs save different levels safely.
+            localStorage.setItem(bookmarkPrefix + value, "1");
+            storageNotice.textContent = "";
+        } catch {
+            storageNotice.textContent = "Browser storage unavailable. Saved for this visit.";
+        }
+    });
+    bookmarks.addEventListener("change", () => {
+        if (bookmarks.value !== "") choose(bookmarks.value);
+    });
+    axis.addEventListener("change", () => {
+        if (!axis.value) return;
+        const camera = viewer.plugin.canvas3d.camera;
+        const {target, position} = camera.state;
+        const distance = Math.hypot(...position.map((v, i) => v - target[i]));
+        const dimension = "XYZ".indexOf(axis.value[1]);
+        const next = [...target];
+        next[dimension] += (axis.value[0] === "+" ? 1 : -1) * distance;
+        camera.setState({position: next, up: dimension === 1 ? [0, 0, 1] : [0, 1, 0]}, 0);
+        axis.value = "";
+    });
+    clip.addEventListener("input", () => {
+        viewer.plugin.canvas3d.setProps({cameraClipping: {far: false, radius: Number(clip.value)}});
+    });
+
+    return {
+        sync,
+        clear() {
+            panel.disabled = true;
+            bookmarks.length = 1;
+            bookmarks.value = "";
+            clip.value = "0";
+            context.clearRect(0, 0, canvas.width, canvas.height);
+        },
+        load(counts, option) {
+            // The source URL includes the job's map identity and its file version.
+            bookmarkPrefix = "simple:contour:v1:" + JSON.stringify([
+                panel.dataset.bookmarkUser, option.value,
+            ]) + ":";
+            storageNotice.textContent = "";
+            try {
+                const values = Object.keys(localStorage)
+                    .filter(key => key.startsWith(bookmarkPrefix))
+                    .map(key => key.slice(bookmarkPrefix.length))
+                    .filter(value => value !== "" && Number.isFinite(Number(value))
+                        && Number(value) >= Number(input.min) && Number(value) <= Number(input.max))
+                    .map(Number)
+                    .sort((a, b) => a - b);
+                for (const value of values) {
+                    bookmarks.add(new Option(formatDensity(value), String(value)));
+                }
+            } catch {
+                storageNotice.textContent = "Browser storage unavailable. Bookmarks last for this visit.";
+            }
+            const plot = bars.getContext("2d");
+            plot.clearRect(0, 0, bars.width, bars.height);
+            plot.fillStyle = "#81c9ce";
+            const maximum = Math.log1p(Math.max(...counts));
+            counts.forEach((count, bin) => {
+                const height = Math.log1p(count) / maximum * bars.height;
+                plot.fillRect(bin * 2, bars.height - height, 2, height);
+            });
+            panel.disabled = false;
+            sync();
+        },
+    };
 }
 
 function formatDensity(value) {
@@ -91,7 +207,7 @@ async function updateMolstarIsovalue(viewer, absoluteValue) {
     return true;
 }
 
-async function addMolstarSurface(viewer, volume, absoluteValue) {
+async function addMolstarSurface(viewer, volume, absoluteValue, colorValue = DEFAULT_SURFACE_COLOR, alpha = 1) {
     const {registry, themes} = viewer.plugin.representation.volume;
     const isosurface = registry.get("isosurface");
     const color = themes.colorThemeRegistry.get("uniform");
@@ -102,11 +218,12 @@ async function addMolstarSurface(viewer, volume, absoluteValue) {
             type: {name: "isosurface", params: {
                 ...isosurface.defaultValues,
                 gpuDataType: "float",
+                alpha,
                 isoValue: {kind: "absolute", absoluteValue},
             }},
             colorTheme: {name: "uniform", params: {
                 ...color.defaultValues,
-                value: DEFAULT_SURFACE_COLOR,
+                value: colorValue,
             }},
             sizeTheme: {name: "uniform", params: size.defaultValues},
         },
@@ -137,10 +254,9 @@ function startingCameraSnapshot(scene, camera) {
     }
     return {
         ...snapshot,
-        position: position.map((coordinate, index) => (
-            target[index]
-            + (coordinate - target[index]) / STARTING_ZOOM_FACTOR
-        )),
+        clipFar: false,
+        up: [0, 1, 0],
+        position: [target[0], target[1], target[2] + Math.hypot(...position.map((v, i) => v - target[i])) / STARTING_ZOOM_FACTOR],
     };
 }
 
@@ -176,6 +292,7 @@ async function initializeMolstarVolumeViewer(root) {
     });
 
     viewer.plugin.canvas3d?.setProps({
+        camera: {manualReset: true},
         trackball: {
             minDistance: 0.01,
             autoAdjustMinMaxDistance: {
@@ -190,6 +307,12 @@ async function initializeMolstarVolumeViewer(root) {
         },
     });
 
+    const inspection = initializeInspection(root, viewer, isovalueInput, sourceSelect);
+    const display = initializeVolumeDisplay(root, viewer, resetCameraView);
+    function resetCameraView() {
+        resetCamera(0);
+        root.querySelector("[data-volume-clip]").value = "0";
+    }
     const applyBackground = () => {
         const black = backgroundSelect.value === "black";
         const color = black ? 0x000000 : 0xffffff;
@@ -215,6 +338,7 @@ async function initializeMolstarVolumeViewer(root) {
         if (!Number.isFinite(value)) {
             return;
         }
+        inspection.sync();
         window.clearTimeout(isovalueUpdateTimer);
         isovalueUpdateTimer = window.setTimeout(() => {
             applyIsovalue(value).catch((error) => {
@@ -229,6 +353,8 @@ async function initializeMolstarVolumeViewer(root) {
             return;
         }
 
+        await display.clear();
+        inspection.clear();
         sourceSelect.disabled = true;
         isovalueInput.disabled = true;
         isovalueText.disabled = true;
@@ -248,8 +374,9 @@ async function initializeMolstarVolumeViewer(root) {
             const volume = viewer.plugin.managers.volume.hierarchy.current.volumes[0];
             const grid = volume?.cell?.obj?.data?.grid;
             const voxels = grid?.cells?.data;
+            const counts = voxelHistogram(voxels);
             const value = int8ToDensity(
-                option, topOnePercentThreshold(voxels),
+                option, topOnePercentThreshold(counts, voxels.length),
             );
             // Mol* reverses surface orientation for negative contours. Shift
             // both voxels and contours so rendering is independent of that sign.
@@ -267,6 +394,8 @@ async function initializeMolstarVolumeViewer(root) {
             isovalueInput.disabled = false;
             isovalueText.disabled = false;
             defaultDensityValue = value;
+            inspection.load(counts, option);
+            display.load(option, volume);
         } catch (error) {
             console.error("Unable to load the Batch volume in Mol*.", error);
         } finally {
@@ -300,15 +429,22 @@ async function initializeMolstarVolumeViewer(root) {
             defaultDensityValue,
         );
         try {
+            inspection.sync();
             await applyIsovalue(defaultDensityValue);
             isovalueInput.disabled = false;
             isovalueText.disabled = false;
         } catch (error) {
             console.error("Unable to reset the Mol* iso value.", error);
         }
+        root.querySelector("[data-volume-clip]").value = "0";
         resetCamera(250);
     });
-    sourceSelect.addEventListener("change", loadSelectedVolume);
+    let pendingLoad = Promise.resolve();
+    function queueLoad() {
+        pendingLoad = pendingLoad.then(loadSelectedVolume);
+        return pendingLoad;
+    }
+    sourceSelect.addEventListener("change", queueLoad);
 
     const resizeObserver = typeof ResizeObserver === "undefined"
         ? null
@@ -317,11 +453,12 @@ async function initializeMolstarVolumeViewer(root) {
     window.addEventListener("pagehide", () => {
         window.clearTimeout(isovalueUpdateTimer);
         resizeObserver?.disconnect();
+        display.dispose();
         viewer.dispose();
     }, {once: true});
 
     applyBackground();
-    await loadSelectedVolume();
+    await queueLoad();
 }
 
 // Download control (see _cls3D_volume_viewer.html). Downloads always fetch the

@@ -15,7 +15,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from ..data_structures.batchjob import BatchJob
-from ..compress_volume import compressed_volume_response
+from ..compress_volume import associated_mask_response, compressed_volume_response
 from ..data_structures.class_selection import (
     ClassSelectionError,
     load_batch_class_selection,
@@ -575,6 +575,8 @@ def view_batch_volume_data(request, jobid, volume_name):
         return HttpResponse(status=404)
 
     try:
+        if request.GET.get("overlay") == "mask":
+            return associated_mask_response(volume["path"])
         return compressed_volume_response(volume["path"], request.GET.get("v"))
     except (OSError, ValueError):
         return HttpResponse(status=404)

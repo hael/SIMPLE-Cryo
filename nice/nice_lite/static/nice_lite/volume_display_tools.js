@@ -1,0 +1,681 @@
+// Use the same grid and camera as the surface renderer for a ray-cast maximum.
+function createMaximumProjection(canvas, grid) {
+    const gl = canvas.getContext("webgl2", {
+        alpha: false,
+        preserveDrawingBuffer: true,
+    });
+    if (!gl) throw Error("Maximum intensity requires WebGL 2.");
+    const { dimensions, get } = grid.cells.space;
+    const [nx, ny, nz] = dimensions;
+    if (Math.max(...dimensions) > gl.getParameter(gl.MAX_3D_TEXTURE_SIZE)) {
+        throw Error("This map exceeds the GPU's 3D texture limit.");
+    }
+    const transform = grid.transform;
+    let toWorld;
+    if (transform.kind === "matrix") {
+        toWorld = new DOMMatrix(transform.matrix).scale(nx, ny, nz);
+    } else {
+        const { min, max } = transform.fractionalBox;
+        toWorld = new DOMMatrix(transform.cell.fromFractional)
+            .translate(...min)
+            .scale(...max.map((v, i) => v - min[i]));
+    }
+    const toTexture = new DOMMatrix()
+        .translate(0.5 / nx, 0.5 / ny, 0.5 / nz)
+        .multiply(toWorld.inverse());
+    const program = gl.createProgram();
+    function shader(type, source) {
+        const obj = gl.createShader(type);
+        gl.shaderSource(obj, source);
+        gl.compileShader(obj);
+        if (!gl.getShaderParameter(obj, gl.COMPILE_STATUS))
+            throw Error(gl.getShaderInfoLog(obj));
+        gl.attachShader(program, obj);
+        gl.deleteShader(obj);
+    }
+    shader(
+        gl.VERTEX_SHADER,
+        `#version 300 es
+        out vec2 uv;
+        void main() {
+            uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
+            gl_Position = vec4(uv, 0, 1);
+        }`,
+    );
+    shader(
+        gl.FRAGMENT_SHADER,
+        `#version 300 es
+        precision highp float;
+        precision highp sampler3D;
+        in vec2 uv;
+        out vec4 color;
+        uniform sampler3D density;
+        uniform mat4 unproject;
+        uniform vec3 tint, background;
+        uniform float cutoff;
+        vec3 point(float z) {
+            vec4 p = unproject * vec4(uv, z, 1.0);
+            return p.xyz / p.w;
+        }
+        void main() {
+            vec3 a = point(-1.0), b = point(1.0), dir = b - a;
+            vec3 inv = 1.0 / mix(dir, vec3(1e-10), lessThan(abs(dir), vec3(1e-10)));
+            vec3 t0 = -a * inv, t1 = (1.0 - a) * inv;
+            vec3 low = min(t0,t1), high = max(t0,t1);
+            float start = max(0.0,max(low.x,max(low.y,low.z)));
+            float end = min(1.0,min(high.x,min(high.y,high.z)));
+            color = vec4(background,1);
+            if (end <= start) return;
+            vec3 span = dir * (end-start);
+            int steps = max(1,int(ceil(length(span * vec3(textureSize(density,0))))));
+            float m = 0.0;
+            for(int i=0;i<steps;i++) {
+                vec3 p = a + dir*start + span*((float(i)+0.5)/float(steps));
+                m = max(m,texture(density,p).r);
+            }
+            vec3 tone = m >= cutoff ? tint : vec3(0.5);
+            color = vec4(mix(background,tone,m),1);
+        }`,
+    );
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+        throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_3D, texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    for (const axis of [
+        gl.TEXTURE_WRAP_S,
+        gl.TEXTURE_WRAP_T,
+        gl.TEXTURE_WRAP_R,
+    ]) {
+        gl.texParameteri(gl.TEXTURE_3D, axis, gl.CLAMP_TO_EDGE);
+    }
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    let bytes = grid.cells.data;
+    if (
+        grid.cells.space.dataOffset(1, 0, 0) !== 1 ||
+        grid.cells.space.dataOffset(0, 1, 0) !== nx
+    ) {
+        bytes = new Uint8Array(nx * ny * nz);
+        let offset = 0;
+        for (let z = 0; z < nz; z++)
+            for (let y = 0; y < ny; y++)
+                for (let x = 0; x < nx; x++) {
+                    bytes[offset++] = get(grid.cells.data, x, y, z);
+                }
+    }
+    gl.texImage3D(
+        gl.TEXTURE_3D,
+        0,
+        gl.R8,
+        nx,
+        ny,
+        nz,
+        0,
+        gl.RED,
+        gl.UNSIGNED_BYTE,
+        bytes,
+    );
+    if (gl.getError() !== gl.NO_ERROR)
+        throw Error("GPU volume texture allocation failed.");
+    const loc = (name) => gl.getUniformLocation(program, name);
+    const matrix = loc("unproject"),
+        cutoff = loc("cutoff"),
+        tint = loc("tint"),
+        bg = loc("background");
+    const rgb = (hex) =>
+        [1, 3, 5].map(
+            (start) => parseInt(hex.slice(start, start + 2), 16) / 255,
+        );
+    return {
+        draw(camera, threshold, surface, background) {
+            const inverse = toTexture.multiply(
+                new DOMMatrix(camera.inverseProjectionView),
+            );
+            gl.viewport(0, 0, canvas.width, canvas.height);
+            gl.uniformMatrix4fv(matrix, false, inverse.toFloat32Array());
+            gl.uniform1f(cutoff, threshold / 255);
+            gl.uniform3fv(tint, rgb(surface));
+            gl.uniform3fv(bg, rgb(background));
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+        },
+        dispose() {
+            gl.deleteTexture(texture);
+            gl.deleteProgram(program);
+        },
+    };
+}
+
+function initializeVolumeDisplay(root, viewer, resetView) {
+    const control = (name) => root.querySelector('[data-tool="' + name + '"]');
+    const scene = viewer.plugin.canvas3d,
+        camera = scene.camera;
+    const viewport = root.querySelector("[data-volume-viewport]");
+    const surface = viewport.querySelector("[data-volume-molstar] canvas");
+    function layer() {
+        const canvas = document.createElement("canvas");
+        canvas.style.cssText =
+            "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1";
+        viewport.appendChild(canvas);
+        return canvas;
+    }
+    const maximum = layer(),
+        overlay = layer(),
+        pen = overlay.getContext("2d");
+    maximum.hidden = true;
+    const measurements = [];
+    let current,
+        primary,
+        mask,
+        projection,
+        firstPoint,
+        calibrated,
+        capture,
+        recorder,
+        recordingDone;
+    let pending = Promise.resolve();
+    const report = (text) => {
+        control("status").textContent = text;
+    };
+    function queue(action) {
+        pending = pending.then(action).catch((error) => report(error.message));
+        return pending;
+    }
+    const isMaximum = () => control("mode").value !== "Surface";
+    const isSpinning = () =>
+        control("spin").getAttribute("aria-pressed") === "true";
+    function spin(on) {
+        scene.setProps({
+            trackball: {
+                animate: on
+                    ? {
+                          name: "spin",
+                          params: { speed: 1 / 6, axis: [0, -1, 0] },
+                      }
+                    : { name: "off", params: {} },
+            },
+        });
+        control("spin").setAttribute("aria-pressed", String(on));
+    }
+    function redraw() {
+        if (!current || !surface.width || !surface.height) return;
+        for (const layer of [overlay, maximum]) {
+            if (layer.width !== surface.width) layer.width = surface.width;
+            if (layer.height !== surface.height) layer.height = surface.height;
+        }
+        if (projection && isMaximum()) {
+            const level = Number(
+                root.querySelector("[data-volume-histogram-level]").value,
+            );
+            projection.draw(
+                camera,
+                level,
+                control("color").value,
+                control("background").value,
+            );
+        }
+        const w = overlay.width,
+            h = overlay.height;
+        const scale = w / (overlay.clientWidth || w);
+        pen.clearRect(0, 0, w, h);
+        pen.lineWidth = 2 * scale;
+        pen.font = 13 * scale + "px system-ui";
+        function label(text, x, y) {
+            pen.strokeStyle = "#141920";
+            pen.lineWidth = 4 * scale;
+            pen.strokeText(text, x, y);
+            pen.fillStyle = "white";
+            pen.fillText(text, x, y);
+            pen.lineWidth = 2 * scale;
+        }
+        function project(point) {
+            const [x, y, z] = camera.project([], point);
+            return z >= 0 && z <= 1 ? [x, h - y] : null;
+        }
+        if (!isMaximum()) {
+            for (const pair of [
+                ...measurements,
+                ...(firstPoint ? [[firstPoint]] : []),
+            ]) {
+                const a = project(pair[0]),
+                    b = pair[1] && project(pair[1]);
+                if (!a || (pair[1] && !b)) continue;
+                pen.strokeStyle = "#f39a36";
+                pen.fillStyle = "#f39a36";
+                for (const pt of b ? [a, b] : [a]) {
+                    pen.beginPath();
+                    pen.arc(...pt, 3 * scale, 0, 2 * Math.PI);
+                    pen.fill();
+                }
+                if (b) {
+                    pen.beginPath();
+                    pen.moveTo(...a);
+                    pen.lineTo(...b);
+                    pen.stroke();
+                    label(
+                        distance(pair) + " Å",
+                        (a[0] + b[0]) / 2,
+                        (a[1] + b[1]) / 2 - 4 * scale,
+                    );
+                }
+            }
+        }
+        if (calibrated && camera.state.mode === "orthographic") {
+            const pixel = camera.getPixelSize(camera.state.target);
+            const power = 10 ** Math.floor(Math.log10(pixel * 90 * scale));
+            const size =
+                ([5, 2, 1].find((v) => v * power <= pixel * 90 * scale) || 1) *
+                power;
+            const x = 16 * scale,
+                y = h - 18 * scale;
+            pen.fillStyle = "#111";
+            pen.fillRect(
+                x - scale,
+                y - scale,
+                size / pixel + 2 * scale,
+                5 * scale,
+            );
+            pen.fillStyle = "white";
+            pen.fillRect(x, y, size / pixel, 3 * scale);
+            label(
+                size.toPrecision(2).replace(/\.0$/, "") + " Å",
+                x,
+                y - 5 * scale,
+            );
+        }
+        if (capture) {
+            capture.drawImage(
+                isMaximum() ? maximum : surface,
+                0,
+                0,
+                capture.canvas.width,
+                capture.canvas.height,
+            );
+            capture.drawImage(
+                overlay,
+                0,
+                0,
+                capture.canvas.width,
+                capture.canvas.height,
+            );
+        }
+    }
+    function distance([a, b]) {
+        return Math.hypot(...a.map((v, i) => v - b[i])).toFixed(2);
+    }
+    const frame = scene.didDraw.subscribe(redraw);
+    const clicks = scene.interaction.click.subscribe(
+        ({ position, current: loci }) => {
+            if (
+                !control("measure").checked ||
+                !position ||
+                isMaximum() ||
+                !calibrated
+            )
+                return;
+            if (
+                loci?.repr !== primary?.representations[0]?.cell.obj?.data?.repr
+            )
+                return;
+            if (firstPoint) {
+                measurements.push([firstPoint, [...position]]);
+                firstPoint = null;
+                control("distances").textContent = measurements
+                    .map((pair) => distance(pair) + " Å")
+                    .join(" · ");
+            } else firstPoint = [...position];
+            redraw();
+        },
+    );
+    function resetMeasurements() {
+        measurements.length = 0;
+        firstPoint = null;
+        control("distances").textContent = "";
+        redraw();
+    }
+    function updateAvailability() {
+        const mip = isMaximum();
+        control("measure").disabled = mip || !calibrated;
+        control("mask").disabled = mip;
+        control("threshold").disabled = mip || !control("mask").checked;
+        control("opacity").disabled = control("threshold").disabled;
+    }
+    async function styleVolume(volume, params, color) {
+        const rep = volume?.representations[0]?.cell?.transform;
+        if (!rep) return;
+        await viewer.plugin
+            .build()
+            .to(rep.ref)
+            .update({
+                ...rep.params,
+                type: {
+                    ...rep.params.type,
+                    params: { ...rep.params.type.params, ...params },
+                },
+                colorTheme: {
+                    ...rep.params.colorTheme,
+                    params: { ...rep.params.colorTheme.params, value: color },
+                },
+            })
+            .commit();
+    }
+    function styleMask() {
+        if (!mask) return;
+        const level = control("threshold").valueAsNumber;
+        if (!Number.isFinite(level)) return;
+        return styleVolume(
+            mask,
+            {
+                alpha: control("mask").checked
+                    ? Number(control("opacity").value)
+                    : 0,
+                pickable: false,
+                isoValue: { kind: "absolute", absoluteValue: level },
+            },
+            0x36aeca,
+        );
+    }
+    control("mask").onchange = () =>
+        queue(async () => {
+            try {
+                if (!mask && control("mask").checked) {
+                    const url = new URL(current.value, location.href);
+                    url.searchParams.set("overlay", "mask");
+                    const response = await fetch(url);
+                    if (!response.ok)
+                        throw Error(
+                            response.status === 409
+                                ? "Mask and density grids differ."
+                                : "No matching mask is available.",
+                        );
+                    const blob = URL.createObjectURL(await response.blob());
+                    try {
+                        await viewer.loadVolumeFromUrl(
+                            { url: blob, format: "ccp4", isBinary: true },
+                            [],
+                            { entryId: "mask" },
+                        );
+                    } finally {
+                        URL.revokeObjectURL(blob);
+                    }
+                    const volumes =
+                        viewer.plugin.managers.volume.hierarchy.current.volumes;
+                    const added = volumes[volumes.length - 1];
+                    await addMolstarSurface(
+                        viewer,
+                        added,
+                        control("threshold").valueAsNumber,
+                        0x36aeca,
+                        Number(control("opacity").value),
+                    );
+                    mask =
+                        viewer.plugin.managers.volume.hierarchy.current.volumes.at(
+                            -1,
+                        );
+                    // Hierarchy refs are immutable snapshots after state-tree updates.
+                    primary =
+                        viewer.plugin.managers.volume.hierarchy.current
+                            .volumes[0];
+                }
+                await styleMask();
+                report("");
+            } catch (error) {
+                control("mask").checked = false;
+                report(error.message);
+            }
+            updateAvailability();
+        });
+    for (const name of ["threshold", "opacity"])
+        control(name).onchange = () => queue(styleMask);
+    control("mode").onchange = () => {
+        try {
+            if (isMaximum() && !projection)
+                projection = createMaximumProjection(
+                    maximum,
+                    primary.cell.obj.data.grid,
+                );
+        } catch (error) {
+            control("mode").value = "Surface";
+            report(error.message);
+        }
+        maximum.hidden = !isMaximum();
+        updateAvailability();
+        redraw();
+    };
+    root.querySelector("[data-volume-isovalue]").addEventListener(
+        "input",
+        redraw,
+    );
+    control("reset").onclick = resetView;
+    control("projection").onchange = () =>
+        scene.setProps({
+            camera: { mode: control("projection").value.toLowerCase() },
+        });
+    control("background").oninput = () =>
+        scene.setProps({
+            renderer: {
+                backgroundColor: parseInt(
+                    control("background").value.slice(1),
+                    16,
+                ),
+            },
+        });
+    control("color").onchange = () =>
+        queue(() =>
+            styleVolume(
+                primary,
+                {},
+                parseInt(control("color").value.slice(1), 16),
+            ),
+        );
+    control("lighting").onchange = () => {
+        const ambient = { Studio: 0.4, Soft: 0.75, Flat: 1 }[
+            control("lighting").value
+        ];
+        scene.setProps({
+            renderer: {
+                ambientIntensity: ambient,
+                light: [
+                    {
+                        inclination: 150,
+                        azimuth: 320,
+                        color: 0xffffff,
+                        intensity: 1 - ambient,
+                    },
+                ],
+            },
+        });
+    };
+    control("outline").onchange = () =>
+        scene.setProps({
+            postprocessing: {
+                outline: control("outline").checked
+                    ? {
+                          name: "on",
+                          params: {
+                              scale: 1,
+                              threshold: 0.33,
+                              color: 0x202020,
+                              includeTransparent: true,
+                          },
+                      }
+                    : { name: "off", params: {} },
+            },
+        });
+    control("clear").onclick = resetMeasurements;
+    // Preserve the user's focus bindings outside measurement mode. A normal
+    // primary click otherwise starts a camera transition after the first pick.
+    const behaviors = viewer.plugin.state.behaviors;
+    const focus = Array.from(behaviors.cells.values()).find(cell =>
+        cell.transform.transformer.id.endsWith(".camera-focus-loci")
+    );
+    const focusParams = focus?.transform.params;
+    async function setMeasurementFocus(active) {
+        if (!focusParams) return;
+        const params = active ? {
+            ...focusParams,
+            bindings: Object.fromEntries(Object.entries(focusParams.bindings).map(
+                ([name, binding]) => [name, {...binding, triggers: []}]
+            )),
+        } : focusParams;
+        await viewer.plugin.runTask(behaviors.updateTree(
+            behaviors.build().to(focus.transform.ref).update(params)
+        ));
+    }
+    control("measure").onchange = () => {
+        queue(() => setMeasurementFocus(control("measure").checked));
+        firstPoint = null;
+        report(
+            control("measure").checked
+                ? "Click two points on the density surface."
+                : "",
+        );
+        redraw();
+    };
+    control("spin").onclick = () => spin(!isSpinning());
+    function save(blob, extension) {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download =
+            (current.dataset.volumeName || "volume").replace(/[^\w.-]+/g, "-") +
+            "." +
+            extension;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    }
+    function captureFrame() {
+        const canvas = document.createElement("canvas");
+        canvas.width = surface.width;
+        canvas.height = surface.height;
+        capture = canvas.getContext("2d");
+        return new Promise((resolve) => {
+            // A forced draw samples the WebGL buffer before the browser clears it.
+            let sub;
+            sub = scene.didDraw.subscribe(() => {
+                if (sub) {
+                    sub.unsubscribe();
+                    resolve(canvas);
+                }
+            });
+            scene.requestDraw();
+        });
+    }
+    control("png").onclick = async () => {
+        if (capture) return;
+        try {
+            const canvas = await captureFrame();
+            const blob = await new Promise((resolve) =>
+                canvas.toBlob(resolve, "image/png"),
+            );
+            if (!blob) throw Error("Image export failed.");
+            save(blob, "png");
+        } catch (error) {
+            report(error.message);
+        } finally {
+            capture = null;
+        }
+    };
+    control("video").onclick = async () => {
+        if (capture) return;
+        const snapshot = camera.getSnapshot(),
+            wasSpinning = isSpinning();
+        let stream, finishRecording;
+        recordingDone = new Promise((resolve) => {
+            finishRecording = resolve;
+        });
+        try {
+            if (
+                !window.MediaRecorder ||
+                !HTMLCanvasElement.prototype.captureStream
+            )
+                throw Error("Video recording is unavailable in this browser.");
+            const canvas = await captureFrame();
+            stream = canvas.captureStream(30);
+            const type = [
+                "video/webm;codecs=vp9",
+                "video/webm",
+                "video/mp4",
+            ].find((t) => MediaRecorder.isTypeSupported(t));
+            if (!type) throw Error("No supported recording format.");
+            recorder = new MediaRecorder(stream, { mimeType: type });
+            const chunks = [];
+            recorder.ondataavailable = (e) => {
+                if (e.data.size) chunks.push(e.data);
+            };
+            const stopped = new Promise((resolve, reject) => {
+                recorder.onstop = resolve;
+                recorder.onerror = (e) => reject(e.error);
+            });
+            recorder.start();
+            spin(true);
+            report("Recording a six-second turntable…");
+            const active = recorder;
+            const timer = setTimeout(() => {
+                if (active.state === "recording") active.stop();
+            }, 6000);
+            await stopped;
+            clearTimeout(timer);
+            if (current && chunks.length)
+                save(
+                    new Blob(chunks, { type }),
+                    type.includes("mp4") ? "mp4" : "webm",
+                );
+            report("");
+        } catch (error) {
+            report(error.message);
+        } finally {
+            stream?.getTracks().forEach((track) => track.stop());
+            capture = null;
+            recorder = null;
+            spin(wasSpinning);
+            camera.setState(snapshot, 0);
+            finishRecording();
+            recordingDone = null;
+        }
+    };
+    return {
+        load(option, volume) {
+            current = option;
+            primary =
+                viewer.plugin.managers.volume.hierarchy.current.volumes.find(
+                    (v) => v.cell === volume.cell,
+                );
+            calibrated = ["volumeVoxelX", "volumeVoxelY", "volumeVoxelZ"].every(
+                (k) => Number(option.dataset[k]) > 0,
+            );
+            control("metadata").textContent = formatVolumeMetadata(option);
+            updateAvailability();
+            redraw();
+        },
+        async clear() {
+            await pending;
+            if (control("measure").checked) await setMeasurementFocus(false);
+            if (recorder?.state === "recording") recorder.stop();
+            if (recordingDone) await recordingDone;
+            current = null;
+            primary = null;
+            mask = null;
+            spin(false);
+            resetMeasurements();
+            projection?.dispose();
+            projection = null;
+            maximum.hidden = true;
+            for (const k of ["measure", "mask"]) control(k).checked = false;
+            control("mode").value = "Surface";
+            control("color").value = "#808080";
+            control("background").value = "#ffffff";
+            overlay
+                .getContext("2d")
+                .clearRect(0, 0, overlay.width, overlay.height);
+            report("");
+        },
+        dispose() {
+            frame.unsubscribe();
+            clicks.unsubscribe();
+            projection?.dispose();
+            if (recorder?.state === "recording") recorder.stop();
+        },
+    };
+}

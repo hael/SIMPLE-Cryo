@@ -1,0 +1,53 @@
+<fieldset data-volume-inspection data-bookmark-user="{{ request.user.pk }}" disabled aria-label="Volume inspection"
+          class="m-2 flex flex-shrink-0 flex-wrap items-center gap-2 text-[11px] text-streamlabel">
+    <label title="Bar height shows voxel count on a logarithmic scale">Density histogram
+        <span style="display:block;position:relative;width:16rem;height:2.25rem">
+            <canvas data-volume-histogram width="512" height="72" aria-hidden="true"
+                    style="width:100%;height:100%;background:#18242b"></canvas>
+            <input data-volume-histogram-level type="range" min="0" max="255" step="1"
+                   aria-label="Histogram contour level" title="Change contour level"
+                   style="position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:crosshair">
+        </span>
+    </label>
+    <button type="button" data-volume-bookmark>Save contour</button>
+    <span role="status" data-volume-bookmark-notice></span>
+    <label title="Saved for this reconstruction in this browser">Bookmarks
+        <select data-volume-bookmarks class="bg-transparent">
+            <option value="">Choose contour</option>
+        </select>
+    </label>
+    <label>View
+        <select data-volume-axis class="bg-transparent">
+            <option value="">Align to axis</option>
+            <option>+X</option><option>−X</option><option>+Y</option>
+            <option>−Y</option><option>+Z</option><option>−Z</option>
+        </select>
+    </label>
+    <label>Front clip
+        <input data-volume-clip type="range" min="0" max="99" value="0"
+               aria-label="Front clipping depth">
+    </label>
+    <details style="width:100%">
+        <summary style="cursor:pointer">Display, measure &amp; export</summary>
+        <div data-display-tools style="display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;padding:.4rem">
+            <span data-tool="metadata"></span>
+            <button type="button" data-tool="reset">Reset view</button>
+            <label>Projection <select data-tool="projection"><option>Perspective</option><option>Orthographic</option></select></label>
+            <label>Mode <select data-tool="mode"><option>Surface</option><option>Maximum intensity</option></select></label>
+            <label>Lighting <select data-tool="lighting"><option>Studio</option><option>Soft</option><option>Flat</option></select></label>
+            <label>Surface <input type="color" data-tool="color" value="#808080"></label>
+            <label>Background <input type="color" data-tool="background" value="#ffffff"></label>
+            <label><input type="checkbox" data-tool="outline"> Outlines</label>
+            <label><input type="checkbox" data-tool="mask"> Associated mask</label>
+            <label>Mask contour <input type="number" data-tool="threshold" step="0.05" value="0.5" style="width:4em"></label>
+            <label>Mask opacity <input type="range" data-tool="opacity" min=".05" max="1" value=".35" step=".05"></label>
+            <label><input type="checkbox" data-tool="measure"> Measure distance</label>
+            <button type="button" data-tool="clear">Clear measurements</button>
+            <button type="button" data-tool="spin" aria-pressed="false">Rotate</button>
+            <button type="button" data-tool="png">Save PNG</button>
+            <button type="button" data-tool="video">Record turntable</button>
+            <output data-tool="distances"></output>
+            <span role="status" data-tool="status"></span>
+        </div>
+    </details>
+</fieldset>

@@ -1,0 +1,157 @@
+"""Exercise the production NICE batch viewer against temporary, calibrated MRC maps.
+
+In the NICE Python environment install playwright and run playwright install chromium.
+From nice/ run python manage.py test browser_tests.ruler --settings=nice_project.settings_local.
+NICE_CHROMIUM can point to an existing Chromium executable. The job page loads its
+pinned Mol* assets from the same CDN as an interactive session.
+"""
+import io
+import math
+import os
+import tempfile
+import time
+from pathlib import Path
+
+import mrcfile
+import numpy as np
+from PIL import Image
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.utils.timezone import now
+from playwright.sync_api import expect, sync_playwright
+
+from nice_lite.models import JobModel, ProjectModel, WorkspaceModel
+
+
+def landmark_centers(canvas, horizontal):
+    """Locate the two gray faces in screenshots, independent of the viewer's picking math."""
+    deadline = time.monotonic() + 15
+    previous = None
+    while time.monotonic() < deadline:
+        rgb = np.asarray(Image.open(io.BytesIO(canvas.screenshot())).convert("RGB"))
+        height, width = rgb.shape[:2]
+        # Exclude the toolbars on the edges. The fixture has an otherwise white background.
+        y, x = np.where(rgb.max(axis=2) < 225)
+        keep = (x > 70) & (x < width - 70) & (y > 28) & (y < height - 45)
+        x, y = x[keep], y[keep]
+        first = x < width / 2 if horizontal else y < height / 2
+        if first.sum() < 100 or (~first).sum() < 100:
+            continue
+        centers = [(round(x[part].mean()), round(y[part].mean())) for part in (first, ~first)]
+        if centers == previous:
+            return centers
+        previous = centers
+    raise AssertionError("Two stationary calibration faces did not appear in the viewport")
+
+
+# Observe the actual annotation draw. The sidebar alone could retain a stale distance.
+OBSERVE_DRAW = """
+const proto = CanvasRenderingContext2D.prototype;
+const arc = proto.arc, fillText = proto.fillText, clearRect = proto.clearRect;
+function onOverlay(ctx) {
+    return ctx.canvas.parentElement?.hasAttribute('data-volume-viewport');
+}
+proto.clearRect = function(...args) {
+    if (onOverlay(this)) this.rulerPoints = [];
+    return clearRect.apply(this, args);
+};
+proto.arc = function(x, y, ...args) {
+    if (onOverlay(this)) (this.rulerPoints ??= []).push([x, y]);
+    return arc.call(this, x, y, ...args);
+};
+proto.fillText = function(text, ...args) {
+    if (onOverlay(this) && this.rulerPoints?.length === 2 && /^\\d+\\.\\d{2} Å$/.test(text)) {
+        window.lastRulerDraw = { text, points: [...this.rulerPoints] };
+    }
+    return fillText.call(this, text, ...args);
+};
+"""
+
+
+class VolumeRulerTests(StaticLiveServerTestCase):
+    def check_ruler(self, offset, expected, view, horizontal=False):
+        with tempfile.TemporaryDirectory() as directory:
+            project = ProjectModel.objects.create(name="Calibration", dirc=directory, date=now())
+            user = get_user_model().objects.create_user(username="ruler-test")
+            workspace = WorkspaceModel.objects.create(
+                name="Calibration", proj=project, user=user.username, dirc="workspace"
+            )
+            job_dir = Path(directory) / "workspace" / "1_solve3D"
+            job_dir.mkdir(parents=True)
+            path = job_dir / "rec_final_state01.mrc"
+            data = np.zeros((96, 96, 96), dtype=np.float32)
+            for sign in (-1, 1):
+                x, y, z = (48 + sign * delta // 2 for delta in offset)
+                data[z-4:z+5, y-4:y+5, x-4:x+5] = 1
+            with mrcfile.new(path) as mrc:
+                mrc.set_data(data)
+                mrc.voxel_size = (2.0, 1.5, 1.0)
+                mrc.update_header_stats()
+            state = dict(state=1, box=96, smpd=2.0, volpath=str(path), volpath_min=0, volpath_max=1)
+            job = JobModel.objects.create(
+                name="Ruler calibration", dset=workspace, disp=1, dirc=job_dir.name,
+                prog="solve3D", pckg="simple", status="finished", cdat=now(),
+                master_stats={"project_metadata": {"cls3D": {"final": [state]}}},
+            )
+            self.client.force_login(user)
+            cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+            with sync_playwright() as driver:
+                browser = driver.chromium.launch(
+                    executable_path=os.environ.get("NICE_CHROMIUM"),
+                    args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+                )
+                try:
+                    context = browser.new_context(viewport={"width": 1500, "height": 1050})
+                    context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME, value=cookie,
+                                              url=self.live_server_url)])
+                    context.add_init_script(OBSERVE_DRAW)
+                    page = context.new_page()
+                    page.goto(f"{self.live_server_url}/viewbatch/{job.pk}?volume_viewer=1")
+                    self.measure(page, expected, view, horizontal)
+                finally:
+                    browser.close()
+
+    def measure(self, page, expected, view, horizontal):
+        page.locator("[data-panel-target=volume3D]").click()
+        expect(page.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
+        page.get_by_text("Display, measure & export", exact=True).click()
+        page.locator("[data-volume-isovalue-text]").fill("0.5")
+        page.locator("[data-tool=reset]").click()
+        page.locator("[data-tool=projection]").select_option("Orthographic")
+        page.locator("[data-volume-axis]").select_option(view)
+        page.locator("[data-tool=measure]").check()
+        canvas = page.locator("[data-volume-molstar] canvas").first
+        centers = landmark_centers(canvas, horizontal)
+        box = canvas.bounding_box()
+        for x, y in centers:
+            page.mouse.click(box["x"] + x, box["y"] + y)
+        output = page.locator("[data-tool=distances]")
+        expect(output).to_contain_text("Å")
+        label = output.inner_text()
+        # A sub-voxel allowance for picking the nearest screen pixel at this viewport size.
+        self.assertAlmostEqual(float(label.split()[0]), expected, delta=0.5)
+        before = page.evaluate("window.lastRulerDraw")
+        self.assertEqual(before["text"], label)
+        page.locator("[data-tool=measure]").uncheck()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 65, y + 55, steps=20)
+        page.mouse.up()
+        page.wait_for_function("""old => window.lastRulerDraw.points.every(
+            ([x,y], i) => Math.hypot(x-old[i][0], y-old[i][1]) > 3)""", arg=before["points"])
+        self.assertEqual(page.evaluate("window.lastRulerDraw.text"), label)
+        expect(output).to_have_text(label)
+
+    def test_x(self):
+        self.check_ruler((40, 0, 0), 80, "+Z", horizontal=True)
+
+    def test_y(self):
+        self.check_ruler((0, 40, 0), 60, "+Z")
+
+    def test_z(self):
+        self.check_ruler((0, 0, 40), 40, "+Y")
+
+    def test_xyz_diagonal(self):
+        self.check_ruler((24, 24, 32), math.sqrt(48**2 + 36**2 + 32**2), "+Z")

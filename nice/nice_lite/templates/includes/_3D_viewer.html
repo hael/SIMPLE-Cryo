@@ -31,7 +31,8 @@
 <button data-volume-reset type="button" hidden>reset view</button>
 <p data-volume-metadata hidden></p>
 
-<div data-volume-viewport
+{% include 'includes/_volume_inspection.html' %}
+    <div data-volume-viewport
      class="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-md border border-streamdivider bg-white"
      style="min-height:22rem">
     <div data-volume-molstar data-basic-3d-viewer role="region"

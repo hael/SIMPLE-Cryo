@@ -123,6 +123,7 @@
     </div>
 
     {# isolation keeps Mol*'s own z-indexes inside the viewport, under the download menu. #}
+    {% include 'includes/_volume_inspection.html' %}
     <div data-volume-viewport
          class="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-md bg-white"
          style="min-height:22rem;isolation:isolate">
