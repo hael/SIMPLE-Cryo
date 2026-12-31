@@ -56,7 +56,7 @@ Two facts of the stream bind the design:
 | 3b | Enable the route in p01 | Concurrent workers need a budget and a card owner | 2, 3a | Stream node with a qualified GPU |
 | 4 | The key through p03, p05 and p07 | The stages that start `solve2D` and `solve3D` jobs gain without new kernels. First check which passes over class averages have a form on the card | `solve2D` landed and qualified; 2 | M5, then Blackwell |
 | 5 | The 2D pool (p06) | A search of its own | `solve2D` landed | M5 |
-| 6 | Picking and extraction (p04) | Order against 5 set by step 1's numbers | 1, 2 | M5 |
+| 6 | Picking and extraction (p04) | Order against 5 set by step 1's numbers. The host code first: [plan](pick_extract_host_refactor.md), an unattended run on the dell since 2026-12-31 | 1, 2 | M5 |
 | 7 | Volumes and the rest, item by item | On demand | a profile of a workflow that needs it | |
 
 Steps 1 and 2 can start while the `solve2D` run holds the M5: neither edits a file in that plan's table.

@@ -1,8 +1,8 @@
 # Multi-state validation: a standing plan for an agent
 
-Status, 2026-12-29: written at `b4e9eb4c5` from the validation chain of 2026-11-15 and the stopped run
-`ms_anneal`, and under way for the first time (section 1, Progress). Sections 3 and 5 hold drafted decisions and
-readings that the maintainer has not ruled.
+Status, 2026-12-31: written at `b4e9eb4c5` from the validation chain of 2026-11-15 and the stopped run
+`ms_anneal`, and run once, 2026-12-29 to 31 (section 1, Progress): the criterion is met, with 3 of 3 F05 runs
+separated in each arm. Sections 3 and 5 hold drafted decisions and readings that the maintainer has not ruled.
 
 A plan that is run again whenever a change touches how `solve3D` or `refine3D_states` separates several states:
 the stage schedule, the state draw, the search of a multi-state stage, the sampling units. An agent runs it from
@@ -172,35 +172,41 @@ Run of 2026-12-29, dell2, `~/agent_runs/ms_validate_b4e9eb4`, base `b4e9eb4c5`, 
     2,584 s against 2,546 s.
   - By the reading of section 5 the default loses no state, and on this fixture it completes an unfinished
     separation at least as well as `prob` did. The summary is `keep/shc/summary.txt`.
-- Block C (from 2026-12-30 05:42 EST), read at 23:28 EST: the default arm is 3 of 3 separated, so by the
-  reading of section 5 the head meets the criterion. The control arm stands at 2 of 2, with `dn_F05_no_3` in
-  stage 1. Accuracy at each stage end and of the final assignment, the recalls of the true states at the end
-  (24,000 / 48,000 / 8,000 particles), and the wall time:
+- Block C (2026-12-30 05:42 to 2026-12-31 02:21 EST): six runs, all exit 0, none stopped by the rule, 2.4 to
+  4.1 h each. Separated: 3 of 3 in the default arm and 3 of 3 in the control arm. By the reading of section 5
+  the head meets the criterion. Both arms did better than the base of 2026-11-23 (2 of 6); since the control
+  arm did too, that is not the new stage 5's doing. Accuracy at each stage end and of the final assignment, the
+  recalls of the true states at the end (24,000 / 48,000 / 8,000 particles), stage 5 (iterations, time), the
+  final assignment with the reconstruction after it, and the wall time:
 
-  | run | stage 1 | 2 | 3 | 4 | 5 | final | final less stage 4 | recalls | wall |
-  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-  | `dn_F05_lm_1` | 0.840 | 0.840 | 0.925 | 0.935 | 0.938 | 0.9375 | +0.002 | 0.926, 0.973, 0.7575 | 14,841 s |
-  | `dn_F05_lm_2` | 0.851 | 0.955 | 0.981 | 0.981 | 0.984 | 0.9839 | +0.003 | 1.000, 0.976, 0.984 | 11,908 s |
-  | `dn_F05_lm_3` | 0.922 | 0.973 | 0.980 | 0.982 | 0.983 | 0.9829 | +0.001 | 1.000, 0.976, 0.972 | 13,952 s |
-  | `dn_F05_no_1` | 0.946 | 0.973 | 0.984 | 0.986 | 0.988 | 0.9882 | +0.002 | 0.990, 0.985, 0.999 | 8,669 s |
-  | `dn_F05_no_2` | 0.750 | 0.798 | 0.899 | 0.898 | 0.919 | 0.9206 | +0.023 | 0.999, 0.893, 0.851 | 14,461 s |
+  | run | stage 1 | 2 | 3 | 4 | 5 | final | final less stage 4 | recalls | stage 5 | after it | wall |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `dn_F05_lm_1` | 0.840 | 0.840 | 0.925 | 0.935 | 0.938 | 0.9375 | +0.002 | 0.926, 0.973, 0.7575 | 12, 5,998 s | 1,431 s | 14,841 s |
+  | `dn_F05_lm_2` | 0.851 | 0.955 | 0.981 | 0.981 | 0.984 | 0.9839 | +0.003 | 1.000, 0.976, 0.984 | 11, 5,581 s | 1,439 s | 11,908 s |
+  | `dn_F05_lm_3` | 0.922 | 0.973 | 0.980 | 0.982 | 0.983 | 0.9829 | +0.001 | 1.000, 0.976, 0.972 | 10, 5,819 s | 1,658 s | 13,952 s |
+  | `dn_F05_no_1` | 0.946 | 0.973 | 0.984 | 0.986 | 0.988 | 0.9882 | +0.002 | 0.990, 0.985, 0.999 | 8, 3,573 s | 950 s | 8,669 s |
+  | `dn_F05_no_2` | 0.750 | 0.798 | 0.899 | 0.898 | 0.919 | 0.9206 | +0.023 | 0.999, 0.893, 0.851 | 10, 5,463 s | 1,535 s | 14,461 s |
+  | `dn_F05_no_3` | 0.885 | 0.905 | 0.952 | 0.960 | 0.964 | 0.9644 | +0.005 | 0.963, 0.965, 0.965 | 8, 3,443 s | 1,052 s | 10,395 s |
 
   - Which stage: `lm_2`, `lm_3` and `no_1` were separated at the end of stage 2 and gained at most 0.03 after
-    it. `lm_1` found its third state in stage 3 (recall of the 8,000-particle state 0.003 at the end of stage 2,
-    0.735 at the end of stage 3) and passed the bar in stage 4. It ends separated with that recall at 0.7575
-    against the floor of 0.75, a margin of 60 particles. `no_2` was partial at the end of stage 4 (accuracy
-    0.898) and stage 5 under `prob` took it over the bar.
-  - Stage 5: the final accuracy less that of stage 4 is +0.001 to +0.003 in the default arm, and +0.002 and
-    +0.023 in the control arm, inside the +0.001 to +0.024 of the seven earlier runs under `prob`. No default run
-    ended below its stage-4 accuracy. In `lm_1` the recall of the 8,000-particle state went from 0.7594 at the
-    end of stage 4 to 0.7575 while the accuracy rose. No default run entered stage 5 as far from separated as
-    `no_2` did, so F05 has not shown the new stage completing a separation of that kind; block B has.
-  - Time (`nparts=2 nthr=8`): stage 5 took about 6,030 s, 5,610 s and 5,840 s in 13, 12 and 11 iterations in the
-    default arm (460 to 530 s an iteration), and 3,590 s in 9 iterations and 5,470 s in 11 in the control arm
-    (400 and 500 s an iteration). The final assignment and reconstruction after it took 1,410 to 1,650 s against
-    940 s and 1,530 s. The arms do not differ beyond the spread between runs. Stages 1 to 4, the same code in
-    both arms, took 4,146 to 7,462 s (stage 4 ran 6 to 15 iterations), so the total wall times do not compare
-    the arms either.
-  - `metrics.txt` holds the table per iteration and no row per stage beyond stage 0 (`dn_analyze.sh` does not
-    find the stage of an iteration at this head): the rows above are `acc3.py` on the kept
-    `states_stage<n>.txt`, and the times are from the stamps of `solve3D.log` and `stage_proj_watch.log`.
+    it; `no_3` at the end of stage 3. `lm_1` found its third state in stage 3 (recall of the 8,000-particle
+    state 0.003 at the end of stage 2, 0.735 at the end of stage 3) and passed the bar in stage 4. It ends
+    separated with that recall at 0.7575 against the floor of 0.75, a margin of 60 particles. `no_2` was partial
+    at the end of stage 4 (accuracy 0.898) and stage 5 under `prob` took it over the bar.
+  - Stage 5: the final accuracy less that of stage 4 is +0.001 to +0.003 in the default arm, and +0.002, +0.023
+    and +0.005 in the control arm, inside the +0.001 to +0.024 of the seven earlier runs under `prob`. No default
+    run ended below its stage-4 accuracy. In `lm_1` the recall of the 8,000-particle state went from 0.7594 at
+    the end of stage 4 to 0.7575 while the accuracy rose. No default run entered stage 5 as far from separated
+    as `no_2` did, so F05 has not shown the new stage completing a separation of that kind; block B has.
+  - Time (`nparts=2 nthr=8`), a lead by decision 7: stage 5 and what follows it took 7,020 to 7,480 s in the
+    default arm, against 4,500 s and 4,520 s in two control runs and 7,000 s in the third. An iteration of
+    stage 5 took 500 to 582 s against 430 to 546 s. At one thread on the fixture (block B) the default was the
+    shorter one. Stages 1 to 4, the same code in both arms, took 4,146 to 7,462 s (stage 4 ran 6 to 15
+    iterations), so the total wall times do not compare the arms.
+  - The tools: `run_metrics3.py` took a stage's start and end from two log lines that the head no longer writes,
+    so the `metrics.txt` of the runs had no row per stage. It now also reads `>>> STAGE n WITH` and the first
+    `SOLVE3D ASSIGNMENT COVERAGE` (`keep/tools`, 2026-12-31), the six `metrics.txt` were made again from the
+    kept files with the rows per iteration unchanged, and the table above is theirs. `chain.sh` now writes
+    block B's summary itself. In `chain.log` the line of an F05 run starts with `lm<i>:` or `no<i>:`.
+- The run ended 2026-12-31 02:21 EST after 27 h of dell2. Not shown by it, as section 5 says: the GPU route of
+  the new stage, real data, `refine3D_states`.
