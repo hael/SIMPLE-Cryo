@@ -315,6 +315,10 @@ contains
         call classify3D_refs%add_input(UI_SRCH, 'nsample', 'num', 'Particle sample target per state', &
             &'Particles sampled per iteration per state', 'particles{10000}', .false., 10000., group='search', &
             &visibility=UI_VIS_DEVELOPER, preserve_default=.true.)
+        call classify3D_refs%add_input(UI_SRCH, 'nspace', 'num', 'Continuous view bank size', &
+            &'Directions per state when cont_view is active', '# projections', .false., 1000., group='search', &
+            &visibility=UI_VIS_ADVANCED, preserve_default=.true.)
+        call classify3D_refs%add_input(UI_SRCH, cont_view, group='search', visibility=UI_VIS_ADVANCED)
         call classify3D_refs%add_input(UI_SRCH, pgrp, group='search', visibility=UI_VIS_STANDARD)
         call classify3D_refs%add_input(UI_SRCH, 'center', 'binary', 'Center reference volume(s)', &
             &'Center reference volume(s) and map shifts back to particles(yes|no){no}', '', .false., 'no', group='search', &

@@ -1546,12 +1546,13 @@ contains
         use simple_mskfile_rules,  only: set_mskfile_automsk
         use simple_commanders_rec, only: commander_rec3D
         use simple_resource_plan,  only: check_plan_keys
+        use simple_defs,           only: CONT_VIEW_NSPACE
         class(commander_classify3D_refs), intent(inout) :: self
         class(cmdline),                   intent(inout) :: cline
         integer,          parameter   :: NSAMPLE_PER_STATE_CLASSIFY3D_REFS = 10000
         integer,          parameter   :: NSAMPLE_CLASSIFY3D_REFS_CAP       = 100000
-        integer,          parameter   :: NSPACE                            = 5000
-        integer,          parameter   :: NSPACE_SUB                        = 500
+        integer,          parameter   :: NSPACE_DISCRETE                   = 2500 ! cont_view=no; the multi-state direction cap
+        integer,          parameter   :: NSPACE_SUB_DISCRETE               = 500
         integer,          parameter   :: MINITS_CLASSIFY3D_REFS            = 10
         integer,          parameter   :: MAXITS_CLASSIFY3D_REFS            = 50
         real,             parameter   :: TARGET_UPDATES_PER_PARTICLE       = 4.0
@@ -1566,6 +1567,7 @@ contains
         type(sp_project)         :: spproj
         type(lp_crop_inf)        :: initial_grid
         integer                  :: nptcls_eff, iter_glob, state
+        logical                  :: l_view_given
         call check_plan_keys(cline)
         if( .not. cline%defined('nstates') ) call set_nstates_from_references
         call cline%set('prg', 'classify3D_refs')
@@ -1595,8 +1597,9 @@ contains
         if( .not. cline%defined('automsk')         ) call cline%set('automsk',         'no')
         if( .not. cline%defined('nsample')         ) call cline%set('nsample', NSAMPLE_PER_STATE_CLASSIFY3D_REFS)
         if( .not. cline%defined('keepvol')         ) call cline%set('keepvol',         'no')
-        if( .not. cline%defined('nspace')          ) call cline%set('nspace',          NSPACE)
-        if( .not. cline%defined('nspace_sub')      ) call cline%set('nspace_sub',      NSPACE_SUB)
+        l_view_given = cline%defined('cont_view')
+        if( .not. cline%defined('cont_view')       ) call cline%set('cont_view',       'lm')
+        call resolve_view_search
         call params%new(cline)
         if( params%nstates < 2 ) THROW_HARD('nstates must be >= 2 for '//WORKFLOW_LABEL)
         call cline%set('mkdir', 'no')
@@ -1647,6 +1650,27 @@ contains
             call cline%set('nstates', nrefs)
             write(logfhandle,'(A,I0)') '>>> '//WORKFLOW_LABEL//' NSTATES FROM REFERENCES: ', nrefs
         end subroutine set_nstates_from_references
+
+        ! the view solver belongs to the neighbourhood search and keeps one direction per subspace; the other
+        ! searches, and cont_view=no, score a discrete grid
+        subroutine resolve_view_search()
+            if( cline%get_carg('refine') /= 'prob_neigh' )then
+                if( l_view_given .and. cline%get_carg('cont_view') /= 'no' )then
+                    THROW_HARD(WORKFLOW_LABEL//' supports cont_view=lm with refine=prob_neigh only')
+                endif
+                call cline%set('cont_view', 'no')
+            endif
+            if( cline%get_carg('cont_view') == 'no' )then
+                if( .not. cline%defined('nspace')     ) call cline%set('nspace',     NSPACE_DISCRETE)
+                if( .not. cline%defined('nspace_sub') ) call cline%set('nspace_sub', NSPACE_SUB_DISCRETE)
+                return
+            endif
+            if( .not. cline%defined('nspace')     ) call cline%set('nspace',     CONT_VIEW_NSPACE)
+            if( .not. cline%defined('nspace_sub') ) call cline%set('nspace_sub', cline%get_iarg('nspace'))
+            if( cline%get_iarg('nspace_sub') /= cline%get_iarg('nspace') )then
+                THROW_HARD(WORKFLOW_LABEL//' with cont_view=lm needs nspace_sub = nspace')
+            endif
+        end subroutine resolve_view_search
 
         subroutine set_classify3D_refs_nstates( nptcls_eff, state_pops )
             integer,              intent(inout) :: nptcls_eff
@@ -1868,8 +1892,19 @@ contains
             deallocate(stages)
         end subroutine run_classify3D_refs
 
+        ! The probabilistic searches end with a draw of every particle at the physical posterior; the stages draw
+        ! at a flatter one. refine=shc draws no posterior: a greedy pass assigns the particles its stages missed.
         subroutine ensure_all_active_particles_updated()
+            use simple_refine3D_states_controller, only: run_multistate_final_assignment
             integer :: nactive, nupdated, nmissing
+            if( trim(params%refine) /= 'shc' )then
+                iter_glob = iter_glob + 1
+                call run_multistate_final_assignment(WORKFLOW_LABEL, params%projfile, trim(params%pgrp), iter_glob, &
+                    &cline, xrefine3D)
+                call read_update_coverage(nactive, nupdated, nmissing)
+                if( nmissing > 0 ) THROW_HARD(WORKFLOW_LABEL//' final assignment missed active particles')
+                return
+            endif
             call read_update_coverage(nactive, nupdated, nmissing)
             if( nactive < 1 )then
                 THROW_HARD(WORKFLOW_LABEL//' has no active particles after staged refinement')

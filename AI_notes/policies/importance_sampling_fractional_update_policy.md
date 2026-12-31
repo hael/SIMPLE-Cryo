@@ -446,8 +446,9 @@ and the class selection.
 
 There is no periodic fill-in (removed 2026-11-11): the class-quota and
 count-biased draws already take the least-updated particles first, and the
-terminal missing-update pass of `solve3D`, `refine3D_states` and
-`classify3D_refs` assigns every active particle the stages did not reach.
+terminal pass of `solve3D`, `refine3D_states` and `classify3D_refs` assigns
+every active particle the stages did not reach (the final assignment over all
+active particles in the probabilistic multi-state runs, else the missing-update pass).
 
 The 3D matcher writes raw PCG accumulators of the active subset. Volume
 assembly (the PCG master) then solves the volumes, calculates FSCs, postprocesses references, and

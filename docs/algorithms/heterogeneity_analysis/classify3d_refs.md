@@ -19,7 +19,7 @@ data share a noise model and pose scaffold. The workflow therefore creates
 data-derived checkpoint maps first:
 
 ```text
-external maps, low-pass 15 A, nspace = 2500, at most 100,000 particles
+external maps, low-pass lpstart (10 A), nspace = 2500, at most 100,000 particles
   -> one greedy correlation-objective pass assigning (state, pose)
   -> noise power estimated from that pass's residuals
   -> checkpoint maps reconstructed from the assigned particles
@@ -38,7 +38,10 @@ its smaller grid for the checkpoint. Final state maps and half-maps always
 use the original box and pixel size.
 
 The subsequent state decisions use the shared whitened Euclidean loss at a
-common bandwidth. Balanced fractional updates and the final all-particle
+common bandwidth. As in [`refine3D_states`](refine3d_states.md), each particle is
+scored against a coarse bank of 1,000 directions per state, and one pose per
+state is then refined continuously (`cont_view=lm`). A last pass over all
+particles draws the final states and poses at the physical posterior. Balanced fractional updates and the final all-particle
 [reconstruction](../reconstruction.md) produce the delivered state and half
 maps.
 

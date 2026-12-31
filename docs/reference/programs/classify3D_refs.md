@@ -31,15 +31,29 @@ simple_exec prg=classify3D_refs \
 
 ## Advanced options
 
+### Search
+
 | Input | Default | Description |
 | --- | --- | --- |
 | `maxits` | `50` | Maximum iterations. Total number of frequency-marched classification iterations; must be &gt;= 1. |
+| `nspace` | `1000` | Continuous view bank size. Directions per state when cont_view is active. |
+| `cont_view` | `lm` | Continuous polar view solver. Solve one view per active state on polar sections, from a seed drawn among up to topk proposals of the state or geometric neighborhood search. The coarse bank uses nspace directions (1000 when it is not given). `no` or `lm`. |
 | `center` | `no` | Center reference volume(s) and map shifts back to particles. `yes` or `no`. |
+
+### Filtering
+
+| Input | Default | Description |
+| --- | --- | --- |
 | `filt_mode` | `nonuniform_lpset` | Filtering mode. `nonuniform_lpset` or `none`. |
 | `lpstart` | `10` Å | Starting low-pass limit for frequency-marched classification. |
 | `lpstop` | `6` Å | Final low-pass limit for frequency-marched classification. |
 | `ml_reg` | `yes` | ML regularization. Regularization (ML-style) based on the signal power. `yes` or `no`. |
 | `envmsklp` | `20` Å | Density envelope low-pass limit. Low-pass limit used to generate the density envelope used for automasking. |
+
+### Masking
+
+| Input | Default | Description |
+| --- | --- | --- |
 | `automsk` | `no` | Refinement envelope mode. Density, nu and file use PCG density support. NU filtering tapers the cutoff with the density envelope (density), the evidence envelope (nu) or the focus mask (file, set by mskfile). no uses spherical support. One of `density`, `nu`, `file`, `no`. |
 | `mskfile` | — | Focus mask. Real-space \[0,1\] weights at the particles' box, in the reference's frame: the region whose detail drives alignment. Sets automsk=file, which needs a nonuniform filt_mode: the NU filter keeps its local cutoff inside the mask and takes its coarsest outside; the PCG support and every FSC mask stay the density envelope. |
 | `amsklp` | `8` Å | NU evidence smoothing limit. Smoothing scale for the NU evidence envelope in Angstroms. |

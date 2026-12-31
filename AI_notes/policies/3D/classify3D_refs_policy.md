@@ -104,11 +104,20 @@ the capped cohort described above.
 ## 4. Euclidean Classification
 
 After the checkpoint, the wrapper switches to `objfun=euclid` and uses full
-state-pooled probabilistic matching. The default internal policy is
-`refine=prob_neigh`, `prob_neigh_mode=state` (`refine=prob|shc` and
-`prob_neigh_mode=geom` are accepted overrides): every state is evaluated over the
-same pooled candidate geometry and the committed update remains a hard state,
-pose, and shift assignment.
+state-pooled probabilistic matching, the search of `refine3D_states`
+`pose_policy=global`: `refine=prob_neigh`, `prob_neigh_mode=state` and
+`cont_view=lm` on one coarse bank of `nspace` directions per state (default
+1,000, `nspace_sub` equal to it). Every state is scored over the bank, one drawn
+seed per state is refined continuously, and the state is drawn from the refined
+scores ([refine3D policy](refine3D_policy.md), `cont_view`). The committed
+update remains a hard state, pose, and shift assignment.
+
+`cont_view=no` searches a discrete grid of 2,500 directions and 500 subspaces,
+the multi-state direction cap. The grid had 5,000 directions before, all of
+which the GPU route scored for every state. `prob_neigh_mode=geom` and
+`refine=prob|shc` are accepted overrides; the last two run with `cont_view=no`
+and refuse `lm`. The CC pose initialization keeps its own greedy search, since
+the solver needs the Euclidean objective.
 
 The wrapper uses stochastic fractional updates when the active count exceeds
 the normal sample target and full updates otherwise. The automatic target is
@@ -131,8 +140,13 @@ all states. The workflow consumes `simple_refine3D_stage_plan` in short blocks,
 applying the returned low-pass, crop, translation limit, and iteration range to
 each base-`refine3D` call.
 
-After the frequency march, a missing-update pass ensures every active particle
-has a committed reference-conditioned assignment. Final maps are reconstructed
+After the frequency march, one iteration over every active particle draws its
+final state and pose at `prob_beta=1` against the last maps, with the march's
+search and no reconstruction (`run_multistate_final_assignment`, shared with
+`refine3D_states`). The stages draw at a flatter posterior, so their labels are
+not the result. The pass also completes the coverage. `refine=shc` draws no
+posterior and ends with a greedy pass over the particles its stages missed.
+Final maps are reconstructed
 and postprocessed from all active particles at native sampling. External maps
 are never blended into the authoritative final reconstruction.
 

@@ -19,7 +19,7 @@ implicit none
 private
 #include "simple_local_flags.inc"
 
-public :: refine3D_states_controller, refine3D_states_policy
+public :: refine3D_states_controller, refine3D_states_policy, run_multistate_final_assignment
 
 integer, parameter :: NSAMPLE_PER_STATE_REFINE3D_STATES           = 10000
 integer, parameter :: NSAMPLE_REFINE3D_STATES_CAP                 = 100000
@@ -88,7 +88,6 @@ type :: refine3D_states_controller
     procedure, private :: run_frequency_march
     procedure, private :: run_stage
     procedure, private :: read_update_coverage
-    procedure, private :: run_final_assignment
     procedure, private :: run_missing_update
     procedure, private :: next_iteration
     procedure, private :: read_state_overlap
@@ -298,7 +297,8 @@ contains
         class(cmdline),                    intent(inout) :: cline
         class(commander_base),             intent(inout) :: xrefine3D
         integer :: nactive, nupdated, nmissing
-        if( self%policy%l_final_assignment ) call self%run_final_assignment(params, cline, xrefine3D)
+        if( self%policy%l_final_assignment ) call run_multistate_final_assignment(self%label(), params%projfile, &
+            &trim(params%pgrp), self%next_iteration(cline), cline, xrefine3D)
         call self%read_update_coverage(params, nactive, nupdated, nmissing)
         if( nactive < 1 )then
             THROW_HARD(self%label()//' has no active particles after staged refinement')
@@ -841,32 +841,34 @@ contains
         call update_proj%kill
     end subroutine read_update_coverage
 
-    ! Draw every active particle's state and pose at the physical posterior on the march's final maps.
-    subroutine run_final_assignment( self, params, cline, xrefine3D )
+    ! Draw every active particle's state and pose at the physical posterior on the march's final maps, as
+    ! iteration iter_final with the search of cline, the march's command line (refine3D_states, classify3D_refs).
+    subroutine run_multistate_final_assignment( label, projfile, pgrp, iter_final, cline, xrefine3D )
         use simple_defs,   only: PI
         use simple_linalg, only: rad2deg
         use simple_sym,    only: sym
-        class(refine3D_states_controller), intent(in)    :: self
-        class(parameters),                 intent(in)    :: params
-        class(cmdline),                    intent(inout) :: cline
-        class(commander_base),             intent(inout) :: xrefine3D
+        character(len=*),      intent(in)    :: label ! workflow label of the log lines and errors
+        class(string),         intent(in)    :: projfile
+        character(len=*),      intent(in)    :: pgrp
+        integer,               intent(in)    :: iter_final
+        class(cmdline),        intent(in)    :: cline
+        class(commander_base), intent(inout) :: xrefine3D
         type(cmdline)    :: cline_final
         type(sp_project) :: proj
         type(sym)        :: pgrpsyms
         real,    allocatable :: eulers_before(:,:)
         integer, allocatable :: states_before(:)
         real    :: spacing_deg, dist_deg, inpl_deg, equivalent(3)
-        integer :: iter_final, i, nactive, nchanged, nmoved, state
-        call proj%read_segment('ptcl3D', params%projfile)
+        integer :: i, nactive, nchanged, nmoved, state
+        call proj%read_segment('ptcl3D', projfile)
         states_before = proj%os_ptcl3D%get_all_asint('state')
         nactive = count(states_before > 0)
-        if( nactive == 0 ) THROW_HARD(self%label()//' has no active particles for final assignment')
+        if( nactive == 0 ) THROW_HARD(label//' has no active particles for final assignment')
         allocate(eulers_before(3,size(states_before)))
         do i = 1,size(states_before)
             if( states_before(i) > 0 ) eulers_before(:,i) = proj%os_ptcl3D%get_euler(i)
         enddo
         call proj%kill
-        iter_final = self%next_iteration(cline)
         spacing_deg = rad2deg(sqrt(4.*PI / real(cline%get_iarg('nspace'))))
         cline_final = cline
         call cline_final%set('prg',        'refine3D')
@@ -888,9 +890,9 @@ contains
         call cline_final%delete('endit')
         call xrefine3D%execute(cline_final)
         call cline_final%kill
-        call proj%read_segment('ptcl3D', params%projfile)
+        call proj%read_segment('ptcl3D', projfile)
         if( proj%os_ptcl3D%get_noris() /= size(states_before) ) THROW_HARD('final assignment changed the particle count')
-        call pgrpsyms%new(trim(params%pgrp))
+        call pgrpsyms%new(pgrp)
         nchanged = 0
         nmoved   = 0
         do i = 1,size(states_before)
@@ -901,11 +903,11 @@ contains
             call pgrpsyms%sym_dists(eulers_before(:,i), proj%os_ptcl3D%get_euler(i), equivalent, dist_deg, inpl_deg)
             if( dist_deg > spacing_deg ) nmoved = nmoved + 1
         enddo
-        write(logfhandle,'(A,F0.2,A,I0,A,I0,A,I0)') '>>> '//self%label()//' FINAL ASSIGNMENT CHANGED STATE/MOVED > ', &
+        write(logfhandle,'(A,F0.2,A,I0,A,I0,A,I0)') '>>> '//label//' FINAL ASSIGNMENT CHANGED STATE/MOVED > ', &
             &spacing_deg, ' DEG/ACTIVE: ', nchanged, '/', nmoved, '/', nactive
         call pgrpsyms%kill
         call proj%kill
-    end subroutine run_final_assignment
+    end subroutine run_multistate_final_assignment
 
     subroutine run_missing_update( self, params, cline, xrefine3D, nmissing, nactive )
         class(refine3D_states_controller), intent(in)    :: self
