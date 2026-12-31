@@ -1,7 +1,7 @@
 # The GPU port of SIMPLE: status and order of work
 
 Status page, kept current. State of 2026-12-24, read on `b410ae525`. It covers the whole suite and says what comes next.
-The detail of the 3D programs is on [their own page](solve3D_gpu_status.md), and the contracts are in the
+The detail of the 3D programs is on [their own page](../completed/solve3D_gpu_status.md), and the contracts are in the
 [MLX backend policy](../../policies/mlx_backend_policy.md). A campaign has its own plan; its row here changes when it lands.
 
 **In one paragraph.** Live stream throughput has priority (maintainer, 2026-12-24). The work is divided by data flow, not by
@@ -17,7 +17,7 @@ Existing CUDA qualification work still precedes integration of shared changes.
 
 | Flow | Steps | State | Record |
 | --- | --- | --- | --- |
-| Particles, 3D | prepare, match, insert, solve, filter, reproject | On the card for default `solve3D` and `refine3D`; key `mlx`, default `no` | [status](solve3D_gpu_status.md) |
+| Particles, 3D | prepare, match, insert, solve, filter, reproject | On the card for default `solve3D` and `refine3D`; key `mlx`, default `no` | [status](../completed/solve3D_gpu_status.md) |
 | Particles, 2D | prepare, match, class sums | On the card for `solve2D` and `refine2D` under the key `mlx` (`fcebbbd67`, 2026-12-25) | [plan](../completed/solve2D_on_card.md) |
 | Particles, after a student's prediction | the alignment over the shift disk against the class student's candidate classes, or the pose student's cone | On the card under `mlx` in the run `students_card` (2026-12-26, on master as `703dfa05c`): both alignments through the matching device (the pose student's 40 to 50 times shorter, the class student's 6 to 21 times), and the pose student's teacher rows. The students' network has its device and a tested forward pass; prediction through it missed the 30 % rule (20 to 22 % on the pose student's forward pass) and stays on the host; both students train on it under `mlx` (the loss, the gradient and Adam on the card; a training 32 to 70 % shorter). The three-seed block: every map of the validators within one FSC shell of the host's or its range; outside the host's range, the device's alignment leaves streptavidin's in-plane median 0.6 deg and its direction median 0.35 deg higher. `prob_neigh_mode=hhcnn`, the shortlist as the search's neighbourhood, was built, read and removed on 2026-12-26 ([record](../rejected/pose_shortlist_neighbourhood.md)); which refinement follows the prediction is the [test plan](../completed/refine_after_prediction_test.md)'s question. Not verified: CUDA, Linux, parts on a cluster. Numbers and what is open in [the students on the card](../completed/students_on_card.md) and its [report](../completed/students_on_card_report.md) | [purpose](polar_student_future_directions.md#what-the-students-are-for), [after prediction](polar_student_future_directions.md#5-after-prediction-the-shortlist-as-the-neighbourhood-the-view-solve-as-the-refinement) |
 | Heterogeneity | FLEX PCA fit | Shared-memory fit and distributed workers pass on Metal; master solve and full verdict open | [shared](../completed/flex_fit_gpu_report.md), [distributed](../completed/flex_distributed_gpu.md) |
@@ -82,7 +82,7 @@ from passing the key. It is a decision of its own, not a remainder of the 3D por
 
 | What | State |
 | --- | --- |
-| Default `solve3D`, one state | thirty runs on the Blackwell, 2026-12-24 ([status](solve3D_gpu_status.md), section 3) |
+| Default `solve3D`, one state | thirty runs on the Blackwell, 2026-12-24 ([status](../completed/solve3D_gpu_status.md), section 3) |
 | Several states; `refine3D_auto`'s registration pass; the Blackwell guide's acceptance steps | open |
 | FLEX PCA | open |
 | `solve2D` | after its run |
@@ -97,13 +97,15 @@ The x86 node `fwl-c142985` holds an RTX A4000 that SIMPLE cannot use today: `inf
 - **B. Who owns the card in a stream.** Proposed, to be judged on step 1's numbers: a few lasting preprocessing processes,
   each with host threads that read and decode ahead, in place of sixteen short jobs that each open the card.
 - **C. Pool or picking first** (steps 5 and 6). Default: whichever holds more core-seconds a movie in the profile.
+- **D. Left out for now.** Ruled 2026-12-31: no time goes into `cls_expansion`, whose use in the new stream is not
+  settled, nor into SINGLE, which follows the biological programs.
 
 ## 7. Not worth porting, on present evidence
 
 | Work | Evidence |
 | --- | --- |
 | Restoration of class averages in `solve2D` | 1.4 s of 148 s ([plan](../completed/solve2D_on_card.md), section 1) |
-| Cartesian poses of `refine=cont` | a mixed route was 32 % slower on the M2 ([note](continuous_pose_gpu.md)) |
-| Label smoothing of the nonuniform filter | 0.083 s a call on the card, 0.030 on the host ([3D status](solve3D_gpu_status.md), section 1) |
+| Cartesian poses of `refine=cont` | a mixed route was 32 % slower on the M2 ([note](../completed/continuous_pose_gpu.md)) |
+| Label smoothing of the nonuniform filter | 0.083 s a call on the card, 0.030 on the host ([3D status](../completed/solve3D_gpu_status.md), section 1) |
 
 The 3D status page, section 7, lists the layouts and practices that were measured and rejected.
