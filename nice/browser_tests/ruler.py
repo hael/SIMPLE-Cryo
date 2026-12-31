@@ -206,25 +206,32 @@ class VolumeRulerTests(CalibrationViewerCase):
     def test_xyz_diagonal(self):
         self.check_ruler((24, 24, 32), math.sqrt(48**2 + 36**2 + 32**2), "+Z", "+X")
 
+    def add_two_rulers(self, page, horizontal):
+        page.locator("[data-volume-isovalue-text]").fill("0.5")
+        page.locator("[data-tool=projection]").select_option("Orthographic")
+        page.locator("[data-volume-axis]").select_option("+Z")
+        page.locator("[data-tool=measure]").check()
+        canvas = page.locator("[data-volume-molstar] canvas").first
+        rows = page.locator("[data-tool=measurement-rows] tr")
+        for index in (0, 1):
+            points = landmark_centers(canvas, horizontal)
+            box = canvas.bounding_box()
+            # Shift the second endpoint slightly for a distinguishable second ruler.
+            for j, (x, y) in enumerate(points):
+                shift = 6 * index * j
+                page.mouse.click(box["x"] + x - (shift if horizontal else 0),
+                                 box["y"] + y - (0 if horizontal else shift))
+            expect(rows).to_have_count(index + 1)
+        return rows.all_inner_texts()
+
     def test_measurement_rows_copy_and_delete(self):
         with self.calibration_page((40, 0, 0)) as page:
             page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=self.live_server_url)
             page.locator("[data-panel-target=volume3D]").click()
             expect(page.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
             page.get_by_text("Display, measure & export", exact=True).click()
-            page.locator("[data-volume-isovalue-text]").fill("0.5")
-            page.locator("[data-tool=projection]").select_option("Orthographic")
-            page.locator("[data-volume-axis]").select_option("+Z")
-            page.locator("[data-tool=measure]").check()
-            canvas = page.locator("[data-volume-molstar] canvas").first
+            self.add_two_rulers(page, horizontal=True)
             rows = page.locator("[data-tool=measurement-rows] tr")
-            for index in (0, 1):
-                points = landmark_centers(canvas, horizontal=True)
-                box = canvas.bounding_box()
-                # Shift the second endpoint slightly for a distinguishable second ruler.
-                for j, (x, y) in enumerate(points):
-                    page.mouse.click(box["x"] + x - 6*index*j, box["y"] + y)
-                expect(rows).to_have_count(index + 1)
             saved_row = rows.nth(1).inner_text()
             saved_distance = rows.nth(1).locator("[data-tool=distances]").inner_text()
             self.assertNotEqual(rows.first.locator("[data-tool=distances]").inner_text(), saved_distance)
@@ -289,42 +296,64 @@ class VolumeRulerTests(CalibrationViewerCase):
             reopen(other_url, [other_row])
             reopen(first_url, [])
 
+    def switch_to(self, tab, state, expected_rows):
+        rows = tab.locator("[data-tool=measurement-rows] tr")
+        tab.locator(f'[data-state-selector="{state}"]:visible').click()
+        selected = tab.locator("[data-volume-source] option:checked")
+        expect(selected).to_have_attribute("data-volume-state", str(state))
+        expect(tab.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
+        expect(rows).to_have_count(len(expected_rows))
+        self.assertEqual(rows.all_inner_texts(), expected_rows)
+        tab.wait_for_function("n => window.drawnRulerLines === n", arg=len(expected_rows))
+        if expected_rows:
+            label = rows.first.locator("[data-tool=distances]").inner_text()
+            tab.wait_for_function("t => window.lastRulerDraw?.text === t", arg=label)
+
+    def reopen_job(self, page):
+        context, job_url = page.context, page.url
+        page.close()
+        reopened = context.new_page()
+        reopened.goto(job_url)
+        reopened.locator("[data-panel-target=volume3D]").click()
+        expect(reopened.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
+        reopened.get_by_text("Display, measure & export", exact=True).click()
+        return reopened
+
     def test_saved_rulers_follow_state_switches_within_one_job(self):
         with self.calibration_page((40, 0, 0), second_state=(0, 40, 0)) as page:
             rows = page.locator("[data-tool=measurement-rows] tr")
 
-            def switch_to(tab, state, expected_rows):
-                rows = tab.locator("[data-tool=measurement-rows] tr")
-                tab.locator(f'[data-state-selector="{state}"]:visible').click()
-                selected = tab.locator("[data-volume-source] option:checked")
-                expect(selected).to_have_attribute("data-volume-state", str(state))
-                expect(tab.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
-                expect(rows).to_have_count(len(expected_rows))
-                self.assertEqual(rows.all_inner_texts(), expected_rows)
-                tab.wait_for_function("n => window.drawnRulerLines === n", arg=len(expected_rows))
-                if expected_rows:
-                    label = rows.first.locator("[data-tool=distances]").inner_text()
-                    tab.wait_for_function("t => window.lastRulerDraw?.text === t", arg=label)
-
             self.measure(page, 80, "+Z", "−Z", horizontal=True)
             first_row = rows.first.inner_text()
-            switch_to(page, 2, [])
+            self.switch_to(page, 2, [])
             self.measure_open_map(page, 60, "+Z", "+Y", horizontal=False)
             second_row = rows.first.inner_text()
-            switch_to(page, 1, [first_row])
-            switch_to(page, 2, [second_row])
+            self.switch_to(page, 1, [first_row])
+            self.switch_to(page, 2, [second_row])
             page.get_by_role("button", name="Delete measurement 1", exact=True).click()
             expect(rows).to_have_count(0)
-            switch_to(page, 1, [first_row])
-            switch_to(page, 2, [])
+            self.switch_to(page, 1, [first_row])
+            self.switch_to(page, 2, [])
 
-            context, job_url = page.context, page.url
-            page.close()
-            reopened = context.new_page()
-            reopened.goto(job_url)
-            reopened.locator("[data-panel-target=volume3D]").click()
-            expect(reopened.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
-            reopened.get_by_text("Display, measure & export", exact=True).click()
-            switch_to(reopened, 1, [first_row])
-            switch_to(reopened, 2, [])
-            switch_to(reopened, 1, [first_row])
+            reopened = self.reopen_job(page)
+            self.switch_to(reopened, 1, [first_row])
+            self.switch_to(reopened, 2, [])
+            self.switch_to(reopened, 1, [first_row])
+
+    def test_clear_measurements_only_clears_selected_state_after_reopen(self):
+        with self.calibration_page((40, 0, 0), second_state=(0, 40, 0)) as page:
+            page.locator("[data-panel-target=volume3D]").click()
+            expect(page.locator("[data-volume-inspection]")).to_be_enabled(timeout=30000)
+            page.get_by_text("Display, measure & export", exact=True).click()
+            first_rows = self.add_two_rulers(page, horizontal=True)
+            self.switch_to(page, 2, [])
+            second_rows = self.add_two_rulers(page, horizontal=False)
+            self.switch_to(page, 1, first_rows)
+            self.switch_to(page, 2, second_rows)
+            page.get_by_role("button", name="Clear measurements", exact=True).click()
+            expect(page.locator("[data-tool=measurement-rows] tr")).to_have_count(0)
+            page.wait_for_function("window.drawnRulerLines === 0")
+            reopened = self.reopen_job(page)
+            self.switch_to(reopened, 1, first_rows)
+            self.switch_to(reopened, 2, [])
+            self.switch_to(reopened, 1, first_rows)
