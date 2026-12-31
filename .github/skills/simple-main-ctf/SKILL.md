@@ -45,8 +45,9 @@ Silent ones first: nothing reports these.
 - The fit draws no random numbers and leaves the process's stream alone: a micrograph has one result,
   whatever the seed, the worker, the order of the list or the team. Keep it so.
 - `dfmin`/`dfmax` bound the mean defocus, not `dfx` and `dfy`, which may lie outside by half their
-  difference. A patch is bounded by its mean and its astigmatism around the micrograph's, not by each
-  defocus.
+  difference. A patch fits its mean defocus alone, within 1 micron of the micrograph's: its astigmatism,
+  angle and phase are the micrograph's, and the `ctfdoc`'s two polynomials differ in their constant term
+  only. Never give a patch an astigmatism of its own.
 - `ctf_estimate_fit` points at the caller's micrograph (`new` back-transforms it): keep it unchanged
   until `kill`. Order: `new` -> `fit` -> `fit_patches` (starts from the global fit; does nothing
   unless there are more than two tiles per axis) -> `write_doc`, `write_diagnostic` -> `kill`.
@@ -69,7 +70,8 @@ Silent ones first: nothing reports these.
   with the phase grid, scored as one batch; then a lattice of starts over defocus and astigmatism,
   `astig_lattice`, around the best grid point of each of six defocus bins, one batch; then `fit_rows`,
   damped Newton fits in lockstep from the best starts of the best bins),
-  `fit_patches` (every patch through `fit_rows`). The costs are kernels on rows of a spectrum
+  `fit_patches` (every patch's mean defocus through `fit_rows`, the micrograph's astigmatism in the
+  phase it does not adjust). The costs are kernels on rows of a spectrum
   (`simple_ctf_estimate_cost.f90`); the fit drives `lm_state` of `simple_lm_solver` itself.
 - Callers: `strategies/parallelization/simple_preprocess_strategy.f90` (motion correction, then CTF
   on the same `ctfparams`), `simple_ctf_estimate_strategy.f90`, `simple_extract_strategy.f90`.
@@ -81,8 +83,9 @@ Silent ones first: nothing reports these.
   kernels (the batch costs, the continuous fit's derivatives and curvature against an oracle, the sums
   in blocks). The testers are here, registered under `unit_image`.
 - `suite=ctf_fit` fits planted micrographs with their patches: defocus, astigmatism, a defocus
-  gradient and, in one case, a fitted phase are recovered, strong astigmatism is found (which needs
-  the lattice), and a fit has the same bits for any team. `test=stream_preproc` gates the fitted defocus of five simulated
+  gradient and, in one case, a fitted phase are recovered, the patches have the micrograph's
+  astigmatism, strong astigmatism is found (which needs the lattice), and a fit has the same bits for
+  any team. `test=stream_preproc` gates the fitted defocus of five simulated
   movies within 0.20 microns of the truth (`ctfpatch=no`). `test=simulated_workflow suite=6vxx`
   fits with patches but judges only the final map, a robustness profile: one run shows
   breakage, not improvement.

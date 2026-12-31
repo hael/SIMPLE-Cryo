@@ -66,6 +66,12 @@ Silent ones first: nothing reports these.
 - Patches are accepted only when both fit RMSDs are below 4 pixels of the micrograph (5 for
   `first`/`relion`), after one retry on a halved grid; else the sums are global-only. Consumers honour
   `patch_accepted`: rejected patch arrays may still be in the model.
+- The patch search runs both stages, discrete then continuous, on every frame of every patch. Leaving
+  the continuous stage out, or correlating frames in groups, is faster and loses accuracy: neither is
+  taken up again without a new measurement. `gofx` and `gofy` measure the tracks' scatter about the
+  model, not the field's error: a smoother track lowers them whether or not the field is better. Judge
+  a change of the search on the field the iterator delivers for planted movies, and on the correlation
+  between the sums of the even and of the odd frames of real movies.
 - One `movie_stack` object holds one movie, and nothing of a movie is kept at module level.
   `motion_correct_iter` holds it for one `iterate` and kills and deallocates it at the end. Its
   kernels open their own parallel regions: movies are corrected one after another in a process,
