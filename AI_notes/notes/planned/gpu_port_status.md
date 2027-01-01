@@ -56,7 +56,7 @@ Two facts of the stream bind the design:
 | 3b | Enable the route in p01 | Concurrent workers need a budget and a card owner | 2, 3a | Stream node with a qualified GPU |
 | 4 | The key through p03, p05 and p07 | The stages that start `solve2D` and `solve3D` jobs gain without new kernels. First check which passes over class averages have a form on the card | `solve2D` landed and qualified; 2 | M5, then Blackwell |
 | 5 | The 2D pool (p06) | A search of its own | `solve2D` landed | M5 |
-| 6 | Picking and extraction (p04) | Order against 5 set by step 1's numbers. The host code first: [plan](pick_extract_host_refactor.md), run unattended on the dell on 2026-12-31 and handed over for review ([report](pick_extract_host_refactor_report.md)). The card's plan starts from the report's section on the card | 1, 2 | M5 |
+| 6 | Picking and extraction (p04) | Order against 5 set by step 1's numbers. The host code first: carried out by an unattended run on the dell on 2026-12-31 and committed 2027-01-01 as `d01b18bc9` ([record](../completed/pick_extract_host_refactor_report.md)). The card's plan starts from the record's section on the card | 1, 2 | M5 |
 | 7 | Volumes and the rest, item by item | On demand | a profile of a workflow that needs it | |
 
 Steps 1 and 2 can start while the `solve2D` run holds the M5: neither edits a file in that plan's table.
@@ -107,6 +107,6 @@ The x86 node `fwl-c142985` holds an RTX A4000 that SIMPLE cannot use today: `inf
 | Restoration of class averages in `solve2D` | 1.4 s of 148 s ([plan](../completed/solve2D_on_card.md), section 1) |
 | Cartesian poses of `refine=cont` | a mixed route was 32 % slower on the M2 ([note](../completed/continuous_pose_gpu.md)) |
 | Label smoothing of the nonuniform filter | 0.083 s a call on the card, 0.030 on the host ([3D status](../completed/solve3D_gpu_status.md), section 1) |
-| Particle extraction in p04 | at p04's eight threads its windows and normalisation take 0.14 s over five micrographs against picking's 5.2 s; its largest step is writing the stack ([report](pick_extract_host_refactor_report.md)) |
+| Particle extraction in p04 | at p04's eight threads its windows and normalisation take 0.14 s over five micrographs against picking's 5.2 s; its largest step is writing the stack ([record](../completed/pick_extract_host_refactor_report.md)) |
 
 The 3D status page, section 7, lists the layouts and practices that were measured and rejected.

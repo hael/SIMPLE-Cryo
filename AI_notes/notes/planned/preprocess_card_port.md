@@ -416,7 +416,7 @@ Each has a recommendation. "Waits" marks the ones the maintainer has not ruled.
 11. **Files other work edits (waits; changed 2026-12-31).** Rule 5 of the status note gives the shared GPU
     files to one campaign at a time. This run needs two of them, the kernel text and
     `scripts/mlx_cuda_text.py`, and at its closing the MLX policy. It also shares four files with
-    [the picking run](pick_extract_host_refactor.md) on the dell: `simple_preprocess_strategy.f90`,
+    [the picking run](../completed/pick_extract_host_refactor_report.md) on the dell: `simple_preprocess_strategy.f90`,
     `scripts/tools/preprocess_bench.py`, its test and `docs/guides/preprocess_bench.md`. Recommended: the
     maintainer keeps other work off the kernel text until the hand-over; an edit on master to any other of
     these files is met when the run's diff is refitted, and stops nothing. The refitted diff passes its

@@ -1,8 +1,8 @@
 # Picking and extraction on the host: the run's report
 
 The report of the unattended run of 2026-12-31 on the dell that carried out
-[the plan](pick_extract_host_refactor.md), Phases 0 to 7. The base is the copy's HEAD at the launch, `0ad1e3304`
-(master `d20a54a3e` with the plan), frozen. Nothing is committed: the change is the working tree. The driver's diff of
+the plan (deleted at the close: section 16), Phases 0 to 7. The base is the copy's HEAD at the launch, `0ad1e3304`
+(master `d20a54a3e` with the plan), frozen. The run committed nothing; section 16 has the commit. The driver's diff of
 each phase is `~/agent_runs/pick_extract_host/review/phase_N.diff` on the dell (N = 0 to 7). The plan's Progress
 holds every phase's detail; this page reads without it. Every path under `scratch/` is under
 `~/agent_runs/pick_extract_host/`.
@@ -690,14 +690,14 @@ the five test sets, 14 % and 26 % at one. The background at the picking
 sampling and the threshold from the histogram failed the pick rule and are
 not in the change.
 
-Report: AI_notes/notes/planned/pick_extract_host_refactor_report.md
+Report: AI_notes/notes/completed/pick_extract_host_refactor_report.md
 
 Review-before-push: the pickers' results and the p04 job (report, section 13).
 ```
 
 ## 16. The hand-over: the refit onto master (2027-01-01)
 
-Done in session after the run's close, by the agent that prepared the run. Nothing is committed.
+Done in session after the run's close, by the agent that prepared the run. The last item has the commit.
 
 - **Master had moved** from `d20a54a3e` to `9aa556727`, 23 commits: the plan and the status note are committed,
   `test=stream_chains` is retired, `mini_stream_6vxx` is `test=mini_stream suite=6vxx`, `unit_image` has a
@@ -721,3 +721,11 @@ Done in session after the run's close, by the agent that prepared the run. Nothi
     (`simulated_workflow` in 1804 s).
 - **Not run again**: the run's comparisons of picks, bytes and seconds, which stay the dell's of sections 4 and 7;
   the Debug tree's long entries; `stream_chains`, which master retired. Nothing ran on the M5.
+- **Committed and closed**, 2027-01-01, at the maintainer's word. The change is `d01b18bc9` on master, with the plan and
+  its Progress journal as the run left them and the picking skill brought up to the code. The close moved this
+  report to `completed/` as the record and deleted the plan; restore the plan with
+  `git show d01b18bc9:AI_notes/notes/planned/pick_extract_host_refactor.md`.
+- **Found in review after the refit and left for a follow-up** (the maintainer: the review is acted on after the
+  push): the combined job assigns `box_extract` after its parameters are made, so a value under 26 is no longer
+  refused as the extract program refused it; and in reference picking the carbon flags replace the ice flags,
+  which the base did too.
