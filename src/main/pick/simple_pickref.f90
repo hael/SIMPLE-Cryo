@@ -78,6 +78,7 @@ contains
         class(pick_mic),          intent(inout) :: mic
         class(pickref), optional, intent(inout) :: self_refine
         integer, allocatable :: pos(:,:)
+        logical, allocatable :: carbon_free(:,:)
         integer(timer_int_kind) :: t
         if( L_BENCH_GLOB ) t = tic()
         if( present(self_refine) )then
@@ -88,12 +89,14 @@ contains
             endif
         endif
         if( self%l_roi )then
+            ! the region of interest: the positions free of ice and free of amorphous carbon
             call mic%flag_ice(self%l_mic_mask)
             if( L_BENCH_GLOB )then
                 self%rt_ice = toc(t)
                 t = tic()
             endif
-            call flag_amorphous_carbon(self%mic_roi, self%l_mic_mask, carbon_draw_scope(mic%get_name()))
+            call flag_amorphous_carbon(self%mic_roi, carbon_free, carbon_draw_scope(mic%get_name()))
+            self%l_mic_mask = self%l_mic_mask .and. carbon_free
             if( L_BENCH_GLOB )then
                 self%rt_carbon = toc(t)
                 t = tic()

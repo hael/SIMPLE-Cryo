@@ -65,9 +65,9 @@ contains
     subroutine flag_amorphous_carbon( micrograph, picking_mask, draw_scope )
         use simple_histogram, only: histogram
         use simple_rnd,       only: rnd_key, rnd_draw_key, rnd_keyed_partial_shuffle, RND_FAM_CARBON
-        class(image),         intent(in)    :: micrograph
-        logical, allocatable, intent(inout) :: picking_mask(:,:)
-        type(rnd_key),        intent(in)    :: draw_scope
+        class(image),         intent(in)  :: micrograph
+        logical, allocatable, intent(out) :: picking_mask(:,:) ! made here at the micrograph's size: .false. on carbon
+        type(rnd_key),        intent(in)  :: draw_scope
         integer,         parameter   :: K             = 5
         integer,         parameter   :: BOX           = 32 ! multiple of 4
         integer,         parameter   :: NBINS         = 64
@@ -86,7 +86,6 @@ contains
         found  = .false.
         dims   = micrograph%get_ldim()
         smpd   = micrograph%get_smpd()
-        if( allocated(picking_mask) ) deallocate(picking_mask)
         allocate(picking_mask(dims(1),dims(2)),final_mask(dims(1),dims(2)),source=.true.)
         call mic%copy(micrograph)
         allocate(patches(omp_get_max_threads()))
@@ -450,7 +449,7 @@ contains
         ldim_raw         = micrograph%get_ldim()
         ldim_shrink(1:2) = shape(mask)
         ldim_shrink(3)   = 1
-        smpd_shrink      = real(ldim_raw(1)) / real(ldim_shrink(1))
+        smpd_shrink      = smpd_raw * real(ldim_raw(1)) / real(ldim_shrink(1))
         scale            = smpd_shrink / SMPD_ICE
         ldim(1:2)        = round2even(real(ldim_shrink(1:2)) * scale)
         ldim(3)          = 1

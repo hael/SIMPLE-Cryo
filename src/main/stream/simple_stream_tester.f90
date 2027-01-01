@@ -31,6 +31,7 @@ contains
 
     subroutine run_all_stream_pick_extract_tests()
         write(*,'(A)') '**** running all stream pick and extract tests ****'
+        call test_extraction_refusals()
         call test_pick_extract_three_particles()
         call test_refpick_planted_copies()
         call test_segdiam_pick_planted_discs()
@@ -242,6 +243,23 @@ contains
         call cline_make_pickrefs%kill
         call leave_fixture(cwd_saved, fixture_root, nfail0)
     end subroutine test_make_pickrefs_expansion
+
+    ! What extraction and the pick-and-extract job refuse before any work: a box that is zero, under the smallest
+    ! box or odd, and a micrograph whose size or sampling is not that of the job's first
+    subroutine test_extraction_refusals()
+        use simple_extract_strategy, only: extract_box_fault, mic_geometry_fault
+        integer, parameter :: LDIM(3) = [256, 256, 1], LDIM_SMALL(3) = [128, 256, 1]
+        write(*,'(A)') 'test_extraction_refusals'
+        call assert_true(len(extract_box_fault(64)) == 0, 'an even box of 64 is taken')
+        call assert_true(len(extract_box_fault(26)) == 0, 'the smallest box is taken')
+        call assert_true(len(extract_box_fault(0))  > 0,  'a box of zero is refused')
+        call assert_true(len(extract_box_fault(24)) > 0,  'an even box under the smallest is refused')
+        call assert_true(len(extract_box_fault(65)) > 0,  'an odd box is refused')
+        call assert_true(len(mic_geometry_fault(LDIM, LDIM, 2., 2.)) == 0, 'a micrograph like the first is taken')
+        call assert_true(len(mic_geometry_fault(LDIM_SMALL, LDIM, 2., 2.)) > 0, 'a smaller micrograph after a larger is refused')
+        call assert_true(len(mic_geometry_fault(LDIM, LDIM_SMALL, 2., 2.)) > 0, 'a larger micrograph after a smaller is refused')
+        call assert_true(len(mic_geometry_fault(LDIM, LDIM, 1., 2.)) > 0, 'another sampling at the same size is refused')
+    end subroutine test_extraction_refusals
 
     ! pick_extract, as the stream's reference-picking stage runs it on one micrograph: three
     ! copies of an asymmetric reference on weak noise in a 256^2 micrograph are picked and

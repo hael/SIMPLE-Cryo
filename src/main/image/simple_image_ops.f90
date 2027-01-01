@@ -348,7 +348,7 @@ contains
         cmode = trim(NIL)
         if( present(mode) ) cmode = mode
         call self%estimate_background(freq, tmpimg, cmode)
-        select case(trim(mode))
+        select case(trim(cmode))
             case('cryosparc','cs')
                 call tmpimg%upsample_square_background(self%ldim(1:2))
             case DEFAULT

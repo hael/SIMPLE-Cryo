@@ -279,8 +279,9 @@ class Benchmark(unittest.TestCase):
     def test_picks(self):
         """The records of picking and extraction in long form: a row for every timing of every record, by family,
         partition file and order, with the share accounted for beside it; the sections after the timings (the
-        thread-seconds) are not rows. Refused: a folder without such a record, a time that is negative or not a
-        number, a record without a total, the partition or the timings, and one of another family."""
+        thread-seconds) are not rows. Refused: a folder without such a record, a file without one, a time that is
+        negative or not a number, a record without a total, the partition, the timings or its micrograph, one of
+        another family, and one whose partition is not its file's."""
         with self.assertRaises(ValueError):
             list(bench.pick_rows(self.folder))
         threads = 'THREAD-SECONDS (summed over threads; not wall time)'
@@ -300,8 +301,10 @@ class Benchmark(unittest.TestCase):
         text = path.read_text()
         for field, change in [('reading : 1', 'reading : -1'), ('cascade ICM : 2', 'cascade ICM : nan'),
                               ('total time', 'no total'), ('record partition', 'no partition'),
-                              ('*** TIMINGS', '*** NO TIMINGS'), ('family : SEGPICK', 'family : PICK')]:
-            with self.subTest(field=field):
+                              ('*** TIMINGS', '*** NO TIMINGS'), ('family : SEGPICK', 'family : PICK'),
+                              ('record partition : 1', 'record partition : 2'), ('segpick micrograph', 'segpick no'),
+                              (text, '')]:
+            with self.subTest(field=field[:40]):
                 path.write_text(text.replace(field, change, 1))
                 with self.assertRaises(ValueError):
                     list(bench.pick_rows(self.folder))

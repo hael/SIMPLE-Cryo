@@ -19,9 +19,13 @@ public :: extract_inmem_strategy
 public :: extract_distr_strategy
 public :: create_extract_strategy
 public :: run_pick_extract
+public :: extract_box_fault, mic_geometry_fault
 private
 
 #include "simple_local_flags.inc"
+
+integer, parameter :: MIN_EXTRACT_BOX = 26    ! the smallest box the parameters accept: no program reads a smaller stack
+real,    parameter :: SMPD_REL_TOL    = 1.e-4 ! samplings of one job agree to this share; slack for the rows' rounding
 
 ! --------------------------------------------------------------------
 ! Strategy interface
@@ -189,6 +193,7 @@ contains
         integer                 :: nframes, imic, iptcl, nptcls, nmics, nmics_here, cnt, nmics_tot, ifoo, state
         logical                 :: prog_write
         integer(timer_int_kind) :: t_mic
+        character(len=:), allocatable :: fault
         ! init
         output_dir = PATH_HERE
         fromto(:)  = [params%fromp, params%top]
@@ -263,6 +268,8 @@ contains
             mics_mask(imic) = .true.
             nmics = nmics + 1
             if( nmics == 1 )call find_ldim_nptcls(mic_name, ldim, ifoo)
+            fault = mic_geometry_fault(lfoo, ldim)
+            if( len(fault) > 0 ) THROW_HARD(fault//': '//mic_name%to_char()//'; exec_extract')
             if( nptcls == 0 .and. .not.cline%defined('box') )then
                 if( nlines(boxfile_name) > 0 )then
                     call boxfile%new(boxfile_name, 1)
@@ -282,11 +289,8 @@ contains
         if( nmics == 0 )then
             ! done
         else
-            if( params%box == 0 )THROW_HARD('box cannot be zero; exec_extract')
-            if( mod(params%box,2) /= 0 )then
-                write(logfhandle,*) 'box: ', params%box
-                THROW_HARD('odd box not supported, working grids are even: give an even box=; exec_extract')
-            endif
+            fault = extract_box_fault(params%box)
+            if( len(fault) > 0 ) THROW_HARD(fault//'; exec_extract')
             call extraction%new(params, output_dir, ldim, cline%defined('box'))
             prog = 0.0
             do imic = 1,nmics_here
@@ -358,6 +362,38 @@ contains
         endif
         call os_mic%kill
     end subroutine keep_extracted_mics
+
+    ! Why extraction cannot run at this box, '' when it can: a box is even and at least MIN_EXTRACT_BOX; zero says
+    ! that none was given and none was picked
+    pure function extract_box_fault( box ) result( fault )
+        integer, intent(in) :: box
+        character(len=:), allocatable :: fault
+        character(len=12) :: cbox, cmin
+        write(cbox,'(I0)') box
+        write(cmin,'(I0)') MIN_EXTRACT_BOX
+        fault = ''
+        if( box == 0 )then
+            fault = 'box cannot be zero'
+        else if( box < MIN_EXTRACT_BOX )then
+            fault = 'a box of '//trim(cbox)//' is under the smallest box, '//trim(cmin)
+        else if( mod(box,2) /= 0 )then
+            fault = 'an odd box ('//trim(cbox)//') is not supported, working grids are even: give an even box'
+        endif
+    end function extract_box_fault
+
+    ! Why a micrograph cannot be extracted with its job's first, '' when it can: the extraction keeps the first one's
+    ! size, and the pick-and-extract job picks every micrograph at the first one's sampling
+    pure function mic_geometry_fault( ldim, ldim_job, smpd, smpd_job ) result( fault )
+        integer,        intent(in) :: ldim(3), ldim_job(3)
+        real, optional, intent(in) :: smpd, smpd_job
+        character(len=:), allocatable :: fault
+        fault = ''
+        if( any(ldim(1:2) /= ldim_job(1:2)) )then
+            fault = 'micrographs of different sizes in one job'
+        else if( present(smpd) .and. present(smpd_job) )then
+            if( abs(smpd - smpd_job) > SMPD_REL_TOL * smpd_job ) fault = 'micrographs of different samplings in one job'
+        endif
+    end function mic_geometry_fault
 
     ! a run of extraction at params%box into output_dir from micrographs of size ldim; l_box_given: the box given on
     ! the command line, not taken from the box files
@@ -658,10 +694,20 @@ contains
         type(oris)              :: os_mic
         type(ori)               :: o_mic
         type(string)            :: micname, output_dir_picker, output_dir_extract, boxfile, thumb_den, imgkind
-        integer                 :: fromto(2), imic, ntot, state, nvalid, i, nptcls, ldim(3), nframes
-        logical                 :: l_extract, l_made
+        integer                 :: fromto(2), imic, ntot, state, nvalid, i, nptcls, ldim(3), ldim_job(3), nframes, box_given
+        real                    :: smpd_mic
+        logical                 :: l_extract, l_made, l_box_given
         integer(timer_int_kind) :: t_mic
+        character(len=:), allocatable :: fault
         l_extract = trim(params%extract).eq.'yes'
+        ! extraction's box: box_extract, then box, then the first picks'; a given one is checked before any work
+        l_box_given = l_extract .and. (cline%defined('box_extract') .or. cline%defined('box'))
+        if( l_box_given )then
+            box_given = params%box
+            if( cline%defined('box_extract') ) box_given = params%box_extract
+            fault = extract_box_fault(box_given)
+            if( len(fault) > 0 ) THROW_HARD(fault//'; exec_pick_extract')
+        endif
         call spproj%read(params%projfile)
         if( spproj%get_nintgs() == 0 ) THROW_HARD('no micrograph to process!')
         params%smpd = spproj%os_mic%get(1,'smpd')
@@ -708,6 +754,13 @@ contains
             if( .not.o_mic%isthere('intg')   )cycle
             call o_mic%getter('intg', micname)
             if( .not.file_exists(micname)) cycle
+            ! one job, one size and one sampling: the first micrograph's
+            call find_ldim_nptcls(micname, ldim, nframes)
+            if( nvalid == 0 ) ldim_job = ldim
+            smpd_mic = params%smpd
+            if( o_mic%isthere('smpd') ) smpd_mic = o_mic%get('smpd')
+            fault = mic_geometry_fault(ldim, ldim_job, smpd_mic, params%smpd)
+            if( len(fault) > 0 ) THROW_HARD(fault//': '//micname%to_char()//'; exec_pick_extract')
             params%lp = max(params%fny, params%lp_pick)
             call piter%iterate(params, cline, params%smpd, micname, output_dir_picker, boxfile, thumb_den, nptcls,&
                 &boxes=picks(imic)%boxes)
@@ -722,7 +775,7 @@ contains
             nvalid = nvalid+1
         enddo
         if( l_extract )then
-            ! the windows at the picks held, the box box_extract or box if given, else the first picks'
+            ! the windows at the picks held
             if( cline%defined('box_extract') ) params%box = params%box_extract
             allocate(mics_mask(fromto(1):fromto(2)), source=.false.)
             l_made = .false.
@@ -737,13 +790,12 @@ contains
                 call find_ldim_nptcls(micname, ldim, nframes)
                 if( nframes > 1 ) THROW_HARD('multi-frame extraction not supported; exec_pick_extract')
                 if( .not. l_made )then
-                    if( params%box == 0 ) params%box = picks(imic)%boxes(3,1)
-                    if( mod(params%box,2) /= 0 )then
-                        write(logfhandle,*) 'box: ', params%box
-                        THROW_HARD('odd box not supported, working grids are even: give an even box=; exec_pick_extract')
+                    if( .not. l_box_given )then
+                        if( params%box == 0 ) params%box = picks(imic)%boxes(3,1)
+                        fault = extract_box_fault(params%box)
+                        if( len(fault) > 0 ) THROW_HARD(fault//'; exec_pick_extract')
                     endif
-                    call extraction%new(params, output_dir_extract, ldim,&
-                        &cline%defined('box_extract') .or. cline%defined('box'))
+                    call extraction%new(params, output_dir_extract, ldim, l_box_given)
                     l_made = .true.
                 endif
                 t_mic = tic()

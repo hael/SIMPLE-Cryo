@@ -18,6 +18,7 @@ contains
         call test_new_keeps_references()
         call test_picks_repeat()
         call test_region_of_interest_team()
+        call test_region_of_interest_keeps_off_ice()
     end subroutine run_all_pickref_tests
 
     ! The banks of the coarse and the fine grid made from three noise references leave the references bit for bit as
@@ -175,5 +176,54 @@ contains
         call img%kill
         call rough%kill
     end subroutine test_region_of_interest_team
+
+    ! The region of interest keeps the picks off ice. A micrograph of planted copies at 1.6 A is picked with the
+    ! region on; the same micrograph under a 3.7 A wave, ice to every tile, gives no pick. The carbon flags must not
+    ! undo the ice flags, and the ice band is read at the micrograph's own sampling: at 1 A neither shows. 340 pixels
+    ! are 320 on the ice test's grid, whole tiles
+    subroutine test_region_of_interest_keeps_off_ice()
+        integer, parameter :: REF_BOX = 40, MIC_BOX = 340
+        real,    parameter :: SMPD         = 1.6
+        integer, parameter :: CORNERS(2,4) = reshape([30,30, 210,50, 60,220, 240,250], [2,4])
+        type(image) :: img, refs(1)
+        type(pickref_bank), target      :: bank_coarse, bank_fine
+        real,               allocatable :: rmat(:,:,:)
+        integer :: npicks_clean, npicks_ice, x
+        write(*,'(A)') 'test_region_of_interest_keeps_off_ice'
+        call make_asymmetric_reference(refs(1), REF_BOX, SMPD)
+        call set_fixed_seed(20270101)
+        call plant_copies(img, MIC_BOX, SMPD, 1., refs(1), CORNERS)
+        call bank_coarse%new(refs, SMPD, 4.)
+        call bank_fine%new(refs, SMPD, 2.)
+        npicks_clean = npicks_in_region()
+        rmat = img%get_rmat()
+        do x = 1, MIC_BOX
+            rmat(x,:MIC_BOX,1) = rmat(x,:MIC_BOX,1) + 3. * cos(2. * acos(-1.) * real(x) * SMPD / 3.7)
+        enddo
+        call img%set_rmat(rmat, .false.)
+        npicks_ice = npicks_in_region()
+        call assert_true(npicks_clean > 0, 'the planted copies are picked with the region of interest on')
+        call assert_true(npicks_ice == 0, 'the same micrograph under ice gives no pick')
+        call bank_coarse%kill
+        call bank_fine%kill
+        call img%kill
+        call refs(1)%kill
+
+    contains
+
+        integer function npicks_in_region()
+            type(pick_mic) :: mic
+            type(pickref)  :: coarse, fine
+            call mic%new(img, string('region.mrc'), 'white', backgr=.false.)
+            call coarse%new(mic, 'optimal', bank_coarse, offset=3, roi=.true.)
+            call fine%new(mic, 'optimal', bank_fine, offset=1)
+            call coarse%refpick(mic, fine)
+            npicks_in_region = fine%get_nboxes()
+            call coarse%kill
+            call fine%kill
+            call mic%kill
+        end function npicks_in_region
+
+    end subroutine test_region_of_interest_keeps_off_ice
 
 end module simple_pickref_tester

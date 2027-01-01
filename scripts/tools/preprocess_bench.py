@@ -214,20 +214,29 @@ PICK_FAMILIES = ('SEGPICK', 'PICK', 'EXTRACT')
 
 def pick_records(folder):
     """Every record of picking and extraction in a BENCH folder, by family, partition file and order: the family,
-    the partition, the context and the wall seconds of the timings, without the sections that follow them."""
+    the partition, the context and the wall seconds of the timings, without the sections that follow them. A file
+    holds at least one record, and each record names its micrograph and the partition of its file."""
     found = False
     for family in PICK_FAMILIES:
         for path in sorted(folder.glob(family + '_BENCH_PART*.txt')):
             found = True
-            for raw in path.read_text().split('*** BENCHMARK RECORD ***')[1:]:
+            records = path.read_text().split('*** BENCHMARK RECORD ***')[1:]
+            if not records:
+                raise ValueError('no record in ' + str(path))
+            for raw in records:
                 header, sep, elapsed = raw.partition('*** TIMINGS (s) ***')
                 part = re.search(r'^record partition\s+: (\d+)\s*$', header, re.M)
                 if not sep or not part or not re.search(r'^record family\s+: ' + family + r'\s*$', header, re.M):
                     raise ValueError('expected the family, the partition and the timings in ' + str(path))
+                if path.name != '{}_BENCH_PART{}.txt'.format(family, int(part.group(1))):
+                    raise ValueError('a record of partition {} in {}'.format(part.group(1), path))
+                context = fields(header, family)
+                if not context.get('micrograph'):
+                    raise ValueError('a record without its micrograph in ' + str(path))
                 times = {k: float(v) for k, v in fields(elapsed.split('***')[0], family).items()}
                 if 'total time' not in times or any(not math.isfinite(x) or x < 0 for x in times.values()):
                     raise ValueError('missing or invalid times in ' + str(path))
-                yield family, int(part.group(1)), fields(header, family), times
+                yield family, int(part.group(1)), context, times
     if not found:
         raise ValueError('no record of picking or extraction')
 
@@ -241,7 +250,7 @@ def pick_rows(folder):
         accounted = times.pop('% accounted for', '')
         for step, seconds in times.items():
             yield dict(bench=str(folder), family=family, part=part, record=count[family],
-                       micrograph=context.get('micrograph', ''), threads=context['threads'], step=step,
+                       micrograph=context['micrograph'], threads=context['threads'], step=step,
                        seconds=seconds, accounted_pct=accounted)
 
 
