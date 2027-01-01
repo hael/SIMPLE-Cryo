@@ -135,7 +135,9 @@ you change contour or rotate, and is included in exported images.
 
 Choose **Compare contours** to open the same reconstruction in two panes.
 Use the main contour and bookmark controls for the left pane and the controls
-above the right pane for its surface. When available, the right pane starts
+above the right pane for its surface. In a multi-state job, **Right reconstruction**
+selects another state of the same volume kind and loads its own saved contours.
+The cameras use the maps’ existing coordinate frames. When available, the right pane starts
 with a different saved contour. Rotate, pan, or zoom in either pane to move
 both cameras together. Click **Compare contours** again to return to one pane.
 

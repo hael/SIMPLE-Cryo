@@ -87,7 +87,7 @@ class ContourHistoryTests(CalibrationViewerCase):
             check("0.6")
 
 
-def exercise_comparison(page, low, high):
+def exercise_comparison(page, low, high, two_states=False):
     # Observe Mol*'s actual cameras and surface transforms while driving its normal UI.
     observe = """(() => {
         const Viewer = window.molstar.Viewer, create = Viewer.create;
@@ -99,6 +99,9 @@ def exercise_comparison(page, low, high):
         };
         window.levels = () => compareViewers.map(v => v.plugin.managers.volume.hierarchy.current
             .volumes[0]?.representations[0]?.cell.transform.params.type.params.isoValue.absoluteValue);
+        window.voxels = i => compareViewers[i].plugin.managers.volume.hierarchy.current
+            .volumes[0]?.cell.obj.data.grid.cells.data;
+        window.matches = (a,b) => a && b && a.length === b.length && a.every((v,i) => v === b[i]);
         window.poses = () => compareViewers.map(v => {
             const {position, target, up} = v.plugin.canvas3d.camera.state;
             return {position: [...position], target: [...target], up: [...up],
@@ -114,6 +117,17 @@ def exercise_comparison(page, low, high):
     page.locator("[data-panel-target=volume3D]").click()
     number = page.locator("[data-volume-isovalue-text]")
     expect(number).to_be_enabled(timeout=60000)
+    if two_states:
+        page.evaluate("window.firstGrid = voxels(0).slice()")
+        page.locator('[data-state-selector="2"]:visible').click()
+        expect(number).to_be_enabled(timeout=30000)
+        page.wait_for_function("voxels(0) && !matches(firstGrid, voxels(0))")
+        page.evaluate("window.secondGrid = voxels(0).slice()")
+        number.fill(high)
+        page.get_by_role("button", name="Save contour", exact=True).click()
+        page.locator('[data-state-selector="1"]:visible').click()
+        expect(number).to_be_enabled(timeout=30000)
+        page.wait_for_function("matches(firstGrid, voxels(0))")
     for level in [high, low]:
         number.fill(level)
         page.get_by_role("button", name="Save contour", exact=True).click()
@@ -123,6 +137,12 @@ def exercise_comparison(page, low, high):
     toggle.click()
     expect(toggle).to_have_attribute("aria-pressed", "true", timeout=60000)
     right = page.locator("[data-compare-bookmarks]")
+    if two_states:
+        second = page.locator('[data-volume-source] option[data-volume-state="2"]').first.get_attribute("value")
+        page.locator("[data-compare-state]").select_option(second)
+        expect(right).to_be_enabled(timeout=30000)
+        page.wait_for_function("matches(firstGrid, voxels(0)) && matches(secondGrid, voxels(1))")
+        expect(right.locator("option")).to_have_count(2)  # Placeholder and state 2's sole bookmark.
     right.select_option(high)
     page.wait_for_function("levels().length === 2 && levels().every(Number.isFinite) && levels()[0] < levels()[1]")
     lo, hi = page.evaluate("levels()")
@@ -150,13 +170,23 @@ def exercise_comparison(page, low, high):
     gesture("[data-volume-molstar]", "rotate")
     gesture("[data-compare-host]", "pan")
     gesture("[data-volume-molstar]", "zoom")
-    right.select_option(low)
+    if two_states:
+        page.locator("[data-compare-value]").fill(low)
+    else:
+        right.select_option(low)
     page.wait_for_function("v => levels().every(x => x === v)", arg=lo)
     left.select_option(high)
     page.wait_for_function("([hi,lo]) => levels()[0] === hi && levels()[1] === lo", arg=[hi, lo])
+    if two_states:
+        assert page.evaluate("matches(firstGrid, voxels(0)) && matches(secondGrid, voxels(1))")
 
 
 class ContourComparisonTests(CalibrationViewerCase):
     def test_linked_cameras_and_independent_bookmarks(self):
         with self.calibration_page((40, 0, 0)) as page:
             exercise_comparison(page, "0.3", "0.7")
+
+
+    def test_linked_cameras_and_independent_state_volumes(self):
+        with self.calibration_page((40, 0, 0), second_state=(0, 40, 0)) as page:
+            exercise_comparison(page, "0.3", "0.7", two_states=True)

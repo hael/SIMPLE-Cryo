@@ -59,6 +59,18 @@ function topOnePercentThreshold(counts, voxelCount) {
     }
 }
 
+function contourBookmarkPrefix(panel, option) {
+    return "simple:contour:v1:" + JSON.stringify([panel.dataset.bookmarkUser, option.value]) + ":";
+}
+
+function savedContours(prefix, min, max) {
+    return Object.keys(localStorage)
+        .filter(key => key.startsWith(prefix))
+        .map(key => key.slice(prefix.length))
+        .filter(v => v !== "" && Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max)
+        .map(Number).sort((a, b) => a - b);
+}
+
 function initializeInspection(root, viewer, input, source) {
     const panel = root.querySelector("[data-volume-inspection]");
     const canvas = panel.querySelector("canvas");
@@ -209,18 +221,10 @@ function initializeInspection(root, viewer, input, source) {
         },
         load(counts, option) {
             // The source URL includes the job's map identity and its file version.
-            bookmarkPrefix = "simple:contour:v1:" + JSON.stringify([
-                panel.dataset.bookmarkUser, option.value,
-            ]) + ":";
+            bookmarkPrefix = contourBookmarkPrefix(panel, option);
             storageNotice.textContent = "";
             try {
-                const values = Object.keys(localStorage)
-                    .filter(key => key.startsWith(bookmarkPrefix))
-                    .map(key => key.slice(bookmarkPrefix.length))
-                    .filter(value => value !== "" && Number.isFinite(Number(value))
-                        && Number(value) >= Number(input.min) && Number(value) <= Number(input.max))
-                    .map(Number)
-                    .sort((a, b) => a - b);
+                const values = savedContours(bookmarkPrefix, Number(input.min), Number(input.max));
                 for (const value of values) {
                     bookmarks.add(new Option(formatDensity(value), String(value)));
                 }
@@ -387,9 +391,22 @@ function initializeContourComparison(root, left, source, leftValue) {
     label.className = "pointer-events-none absolute top-2 left-2 z-10 rounded bg-white px-2 py-1 text-[11px]";
     label.style.color = "#18242b";
     let right, option, driver, listeners, resize, changes, work = Promise.resolve();
+    const state = find("state");
     const subscriptions = [];
     function syncBookmarks() {
-        bookmarks.replaceChildren(...Array.from(leftBookmarks.options, o => o.cloneNode(true)));
+        if (option === selectedVolumeOption(source)) {
+            bookmarks.replaceChildren(...Array.from(leftBookmarks.options, o => o.cloneNode(true)));
+        } else {
+            bookmarks.replaceChildren(new Option("Choose contour", ""));
+            const prefix = contourBookmarkPrefix(root.querySelector("[data-volume-inspection]"), option);
+            try {
+                for (const level of savedContours(prefix, Number(value.min), Number(value.max))) {
+                    bookmarks.add(new Option(formatDensity(level), String(level)));
+                }
+            } catch {
+                status.textContent = "Saved contours unavailable in this browser.";
+            }
+        }
         bookmarks.value = value.value;
     }
     function synchronize(from, to) {
@@ -426,21 +443,42 @@ function initializeContourComparison(root, left, source, leftValue) {
         });
         return work;
     }
-    async function start() {
-        option = selectedVolumeOption(source);
-        pane.hidden = false;
+    async function loadRight(selected) {
+        option = selected;
+        driver = left.plugin.canvas3d;
+        state.disabled = value.disabled = bookmarks.disabled = true;
         status.textContent = "Loading comparison…";
-        right = await createVolumeViewer(host);
+        await right.plugin.clear();
         await right.loadVolumeFromUrl({url: option.value, format: "ccp4", isBinary: true}, [],
             {entryId: option.dataset.volumeName});
         const volume = right.plugin.managers.volume.hierarchy.current.volumes[0];
-        shiftVolumeGrid(volume.cell.obj.data.grid);
-        const alternate = Array.from(leftBookmarks.options).find(o => o.value && Number(o.value) !== Number(leftValue.value));
-        value.min = leftValue.min;
-        value.max = leftValue.max;
-        value.value = alternate?.value ?? leftValue.value;
+        const grid = volume.cell.obj.data.grid;
+        const voxels = grid.cells.data;
+        const sameMap = option === selectedVolumeOption(source);
+        const initial = sameMap ? Number(leftValue.value) :
+            int8ToDensity(option, topOnePercentThreshold(voxelHistogram(voxels), voxels.length));
+        shiftVolumeGrid(grid);
+        const range = volumeDensityRange(option);
+        value.min = range?.minimum ?? -128;
+        value.max = range?.maximum ?? 127;
         syncBookmarks();
+        const saved = Array.from(bookmarks.options).find(o => o.value && (!sameMap || Number(o.value) !== initial));
+        value.value = saved?.value ?? initial;
+        bookmarks.value = value.value;
         await addMolstarSurface(right, volume, densityToInt8(option, Number(value.value)) + 128);
+        synchronize(driver, right.plugin.canvas3d);
+        state.disabled = value.disabled = bookmarks.disabled = false;
+        status.textContent = option.dataset.volumeName;
+    }
+    async function start() {
+        const primary = selectedVolumeOption(source);
+        const choices = Array.from(source.options).filter(o => o.dataset.volumeKind === primary.dataset.volumeKind);
+        state.replaceChildren(...choices.map(o => new Option(o.dataset.volumeName, o.value)));
+        state.value = primary.value;
+        state.parentElement.hidden = choices.length < 2;
+        pane.hidden = false;
+        right = await createVolumeViewer(host);
+        await loadRight(primary);
         const a = left.plugin.canvas3d, b = right.plugin.canvas3d;
         driver = a;
         listeners = new AbortController();
@@ -452,7 +490,7 @@ function initializeContourComparison(root, left, source, leftValue) {
             }
             subscriptions.push(scene.didDraw.subscribe(() => synchronize(scene, peer)));
         }
-        const updateLabel = () => { label.textContent = "Left contour " + formatDensity(Number(leftValue.value)); };
+        const updateLabel = () => { label.textContent = selectedVolumeOption(source).dataset.volumeName + " · Left contour " + formatDensity(Number(leftValue.value)); };
         root.addEventListener("input", updateLabel, {signal: listeners.signal});
         root.addEventListener("change", updateLabel, {signal: listeners.signal});
         updateLabel();
@@ -467,6 +505,10 @@ function initializeContourComparison(root, left, source, leftValue) {
         toggle.setAttribute("aria-pressed", "true");
         status.textContent = option.dataset.volumeName;
     }
+    state.onchange = () => {
+        const selected = Array.from(source.options).find(o => o.value === state.value);
+        if (selected && right) enqueue(() => right && loadRight(selected));
+    };
     toggle.onclick = () => enqueue(() => right ? stop() : start());
     function setLevel() {
         if (!right || !Number.isFinite(value.valueAsNumber) || !value.validity.valid) return;

@@ -10,3 +10,7 @@ the second viewer, subscriptions and observers.
 The browser test saves two contours, observes both Mol* surface transforms,
 and drives rotation, pan and zoom with real pointer input. The same exercise
 ran on the streptavidin job with density levels 1.4353 and 2.1843.
+
+The right reconstruction selector lists job states of the active volume kind.
+The two-state regression compares rendered voxel arrays against both source maps
+and exercises camera gestures and contour edits with those distinct maps loaded.
