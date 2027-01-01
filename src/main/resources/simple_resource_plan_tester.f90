@@ -2316,6 +2316,7 @@ contains
         params%nspace        = 2500
         params%box           = 128
         params%smpd          = 3.
+        params%lpstop        = 6.
         params%box_crop      = 128
         params%box_croppd    = 256
         params%smpd_crop     = 3.
@@ -2396,6 +2397,7 @@ contains
         params%nstates       = 3
         params%box           = 336
         params%smpd          = 1.464
+        params%lpstop        = 2.928
         params%box_crop      = 240
         params%box_croppd    = 480
         params%smpd_crop     = 2.0496
@@ -2436,6 +2438,7 @@ contains
         write(*,'(A)') 'stage 5, continuous views: '//plan%describe()//' '//plan%why_not()
         call assert_true(plan%fits(), 'the card holds the part that solves views')
         call assert_true(small%device_bytes(5600) < large%device_bytes(5600), 'on less of it than 2500 directions take')
+        call five_states
         params%nthr          = 112
         params%l_nthr_absent = .false.
         call block_work('yes')
@@ -2447,6 +2450,38 @@ contains
         call described%kill
 
     contains
+
+        ! Five states with 38.7 GB of the card free: charged to the cropped box's edge (shell 120) the part was refused,
+        ! at 38.8 GB. The run's lpstop of 6 A ends its band at shell 82: nint(336*1.464/6)
+        subroutine five_states()
+            integer(int64), parameter :: LEFT = 38700000000_int64
+            type(node)          :: card
+            type(allowance)     :: free
+            type(resource_plan) :: to_edge, to_lpstop
+            type(demand)        :: part
+            params%nstates = 5
+            call card%new_described(112, NODE_MEM, 0_int64, 1, LEFT, .false.)
+            call free%new(card, 0, -1)
+            call plan_allowed(params, free, 4_int64 * GB, params%nptcls, .false., .true., to_edge, card%gpu_why_not())
+            call assert_false(to_edge%fits(), 'five states to the edge of the cropped box do not fit')
+            params%lpstop = 6.
+            call refine3D_part_demand(params, 30000, 3000, 10, 112, .true., .true., .true., .true., 0_int64, 0_int64, .true., part)
+            call assert_true(term_bytes(part, 'GPU view references') == 10_int64 * 8_int64 * 166_int64 * 331_int64**2, &
+                &'the view references end a point after twice the shell of lpstop')
+            call assert_true(term_bytes(part, 'GPU view particles') == 12_int64 * 288_int64 * 81_int64, &
+                &'and the view particles at it')
+            call plan_allowed(params, free, 4_int64 * GB, params%nptcls, .false., .true., to_lpstop, card%gpu_why_not())
+            write(*,'(A)') 'five states to the edge:   '//to_edge%why_not()
+            write(*,'(A)') 'five states to lpstop 6 A: '//to_lpstop%describe()//' '//to_lpstop%why_not()
+            call assert_true(to_lpstop%fits(), 'to lpstop they do')
+            params%nstates = 3
+            params%lpstop  = 2. * params%smpd
+            call part%kill
+            call to_edge%kill
+            call to_lpstop%kill
+            call free%kill
+            call card%kill
+        end subroutine five_states
 
         ! The plan charges the state mode, which scores its representatives with the block kernel, that kernel's work
         ! on 112 threads and shells 2 to 81, and the geom mode none: a thread's 8*(160*16*289 + 160*32 + 2*16*32*289)

@@ -100,14 +100,14 @@ contains
         call add_rec_part(params, box, smpd, nptcls, nthr, l_card, d)
     end subroutine children_part_demand
 
-    ! A GPU part's terms on the matching device, on the widest band of the pass (from params%kfromto(1) to the
-    ! cropped box's edge): its references resident and its work in flight, as the device's load counts them and within
+    ! A GPU part's terms on the matching device, on the widest band of the pass (from params%kfromto(1) to the shell of
+    ! params%lpstop, which every rule of the band ends with, or the cropped box's edge before it): its references resident and its work in flight, as the device's load counts them and within
     ! the most it takes. With l_card that work has a batch of batchsz particles held on the device in it: the load
     ! takes them within the one work share, to which the part cuts its batch (matcher_gpu_pass%cut_batch). The solve of
     ! continuous views keeps both halves of every state's reference and its own copy of the batch beside them
     subroutine gpu_part_device( params, batchsz, l_card, d )
         use simple_defs,               only: OSMPL_PAD_FAC
-        use simple_math_ft,            only: fdim
+        use simple_math_ft,            only: calc_fourier_index, fdim
         use simple_polarft_calc,       only: match_resident_bytes, match_work_bytes
         use simple_pftc_device,        only: pftc_match_flight_bytes
         use simple_pftc_view_device,   only: view_ref_window, view_refs_bytes, view_ptcls_bytes
@@ -120,16 +120,19 @@ contains
         logical,           intent(in)    :: l_card
         class(demand),     intent(inout) :: d
         integer(int64) :: work
-        integer        :: band(2)
+        integer        :: band(2), edge
         real           :: radius_disk
-        band        = [max(1, params%kfromto(1)), fdim(params%box_crop) - 1]
+        edge        = fdim(params%box_crop) - 1
+        band(1)     = max(1, params%kfromto(1))
+        band(2)     = min(edge, max(params%kfromto(2), calc_fourier_index(params%lpstop, params%box, params%smpd)))
         radius_disk = disk_radius_px(params%shift_sigma, params%smpd, params%box)
         call d%add_device('GPU references', match_resident_bytes(params%pftsz, band, params%box, params%box_crop, &
             &params%msk_crop, params%trs, radius_disk, params%nspace, params%nstates), DEMAND_FIXED)
         work = match_work_bytes(params%pftsz, band, params%box, params%box_crop, params%msk_crop, params%trs, radius_disk, &
             &params%nspace, params%nstates)
+        ! a held particle has the shells to the edge, whatever the band
         if( l_card ) work = work + pftc_match_flight_bytes(0_int64, 0_int64, 0, &
-            &int(batchsz, int64) * ptcl_prep_held_bytes(params%pftsz, band(2) - band(1) + 1, 1))
+            &int(batchsz, int64) * ptcl_prep_held_bytes(params%pftsz, edge - band(1) + 1, 1))
         call d%add_device('GPU work', gpu_work_charge(work), DEMAND_FIXED)
         if( params%l_cont_view )then
             call d%add_device('GPU view references', view_refs_bytes(view_ref_window(OSMPL_PAD_FAC, band(2)), &
