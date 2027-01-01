@@ -10,8 +10,9 @@ FORTRAN_DIRS = ['src', 'production', 'scripts']
 TEST_CODE = [r'_tester\.f90$', r'(^|/)simple_test_[^/]*$', r'/test/', r'/simple_test/']
 # folders whose modules export all they hold: constants and behaviourless types, and the umbrellas
 PUBLIC_BY_DEFAULT = ['src/defs', 'src/main/apis']
-# entries at the top of docs/ beside those of the documentation policy: what MkDocs needs
-DOCS_EXTRA = ['installation.md', 'assets', 'javascripts', 'stylesheets']
+# entries at the top of docs/ beside those of the documentation policy: what MkDocs needs, and the file by which
+# Google Search Console verifies that the site is its owner's (MkDocs copies it to the site's root as it is)
+DOCS_EXTRA = ['installation.md', 'assets', 'javascripts', 'stylesheets', 'googleb0be2d84165fca5b.html']
 # what a page for people does not say, (name, expression): human_docs reads docs/, and the docs site's checker
 # (.github/skills/simple-docs-site/scripts/check_docs_site.py) README.md. SIMPLE is installed from master, so release
 # 3's version is not offered; Pixi installs from conda-forge, so no page sends a reader to Conda or Mamba; the
