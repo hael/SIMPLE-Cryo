@@ -963,7 +963,6 @@ contains
             deallocate(epugroups)
         end if
         if( VERBOSE_OUTPUT ) write(logfhandle,*) ''
-        call epugroups%kill
     end subroutine assign_initial_tiltgroups
 
     subroutine assign_xml_tiltinfo(self, xmldir)

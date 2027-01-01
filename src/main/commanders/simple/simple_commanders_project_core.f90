@@ -597,6 +597,7 @@ contains
     end subroutine exec_extract_subproj
 
     subroutine exec_selection( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_selection), intent(inout) :: self
         class(cmdline),             intent(inout) :: cline
         integer,     allocatable :: states(:), ptcls_in_state(:), orig_states3d(:)
@@ -857,6 +858,7 @@ contains
                 THROW_HARD('Cannot report selection to segment '//trim(params%oritype)//'; exec_selection')
         end select        
         ! final full write
+        call carry_sigma2_state(spproj, params%projdir_src)
         call spproj%write(params%projfile)
         if( params%oritype == 'mic') then
             call gui_comm%add_metadata(spproj, oritype='mic', selection=.true.)

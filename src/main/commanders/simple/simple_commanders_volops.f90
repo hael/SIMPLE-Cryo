@@ -113,6 +113,7 @@ contains
 
     ! centers a 3D volume and associated particle document
     subroutine exec_centervol( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_centervol), intent(inout) :: self
         class(cmdline),             intent(inout) :: cline
         real, allocatable :: shvec(:,:)
@@ -193,6 +194,8 @@ contains
             call build%spproj_field%write(params%outfile, [1,build%spproj_field%get_noris()])
         else if( cline%defined('projfile') )then
             params%projfile = basename(params%projfile)
+            call build%spproj%update_projinfo(params%projfile)
+            call carry_sigma2_state(build%spproj, params%projdir_src)
             call build%spproj%write(params%projfile)
         endif
         ! end gracefully
@@ -559,6 +562,7 @@ contains
 
     ! for identification of the principal symmetry axis
     subroutine exec_symaxis_search( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         use simple_volpft_symsrch
         class(commander_symaxis_search), intent(inout) :: self
         class(cmdline),                  intent(inout) :: cline
@@ -601,9 +605,10 @@ contains
                 ! this is usually performed in the parameters type
                 call simple_copy_file(params%projfile, filepath(PATH_HERE, basename(params%projfile)))
                 params%projfile = simple_abspath(filepath(PATH_HERE, basename(params%projfile)))
-                params%projname = get_fbody(params%projfile, 'simple')
+                params%projname = get_fbody(basename(params%projfile), 'simple')
                 call cline%set('projname', params%projname)
                 call build%spproj%update_projinfo(cline)
+                call carry_sigma2_state(build%spproj, params%projdir_src)
                 call build%spproj%write_non_data_segments(params%projfile)
             endif
             call build%spproj%read(params%projfile)
@@ -638,6 +643,7 @@ contains
     end subroutine exec_symaxis_search
 
     subroutine exec_symmetrize_map( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         use simple_symanalyzer
         class(commander_symmetrize_map), intent(inout) :: self
         class(cmdline),                  intent(inout) :: cline
@@ -691,9 +697,10 @@ contains
                 ! this is usually performed in the parameters type
                 call simple_copy_file(params%projfile, filepath(PATH_HERE, basename(params%projfile)))
                 params%projfile = simple_abspath(filepath(PATH_HERE, basename(params%projfile)))
-                params%projname = get_fbody(params%projfile, 'simple')
+                params%projname = get_fbody(basename(params%projfile), 'simple')
                 call cline%set('projname', params%projname)
                 call build%spproj%update_projinfo(cline)
+                call carry_sigma2_state(build%spproj, params%projdir_src)
                 call build%spproj%write_non_data_segments(params%projfile)
             endif
             call build%spproj%read(params%projfile)

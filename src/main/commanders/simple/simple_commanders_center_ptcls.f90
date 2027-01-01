@@ -28,6 +28,7 @@ contains
     ! for that band, ncls classes, centred), then one refine2D pass of every particle against them at lpstop under
     ! the polar shift map; the shifts and their widths go into ptcl2D and ptcl3D, nothing else changes
     subroutine exec_center_ptcls( self, cline )
+        use simple_sigma2_files,    only: carry_sigma2_state
         use simple_estimate_ssnr,   only: lpstages_setlims
         use simple_type_defs,       only: lp_crop_inf
         use simple_refine2D_fnames, only: refine2D_cavgs_fname
@@ -136,8 +137,10 @@ contains
             endif
         enddo
         call work%kill
+        call carry_sigma2_state(spproj, params%projdir_src)
         call spproj%write_segment_inside('ptcl2D', params%projfile)
         if( spproj%os_ptcl3D%get_noris() > 0 ) call spproj%write_segment_inside('ptcl3D', params%projfile)
+        call spproj%write_segment_inside('projinfo', params%projfile)
         write(logfhandle,'(A,I0,A)') '>>> CENTER_PTCLS: ', nptcls, ' particles centred'
         call spproj%kill
         deallocate(params, spproj, work)

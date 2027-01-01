@@ -96,6 +96,7 @@ contains
     end subroutine exec_rank_cavgs
 
     subroutine exec_cluster_cavgs( self, cline )
+        use simple_sigma2_files,     only: carry_sigma2_state
         use simple_clustering_utils, only: cluster_dmat
         class(commander_cluster_cavgs), intent(inout) :: self
         class(cmdline),                 intent(inout) :: cline
@@ -320,6 +321,9 @@ contains
             call spproj%write(stack_mode_projfile)
             write(logfhandle,'(A,A)') '>>> WROTE STACK-MODE PROJECT: ', stack_mode_projfile%to_char()
         else
+            ! the project written is a copy in the run's directory
+            call spproj%update_projinfo(basename(params%projfile))
+            call carry_sigma2_state(spproj, params%projdir_src)
             call spproj%write(basename(params%projfile))
         endif
         ! destruct
@@ -416,6 +420,7 @@ contains
     end subroutine exec_cluster_cavgs
 
     subroutine exec_model_cavgs_rejection( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_model_cavgs_rejection), intent(inout) :: self
         class(cmdline),                         intent(inout) :: cline
         type(image),  allocatable :: cavg_imgs(:)
@@ -606,6 +611,7 @@ contains
             call annotate_project()
             if( l_nano ) call annotate_nano_diameters()
             if( trim(params%prune) == 'yes' ) call spproj%prune_particles
+            call carry_sigma2_state(spproj, params%projdir_src)
             call spproj%write(params%projfile)
         endif
         call spproj%kill()
@@ -865,6 +871,7 @@ contains
 
     ! to create medoid representatives of good/bad selection in cls2D field for fast matching later
     subroutine exec_cluster_cavgs_selection( self, cline )
+        use simple_sigma2_files,     only: carry_sigma2_state
         use simple_clustering_utils, only: cluster_dmat
         class(commander_cluster_cavgs_selection), intent(inout) :: self
         class(cmdline),                           intent(inout) :: cline
@@ -974,6 +981,7 @@ contains
         ! map selection
         call spproj%map_cavgs_selection(states)
         ! this needs to be a full write as many segments are updated
+        call carry_sigma2_state(spproj, params%projdir_src)
         call spproj%write(params%projfile)
         ! destruct
         call spproj%kill
@@ -984,6 +992,7 @@ contains
     end subroutine exec_cluster_cavgs_selection
 
     subroutine exec_select_clusters( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_select_clusters), intent(inout) :: self
         class(cmdline),                   intent(inout) :: cline
         integer, allocatable :: clustinds(:)
@@ -1036,6 +1045,7 @@ contains
         ! prune
         if( trim(params%prune).eq.'yes') call spproj%prune_particles
         ! write project
+        call carry_sigma2_state(spproj, params%projdir_src)
         call spproj%write(params%projfile)
         ! destruct
         call spproj%kill
@@ -1044,6 +1054,7 @@ contains
     end subroutine exec_select_clusters
 
     subroutine exec_match_cavgs( self, cline )
+        use simple_sigma2_files,     only: carry_sigma2_state
         use simple_projfile_utils,   only: merge_chunk_projfiles
         use simple_clustering_utils, only: cluster_dmat
         use simple_srch_sort_loc,    only: unique
@@ -1163,6 +1174,7 @@ contains
         ! map states to particles
         call spproj_match%map_cavgs_selection(states_match)
         ! write project file
+        call carry_sigma2_state(spproj_match, params%projdir_src)
         call spproj_match%write(params%projfile)
         ! cleanup
         call cline_cluster_cavgs%kill
@@ -1192,7 +1204,8 @@ contains
     end subroutine exec_match_cavgs
 
     subroutine exec_map_cavgs_selection( self, cline )
-        use simple_corrmat, only: calc_cartesian_corrmat
+        use simple_corrmat,      only: calc_cartesian_corrmat
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_map_cavgs_selection), intent(inout) :: self
         class(cmdline),                       intent(inout) :: cline
         type(image), allocatable :: imgs_sel(:), imgs_all(:)
@@ -1239,6 +1252,8 @@ contains
         call build%spproj%map_cavgs_selection(states)
         ! optional pruning
         if( trim(params%prune).eq.'yes') call build%spproj%prune_particles
+        ! the selection keeps the particle layout, and with it the sigma2 state (a prune that removes particles drops it)
+        call carry_sigma2_state(build%spproj, params%projdir_src)
         ! this needs to be a full write as many segments are updated
         call build%spproj%write
         ! end gracefully

@@ -230,6 +230,7 @@ type :: parameters
     type(string)                   :: projfile_ref     ! SIMPLE project file containing reference assignments
     type(string)                   :: projfile_target  ! another SIMPLE *.simple project file
     type(string)                   :: projfile_frozen  ! solve3D_addon: the frozen solution's SIMPLE *.simple project file
+    type(string)                   :: projdir_src      ! directory of the project given, before its copy into the run's directory; not a command-line key
     type(string)                   :: projname         ! SIMPLE  project name
     type(string)                   :: projtab          ! table of SIMPLE *.simple project files
     type(string)                   :: ptcl_new_root    ! new root for relocated particle data

@@ -220,6 +220,7 @@ contains
             call spproj%read_non_data_segments(params%projfile)
             call spproj%projinfo%set(1,'projname', get_fbody(params%outfile,METADATA_EXT,separator=.false.))
             call spproj%projinfo%set(1,'projfile', params%outfile)
+            call spproj%projinfo%delete_entry('sigma2_state') ! it belongs to the earlier stacks
             params%projfile = params%outfile
             call spproj%os_mic%new(nmics_here, is_ptcl=.false.)
             cnt = 0
@@ -878,6 +879,7 @@ contains
         call self%spproj%os_cls2D%kill
         call self%spproj%os_cls3D%kill
         call self%spproj%os_out%kill
+        call self%spproj%projinfo%delete_entry('sigma2_state') ! it belongs to those stacks
         ! input directory for boxfiles (optional)
         if( cline%defined('dir_box') )then
             if( trim(params%mkdir).eq.'yes' .and. params%dir_box%to_char([1,1]).ne.'/')then

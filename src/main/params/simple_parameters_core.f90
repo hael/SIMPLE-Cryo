@@ -71,6 +71,7 @@ contains
         self%projfile_ref='' ! SIMPLE project containing reference assignments
         self%projfile_target='' ! another SIMPLE *.simple project file
         self%projfile_frozen='' ! solve3D_addon: the frozen solution's project file
+        self%projdir_src='' ! directory of the project given, before its copy into the run's directory
         self%projname='' ! SIMPLE  project name
         self%projtab='' ! table of SIMPLE *.simple project files
         self%ptcl_new_root='' ! new root for relocated particle data

@@ -523,13 +523,14 @@ contains
         use simple_sp_project,       only: sp_project
         use simple_ptcl_layout,      only: ptcl_layout_digest
         use simple_sigma2_bootstrap, only: sigma2_estimate_available
+        use simple_sigma2_files,     only: carry_sigma2_state
         integer,          parameter :: NP        = 6, BOXT = 8
         real,             parameter :: SMPDT     = 1.5
         character(len=*), parameter :: PROJ      = 'tmp_sigma2_state_tester_proj.simple'
         character(len=*), parameter :: COMM      = 'tmp_sigma2_state_tester.bin'
         character(len=*), parameter :: COPY_DIR  = 'tmp_sigma2_state_tester_copy'
-        character(len=*), parameter :: COPY_PROJ = COPY_DIR//'/test.simple'
-        type(sp_project)          :: project
+        character(len=*), parameter :: COPY_PROJ = COPY_DIR//'/'//PROJ ! named as its source, as a run's copy is
+        type(sp_project)          :: project, copied
         type(sigma2_state_header) :: header
         real(real32)              :: globals(BOXT/2,2)
         integer                   :: i, status
@@ -567,6 +568,25 @@ contains
         call simple_copy_file(string(PROJ), string(COPY_PROJ))
         call assert_false(sigma2_estimate_available(string(COPY_PROJ), 'ptcl3D', BOXT, SMPDT), &
             &'a copied project cannot consume a relative state from its source directory')
+        ! a program that keeps the layout carries the store and its anchor into the copy
+        call simple_copy_file(string(COMM), string(COMM//'.anchor'))
+        call copied%read(string(COPY_PROJ))
+        call carry_sigma2_state(copied, string(COPY_DIR))
+        call assert_true(copied%projinfo%isthere(1, 'sigma2_state'), 'a project that was not copied is left as it is')
+        ! what a child run left there under the same name is replaced
+        call simple_copy_file(string(PROJ), string(COPY_DIR//'/'//COMM))
+        call carry_sigma2_state(copied, string('./'))
+        call copied%write(string(COPY_PROJ))
+        call assert_true(file_exists(COMM), 'the source keeps its state')
+        call assert_true(file_exists(COPY_DIR//'/'//COMM//'.anchor'), 'the anchor companion is carried with the state')
+        call assert_true(sigma2_estimate_available(string(COPY_PROJ), 'ptcl3D', BOXT, SMPDT), &
+            &'a carried state is consumable from the copied project')
+        ! nothing to carry: no registration of a file that is not there
+        call del_file(COPY_DIR//'/'//COMM); call del_file(COPY_DIR//'/'//COMM//'.anchor')
+        call carry_sigma2_state(copied, string('./no_such_directory'))
+        call assert_false(copied%projinfo%isthere(1, 'sigma2_state'), 'a state missing at the source is not registered')
+        call copied%kill
+        call del_file(COMM//'.anchor')
         call del_file(COPY_PROJ)
         call simple_rmdir(COPY_DIR, status)
         call assert_int(0, status, 'copied project test directory is removed')

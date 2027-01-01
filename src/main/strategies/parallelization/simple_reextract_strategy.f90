@@ -500,6 +500,7 @@ contains
         call spproj%read_non_data_segments(params%projfile)
         call spproj%projinfo%set(1,'projname', get_fbody(params%outfile,METADATA_EXT,separator=.false.))
         call spproj%projinfo%set(1,'projfile', params%outfile)
+        call spproj%projinfo%delete_entry('sigma2_state') ! it belongs to the earlier stacks
         nmics = count(mic_mask)
         call spproj%os_mic%new(nmics, is_ptcl=.false.)
         call spproj%os_stk%new(nmics, is_ptcl=.false.)
@@ -662,6 +663,7 @@ contains
         call self%spproj%os_stk%kill
         call self%spproj%os_ptcl2D%kill
         call self%spproj%os_ptcl3D%kill
+        call self%spproj%projinfo%delete_entry('sigma2_state') ! it belongs to those stacks
         ! build explicit fromp/top for each partition
         self%parts = split_nobjs_even(nmics_tot, params%nparts)
         allocate(self%part_params(params%nparts))

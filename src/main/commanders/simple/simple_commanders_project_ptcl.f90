@@ -374,11 +374,14 @@ contains
             call spproj%os_ptcl3D%set_stkind(iptcl, 1)
             call spproj%os_ptcl3D%set(iptcl, 'indstk', iptcl)
         enddo
+        ! the sigma2 state belongs to the stacks replaced here
+        call spproj%projinfo%delete_entry('sigma2_state')
         call spproj%write(params%projfile)
         call simple_end('**** REIMPORT_PARTICLES NORMAL STOP ****')
     end subroutine exec_reimport_particles
 
     subroutine exec_import_boxes( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_import_boxes), intent(inout) :: self
         class(cmdline),                intent(inout) :: cline
         type(string), allocatable :: boxfnames(:)
@@ -409,6 +412,7 @@ contains
             call spproj%os_cls2D%new(0,  is_ptcl=.false.)
             call spproj%os_cls3D%new(0,  is_ptcl=.false.)
             call spproj%os_ptcl3D%new(0, is_ptcl=.true.)
+            call spproj%projinfo%delete_entry('sigma2_state') ! no particles left
             call spproj%write(params%projfile)
             call boxname%kill
         else
@@ -430,7 +434,9 @@ contains
                 call spproj%set_boxfile(i, boxfname)
             end do
             ! write project file
-            call spproj%write_segment_inside('mic') ! all that's needed here
+            call carry_sigma2_state(spproj, params%projdir_src)
+            call spproj%write_segment_inside('mic') ! all that's needed here, with the project's own directory
+            call spproj%write_segment_inside('projinfo')
         end if
         call gui_comm%add_metadata(params%projfile, oritype='mic')
         call gui_comm%kill()
@@ -438,6 +444,7 @@ contains
     end subroutine exec_import_boxes
 
     subroutine exec_zero_project_shifts( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_zero_project_shifts), intent(inout) :: self
         class(cmdline),                       intent(inout) :: cline
         type(parameters) :: params
@@ -447,6 +454,7 @@ contains
         call spproj%read(params%projfile)
         call spproj%os_ptcl2D%zero_shifts
         call spproj%os_ptcl3D%zero_shifts
+        call carry_sigma2_state(spproj, params%projdir_src)
         call spproj%write(params%projfile)
         call spproj%kill
     end subroutine exec_zero_project_shifts
@@ -612,6 +620,8 @@ contains
         endif
         write(logfhandle,'(A,I8,A,I8)')'>>> # OF PARTICLES  :',nptcls_orig,' -> ', nptcls
         ! final write
+        ! the sigma2 state belongs to the stacks replaced here
+        call spproj%projinfo%delete_entry('sigma2_state')
         call spproj%write(params%projfile)
         ! clean up
         call spproj%kill

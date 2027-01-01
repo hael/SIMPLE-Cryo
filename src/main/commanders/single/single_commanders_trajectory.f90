@@ -495,6 +495,8 @@ contains
             call spproj%os_ptcl3D%set_stkind(iptcl, 1)
             call spproj%os_ptcl3D%set(iptcl, 'indstk', iptcl)
         enddo
+        ! the sigma2 state belongs to the stacks replaced here
+        call spproj%projinfo%delete_entry('sigma2_state')
         call spproj%write(params%projfile)
         call simple_end('**** SINGLE_trajectory_swap_stack NORMAL STOP ****')
     end subroutine exec_trajectory_swap_stack

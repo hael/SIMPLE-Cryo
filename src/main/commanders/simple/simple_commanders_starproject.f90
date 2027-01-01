@@ -185,6 +185,7 @@ contains
     end subroutine exec_export_starproject
 
     subroutine exec_assign_optics_groups( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_assign_optics_groups), intent(inout) :: self
         class(cmdline),                        intent(inout) :: cline
         type(starproject) :: starproj
@@ -202,6 +203,7 @@ contains
         end if
         call spproj%read(params%projfile)
         call starproj%assign_optics(cline, spproj)
+        call carry_sigma2_state(spproj, params%projdir_src)
         call spproj%write(basename(params%projfile))
         call spproj%kill
         call starproj%kill

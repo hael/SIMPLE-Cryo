@@ -8,7 +8,7 @@ use simple_syslib,                 only: simple_atomic_replace
 implicit none
 private
 public :: prepare_sigma2_anchor, read_sigma2_anchor, sigma2_anchor_band_stats, blend_sigma2, sigma2_flat_ceiling
-public :: sigma2_stage_weight
+public :: sigma2_stage_weight, sigma2_anchor_path
 
 character(len=16), parameter :: MAGIC        = 'SIMPLE_S2ANC001'
 integer(int64),    parameter :: HEADER_BYTES = 56_int64
@@ -48,6 +48,13 @@ contains
         endif
         status = 0
     end subroutine blend_sigma2
+
+    ! the anchor companion of the store at committed
+    pure function sigma2_anchor_path( committed ) result( path )
+        character(len=*), intent(in) :: committed
+        character(len=:), allocatable :: path
+        path = trim(committed)//'.anchor'
+    end function sigma2_anchor_path
 
     ! The white start of scoring-noise annealing: each half's largest anchor variance over the matching band, on every shell.
     subroutine sigma2_flat_ceiling( anchor_band, flat, status )
@@ -113,7 +120,7 @@ contains
         if( present(from_current) ) l_current = from_current
         call sigma2_state_read_header(committed, header, status, message)
         if( status /= 0 ) return
-        fname = trim(committed)//'.anchor'
+        fname = sigma2_anchor_path(committed)
         if( l_current )then
             if( header%state /= SIGMA2_STATE_COMMITTED )then
                 status = 1
@@ -174,7 +181,7 @@ contains
         integer                   :: unit
         call sigma2_state_read_header(committed, header, status, message)
         if( status /= 0 ) return
-        open(newunit=unit, file=trim(committed)//'.anchor', access='stream', form='unformatted', &
+        open(newunit=unit, file=sigma2_anchor_path(committed), access='stream', form='unformatted', &
             &status='old', action='read', iostat=status)
         if( status /= 0 )then
             message = 'missing sigma2 anchor companion'; return

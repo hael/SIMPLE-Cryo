@@ -111,6 +111,7 @@ contains
             if( file_exists(self%projfile) )then
                 absname       = simple_abspath(self%projfile)
                 self%projfile = absname%to_char()
+                self%projdir_src = get_fpath(absname)
                 str_tmp       = get_fbody(basename(absname), string('simple'))
                 self%projname = str_tmp%to_char()
             endif

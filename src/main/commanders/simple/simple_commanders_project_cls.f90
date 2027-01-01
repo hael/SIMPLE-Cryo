@@ -22,6 +22,7 @@ end type commander_sample_classes
 contains
 
     subroutine exec_import_cavgs( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_import_cavgs), intent(inout) :: self
         class(cmdline),                intent(inout) :: cline
         type(parameters) :: params
@@ -36,6 +37,7 @@ contains
         call spproj%update_projinfo( cline )
         ! update computer environment
         call spproj%update_compenv( cline )
+        call carry_sigma2_state(spproj, params%projdir_src)
         ! WRITE PROJECT FILE
         call spproj%write ! full write since this is guaranteed to be the first import
         call simple_end('**** IMPORT_CAVGS NORMAL STOP ****')
@@ -80,6 +82,7 @@ contains
     end subroutine exec_export_cavgs
 
     subroutine exec_sample_classes( self, cline )
+        use simple_sigma2_files, only: carry_sigma2_state
         class(commander_sample_classes), intent(inout) :: self
         class(cmdline),                  intent(inout) :: cline
         integer,            allocatable :: states(:), tmpinds(:), clsinds(:), states_map(:), clustinds(:)
@@ -159,6 +162,8 @@ contains
                 ! map ptcl states to classes
                 call spproj_part%map_ptcls_state_to_cls
                 if( trim(params%prune).eq.'yes' ) call spproj_part%prune_particles
+                ! the part has its own name, which the sigma2 state's layout identity holds: it bootstraps its own
+                call spproj_part%projinfo%delete_entry('sigma2_state')
                 ! write project
                 call spproj_part%write(projfname)
                 ! destruct
@@ -179,6 +184,7 @@ contains
             if( trim(params%prune).eq.'yes' ) call spproj%prune_particles
         endif
         ! final full write
+        call carry_sigma2_state(spproj, params%projdir_src)
         call spproj%write(params%projfile)
         call simple_end('**** SAMPLE_CLASSES NORMAL STOP ****')
     end subroutine exec_sample_classes

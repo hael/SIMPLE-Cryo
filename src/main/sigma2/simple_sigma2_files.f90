@@ -15,7 +15,7 @@ use simple_sigma2_state,      only: sigma2_state_validate_identity
 use simple_sigma2_state_file, only: sigma2_state_validate_file, SIGMA2_STATE_COMMITTED
 implicit none
 
-public :: canonical_sigma2_consumable, load_sigma2
+public :: canonical_sigma2_consumable, load_sigma2, carry_sigma2_state
 private
 #include "simple_local_flags.inc"
 
@@ -91,5 +91,39 @@ contains
         loaded = allocated(esig%sigma2_noise)
         call state_path%kill
     end subroutine load_sigma2
+
+    ! The sigma2 state of a project copied from source_dir into its own directory, for a copy that keeps the particle
+    ! layout: the store and its anchor companion are copied beside it, since a store is updated in place and two projects
+    ! must not share one. They replace what a child run left there under the same name. A path registered in full stays,
+    ! as does a project that was not copied. Where source_dir has no store the registration is dropped, and the next
+    ! Euclidean pass bootstraps one. The caller writes the project, projinfo included
+    subroutine carry_sigma2_state( project, source_dir )
+        use simple_sigma2_anchor, only: sigma2_anchor_path
+        class(sp_project), intent(inout) :: project
+        class(string),     intent(in)    :: source_dir
+        type(string) :: state_path, source_path, registered, source_abs, target_abs
+        logical      :: found
+        call project%get_sigma2_state_path(state_path, found)
+        if( .not. found ) return
+        call project%projinfo%getter(1, 'sigma2_state', registered)
+        if( scan(registered%to_char(), '/\') > 0 ) return
+        source_abs = simple_abspath(source_dir, check_exists=.false.)
+        target_abs = simple_abspath(get_fpath(state_path), check_exists=.false.)
+        if( source_abs%to_char() == target_abs%to_char() ) return
+        source_path = filepath(source_abs, registered)
+        if( file_exists(source_path) )then
+            call simple_copy_file(source_path, state_path)
+            call del_file(sigma2_anchor_path(state_path%to_char()))
+            if( file_exists(sigma2_anchor_path(source_path%to_char())) ) call simple_copy_file(&
+                &string(sigma2_anchor_path(source_path%to_char())), string(sigma2_anchor_path(state_path%to_char())))
+        else
+            call project%projinfo%delete_entry('sigma2_state')
+        endif
+        call state_path%kill
+        call source_path%kill
+        call registered%kill
+        call source_abs%kill
+        call target_abs%kill
+    end subroutine carry_sigma2_state
 
 end module simple_sigma2_files
