@@ -346,8 +346,10 @@ particle buffers at one thread (+0.006 s, on SLC, recorded in Phase 6).
 
 ## 8. For the card's plan
 
-How often: segmentation runs on every micrograph of p01's workers (16 jobs of 4 threads) and of p03's own picks;
-reference picking and extraction on every micrograph of p04's jobs (8 jobs of 8 threads). Seconds a micrograph as
+How often (corrected 2027-01-01: this said that segmentation runs on every micrograph of p01): segmentation runs
+in p01's workers (16 jobs of 4 threads) only for a set whose first movie has an import index up to 1000, and on the
+at most 500 micrographs p03 picks itself, so it is a cost of a stream's start; reference picking and extraction run
+on every micrograph of p04's jobs (8 jobs of 8 threads) for as long as the stream does. Seconds a micrograph as
 the host now stands (the mean of the five sets' micrographs, final tree; `scratch/keep/tables/p7_timing_after.tsv`):
 
 | Segmentation at 4 threads | s | Reference picking at 8 threads | s | Extraction at 8 threads | s |
@@ -721,10 +723,10 @@ Done in session after the run's close, by the agent that prepared the run. The l
     (`simulated_workflow` in 1804 s).
 - **Not run again**: the run's comparisons of picks, bytes and seconds, which stay the dell's of sections 4 and 7;
   the Debug tree's long entries; `stream_chains`, which master retired. Nothing ran on the M5.
-- **Committed and closed**, 2027-01-01, at the maintainer's word. The change is `d01b18bc9` on master, with the plan and
+- **Committed and closed**, 2027-01-01, at the maintainer's word. The change is `8729c0b03` on master (`d01b18bc9` before the maintainer's rebase), with the plan and
   its Progress journal as the run left them and the picking skill brought up to the code. The close moved this
   report to `completed/` as the record and deleted the plan; restore the plan with
-  `git show d01b18bc9:AI_notes/notes/planned/pick_extract_host_refactor.md`.
+  `git show 8729c0b03:AI_notes/notes/planned/pick_extract_host_refactor.md`.
 - **Found in review after the refit and left for a follow-up** (the maintainer: the review is acted on after the
   push): the combined job assigns `box_extract` after its parameters are made, so a value under 26 is no longer
   refused as the extract program refused it; and in reference picking the carbon flags replace the ice flags,

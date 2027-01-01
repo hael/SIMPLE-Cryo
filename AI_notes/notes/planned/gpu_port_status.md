@@ -56,7 +56,7 @@ Two facts of the stream bind the design:
 | 3b | Enable the route in p01 | Concurrent workers need a budget and a card owner | 2, 3a | Stream node with a qualified GPU |
 | 4 | The key through p03, p05 and p07 | The stages that start `solve2D` and `solve3D` jobs gain without new kernels. First check which passes over class averages have a form on the card | `solve2D` landed and qualified; 2 | M5, then Blackwell |
 | 5 | The 2D pool (p06) | A search of its own | `solve2D` landed | M5 |
-| 6 | Picking and extraction (p04) | Order against 5 set by step 1's numbers. The host code first: carried out by an unattended run on the dell on 2026-12-31 and committed 2027-01-01 as `d01b18bc9` ([record](../completed/pick_extract_host_refactor_report.md)). The card's plan starts from the record's section on the card | 1, 2 | M5 |
+| 6 | Picking and extraction (p04) | Order against 5 set by step 1's numbers. The host code first: carried out by an unattended run on the dell on 2026-12-31 and on master as `8729c0b03` ([record](../completed/pick_extract_host_refactor_report.md)). Segmentation is a cost of a stream's start and reference picking the one it keeps paying, so the host's [second pass](pick_host_second_pass.md) takes reference picking first (proposed 2027-01-01) and the card's plan starts from its last phase; what each stage needs before it takes the card is in [the stream and the card](stream_card_order.md) | 1, 2 | M5 |
 | 7 | Volumes and the rest, item by item | On demand | a profile of a workflow that needs it | |
 
 Steps 1 and 2 can start while the `solve2D` run holds the M5: neither edits a file in that plan's table.
