@@ -1,23 +1,22 @@
 # The patch search after a reading of MotionCor3
 
 Status, 2026-12-31: carried out by the unattended run `patch_search_host` on the M5 that day, all four phases
-done ([report](patch_search_after_motioncor3_report.md)). Part 0 is kept; Parts 1 and 2 were taken out by
-their gates. The maintainer ruled on the result the same day ("I want to keep the continuous patch search and I
-want the one astigmatism fix"): the patch search stays as it is, both stages on every patch, and Part 0 goes
-in. Open: the maintainer's read of Part 0 in his checkout (the Linux gate passes), a build with MLX, and closing
-this note. The run
-was launched at the maintainer's word ("Commit and launch"); revised before the launch for the maintainer's
-review ("Pursue both parts
-in the proposed order, but revise the plan before launch"), whose findings and what was done with each are the
-second Progress entry. The maintainer asked for a reading of MotionCor3's source against the motion correction
-on master (`53b8ff066`) before [the card port](preprocess_card_port.md), ruled that a question of method is
-settled by a host run before the card run, which only ports, and took both questions the reading left into one
-run ("Both in one run"). The same day he ruled that the fix of the patched CTF fit belongs to this plan ("The
-astigmatism fix need to be part of this plan"): it is Part 0, made first. Decisions 1 and 13 are ruled. The
-review agrees with decisions 2, 3 and 7 and puts conditions on 4, 5 and 6, which this text takes; decisions 8
-to 12 are what the review asked to be specified, as I recommend them. None of 2 to 12 was ruled one by one:
-the launch was given with them as recommended, and a later ruling of the maintainer overrides them. Base: the
-head of `master` on the day of launch, recorded by the run (no pinned base: the maintainer's standing rule, a
+done (the results are in Progress below; the report written at the close was deleted the same day). Part 0 is
+kept; Parts 1 and 2 were taken out by their gates. The maintainer ruled on the result the same day ("I want to
+keep the continuous patch search and I want the one astigmatism fix"): the patch search stays as it is, both
+stages on every patch, and Part 0 goes in. Open: the maintainer's read of Part 0 in his checkout (the Linux
+gate passes), a build with MLX, and closing this note. The run was launched at the maintainer's word ("Commit
+and launch"); revised before the launch for the maintainer's review ("Pursue both parts in the proposed order,
+but revise the plan before launch"), whose findings and what was done with each are the second Progress entry.
+The maintainer asked for a reading of MotionCor3's source against the motion correction on master
+(`53b8ff066`) before [the card port](preprocess_card_port.md), ruled that a question of method is settled by a
+host run before the card run, which only ports, and took both questions the reading left into one run ("Both
+in one run"). The same day he ruled that the fix of the patched CTF fit belongs to this plan ("The astigmatism
+fix need to be part of this plan"): it is Part 0, made first. Decisions 1 and 13 are ruled. The review agrees
+with decisions 2, 3 and 7 and puts conditions on 4, 5 and 6, which this text takes; decisions 8 to 12 are what
+the review asked to be specified, as I recommend them. None of 2 to 12 was ruled one by one: the launch was
+given with them as recommended, and a later ruling of the maintainer overrides them. Base: the head of
+`master` on the day of launch, recorded by the run (no pinned base: the maintainer's standing rule, a
 departure from the plan guide). Machine: the M5, where the gallery is
 (`/Users/hael/data2/preproc_mlx_project`).
 
