@@ -4,7 +4,8 @@
  *
  *   The first thread to reach such a loop writes its bounds into a record the team shares and then hands the
  *   record over. GCC's runtime (libgomp) on macOS does not order the two writes, so on this processor another thread
- *   can start before the bounds are there: it runs past the end of the loop, or the team repeats iterations.
+ *   can start before the bounds are there: it skips iterations without a message, runs past the end of the loop, or
+ *   the team repeats iterations.
  *   SIMPLE's loops start here instead: one thread at a time enters the runtime, and the lock orders the bounds
  *   before their readers. The linker takes these entries because the library precedes the runtime on the link line.
  *
@@ -25,14 +26,28 @@ static os_unfair_lock start_lock = OS_UNFAIR_LOCK_INIT;
 static loop_start dynamic_entry, guided_entry, ordered_entry;
 static bool l_lock = true;
 
+/* whether the library that holds this entry is libomp, which exports its own interface beside the GOMP one; the
+   library itself is asked, since another one may bring libomp into a program whose loops run on libgomp */
+static bool is_libomp(void *entry)
+{
+    Dl_info info;
+    void   *lib;
+    bool    found;
+    if (!entry || !dladdr(entry, &info)) return false;
+    lib = dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST);
+    if (!lib) return false;
+    found = dlsym(lib, "__kmpc_dispatch_init_4") != NULL;
+    dlclose(lib);
+    return found;
+}
+
 /* the runtime's entries and whether it needs the lock, found once at load, before any team exists */
 static void __attribute__((constructor)) find_runtime_entries(void)
 {
     dynamic_entry = (loop_start) dlsym(RTLD_NEXT, "GOMP_loop_nonmonotonic_dynamic_start");
     guided_entry  = (loop_start) dlsym(RTLD_NEXT, "GOMP_loop_nonmonotonic_guided_start");
     ordered_entry = (loop_start) dlsym(RTLD_NEXT, "GOMP_loop_ordered_static_start");
-    /* libomp exports its own interface beside the GOMP one; libgomp does not */
-    l_lock = dlsym(RTLD_DEFAULT, "__kmpc_dispatch_init_4") == NULL;
+    l_lock = !is_libomp((void *) dynamic_entry);
 }
 
 static bool start_loop(loop_start entry, const char *name, long start, long end, long incr, long chunk,

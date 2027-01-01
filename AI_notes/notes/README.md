@@ -192,6 +192,7 @@ resuming an old command or experiment.
 
 | Topic | Entry point | Retained follow-up |
 | --- | --- | --- |
+| Lost loop iterations on Apple silicon | [Record](completed/omp_loop_start_race.md) | 2026-12-31: every dynamic, guided and ordered loop is covered by the loop-start guard of `ba6814dd7`; its recognition of the runtime was tightened, no loop converted. |
 | Float32 correlation kernel in residual form | [Implementation](completed/cont_cc_residual_kernel.md), [report](completed/cont_cc_residual_kernel_report.md) | The residual kernel and the revised stopping tolerance landed in `0d09faf75` and `289afa538`. The report records both the Dell and Apple-silicon measurements. |
 | Mask-corrected iteration FSC | [Implementation](completed/envfsc_mask_corrected_fsc.md), [report](completed/envfsc_mask_corrected_fsc_report.md) | The correction landed in `5c28937b0`. Calibration was within one shell on five simulated seeds for each mask. The report gives the commands for the maintainer’s PfCRT benchmark. |
 | Float32 kernels and the PCG preconditioner | [Implementation](completed/float32_kernels_and_pcg_precond.md), [report](completed/float32_kernels_and_pcg_precond_report.md) | The Dell and Apple-silicon measurements supported the PCG vector changes and the selected float32 kernels (`df7810e2f`). The preconditioner comparison yielded no valid basis for replacing it. |
