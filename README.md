@@ -23,7 +23,9 @@ For cryo-EM, SIMPLE corrects the motion of the movies, estimates the contrast tr
 sorts them into 2D classes without a reference, determines a 3D map *ab initio*, separates structural states and
 refines the maps to high resolution. Its companion SINGLE workflows process nanoparticle time series into 3D
 reconstructions and atomic models. The workflows run in batch on a workstation or an HPC cluster, or stream beside
-the microscope while it collects data, and NICE, a web interface, drives them from a browser.
+the microscope while it collects data, and NICE, a web interface, drives them from a browser. The GPU route, which
+a program takes when it is asked to, is written with [mlx-fortran](https://github.com/hael/mlx-fortran), the lab's
+modern Fortran interface to MLX, Apple's array framework, for the GPUs of Apple silicon and NVIDIA.
 
 ## Install
 

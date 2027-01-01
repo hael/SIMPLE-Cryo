@@ -62,7 +62,9 @@ coming in, their CTF fits and the growing set of 2D class averages.</figcaption>
 </figure>
 
 The workflows run in batch on a workstation or an HPC cluster, from the command line or from NICE, SIMPLE's web
-interface.
+interface. The [GPU route](installation.md#the-gpu-route-mlx), which a program takes when it is asked to, is written
+with [mlx-fortran](https://github.com/hael/mlx-fortran), the lab's modern Fortran interface to MLX, Apple's array
+framework, for the GPUs of Apple silicon and NVIDIA.
 
 ---
 
