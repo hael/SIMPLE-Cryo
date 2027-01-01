@@ -273,33 +273,67 @@ contains
     module subroutine subtr_backgr_ramp( self, lmsk )
         class(image), intent(inout) :: self
         logical,      intent(in)    :: lmsk(self%ldim(1),self%ldim(2),self%ldim(3))
-        real, allocatable :: xyz(:,:)
-        real    :: A,B,C,D
-        integer :: cen(2),i,j,npix
-        logical :: err
+        real, allocatable :: bg(:,:)
+        real(dp) :: design(7)
         if( self%ft )      THROW_HARD('Real space only!, subtr_backr_ramp')
         if( self%is_3d() ) THROW_HARD('2D images only!, subtr_backr_ramp')
-        npix = product(self%ldim) - count(lmsk)
-        if( npix < 2 ) return
-        allocate(xyz(npix,3))
-        cen  = self%ldim(1:2)/2 + 1
-        npix = 0
-        do j = 1,self%ldim(2)
-            do i = 1,self%ldim(1)
-                if( lmsk(i,j,1) ) cycle
-                npix = npix + 1
-                xyz(npix,:) = [real(i-cen(1)), real(j-cen(2)), self%rmat(i,j,1)]
-            enddo
-        enddo
-        call fit_lsq_plane(npix, xyz, A,B,C, err)
-        if( err ) return
-        do j = 1,self%ldim(2)
-            D = B*real(j-cen(2)) + C
-            do i = 1,self%ldim(1)
-                self%rmat(i,j,1) = self%rmat(i,j,1) - (D + A*real(i-cen(1)))
-            enddo
-        enddo
+        call ramp_design(lmsk(:,:,1), bg, design)
+        call subtr_backgr_ramp_kernel(self%rmat(:self%ldim(1),:self%ldim(2),1), lmsk(:,:,1), bg, design)
     end subroutine subtr_backgr_ramp
+
+    ! bg: the background's pixels of the mask msk (.false.), their coordinates from the centre in column order, and
+    ! design their plane's design: the same for every image the mask is applied to
+    module subroutine ramp_design( msk, bg, design )
+        use simple_linalg, only: lsq_plane_design
+        logical,           intent(in)  :: msk(:,:)
+        real, allocatable, intent(out) :: bg(:,:)
+        real(dp),          intent(out) :: design(7)
+        integer :: cen(2), i, j, npix
+        allocate(bg(count(.not. msk),2))
+        cen  = shape(msk)/2 + 1
+        npix = 0
+        do j = 1,size(msk,2)
+            do i = 1,size(msk,1)
+                if( msk(i,j) ) cycle
+                npix = npix + 1
+                bg(npix,:) = [real(i-cen(1)), real(j-cen(2))]
+            enddo
+        enddo
+        call lsq_plane_design(bg(:,1), bg(:,2), design)
+    end subroutine ramp_design
+
+    ! x: the least-squares plane of its background (msk .false.) subtracted from every pixel, the plane's design made
+    ! once for the mask (ramp_design)
+    module subroutine subtr_backgr_ramp_kernel( x, msk, bg, design )
+        use simple_linalg, only: lsq_plane_solve
+        real,     intent(inout) :: x(:,:)
+        logical,  intent(in)    :: msk(:,:)
+        real,     intent(in)    :: bg(:,:)
+        real(dp), intent(in)    :: design(7)
+        real, allocatable :: z(:)
+        real    :: A, B, C, D
+        integer :: cen(2), i, j, npix
+        logical :: err
+        if( size(bg,1) < 2 ) return
+        allocate(z(size(bg,1)))
+        cen  = shape(x)/2 + 1
+        npix = 0
+        do j = 1,size(x,2)
+            do i = 1,size(x,1)
+                if( msk(i,j) ) cycle
+                npix    = npix + 1
+                z(npix) = x(i,j)
+            enddo
+        enddo
+        call lsq_plane_solve(design, bg(:,1), bg(:,2), z, A, B, C, err)
+        if( err ) return
+        do j = 1,size(x,2)
+            D = B*real(j-cen(2)) + C
+            do i = 1,size(x,1)
+                x(i,j) = x(i,j) - (D + A*real(i-cen(1)))
+            enddo
+        enddo
+    end subroutine subtr_backgr_ramp_kernel
 
     !  Subtracts background, for micrographs
     module subroutine subtract_background( self, freq, mode )

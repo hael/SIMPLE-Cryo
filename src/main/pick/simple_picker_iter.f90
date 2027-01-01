@@ -3,8 +3,9 @@ module simple_picker_iter
 use simple_core_module_api
 use simple_parameters
 use simple_picker_utils
-use simple_cmdline, only: cmdline
-use simple_image,   only: image
+use simple_cmdline,      only: cmdline
+use simple_image,        only: image
+use simple_pickref_bank, only: pickref_bank
 implicit none
 
 public :: picker_iter
@@ -14,6 +15,7 @@ private
 
 type :: picker_iter
     type(image), allocatable :: pickrefs(:)
+    type(pickref_bank)       :: bank_coarse, bank_fine ! the references at the grids' samplings, made at the first micrograph
     logical                  :: l_pickrefs_exist = .false.
   contains
     procedure          :: iterate
@@ -23,14 +25,16 @@ end type picker_iter
 
 contains
 
-    subroutine iterate( self, params, cline, smpd, moviename_intg, dir_out, boxfile, thumb_den, nptcls_out )
-        class(picker_iter), intent(inout) :: self
-        class(parameters),  intent(inout) :: params
-        class(cmdline),     intent(in)    :: cline
-        real,               intent(in)    :: smpd
-        class(string),      intent(in)    :: moviename_intg, dir_out
-        class(string),      intent(out)   :: boxfile, thumb_den
-        integer,            intent(out)   :: nptcls_out
+    ! boxes: the box file's lines, x y box box a column
+    subroutine iterate( self, params, cline, smpd, moviename_intg, dir_out, boxfile, thumb_den, nptcls_out, boxes )
+        class(picker_iter),             intent(inout) :: self
+        class(parameters),              intent(inout) :: params
+        class(cmdline),                 intent(in)    :: cline
+        real,                           intent(in)    :: smpd
+        class(string),                  intent(in)    :: moviename_intg, dir_out
+        class(string),                  intent(out)   :: boxfile, thumb_den
+        integer,                        intent(out)   :: nptcls_out
+        integer, allocatable, optional, intent(out)   :: boxes(:,:)
         logical :: l_append
         l_append = .false.
         if( .not. file_exists(moviename_intg) ) write(logfhandle,*) 'inputted micrograph does not exist: ', moviename_intg%to_char()
@@ -41,17 +45,20 @@ contains
                 if( cline%defined('pickrefs') )then 
                     call self%read_pickrefs(params%pickrefs)
                     if( cline%defined('nboxes_max') )then
-                        call exec_refpick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, self%pickrefs, dir_out=dir_out, nboxes_max=params%nboxes_max)
+                        call exec_refpick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, self%pickrefs,&
+                            &self%bank_coarse, self%bank_fine, dir_out=dir_out, nboxes_max=params%nboxes_max, boxes=boxes)
                     else
-                        call exec_refpick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, self%pickrefs, dir_out=dir_out)
+                        call exec_refpick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, self%pickrefs,&
+                            &self%bank_coarse, self%bank_fine, dir_out=dir_out, boxes=boxes)
                     endif
                 else if( cline%defined('moldiam') .or. cline%defined('multi_moldiams')  )then
-                    call exec_gaupick(params, moviename_intg, boxfile, smpd, nptcls_out, dir_out=dir_out)
+                    call exec_gaupick(params, moviename_intg, boxfile, smpd, nptcls_out, dir_out=dir_out, boxes=boxes)
                 else
                     THROW_HARD('New picker requires 2D references (pickrefs) or moldiam')
                 endif
             case('segdiam')
-                call exec_segdiampick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, params%moldiam_max, dir_out=dir_out)
+                call exec_segdiampick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, params%moldiam_max,&
+                    &dir_out=dir_out, boxes=boxes)
             case DEFAULT
                 THROW_HARD('unsupported picker: '//trim(params%picker)//'; expected new|segdiam')
         end select
@@ -87,6 +94,8 @@ contains
             enddo
             deallocate(self%pickrefs)
         endif
+        call self%bank_coarse%kill
+        call self%bank_fine%kill
         self%l_pickrefs_exist = .false.
     end subroutine kill
 

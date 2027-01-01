@@ -5,15 +5,17 @@ description: Use when working in SIMPLE's src/main/pick subsystem, including seg
 
 # `src/main/pick`: particle picking
 
-Owns finding particles on integrated micrographs and writing them as box files: the reference picker
-(`pickref`, its BLAS correlation `pickref_corr_batch`, `multiref_merge` for several Gaussian diameters),
-the segmentation picker (`picksegdiam`), its batch driver with one diameter-bin and box decision
-(`segdiam_bin_picker`, the stream's picker in p03), and the per-micrograph dispatch (`picker_iter`,
-`simple_picker_utils`). It does not make references (`make_pickrefs` in
+Owns finding particles on integrated micrographs and writing them as box files: the micrograph for
+picking (`pick_mic`), the reference picker (`pickref`, its references `pickref_bank`, its BLAS
+correlation `pickref_corr_batch`, `multiref_merge` for several Gaussian diameters), the segmentation
+picker (`picksegdiam`), its batch driver with one diameter-bin and box decision (`segdiam_bin_picker`,
+the stream's picker in p03), and the per-micrograph dispatch (`picker_iter`, `simple_picker_utils`).
+It does not filter (segmentation's cascade is `image_processing/simple_cascade_filter.f90`, the carbon
+and ice flags `simple_micproc.f90`), make references (`make_pickrefs` in
 `strategies/parallelization/simple_pick_strategy.f90`), loop micrographs or write part documents (that
-strategy; `exec_pick_extract` in `commanders/simple/simple_commanders_pick.f90`, the p04 job), extract
-(`strategies/parallelization/simple_extract_strategy.f90`, `preprocess/`), or pick-preprocess the
-stream's first micrographs (`segdiampick_preprocess` in `stream/simple_mini_stream_utils.f90`).
+strategy; the p04 job is `run_pick_extract` in `strategies/parallelization/simple_extract_strategy.f90`,
+its commander a wrapper), extract (the same module, `preprocess/`), or pick-preprocess the stream's
+first micrographs (`segdiampick_preprocess` in `stream/simple_mini_stream_utils.f90`).
 
 ## Rules
 
@@ -28,13 +30,18 @@ Silent ones first: nothing reports these.
 - No picks, no file: with nptcls = 0 nothing is written and the returned name is empty;
   `sp_project%set_boxfile(i, name, nptcls=0)` sets `nptcls` 0 and no `boxfile` key. Consumers drop a
   micrograph without `nptcls` > 0 and a `boxfile` (`stream/shared/simple_mic_selection.f90`).
-- `simple_pickref` holds the micrograph in module variables (`mic_raw`, `smpd_raw`, `ldim_raw`):
-  `read_mic_raw_pickref` must precede `pickref%new` for each micrograph, and `new` silently uses the
-  last one read. Reference picking takes one micrograph at a time per process, never several on
-  threads; its threading is inside `new` and the distance filter.
-- References must be at the micrograph's pixel size: `pickref%new` ignores their header and takes
-  maxdiam = `smpd_raw` x reference box. `make_pickrefs` rescales them (`trust_header=yes`). The written
-  box is `find_larger_magic_box` of 2 maxdiam / smpd (`BOX_EXP_FAC` = 1).
+- A picker takes its micrograph as a `pick_mic`: read (or given in memory), its background subtracted
+  and transformed once, then handed out at a sampling by `resample`, particles white. No module holds
+  a micrograph. The micrograph's file name keys the draws of the carbon clustering
+  (`carbon_draw_scope` in `simple_micproc`): a micrograph's picks depend neither on the micrographs
+  picked before it nor on the thread count, and a change that makes them do so is a defect.
+- The references are a `pickref_bank` for each grid, made once a process from references that stay as
+  given: `picker_iter` holds the two banks and `exec_refpick` makes them at the first micrograph.
+  Reference picking takes one micrograph at a time per process, never several on threads; its
+  threading is inside the bank, the correlation and the distance filter.
+- References must be at the micrograph's pixel size: `pickref_bank%new` ignores their header and
+  `pickref%new` takes maxdiam = `smpd_raw` x reference box. `make_pickrefs` rescales them
+  (`trust_header=yes`). The written box is `find_larger_magic_box` of 2 maxdiam / smpd (`BOX_EXP_FAC` = 1).
 - Units: diameters, `moldiam`, `moldiam_max` and `thres` (peak separation) are in A, positions and
   boxes in pixels (`picksegdiam`'s default box `BOX_EXP_FAC*moldiam_max/smpd_raw`, the Gaussian
   references' `(1+BOX_EXP_FAC)*moldiam/smpd + 2`). Segmentation runs at 4 A/pixel; reference matching
@@ -48,8 +55,8 @@ Silent ones first: nothing reports these.
   `AI_notes/policies/layering_and_project_ownership_policy.md` section 8: add no more project writes here).
   Micrograph indices held across the call are stale.
 - The `*_diams` text file (`picksegdiam%write_pos_and_diams`: `x y box box diam`) is the hand-off from
-  pick-preprocessing (mic keys `mic_den`, `mic_topo`, `mic_bin`, `mic_diam`) to `segdiam_bin_picker`,
-  which reads columns 1-3 and 5 and deletes the four keys. Change it in `picksegdiam`,
+  pick-preprocessing (mic keys `mic_den`, `mic_bin`, `mic_diam`) to `segdiam_bin_picker`,
+  which reads columns 1-3 and 5 and deletes the three keys. Change it in `picksegdiam`,
   `segdiam_bin_picker` and `stream/simple_mini_stream_utils.f90` together.
 
 ## Where to start
@@ -65,9 +72,12 @@ Silent ones first: nothing reports these.
 
 ## Tests
 
-- No unit sub-suite runs a picker. `build/bin/simple_exec test=lib_stream suite=pick_and_extract`
-  (`pick_extract` on three planted particles: every centre within tolerance, box file, stack) and
-  `suite=picking_references` (`make_pickrefs`).
+- `build/bin/simple_exec test=unit_image suite=reference_picker` (the banks leave the references as
+  given, a second pick of a micrograph gives the same bits, the ice and carbon flags of a team of
+  three are one thread's), `suite=pick_micrograph` (`pick_mic` against its definition, from a file
+  and from memory) and `suite=cascade_filter` (the kernels against their definitions).
+- `test=lib_stream suite=pick_and_extract` (`pick_extract` on three planted particles: every centre
+  within tolerance, box file, stack) and `suite=picking_references` (`make_pickrefs`).
 - `test=unit_stream suite=reference_picking` and `suite=initial_analysis` cover the stages'
   bookkeeping only.
 - `test=simulated_workflow suite=6vxx` picks with `segdiam`. With `picker=new` it uses the

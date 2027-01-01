@@ -85,7 +85,43 @@ contains
         call test_rmat_ptr_is_box()
         call test_odd_box_shift_constant()
         call test_ctf_maps_box_check()
+        call test_ramp_kernel()
     end subroutine run_all_image_tests
+
+    ! the ramp's kernel, its design made once for the mask, takes from two noisy images with planted planes what the
+    ! plane fit of each image (the fixture's definition) takes, bit for bit; a plane alone is taken away whole
+    subroutine test_ramp_kernel()
+        use simple_image,             only: ramp_design, subtr_backgr_ramp_kernel
+        use simple_rnd,               only: gasdev
+        use simple_test_pick_fixture, only: ramp_definition
+        integer, parameter   :: BOXR = 40, CEN = BOXR/2 + 1
+        real,    allocatable :: bg(:,:)
+        real(dp) :: design(7)
+        real     :: x(BOXR,BOXR,2), expected(BOXR,BOXR,2), plane(BOXR,BOXR)
+        logical  :: msk(BOXR,BOXR)
+        integer  :: i, j, k
+        write(*,'(A)') 'test_ramp_kernel'
+        call set_fixed_seed(20261283)
+        do j = 1,BOXR
+            do i = 1,BOXR
+                msk(i,j)   = (i-CEN)**2 + (j-CEN)**2 <= 14**2
+                plane(i,j) = 0.3*real(i-CEN) - 0.2*real(j-CEN) + 1.5
+                do k = 1,2
+                    x(i,j,k) = gasdev() + real(k) * plane(i,j)
+                enddo
+            enddo
+        enddo
+        expected = x
+        call ramp_design(msk, bg, design)
+        do k = 1,2
+            call ramp_definition(expected(:,:,k), msk)
+            call subtr_backgr_ramp_kernel(x(:,:,k), msk, bg, design)
+        enddo
+        call assert_true(all(transfer(x, [0]) == transfer(expected, [0])),&
+            &'ramp: the design made once takes what each image''s plane fit takes, bit for bit')
+        call subtr_backgr_ramp_kernel(plane, msk, bg, design)
+        call assert_true(maxval(abs(plane)) < 1.e-4, 'ramp: a plane is taken away whole')
+    end subroutine test_ramp_kernel
 
     subroutine test_keyed_image_phase()
         use simple_rnd, only: rnd_key, rnd_scope, RND_PROG_FSC, RND_PASS_DIAG

@@ -208,6 +208,42 @@ TRAFFIC = (
     ('frames_out_bytes', 'bytes fetched, movie frames'), ('plain_in_bytes', 'bytes sent, plain sum'),
     ('plain_out_bytes', 'bytes fetched, plain sum'))
 
+# The records of picking and extraction, one a micrograph: segmentation, reference picking and extraction
+PICK_FAMILIES = ('SEGPICK', 'PICK', 'EXTRACT')
+
+
+def pick_records(folder):
+    """Every record of picking and extraction in a BENCH folder, by family, partition file and order: the family,
+    the partition, the context and the wall seconds of the timings, without the sections that follow them."""
+    found = False
+    for family in PICK_FAMILIES:
+        for path in sorted(folder.glob(family + '_BENCH_PART*.txt')):
+            found = True
+            for raw in path.read_text().split('*** BENCHMARK RECORD ***')[1:]:
+                header, sep, elapsed = raw.partition('*** TIMINGS (s) ***')
+                part = re.search(r'^record partition\s+: (\d+)\s*$', header, re.M)
+                if not sep or not part or not re.search(r'^record family\s+: ' + family + r'\s*$', header, re.M):
+                    raise ValueError('expected the family, the partition and the timings in ' + str(path))
+                times = {k: float(v) for k, v in fields(elapsed.split('***')[0], family).items()}
+                if 'total time' not in times or any(not math.isfinite(x) or x < 0 for x in times.values()):
+                    raise ValueError('missing or invalid times in ' + str(path))
+                yield family, int(part.group(1)), fields(header, family), times
+    if not found:
+        raise ValueError('no record of picking or extraction')
+
+
+def pick_rows(folder):
+    """The records in long form: a row for each step of a record and one for its total, with the share of the
+    total that the steps account for."""
+    count = {}
+    for family, part, context, times in pick_records(folder):
+        count[family] = count.get(family, 0) + 1
+        accounted = times.pop('% accounted for', '')
+        for step, seconds in times.items():
+            yield dict(bench=str(folder), family=family, part=part, record=count[family],
+                       micrograph=context.get('micrograph', ''), threads=context['threads'], step=step,
+                       seconds=seconds, accounted_pct=accounted)
+
 
 def cpu_seconds(text):
     """A ps time: [days-][hours:]minutes:seconds."""
@@ -320,12 +356,14 @@ def main():
         return quiet(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--movies', action='store_true', help='one row per movie in input order')
+    parser.add_argument('--picks', action='store_true', help='one row per step of every record of picking and '
+                        'extraction (SEGPICK, PICK, EXTRACT), in long form')
     parser.add_argument('bench', nargs='+', type=Path, help='standalone single-worker BENCH directory')
     args = parser.parse_args()
     rows = []
     for folder in args.bench:
         try:
-            rows.extend(summarize(folder, args.movies))
+            rows.extend(pick_rows(folder) if args.picks else summarize(folder, args.movies))
         except (KeyError, ValueError, OSError) as exc:
             parser.error('{}: {}'.format(folder, exc))
     writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator='\n')

@@ -299,7 +299,7 @@ contains
         class(image),     intent(inout) :: self
         integer,          intent(in)    :: winsz
         character(len=*), intent(in)    :: which
-        real, allocatable :: pixels(:), wfvals(:)
+        real, allocatable :: pixels(:), wfvals(:), win(:,:)
         integer               :: n, i, j, k, cnt, npix
         real                  :: rn, wfun(-winsz:winsz), norm, avg, sdev
         type(winfuns)         :: fwin
@@ -363,14 +363,11 @@ contains
         if( self%ldim(3) == 1 )then
             select case(which)
                 case('median')
-                    !$omp parallel do collapse(2) default(shared) private(i,j,pixels) schedule(static) proc_bind(close)
-                    do i=1,self%ldim(1)
-                        do j=1,self%ldim(2)
-                            pixels = self%win2arr(i, j, 1, winsz)
-                            img_filt%rmat(i,j,1) = median_nocopy(pixels)
-                        end do
-                    end do
-                    !$omp end parallel do
+                    ! 64 spare values a window keep each thread's window off the cache lines of its neighbours', which
+                    ! the hardware fetches in pairs
+                    allocate(win((2*winsz+1)**2+64,omp_get_max_threads()))
+                    call median2D_kernel(self%ldim(1), self%ldim(2), winsz, self%rmat(:self%ldim(1),:self%ldim(2),1),&
+                        &img_filt%rmat(:self%ldim(1),:self%ldim(2),1), win)
                 case('average')
                     call box_mean_cyclic(self%rmat(:self%ldim(1),:self%ldim(2),1), winsz,&
                         &img_filt%rmat(:self%ldim(1),:self%ldim(2),1))
@@ -668,14 +665,13 @@ contains
         integer, optional, intent(in)    :: patch_size, search_radius
         real,    optional, intent(in)    :: sdev_noise
         logical, optional, intent(in)    :: gaussian_patch
-        real,    allocatable :: rmat_pad(:,:), rmat_filt(:,:), patch_means(:,:), patch_weights(:,:)
+        real,    allocatable :: rmat_pad(:,:), patch_means(:,:), patch_weights(:,:), rmat_filt(:,:)
         integer, parameter   :: DEFAULT_PATCH_SIZE    = 3  ! current default
         integer, parameter   :: DEFAULT_SEARCH_RADIUS = 10 ! current default, gives a 21x21 search box
         real,    parameter   :: DEFAULT_WEIGHT_THRESH = 1.e-3
         real,    parameter   :: MEAN_GATE_NSIGMA      = 3.
-        real    :: z, sigma, h, h_sq, avg, mmsk, min_weight, mean_gate, noise_bias
+        real    :: sigma, h, h_sq, mmsk, min_weight, mean_gate, noise_bias
         real    :: patch_sigma, patch_weight_sum, patch_weight_sq_sum
-        real    :: ref_mean, dist, w
         integer :: i, j, m, n, ii, jj, pad, patch_rad, patch_sz, search_rad, npatch
         logical :: l_gaussian_patch
         if( self%is_3d() ) THROW_HARD('2D images only; NLmean2D')
@@ -730,7 +726,6 @@ contains
         noise_bias = 2. * sigma**2. * patch_weight_sum
         allocate(rmat_pad(1-pad:self%ldim(1)+pad,1-pad:self%ldim(2)+pad))
         allocate(patch_means(1-search_rad:self%ldim(1)+search_rad,1-search_rad:self%ldim(2)+search_rad))
-        allocate(rmat_filt(self%ldim(1),self%ldim(2)))
         do n = 1-pad,self%ldim(2)+pad
             jj = reflect_ind(n, self%ldim(2))
             do m = 1-pad,self%ldim(1)+pad
@@ -744,39 +739,9 @@ contains
                     &rmat_pad(m-patch_rad:m+patch_rad,n-patch_rad:n+patch_rad)) / patch_weight_sum
             enddo
         enddo
-        !$omp parallel do schedule(static) default(shared) private(m,n,i,j,ii,jj,z,avg,ref_mean,dist,w)&
-        !$omp proc_bind(close) collapse(2)
-        do n = 1,self%ldim(2)
-            do m = 1,self%ldim(1)
-                ref_mean = patch_means(m,n)
-                z   = 0.
-                avg = 0.
-                do j = -search_rad,search_rad
-                    jj = n + j
-                    do i = -search_rad,search_rad
-                        ii = m + i
-                        ! Cheap Gaussian patch-mean gate: avoids full SSDs for candidates
-                        ! whose mean difference is unlikely under stationary white noise.
-                        if( abs(ref_mean - patch_means(ii,jj)) > mean_gate ) cycle
-                        ! For stationary white Gaussian noise, the expected weighted
-                        ! SSD of two identical clean patches is 2*sigma^2*sum(weights).
-                        dist = max(sum(patch_weights * &
-                                  &(rmat_pad(m-patch_rad:m+patch_rad,n-patch_rad:n+patch_rad) - &
-                                  &rmat_pad(ii-patch_rad:ii+patch_rad,jj-patch_rad:jj+patch_rad))**2.) - noise_bias, 0.)
-                        w = exp(-dist / h_sq)
-                        if( w < min_weight ) cycle
-                        z   = z + w
-                        avg = avg + w * rmat_pad(ii,jj)
-                    enddo
-                enddo
-                if( z > 0.0000001 )then
-                    rmat_filt(m,n) = avg / z
-                else
-                    rmat_filt(m,n) = self%rmat(m,n,1)
-                endif
-            enddo
-        enddo
-        !$omp end parallel do
+        rmat_filt = self%rmat(:self%ldim(1),:self%ldim(2),1)
+        call nlmean2D_kernel(self%ldim(1), self%ldim(2), patch_rad, search_rad, rmat_pad, patch_means, patch_weights,&
+            &h_sq, mean_gate, noise_bias, min_weight, rmat_filt)
         self%rmat(:self%ldim(1),:self%ldim(2),1) = rmat_filt
     contains
 
@@ -797,6 +762,86 @@ contains
         end function reflect_ind
 
     end subroutine NLmean2D
+
+    ! Non-local means of xfilt, held with its reflected margin xpad and its patches' means pmeans: each pixel's own
+    ! loop over its search window behind the two gates, exp skipped where the weight cannot reach min_weight; a
+    ! pixel's sums do not depend on the team
+    module subroutine nlmean2D_kernel( nx, ny, patch_rad, search_rad, xpad, pmeans, pweights, h_sq, mean_gate,&
+        &noise_bias, min_weight, xfilt )
+        integer, intent(in)    :: nx, ny, patch_rad, search_rad
+        real,    intent(in)    :: xpad(1-patch_rad-search_rad:nx+patch_rad+search_rad,&
+                                       &1-patch_rad-search_rad:ny+patch_rad+search_rad)
+        real,    intent(in)    :: pmeans(1-search_rad:nx+search_rad,1-search_rad:ny+search_rad)
+        real,    intent(in)    :: pweights(-patch_rad:patch_rad,-patch_rad:patch_rad)
+        real,    intent(in)    :: h_sq, mean_gate, noise_bias, min_weight
+        real,    intent(inout) :: xfilt(nx,ny)
+        real    :: z, avg, ref_mean, dist, w
+        integer :: m, n, i, j, ii, jj
+        !$omp parallel do schedule(static) default(shared) private(m,n,i,j,ii,jj,z,avg,ref_mean,dist,w)&
+        !$omp proc_bind(close) collapse(2)
+        do n = 1,ny
+            do m = 1,nx
+                ref_mean = pmeans(m,n)
+                z   = 0.
+                avg = 0.
+                do j = -search_rad,search_rad
+                    jj = n + j
+                    do i = -search_rad,search_rad
+                        ii = m + i
+                        if( abs(ref_mean - pmeans(ii,jj)) > mean_gate ) cycle
+                        dist = max(sum(pweights * &
+                            &(xpad(m-patch_rad:m+patch_rad,n-patch_rad:n+patch_rad) - &
+                            &xpad(ii-patch_rad:ii+patch_rad,jj-patch_rad:jj+patch_rad))**2.) - noise_bias, 0.)
+                        w = exp(-dist / h_sq)
+                        if( w < min_weight ) cycle
+                        z   = z + w
+                        avg = avg + w * xpad(ii,jj)
+                    enddo
+                enddo
+                if( z > 0.0000001 ) xfilt(m,n) = avg / z
+            enddo
+        enddo
+        !$omp end parallel do
+    end subroutine nlmean2D_kernel
+
+    ! The median of the (2*winsz+1)**2 window around every pixel of x, x taken as periodic; win(:,ithr) holds a
+    ! thread's window, so a pixel's value does not depend on the team
+    module subroutine median2D_kernel( nx, ny, winsz, x, xfilt, win )
+        integer, intent(in)    :: nx, ny, winsz
+        real,    intent(in)    :: x(nx,ny)
+        real,    intent(out)   :: xfilt(nx,ny)
+        real,    intent(inout) :: win(:,:) ! ((2*winsz+1)**2 or more, team)
+        integer, allocatable :: cyc1(:), cyc2(:)
+        integer :: nthr, ithr, i, j, s, t, cnt
+        nthr = 1
+        !$ nthr = omp_get_max_threads()
+        if( size(win,1) < (2*winsz+1)**2 .or. size(win,2) < nthr )then
+            THROW_HARD('window buffers too small for the window or the team; median2D_kernel')
+        endif
+        allocate(cyc1(1-winsz:nx+winsz), cyc2(1-winsz:ny+winsz))
+        do i = 1-winsz,nx+winsz
+            cyc1(i) = cyci_1d_static(nx, i)
+        end do
+        do j = 1-winsz,ny+winsz
+            cyc2(j) = cyci_1d_static(ny, j)
+        end do
+        !$omp parallel do schedule(static) default(shared) private(j,ithr,i,s,t,cnt) proc_bind(close)
+        do j = 1,ny
+            ithr = 1
+            !$ ithr = omp_get_thread_num() + 1
+            do i = 1,nx
+                cnt = 0
+                do s = i-winsz,i+winsz
+                    do t = j-winsz,j+winsz
+                        cnt = cnt + 1
+                        win(cnt,ithr) = x(cyc1(s),cyc2(t))
+                    end do
+                end do
+                xfilt(i,j) = median_nocopy(win(:cnt,ithr))
+            end do
+        end do
+        !$omp end parallel do
+    end subroutine median2D_kernel
 
     module subroutine NLmean2D_eo( even, odd, avg )
         class(image), intent(inout) :: even, odd, avg
@@ -958,51 +1003,77 @@ contains
     module subroutine ICM2D( self, lambda )
         class(image), intent(inout) :: self
         real,         intent(in)    :: lambda
-        integer, parameter :: MAXITS  = 3
-        integer, parameter :: NQUANTA = 256
-        integer     :: n_8(3,8), nsz, i, j, k, m, n
-        real        :: pot_term, pix, min, proba, sigma2t2, x, xmin, transl_tab(NQUANTA), y, sy, syy, diff, rnsz
-        type(image) :: self_prev
+        integer, parameter   :: MAXITS  = 3
+        integer, parameter   :: NQUANTA = 256
+        real,    allocatable :: prev(:,:)
+        real :: transl_tab(NQUANTA)
         if( self%is_3d() ) THROW_HARD('2D images only; ICM')
         if( self%ft )      THROW_HARD('Real space only; ICM')
         call self%quantize_fwd(NQUANTA, transl_tab)
-        call self_prev%copy(self)
-        sigma2t2 = 10.
-        do i = 1, MAXITS
-            do m = 1,self%ldim(2)
-                do n = 1,self%ldim(1)
-                    pix  = self_prev%rmat(n,m,1)
-                    call neigh_8(self%ldim, [n,m,1], n_8, nsz)
-                    rnsz = real(nsz)
-                    sy   = 0.
-                    syy  = 0.
-                    do j = 1, nsz
-                        y   = self_prev%rmat(n_8(1,j),n_8(2,j),1)
-                        sy  = sy  + y
-                        syy = syy + y*y
+        allocate(prev(self%ldim(1),self%ldim(2)))
+        call icm2D_kernel(self%rmat(:self%ldim(1),:self%ldim(2),1), lambda, NQUANTA, MAXITS, prev)
+        call self%quantize_bwd(NQUANTA, transl_tab)
+    end subroutine ICM2D
+
+    ! nsweeps Jacobi sweeps of ICM on levels 0 to nlevels-1: a pixel takes the first level of least energy
+    ! (pix - x)**2/SIGMA2T2 + lambda*sum over its neighbours of (y - x)**2, a convex quadratic in x, compared as a search
+    ! over every level compares it but on the levels around its closed minimum. A thread takes whole rows
+    module subroutine icm2D_kernel( x, lambda, nlevels, nsweeps, prev )
+        real,    intent(inout) :: x(:,:)    ! the levels, in place
+        real,    intent(in)    :: lambda
+        integer, intent(in)    :: nlevels, nsweeps
+        real,    intent(inout) :: prev(:,:) ! work: the levels of the previous sweep
+        real,    parameter :: SIGMA2T2 = 10.
+        integer, parameter :: WIN      = 2 ! levels searched either side of the closed minimum
+        real    :: pix, y, sy, syy, rnsz, emin, energy, xk, diff, xstar
+        integer :: nx, ny, isweep, m, n, mm, nn, k, kc, klo, khi, nsz
+        ! the potential term stays an exact integer up to 1024 levels, the energy convex for a weight of at least 0
+        if( nlevels > 1024 ) THROW_HARD('more than 1024 levels; icm2D_kernel')
+        if( lambda < 0. )    THROW_HARD('a negative weight of the neighbours; icm2D_kernel')
+        nx = size(x,1)
+        ny = size(x,2)
+        do isweep = 1,nsweeps
+            prev = x
+            !$omp parallel do schedule(static) default(shared) proc_bind(close)&
+            !$omp private(n,m,mm,nn,pix,y,sy,syy,nsz,rnsz,xstar,kc,klo,khi,k,xk,diff,energy,emin)
+            do n = 1,ny
+                do m = 1,nx
+                    pix = prev(m,n)
+                    sy  = 0.
+                    syy = 0.
+                    nsz = 0
+                    do nn = max(1,n-1),min(ny,n+1)
+                        do mm = max(1,m-1),min(nx,m+1)
+                            if( mm == m .and. nn == n ) cycle
+                            y   = prev(mm,nn)
+                            sy  = sy  + y
+                            syy = syy + y*y
+                            nsz = nsz + 1
+                        end do
                     end do
-                    pot_term = syy
-                    min      = (pix * pix) / sigma2t2 + lambda * pot_term
-                    xmin     = 0.
-                    ! Every shade of gray is tested to find the a local minimum of the energy corresponding to a Gibbs distribution
-                    do k = 1,NQUANTA - 1
-                        x        = real(k)
-                        pot_term = syy + rnsz*x*x - 2.0*sy*x
-                        diff     = pix - x
-                        proba    = (diff * diff) / sigma2t2 + lambda * pot_term
-                        if( min > proba )then
-                            min  = proba
-                            xmin = x
+                    rnsz  = real(nsz)
+                    xstar = (pix / SIGMA2T2 + lambda * sy) / (1. / SIGMA2T2 + lambda * rnsz)
+                    kc    = min(nlevels-1, max(0, nint(xstar)))
+                    klo   = max(0, kc-WIN)
+                    khi   = min(nlevels-1, kc+WIN)
+                    xk     = real(klo)
+                    diff   = pix - xk
+                    emin   = (diff * diff) / SIGMA2T2 + lambda * (syy + rnsz*xk*xk - 2.0*sy*xk)
+                    x(m,n) = xk
+                    do k = klo+1,khi
+                        xk     = real(k)
+                        diff   = pix - xk
+                        energy = (diff * diff) / SIGMA2T2 + lambda * (syy + rnsz*xk*xk - 2.0*sy*xk)
+                        if( emin > energy )then
+                            emin   = energy
+                            x(m,n) = xk
                         endif
                     end do
-                    self%rmat(n,m,1) = xmin
                 end do
             end do
-            if( i < MAXITS ) self_prev%rmat = self%rmat
+            !$omp end parallel do
         end do
-        call self%quantize_bwd(NQUANTA, transl_tab)
-        call self_prev%kill
-    end subroutine ICM2D
+    end subroutine icm2D_kernel
 
     module subroutine bs_smooth( self, self_b, self_r, lambda )
         class(image), intent(inout) :: self

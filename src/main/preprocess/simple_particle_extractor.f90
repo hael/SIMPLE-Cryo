@@ -2,7 +2,7 @@
 module simple_particle_extractor
 use simple_core_module_api
 use simple_timer,                only: clock_count, clock_seconds_since
-use simple_image,                only: image, fft_crop_frames
+use simple_image,                only: image, fft_crop_frames, ramp_design, subtr_backgr_ramp_kernel
 use simple_defs_motion,          only: MOTION_BATCH_BYTES
 use simple_eer_factory,          only: eer_decoder
 use simple_motion_correct_utils, only: correct_gain, pix2polycoords, apply_patch_poly
@@ -31,6 +31,8 @@ type :: ptcl_extractor
     real(dp),    allocatable :: frac_c(:), frac_b(:)        ! (nframes) contrast and B-factor of the measured dose curve
     integer,     allocatable :: hotpix_coords(:,:)
     logical,     allocatable :: particle_mask(:,:,:)
+    real,        allocatable :: bg_coords(:,:)              ! the mask's background and its plane's design, for every window
+    real(dp)                 :: bg_design(7) = 0._dp
     type(string)             :: gainrefname, moviename, docname
     type(image)              :: gain
     type(eer_decoder)        :: eer
@@ -214,6 +216,7 @@ contains
         if( allocated(self%particle_mask) ) deallocate(self%particle_mask)
         radius = RADFRAC_NORM_EXTRACT * real(self%box/2)
         call tmp%disc([self%box,self%box,1], 1., radius, self%particle_mask)
+        call ramp_design(self%particle_mask(:,:,1), self%bg_coords, self%bg_design)
         call tmp%kill
     end subroutine init_mask
 
@@ -501,7 +504,8 @@ contains
         integer,               intent(in)    :: coords(:,:)
         type(image),           intent(inout) :: particles(:)
         real,                  intent(out)   :: vmin, vmax, vmean, vsdev
-        real                    :: rmin, rmax, rmean, rsdev, sdev_noise
+        real,    allocatable :: rstats(:,:) ! (4, n): each window's mean, deviation, maximum and minimum
+        logical, allocatable :: l_stats(:)
         integer                 :: i,j,n,cnt,noutside
         logical                 :: l_err
         integer(timer_int_kind) :: t
@@ -509,16 +513,12 @@ contains
         n = size(pinds)
         if( size(coords,dim=2) < n ) THROW_HARD('Inconsistent dimensions 1')
         if( size(particles)    < n ) THROW_HARD('Inconsistent dimensions 2')
-        cnt   = 0
-        vmin  = huge(vmin)
-        vmax  = -vmin
-        vmean = 0.0
-        vsdev = 0.0
+        allocate(rstats(4,n), source=0.)
+        allocate(l_stats(n), source=.false.)
         ts_window = 0._dp
         ts_norm   = 0._dp
         !$omp parallel do schedule(static) default(shared) proc_bind(close)&
-        !$omp private(i,j,noutside,sdev_noise,l_err,rmin,rmax,rmean,rsdev,t)&
-        !$omp reduction(+:vmean,vsdev,cnt,ts_window,ts_norm) reduction(min:vmin) reduction(max:vmax)
+        !$omp private(i,j,noutside,l_err,t) reduction(+:ts_window,ts_norm)
         do i = 1,n
             j = pinds(i)
             noutside = 0
@@ -529,18 +529,26 @@ contains
                 t = clock_count()
             endif
             call self%post_process(particles(i))
-            call particles(i)%stats(rmean, rsdev, rmax, rmin, errout=l_err)
-            if( .not.l_err )then
-                cnt   = cnt + 1
-                vmin  = min(vmin,rmin)
-                vmax  = max(vmax,rmax)
-                vmean = vmean + rmean
-                vsdev = vsdev + rsdev*rsdev
-            endif
+            call particles(i)%stats(rstats(1,i), rstats(2,i), rstats(3,i), rstats(4,i), errout=l_err)
+            l_stats(i) = .not. l_err
             if( L_BENCH_GLOB ) ts_norm = ts_norm + clock_seconds_since(t)
         end do
         !$omp end parallel do
         self%ts_mic = [ts_window, ts_norm]
+        ! the stack's statistics over the windows in their order, the same on any team
+        cnt   = 0
+        vmin  = huge(vmin)
+        vmax  = -vmin
+        vmean = 0.0
+        vsdev = 0.0
+        do i = 1,n
+            if( .not. l_stats(i) ) cycle
+            cnt   = cnt + 1
+            vmin  = min(vmin,rstats(4,i))
+            vmax  = max(vmax,rstats(3,i))
+            vmean = vmean + rstats(1,i)
+            vsdev = vsdev + rstats(2,i)*rstats(2,i)
+        end do
         if( cnt > 0 )then
             vmean = vmean / real(cnt)
             vsdev = sqrt(vsdev / real(cnt))
@@ -825,9 +833,11 @@ contains
     subroutine post_process( self, img )
         class(ptcl_extractor), intent(in)    :: self
         class(image),          intent(inout) :: img
+        real(kind=c_float), pointer :: rmat(:,:,:)
         real :: sdev_noise
         if( self%l_neg ) call img%neg()
-        call img%subtr_backgr_ramp(self%particle_mask)
+        call img%get_rmat_ptr(rmat)
+        call subtr_backgr_ramp_kernel(rmat(:self%box,:self%box,1), self%particle_mask(:,:,1), self%bg_coords, self%bg_design)
         call img%norm_noise(self%particle_mask, sdev_noise)
     end subroutine post_process
 
@@ -1175,6 +1185,8 @@ contains
         endif
         if( allocated(self%hotpix_coords) ) deallocate(self%hotpix_coords)
         if( allocated(self%particle_mask) ) deallocate(self%particle_mask)
+        if( allocated(self%bg_coords)       ) deallocate(self%bg_coords)
+        self%bg_design = 0._dp
         call self%gain%kill
         call self%eer%kill
         self%l_dose_weighted = .false.

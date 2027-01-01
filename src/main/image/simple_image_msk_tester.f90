@@ -848,6 +848,8 @@ contains
         call test_morphology()
         call test_cc_bookkeeping()
         call test_cc_voxels()
+        call test_measure_ccs()
+        call test_erode_radius()
         call test_diameter_cc_3D()
         call test_holes_and_feret()
         call test_fill_holes_boundaries()
@@ -1113,6 +1115,99 @@ contains
         call assert_int(0, size(vox,2),                'get_cc_voxels: no labels, no voxels')
         call bimg%kill_bimg
     end subroutine test_cc_voxels
+
+    ! measure_ccs gives every component's size, centre and diameter of a label image of many irregular components,
+    ! some at the border, bit for bit as size_ccs, masscen_cc and diameter_cc give them one at a time; a 5x5 block
+    ! has its centre and the diameter 2*sqrt(8) pixels
+    subroutine test_measure_ccs()
+        integer, parameter   :: NX = 96, NY = 80
+        real,    parameter   :: SMPD = 4.0
+        integer, allocatable :: imat(:,:,:), sz(:), sizes(:)
+        real,    allocatable :: masscens(:,:), diams(:), r(:,:,:)
+        type(image)     :: noise
+        type(image_bin) :: bimg, ccimg
+        real            :: xy(2), diam
+        logical         :: l_same
+        integer         :: nccs, l, lab
+        write(*,'(A)') 'test_measure_ccs'
+        call set_fixed_seed(20261270)
+        call noise%new([NX,NY,1], SMPD, wthreads=.false.)
+        call noise%gauran(0., 1.)
+        r = noise%get_rmat()
+        allocate(imat(NX,NY,1), source=0)
+        where( r(:NX,:NY,:) > 0.8 ) imat = 1
+        imat(40:44, 30:34, 1) = 1 ! a 5x5 block, centre (42,32)
+        imat(39,29:35,1) = 0; imat(45,29:35,1) = 0; imat(39:45,29,1) = 0; imat(39:45,35,1) = 0 ! kept apart
+        call bimg%new_bimg([NX,NY,1], SMPD)
+        call bimg%set_imat(imat)
+        call bimg%find_ccs(ccimg)
+        call ccimg%get_nccs(nccs)
+        call ccimg%measure_ccs(nccs, sizes, masscens, diams)
+        sz = ccimg%size_ccs()
+        l_same = size(sizes) == nccs .and. nccs > 50
+        if( l_same ) l_same = all(sizes == sz)
+        do l = 1,nccs
+            call ccimg%masscen_cc(l, xy)
+            call ccimg%diameter_cc(l, diam)
+            l_same = l_same .and. all(masscens(:,l) == xy) .and. diams(l) == diam
+        enddo
+        call assert_true(l_same, 'measure_ccs: every component as size_ccs, masscen_cc and diameter_cc, bit for bit')
+        call ccimg%get_imat(imat)
+        lab = imat(42,32,1)
+        call assert_int(25, sizes(lab), 'measure_ccs: the block has 25 pixels')
+        call assert_real(42.0 - real(NX/2+1), masscens(1,lab), 1.0e-6, 'measure_ccs: the block''s x centre')
+        call assert_real(32.0 - real(NY/2+1), masscens(2,lab), 1.0e-6, 'measure_ccs: the block''s y centre')
+        call assert_real(2.0 * sqrt(8.0) * SMPD, diams(lab), 1.0e-4, 'measure_ccs: the block''s diameter')
+        call noise%kill
+        call bimg%kill_bimg
+        call ccimg%kill_bimg
+    end subroutine test_measure_ccs
+
+    ! erosion with a radius against its definition (the eight-neighbour rule, radius times) on random binary images of
+    ! two sizes, at radius 1 and 2; in 3D a 5x5x5 block eroded by one leaves its 3x3x3 core
+    subroutine test_erode_radius()
+        use simple_test_pick_fixture, only: erode_definition
+        integer, allocatable :: imat(:,:,:), expected(:,:)
+        real,    allocatable :: r(:,:,:)
+        type(image)     :: noise
+        type(image_bin) :: bimg
+        logical         :: l_same
+        integer         :: radius, isz, nx, ny
+        write(*,'(A)') 'test_erode_radius'
+        l_same = .true.
+        do isz = 1,2
+            nx = 40 + 13*isz
+            ny = 30 + 7*isz
+            call set_fixed_seed(20261272 + isz)
+            call noise%new([nx,ny,1], 1., wthreads=.false.)
+            call noise%gauran(0., 1.)
+            r = noise%get_rmat()
+            do radius = 1,2
+                allocate(imat(nx,ny,1), source=0)
+                where( r(:nx,:ny,:) > -0.8 ) imat = 1
+                expected = imat(:,:,1)
+                call erode_definition(expected, radius)
+                call bimg%new_bimg([nx,ny,1], 1.)
+                call bimg%set_imat(imat)
+                call bimg%erode(radius)
+                deallocate(imat)
+                call bimg%get_imat(imat)
+                l_same = l_same .and. all(imat(:,:,1) == expected)
+                deallocate(imat)
+            enddo
+            call noise%kill
+        enddo
+        call assert_true(l_same, 'erode: a radius is that many eight-neighbour erosions')
+        call bimg%new_bimg([10,10,10], 1.)
+        allocate(imat(10,10,10), source=0)
+        imat(3:7,3:7,3:7) = 1
+        call bimg%set_imat(imat)
+        call bimg%erode
+        call bimg%get_imat(imat)
+        call assert_int(27, sum(imat), 'erode: a 5x5x5 block keeps its 3x3x3 core')
+        call assert_true(all(imat(4:6,4:6,4:6) == 1), 'erode: the core is the block''s centre')
+        call bimg%kill_bimg
+    end subroutine test_erode_radius
 
     subroutine test_cc_bookkeeping()
         integer, parameter   :: BOX  = 48

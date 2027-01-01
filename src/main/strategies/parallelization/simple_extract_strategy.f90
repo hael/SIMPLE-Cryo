@@ -5,18 +5,20 @@
 !
 module simple_extract_strategy
 use simple_commanders_api
-use simple_parameters,   only: parameters
-use simple_cmdline,      only: cmdline
-use simple_qsys_env,     only: qsys_env
-use simple_sp_project,   only: sp_project
-use simple_imgarr_utils, only: dealloc_imgarr
-use simple_image,        only: window_inside
+use simple_parameters,         only: parameters
+use simple_cmdline,            only: cmdline
+use simple_qsys_env,           only: qsys_env
+use simple_sp_project,         only: sp_project
+use simple_imgarr_utils,       only: dealloc_imgarr
+use simple_image,              only: window_inside
+use simple_particle_extractor, only: ptcl_extractor
 implicit none
 
 public :: extract_strategy
 public :: extract_inmem_strategy
 public :: extract_distr_strategy
 public :: create_extract_strategy
+public :: run_pick_extract
 private
 
 #include "simple_local_flags.inc"
@@ -95,6 +97,29 @@ abstract interface
     end function endmsg_interface
 end interface
 
+! a run of extraction over a project's micrographs: the extractor, the windows' buffers, the stacks' box and sampling,
+! and the particles written so far
+type :: mic_extraction
+    private
+    type(ptcl_extractor)     :: extractor
+    type(image), allocatable :: imgs(:)     ! a micrograph's windows
+    type(image)              :: micrograph  ! a micrograph read from its file
+    type(string)             :: output_dir
+    integer                  :: ldim(3) = 0 ! the micrographs' size
+    integer                  :: stk_box     = 0, iptcl_glob = 0
+    real                     :: stk_smpd    = 0.
+    logical                  :: l_box_given = .false., l_native = .false., l_stk_known = .false.
+  contains
+    procedure :: new     => new_mic_extraction
+    procedure :: extract => extract_mic
+    procedure :: kill    => kill_mic_extraction
+end type mic_extraction
+
+! a micrograph's picks as its picker wrote them: x, y, box, box a column
+type :: mic_picks
+    integer, allocatable :: boxes(:,:)
+end type mic_picks
+
 contains
 
     ! --------------------------------------------------------------------
@@ -148,34 +173,22 @@ contains
     end subroutine inmem_initialize
 
     subroutine inmem_execute(self, params, cline)
-        use simple_ctf_estimate_fit,   only: ctf_estimate_fit
-        use simple_particle_extractor, only: ptcl_extractor
         class(extract_inmem_strategy), intent(inout) :: self
         type(parameters),              intent(inout) :: params
         class(cmdline),                intent(inout) :: cline
-        type(image), allocatable :: imgs(:)
-        real,        allocatable :: boxdata(:,:)
-        integer,     allocatable :: ptcl_inds(:)
-        logical,     allocatable :: oris_mask(:), mics_mask(:)
-        type(ptcl_extractor)    :: extractor
+        real,    allocatable :: boxdata(:,:)
+        logical, allocatable :: mics_mask(:)
+        type(mic_extraction)    :: extraction
         type(sp_project)        :: spproj_in, spproj
         type(nrtxtfile)         :: boxfile
-        type(image)             :: micrograph, micrograph_pad
         type(oris)              :: os_mic
         type(ori)               :: o_mic, o_tmp
-        type(ctfparams)         :: ctfparms
-        type(ctf_estimate_fit)  :: ctffit
-        type(stack_io)          :: stkio_w
-        type(string)            :: output_dir, mic_name, imgkind
-        type(string)            :: stack, boxfile_name, box_fname, ctfdoc, ext
-        real                    :: ptcl_pos(2), stk_mean,stk_sdev,stk_max,stk_min,dfx,dfy,prog
+        type(string)            :: output_dir, mic_name, imgkind, boxfile_name, box_fname
+        real                    :: prog
         integer                 :: ldim(3), lfoo(3), fromto(2)
-        integer                 :: nframes, imic, iptcl, nptcls,nmics,nmics_here,box, i, iptcl_g
-        integer                 :: cnt, nmics_tot, ifoo, state, iptcl_glob, nptcls2extract, stk_box
-        real                    :: stk_smpd
-        logical                 :: l_ctfpatch, l_gid_present, l_ogid_present, prog_write, l_native, l_stk_known
-        integer(timer_int_kind) :: t_mic, t
-        real(dp)                :: rt_boxes, rt_buffers, rt_read, rt_windows, rt_write, rt_rows
+        integer                 :: nframes, imic, iptcl, nptcls, nmics, nmics_here, cnt, nmics_tot, ifoo, state
+        logical                 :: prog_write
+        integer(timer_int_kind) :: t_mic
         ! init
         output_dir = PATH_HERE
         fromto(:)  = [params%fromp, params%top]
@@ -274,15 +287,7 @@ contains
                 write(logfhandle,*) 'box: ', params%box
                 THROW_HARD('odd box not supported, working grids are even: give an even box=; exec_extract')
             endif
-            call micrograph%new([ldim(1),ldim(2),1], params%smpd)
-            if( trim(params%extractfrommov).ne.'yes' ) call extractor%init_mic(params%box, (params%pcontrast .eq. 'black'))
-            ! The box and the sampling of the particles that are written: the box given on the micrograph's grid
-            ! and the project's sampling, or what the extractor delivers at the movie's native sampling
-            l_native    = trim(params%mov_sampling).eq.'native'
-            l_stk_known = .not. l_native
-            stk_box     = params%box
-            stk_smpd    = params%smpd
-            iptcl_glob = 0
+            call extraction%new(params, output_dir, ldim, cline%defined('box'))
             prog = 0.0
             do imic = 1,nmics_here
                 if( .not.mics_mask(imic) )then
@@ -290,7 +295,7 @@ contains
                     call spproj%os_mic%set_state(imic,     0)
                     cycle
                 endif
-                if( L_BENCH_GLOB ) t_mic = tic()
+                t_mic = tic()
                 call spproj%os_mic%get_ori(imic, o_mic)
                 boxfile_name = o_mic%get_str('boxfile')
                 nptcls = 0
@@ -300,152 +305,14 @@ contains
                 endif
                 if( nptcls == 0 ) cycle
                 call progress(imic,nmics_tot)
-                if(allocated(oris_mask))deallocate(oris_mask)
-                allocate(oris_mask(nptcls), source=.false.)
                 if(allocated(boxdata))deallocate(boxdata)
                 allocate( boxdata(boxfile%get_nrecs_per_line(),nptcls))
                 do iptcl=1,nptcls
                     call boxfile%readNextDataLine(boxdata(:,iptcl))
-                    box = nint(boxdata(3,iptcl))
-                    if( nint(boxdata(3,iptcl)) /= nint(boxdata(4,iptcl)) )then
-                        THROW_HARD('only square windows allowed; exec_extract')
-                    endif
-                    if( box /= params%box ) boxdata(1:2,iptcl) = boxdata(1:2,iptcl) - real(params%box-box)/2.
-                    if( .not.cline%defined('box') .and. nint(boxdata(3,iptcl)) /= params%box )then
-                        write(logfhandle,*) 'box_current: ', nint(boxdata(3,iptcl)), 'box in params: ', params%box
-                        THROW_HARD('inconsistent box sizes in box files; exec_extract')
-                    endif
-                    oris_mask(iptcl) = (trim(params%outside).eq.'yes') .or. window_inside(ldim, nint(boxdata(1:2,iptcl)), params%box)
                 end do
-                nptcls2extract = count(oris_mask)
-                call spproj%os_mic%set(imic, 'nptcls', nptcls2extract)
-                if( nptcls2extract == 0 )then
-                    mics_mask(imic) = .false.
-                    cycle
-                endif
-                if(allocated(ptcl_inds))deallocate(ptcl_inds)
-                allocate(ptcl_inds(nptcls2extract), source=0)
-                cnt = 0
-                do iptcl=1,nptcls
-                    if( oris_mask(iptcl) )then
-                        cnt = cnt + 1
-                        ptcl_inds(cnt) = iptcl
-                    endif
-                enddo
-                ctfparms      = o_mic%get_ctfvars()
-                ctfparms%smpd = params%smpd
-                if( o_mic%isthere('dfx') )then
-                    if( .not.o_mic%isthere('cs') .or. .not.o_mic%isthere('kv') .or. .not.o_mic%isthere('fraca') )then
-                        THROW_HARD('input lacks at least cs, kv or fraca; exec_extract')
-                    endif
-                endif
-                call o_mic%getter('intg', mic_name)
-                ext   = fname2ext(basename(mic_name))
-                stack = output_dir//EXTRACT_STK_FBODY//get_fbody(basename(mic_name), ext)//STK_EXT
-                if( L_BENCH_GLOB )then
-                    rt_boxes = toc(t_mic)
-                    t = tic()
-                endif
-                if( .not. l_native ) call prepimgbatch(nptcls2extract)
-                if( L_BENCH_GLOB )then
-                    rt_buffers = toc(t)
-                    rt_read    = 0._dp
-                    t = tic()
-                endif
-                if( trim(params%extractfrommov).eq.'yes' )then
-                    if( trim(params%ctf).eq.'flip' .and. o_mic%isthere('dfx') )then
-                        THROW_HARD('extractfrommov=yes does not support ctf=flip')
-                    endif
-                    call extractor%init_mov(o_mic, params)
-                    if( l_native )then
-                        if( .not. extractor%from_mov() ) THROW_HARD('mov_sampling=native needs the motion model of every micrograph; exec_extract')
-                        if( l_stk_known )then
-                            if( extractor%get_box() /= stk_box .or. abs(extractor%get_smpd() - stk_smpd) > 1.e-6*stk_smpd )then
-                                THROW_HARD('mov_sampling=native needs movies of one native sampling and scale; exec_extract')
-                            endif
-                        endif
-                        stk_box     = extractor%get_box()
-                        stk_smpd    = extractor%get_smpd()
-                        l_stk_known = .true.
-                        call prepimgbatch(nptcls2extract)
-                    endif
-                endif
-                if( extractor%from_mov() )then
-                    call extractor%extract_particles(ptcl_inds, nint(boxdata), imgs, stk_min,stk_max,stk_mean,stk_sdev)
-                else
-                    call micrograph%read(mic_name, 1)
-                    if( trim(params%backgr_subtr).eq.'yes') call micrograph%subtract_background(HP_BACKGR_SUBTR)
-                    if( L_BENCH_GLOB )then
-                        rt_read = toc(t)
-                        t = tic()
-                    endif
-                    call extractor%extract_particles_from_mic(micrograph, ptcl_inds, nint(boxdata), imgs,&
-                        &stk_min,stk_max,stk_mean,stk_sdev)
-                endif
-                if( L_BENCH_GLOB )then
-                    rt_windows = toc(t)
-                    t = tic()
-                endif
-                ctfparms%smpd = stk_smpd
-                call stkio_w%open(stack, stk_smpd, 'write', box=stk_box, wfloat16=trim(params%wfloat16).eq.'yes')
-                do i = 1,nptcls2extract
-                    call stkio_w%write(i, imgs(i))
-                enddo
-                call stkio_w%close
-                call imgs(1)%update_header_stats(stack, [stk_min, stk_max, stk_mean, stk_sdev])
-                if( L_BENCH_GLOB )then
-                    rt_write = toc(t)
-                    t = tic()
-                endif
-                call spproj%add_stk(stack, ctfparms)
-                l_ctfpatch = .false.
-                if( o_mic%isthere('ctfdoc') )then
-                    ctfdoc = o_mic%get_str('ctfdoc')
-                    if( file_exists(ctfdoc) )then
-                        call ctffit%read_doc(ctfdoc)
-                        l_ctfpatch = .true.
-                    endif
-                endif
-                l_ogid_present = o_mic%isthere('ogid')
-                l_gid_present  = o_mic%isthere('gid')
-                !$omp parallel do schedule(static) default(shared) proc_bind(close)&
-                !$omp private(i,iptcl,iptcl_g,ptcl_pos,dfx,dfy)
-                do i = 1,nptcls2extract
-                    iptcl    = ptcl_inds(i)
-                    iptcl_g  = iptcl_glob + i
-                    ptcl_pos = boxdata(1:2,iptcl)
-                    ! index in physical stack
-                    call spproj%os_ptcl2D%set(iptcl_g, 'indstk', i)
-                    call spproj%os_ptcl3D%set(iptcl_g, 'indstk', i)
-                    ! picking position: on the micrograph's grid, the corner that with half the written box gives the centre
-                    call spproj%set_boxcoords(iptcl_g, nint(ptcl_pos) + (params%box - stk_box)/2)
-                    ! CTF parameters
-                    if( l_ctfpatch )then
-                        ptcl_pos = ptcl_pos+1.+real(params%box/2)
-                        call ctffit%pix2polyvals(ptcl_pos(1),ptcl_pos(2), dfx,dfy)
-                        call spproj%os_ptcl2D%set_dfx(iptcl_g,dfx)
-                        call spproj%os_ptcl2D%set_dfy(iptcl_g,dfy)
-                        call spproj%os_ptcl3D%set_dfx(iptcl_g,dfx)
-                        call spproj%os_ptcl3D%set_dfy(iptcl_g,dfy)
-                    endif
-                    ! optical group
-                    if( l_ogid_present )then
-                        call spproj%os_ptcl2D%set(iptcl_g,'ogid',o_mic%get('ogid'))
-                        call spproj%os_ptcl3D%set(iptcl_g,'ogid',o_mic%get('ogid'))
-                    endif
-                    if( l_gid_present )then
-                        call spproj%os_ptcl2D%set(iptcl_g,'gid',o_mic%get('gid'))
-                        call spproj%os_ptcl3D%set(iptcl_g,'gid',o_mic%get('gid'))
-                    endif
-                end do
-                !$omp end parallel do
-                iptcl_glob = iptcl_glob + nptcls2extract
                 call boxfile%kill
-                call ctffit%kill
-                if( L_BENCH_GLOB )then
-                    rt_rows = toc(t)
-                    call write_bench
-                endif
+                call extraction%extract(params, spproj, imic, boxdata, t_mic, mics_mask(imic))
+                if( .not. mics_mask(imic) ) cycle
                 if(prog_write) then
                     if( (real(imic) / real(nmics_here)) > prog + 0.05 ) then
                         prog = real(imic) / real(nmics_here)
@@ -453,38 +320,235 @@ contains
                     endif
                 endif
             enddo
-            call dealloc_imgarr(imgs)
         endif
-        if( trim(params%stream).eq.'yes' )then
-            nmics = count(mics_mask)
-            if( nmics == 0 )then
-                call spproj%os_mic%kill
-                call spproj%os_stk%kill
-                call spproj%os_ptcl2D%kill
-                call spproj%os_ptcl3D%kill
-            else
-                if( nmics < nmics_here )then
-                    call os_mic%new(nmics, is_ptcl=.false.)
-                    cnt = 0
-                    do imic = 1, nmics_here
-                        if( mics_mask(imic) )then
-                            cnt = cnt+1
-                            call os_mic%transfer_ori(cnt, spproj%os_mic, imic)
-                        endif
-                    enddo
-                    spproj%os_mic = os_mic
-                endif
-            endif
-        endif
+        if( trim(params%stream).eq.'yes' ) call keep_extracted_mics(spproj, mics_mask)
         call spproj%write(params%projfile)
         ! cleanup resources (kept here; finalize_run only reports job finished)
-        call extractor%kill
-        call micrograph%kill
-        call micrograph_pad%kill
+        call extraction%kill
         call o_mic%kill
         call o_tmp%kill
         call os_mic%kill
         call spproj%kill
+    end subroutine inmem_execute
+
+    ! the stream's job project keeps the micrographs extracted from, and no stack or particle when there is none
+    subroutine keep_extracted_mics( spproj, mics_mask )
+        type(sp_project), intent(inout) :: spproj
+        logical,          intent(in)    :: mics_mask(:)
+        type(oris) :: os_mic
+        integer    :: nmics, cnt, imic
+        nmics = count(mics_mask)
+        if( nmics == 0 )then
+            call spproj%os_mic%kill
+            call spproj%os_stk%kill
+            call spproj%os_ptcl2D%kill
+            call spproj%os_ptcl3D%kill
+        else
+            if( nmics < size(mics_mask) )then
+                call os_mic%new(nmics, is_ptcl=.false.)
+                cnt = 0
+                do imic = 1, size(mics_mask)
+                    if( mics_mask(imic) )then
+                        cnt = cnt+1
+                        call os_mic%transfer_ori(cnt, spproj%os_mic, imic)
+                    endif
+                enddo
+                spproj%os_mic = os_mic
+            endif
+        endif
+        call os_mic%kill
+    end subroutine keep_extracted_mics
+
+    ! a run of extraction at params%box into output_dir from micrographs of size ldim; l_box_given: the box given on
+    ! the command line, not taken from the box files
+    subroutine new_mic_extraction( self, params, output_dir, ldim, l_box_given )
+        class(mic_extraction), intent(inout) :: self
+        type(parameters),      intent(in)    :: params
+        class(string),         intent(in)    :: output_dir
+        integer,               intent(in)    :: ldim(3)
+        logical,               intent(in)    :: l_box_given
+        call self%kill
+        self%output_dir  = output_dir
+        self%ldim        = ldim
+        self%l_box_given = l_box_given
+        call self%micrograph%new([ldim(1),ldim(2),1], params%smpd)
+        if( trim(params%extractfrommov).ne.'yes' ) call self%extractor%init_mic(params%box, (params%pcontrast .eq. 'black'))
+        ! The box and the sampling of the particles that are written: the box given on the micrograph's grid
+        ! and the project's sampling, or what the extractor delivers at the movie's native sampling
+        self%l_native    = trim(params%mov_sampling).eq.'native'
+        self%l_stk_known = .not. self%l_native
+        self%stk_box     = params%box
+        self%stk_smpd    = params%smpd
+        self%iptcl_glob  = 0
+    end subroutine new_mic_extraction
+
+    ! micrograph imic of spproj with its boxes (boxdata: x, y, box, box, ... a column a particle, the corners on the
+    ! micrograph's grid): the windows inside the micrograph cut from its file, normalised and written as its stack, its
+    ! particle count set and its particles' rows added; l_extracted .false. when no window lies inside. t_mic: the
+    ! clock at the start of the micrograph's record
+    subroutine extract_mic( self, params, spproj, imic, boxdata, t_mic, l_extracted )
+        use simple_ctf_estimate_fit, only: ctf_estimate_fit
+        class(mic_extraction),   intent(inout) :: self
+        type(parameters),        intent(inout) :: params
+        type(sp_project),        intent(inout) :: spproj
+        integer,                 intent(in)    :: imic
+        real,                    intent(inout) :: boxdata(:,:)
+        integer(timer_int_kind), intent(in)    :: t_mic
+        logical,                 intent(out)   :: l_extracted
+        integer, allocatable :: ptcl_inds(:)
+        logical, allocatable :: oris_mask(:)
+        type(ori)               :: o_mic
+        type(ctfparams)         :: ctfparms
+        type(ctf_estimate_fit)  :: ctffit
+        type(stack_io)          :: stkio_w
+        type(string)            :: mic_name, stack, ctfdoc, ext
+        real                    :: ptcl_pos(2), stk_mean, stk_sdev, stk_max, stk_min, dfx, dfy
+        integer                 :: nptcls, nptcls2extract, iptcl, iptcl_g, box, cnt, i
+        logical                 :: l_ctfpatch, l_gid_present, l_ogid_present
+        integer(timer_int_kind) :: t
+        real(dp)                :: rt_boxes, rt_buffers, rt_read, rt_windows, rt_write, rt_rows
+        l_extracted = .false.
+        call spproj%os_mic%get_ori(imic, o_mic)
+        nptcls = size(boxdata,2)
+        allocate(oris_mask(nptcls), source=.false.)
+        do iptcl=1,nptcls
+            box = nint(boxdata(3,iptcl))
+            if( nint(boxdata(3,iptcl)) /= nint(boxdata(4,iptcl)) )then
+                THROW_HARD('only square windows allowed; exec_extract')
+            endif
+            if( box /= params%box ) boxdata(1:2,iptcl) = boxdata(1:2,iptcl) - real(params%box-box)/2.
+            if( .not. self%l_box_given .and. nint(boxdata(3,iptcl)) /= params%box )then
+                write(logfhandle,*) 'box_current: ', nint(boxdata(3,iptcl)), 'box in params: ', params%box
+                THROW_HARD('inconsistent box sizes in box files; exec_extract')
+            endif
+            oris_mask(iptcl) = (trim(params%outside).eq.'yes') .or. window_inside(self%ldim, nint(boxdata(1:2,iptcl)), params%box)
+        end do
+        nptcls2extract = count(oris_mask)
+        call spproj%os_mic%set(imic, 'nptcls', nptcls2extract)
+        if( nptcls2extract == 0 ) return
+        allocate(ptcl_inds(nptcls2extract), source=0)
+        cnt = 0
+        do iptcl=1,nptcls
+            if( oris_mask(iptcl) )then
+                cnt = cnt + 1
+                ptcl_inds(cnt) = iptcl
+            endif
+        enddo
+        ctfparms      = o_mic%get_ctfvars()
+        ctfparms%smpd = params%smpd
+        if( o_mic%isthere('dfx') )then
+            if( .not.o_mic%isthere('cs') .or. .not.o_mic%isthere('kv') .or. .not.o_mic%isthere('fraca') )then
+                THROW_HARD('input lacks at least cs, kv or fraca; exec_extract')
+            endif
+        endif
+        call o_mic%getter('intg', mic_name)
+        ext   = fname2ext(basename(mic_name))
+        stack = self%output_dir//EXTRACT_STK_FBODY//get_fbody(basename(mic_name), ext)//STK_EXT
+        if( L_BENCH_GLOB )then
+            rt_boxes = toc(t_mic)
+            t = tic()
+        endif
+        if( .not. self%l_native ) call prepimgbatch(nptcls2extract)
+        if( L_BENCH_GLOB )then
+            rt_buffers = toc(t)
+            rt_read    = 0._dp
+            t = tic()
+        endif
+        if( trim(params%extractfrommov).eq.'yes' )then
+            if( trim(params%ctf).eq.'flip' .and. o_mic%isthere('dfx') )then
+                THROW_HARD('extractfrommov=yes does not support ctf=flip')
+            endif
+            call self%extractor%init_mov(o_mic, params)
+            if( self%l_native )then
+                if( .not. self%extractor%from_mov() ) THROW_HARD('mov_sampling=native needs the motion model of every micrograph; exec_extract')
+                if( self%l_stk_known )then
+                    if( self%extractor%get_box() /= self%stk_box .or. abs(self%extractor%get_smpd() - self%stk_smpd) > 1.e-6*self%stk_smpd )then
+                        THROW_HARD('mov_sampling=native needs movies of one native sampling and scale; exec_extract')
+                    endif
+                endif
+                self%stk_box     = self%extractor%get_box()
+                self%stk_smpd    = self%extractor%get_smpd()
+                self%l_stk_known = .true.
+                call prepimgbatch(nptcls2extract)
+            endif
+        endif
+        if( self%extractor%from_mov() )then
+            call self%extractor%extract_particles(ptcl_inds, nint(boxdata), self%imgs, stk_min,stk_max,stk_mean,stk_sdev)
+        else
+            call self%micrograph%read(mic_name, 1)
+            if( trim(params%backgr_subtr).eq.'yes') call self%micrograph%subtract_background(HP_BACKGR_SUBTR)
+            if( L_BENCH_GLOB )then
+                rt_read = toc(t)
+                t = tic()
+            endif
+            call self%extractor%extract_particles_from_mic(self%micrograph, ptcl_inds, nint(boxdata), self%imgs,&
+                &stk_min,stk_max,stk_mean,stk_sdev)
+        endif
+        if( L_BENCH_GLOB )then
+            rt_windows = toc(t)
+            t = tic()
+        endif
+        ctfparms%smpd = self%stk_smpd
+        call stkio_w%open(stack, self%stk_smpd, 'write', box=self%stk_box, wfloat16=trim(params%wfloat16).eq.'yes')
+        do i = 1,nptcls2extract
+            call stkio_w%write(i, self%imgs(i))
+        enddo
+        call stkio_w%close
+        call self%imgs(1)%update_header_stats(stack, [stk_min, stk_max, stk_mean, stk_sdev])
+        if( L_BENCH_GLOB )then
+            rt_write = toc(t)
+            t = tic()
+        endif
+        call spproj%add_stk(stack, ctfparms)
+        l_ctfpatch = .false.
+        if( o_mic%isthere('ctfdoc') )then
+            ctfdoc = o_mic%get_str('ctfdoc')
+            if( file_exists(ctfdoc) )then
+                call ctffit%read_doc(ctfdoc)
+                l_ctfpatch = .true.
+            endif
+        endif
+        l_ogid_present = o_mic%isthere('ogid')
+        l_gid_present  = o_mic%isthere('gid')
+        !$omp parallel do schedule(static) default(shared) proc_bind(close)&
+        !$omp private(i,iptcl,iptcl_g,ptcl_pos,dfx,dfy)
+        do i = 1,nptcls2extract
+            iptcl    = ptcl_inds(i)
+            iptcl_g  = self%iptcl_glob + i
+            ptcl_pos = boxdata(1:2,iptcl)
+            ! index in physical stack
+            call spproj%os_ptcl2D%set(iptcl_g, 'indstk', i)
+            call spproj%os_ptcl3D%set(iptcl_g, 'indstk', i)
+            ! picking position: on the micrograph's grid, the corner that with half the written box gives the centre
+            call spproj%set_boxcoords(iptcl_g, nint(ptcl_pos) + (params%box - self%stk_box)/2)
+            ! CTF parameters
+            if( l_ctfpatch )then
+                ptcl_pos = ptcl_pos+1.+real(params%box/2)
+                call ctffit%pix2polyvals(ptcl_pos(1),ptcl_pos(2), dfx,dfy)
+                call spproj%os_ptcl2D%set_dfx(iptcl_g,dfx)
+                call spproj%os_ptcl2D%set_dfy(iptcl_g,dfy)
+                call spproj%os_ptcl3D%set_dfx(iptcl_g,dfx)
+                call spproj%os_ptcl3D%set_dfy(iptcl_g,dfy)
+            endif
+            ! optical group
+            if( l_ogid_present )then
+                call spproj%os_ptcl2D%set(iptcl_g,'ogid',o_mic%get('ogid'))
+                call spproj%os_ptcl3D%set(iptcl_g,'ogid',o_mic%get('ogid'))
+            endif
+            if( l_gid_present )then
+                call spproj%os_ptcl2D%set(iptcl_g,'gid',o_mic%get('gid'))
+                call spproj%os_ptcl3D%set(iptcl_g,'gid',o_mic%get('gid'))
+            endif
+        end do
+        !$omp end parallel do
+        self%iptcl_glob = self%iptcl_glob + nptcls2extract
+        call ctffit%kill
+        if( L_BENCH_GLOB )then
+            rt_rows = toc(t)
+            call write_bench
+        endif
+        call o_mic%kill
+        l_extracted = .true.
 
     contains
 
@@ -499,10 +563,10 @@ contains
             call open_bench_report(fnr, 'EXTRACT', part=params%part, numlen=params%numlen)
             write(fnr,'(a)') '*** BENCHMARK CONTEXT ***'
             write(fnr,'(a,a)')       PREFIX//' micrograph                  : ', fname%to_char()
-            write(fnr,'(a,i0,a,i0)') PREFIX//' micrograph size             : ', ldim(1), ' x ', ldim(2)
-            write(fnr,'(a,i0)')      PREFIX//' box                         : ', stk_box
+            write(fnr,'(a,i0,a,i0)') PREFIX//' micrograph size             : ', self%ldim(1), ' x ', self%ldim(2)
+            write(fnr,'(a,i0)')      PREFIX//' box                         : ', self%stk_box
             write(fnr,'(a,i0)')      PREFIX//' particles                   : ', nptcls2extract
-            write(fnr,'(a,l1)')      PREFIX//' from movie                  : ', extractor%from_mov()
+            write(fnr,'(a,l1)')      PREFIX//' from movie                  : ', self%extractor%from_mov()
             call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** TIMINGS (s) ***'
@@ -513,8 +577,8 @@ contains
             write(fnr,'(a,1x,f0.3)') PREFIX//' stack writing               :', rt_write
             write(fnr,'(a,1x,f0.3)') PREFIX//' project rows                :', rt_rows
             call write_bench_total(fnr, PREFIX, rt_boxes + rt_buffers + rt_read + rt_windows + rt_write + rt_rows, rt_tot)
-            if( .not. extractor%from_mov() )then
-                ts = extractor%get_mic_seconds()
+            if( .not. self%extractor%from_mov() )then
+                ts = self%extractor%get_mic_seconds()
                 write(fnr,'(a)') ''
                 write(fnr,'(a)') '*** THREAD-SECONDS (summed over threads; not wall time) ***'
                 call write_bench_team(fnr, PREFIX//' windows and normalisation', sum(ts), rt_windows, nthr_glob)
@@ -529,23 +593,190 @@ contains
             integer :: i
             logical :: doprep
             doprep = .false.
-            if( .not. allocated(imgs) )then
+            if( .not. allocated(self%imgs) )then
                 doprep = .true.
             else
-                if( batchsz > size(imgs) ) doprep = .true.
-                if( doprep ) call dealloc_imgarr(imgs)
+                if( batchsz > size(self%imgs) ) doprep = .true.
+                if( doprep ) call dealloc_imgarr(self%imgs)
             endif
             if( doprep )then
-                allocate(imgs(batchsz))
+                allocate(self%imgs(batchsz))
                 !$omp parallel do default(shared) private(i) schedule(static) proc_bind(close)
                 do i = 1,batchsz
-                    call imgs(i)%new([stk_box, stk_box, 1], stk_smpd, wthreads=.false.)
+                    call self%imgs(i)%new([self%stk_box, self%stk_box, 1], self%stk_smpd, wthreads=.false.)
                 end do
                 !$omp end parallel do
             endif
         end subroutine prepimgbatch
 
-    end subroutine inmem_execute
+    end subroutine extract_mic
+
+    subroutine kill_mic_extraction( self )
+        class(mic_extraction), intent(inout) :: self
+        if( allocated(self%imgs) ) call dealloc_imgarr(self%imgs)
+        call self%extractor%kill
+        call self%micrograph%kill
+        call self%output_dir%kill
+        self%ldim        = 0
+        self%stk_box     = 0
+        self%iptcl_glob  = 0
+        self%stk_smpd    = 0.
+        self%l_box_given = .false.
+        self%l_native    = .false.
+        self%l_stk_known = .false.
+    end subroutine kill_mic_extraction
+
+    ! The stream's pick-and-extract job on its own project (pick_extract_set), its parameters made from cline
+    subroutine run_pick_extract( cline )
+        use simple_gui_communicator, only: gui_communicator
+        class(cmdline), intent(inout) :: cline
+        type(parameters)       :: params
+        type(gui_communicator) :: gui_comm
+        call params%new(cline)
+        call pick_extract_exec(params, cline)
+        if( trim(params%extract).eq.'yes' )then
+            call gui_comm%new(params)
+            call gui_comm%add_metadata(params%projfile, oritype='ptcl')
+            call gui_comm%kill()
+        endif
+        call qsys_declare_part_finished(params, string('simple_commanders_pick :: exec_pick_extract'))
+        call simple_end('**** SIMPLE_PICK_EXTRACT NORMAL STOP ****')
+    end subroutine run_pick_extract
+
+    ! The micrographs fromp..top of the job's project picked, each from its file, and their picks held; then, with
+    ! extract=yes, each micrograph's windows cut at its picks; the project updated in place and written once
+    subroutine pick_extract_exec( params, cline )
+        use simple_picker_iter, only: picker_iter
+        type(parameters), intent(inout) :: params
+        class(cmdline),   intent(inout) :: cline
+        type(mic_picks), allocatable :: picks(:)
+        real,            allocatable :: boxdata(:,:)
+        logical,         allocatable :: mics_mask(:)
+        type(picker_iter)       :: piter
+        type(mic_extraction)    :: extraction
+        type(sp_project)        :: spproj
+        type(oris)              :: os_mic
+        type(ori)               :: o_mic
+        type(string)            :: micname, output_dir_picker, output_dir_extract, boxfile, thumb_den, imgkind
+        integer                 :: fromto(2), imic, ntot, state, nvalid, i, nptcls, ldim(3), nframes
+        logical                 :: l_extract, l_made
+        integer(timer_int_kind) :: t_mic
+        l_extract = trim(params%extract).eq.'yes'
+        call spproj%read(params%projfile)
+        if( spproj%get_nintgs() == 0 ) THROW_HARD('no micrograph to process!')
+        params%smpd = spproj%os_mic%get(1,'smpd')
+        call cline%set('smpd',params%smpd)
+        ! output directories
+        output_dir_picker = DIR_PICKER
+        if( l_extract ) output_dir_extract = DIR_EXTRACT
+        if( cline%defined('dir') )then
+            output_dir_picker = filepath(params%dir,output_dir_picker)//'/'
+            if( l_extract ) output_dir_extract = filepath(params%dir,output_dir_extract)//'/'
+        endif
+        call simple_mkdir(output_dir_picker)
+        if( l_extract ) call simple_mkdir(output_dir_extract)
+        ! picker specs
+        select case(trim(params%picker))
+            case('new')
+                if( .not. cline%defined('pickrefs') .and. .not. cline%defined('moldiam') )then
+                    THROW_HARD('MOLDIAM required for picker=new')
+                endif
+            case('segdiam')
+                if( .not.cline%defined('moldiam_max') )then
+                    THROW_WARN('MOLDIAM_MAX not set on command line, falling back on default value: '//int2str(int(params%moldiam_max))//' A')
+                endif
+            case DEFAULT
+                THROW_HARD('Unsupported PICKER: '//trim(params%picker))
+        end select
+        ! range
+        fromto(:) = 1
+        if( cline%defined('fromp') .and. cline%defined('top') )then
+            fromto(:) = [params%fromp, params%top]
+        endif
+        ntot   = fromto(2) - fromto(1) + 1
+        if( l_extract )then
+            if( spproj%os_mic%get_noris() /= ntot ) THROW_HARD('Incompatible # of integrated micrograph to process!')
+        endif
+        ! the picks
+        nvalid = 0
+        allocate(picks(fromto(1):fromto(2)))
+        do imic = fromto(1),fromto(2)
+            call spproj%os_mic%get_ori(imic, o_mic)
+            state = 1
+            if( o_mic%isthere('state') ) state = o_mic%get_state()
+            if( state == 0 ) cycle
+            if( .not.o_mic%isthere('intg')   )cycle
+            call o_mic%getter('intg', micname)
+            if( .not.file_exists(micname)) cycle
+            params%lp = max(params%fny, params%lp_pick)
+            call piter%iterate(params, cline, params%smpd, micname, output_dir_picker, boxfile, thumb_den, nptcls,&
+                &boxes=picks(imic)%boxes)
+            call o_mic%set('nptcls', nptcls)
+            if( nptcls > 0 )then
+                call o_mic%set('boxfile', boxfile)
+                call o_mic%set('thumb_den', thumb_den)
+            else
+                call o_mic%set_state(0)
+            endif
+            call spproj%os_mic%set_ori(imic, o_mic)
+            nvalid = nvalid+1
+        enddo
+        if( l_extract )then
+            ! the windows at the picks held, the box box_extract or box if given, else the first picks'
+            if( cline%defined('box_extract') ) params%box = params%box_extract
+            allocate(mics_mask(fromto(1):fromto(2)), source=.false.)
+            l_made = .false.
+            do imic = fromto(1),fromto(2)
+                if( .not. allocated(picks(imic)%boxes) ) cycle
+                if( size(picks(imic)%boxes, 2) == 0 ) cycle
+                call spproj%os_mic%get_ori(imic, o_mic)
+                if( .not. o_mic%isthere('imgkind') ) cycle
+                call o_mic%getter('imgkind', imgkind)
+                if( imgkind.ne.'mic' ) cycle
+                call o_mic%getter('intg', micname)
+                call find_ldim_nptcls(micname, ldim, nframes)
+                if( nframes > 1 ) THROW_HARD('multi-frame extraction not supported; exec_pick_extract')
+                if( .not. l_made )then
+                    if( params%box == 0 ) params%box = picks(imic)%boxes(3,1)
+                    if( mod(params%box,2) /= 0 )then
+                        write(logfhandle,*) 'box: ', params%box
+                        THROW_HARD('odd box not supported, working grids are even: give an even box=; exec_pick_extract')
+                    endif
+                    call extraction%new(params, output_dir_extract, ldim,&
+                        &cline%defined('box_extract') .or. cline%defined('box'))
+                    l_made = .true.
+                endif
+                t_mic = tic()
+                call progress(imic, ntot)
+                boxdata = real(picks(imic)%boxes)
+                call extraction%extract(params, spproj, imic, boxdata, t_mic, mics_mask(imic))
+            enddo
+            call keep_extracted_mics(spproj, mics_mask)
+            call spproj%write(params%projfile)
+        else
+            if( ntot > 1 )then
+                ! purging state=0 and nptcls=0 mics such that all mics (nmics>1)
+                ! can be assumed valid
+                call os_mic%new(nvalid, is_ptcl=.false.)
+                i = 0
+                do imic = fromto(1),fromto(2)
+                    state  = spproj%os_mic%get_state(imic)
+                    nptcls = spproj%os_mic%get_int(imic,'nptcls')
+                    if( (state == 1) .and. (nptcls > 0) )then
+                        i = i+1
+                        call os_mic%transfer_ori(i, spproj%os_mic, imic)
+                    endif
+                enddo
+                spproj%os_mic = os_mic
+                call os_mic%kill
+            endif
+            call spproj%write_segment_inside(params%oritype, params%projfile)
+        endif
+        call extraction%kill
+        call o_mic%kill
+        call piter%kill
+        call spproj%kill
+    end subroutine pick_extract_exec
 
     subroutine inmem_finalize_run(self, params, cline)
         class(extract_inmem_strategy), intent(inout) :: self

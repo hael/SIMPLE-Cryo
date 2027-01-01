@@ -522,7 +522,7 @@ contains
         class(stream_stage_refpick), intent(inout) :: self
         class(string),               intent(in)    :: upstream_fname
         integer,                     intent(out)   :: nselected
-        character(len=*), parameter :: PICK_PREP_KEYS(4) = [character(len=8) :: 'mic_den', 'mic_topo', 'mic_bin', 'mic_diam']
+        character(len=*), parameter :: PICK_PREP_KEYS(3) = [character(len=8) :: 'mic_den', 'mic_bin', 'mic_diam']
         type(sp_project) :: upstream, set_proj
         integer          :: imic, cnt, ikey
         call upstream%read_segment('mic', upstream_fname)

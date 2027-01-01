@@ -33,6 +33,7 @@ contains
         call test_saved_sizes_replayed()
         call test_frame_weights_of_the_field()
         call test_unreadable_model_stops()
+        call test_mic_windows_team()
         logfhandle = saved_log
         close(scratch_log)
     end subroutine run_all_particle_extractor_tests
@@ -1141,5 +1142,47 @@ contains
             call assert_true(any(.not.mask), 'micrograph normalization mask leaves background pixels')
         endif
     end subroutine assert_micrograph_state
+
+    ! a micrograph's windows and their stack's statistics on a team of three are those of one thread, bit for bit
+    subroutine test_mic_windows_team()
+        !$ use omp_lib,        only: omp_get_max_threads, omp_set_num_threads
+        use simple_test_utils, only: set_fixed_seed
+        integer,               parameter   :: NXY = 200, BOXW = 32, NWIN = 24
+        class(ptcl_extractor), allocatable :: extractor
+        type(image) :: mic, win1(NWIN), win3(NWIN)
+        integer, allocatable :: pinds(:)
+        integer :: coords(2,NWIN), i, nthr
+        real    :: stats1(4), stats3(4)
+        logical :: l_same
+        call set_fixed_seed(20261284)
+        call mic%new([NXY,NXY,1], 1., wthreads=.false.)
+        call mic%gauran(0., 1.)
+        do i = 1,NWIN
+            coords(:,i) = [mod(i-1,6)*30 + 4, ((i-1)/6)*40 + 4]
+            call win1(i)%new([BOXW,BOXW,1], 1., wthreads=.false.)
+            call win3(i)%new([BOXW,BOXW,1], 1., wthreads=.false.)
+        enddo
+        pinds = [(i, i = 1,NWIN)]
+        allocate(extractor)
+        call extractor%init_mic(BOXW, .true.)
+        nthr = 1
+        !$ nthr = omp_get_max_threads()
+        !$ call omp_set_num_threads(1)
+        call extractor%extract_particles_from_mic(mic, pinds, coords, win1, stats1(1), stats1(2), stats1(3), stats1(4))
+        !$ call omp_set_num_threads(3)
+        call extractor%extract_particles_from_mic(mic, pinds, coords, win3, stats3(1), stats3(2), stats3(3), stats3(4))
+        !$ call omp_set_num_threads(nthr)
+        l_same = all(transfer(stats3, [0]) == transfer(stats1, [0]))
+        do i = 1,NWIN
+            l_same = l_same .and. all(win3(i)%get_rmat() == win1(i)%get_rmat())
+        enddo
+        call assert_true(l_same, 'a micrograph''s windows and statistics on a team of three are one thread''s')
+        call extractor%kill
+        call mic%kill
+        do i = 1,NWIN
+            call win1(i)%kill
+            call win3(i)%kill
+        enddo
+    end subroutine test_mic_windows_team
 
 end submodule simple_particle_extractor_tester

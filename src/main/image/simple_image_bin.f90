@@ -37,10 +37,10 @@ type, extends(image) :: image_bin
     procedure          :: find_ccs
     procedure          :: get_cc_voxels
     procedure          :: masscen_cc
+    procedure          :: measure_ccs
     procedure          :: order_ccs
     procedure          :: size_ccs
     ! BINARY IMAGE METHODS
-    procedure          :: border_mask
     procedure          :: cc2bin
     procedure          :: cos_edge
     procedure          :: feret_minmax
@@ -401,9 +401,6 @@ contains
         real,             intent(out)   :: diam
         integer, allocatable :: pos(:,:)       ! position of the pixels of a fixed cc
         integer, allocatable :: imat_cc(:,:,:) ! auxiliary
-        logical, allocatable :: msk(:)         ! For using function pixels_dist
-        real :: center_of_mass(3) ! geometrical center of mass
-        real :: radius
         if(.not. any(self%bimat > 0)) then
             diam = 0.
             ! THROW_WARN('Inputted non-existent cc; diameter_cc')
@@ -411,22 +408,9 @@ contains
         endif
         allocate(imat_cc(self%bldim(1),self%bldim(2),self%bldim(3)), source=self%bimat)
         where(imat_cc .ne. n_cc) imat_cc = 0 ! keep just the considered cc
-        ! Find center of mass of the cc
         call get_pixel_pos(imat_cc,pos)
-        if( size(pos, dim=2) == 0 )then
-            diam = 0.
-            deallocate(pos, imat_cc)
-            return
-        endif
-        center_of_mass(1) = sum(pos(1,:))/real(size(pos,dim = 2))
-        center_of_mass(2) = sum(pos(2,:))/real(size(pos,dim = 2))
-        center_of_mass(3) = sum(pos(3,:))/real(size(pos,dim = 2))
-        allocate(msk(size(pos, dim =2)), source=.true.)
-        ! Calculate maximim radius
-        radius = pixels_dist(center_of_mass,real(pos),'max',msk)
-        ! Return diameter in A
-        diam = 2. * radius * self%bsmpd
-        deallocate(msk, pos, imat_cc)
+        diam = cc_diameter(pos, self%bsmpd)
+        deallocate(pos, imat_cc)
     end subroutine diameter_cc
 
     !  Returns the center of a CC in pixel coordinates with respect to image center
@@ -434,20 +418,63 @@ contains
         class(image_bin), intent(inout) :: self
         integer,          intent(in)    :: label
         real,             intent(out)   :: xy(2)
-        integer :: cen(2),i,j,n,pxy(2)
-        xy = 0.
-        n = count(self%bimat(:,:,1) == label)
-        if( n == 0 ) return ! absent
-        cen = self%bldim(1:2)/2+1
+        integer :: i,j,n,pxy(2)
+        n   = count(self%bimat(:,:,1) == label)
         pxy = 0
         do j=1,self%bldim(2)
             do i=1,self%bldim(1)
                 if( self%bimat(i,j,1) == label ) pxy = pxy+[i,j]
             enddo
         enddo
-        xy = real(pxy) / real(n) ! average position
-        xy = xy - real(cen) ! with respect to image center
+        xy = cc_masscen(pxy, n, self%bldim(1:2)/2+1)
     end subroutine masscen_cc
+
+    ! every component 1..nlabels of a 2D label image from one pass over its pixels: its size (pixels), its centre of
+    ! mass (pixels, from the image centre, as masscen_cc) and its diameter (A, as diameter_cc)
+    subroutine measure_ccs( self, nlabels, sizes, masscens, diams )
+        class(image_bin),     intent(in)  :: self
+        integer,              intent(in)  :: nlabels
+        integer, allocatable, intent(out) :: sizes(:)
+        real,    allocatable, intent(out) :: masscens(:,:), diams(:) ! (2, nlabels), (nlabels)
+        integer, allocatable :: first(:), vox(:,:)
+        integer :: l, n
+        if( self%bldim(3) > 1 ) THROW_HARD('2D images only; measure_ccs')
+        call self%get_cc_voxels(nlabels, first, vox)
+        allocate(sizes(nlabels), masscens(2,nlabels), diams(nlabels))
+        do l = 1,nlabels
+            n             = first(l+1) - first(l)
+            sizes(l)      = n
+            masscens(:,l) = cc_masscen([sum(vox(1,first(l):first(l+1)-1)), sum(vox(2,first(l):first(l+1)-1))], n,&
+                &self%bldim(1:2)/2+1)
+            diams(l)      = cc_diameter(vox(:,first(l):first(l+1)-1), self%bsmpd)
+        enddo
+    end subroutine measure_ccs
+
+    ! the centre of mass of n pixels whose coordinates sum to pxy, in pixels from the image centre cen
+    pure function cc_masscen( pxy, n, cen ) result( xy )
+        integer, intent(in) :: pxy(2), n, cen(2)
+        real :: xy(2)
+        xy = 0.
+        if( n == 0 ) return
+        xy = real(pxy) / real(n)
+        xy = xy - real(cen)
+    end function cc_masscen
+
+    ! the diameter (A) of the voxels pos(3,:): twice the largest distance from their centre of mass
+    function cc_diameter( pos, smpd ) result( diam )
+        integer, intent(in) :: pos(:,:)
+        real,    intent(in) :: smpd
+        logical, allocatable :: msk(:) ! all true, as pixels_dist takes it
+        real :: diam, center_of_mass(3), radius
+        diam = 0.
+        if( size(pos,dim=2) == 0 ) return
+        center_of_mass(1) = sum(pos(1,:))/real(size(pos,dim = 2))
+        center_of_mass(2) = sum(pos(2,:))/real(size(pos,dim = 2))
+        center_of_mass(3) = sum(pos(3,:))/real(size(pos,dim = 2))
+        allocate(msk(size(pos, dim =2)), source=.true.)
+        radius = pixels_dist(center_of_mass,real(pos),'max',msk)
+        diam   = 2. * radius * smpd
+    end function cc_diameter
 
     subroutine feret_minmax( self, min_feret, max_feret, ntheta )
         class(image_bin),  intent(inout) :: self
@@ -646,20 +673,53 @@ contains
         call self%update_img_rmat
     end subroutine dilate
 
-    ! This subroutine implements the morphological operation erosion for 2D binary images
-    subroutine erode( self, label )
+    ! erosion of a binary image: a pixel stays foreground when every pixel within radius (1 if absent) of it, the
+    ! image's border bounding the window, is foreground
+    subroutine erode( self, radius )
         class(image_bin),  intent(inout) :: self
-        integer, optional, intent(in)    :: label
-        logical, allocatable :: border(:,:,:)
+        integer, optional, intent(in)    :: radius
+        integer, allocatable :: work(:,:,:)
+        integer :: r
         if( .not. self%bimat_is_set ) call self%set_imat
-        if( present(label) ) then
-            call self%border_mask(border,label, .true.)
-        else
-            call self%border_mask(border)
-        endif
-        where(border) self%bimat = 0
+        r = 1
+        if( present(radius) ) r = radius
+        allocate(work, mold=self%bimat)
+        call erode_kernel(self%bimat, r, work)
         call self%update_img_rmat
     end subroutine erode
+
+    ! The minimum of bin over the box of half-width radius around every pixel, the box cut at the array's border, in
+    ! place: one pass along each dimension (the minimum over a box is separable). work: the same shape as bin
+    subroutine erode_kernel( bin, radius, work )
+        integer, intent(inout) :: bin(:,:,:)
+        integer, intent(in)    :: radius
+        integer, intent(inout) :: work(:,:,:)
+        integer :: n(3), i, j, k
+        n = shape(bin)
+        do k = 1,n(3)
+            do j = 1,n(2)
+                do i = 1,n(1)
+                    work(i,j,k) = minval(bin(max(1,i-radius):min(n(1),i+radius),j,k))
+                enddo
+            enddo
+        enddo
+        do k = 1,n(3)
+            do j = 1,n(2)
+                do i = 1,n(1)
+                    bin(i,j,k) = minval(work(i,max(1,j-radius):min(n(2),j+radius),k))
+                enddo
+            enddo
+        enddo
+        if( n(3) == 1 ) return
+        work = bin
+        do k = 1,n(3)
+            do j = 1,n(2)
+                do i = 1,n(1)
+                    bin(i,j,k) = minval(work(i,j,max(1,k-radius):min(n(3),k+radius)))
+                enddo
+            enddo
+        enddo
+    end subroutine erode_kernel
 
     ! inv_bimg inverts a binary image
     subroutine inv_bimg( self )
@@ -667,74 +727,6 @@ contains
         self%bimat = -1 * (self%bimat - 1)
         call self%update_img_rmat
     end subroutine inv_bimg
-
-    ! This subroutine builds the logical array 'border' of the same dims of
-    ! the input image self. Border is true in the border pixels in the binary image self.
-    ! It is necessary for the morphological operation of erosion.
-    ! Optional parameter neigh_4 decides whether to perform calculations
-    ! using 4neighbours of 8neighbours. It's just for 3D volumes. It is
-    ! useful in the case of very small objects, to make sure that the
-    ! surface does not coincide with the volume itself.
-    subroutine border_mask( self, border, label, four )
-        class(image_bin),     intent(inout) :: self
-        logical, allocatable, intent(inout) :: border(:,:,:)
-        integer, optional,    intent(in)    :: label
-        logical, optional,    intent(in)    :: four
-        integer, allocatable :: neigh_8_pixs(:)
-        integer :: i, j, k, nsz, llabel
-        logical :: ffour
-        if( .not. self%bimat_is_set ) call self%set_imat
-        llabel = 1
-        if(present(label)) llabel = label
-        ffour  = .false.
-        if(present(four)) ffour = four
-        if(present(four) .and. self%bldim(3)==1) then
-            if(four) then
-                ffour = .false.
-                THROW_WARN('4-neighbours identification is not implemented for 2D images; border_mask')
-            endif
-        endif
-        if( allocated(border) ) deallocate(border)
-        allocate(border(self%bldim(1),self%bldim(2),self%bldim(3)), source=.false.)
-        if(self%bldim(3) == 1) then
-            allocate(neigh_8_pixs(9),  source=0)
-            do i = 1,self%bldim(1)
-                do j = 1, self%bldim(2)
-                    do k = 1, self%bldim(3)
-                        if(self%bimat(i,j,k) == llabel ) then
-                            call neigh_8(self%bldim, self%bimat, [i,j,k], neigh_8_pixs, nsz)
-                            if(any(neigh_8_pixs(:nsz)<1)) border(i,j,k) = .true.
-                        endif
-                    enddo
-                enddo
-            enddo
-        elseif(.not. ffour) then
-            allocate(neigh_8_pixs(27), source=0)
-            do i = 1,self%bldim(1)
-                do j = 1, self%bldim(2)
-                    do k = 1, self%bldim(3)
-                        if(self%bimat(i,j,k) == llabel ) then
-                            call neigh_8_3D(self%bldim, self%bimat, [i,j,k], neigh_8_pixs, nsz)
-                            if(any(neigh_8_pixs(:nsz)<1)) border(i,j,k) = .true.
-                        endif
-                    enddo
-                enddo
-            enddo
-        elseif(ffour) then
-            allocate(neigh_8_pixs(6),  source=0) ! actually this is neigh_4
-            do i = 1,self%bldim(1)
-                do j = 1, self%bldim(2)
-                    do k = 1, self%bldim(3)
-                        if(self%bimat(i,j,k) == llabel ) then
-                            call neigh_4_3D(self%bldim, self%bimat, [i,j,k], neigh_8_pixs, nsz)
-                            if(any(neigh_8_pixs(:nsz)<1)) border(i,j,k) = .true.
-                        endif
-                    enddo
-                enddo
-            enddo
-        endif
-        deallocate(neigh_8_pixs)
-    end subroutine border_mask
 
     ! This subroutine fills the holes in a binary image
     ! Idea: A hole is a set of background pixels that cannot be

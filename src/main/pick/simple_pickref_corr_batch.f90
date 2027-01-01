@@ -1,9 +1,9 @@
 !@descr: bounded BLAS-backed Pearson correlation for reference picking
 module simple_pickref_corr_batch
-use simple_defs,      only: dp, TINY, logfhandle
-use simple_image,     only: image
-use simple_linalg,    only: gemm_tn
-use simple_timer_omp, only: tic_omp, toc_omp
+use simple_defs,         only: dp, TINY, logfhandle
+use simple_image,        only: image
+use simple_pickref_bank, only: pickref_bank
+use simple_timer_omp,    only: tic_omp, toc_omp
 implicit none
 private
 
@@ -13,16 +13,17 @@ integer, parameter :: DEFAULT_BATCH_SIZE = 256
 
 type :: pickref_corr_batch
     private
-    integer               :: nx                = 0, ny = 0, box = 0, npix = 0, nrefs = 0, batch_size = 0
-    real,     allocatable :: mic(:,:), refs(:,:), ref_sums(:)
-    real,     allocatable :: windows(:,:,:), dots(:,:,:) ! (npix|nrefs, batch_size, team) per thread
-    real(dp), allocatable :: sat(:,:), sat2(:,:)
-    real(dp)              :: mic_scale = 1.0_dp
-    real(dp)              :: prepare_seconds   = 0.0_dp, gather_seconds = 0.0_dp
-    real(dp)              :: gemm_seconds      = 0.0_dp, reduce_seconds = 0.0_dp
-    integer(kind=8)       :: candidates_scored = 0_8
-    logical,  allocatable :: ref_valid(:)
-    logical               :: exists = .false.
+    class(pickref_bank), pointer     :: bank => null()              ! the references, the caller's for the batch's life
+    integer                          :: nx                = 0, ny = 0, box = 0, npix = 0, nrefs = 0, batch_size = 0
+    real,                allocatable :: mic(:,:), ref_sums(:)
+    real,                allocatable :: windows(:,:,:), dots(:,:,:) ! (npix|nrefs, batch_size, team) per thread
+    real(dp),            allocatable :: sat(:,:), sat2(:,:)
+    real(dp)                         :: mic_scale = 1.0_dp
+    real(dp)                         :: prepare_seconds   = 0.0_dp, gather_seconds = 0.0_dp
+    real(dp)                         :: gemm_seconds      = 0.0_dp, reduce_seconds = 0.0_dp
+    integer(kind=8)                  :: candidates_scored = 0_8
+    logical,             allocatable :: ref_valid(:)
+    logical                          :: exists = .false.
   contains
     procedure :: new
     procedure :: score_positions
@@ -33,28 +34,26 @@ end type pickref_corr_batch
 
 contains
 
-    subroutine new( self, mic, refs, ref_valid, batch_size )
-        class(pickref_corr_batch), intent(inout) :: self
-        class(image),              intent(in)    :: mic
-        class(image),              intent(in)    :: refs(:)
-        logical,                   intent(in)    :: ref_valid(:)
-        integer, optional,         intent(in)    :: batch_size
+    ! mic: the micrograph at the bank's sampling
+    subroutine new( self, mic, bank, batch_size )
+        class(pickref_corr_batch),     intent(inout) :: self
+        class(image),                  intent(in)    :: mic
+        class(pickref_bank), target,   intent(in)    :: bank
+        integer,             optional, intent(in)    :: batch_size
         real, allocatable :: rmat(:,:,:)
         real(dp) :: mean_mic, amp, val, t0
-        integer  :: ldim(3), i, j, iref
+        integer  :: ldim(3), i, j
         if( self%exists ) call self%kill
         t0 = tic_omp()
         ldim = mic%get_ldim()
         if( ldim(3) /= 1 ) error stop 'pickref_corr_batch: micrograph must be 2D'
-        if( size(refs) /= size(ref_valid) ) error stop 'pickref_corr_batch: reference validity size mismatch'
-        if( size(refs) == 0 ) error stop 'pickref_corr_batch: empty reference bank'
-        self%nx = ldim(1)
-        self%ny = ldim(2)
-        ldim = refs(1)%get_ldim()
-        if( ldim(3) /= 1 .or. ldim(1) /= ldim(2) ) error stop 'pickref_corr_batch: references must be square and 2D'
-        self%box = ldim(1)
-        self%npix = self%box * self%box
-        self%nrefs = size(refs)
+        if( bank%get_nrefs() == 0 ) error stop 'pickref_corr_batch: empty reference bank'
+        self%nx    = ldim(1)
+        self%ny    = ldim(2)
+        self%bank  => bank
+        self%box   = bank%get_box()
+        self%npix  = self%box * self%box
+        self%nrefs = bank%get_nrefs()
         self%batch_size = DEFAULT_BATCH_SIZE
         if( present(batch_size) ) self%batch_size = max(1, batch_size)
         allocate(self%mic(self%nx,self%ny))
@@ -78,16 +77,8 @@ contains
                 self%sat2(i,j) = val*val + self%sat2(i-1,j) + self%sat2(i,j-1) - self%sat2(i-1,j-1)
             end do
         end do
-        allocate(self%refs(self%npix,self%nrefs), self%ref_sums(self%nrefs))
-        allocate(self%ref_valid(self%nrefs), source=ref_valid)
-        do iref = 1,self%nrefs
-            ldim = refs(iref)%get_ldim()
-            if( any(ldim /= [self%box,self%box,1]) ) error stop 'pickref_corr_batch: reference dimensions differ'
-            rmat = refs(iref)%get_rmat()
-            self%refs(:,iref) = reshape(rmat(:,:,1), [self%npix])
-            self%ref_sums(iref) = sum(self%refs(:,iref))
-            deallocate(rmat)
-        end do
+        self%ref_sums  = bank%get_ref_sums()
+        self%ref_valid = bank%get_valid()
         self%prepare_seconds = toc_omp(t0)
         self%exists = .true.
     end subroutine new
@@ -165,7 +156,7 @@ contains
             end do
             tgather(ithr) = tgather(ithr) + clock_seconds_since(t0)
             t0 = clock_count()
-            call gemm_tn(self%refs, self%windows(:,:nbatch,ithr), self%dots(:,:nbatch,ithr))
+            call self%bank%products(self%windows(:,:nbatch,ithr), self%dots(:,:nbatch,ithr))
             tgemm(ithr) = tgemm(ithr) + clock_seconds_since(t0)
             t0 = clock_count()
             do icol = 1,nbatch
@@ -198,7 +189,7 @@ contains
         character(len=*),          intent(in) :: label
         real(dp) :: memory_bytes
         if( .not. self%exists ) return
-        memory_bytes = real(size(self%mic)+size(self%refs)+size(self%ref_sums),dp) * 4.0_dp &
+        memory_bytes = real(size(self%mic)+self%npix*self%nrefs+size(self%ref_sums),dp) * 4.0_dp &
             + real(size(self%sat)+size(self%sat2),dp) * 8.0_dp + real(size(self%ref_valid),dp)
         if( allocated(self%windows) ) memory_bytes = memory_bytes + real(size(self%windows)+size(self%dots),dp) * 4.0_dp
         write(logfhandle,'(a,1x,a,1x,a,i0,1x,a,i0,1x,a,i0,1x,a,f8.2)') 'refpick correlation', trim(label), &
@@ -218,8 +209,8 @@ contains
 
     subroutine kill( self )
         class(pickref_corr_batch), intent(inout) :: self
+        self%bank => null()
         if( allocated(self%mic) ) deallocate(self%mic)
-        if( allocated(self%refs) ) deallocate(self%refs)
         if( allocated(self%ref_sums) ) deallocate(self%ref_sums)
         if( allocated(self%windows) ) deallocate(self%windows)
         if( allocated(self%dots) ) deallocate(self%dots)

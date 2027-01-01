@@ -4,6 +4,7 @@ use simple_core_module_api
 use simple_micproc
 use simple_sp_project,         only: sp_project
 use simple_picksegdiam,        only: picksegdiam
+use simple_pick_mic,           only: pick_mic
 use simple_parameters,         only: parameters
 use simple_image_bin,          only: image_bin
 use simple_image,              only: image
@@ -16,28 +17,21 @@ implicit none
 
 contains
 
-    subroutine segdiampick_preprocess( spproj, pcontrast, moldiam_max, outdir )
+    ! part and numlen name the file of the SEGPICK records
+    subroutine segdiampick_preprocess( spproj, pcontrast, outdir, part, numlen )
         class(sp_project), intent(inout) :: spproj
         character(len=*),  intent(in)    :: pcontrast
         class(string),     intent(in)    :: outdir
-        real,              intent(in)    :: moldiam_max
-        real,    parameter :: SMPD_SHRINK1  = 4.0,  SIGMA_CRIT = 2., SIGMA_CRIT_MSK = 2.5
-        integer, parameter :: BOXFAC        = 3, NQ_DIAMS = 10
+        integer,           intent(in)    :: part, numlen
+        type(pick_mic)    :: mic
         type(picksegdiam) :: picker
-        type(image)       :: mic_raw, mic_shrink
-        type(string)      :: mic_name, mic_den_name, mic_topo_name, mic_bin_name, mic_diam_name
-        integer           :: ldim_raw(3), ldim(3), imic, nptcls
-        real              :: scale, smpd
+        type(string)      :: mic_name, mic_den_name, mic_bin_name, mic_diam_name
+        integer           :: imic, nptcls
+        real              :: smpd
         logical           :: l_empty
         ! parse project
         smpd = spproj%get_smpd()
-        scale = smpd / SMPD_SHRINK1
-        ! read the first micrograph
         if( .not. spproj%os_mic%isthere(1, 'intg')) return
-        call read_mic_subtr_backgr_shrink(spproj%os_mic%get_str(1,'intg'), smpd, scale, pcontrast, mic_raw, mic_shrink, l_empty)
-        ! set logical dimensions
-        ldim_raw = mic_raw%get_ldim()
-        ldim     = mic_shrink%get_ldim()
         ! diameter estimation
         do imic = 1, spproj%os_mic%get_noris()
             if( .not. spproj%os_mic%isthere(imic, 'intg')) cycle
@@ -45,19 +39,19 @@ contains
             ! Segmentation & picking
             call spproj%os_mic%getter(imic, 'intg', mic_name)
             mic_den_name  = filepath(outdir, append2basename(mic_name, DEN_SUFFIX))
-            mic_topo_name = filepath(outdir, append2basename(mic_name, TOPO_SUFFIX))
             mic_bin_name  = filepath(outdir, append2basename(mic_name, BIN_SUFFIX))
             mic_diam_name = swap_suffix(mic_name, TXT_EXT, '.mrc')
             mic_diam_name = filepath(outdir, append2basename(mic_diam_name, DIAMS_SUFFIX))
-            call picker%pick(mic_name, smpd, MOLDIAMS_PICK, pcontrast, denfname=mic_den_name,&
-                topofname=mic_topo_name, binfname=mic_bin_name, empty=l_empty )
+            call mic%new(mic_name, smpd, pcontrast, backgr=.true.)
+            call picker%pick(mic, maxval(MOLDIAMS_PICK), denfname=mic_den_name, binfname=mic_bin_name, empty=l_empty)
+            if( L_BENCH_GLOB ) call picker%write_bench(mic, part, numlen)
+            call mic%kill
             if(l_empty) then
                 ! empty micrograph -> state=0
                 call spproj%os_mic%set(imic, 'state', 0)
                 cycle
             endif
             call spproj%os_mic%set(imic, 'mic_den',  mic_den_name)
-            call spproj%os_mic%set(imic, 'mic_topo', mic_topo_name)
             call spproj%os_mic%set(imic, 'mic_bin',  mic_bin_name)   
             if( picker%get_nboxes() == 0 ) cycle
             call picker%write_pos_and_diams(mic_diam_name, nptcls)
@@ -65,10 +59,7 @@ contains
         end do
         call picker%kill
         call mic_name%kill
-        call mic_raw%kill
-        call mic_shrink%kill
         call mic_den_name%kill
-        call mic_topo_name%kill
         call mic_bin_name%kill
         call mic_diam_name%kill
     end subroutine segdiampick_preprocess
@@ -83,18 +74,19 @@ contains
         logical,      parameter   :: DEBUG = .true.
         real,         parameter   :: SMPD_SHRINK1  = 4.0,  SIGMA_CRIT = 2., SIGMA_CRIT_MSK = 2.5
         integer,      parameter   :: BOXFAC        = 3, NQ_DIAMS = 10
-        type(string), allocatable :: micnames(:), mic_den_names(:), mic_topo_names(:), mic_bin_names(:)
+        type(string), allocatable :: micnames(:), mic_den_names(:), mic_bin_names(:), thumb_names(:)
         integer,      allocatable :: diam_labels(:), orimap(:)
         real,         allocatable :: diams_arr(:), diams_arr_ts(:), tmp(:)
         real,         allocatable :: diam_means(:), abs_z_scores(:)
-        type(string)       :: boxfile, fbody_here, ext, fname_thumb_den, str_intg
+        type(string)       :: boxfile, fbody_here, ext, str_intg
+        type(pick_mic)     :: mic
         type(picksegdiam)  :: picker
-        type(image)        :: mic_raw, mic_shrink, mic_den
+        type(image)        :: mic_den
+        type(image_bin)    :: mic_bin
         type(stats_struct) :: diam_stats
         type(nrtxtfile)    :: diams_file
-        integer            :: nmics, ldim_raw(3), ldim(3), imic, pop, nptcls, i
-        real               :: scale, mad, smpd
-        logical            :: l_empty
+        integer            :: nmics, ldim_raw(3), ldim_bin(3), nframes, imic, pop, nptcls, i
+        real               :: mad, smpd
         ! parse project
         smpd = spproj%get_smpd()
         call spproj%get_mics_table(micnames, orimap)
@@ -103,22 +95,19 @@ contains
             THROW_WARN('mic_to out of range, setting current mic_to='//int2str(mic_to)//', to nmics='//int2str(nmics))
             mic_to = nmics
         endif
-        ! read the first micrograph
-        scale = smpd / SMPD_SHRINK1
-        call read_mic_subtr_backgr_shrink(micnames(1), smpd, scale, pcontrast, mic_raw, mic_shrink, l_empty)
-        ! set logical dimensions
-        ldim_raw = mic_raw%get_ldim()
-        ldim     = mic_shrink%get_ldim()
-        allocate(mic_den_names(mic_to), mic_topo_names(mic_to), mic_bin_names(mic_to))
+        ! the micrographs' size, the first one's
+        call find_ldim_nptcls(micnames(1), ldim_raw, nframes)
+        allocate(mic_den_names(mic_to), mic_bin_names(mic_to), thumb_names(mic_to))
         ! diameter estimation
         do imic = 1, mic_to
+            fbody_here        = basename(micnames(imic))
+            ext               = fname2ext(fbody_here)
+            fbody_here        = get_fbody(fbody_here, ext)
+            thumb_names(imic) = fbody_here%to_char()//DEN_SUFFIX//JPG_EXT
             ! skip picking if pre-picked in preproc
-            if(spproj%os_mic%isthere(orimap(imic), 'mic_den') &
-                &.and. spproj%os_mic%isthere(orimap(imic), 'mic_topo') &
-                &.and. spproj%os_mic%isthere(orimap(imic), 'mic_bin') ) then
-                mic_den_names(imic)  = spproj%os_mic%get_str(orimap(imic), 'mic_den')
-                mic_topo_names(imic) = spproj%os_mic%get_str(orimap(imic), 'mic_topo')
-                mic_bin_names(imic)  = spproj%os_mic%get_str(orimap(imic), 'mic_bin')
+            if(spproj%os_mic%isthere(orimap(imic), 'mic_den') .and. spproj%os_mic%isthere(orimap(imic), 'mic_bin') ) then
+                mic_den_names(imic) = spproj%os_mic%get_str(orimap(imic), 'mic_den')
+                mic_bin_names(imic) = spproj%os_mic%get_str(orimap(imic), 'mic_bin')
                 if( spproj%os_mic%isthere(orimap(imic), 'mic_diam') ) then
                     if (file_exists(spproj%os_mic%get_str(orimap(imic), 'mic_diam'))) then
                         call diams_file%new(spproj%os_mic%get_str(orimap(imic), 'mic_diam'), 1)
@@ -138,15 +127,13 @@ contains
                     call str_intg%kill
                 endif
                 call spproj%os_mic%delete_entry(orimap(imic), 'mic_den')
-                call spproj%os_mic%delete_entry(orimap(imic), 'mic_topo')
                 call spproj%os_mic%delete_entry(orimap(imic), 'mic_bin')
             else
                 ! Segmentation & picking
-                mic_den_names(imic)  = append2basename(micnames(imic), DEN_SUFFIX)
-                mic_topo_names(imic) = append2basename(micnames(imic), TOPO_SUFFIX)
-                mic_bin_names(imic)  = append2basename(micnames(imic), BIN_SUFFIX)
-                call picker%pick(micnames(imic), smpd, MOLDIAMS_PICK, pcontrast, denfname=mic_den_names(imic),&
-                    topofname=mic_topo_names(imic), binfname=mic_bin_names(imic) )
+                mic_bin_names(imic) = append2basename(micnames(imic), BIN_SUFFIX)
+                call mic%new(micnames(imic), smpd, pcontrast, backgr=.true.)
+                call picker%pick(mic, maxval(MOLDIAMS_PICK), thumbfname=thumb_names(imic), binfname=mic_bin_names(imic))
+                call mic%kill
                 if( picker%get_nboxes() == 0 ) cycle
                 call picker%get_diameters(tmp)
             endif
@@ -216,20 +203,24 @@ contains
         ! re-pick with diameter constraints applied
         do imic = 1, mic_to
             boxfile = basename(fname_new_ext(micnames(imic),'box'))
-            call picker%pick(ldim_raw, smpd, mic_bin_names(imic), [diam_stats%minv,diam_stats%maxv])
-            nptcls = picker%get_nboxes()
+            nptcls  = 0
+            if( file_exists(mic_bin_names(imic)) )then ! an empty micrograph has none
+                call find_ldim_nptcls(mic_bin_names(imic), ldim_bin, nframes)
+                call mic_bin%new_bimg(ldim_bin, SMPD_SHRINK1)
+                call mic_bin%read_bimg(mic_bin_names(imic), 1)
+                call picker%repick(mic_bin, ldim_raw, smpd, [diam_stats%minv,diam_stats%maxv])
+                nptcls = picker%get_nboxes()
+            endif
             if( nptcls > 0 )then
                 call picker%write_pos_and_diams(boxfile, nptcls, box_in_pix)
                 call spproj%set_boxfile(orimap(imic), simple_abspath(boxfile), nptcls=nptcls)
             endif
-            if( file_exists(mic_den_names(imic)) )then
-                fbody_here      = basename(micnames(imic))
-                ext             = fname2ext(fbody_here)
-                fbody_here      = get_fbody(fbody_here, ext)
-                fname_thumb_den = fbody_here%to_char()//DEN_SUFFIX//JPG_EXT
+            if( file_exists(mic_den_names(imic)) )then ! the preprocessing's denoised micrograph
                 call read_mic(mic_den_names(imic), mic_den)
-                call mic2thumb(mic_den, fname_thumb_den, l_neg=.true.) ! particles black
-                call spproj%os_mic%set(orimap(imic), 'thumb_den', simple_abspath(fname_thumb_den))
+                call mic2thumb(mic_den, thumb_names(imic), l_neg=.true.) ! particles black
+            endif
+            if( file_exists(thumb_names(imic)) )then
+                call spproj%os_mic%set(orimap(imic), 'thumb_den', simple_abspath(thumb_names(imic)))
             endif
         end do
         call picker%kill
@@ -237,9 +228,8 @@ contains
         call spproj%write_segment_inside('mic')
         if( allocated(orimap) ) deallocate(orimap)
         ! cleanup
-        call mic_raw%kill
-        call mic_shrink%kill
         call mic_den%kill
+        call mic_bin%kill_bimg
     end subroutine segdiampick_mics
 
 end module simple_mini_stream_utils

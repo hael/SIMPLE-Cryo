@@ -7,10 +7,12 @@ module simple_stream_tester
 use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use simple_core_module_api
 use simple_test_image_fixture, only: draw_square
+use simple_test_pick_fixture,  only: make_asymmetric_reference, plant_copies, plant_discs, count_matches
 use simple_cmdline,            only: cmdline
 use simple_sp_project,         only: sp_project
 use simple_image,              only: image
-use simple_test_utils,         only: assert_int, assert_real, assert_true, enter_fixture, leave_fixture, tests_failed
+use simple_test_utils,         only: assert_int, assert_real, assert_true, enter_fixture, leave_fixture, set_fixed_seed,&
+    &tests_failed
 implicit none
 private
 public :: run_all_stream_optics_tests, run_all_stream_pickrefs_tests, run_all_stream_pick_extract_tests
@@ -30,6 +32,8 @@ contains
     subroutine run_all_stream_pick_extract_tests()
         write(*,'(A)') '**** running all stream pick and extract tests ****'
         call test_pick_extract_three_particles()
+        call test_refpick_planted_copies()
+        call test_segdiam_pick_planted_discs()
     end subroutine run_all_stream_pick_extract_tests
 
     ! the optics-assignment stage (commander_stream_p02_assign_optics) on a completed preprocessing batch
@@ -259,53 +263,29 @@ contains
         integer,           parameter   :: PARTICLE_CORNERS(2, NPARTICLES) = reshape([32, 32, 160, 40, 96, 152], [2, NPARTICLES])
         real,              parameter   :: POSITION_TOL                    = 4.0
         class(cmdline),    allocatable :: cline_pick_extract
-        class(sp_project), allocatable :: fixture, result
+        class(sp_project), allocatable :: result
         type(commander_pick_extract) :: xpick_extract
-        type(image)                  :: micrograph, reference, feature, extracted
+        type(image)                  :: micrograph, reference, extracted
         type(string)                 :: cwd_saved, fixture_root, micrograph_path, pickrefs_path
         type(string)                 :: project_path, boxfile_path, thumbnail_path, stack_path
         integer                      :: i, nfail0, npicked, nimages, ldim(3)
         real                         :: extracted_variance, picked_centres(2, NPARTICLES)
-        logical                      :: positions_match
-        allocate(cline_pick_extract, fixture, result)
+        allocate(cline_pick_extract, result)
         write(*,'(A)') 'test_pick_extract_three_particles'
         nfail0 = tests_failed
         call enter_fixture('test_pick_extract', cwd_saved, fixture_root)
         ! an asymmetric reference, three exact copies on a weak-noise micrograph
-        call reference%new([PICKREF_BOX, PICKREF_BOX, 1], SMPD, wthreads=.false.)
-        call draw_square(reference, 7)
-        call feature%new([PICKREF_BOX, PICKREF_BOX, 1], SMPD, wthreads=.false.)
-        call draw_square(feature, 3)
-        call feature%shift([11., -7., 0.])
-        call reference%add(feature)
-        call reference%mul(5.)
+        call make_asymmetric_reference(reference, PICKREF_BOX, SMPD)
         call reference%write(string(PICKREFS_FILE), 1, del_if_exists=.true.)
-        call micrograph%new([MICROGRAPH_BOX, MICROGRAPH_BOX, 1], SMPD, wthreads=.false.)
-        call micrograph%gauran(0., 0.02)
-        do i = 1, NPARTICLES
-            call micrograph%add_window(reference, PARTICLE_CORNERS(:, i))
-        enddo
+        call set_fixed_seed(20261231)
+        call plant_copies(micrograph, MICROGRAPH_BOX, SMPD, 0.02, reference, PARTICLE_CORNERS)
         call micrograph%write(string(MICROGRAPH_FILE), 1, del_if_exists=.true.)
-        call feature%kill
         call reference%kill
         call micrograph%kill
         micrograph_path = simple_abspath(string(MICROGRAPH_FILE))
         pickrefs_path   = simple_abspath(string(PICKREFS_FILE))
-        ! the single-micrograph project a stream pick_extract job receives
         project_path = filepath(fixture_root, TEST_PROJFILE)
-        call fixture%os_mic%new(1, is_ptcl=.false.)
-        call fixture%os_mic%set(1, 'movie',     micrograph_path)
-        call fixture%os_mic%set(1, 'intg',      micrograph_path)
-        call fixture%os_mic%set(1, 'imgkind',   'mic')
-        call fixture%os_mic%set(1, 'state',     1.0)
-        call fixture%os_mic%set(1, 'importind', 1.0)
-        call fixture%os_mic%set(1, 'xdim',      real(MICROGRAPH_BOX))
-        call fixture%os_mic%set(1, 'ydim',      real(MICROGRAPH_BOX))
-        call fixture%os_mic%set(1, 'nframes',   1.0)
-        call fixture%os_mic%set(1, 'smpd',      SMPD)
-        call fixture%update_projinfo(project_path)
-        call fixture%write(project_path)
-        call fixture%kill
+        call write_one_micrograph_project(project_path, micrograph_path, MICROGRAPH_BOX, SMPD)
         call cline_pick_extract%set('prg',          'pick_extract')
         call cline_pick_extract%set('projfile',     project_path)
         call cline_pick_extract%set('pickrefs',     pickrefs_path)
@@ -345,9 +325,8 @@ contains
                         picked_centres(:, i) = [result%os_ptcl2D%get(i, 'xpos'), result%os_ptcl2D%get(i, 'ypos')] &
                             &+ 0.5 * real(EXTRACT_BOX)
                     enddo
-                    positions_match = distinct_position_match(picked_centres,&
-                        &real(PARTICLE_CORNERS) + 0.5 * real(PICKREF_BOX), POSITION_TOL)
-                    call assert_true(positions_match, 'the three picks match the three planted particle positions')
+                    call assert_int(NPARTICLES, count_matches(picked_centres, real(PARTICLE_CORNERS) + 0.5 * real(PICKREF_BOX),&
+                        &POSITION_TOL), 'the three picks match the three planted particle positions')
                 endif
                 if( result%os_stk%get_noris() == 1 )then
                     stack_path = result%os_stk%get_str(1, 'stk')
@@ -375,24 +354,190 @@ contains
         call leave_fixture(cwd_saved, fixture_root, nfail0)
     end subroutine test_pick_extract_three_particles
 
-    ! Whether the three unordered recovered centres can be paired one-to-one with the three
-    ! planted centres, with every Euclidean error no larger than tol. The explicit permutations
-    ! keep this oracle independent of the picker's output order.
-    logical function distinct_position_match( observed, truth, tol ) result( matches )
-        real, intent(in) :: observed(2, 3), truth(2, 3), tol
-        integer, parameter :: PERMUTATIONS(3, 6) = reshape([1,2,3, 1,3,2, 2,1,3, 2,3,1, 3,1,2, 3,2,1], [3,6])
-        integer :: iperm, i
-        matches = .false.
-        do iperm = 1, size(PERMUTATIONS, 2)
-            matches = .true.
-            do i = 1, 3
-                if( norm2(observed(:, i) - truth(:, PERMUTATIONS(i, iperm))) > tol )then
-                    matches = .false.
-                    exit
-                endif
+    ! Reference picking as the stream runs it, uncapped: 5 x 5 copies of the reference 72 pixels apart on weak
+    ! noise (384^2, 2 A). One pick a copy, each centre (corner plus half the box) on a distinct copy, and a box
+    ! at least twice the reference's (the written box is the larger magic size of twice the diameter).
+    subroutine test_refpick_planted_copies()
+        use simple_commanders_pick, only: commander_pick_extract
+        character(len=*), parameter :: MICROGRAPH_FILE = 'planted_copies.mrc'
+        character(len=*), parameter :: PICKREFS_FILE   = 'planted_pickrefs.mrcs'
+        character(len=*), parameter :: TEST_PROJFILE   = 'test_refpick.simple'
+        real,             parameter :: SMPD            = 2.0
+        integer,          parameter :: MICROGRAPH_BOX  = 384
+        integer,          parameter :: PICKREF_BOX     = 64
+        integer,          parameter :: NSIDE           = 5
+        integer,          parameter :: NPARTICLES      = NSIDE**2
+        integer,          parameter :: SPACING         = 72
+        ! 8 A: two pixels of the coarse 4 A grid
+        real,              parameter   :: POSITION_TOL = 4.0
+        class(cmdline),    allocatable :: cline_pick
+        class(sp_project), allocatable :: result
+        type(commander_pick_extract) :: xpick_extract
+        type(image)                  :: micrograph, reference
+        type(string)                 :: cwd_saved, fixture_root, project_path, boxfile_path
+        real, allocatable :: boxes(:,:)
+        integer :: nfail0, ix, iy, corners(2, NPARTICLES)
+        allocate(cline_pick, result)
+        write(*,'(A)') 'test_refpick_planted_copies'
+        ! a grid moved off its rows and columns by a few pixels
+        do iy = 0, NSIDE - 1
+            do ix = 0, NSIDE - 1
+                corners(:, 1 + ix + NSIDE * iy) = [12 + SPACING * ix + mod(3 * iy, 7), 12 + SPACING * iy + mod(5 * ix, 7)]
             enddo
-            if( matches ) return
         enddo
-    end function distinct_position_match
+        nfail0 = tests_failed
+        call enter_fixture('test_refpick_planted', cwd_saved, fixture_root)
+        call make_asymmetric_reference(reference, PICKREF_BOX, SMPD)
+        call reference%write(string(PICKREFS_FILE), 1, del_if_exists=.true.)
+        call set_fixed_seed(20261232)
+        call plant_copies(micrograph, MICROGRAPH_BOX, SMPD, 0.02, reference, corners)
+        call micrograph%write(string(MICROGRAPH_FILE), 1, del_if_exists=.true.)
+        call reference%kill
+        call micrograph%kill
+        project_path = filepath(fixture_root, TEST_PROJFILE)
+        call write_one_micrograph_project(project_path, simple_abspath(string(MICROGRAPH_FILE)), MICROGRAPH_BOX, SMPD)
+        call cline_pick%set('prg',          'pick_extract')
+        call cline_pick%set('projfile',     project_path)
+        call cline_pick%set('pickrefs',     simple_abspath(string(PICKREFS_FILE)))
+        call cline_pick%set('dir',          fixture_root)
+        call cline_pick%set('stream',       'yes')
+        call cline_pick%set('extract',      'no')
+        call cline_pick%set('picker',       'new')
+        call cline_pick%set('pcontrast',    'white')
+        call cline_pick%set('pick_roi',     'no')
+        call cline_pick%set('backgr_subtr', 'no')
+        call cline_pick%set('fromp',        1)
+        call cline_pick%set('top',          1)
+        call cline_pick%set('nthr',         1)
+        call cline_pick%set('mkdir',        'no')
+        call xpick_extract%execute(cline_pick)
+        call simple_chdir(fixture_root)
+        call result%read_segment('mic', project_path)
+        call assert_int(NPARTICLES, result%os_mic%get_int(1, 'nptcls'), 'one pick per planted copy, no more')
+        boxfile_path = result%os_mic%get_str(1, 'boxfile')
+        call assert_true(file_exists(boxfile_path), 'the box file exists')
+        if( file_exists(boxfile_path) )then
+            call read_boxfile(boxfile_path, boxes)
+            call assert_int(NPARTICLES, size(boxes, 2), 'the box file holds one line per pick')
+            call assert_true(all(nint(boxes(3,:)) >= 2 * PICKREF_BOX), 'the box is at least twice the reference box')
+            call assert_int(NPARTICLES, count_matches(boxes(1:2,:) + 0.5 * boxes(3:4,:),&
+                &real(corners) + 0.5 * real(PICKREF_BOX), POSITION_TOL), 'every pick is on a distinct planted copy')
+        endif
+        call result%kill
+        call cline_pick%kill
+        call leave_fixture(cwd_saved, fixture_root, nfail0)
+    end subroutine test_refpick_planted_copies
+
+    ! Segmentation picking (pick_extract, picker=segdiam): nine dark discs of 100 to 200 A on noise (512^2, 2 A).
+    ! Nine picks, each centre on a distinct disc, and each written diameter, plus the 16 A that two one-pixel
+    ! erosions at 4 A take off it, within DIAM_TOL of the planted one.
+    subroutine test_segdiam_pick_planted_discs()
+        use simple_commanders_pick, only: commander_pick_extract
+        character(len=*), parameter :: MICROGRAPH_FILE = 'planted_discs.mrc'
+        character(len=*), parameter :: TEST_PROJFILE   = 'test_segdiam.simple'
+        real,             parameter :: SMPD            = 2.0
+        integer,          parameter :: MICROGRAPH_BOX  = 512
+        integer,          parameter :: NDISCS          = 9
+        real,             parameter :: CENTRES(2, NDISCS) = reshape([96.,96., 256.,90., 410.,100., 100.,260.,&
+                                                                    &250.,256., 416.,250., 90.,410., 262.,420.,&
+                                                                    &412.,414.], [2, NDISCS])
+        real,             parameter :: DIAMS(NDISCS) = [100., 120., 140., 160., 180., 200., 130., 150., 170.]
+        real,             parameter :: EROSION       = 16. ! A: one pixel of 4 A off each side, twice
+        ! 8 A: two pixels of the 4 A grid the picker segments on
+        real,              parameter   :: POSITION_TOL = 4.0
+        real,              parameter   :: DIAM_TOL     = 8.0 ! A, two pixels of the same grid
+        class(cmdline),    allocatable :: cline_pick
+        class(sp_project), allocatable :: result
+        type(commander_pick_extract) :: xpick_extract
+        type(image)                  :: micrograph
+        type(string)                 :: cwd_saved, fixture_root, project_path, boxfile_path
+        real, allocatable :: boxes(:,:), picked(:,:)
+        integer :: nfail0, i, j, nmatched
+        allocate(cline_pick, result)
+        write(*,'(A)') 'test_segdiam_pick_planted_discs'
+        nfail0 = tests_failed
+        call enter_fixture('test_segdiam_planted', cwd_saved, fixture_root)
+        call set_fixed_seed(20261233)
+        call plant_discs(micrograph, MICROGRAPH_BOX, SMPD, 1.0, 1.0, CENTRES, DIAMS)
+        call micrograph%write(string(MICROGRAPH_FILE), 1, del_if_exists=.true.)
+        call micrograph%kill
+        project_path = filepath(fixture_root, TEST_PROJFILE)
+        call write_one_micrograph_project(project_path, simple_abspath(string(MICROGRAPH_FILE)), MICROGRAPH_BOX, SMPD)
+        call cline_pick%set('prg',         'pick_extract')
+        call cline_pick%set('projfile',    project_path)
+        call cline_pick%set('dir',         fixture_root)
+        call cline_pick%set('stream',      'yes')
+        call cline_pick%set('extract',     'no')
+        call cline_pick%set('picker',      'segdiam')
+        call cline_pick%set('moldiam_max', 300.)
+        call cline_pick%set('pcontrast',   'black')
+        call cline_pick%set('fromp',       1)
+        call cline_pick%set('top',         1)
+        call cline_pick%set('nthr',        1)
+        call cline_pick%set('mkdir',       'no')
+        call xpick_extract%execute(cline_pick)
+        call simple_chdir(fixture_root)
+        call result%read_segment('mic', project_path)
+        call assert_int(NDISCS, result%os_mic%get_int(1, 'nptcls'), 'one pick per planted disc, no more')
+        boxfile_path = result%os_mic%get_str(1, 'boxfile')
+        call assert_true(file_exists(boxfile_path), 'the box file exists')
+        if( file_exists(boxfile_path) )then
+            call read_boxfile(boxfile_path, boxes)
+            call assert_int(NDISCS, size(boxes, 2), 'the box file holds one line per pick')
+            picked = boxes(1:2,:) + 0.5 * boxes(3:4,:)
+            call assert_int(NDISCS, count_matches(picked, CENTRES, POSITION_TOL),&
+                &'every pick is on a distinct planted disc')
+            ! the diameter of the pick on each disc
+            nmatched = 0
+            do i = 1, NDISCS
+                do j = 1, size(picked, 2)
+                    if( norm2(picked(:,j) - CENTRES(:,i)) > POSITION_TOL ) cycle
+                    if( abs(boxes(5,j) + EROSION - DIAMS(i)) <= DIAM_TOL ) nmatched = nmatched + 1
+                enddo
+            enddo
+            call assert_int(NDISCS, nmatched, 'every disc is picked with its diameter')
+        endif
+        call result%kill
+        call cline_pick%kill
+        call leave_fixture(cwd_saved, fixture_root, nfail0)
+    end subroutine test_segdiam_pick_planted_discs
+
+    ! the single-micrograph project a stream pick_extract job receives
+    subroutine write_one_micrograph_project( project_path, micrograph_path, box, smpd )
+        class(string), intent(in) :: project_path, micrograph_path
+        integer,       intent(in) :: box
+        real,          intent(in) :: smpd
+        class(sp_project), allocatable :: fixture
+        allocate(fixture)
+        call fixture%os_mic%new(1, is_ptcl=.false.)
+        call fixture%os_mic%set(1, 'movie',     micrograph_path)
+        call fixture%os_mic%set(1, 'intg',      micrograph_path)
+        call fixture%os_mic%set(1, 'imgkind',   'mic')
+        call fixture%os_mic%set(1, 'state',     1.0)
+        call fixture%os_mic%set(1, 'importind', 1.0)
+        call fixture%os_mic%set(1, 'xdim',      real(box))
+        call fixture%os_mic%set(1, 'ydim',      real(box))
+        call fixture%os_mic%set(1, 'nframes',   1.0)
+        call fixture%os_mic%set(1, 'smpd',      smpd)
+        call fixture%update_projinfo(project_path)
+        call fixture%write(project_path)
+        call fixture%kill
+    end subroutine write_one_micrograph_project
+
+    ! the lines of a box file as columns: x y box box and the picker's value
+    subroutine read_boxfile( fname, boxes )
+        use simple_nrtxtfile, only: nrtxtfile
+        class(string),     intent(in)    :: fname
+        real, allocatable, intent(inout) :: boxes(:,:)
+        type(nrtxtfile) :: boxfile
+        integer         :: i
+        if( allocated(boxes) ) deallocate(boxes)
+        call boxfile%new(fname, 1)
+        allocate(boxes(boxfile%get_nrecs_per_line(), boxfile%get_ndatalines()), source=0.)
+        do i = 1, size(boxes, 2)
+            call boxfile%readNextDataLine(boxes(:,i))
+        enddo
+        call boxfile%kill
+    end subroutine read_boxfile
 
 end module simple_stream_tester

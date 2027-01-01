@@ -72,15 +72,17 @@ contains
     ! Picks the first mic_to micrographs of spproj and writes their box files; micrographs
     ! left without particles or box file are removed from the project, which is written.
     subroutine pick( self, spproj, pcontrast, mic_to )
+        use simple_pick_mic, only: pick_mic
         class(segdiam_bin_picker), intent(inout) :: self
         class(sp_project),         intent(inout) :: spproj
         character(len=*),          intent(in)    :: pcontrast
         integer,                   intent(in)    :: mic_to
-        type(string), allocatable :: micnames(:), mic_den_names(:), mic_topo_names(:), mic_bin_names(:), mic_diam_names(:)
+        type(string), allocatable :: micnames(:), mic_den_names(:), mic_diam_names(:), thumb_names(:)
         integer,      allocatable :: orimap(:), bin_pops(:), cluster_for_bin(:)
         real,         allocatable :: diams_arr(:), tmp(:), line_data(:), abs_z_scores(:)
         real,         allocatable :: bin_means(:), bin_dsum(:), bin_dmin(:), bin_dmax(:)
-        type(string)       :: fbody_here, ext, fname_thumb_den, str_intg, mic_diam_name_here, boxfile
+        type(string)       :: fbody_here, ext, str_intg, mic_diam_name_here, boxfile
+        type(pick_mic)     :: mic
         type(picksegdiam)  :: picker
         type(image)        :: mic_den
         type(stats_struct) :: diam_stats
@@ -102,15 +104,15 @@ contains
         diams_cap     = 0
         diam_lo       = MOLDIAMS_PICK(1)
         diam_hi       = MOLDIAMS_PICK(size(MOLDIAMS_PICK))
-        allocate(mic_den_names(nmics), mic_topo_names(nmics), mic_bin_names(nmics), mic_diam_names(nmics))
+        allocate(mic_den_names(nmics), mic_diam_names(nmics), thumb_names(nmics))
         ! pass 1: diameters, from the preprocessing's picking output when present, else picked here
         do imic = 1, nmics
-            if(spproj%os_mic%isthere(orimap(imic), 'mic_den') &
-                &.and. spproj%os_mic%isthere(orimap(imic), 'mic_topo') &
-                &.and. spproj%os_mic%isthere(orimap(imic), 'mic_bin') ) then
-                mic_den_names(imic)  = spproj%os_mic%get_str(orimap(imic), 'mic_den')
-                mic_topo_names(imic) = spproj%os_mic%get_str(orimap(imic), 'mic_topo')
-                mic_bin_names(imic)  = spproj%os_mic%get_str(orimap(imic), 'mic_bin')
+            fbody_here        = basename(micnames(imic))
+            ext               = fname2ext(fbody_here)
+            fbody_here        = get_fbody(fbody_here, ext)
+            thumb_names(imic) = fbody_here%to_char()//DEN_SUFFIX//JPG_EXT
+            if(spproj%os_mic%isthere(orimap(imic), 'mic_den') .and. spproj%os_mic%isthere(orimap(imic), 'mic_bin') ) then
+                mic_den_names(imic) = spproj%os_mic%get_str(orimap(imic), 'mic_den')
                 if( spproj%os_mic%isthere(orimap(imic), 'mic_diam') ) then
                     mic_diam_name_here = spproj%os_mic%get_str(orimap(imic), 'mic_diam')
                     if( file_exists(mic_diam_name_here) ) then
@@ -145,14 +147,11 @@ contains
                     call str_intg%kill
                 endif
                 call spproj%os_mic%delete_entry(orimap(imic), 'mic_den')
-                call spproj%os_mic%delete_entry(orimap(imic), 'mic_topo')
                 call spproj%os_mic%delete_entry(orimap(imic), 'mic_bin')
             else
-                mic_den_names(imic)  = append2basename(micnames(imic), DEN_SUFFIX)
-                mic_topo_names(imic) = append2basename(micnames(imic), TOPO_SUFFIX)
-                mic_bin_names(imic)  = append2basename(micnames(imic), BIN_SUFFIX)
-                call picker%pick(micnames(imic), smpd, MOLDIAMS_PICK, pcontrast, denfname=mic_den_names(imic),&
-                    topofname=mic_topo_names(imic), binfname=mic_bin_names(imic) )
+                call mic%new(micnames(imic), smpd, pcontrast, backgr=.true.)
+                call picker%pick(mic, maxval(MOLDIAMS_PICK), thumbfname=thumb_names(imic))
+                call mic%kill
                 if( picker%get_nboxes() == 0 ) cycle
                 mic_diam_names(imic) = swap_suffix(micnames(imic), TXT_EXT, '.mrc')
                 mic_diam_names(imic) = append2basename(mic_diam_names(imic), DIAMS_SUFFIX)
@@ -245,15 +244,13 @@ contains
         do imic = 1, nmics
             boxfile = basename(fname_new_ext(micnames(imic),'box'))
             nptcls = 0
-            ! denoised thumbnail
-            if( file_exists(mic_den_names(imic)) )then
-                fbody_here      = basename(micnames(imic))
-                ext             = fname2ext(fbody_here)
-                fbody_here      = get_fbody(fbody_here, ext)
-                fname_thumb_den = fbody_here%to_char()//DEN_SUFFIX//JPG_EXT
+            ! denoised thumbnail: the micrographs picked here made theirs
+            if( file_exists(mic_den_names(imic)) )then ! the preprocessing's denoised micrograph
                 call read_mic(mic_den_names(imic), mic_den)
-                call mic2thumb(mic_den, fname_thumb_den, l_neg=.true.) ! particles black
-                call spproj%os_mic%set(orimap(imic), 'thumb_den', simple_abspath(fname_thumb_den))
+                call mic2thumb(mic_den, thumb_names(imic), l_neg=.true.) ! particles black
+            endif
+            if( file_exists(thumb_names(imic)) )then
+                call spproj%os_mic%set(orimap(imic), 'thumb_den', simple_abspath(thumb_names(imic)))
             endif
             if( file_exists(mic_diam_names(imic)) )then
                 write(logfhandle, *) ">>> MIC_DIAM TO CLUSTER BOXES: "//mic_diam_names(imic)%to_char()

@@ -20,15 +20,17 @@ contains
         integer, intent(in)    :: n, n_ub, level
         real,    intent(in)    :: x(n)
         real,    intent(inout) :: t
-        real,    allocatable :: arr(:)
-        integer, allocatable :: locn(:)
+        real, allocatable :: arr(:)
         real :: ts(2)
         if( level < 0 .or. level > 2 )then
             call simple_exception('peak detection level out of range', 'simple_math.f90', __LINE__,l_stop=.true.)
         endif
-        if( n > n_ub )then
-            locn  = maxnloc(x, n_ub)
-            ts(1) = minval(x(locn))
+        if( n_ub < 1 )then
+            ts(1) = huge(ts(1)) ! the lowest of no scores: none passes
+            t     = ts(1)
+        else if( n > n_ub )then
+            arr   = x
+            ts(1) = selec(n - n_ub + 1, n, arr) ! the n_ub-th highest score, the lowest of the n_ub highest
             t     = ts(1)
         else
             ts(1) = minval(x)
@@ -245,6 +247,44 @@ contains
         end select
         t = peak_ts(ind)
     end subroutine refine_peak_thres_sortmeans
+
+    ! keep: the valid points of a grid of the given spacing (pixels) that score above every other valid point within
+    ! radius (pixels) of them, or the same and earlier in column order. A point depends on its neighbours only, so a
+    ! thread takes whole columns and any team gives the same flags
+    subroutine local_max_on_grid( scores, valid, spacing, radius, keep )
+        real,    intent(in)  :: scores(:,:)
+        logical, intent(in)  :: valid(:,:)
+        integer, intent(in)  :: spacing
+        real,    intent(in)  :: radius
+        logical, intent(out) :: keep(:,:)
+        real    :: p(2)
+        integer :: nx, ny, reach, i, j, ii, jj
+        nx    = size(scores,1)
+        ny    = size(scores,2)
+        reach = ceiling(radius / real(spacing)) ! grid points
+        !$omp parallel do schedule(static) default(shared) private(i,j,ii,jj,p) proc_bind(close)
+        do j = 1,ny
+            do i = 1,nx
+                keep(i,j) = valid(i,j)
+                if( .not. keep(i,j) ) cycle
+                p = real([(i-1)*spacing, (j-1)*spacing])
+                neighbours: do jj = max(1,j-reach),min(ny,j+reach)
+                    do ii = max(1,i-reach),min(nx,i+reach)
+                        if( .not. valid(ii,jj) ) cycle
+                        if( ii == i .and. jj == j ) cycle
+                        if( euclid(p, real([(ii-1)*spacing, (jj-1)*spacing])) > radius ) cycle
+                        if( scores(ii,jj) > scores(i,j) )then
+                            keep(i,j) = .false.
+                        else if( scores(ii,jj) == scores(i,j) .and. (jj < j .or. (jj == j .and. ii < i)) )then
+                            keep(i,j) = .false.
+                        endif
+                        if( .not. keep(i,j) ) exit neighbours
+                    enddo
+                enddo neighbours
+            enddo
+        enddo
+        !$omp end parallel do
+    end subroutine local_max_on_grid
 
     ! classic Sobel edge detection routine
     subroutine sobel( img_in, thresh )

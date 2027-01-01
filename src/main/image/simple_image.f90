@@ -16,6 +16,8 @@ implicit none
 public :: image, unmemoize_mask_coords, unmemoize_powspec_coords, window_inside
 public :: fft_noshift_stack, ifft_noshift_stack, fft_crop_frames, crop_spectra, ifft_stack, shift_stack, dose_weight_stack
 public :: warp_stack_and_sum, dampen_central_cross
+public :: nlmean2D_kernel, icm2D_kernel, median2D_kernel
+public :: ramp_design, subtr_backgr_ramp_kernel
 private
 #include "simple_local_flags.inc"
 
@@ -1396,6 +1398,31 @@ interface
         integer,      intent(in)    :: radius
     end subroutine bartlett_reg_3D
 
+    module subroutine nlmean2D_kernel( nx, ny, patch_rad, search_rad, xpad, pmeans, pweights, h_sq, mean_gate,&
+        &noise_bias, min_weight, xfilt )
+        integer, intent(in)    :: nx, ny, patch_rad, search_rad
+        real,    intent(in)    :: xpad(1-patch_rad-search_rad:nx+patch_rad+search_rad,&
+                                       &1-patch_rad-search_rad:ny+patch_rad+search_rad)
+        real,    intent(in)    :: pmeans(1-search_rad:nx+search_rad,1-search_rad:ny+search_rad)
+        real,    intent(in)    :: pweights(-patch_rad:patch_rad,-patch_rad:patch_rad)
+        real,    intent(in)    :: h_sq, mean_gate, noise_bias, min_weight
+        real,    intent(inout) :: xfilt(nx,ny)
+    end subroutine nlmean2D_kernel
+
+    module subroutine icm2D_kernel( x, lambda, nlevels, nsweeps, prev )
+        real,    intent(inout) :: x(:,:)
+        real,    intent(in)    :: lambda
+        integer, intent(in)    :: nlevels, nsweeps
+        real,    intent(inout) :: prev(:,:)
+    end subroutine icm2D_kernel
+
+    module subroutine median2D_kernel( nx, ny, winsz, x, xfilt, win )
+        integer, intent(in)    :: nx, ny, winsz
+        real,    intent(in)    :: x(nx,ny)
+        real,    intent(out)   :: xfilt(nx,ny)
+        real,    intent(inout) :: win(:,:)
+    end subroutine median2D_kernel
+
     ! ===== frequency analysis procedure interfaces =====
 
     module subroutine acf( self )
@@ -2104,6 +2131,19 @@ interface
         class(image), intent(inout) :: self
         logical,      intent(in)    :: lmsk(self%ldim(1),self%ldim(2),self%ldim(3))
     end subroutine subtr_backgr_ramp
+
+    module subroutine ramp_design( msk, bg, design )
+        logical,           intent(in)  :: msk(:,:)
+        real, allocatable, intent(out) :: bg(:,:)
+        real(dp),          intent(out) :: design(7)
+    end subroutine ramp_design
+
+    module subroutine subtr_backgr_ramp_kernel( x, msk, bg, design )
+        real,     intent(inout) :: x(:,:)
+        logical,  intent(in)    :: msk(:,:)
+        real,     intent(in)    :: bg(:,:)
+        real(dp), intent(in)    :: design(7)
+    end subroutine subtr_backgr_ramp_kernel
 
     module subroutine subtract_background( self, freq, mode )
         class(image),               intent(inout) :: self

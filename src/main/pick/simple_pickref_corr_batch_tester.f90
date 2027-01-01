@@ -5,6 +5,7 @@ use simple_defs,               only: dp
 use simple_image,              only: image
 use simple_rnd,                only: gasdev, ran3
 use simple_pickref_corr_batch, only: pickref_corr_batch
+use simple_pickref_bank,       only: pickref_bank
 implicit none
 private
 public :: run_all_pickref_corr_batch_tests
@@ -23,9 +24,9 @@ contains
         call test_team_identity()
     end subroutine run_all_pickref_corr_batch_tests
 
-    ! A noise micrograph with reference 1 planted at (8,8) and (60,8), reference 2 (refused) at (34,40) and a flat
-    ! block in the corner from (72,56); three zero-mean unit-variance references; positions 1-8 fixed (the plants, an
-    ! unrelated window, the flat block, three outside the micrograph), the rest drawn above the flat block
+    ! A noise micrograph with reference 1 planted at (8,8) and (60,8), reference 2 (flat, refused) at (34,40) and a
+    ! flat block in the corner from (72,56); references 1 and 3 zero-mean unit-variance; positions 1-8 fixed (the
+    ! plants, an unrelated window, the flat block, three outside the micrograph), the rest drawn above the flat block
     subroutine make_fixture( mic, refs, valid, pos, micn )
         type(image), intent(inout) :: mic, refs(T_NREFS)
         logical,     intent(out)   :: valid(T_NREFS)
@@ -42,6 +43,9 @@ contains
             enddo
             rref(:,:,1,iref) = rref(:,:,1,iref) - sum(rref(:,:,1,iref)) / real(T_BOX**2)
             rref(:,:,1,iref) = rref(:,:,1,iref) / sqrt(sum(rref(:,:,1,iref)**2) / real(T_BOX**2))
+        enddo
+        rref(:,:,1,2) = 0.7
+        do iref = 1,T_NREFS
             call refs(iref)%new([T_BOX,T_BOX,1], 1.)
             call refs(iref)%set_rmat(rref(:,:,:,iref), .false.)
         enddo
@@ -90,18 +94,21 @@ contains
     end function brute_score
 
     ! every window inside the micrograph scores the brute force's correlation over the accepted references; a planted
-    ! accepted reference correlates, an unrelated window and a refused reference's plant do not, and a flat window or
-    ! one reaching outside the micrograph scores -1
+    ! accepted reference correlates, an unrelated window does not, and a flat window or one reaching outside the
+    ! micrograph scores -1; the flat reference is refused: a bank of it alone scores no window
     subroutine test_scores()
         type(pickref_corr_batch) :: corr
-        type(image)              :: mic, refs(T_NREFS)
-        logical                  :: valid(T_NREFS)
-        integer                  :: pos(T_NPOS,2), ip, iref
-        real                     :: scores(T_NPOS)
-        real(dp)                 :: micn(T_NX,T_NY), err
+        type(pickref_bank), target :: bank, bank_flat
+        type(image) :: mic, refs(T_NREFS)
+        logical     :: valid(T_NREFS)
+        integer     :: pos(T_NPOS,2), ip, iref
+        real        :: scores(T_NPOS)
+        real(dp)    :: micn(T_NX,T_NY), err
         write(*,'(A)') 'test_scores'
         call make_fixture(mic, refs, valid, pos, micn)
-        call corr%new(mic, refs, valid, T_BATCH)
+        call bank%new(refs, 1., 1.)
+        call assert_true(all(bank%get_valid() .eqv. valid), 'the bank refuses the flat reference and accepts the others')
+        call corr%new(mic, bank, T_BATCH)
         call corr%score_positions(pos, scores)
         err = 0._dp
         do ip = 1,T_NPOS
@@ -110,31 +117,54 @@ contains
         enddo
         call assert_true(err < TOL_SCORE, 'a window scores the best Pearson correlation over the accepted references')
         call assert_true(scores(1) > PLANT_MIN .and. scores(2) > PLANT_MIN, 'a planted accepted reference correlates')
-        call assert_true(scores(3) < 0.5, 'the plant of a refused reference does not correlate')
         call assert_true(scores(4) < 0.5, 'an unrelated window does not correlate')
         call assert_true(scores(5) == -1., 'a flat window scores -1')
         call assert_true(all(scores(6:8) == -1.), 'a window reaching outside the micrograph scores -1')
+        call bank_flat%new(refs(2:2), 1., 1.)
+        call corr%new(mic, bank_flat, T_BATCH)
+        call corr%score_positions(pos, scores)
+        call assert_true(all(scores == -1.), 'a bank of a flat reference alone scores no window')
         call corr%kill
+        call bank%kill
+        call bank_flat%kill
         call mic%kill
         do iref = 1,T_NREFS
             call refs(iref)%kill
         enddo
     end subroutine test_scores
 
-    ! batches of T_BATCH positions on a team of three give the scores of one thread, bit for bit
+    ! a bank made on a team of three is the bank of one thread (its sums, its refusals and its products with windows),
+    ! and batches of T_BATCH positions on a team of three give the scores of one thread, bit for bit
     subroutine test_team_identity()
         !$ use omp_lib, only: omp_get_max_threads, omp_set_num_threads
+        integer, parameter :: NWIN = 5
         type(pickref_corr_batch) :: corr
-        type(image)              :: mic, refs(T_NREFS)
-        logical                  :: valid(T_NREFS)
-        integer                  :: pos(T_NPOS,2), nthr_prev, iref
-        real                     :: scores1(T_NPOS), scoresn(T_NPOS)
-        real(dp)                 :: micn(T_NX,T_NY)
+        type(pickref_bank), target :: bank, bank_team
+        type(image) :: mic, refs(T_NREFS)
+        logical     :: valid(T_NREFS)
+        integer     :: pos(T_NPOS,2), nthr_prev, iref, i, j
+        real        :: scores1(T_NPOS), scoresn(T_NPOS), windows(T_BOX*T_BOX,NWIN), dots(T_NREFS,NWIN)
+        real        :: dots_team(T_NREFS,NWIN)
+        real(dp)    :: micn(T_NX,T_NY)
         write(*,'(A)') 'test_team_identity'
         call make_fixture(mic, refs, valid, pos, micn)
-        call corr%new(mic, refs, valid, T_BATCH)
         nthr_prev = 1
         !$ nthr_prev = omp_get_max_threads()
+        !$ call omp_set_num_threads(1)
+        call bank%new(refs, 1., 1.)
+        !$ call omp_set_num_threads(3)
+        call bank_team%new(refs, 1., 1.)
+        do j = 1,NWIN
+            do i = 1,T_BOX*T_BOX
+                windows(i,j) = real(gasdev())
+            enddo
+        enddo
+        call bank%products(windows, dots)
+        call bank_team%products(windows, dots_team)
+        call assert_true(all(transfer(bank_team%get_ref_sums(), [0]) == transfer(bank%get_ref_sums(), [0])) .and.&
+            &all(bank_team%get_valid() .eqv. bank%get_valid()) .and. all(transfer(dots_team, [0]) == transfer(dots, [0])),&
+            &'a bank made on a team of three is the bank of one thread, bit for bit')
+        call corr%new(mic, bank, T_BATCH)
         !$ call omp_set_num_threads(1)
         call corr%score_positions(pos, scores1)
         !$ call omp_set_num_threads(3)
@@ -143,6 +173,8 @@ contains
         call assert_true(all(transfer(scoresn, [0]) == transfer(scores1, [0])), &
             &'batches on a team of three give the scores of one thread, bit for bit')
         call corr%kill
+        call bank%kill
+        call bank_team%kill
         call mic%kill
         do iref = 1,T_NREFS
             call refs(iref)%kill

@@ -109,7 +109,7 @@ contains
             &'simple_exec test=',&
             &.false., display_name='Unit Tests: Images')
         call unit_image%add_input(UI_PARM, 'suite', 'str', 'Run one sub-suite', &
-            &'One sub-suite of this area to run alone (image, mrc2jpeg, mrc_validate, image_header, fourier_iterator, b_spline_smoother, masks, nano_mask, volume_shape, map_ridges, binary_image, segmentation, ctf, ctf_fit, image_serialisation, reference_picking_correlation, manual_picking)', '', .false., '')
+            &'One sub-suite of this area to run alone (image, mrc2jpeg, mrc_validate, image_header, fourier_iterator, b_spline_smoother, masks, nano_mask, volume_shape, map_ridges, binary_image, segmentation, ctf, ctf_fit, image_serialisation, reference_picking_correlation, reference_picker, pick_micrograph, cascade_filter, manual_picking)', '', .false., '')
         call add_ui_program('unit_image', unit_image, tsttab, UI_CATEGORY)
     end subroutine new_unit_image
 

@@ -38,7 +38,6 @@ character(len=*), parameter :: NUSHARP_SUFFIX             = '_nu_sharp'
 character(len=*), parameter :: PPROC_SUFFIX               = '_pproc'
 character(len=*), parameter :: MIRR_SUFFIX                = '_mirr'
 character(len=*), parameter :: DEN_SUFFIX                 = '_den'
-character(len=*), parameter :: TOPO_SUFFIX                = '_topo'
 character(len=*), parameter :: BIN_SUFFIX                 = '_bin'
 character(len=*), parameter :: DIAMS_SUFFIX               = '_diams'
 ! STACK PART RELATED AND FILE FORMAT CONSTANTS

@@ -4,48 +4,47 @@ use simple_core_module_api
 use simple_image, only: image
 use simple_segmentation
 use simple_pickref_corr_batch, only: pickref_corr_batch
+use simple_pickref_bank,       only: pickref_bank
+use simple_pick_mic,           only: pick_mic
 implicit none
 
-public :: read_mic_raw_pickref, pickref, multiref_merge
+public :: pickref, multiref_merge
 private
 #include "simple_local_flags.inc"
 
 ! class constants
-real,    parameter :: LP_PICK        = 15.
-integer, parameter :: OFFSET_DEFAULT = 3
-
-! class variables
-integer     :: ldim_raw(3)
-real        :: smpd_raw
-type(image) :: mic_raw
+real, parameter :: LP_PICK = 15.
 
 ! instance
 type pickref
     private
     ! control parameters
-    real                     :: smpd_shrink      = 0., maxdiam = 0., t = 0.
-    real                     :: dist_thres = 0.
-    integer                  :: ldim(3), ldim_box(3), ldim_raw_box(3), nboxes = 0, nboxes_ub = 0, nx = 0, ny = 0
-    integer                  :: nx_offset        = 0, ny_offset = 0, npeaks = 0, nrefs = 0, offset = 0, offset_ub = 0
-    integer                  :: peak_thres_level = 2, nboxes_max = 0
+    real                             :: smpd_raw         = 0., smpd_shrink = 0., maxdiam = 0., t = 0.
+    real                             :: dist_thres = 0.
+    integer                          :: ldim_raw(3), ldim(3), ldim_box(3), ldim_raw_box(3), nboxes = 0, nboxes_ub = 0, nx = 0, ny = 0
+    integer                          :: nx_offset        = 0, ny_offset = 0, npeaks = 0, offset = 0, offset_ub = 0
+    integer                          :: peak_thres_level = 2, nboxes_max = 0
     ! peak stats
-    real                     :: smd_corr    = 0., ksstat_corr = 0., prob_corr = 0.
-    real                     :: a_corr_peak = 0., s_corr_peak = 0., a_corr_nonpeak = 0., s_corr_nonpeak = 0.
+    real                             :: smd_corr    = 0., ksstat_corr = 0., prob_corr = 0.
+    real                             :: a_corr_peak = 0., s_corr_peak = 0., a_corr_nonpeak = 0., s_corr_nonpeak = 0.
+    ! the references at the grid's sampling, the caller's
+    class(pickref_bank), pointer     :: bank => null()
     ! images
-    type(image)              :: mic_shrink, mic_roi, mic_copy
-    type(image), allocatable :: boxrefs(:)
+    type(image)                      :: mic_shrink, mic_roi, mic_copy
     ! masks
-    logical,     allocatable :: l_mic_mask(:,:), l_err_refs(:)
+    logical,             allocatable :: l_mic_mask(:,:)
     ! indices
-    integer,     allocatable :: positions(:,:), inds_offset(:,:)
+    integer,             allocatable :: positions(:,:), inds_offset(:,:)
     ! scores
-    real,        allocatable :: box_scores(:,:), box_scores_mem(:,:)
+    real,                allocatable :: box_scores(:,:), box_scores_mem(:,:)
     ! flags
-    logical                  :: l_black_ptcls_input = .true.
-    logical                  :: l_roi               = .false.
-    logical                  :: exists              = .false.
-    ! benchmarking (L_BENCH_GLOB): wall seconds of refpick's steps on this object's grid, and the correlation's own
-    real(dp)                 :: rt_grid = 0._dp, rt_roi = 0._dp, rt_corr = 0._dp, rt_peaks = 0._dp, corr_seconds(4) = 0._dp
+    logical                          :: l_black_ptcls_input = .true.
+    logical                          :: l_roi               = .false.
+    logical                          :: exists              = .false.
+    ! benchmarking (L_BENCH_GLOB): wall seconds of new's and refpick's steps on this object's grid, and the
+    ! correlation's own
+    real(dp)                         :: rt_refs = 0._dp, rt_mic = 0._dp, rt_grid = 0._dp, rt_ice = 0._dp, rt_carbon = 0._dp
+    real(dp)                         :: rt_corr = 0._dp, rt_peaks = 0._dp, corr_seconds(4) = 0._dp
   contains
     procedure          :: new
     procedure          :: refpick
@@ -72,26 +71,11 @@ end type
 
 contains
 
-    subroutine read_mic_raw_pickref( micname, smpd, subtr_backgr )
-        class(string),     intent(in) :: micname ! micrograph file name
-        real,              intent(in) :: smpd    ! sampling distance in A
-        logical, optional, intent(in) :: subtr_backgr
-        integer :: nframes
-        ! set micrograph info
-        call find_ldim_nptcls(micname, ldim_raw, nframes)
-        if( ldim_raw(3) /= 1 .or. nframes /= 1 ) THROW_HARD('Only for 2D images')
-        smpd_raw = smpd
-        ! read micrograph
-        call mic_raw%new(ldim_raw, smpd_raw)
-        call mic_raw%read(micname)
-        if( present(subtr_backgr) )then
-            if( subtr_backgr ) call mic_raw%subtract_background(HP_BACKGR_SUBTR)
-        endif
-    end subroutine read_mic_raw_pickref
-
-    subroutine refpick( self, self_refine )
-        use simple_micproc, only: flag_amorphous_carbon, flag_ice
+    ! mic is the micrograph self was made of: its ice, and its name keys the carbon clustering's draws
+    subroutine refpick( self, mic, self_refine )
+        use simple_micproc, only: flag_amorphous_carbon, carbon_draw_scope
         class(pickref),           intent(inout) :: self
+        class(pick_mic),          intent(inout) :: mic
         class(pickref), optional, intent(inout) :: self_refine
         integer, allocatable :: pos(:,:)
         integer(timer_int_kind) :: t
@@ -104,10 +88,14 @@ contains
             endif
         endif
         if( self%l_roi )then
-            call flag_ice(mic_raw, self%l_mic_mask)
-            call flag_amorphous_carbon(self%mic_roi, self%l_mic_mask)
+            call mic%flag_ice(self%l_mic_mask)
             if( L_BENCH_GLOB )then
-                self%rt_roi = toc(t)
+                self%rt_ice = toc(t)
+                t = tic()
+            endif
+            call flag_amorphous_carbon(self%mic_roi, self%l_mic_mask, carbon_draw_scope(mic%get_name()))
+            if( L_BENCH_GLOB )then
+                self%rt_carbon = toc(t)
                 t = tic()
             endif
             if( count(self%l_mic_mask) < nint(0.01*product(self%ldim)) )then
@@ -152,39 +140,32 @@ contains
         endif
     end subroutine refpick
 
-    subroutine new( self, pcontrast, pdensity, smpd_shrink, imgs, offset, roi, nboxes_max, thres )
-        class(pickref),    intent(inout) :: self
-        character(len=*),  intent(in)    :: pcontrast, pdensity
-        real,              intent(in)    :: smpd_shrink
-        class(image),      intent(inout) :: imgs(:)
-        integer, optional, intent(in)    :: offset
-        real,    optional, intent(in)    :: thres ! distance threshold in A for peak separation
-        logical, optional, intent(in)    :: roi
-        integer, optional, intent(in)    :: nboxes_max
-        real    :: scale, threshold
-        integer :: iref, box
+    ! the grid of the bank's sampling on mic; bank, the references at that sampling, stays the caller's for self's life
+    subroutine new( self, mic, pdensity, bank, offset, roi, nboxes_max, thres )
+        class(pickref),                intent(inout) :: self
+        class(pick_mic),               intent(inout) :: mic
+        character(len=*),              intent(in)    :: pdensity
+        class(pickref_bank), target,   intent(inout) :: bank
+        integer,                       intent(in)    :: offset ! the grid's spacing (pixels)
+        real,                optional, intent(in)    :: thres  ! distance threshold in A for peak separation
+        logical,             optional, intent(in)    :: roi
+        integer,             optional, intent(in)    :: nboxes_max
+        real                    :: threshold
+        integer(timer_int_kind) :: t
         if( self%exists ) call self%kill
         self%l_roi = .false.
         if( present(roi) ) self%l_roi = roi
         threshold = 0.0
         if( present(thres) ) threshold = thres
-        self%ldim_raw_box = imgs(1)%get_ldim()
-        if( self%ldim_raw_box(3) /= 1 ) THROW_HARD('box references must be 2D')
-        box = self%ldim_raw_box(1)
-        ! pixel size after downscaling
-        self%smpd_shrink = max(smpd_raw,smpd_shrink)
-        if ( self%smpd_shrink <= 0. ) THROW_HARD('Sampling distance smpd_shrink must be positive')
-        ! set shrunken logical dimensions
-        scale             = smpd_raw / self%smpd_shrink
-        self%ldim(1)      = round2even(real(ldim_raw(1)) * scale)
-        self%ldim(2)      = round2even(real(ldim_raw(2)) * scale)
-        self%ldim(3)      = 1  
-        self%maxdiam      = smpd_raw * real(box)
-        self%ldim_box(1)  = round2even(real(box) * scale)
-        self%ldim_box(2)  = self%ldim_box(1)
-        self%ldim_box(3)  = 1
-        self%nx           = self%ldim(1) - box
-        self%ny           = self%ldim(2) - box
+        self%ldim_raw = mic%get_ldim()
+        self%smpd_raw = mic%get_smpd()
+        if( .not. bank%is_made() ) THROW_HARD('the references are not made; new')
+        if( self%smpd_raw /= bank%get_smpd_raw() ) THROW_HARD('the micrograph and the references differ in sampling; new')
+        self%bank         => bank
+        self%smpd_shrink  = bank%get_smpd()
+        self%ldim_raw_box = [bank%get_box_raw(), bank%get_box_raw(), 1]
+        self%maxdiam      = self%smpd_raw * real(self%ldim_raw_box(1))
+        self%ldim_box     = [bank%get_box(), bank%get_box(), 1]
         if( threshold > 0.0 ) then
             self%dist_thres = threshold / self%smpd_shrink
             write(logfhandle,'(a,1x,f5.2)') 'distance threshold (user-defined):       ', self%dist_thres
@@ -192,23 +173,7 @@ contains
             self%dist_thres = (self%maxdiam/3.)/self%smpd_shrink
             write(logfhandle,'(a,1x,f5.2)') 'distance threshold (default):            ', self%dist_thres
         end if
-        ! take care of matching references
-        self%nrefs = size(imgs)
-        ! set # pixels in x/y for both box sizes
-        self%nx = self%ldim(1) - self%ldim_box(1)
-        self%ny = self%ldim(2) - self%ldim_box(2)
-        allocate(self%l_err_refs(self%nrefs), self%boxrefs(self%nrefs))
-        !$omp parallel do schedule(static) default(shared) private(iref) proc_bind(close)
-        do iref = 1,self%nrefs
-            call imgs(iref)%fft
-            call self%boxrefs(iref)%new(self%ldim_box, self%smpd_shrink, wthreads=.false.)
-            call self%boxrefs(iref)%set_ft(.true.)
-            call imgs(iref)%clip(self%boxrefs(iref))
-            call imgs(iref)%ifft
-            call self%boxrefs(iref)%ifft
-            call self%boxrefs(iref)%prenorm4real_corr(self%l_err_refs(iref))
-        end do
-        !$omp end parallel do
+        if( L_BENCH_GLOB ) call bank%take_seconds(self%rt_refs)
         ! set peak threshold level
         select case(trim(pdensity))
             case('low')
@@ -220,31 +185,15 @@ contains
             case DEFAULT
                 THROW_HARD('Unsupported particle density level')
         end select
-        ! set offset
-        self%offset = OFFSET_DEFAULT
-        if( present(offset) ) self%offset = offset
+        self%offset    = offset
         self%offset_ub = self%offset * 2
-        ! shrink micrograph
-        call self%mic_shrink%new(self%ldim, self%smpd_shrink)
-        call self%mic_shrink%set_ft(.true.)
-        call mic_raw%mul(real(product(ldim_raw))) ! to prevent numerical underflow when performing FFT
-        call mic_raw%fft
-        call mic_raw%clip(self%mic_shrink)
-        self%l_black_ptcls_input = .false.
-        select case(trim(pcontrast))
-            case('black')
-                ! flip contrast (assuming black particle contrast on input)
-                call self%mic_shrink%mul(-1.)
-                self%l_black_ptcls_input = .true.
-            case('white')
-                ! nothing to do
-            case DEFAULT
-                THROW_HARD('uknown pcontrast parameter, use (black|white)')
-        end select
-        ! back to real-space
-        call mic_raw%ifft
-        call mic_raw%div(real(product(ldim_raw)))
-        call self%mic_shrink%ifft
+        ! the micrograph at the grid's sampling, particles white: it sets the grid's size
+        call mic%resample(self%smpd_shrink, self%mic_shrink)
+        if( L_BENCH_GLOB ) t = tic() ! the micrograph times its resampling
+        self%ldim = self%mic_shrink%get_ldim()
+        self%nx   = self%ldim(1) - self%ldim_box(1)
+        self%ny   = self%ldim(2) - self%ldim_box(2)
+        self%l_black_ptcls_input = mic%black_particles()
         if( self%l_roi )then
             ! backup of shrunken micrograph
             call self%mic_roi%copy(self%mic_shrink)
@@ -255,6 +204,7 @@ contains
         if( allocated(self%l_mic_mask) ) deallocate(self%l_mic_mask)
         allocate(self%l_mic_mask(self%ldim(1),self%ldim(2)), source=.true.)
         if( present(nboxes_max) ) self%nboxes_max = nboxes_max
+        if( L_BENCH_GLOB ) self%rt_mic = toc(t)
         ! flag existence
         self%exists = .true.
     end subroutine new
@@ -308,7 +258,7 @@ contains
         real, allocatable :: scores(:)
         type(pickref_corr_batch) :: corr
         integer                  :: ioff, joff, ipos
-        call corr%new(self%mic_shrink, self%boxrefs, .not. self%l_err_refs)
+        call corr%new(self%mic_shrink, self%bank)
         allocate(scores(self%nboxes), source=-1.)
         call corr%score_positions(self%positions(:self%nboxes,:), scores)
         call corr%report_stats('coarse')
@@ -391,71 +341,25 @@ contains
         write(logfhandle,'(a,1x,I5)') '# peaks retained by nboxes_max:         ', self%npeaks
     end subroutine limit_nboxes
 
+    ! the positions above the threshold that score above every other within dist_thres of them stay peaks
     subroutine distance_filter( self )
         class(pickref), intent(inout) :: self
-        call distance_filter_grid(self)
-    end subroutine distance_filter
-
-    subroutine distance_filter_grid( self )
-        class(pickref), intent(inout) :: self
-        integer, allocatable :: pos_inds(:), order(:)
-        real,    allocatable :: pos_scores(:), tmp(:)
-        logical, allocatable :: mask(:), selected_pos(:), keep_position(:), valid_grid(:,:)
-        integer :: nbox, npeaks, ibox, jbox, loc, ioff, joff, i
-        real    :: dist
-        allocate(valid_grid(self%nx_offset,self%ny_offset), &
-            source=self%box_scores >= self%t .and. self%inds_offset > 0)
-        pos_inds = pack(self%inds_offset, mask=valid_grid)
-        pos_scores = pack(self%box_scores, mask=valid_grid)
-        nbox = size(pos_inds)
+        logical, allocatable :: valid(:,:), keep(:,:)
+        integer :: nbox
+        valid = self%box_scores >= self%t .and. self%inds_offset > 0
+        nbox  = count(valid)
         if( nbox == 0 )then
             self%box_scores = -1.
-            self%npeaks = 0
-            deallocate(valid_grid)
+            self%npeaks     = 0
             return
         endif
-        allocate(mask(nbox), source=.false.)
-        allocate(selected_pos(nbox), source=.true.)
-        order = (/(i,i=1,nbox)/)
-        tmp = pos_scores
-        call hpsort(tmp, order)
-        deallocate(tmp)
-        do i = nbox,1,-1
-            ibox = order(i)
-            if( selected_pos(ibox) )then
-                mask = .false.
-                !$omp parallel do schedule(static) default(shared) private(jbox,dist) proc_bind(close)
-                do jbox = 1,nbox
-                    dist = euclid(real(self%positions(pos_inds(ibox),:)), real(self%positions(pos_inds(jbox),:)))
-                    if( dist <= self%dist_thres ) mask(jbox) = .true.
-                end do
-                !$omp end parallel do
-                loc = maxloc(pos_scores, mask=mask, dim=1)
-                mask(loc) = .false.
-                where( mask ) selected_pos = .false.
-            endif
-        end do
-        npeaks = count(selected_pos)
+        allocate(keep, mold=valid)
+        call local_max_on_grid(self%box_scores, valid, self%offset, self%dist_thres, keep)
         write(logfhandle,'(a,1x,I5)') '# positions before distance filtering: ', nbox
-        write(logfhandle,'(a,1x,I5)') '# positions after  distance filtering: ', npeaks
-        allocate(keep_position(self%nboxes), source=.false.)
-        do i = 1,nbox
-            if( selected_pos(i) ) keep_position(pos_inds(i)) = .true.
-        end do
-        !$omp parallel do schedule(static) collapse(2) default(shared) private(ioff,joff) proc_bind(close)
-        do ioff = 1,self%nx_offset
-            do joff = 1,self%ny_offset
-                if( self%inds_offset(ioff,joff) <= 0 )then
-                    self%box_scores(ioff,joff) = -1.
-                elseif( .not. keep_position(self%inds_offset(ioff,joff)) )then
-                    self%box_scores(ioff,joff) = -1.
-                endif
-            end do
-        end do
-        !$omp end parallel do
+        write(logfhandle,'(a,1x,I5)') '# positions after  distance filtering: ', count(keep)
+        where( .not. keep ) self%box_scores = -1.
         self%npeaks = count(self%box_scores >= self%t .and. self%inds_offset > 0)
-        deallocate(mask, selected_pos, keep_position, valid_grid)
-    end subroutine distance_filter_grid
+    end subroutine distance_filter
 
     subroutine peak_vs_nonpeak_stats( self )
         class(pickref), intent(inout) :: self
@@ -573,26 +477,31 @@ contains
     end subroutine write_boxfile
 
     subroutine report_thumb_den( self, fname_thumb_den )
-        use simple_micproc,   only: bs_smoother_biomol
-        use simple_gui_utils, only: mic2thumb
+        use simple_cascade_filter, only: cascade_filter
+        use simple_gui_utils,      only: mic2thumb
         class(pickref), intent(inout) :: self
         class(string),  intent(in)    :: fname_thumb_den
-        call bs_smoother_biomol(self%mic_copy)
+        type(cascade_filter) :: cascade
+        call cascade%new
+        call cascade%denoise(self%mic_copy)
+        call cascade%kill
         call mic2thumb(self%mic_copy, fname_thumb_den, l_neg=self%l_black_ptcls_input) ! particles black
     end subroutine report_thumb_den
     
-    ! for writing boxes with arbitrary box size
-    subroutine report_boxfile( self, box, smpd, fname, nptcls )
-        class(pickref), intent(in)  :: self
-        integer,        intent(in)  :: box
-        real,           intent(in)  :: smpd
-        class(string),  intent(in)  :: fname
-        integer,        intent(out) :: nptcls
+    ! for writing boxes with arbitrary box size; boxes: the file's lines, x y box box a column
+    subroutine report_boxfile( self, box, smpd, fname, nptcls, boxes )
+        class(pickref),       intent(in)  :: self
+        integer,              intent(in)  :: box
+        real,                 intent(in)  :: smpd
+        class(string),        intent(in)  :: fname
+        integer,              intent(out) :: nptcls
+        integer, allocatable, intent(out) :: boxes(:,:)
         logical, parameter   :: l_write_outside = .false.
         integer, allocatable :: pos(:,:), updated_pos(:,:)
         logical, allocatable :: mask(:)
         integer :: i,j, ninside, funit, iostat
         nptcls  = self%npeaks
+        allocate(boxes(4,0))
         if( nptcls == 0 ) return
         call self%get_positions(pos, smpd_new=smpd)
         if( box == self%ldim_raw_box(1) )then
@@ -607,8 +516,8 @@ contains
                 allocate(mask(nptcls),source=.true.)
                 do i = 1,nptcls
                     if( any(updated_pos(i,:) < 0) ) mask(i) = .false.
-                    if( updated_pos(i,1)+self%ldim_raw_box(1)-1 >= ldim_raw(1)) mask(i) = .false.
-                    if( updated_pos(i,2)+self%ldim_raw_box(2)-1 >= ldim_raw(2)) mask(i) = .false.
+                    if( updated_pos(i,1)+self%ldim_raw_box(1)-1 >= self%ldim_raw(1)) mask(i) = .false.
+                    if( updated_pos(i,2)+self%ldim_raw_box(2)-1 >= self%ldim_raw(2)) mask(i) = .false.
                 enddo
                 ninside = count(mask)
                 if( ninside == 0 )then
@@ -642,6 +551,7 @@ contains
                 write(funit,'(I7,I7,I7,I7,I7)')updated_pos(i,1),updated_pos(i,2),box,box,-3
             end do
             call fclose(funit)
+            boxes = reshape([(updated_pos(i,1), updated_pos(i,2), box, box, i = 1,nptcls)], [4,nptcls])
         endif
     end subroutine report_boxfile
 
@@ -698,7 +608,7 @@ contains
                 end do
             end do
         end do
-        call corr%new(self%mic_shrink, self%boxrefs, .not. self%l_err_refs)
+        call corr%new(self%mic_shrink, self%bank)
         call corr%score_positions(candidates, candidate_scores)
         call corr%report_stats('fine')
         allocate(pos_refined(nbox,2), source=0)
@@ -745,7 +655,7 @@ contains
         character(len=*), intent(in) :: prefix
         write(fnr,'(a,i0,a,i0)') prefix//' size                 : ', self%ldim(1), ' x ', self%ldim(2)
         write(fnr,'(a,i0)')      prefix//' box                  : ', self%ldim_box(1)
-        write(fnr,'(a,i0)')      prefix//' references           : ', self%nrefs
+        write(fnr,'(a,i0)')      prefix//' references           : ', self%bank%get_nrefs()
         write(fnr,'(a,i0)')      prefix//' positions            : ', self%nboxes
     end subroutine bench_context
 
@@ -754,11 +664,16 @@ contains
         integer,          intent(in)  :: fnr
         character(len=*), intent(in)  :: prefix
         real(dp),         intent(out) :: rt_sum
+        write(fnr,'(a,1x,f0.3)') prefix//' references           :', self%rt_refs
+        write(fnr,'(a,1x,f0.3)') prefix//' micrograph           :', self%rt_mic
         write(fnr,'(a,1x,f0.3)') prefix//' position grid        :', self%rt_grid
-        if( self%l_roi ) write(fnr,'(a,1x,f0.3)') prefix//' region of interest   :', self%rt_roi
+        if( self%l_roi )then
+            write(fnr,'(a,1x,f0.3)') prefix//' ice                  :', self%rt_ice
+            write(fnr,'(a,1x,f0.3)') prefix//' carbon               :', self%rt_carbon
+        endif
         write(fnr,'(a,1x,f0.3)') prefix//' correlation          :', self%rt_corr
         write(fnr,'(a,1x,f0.3)') prefix//' peaks                :', self%rt_peaks
-        rt_sum = self%rt_grid + self%rt_roi + self%rt_corr + self%rt_peaks
+        rt_sum = self%rt_refs + self%rt_mic + self%rt_grid + self%rt_ice + self%rt_carbon + self%rt_corr + self%rt_peaks
     end subroutine bench_timings
 
     subroutine bench_threads( self, fnr, prefix )
@@ -775,25 +690,26 @@ contains
 
     subroutine kill( self )
         class(pickref), intent(inout) :: self
-        integer :: iimg
         if( self%exists )then
             call self%mic_shrink%kill
             call self%mic_roi%kill
             call self%mic_copy%kill
             if( allocated(self%l_mic_mask)     ) deallocate(self%l_mic_mask)
-            if( allocated(self%l_err_refs)     ) deallocate(self%l_err_refs)
             if( allocated(self%positions)      ) deallocate(self%positions)
             if( allocated(self%inds_offset)    ) deallocate(self%inds_offset)
             if( allocated(self%box_scores)     ) deallocate(self%box_scores)
             if( allocated(self%box_scores_mem) ) deallocate(self%box_scores_mem)
-            if( allocated(self%boxrefs) )then
-                do iimg = 1,size(self%boxrefs)
-                    call self%boxrefs(iimg)%kill
-                end do
-                deallocate(self%boxrefs)
-            endif
-            self%l_roi  = .false.
-            self%exists = .false.
+            self%bank         => null()
+            self%rt_refs      = 0._dp
+            self%rt_mic       = 0._dp
+            self%rt_grid      = 0._dp
+            self%rt_ice       = 0._dp
+            self%rt_carbon    = 0._dp
+            self%rt_corr      = 0._dp
+            self%rt_peaks     = 0._dp
+            self%corr_seconds = 0._dp
+            self%l_roi        = .false.
+            self%exists       = .false.
         endif
     end subroutine kill
 

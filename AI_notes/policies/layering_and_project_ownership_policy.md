@@ -108,7 +108,7 @@ module interfaces.
 |---|---|---|---|
 | Program | `refine3D`, `reconstruct3D`, `preprocess` | a controller or strategy (`create_<x>_strategy`) | `execute(cline)` |
 | Master step: a part of a stage that the master or another workflow runs in process | volume assembly, class-average assembly, sigma2 commit | strategy routine `<x>_exec(params, build, explicit args)` in `strategies/parallelization` with a `run_<x>(cline)` entry **(ruled)** | thin wrapper that calls `run_<x>` |
-| Worker step: the per-partition program a scheduler starts | the matchers' `refine3D_exec`/`refine2D_exec` (the probabilistic routes' fills, draws and continuous refinement inside, the same body in shared memory), `calc_pspec` parts | the matcher or strategy module beside the master routine for the same step **(proposed)** | thin shell: `params`, builder, body, `qsys_declare_part_finished`, `simple_end` |
+| Worker step: the per-partition program a scheduler starts | the matchers' `refine3D_exec`/`refine2D_exec` (the probabilistic routes' fills, draws and continuous refinement inside, the same body in shared memory), `calc_pspec` parts, the stream's pick-and-extract job (`run_pick_extract` beside the extraction's strategy, which shares its body for a micrograph) | the matcher or strategy module beside the master routine for the same step **(proposed)** | thin shell: `params`, builder, body, `qsys_declare_part_finished`, `simple_end` |
 | Domain operation | restore class averages, assemble volumes' reduction, NU filter | domain module | none |
 
 A step that is *part of a stage* is never a commander called from a strategy.

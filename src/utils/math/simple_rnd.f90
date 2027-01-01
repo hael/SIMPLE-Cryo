@@ -20,6 +20,7 @@ public :: RND_PROG_CONSENSUS, RND_FAM_CONSENSUS_POSE
 public :: RND_PROG_WAVE, RND_PASS_CALIBRATE, RND_FAM_PROBE
 public :: RND_PROG_MOTION, RND_PASS_REPAIR, RND_PASS_GLOBAL, RND_PASS_PATCH, RND_PASS_RETRY
 public :: RND_FAM_START_SHIFT, RND_FAM_REPAIR, rnd_lane, rnd_seed_if_given, rnd_keyed_gasdev
+public :: RND_PROG_PICK, RND_PASS_CARBON, RND_FAM_CARBON
 public :: run_all_rnd_tests
 public :: rnd_keyed_bits, rnd_key_lanes, rnd_bits_to_unit, rnd_scope
 private
@@ -119,6 +120,11 @@ integer,        parameter :: RND_PASS_PATCH      = 8  ! the alignment of the pat
 integer,        parameter :: RND_PASS_RETRY      = 9  ! the alignment of the patches of the halved grid
 integer,        parameter :: RND_FAM_START_SHIFT = 10 ! a frame's start shift: reference is the patch (0: the whole frame), ordinal the axis (1, 2)
 integer,        parameter :: RND_FAM_REPAIR      = 11 ! a repaired pixel: reference is its place in the frame (first index fastest), the ordinals its attempts' uniforms
+! Picking keys the draws of one micrograph in the same way: iteration is the micrograph (rnd_lane of the hash of its
+! file name without the folder), particle the restart of the carbon clustering.
+integer,        parameter :: RND_PROG_PICK       = 7
+integer,        parameter :: RND_PASS_CARBON     = 10 ! the clustering of the patches that flags amorphous carbon
+integer,        parameter :: RND_FAM_CARBON      = 12 ! a restart's initial labels, a keyed permutation
 ! the seed of keyed draws in a run that was given none
 integer(int64), parameter :: RND_SEED_NOT_GIVEN  = 314159265358979_int64
 

@@ -24,15 +24,17 @@ The micrographs are the project's active micrographs that have an `intg`
 (`get_mics_table`); `mic_to` is cut to their number with a warning. For each of the
 first `mic_to` micrographs:
 
-1. If the mic row has `mic_den`, `mic_topo` and `mic_bin` (written by
-   `segdiampick_preprocess` when preprocessing pre-picks), the three names are
-   taken from the row and the diameters from the file named by `mic_diam` when it
-   exists. The `mic_den`, `mic_topo`, `mic_bin` entries, and `mic_diam` when its
-   file exists, are deleted from the row after the import.
-2. Otherwise `picksegdiam%pick` segments and picks the raw micrograph, with the
-   diameter bins `MOLDIAMS_PICK`; the density, topographic and binary images are
-   named by `append2basename` of the micrograph. A micrograph without boxes is
-   skipped.
+1. If the mic row has `mic_den` and `mic_bin` (written by
+   `segdiampick_preprocess` when preprocessing pre-picks), the two names are taken
+   from the row and the diameters from the file named by `mic_diam` when it exists.
+   The `mic_den` and `mic_bin` entries, and `mic_diam` when its file exists, are
+   deleted from the row after the import.
+2. Otherwise the micrograph is read into a `pick_mic` (background subtracted) and
+   `picksegdiam%pick` segments and picks it, keeping the components whose diameter,
+   the erosion added back, lies from 20 A to `maxval(MOLDIAMS_PICK)`. The pick writes
+   the binary image of the kept components (`append2basename` of the micrograph with
+   `BIN_SUFFIX`) and the thumbnail `<micrograph>_den.jpg`; it writes no density
+   image. A micrograph without boxes is skipped.
 
 All diameters go into one array. `2 * SMPD_SHRINK1` Angstroms are then added once to
 every diameter, for the 2-pixel erosion of the binarization.
@@ -67,12 +69,14 @@ mskdiam = min( mean_selected + SIGMA_CRIT_MSK * sdev_selected, mskdiam )
 
 ### Stage 6: re-picking and output
 
-Every micrograph of `1 .. mic_to` is picked again from its binary image with the
-diameter range `[min_selected, max_selected]`. A micrograph with boxes gets a box
-file (named after the micrograph, with `box_in_pix` as box) registered with
-`set_boxfile`. When the density image exists, its thumbnail (`_den.jpg`) is stored
-in the row as `thumb_den`. The mic segment is written with
-`write_segment_inside('mic')` to the project's own file.
+Every micrograph of `1 .. mic_to` that has a binary image is picked again from it
+(`picksegdiam%repick` on the image read here) with the diameter range
+`[min_selected, max_selected]`; an empty micrograph has no binary image and gets
+no box file. A micrograph with boxes gets a box file (named after the micrograph,
+with `box_in_pix` as box) registered with `set_boxfile`. A pre-picked micrograph's
+thumbnail (`_den.jpg`) is made from the preprocessing's density image; the
+thumbnail, when it exists, is stored in the row as `thumb_den`. The mic segment is
+written with `write_segment_inside('mic')` to the project's own file.
 
 ## 3. Constants
 
@@ -91,15 +95,15 @@ All five are active. `COSMSKHALFWIDTH` is the global soft-edge half-width.
 - The erosion correction is applied exactly once, before any statistic.
 - The box, the mask diameter and the re-picking range come from the selected set,
   not from the full array.
-- Pre-picked `mic_den`, `mic_topo` and `mic_bin` entries are deleted when imported
-  and are not used by a later call.
+- Pre-picked `mic_den` and `mic_bin` entries are deleted when imported and are not
+  used by a later call.
 
 ## 5. Ownership
 
 `segdiampick_mics` owns the estimate, the selection, the box and mask derivation, the
-re-picking and the write of the mic segment. `picksegdiam` owns the segmentation,
-the picking and the per-micrograph diameter files (`get_diameters`,
-`write_pos_and_diams`). `sortmeans` (`simple_math.f90`) owns the quantization,
+re-picking and the write of the mic segment. `pick_mic` owns the micrograph as the
+picker takes it. `picksegdiam` owns the segmentation, the picking (`pick`, `repick`)
+and the per-micrograph diameter files (`get_diameters`, `write_pos_and_diams`). `sortmeans` (`simple_math.f90`) owns the quantization,
 `calc_stats` and `mad_gau` (`simple_stat.f90`) the statistics, `find_magic_box` the
 FFT-friendly rounding.
 
@@ -112,6 +116,9 @@ These are the current behaviour.
   first box enter the statistics as five diameters and the other boxes are ignored.
 - There is no guard on an empty diameter array. When no micrograph yields a box the
   array is not allocated at the erosion correction.
+- The first pass writes each micrograph's binary image and the second pass reads it
+  back in the same process: a hand-over by file. The second pass's picks are a
+  selection of the first pass's by diameter.
 
 ## 7. Do Not
 

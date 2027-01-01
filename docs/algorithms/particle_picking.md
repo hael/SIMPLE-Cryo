@@ -29,7 +29,11 @@ high-pass, the contrast is set so that particles are bright, and the
 micrograph is Fourier-cropped to 4 A per pixel. Amorphous carbon is then
 located and excluded. The gradient magnitude of the micrograph, low-passed to
 15 A, is histogrammed in overlapping 256 A patches on a 128 A grid, and the
-patch histograms are grouped by k-means into five clusters. The clusters are
+patch histograms are grouped by k-means into five clusters. The k-means is
+restarted 300 times from random initial labels and the best restart is kept.
+The random draws are keyed by the micrograph's file name and by the run's
+seed when one is given, so a micrograph gets the same picks whatever other
+micrographs its process picks, and in whatever order. The clusters are
 ordered by their spread about the mode, and the ordered list is split where
 the pooled histograms of the two groups differ most. When that
 total-variation distance exceeds 0.2, the group with the wider spread is
@@ -40,12 +44,13 @@ picked.
 which each stage removes a different kind of noise. The mean of the edge
 pixels is subtracted and negative values are damped tenfold, so that dark
 features cannot compete with the bright particles. The micrograph is
-low-passed to 15 A and smoothed by a B-spline smoother (smoothing weight 7);
-this intermediate image is the denoised view shown to the user. Non-local
+low-passed to 15 A and smoothed by a B-spline smoother (smoothing weight 7),
+both applied to one Fourier transform of it; this intermediate image is the
+denoised view shown to the user. Non-local
 means then averages each pixel with pixels whose neighborhoods look alike,
 which suppresses noise without blurring particle edges. Iterated conditional
 modes (weight 100), a Markov-random-field denoiser, pulls the image toward
-piecewise-constant regions, and a 3 x 3 median filter removes the isolated
+piecewise-constant regions, and a 7 x 7 median filter removes the isolated
 pixels that remain.
 
 **Binarization and components.** The filtered micrograph is thresholded at
@@ -70,8 +75,9 @@ with that one box. The bins and the box are decided once, by the first
 batch, so every later batch is picked alike.
 
 The stand-alone picker (`prg=pick picker=segdiam`) runs the same
-preparation, cascade, and binarization, but keeps components between 12 A
-and an upper bound `moldiam_max` instead of selecting bins.
+preparation, cascade, and binarization, but keeps components from 20 A to
+an upper bound `moldiam_max`, their diameters measured as above, instead of
+selecting bins.
 
 ## Reference picking
 
@@ -97,8 +103,9 @@ number of rotations is chosen to give about 100 references before mirroring,
 and streaming uses 12 rotations with mirrors. Rotations and mirrors are
 enumerated rather than searched because a rotation of the template is a
 different template; nothing in the score is rotation-invariant. Each
-prepared reference is normalized to zero mean and unit variance. The
-micrograph itself is low-passed at a fixed 15 A.
+prepared reference is normalized to zero mean and unit variance. A process
+prepares the bank once, at each of the search's two samplings, for all the
+micrographs it picks. The micrograph itself is low-passed at a fixed 15 A.
 
 **Region of interest.** By default, positions on crystalline ice and on
 amorphous carbon are excluded before scoring. Ice is found in overlapping
@@ -156,9 +163,10 @@ direct pixel-by-pixel evaluation to within `5e-6`.
 
 1. keep the top-scoring positions, up to as many as there are grid cells at
    twice the stride;
-2. greedy non-maximum suppression: walk the positions in descending score
-   and discard any within the exclusion distance of an already accepted
-   peak. The exclusion distance is one third of the reference box width
+2. non-maximum suppression: a position is kept when it scores higher than
+   every other position kept by the first stage within the exclusion
+   distance; of two equal scores the one earlier in the grid's column order
+   is kept. The exclusion distance is one third of the reference box width
    unless a distance in Angstrom is given (`thres`);
 3. Otsu threshold on the surviving scores;
 4. quantize the scores into five levels by sorted means, snap the Otsu
@@ -214,16 +222,26 @@ references that do not match the data or a micrograph without particles.
 
 ## Implementation
 
-- Segmentation: `src/main/pick/simple_picksegdiam.f90`; carbon and ice
-  detection, the cascade filter, and binarization in
-  `src/main/image_processing/simple_micproc.f90`.
+- The micrograph as both pickers take it (read once, transformed once,
+  resampled to each picker's sampling): `src/main/pick/simple_pick_mic.f90`.
+- Segmentation: `src/main/pick/simple_picksegdiam.f90`; the cascade filter in
+  `src/main/image_processing/simple_cascade_filter.f90`, its non-local means,
+  ICM and median in `src/main/image/simple_image_filt.f90`; carbon and ice
+  detection and binarization in `src/main/image_processing/simple_micproc.f90`;
+  the components' measures and the erosion in
+  `src/main/image/simple_image_bin.f90`.
 - Diameter bins and box size: `src/main/pick/simple_segdiam_bin_picker.f90`;
   the streaming preprocessing pass in `src/main/stream/simple_mini_stream_utils.f90`.
 - Streaming references from a 3D map:
   `src/main/stream/stages/simple_stream_stage_initial_analysis.f90`.
-- Reference bank and coordinate selection: `src/main/pick/simple_pickref.f90`,
-  `src/main/strategies/parallelization/simple_pick_strategy.f90`.
+- Reference bank: the prepared references in
+  `src/main/pick/simple_pickref_bank.f90`, made from the references of
+  `src/main/strategies/parallelization/simple_pick_strategy.f90`; coordinate
+  selection in `src/main/pick/simple_pickref.f90`, its non-maximum suppression
+  (`local_max_on_grid`) in `src/main/image_processing/simple_segmentation.f90`.
 - Batched Pearson evaluation: `src/main/pick/simple_pickref_corr_batch.f90`;
   the SGEMM wrapper `gemm_tn` in `src/utils/math/simple_linalg.f90`.
 - Workflow and extraction: `src/main/pick/simple_picker_utils.f90`,
-  `src/main/preprocess/simple_particle_extractor.f90`.
+  `src/main/preprocess/simple_particle_extractor.f90`; the streaming
+  pick-and-extract job in
+  `src/main/strategies/parallelization/simple_extract_strategy.f90`.

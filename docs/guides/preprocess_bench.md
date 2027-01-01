@@ -292,3 +292,40 @@ error against a double-precision reference. It returns 1 if any relative error e
 a transform diagnostic. Planning, disk I/O and reference checks are outside the timings.
 The crop timer includes normalization and a copy for the destructive inverse. A saved
 candidate is checked for accuracy only. Its execution time must come from its own run.
+
+## Time picking and extraction
+
+Picking and extraction write one record for each micrograph into the `BENCH` directory of
+the run, beside their products. The segmentation picker (`picker=segdiam`, and the first
+picks of a preprocessing worker in the stream) writes `SEGPICK` records, the reference
+picker `PICK` records and extraction `EXTRACT` records, in one file per family and part,
+such as `BENCH/SEGPICK_BENCH_PART1.txt`, where the part's number has as many digits as the
+run gives its parts. Each record gives the micrograph, the sizes it was worked at, the
+number of particles, the threads and the machine's load, then the wall seconds of each
+step, the total and the share of the total that the steps account for.
+
+```bash
+preprocess_bench.py --picks run-a/2_pick/BENCH run-b/2_pick/BENCH > picks.csv
+```
+
+The reader writes one row for every step of every record: the directory, the family, the
+part, the record's number in its family, the micrograph, the threads, the step, its
+seconds and the share accounted for. Thread-seconds, which some records list after the
+wall seconds, are not read. A record without a total or with a negative time is refused.
+
+- A segmentation pick reads the micrograph, subtracts its background, transforms it once
+  and resamples it to 4 Å a pixel. It flags amorphous carbon, filters the micrograph in
+  six steps (edge and damping, the low-pass and the B-spline smoother fused in one
+  filter, a copy for viewing, non-local means, ICM and median), finds the threshold,
+  erodes, fills the background component, labels the connected components and measures
+  them. `writes` is the time spent writing its images.
+- A reference pick reads the micrograph and subtracts its background when the region of
+  interest is picked or `backgr_subtr=yes` is given, transforms it once and resamples it
+  for a coarse and a fine grid. On each grid it prepares the references and the
+  micrograph, sets up the positions, correlates and finds the peaks. The coarse grid also flags ice and
+  amorphous carbon when the region of interest is picked. A process prepares the references once for all its
+  micrographs, so only the first micrograph's record shows their seconds.
+- Extraction reads the box file, prepares the particle buffers, reads the micrograph,
+  cuts and normalises the windows, writes the stack and the project rows. The stream's
+  pick-and-extract job extracts at the picks it holds in memory, so its extraction records
+  show no time for the box file.

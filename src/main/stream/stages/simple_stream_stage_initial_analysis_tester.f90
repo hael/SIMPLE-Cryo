@@ -70,7 +70,6 @@ contains
         call proj%os_mic%set(1, 'imgkind',  'mic')
         call proj%os_mic%set(1, 'smpd',     1.0)
         call proj%os_mic%set(1, 'mic_den',  'segdiam_den.mrc')
-        call proj%os_mic%set(1, 'mic_topo', 'segdiam_topo.mrc')
         call proj%os_mic%set(1, 'mic_bin',  'segdiam_bin.mrc')
         call proj%os_mic%set(1, 'mic_diam', 'segdiam_diams.txt')
         call proj%os_mic%set_state(1, 1)

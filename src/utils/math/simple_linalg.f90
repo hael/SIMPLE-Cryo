@@ -5,7 +5,7 @@ use simple_is_check_assert
 implicit none
 private
 
-public :: arg, eigsrt, eigh, euclid, fit_lsq_plane, fit_straight_line
+public :: arg, eigsrt, eigh, euclid, fit_lsq_plane, fit_straight_line, lsq_plane_design, lsq_plane_solve
 public :: hyp, jacobi, matinv, myacos, norm_2
 public :: plane_from_points, projz, pythag, rad2deg, deg2rad
 public :: svbksb, svdcmp, svdfit, svd_multifit
@@ -336,29 +336,56 @@ contains
         real(kind=4), intent(in)  :: xyz(n,3)
         real(kind=4), intent(out) :: a, b, c
         logical,      intent(out) :: err
+        real(kind=8) :: design(7)
+        call lsq_plane_design(xyz(:,1), xyz(:,2), design)
+        call lsq_plane_solve(design, xyz(:,1), xyz(:,2), xyz(:,3), a, b, c, err)
+    end subroutine fit_lsq_plane
+
+    ! the least-squares plane's design over the points (x, y), the same for any values on them: n, the sums of x, y,
+    ! x**2, y**2 and x*y, and the determinant
+    pure subroutine lsq_plane_design(x, y, design)
+        real(kind=4), intent(in)  :: x(:), y(:)
+        real(kind=8), intent(out) :: design(7)
+        real(kind=8) :: sx, sy, sxx, syy, sxy, rn
+        rn  = real(size(x), dp)
+        sx  = sum(real(x, dp))
+        sy  = sum(real(y, dp))
+        sxx = sum(real(x, dp)**2)
+        syy = sum(real(y, dp)**2)
+        sxy = sum(real(x, dp) * real(y, dp))
+        design = [rn, sx, sy, sxx, syy, sxy, sx*sx*syy - 2.d0*sxy*sx*sy + sxx*sy*sy + rn*(sxy*sxy - sxx*syy)]
+    end subroutine lsq_plane_design
+
+    ! the plane z = a x + b y + c of least squares through the values z on the points (x, y) of design; err for
+    ! points on a line
+    pure subroutine lsq_plane_solve(design, x, y, z, a, b, c, err)
+        real(kind=8), intent(in)  :: design(7)
+        real(kind=4), intent(in)  :: x(:), y(:), z(:)
+        real(kind=4), intent(out) :: a, b, c
+        logical,      intent(out) :: err
         real(kind=8) :: sx, sy, sz, sxx, syy, sxy, sxz, syz, denom, rn
         err = .false.
         a = 0.0
         b = 0.0
         c = 0.0
-        rn = real(n, dp)
-        sx = sum(real(xyz(:,1), dp))
-        sy = sum(real(xyz(:,2), dp))
-        sz = sum(real(xyz(:,3), dp))
-        sxx = sum(real(xyz(:,1), dp)**2)
-        syy = sum(real(xyz(:,2), dp)**2)
-        sxy = sum(real(xyz(:,1), dp) * real(xyz(:,2), dp))
-        sxz = sum(real(xyz(:,1), dp) * real(xyz(:,3), dp))
-        syz = sum(real(xyz(:,2), dp) * real(xyz(:,3), dp))
-        denom = sx*sx*syy - 2.d0*sxy*sx*sy + sxx*sy*sy + rn*(sxy*sxy - sxx*syy)
+        rn    = design(1)
+        sx    = design(2)
+        sy    = design(3)
+        sxx   = design(4)
+        syy   = design(5)
+        sxy   = design(6)
+        denom = design(7)
         if(abs(denom) < 1.d-10)then
             err = .true.
             return
         endif
+        sz  = sum(real(z, dp))
+        sxz = sum(real(x, dp) * real(z, dp))
+        syz = sum(real(y, dp) * real(z, dp))
         a = real((sy*sy*sxz - syy*rn*sxz + sxy*rn*syz + sx*syy*sz - sy*(sx*syz + sxy*sz)) / denom, sp)
         b = real((sxy*rn*sxz + sx*sx*syz - sxx*rn*syz + sxx*sy*sz - sx*(sy*sxz + sxy*sz)) / denom, sp)
         c = real((sx*syy*sxz - sxy*sy*sxz - sxy*sx*syz + sxx*sy*syz + sz*(sxy*sxy - sxx*syy)) / denom, sp)
-    end subroutine fit_lsq_plane
+    end subroutine lsq_plane_solve
 
     subroutine fit_straight_line(n, datavec, slope, intercept, corr)
         integer,      intent(in)  :: n

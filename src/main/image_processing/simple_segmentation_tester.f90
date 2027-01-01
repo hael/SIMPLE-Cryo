@@ -6,10 +6,10 @@ module simple_segmentation_tester
 use simple_test_utils ! assertions etc.
 use simple_defs
 use simple_math,         only: otsu
-use simple_rnd,          only: gasdev
+use simple_rnd,          only: gasdev, ran3
 use simple_image,        only: image
 use simple_segmentation, only: detect_peak_thres_fdr, detect_peak_thres, detect_peak_thres_for_npeaks,&
-    &refine_peak_thres_sortmeans, otsu_img, otsu_robust_fast, sauvola, sobel, canny
+    &refine_peak_thres_sortmeans, otsu_img, otsu_robust_fast, sauvola, sobel, canny, local_max_on_grid
 implicit none
 private
 public :: run_all_segmentation_tests
@@ -21,6 +21,7 @@ contains
         call test_otsu()
         call test_peak_thres_fdr()
         call test_detect_peak_thres()
+        call test_local_max_on_grid()
         call test_binarize()
         call test_otsu_img()
         call test_otsu_robust_fast()
@@ -390,8 +391,9 @@ contains
     ! 200 background scores in [0,1) and 20 peaks in [5,6): every variant must
     ! separate the peaks, and the count-based variants return exactly their count
     subroutine test_detect_peak_thres()
-        integer, parameter :: NBG = 200, NPK = 20, N = NBG + NPK, NSPARSE = 4
-        real    :: x(N), x_sparse(NSPARSE), t, t1, t2, t3, t_sparse
+        use simple_srch_sort_loc, only: maxnloc
+        integer, parameter :: NBG = 200, NPK = 20, N = NBG + NPK, NSPARSE = 4, NR = 2000, NUB = 700
+        real    :: x(N), x_sparse(NSPARSE), xr(NR), t, t1, t2, t3, t_sparse
         integer :: i
         write(*,'(A)') 'test_detect_peak_thres'
         do i = 1,NBG
@@ -403,6 +405,13 @@ contains
         ! upper bound only (level 0): the n_ub largest
         call detect_peak_thres(N, 50, 0, x, t)
         call assert_int(50, count(x >= t),      'detect_peak_thres(level 0): threshold keeps n_ub scores')
+        ! the upper bound is the lowest of the n_ub highest scores as maxnloc locates them, among many ties
+        call set_fixed_seed(20261282)
+        do i = 1,NR
+            xr(i) = real(int(ran3() * 300.)) / 300.
+        end do
+        call detect_peak_thres(NR, NUB, 0, xr, t)
+        call assert_true(t == minval(xr(maxnloc(xr, NUB))), 'detect_peak_thres(level 0): the n_ub-th highest score')
         ! upper bound then Otsu (level 1): the peaks
         call detect_peak_thres(N, 50, 1, x, t)
         call assert_int(NPK, count(x >= t),     'detect_peak_thres(level 1): Otsu on the upper bound keeps the peaks')
@@ -428,6 +437,66 @@ contains
         call refine_peak_thres_sortmeans(NSPARSE, 2, x_sparse, t_sparse)
         call assert_real(0.5, t_sparse, 0., 'refine_peak_thres_sortmeans: sparse input retains the threshold')
     end subroutine test_detect_peak_thres
+
+    ! the points of a grid that score above every other within the radius are the distance filter's definition
+    ! (candidates from the highest score down, each clearing the others within its radius but the best of them), on
+    ! distinct random scores at the coarse and the fine grid's spacing and radius (with equal scores the definition
+    ! follows its sort's order); of two equal scores within the radius the earlier in column order stays; a team of
+    ! three gives the flags of one thread
+    subroutine test_local_max_on_grid()
+        use simple_test_pick_fixture, only: distance_filter_definition
+        !$ use omp_lib,               only: omp_get_max_threads, omp_set_num_threads
+        integer, parameter   :: NX = 57, NY = 43
+        integer, parameter   :: SPACINGS(2) = [3, 1]
+        real,    parameter   :: RADII(2)    = [17.3, 9.]
+        integer, allocatable :: pos(:,:)
+        logical, allocatable :: selected(:)
+        real    :: scores(NX,NY)
+        logical :: valid(NX,NY), keep(NX,NY), keep_team(NX,NY), l_same, l_team
+        integer :: i, j, k, n, ig, nthr_prev
+        write(*,'(A)') 'test_local_max_on_grid'
+        call set_fixed_seed(20261280)
+        l_same = .true.
+        l_team = .true.
+        nthr_prev = 1
+        !$ nthr_prev = omp_get_max_threads()
+        do ig = 1,2
+            do j = 1,NY
+                do i = 1,NX
+                    scores(i,j) = ran3()
+                enddo
+            enddo
+            valid = scores > 0.3
+            n = count(valid)
+            allocate(pos(n,2), selected(n))
+            k = 0
+            do j = 1,NY
+                do i = 1,NX
+                    if( .not. valid(i,j) ) cycle
+                    k = k + 1
+                    pos(k,:) = [(i-1)*SPACINGS(ig), (j-1)*SPACINGS(ig)]
+                enddo
+            enddo
+            call distance_filter_definition(pos, pack(scores, valid), RADII(ig), selected)
+            !$ call omp_set_num_threads(1)
+            call local_max_on_grid(scores, valid, SPACINGS(ig), RADII(ig), keep)
+            !$ call omp_set_num_threads(3)
+            call local_max_on_grid(scores, valid, SPACINGS(ig), RADII(ig), keep_team)
+            !$ call omp_set_num_threads(nthr_prev)
+            l_same = l_same .and. count(selected) > 10 .and. .not. any(keep .and. .not. valid)
+            l_same = l_same .and. all(pack(keep, valid) .eqv. selected)
+            l_team = l_team .and. all(keep .eqv. keep_team)
+            deallocate(pos, selected)
+        enddo
+        call assert_true(l_same, 'the local maxima within the radius are the distance filter''s candidates')
+        call assert_true(l_team, 'a team of three gives the local maxima of one thread')
+        scores = 0.1
+        valid  = .true.
+        scores(10,10) = 0.5
+        scores(12,10) = 0.5
+        call local_max_on_grid(scores, valid, SPACINGS(1), RADII(1), keep)
+        call assert_true(keep(10,10) .and. .not. keep(12,10), 'of two equal scores within the radius the earlier stays')
+    end subroutine test_local_max_on_grid
 
     !==================================================================
     ! fixtures and helpers

@@ -276,6 +276,36 @@ class Benchmark(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench.read_list(self.folder)
 
+    def test_picks(self):
+        """The records of picking and extraction in long form: a row for every timing of every record, by family,
+        partition file and order, with the share accounted for beside it; the sections after the timings (the
+        thread-seconds) are not rows. Refused: a folder without such a record, a time that is negative or not a
+        number, a record without a total, the partition or the timings, and one of another family."""
+        with self.assertRaises(ValueError):
+            list(bench.pick_rows(self.folder))
+        threads = 'THREAD-SECONDS (summed over threads; not wall time)'
+        for name in ('a.mrc', 'b.mrc'):
+            record(self.folder, 'SEGPICK', {'micrograph': name}, {'reading': 1, 'cascade ICM': 2})
+        record(self.folder, 'PICK', {'micrograph': 'a.mrc'}, {'coarse ice': 3}, threads=4, steps=threads)
+        record(self.folder, 'EXTRACT', {'micrograph': 'a.mrc'}, {'stack writing': 5}, steps=threads)
+        rows = list(bench.pick_rows(self.folder))
+        self.assertEqual([(r['family'], r['record'], r['micrograph'], r['step'], r['seconds']) for r in rows],
+                         [('SEGPICK', 1, 'a.mrc', 'total time', 100.), ('SEGPICK', 1, 'a.mrc', 'reading', 1.),
+                          ('SEGPICK', 1, 'a.mrc', 'cascade ICM', 2.), ('SEGPICK', 2, 'b.mrc', 'total time', 100.),
+                          ('SEGPICK', 2, 'b.mrc', 'reading', 1.), ('SEGPICK', 2, 'b.mrc', 'cascade ICM', 2.),
+                          ('PICK', 1, 'a.mrc', 'total time', 100.), ('PICK', 1, 'a.mrc', 'coarse ice', 3.),
+                          ('EXTRACT', 1, 'a.mrc', 'total time', 100.), ('EXTRACT', 1, 'a.mrc', 'stack writing', 5.)])
+        self.assertEqual({(r['part'], r['threads'], r['accounted_pct']) for r in rows}, {(1, '1', 99.), (1, '4', 99.)})
+        path = self.folder / 'SEGPICK_BENCH_PART1.txt'
+        text = path.read_text()
+        for field, change in [('reading : 1', 'reading : -1'), ('cascade ICM : 2', 'cascade ICM : nan'),
+                              ('total time', 'no total'), ('record partition', 'no partition'),
+                              ('*** TIMINGS', '*** NO TIMINGS'), ('family : SEGPICK', 'family : PICK')]:
+            with self.subTest(field=field):
+                path.write_text(text.replace(field, change, 1))
+                with self.assertRaises(ValueError):
+                    list(bench.pick_rows(self.folder))
+
 
 class Products(unittest.TestCase):
     def test_motion_reference(self):
