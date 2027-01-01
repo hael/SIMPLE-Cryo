@@ -1,5 +1,10 @@
 site_name: SIMPLE-Cryo
-site_description: Documentation for the SIMPLE cryo-EM image processing and reconstruction platform.
+# the text a search engine shows under a page's title, for every page without a description of its own
+site_description: >-
+  SIMPLE is open-source software for single-particle cryo-EM image processing, from the microscope's movies to 3D
+  maps: motion correction, CTF estimation, particle picking, 2D classification, ab initio 3D reconstruction,
+  refinement, heterogeneity analysis and streaming during data collection. Tutorials, guides, algorithms and the
+  command reference.
 site_url: https://hael.github.io/SIMPLE-Cryo/
 repo_url: https://github.com/hael/SIMPLE-Cryo
 repo_name: hael/SIMPLE-Cryo

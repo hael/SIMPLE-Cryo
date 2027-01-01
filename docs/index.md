@@ -1,3 +1,12 @@
+---
+title: "SIMPLE: single-particle cryo-EM image processing software"
+description: >-
+  SIMPLE is open-source software for single-particle cryo-EM and nanoparticle electron microscopy, from the
+  microscope's movies to 3D maps and atomic models: motion correction, CTF estimation, particle picking, 2D
+  classification, ab initio 3D reconstruction, refinement, heterogeneity analysis and streaming during data
+  collection.
+---
+
 # SIMPLE-Cryo
 
 <div class="home-logo" markdown>
