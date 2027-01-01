@@ -2,9 +2,10 @@
 
 Rejected 2026-12-31 by maintainer decision: "Drop all three" (the whole note closed, the warp keeps its bilinear
 read), then "stop the run, delete intermediate files, lets get this one the card instead". Three changes of
-method taken from a reading of Warp's source ([the card plan](../planned/preprocess_card_port.md), section 10)
-were built and judged on the host by the unattended run `preprocess_joint_fits` on the M5 Ultra (2026-12-31,
-00:54 to 07:36; stopped by the maintainer in the fourth of its five phases):
+method taken from a reading of Warp's source (section 10 of the card plan, `preprocess_card_port.md`, at
+`1a6c3b60e`; deleted from it since) were built and judged on the host by the unattended run
+`preprocess_joint_fits` on the M5 Ultra (2026-12-31, 00:54 to 07:36; stopped by the maintainer in the fourth
+of its five phases):
 
 - **B**, the warped sums read with a prefiltered cubic spline in place of the bilinear read;
 - **A**, the patches' motion polynomial fitted to all patches and frames at once;
