@@ -7,7 +7,7 @@ module simple_gpu_lifetime_tester
 use, intrinsic :: iso_fortran_env,    only: int64
 use simple_gpu_device,                only: gpu_device, gpu_session, gpu_library_state, set_gpu_library_state, &
     &release_gpu_cache
-use simple_gpu_budget,                only: gpu_budget
+use simple_gpu_budget,                only: gpu_budget, gpu_runtime_reserve
 use simple_gpu_traffic,               only: gpu_traffic
 use simple_pftc_device,               only: pftc_match_device
 use simple_pftc_device_factory,       only: make_pftc_match_device
@@ -17,7 +17,7 @@ use simple_ptcl_prep_device,          only: ptcl_prep_device
 use simple_ptcl_prep_device_factory,  only: make_ptcl_prep_device
 use simple_rec_insert_device,         only: rec_insert_device
 use simple_rec_insert_device_factory, only: make_rec_insert_device
-use simple_rec_device,                only: rec_device
+use simple_rec_device,                only: rec_device, rec_device_peak_bytes, rec_device_resident_bytes
 use simple_rec_device_factory,        only: make_rec_device, plan_rec_fft
 use simple_compute_route,             only: compute_route
 use simple_test_utils,                only: assert_true, assert_false
@@ -51,7 +51,10 @@ contains
             call test_alone(gpu, i)
             call test_pass(gpu, 'the job after '//trim(name_of(i))//' alone', [1,2,3,4], START_CAP(2))
         end do
-        call test_pcg_alone(gpu)
+        call test_pcg_alone(gpu, gpu%memory_bytes())
+        ! a share of three working sets, about that of the CI's macOS runner: what stays resident then bounds the cache
+        if( gpu%memory_bytes() > 0_int64 ) call test_pcg_alone(gpu, min(gpu%memory_bytes(), &
+            &gpu_runtime_reserve(gpu%shares_host_memory()) + 3_int64 * rec_device_peak_bytes(128)))
         call test_master_pass('the master''s pass', START_CAP(1))
         call test_master_pass('the master''s next pass', START_CAP(2))
         call test_master_pass_model_first
@@ -174,9 +177,10 @@ contains
         call budget%kill
     end subroutine test_alone
 
-    ! the PCG's device, which sets the cache limit too, made and killed alone
-    subroutine test_pcg_alone( gpu )
+    ! the PCG's device, which sets the cache limit too, made and killed alone on a device of device_bytes
+    subroutine test_pcg_alone( gpu, device_bytes )
         type(gpu_device), intent(in) :: gpu
+        integer(int64),   intent(in) :: device_bytes
         type(gpu_budget),  target :: budget
         type(gpu_traffic), target :: traffic
         type(gpu_session), target :: session
@@ -187,11 +191,13 @@ contains
         integer        :: status
         logical        :: on_gpu
         call set_gpu_library_state(.false., START_CAP(1))
-        call budget%new(gpu%memory_bytes(), gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
+        call budget%new(device_bytes, gpu%largest_buffer_bytes(), 1, gpu%shares_host_memory())
         call traffic%new
         call route%new('yes', .true.)
         call route%look(.true., .true., .true., '')
         call plan_rec_fft(128, budget, route, cache)
+        ! the resident vectors just held are released, or the device's setup would hold them twice
+        call budget%hold_resident(-rec_device_resident_bytes(128))
         call session%new(status, message)
         call make_rec_device(session, route, budget, 128, traffic, pcg)
         call assert_true(allocated(pcg), 'the PCG device is made')
@@ -333,7 +339,7 @@ contains
         use simple_projector_device, only: projector_device, projector_volume_fit, PROJ_FIT_OK
         use simple_nu_filter_device, only: nu_filter_device, nu_filter_device_bytes, NU_DEVICE_LABELS
         use simple_gpu_budget,       only: gpu_share_bytes
-        use simple_rec_device,       only: rec_device_fit, rec_device_hold_fit, rec_device_resident_bytes, REC_FIT_OK
+        use simple_rec_device,       only: rec_device_fit, rec_device_hold_fit, REC_FIT_OK
         use simple_string_utils,     only: int2str
         type(gpu_device), intent(in) :: gpu
         character(len=*), intent(in) :: key
