@@ -152,7 +152,7 @@ Proposed 2027-01-01; none is ruled. 1, 2 and 5 want the maintainer's word before
 - `preprocess_bench.py` is in the preprocessing port's file table: this plan imports from it and edits it
   only at the hand-over if the import needs a function made public.
 - `src/main/stream/simple_stream_tester.f90` and `simple_mini_stream_utils.f90`, which
-  [the picking plan](pick_host_second_pass.md) edits: the two runs share no file.
+  [picking's second pass](../completed/pick_host_second_pass_report.md) edited: the two runs share no file.
 
 ## 6. Change types and gates
 

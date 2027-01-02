@@ -5,7 +5,7 @@ plan of its own when its entry condition holds. Written against `69ad2e5a0`. Sup
 section 4 of [the picking review](pick_extract_host_refactor_review.md) and adds to sections 2, 3 and 6 of
 [the port's status page](gpu_port_status.md), which stays the page for the whole suite. Two steps are
 plans already: [the headless benchmark](stream_headless_bench.md) and
-[picking on the host, second pass](pick_host_second_pass.md).
+[picking on the host, second pass](../completed/pick_host_second_pass_report.md), carried out since.
 
 ## 1. What reading the code found
 
@@ -66,7 +66,7 @@ policy is the text and this line is the stream's case.
 | | Step | What it is | Starts when | Machine |
 | --- | --- | --- | --- | --- |
 | S1 | [The stream measured without the GUI](stream_headless_bench.md) | a test of the accounting of rule 1, events, a benchmark | ruled | the dell |
-| S2 | [Picking on the host, second pass](pick_host_second_pass.md) | host refactoring, segmentation first (ruled 2027-01-01), then the reference picker | ruled; shares no file with S1 | the dell |
+| S2 | [Picking on the host, second pass](../completed/pick_host_second_pass_report.md) | host refactoring, segmentation first (ruled 2027-01-01), then the reference picker | done: on master since 2027-01-02 | the dell |
 | S3 | The stream's resources from the node | the table's rows from the node's survey and each stage's demand, with a card's bytes; the sieve asking the chunk admission's owner | decision B; the preprocessing port's report (its estimator of lanes from memory); [job placement](cluster_job_placement.md) for the worker's side | any |
 | S4 | The key through the chunks of p03 and p05 | a few lines in the sieve once S3 gives an allowance: `mlx` and `ncunits` on the chunk's command line | S3; `solve2D` qualified on CUDA (an open check of the status page) | M5, then Blackwell |
 | S5 | Reference picking on the card (p04) | a port plan from S2's last phase and the preprocessing port's recipe: a lasting worker that keeps banks and a geometry's state, the micrograph up once, picks back | S2 done; the preprocessing port reported; S1 shows picking among what the stream waits for (decision C) | M5, then Blackwell |

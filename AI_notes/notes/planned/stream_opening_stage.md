@@ -5,8 +5,8 @@ the same day after [the review](stream_opening_review.md), whose findings were c
 (section 10). Read against `2beb6d391`. Supersedes: none. It is build O1 of
 [the opening's design](stream_opening.md), whose rulings are cited here as "design ruling n". Depends on:
 
-- picking's second pass on master ([its plan](pick_host_second_pass.md); validated: no, in its Phase 5 of 8
-  on the dell at 20:25 on 2027-01-01). It rewrites `segdiam_bin_picker`, the reading of diameters and the
+- picking's second pass on master ([its record](../completed/pick_host_second_pass_report.md); validated: no:
+  committed on 2027-01-02, after this plan was read). It rewrites `segdiam_bin_picker`, the reading of diameters and the
   hand-off from preprocessing, which Phase 1 moves. Items 3 to 6 and 14 of section 2 and the picker's row of
   section 3.2 are read again on the head that holds it, before a launch;
 - micrographs and movies on the dell (validated: yes, read on 2027-01-01: 2072 integrated micrographs of SAGA

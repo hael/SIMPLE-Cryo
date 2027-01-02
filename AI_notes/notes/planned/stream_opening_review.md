@@ -5,7 +5,7 @@ against `2beb6d391`. The maintainer's clarification after the first reading was 
 3D step to **12 Å with `lpstop`**. The recommendations below include that change of premise.
 They are not a launch instruction. This is a source review with independent arithmetic checks,
 not a run of the Dell fixtures or a measurement of opening latency. Recheck the picker and its
-hand-off when [picking's second pass](pick_host_second_pass.md) lands.
+hand-off now that [picking's second pass](../completed/pick_host_second_pass_report.md) is on master (2027-01-02).
 
 **Keep the design. Revise O1 before launching it.** Use one analysis stage for a finished and
 a growing source. Start gathering on arrival, freeze one chunk and go straight to particle 3D.

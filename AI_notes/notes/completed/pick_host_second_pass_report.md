@@ -1,9 +1,9 @@
 # Picking on the host, second pass: the report
 
-An unattended run on the dell, 2027-01-01 to 02, carried out the [plan](pick_host_second_pass.md) in nine phases against
-the base `f550073a8f35` (master `be56d1c7b` with the plan). Nothing is committed. This page reads without the plan; the
-plan's Progress section holds the detail. Paths under `scratch/` and `review/` are in the run's folder,
-`~/agent_runs/pick_host_second_pass/` on the dell.
+The report of the unattended run of 2027-01-01 to 02 on the dell that carried out the plan (deleted at the close:
+section 14) in nine phases against the base `f550073a8f35` (master `be56d1c7b` with the plan). The run committed
+nothing; section 14 has the commit. This page reads without the plan, whose Progress holds every phase's detail.
+Paths under `scratch/` and `review/` are in the run's folder, `~/agent_runs/pick_host_second_pass/` on the dell.
 
 ## 1. The result
 
@@ -376,7 +376,8 @@ Deviations from the plan:
 
 ## 12. Lines proposed for the skills
 
-Not edited; each needs your word.
+The run edited no skill. At the hand-over these lines were checked against the applied code and written into the two
+skills (section 14).
 
 - `simple-main-pick`, the first paragraph: "the carbon and ice flags are classes, `carbon_flags` and `ice_flags`, in
   `image_processing/simple_carbon_flags.f90` and `simple_ice_flags.f90`". The rule on draws: `carbon_draw_scope` is in
@@ -487,3 +488,30 @@ Progress.
  src/main/ui/simple_test/simple_test_ui_class.f90   |    2 +-
  35 files changed, 4887 insertions(+), 2080 deletions(-)
 ```
+
+## 14. The hand-over (2027-01-02)
+
+- **Applied to master** `ceb450c7a` on the M5 at the maintainer's word ("Apply with the skill"): the run's diff with
+  `git apply`; its row of the notes' index and the plan by hand, because the checkout held newer rows of other work
+  and an edit of the plan's opening. The three commits then on origin touched none of the run's files.
+- **The skills.** The lines of section 12 are in `simple-main-pick` and `simple-main-image`; the rule on the three
+  lifetimes also says what state outside `pick` and `fit` does to the next micrograph's picks.
+- **Built and tested on macOS** (the M5, Release with MLX, gfortran 15.3 from Pixi): `./recompile.sh --with-tests`
+  without a compiler warning, the static gate, the fast gate 15 of 15. `test=unit_image` (1230 assertions, the
+  suites `segmentation picker` and `reference picking correlation` among them), `test=unit_stream`,
+  `test=lib_stream` with `suite=pick_and_extract` and `suite=picking_references`, `test=stream_preproc` and
+  `test=mini_stream` with both suites pass.
+- **Not run on macOS**: a Debug build, `test=simulated_workflow`, and the run's comparisons of picks, bytes and
+  seconds, which stay the dell's of sections 4 and 5. No live stream on any machine.
+- **Committed and closed**, 2027-01-02, at the maintainer's word ("Close and commit"), without a separate ruling on
+  the four points of section 9, which stand as the run left them. The change is the commit "Make both pickers
+  faster on the host and keep their state by lifetime" (`80406567f` as committed; a rebase gives it another hash),
+  with the plan and its Progress as the run left them. The close moved this report to `completed/` as the record
+  and deleted the plan. The plan is restored by the commit's subject:
+
+```bash
+git show "$(git log -1 --format=%h --grep='^Make both pickers faster on the host')":AI_notes/notes/planned/pick_host_second_pass.md
+```
+
+- **For the card run** `preprocess_card_owner`, under way on the M5 at the close: the files of section 11 are on
+  master with this change, and that run merges them at its hand-over.
