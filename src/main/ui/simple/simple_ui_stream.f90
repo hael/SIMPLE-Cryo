@@ -7,7 +7,7 @@ type(category_descriptor), parameter :: UI_CATEGORY = category_descriptor('strea
 type(ui_program),          target    :: pool2D
 type(ui_program),          target    :: solve3D_stream
 type(ui_program),          target    :: assign_optics
-type(ui_program),          target    :: gen_pickrefs
+type(ui_program),          target    :: gen_pickrefs, opening
 type(ui_program),          target    :: master
 type(ui_program),          target    :: pick_extract
 type(ui_program),          target    :: preproc
@@ -20,6 +20,7 @@ contains
         call new_pool2D(prgtab)
         call new_solve3D_stream(prgtab)
         call new_assign_optics(prgtab)
+        call new_opening(prgtab)
         call new_gen_pickrefs(prgtab)
         call new_master(prgtab)
         call new_pick_extract(prgtab)
@@ -190,6 +191,21 @@ contains
         ! add to ui_hash
         call add_ui_program('assign_optics', assign_optics, prgtab, UI_CATEGORY)
     end subroutine new_assign_optics
+
+    subroutine new_opening( prgtab )
+        class(ui_hash), intent(inout) :: prgtab
+        call opening%new('opening','Reconstruct up to three initial states from micrographs',&
+            &'Pick and extract the first sufficient sets from a project or preprocessing folder and run solve3D',&
+            &'simple_exec',.false.,visibility=UI_VIS_DEVELOPER,display_name='Opening state volumes')
+        call opening%add_input(UI_FILE,projfile,required_override=.false.,visibility=UI_VIS_DEVELOPER)
+        call opening%add_input(UI_FILE,'dir_target','file','Preprocessing folder',&
+            &'Use completed micrograph projects from this folder','e.g. 1_preproc',.false.,'',visibility=UI_VIS_DEVELOPER)
+        call opening%add_input(UI_FILE,'outdir','str','Run directory',&
+            &'Output directory to create or resume','e.g. first_run',.false.,'',visibility=UI_VIS_DEVELOPER)
+        call opening%add_input(UI_PARM,pcontrast,visibility=UI_VIS_DEVELOPER)
+        call opening%add_input(UI_COMP,ncpus,visibility=UI_VIS_DEVELOPER)
+        call add_ui_program('opening',opening,prgtab,UI_CATEGORY)
+    end subroutine new_opening
 
     subroutine new_gen_pickrefs( prgtab )
         class(ui_hash), intent(inout) :: prgtab

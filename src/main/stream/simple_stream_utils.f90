@@ -58,6 +58,68 @@ contains
         if( .not. upstream_done ) upstream_done = file_exists(dir_upstream//'/'//STREAM_FINISHED_MARKER)
     end function upstream_done
 
+    ! Retain just eligible micrographs, in project order. Relative names belong
+    ! to the source project even after publication to a different directory.
+    subroutine read_mic_source( source, project )
+        class(string),     intent(in)    :: source
+        class(sp_project), intent(inout) :: project
+        character(len=16), parameter :: PATH_KEYS(*) = [character(len=16) :: 'intg','intg_no_dw','movie','ctfdoc',&
+            &'mic_den','mic_bin','mic_diam','thumb','thumb_den','mc_starfile','mcmodel','mceps','ctfjpg','boxfile']
+        type(string) :: parent, path
+        integer      :: i,j
+        call project%kill()
+        call project%read(source)
+        parent = get_fpath(source)
+        do i=project%os_mic%get_noris(),1,-1
+            if( project%os_mic%get_state(i) <= 0 .or. .not. project%os_mic%isthere(i,'intg') )then
+                call project%os_mic%delete(i)
+                cycle
+            endif
+            do j=1,size(PATH_KEYS)
+                if( .not. project%os_mic%isthere(i,trim(PATH_KEYS(j))) ) cycle
+                path = project%os_mic%get_str(i,trim(PATH_KEYS(j)))
+                if( path%strlen() == 0 ) cycle
+                if( index(path%to_char(),'/') == 1 ) cycle
+                call project%os_mic%set(i,trim(PATH_KEYS(j)),simple_abspath(parent//path,check_exists=.false.))
+            enddo
+        enddo
+    end subroutine read_mic_source
+
+    ! The private feeder publishes a set only after its project has been closed.
+    subroutine publish_mic_sets( source, root )
+        use simple_stream_job_sets, only: stream_job_sets, write_resolved_sets
+        class(string), intent(in) :: source, root
+        type(stream_job_sets) :: sets
+        type(sp_project)      :: project, part
+        type(cmdline)         :: worker
+        type(string)          :: completed, fname
+        logical, allocatable :: published(:)
+        integer :: first, n, i, nmics
+        call simple_mkdir(root)
+        call sets%new(root//'/'//DIR_STREAM,root//'/'//DIR_STREAM_COMPLETED,5)
+        call read_mic_source(source,project)
+        nmics = project%os_mic%get_noris()
+        allocate(published((nmics+STREAM_NMOVS_SET-1)/STREAM_NMOVS_SET),source=.true.)
+        call write_resolved_sets(root,published(:0))
+        part%compenv = project%compenv
+        do first=1,nmics,STREAM_NMOVS_SET
+            n = min(STREAM_NMOVS_SET,nmics-first+1)
+            call part%os_mic%new(n,is_ptcl=.false.)
+            do i=1,n
+                call part%os_mic%transfer_ori(i,project%os_mic,first+i-1)
+            enddo
+            call sets%write_set(part,worker,n)
+            fname = sets%get_job_dir()//'/'//worker%get_carg('projfile')
+            call sets%complete(fname,completed)
+        enddo
+        call write_resolved_sets(root,published)
+        call simple_touch(root//'/'//STREAM_FINISHED_MARKER)
+        call sets%kill()
+        call worker%kill()
+        call project%kill()
+        call part%kill()
+    end subroutine publish_mic_sets
+
     subroutine init_stream_qenv( params, qenv, envvar )
         type(parameters), intent(inout) :: params
         type(qsys_env),   intent(inout) :: qenv

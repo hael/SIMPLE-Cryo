@@ -108,15 +108,14 @@ use simple_imgarr_utils,                         only: read_cavgs_into_imgarr, r
 use simple_qsys_env,                             only: qsys_env
 use simple_qsys_async_job,                       only: qsys_async_job, ASYNC_JOB_IDLE, ASYNC_JOB_DONE, ASYNC_JOB_FAILED
 use simple_rec_list,                             only: rec_list, project_rec
-use simple_stream_watcher,                       only: stream_watcher
-use simple_stream_utils,                         only: create_stream_project, import_new_projects, upstream_done
+use simple_stream_utils,                         only: create_stream_project
+use simple_stream_mic_intake,                    only: stream_mic_intake, start_extract, finish_extract, local_project
 use simple_stream_state,                         only: ipc_pipe_initial_analysis_in, ipc_pipe_initial_analysis_out
 use simple_ptcl_sieve,                           only: ptcl_sieve, ptcl_sieve_settings, sieve_settings
 use simple_class_compatibility,                  only: class_compatibility, support_model_metrics
 use simple_cavg_quality_model,                   only: cavg_quality_model, CAVG_QUALITY_MODEL_CHUNK_DEFAULT
 use simple_cavg_quality_types,                   only: cavg_quality_result
 use simple_cavg_quality_selection,               only: score_project_cavgs, write_cavg_selection_stacks, write_cavg_stack
-use simple_segdiam_bin_picker,                   only: segdiam_bin_picker
 use simple_stream_sigterm,                       only: sigterm_received
 use simple_gui_metadata_utils,                   only: max_metadata_size
 use simple_gui_metadata_types,                   only: GUI_METADATA_STREAM_INITIAL_PICKING_TYPE,&
@@ -142,13 +141,11 @@ public :: run_all_stream_stage_initial_analysis_tests
 private
 #include "simple_local_flags.inc"
 
-integer,          parameter :: NMICS_PLAN(2)       = [100, 500]                ! micrographs of the init cycle, and of the "all" set
-integer,          parameter :: MAX_PROJECTS_IMPORT = 50                        ! completed upstream projects taken per pass
-integer,          parameter :: NTHUMB_MAX          = 10                        ! most recent micrograph thumbnails sent to the GUI
-integer,          parameter :: NCLS_MIN            = 10, NCLS_MAX = 100        ! solve2D class-count bounds
-integer,          parameter :: NSAMPLE2D           = 2000                      ! minimum solve2D sample
-real,             parameter :: LPSTOP2D            = 8.                        ! solve2D low-pass stop (A)
-integer,          parameter :: EXTRACT_NTHR        = 4                         ! threads of each extraction (one per project, several at once)
+integer,          parameter :: NMICS_PLAN(2) = [100, 500] ! micrographs of the init cycle, and of the "all" set
+integer,          parameter :: NTHUMB_MAX    = 10         ! most recent micrograph thumbnails sent to the GUI
+integer,          parameter :: NCLS_MIN            = 10, NCLS_MAX = 100 ! solve2D class-count bounds
+integer,          parameter :: NSAMPLE2D           = 2000 ! minimum solve2D sample
+real,             parameter :: LPSTOP2D            = 8.   ! solve2D low-pass stop (A)
 ! the state choice's vetoes, PROVISIONAL until a validation run on
 ! datasets with a known answer sets them: one object (its largest component holds this share of the
 ! foreground inside the mask), this share of the candidates' population, and an FSC 0.143
@@ -156,7 +153,7 @@ integer,          parameter :: EXTRACT_NTHR        = 4                         !
 real,             parameter :: STATE_DOMINANT_FRAC = 0.8
 real,             parameter :: STATE_POP_FLOOR     = 0.1
 real,             parameter :: STATE_RES_FACTOR    = 1.5
-integer,          parameter :: TARGET_NCLS         = 501                       ! rows after class balancing
+integer,          parameter :: TARGET_NCLS         = 501  ! rows after class balancing
 character(len=*), parameter :: PICKREFS_SELECTION  = 'pickrefs_selection.mrcs' ! a GUI selection, written in full before it is published
 
 ! cycle 1 steps
@@ -168,27 +165,21 @@ integer, parameter :: ALL_COLLECT = 0, ALL_SIEVE = 1, ALL_CLASSIFY = 2, ALL_SELE
 ! Components and steps are public so simple_stream_stage_initial_analysis_tester can assemble a
 ! stage and run one step at a time; production code uses new/iterate/finished/finalize/kill.
 type :: stream_stage_initial_analysis
-    type(parameters),     allocatable          :: params
+    type(stream_mic_intake), allocatable       :: intake
+    type(parameters),        allocatable       :: params
     ! allocatable, allocated in init_params and released in kill
-    type(qsys_env),       allocatable          :: qenv
-    type(qsys_env),       allocatable          :: qenv_local                      ! jobs that run on this machine (the reprojection)
-    type(sp_project),     allocatable          :: spproj                          ! cycle 1 project
-    type(sp_project),     allocatable          :: spproj_part                     ! one project of the "all" set
-    type(sp_project),     allocatable          :: spproj_all                      ! cycle 2 project
-    type(stream_watcher)                       :: project_buff
-    type(rec_list)                             :: project_list                    ! one record per accepted imported micrograph
-    type(rec_list)                             :: extracted_project_list          ! one record per extracted micrograph of the "all" set
-    type(segdiam_bin_picker)                   :: picker
-    type(ptcl_sieve),     allocatable          :: sieve
-    type(qsys_async_job)                       :: job                             ! the current cycle step's extraction, 2D or 3D run
-    type(qsys_async_job), allocatable          :: extract_jobs(:)                 ! the "all" extractions, one per project
-    logical,              allocatable          :: extract_collected(:)
+    type(qsys_env),          allocatable       :: qenv
+    type(qsys_env),          allocatable       :: qenv_local ! jobs that run on this machine (the reprojection)
+    type(sp_project),        allocatable       :: spproj     ! cycle 1 project
+    type(sp_project),        allocatable       :: spproj_all ! cycle 2 project
+    type(ptcl_sieve),        allocatable       :: sieve
+    type(qsys_async_job)                       :: job        ! the current cycle step's extraction, 2D or 3D run
     type(stream_pipe)                          :: pipe
     type(gui_metadata_stream_picking)          :: meta_picking
     type(gui_metadata_stream_initial_analysis) :: meta_initial_analysis
     type(gui_metadata_micrograph)              :: meta_micrograph
     type(gui_metadata_cavg2D)                  :: meta_cavg2D, meta_pickrefs
-    type(string)                               :: cwd                             ! absolute stage directory
+    type(string)                               :: cwd        ! absolute stage directory
     ! the reprojection of the chosen solve3D state: the volume, the directory of the 3D result,
     ! the state, and the particles' sampling and box the references are rescaled to
     type(string)                               :: reproj_vol, reproj_dir
@@ -201,32 +192,18 @@ type :: stream_stage_initial_analysis
     integer                                    :: step1               = INIT_SETUP
     integer                                    :: step2               = ALL_COLLECT
     integer                                    :: nmics_target        = NMICS_PLAN(1)
-    integer                                    :: n_mics_imported     = 0
-    integer                                    :: nmics_failed_pick   = 0         ! micrographs imported when cycle 1's pick found no diameter bin
-    integer                                    :: n_ptcls_imported    = 0
-    integer                                    :: n_extract_started   = 0
-    integer                                    :: n_extract_done      = 0
-    integer                                    :: box                 = 0         ! picking and extraction box (px)
-    real                                       :: mskdiam_box         = 0.        ! the box's default mask diameter (A): cycle 1, the sieve and the 3D route
-    real                                       :: mskdiam             = 0.        ! mask diameter (A) of cycle 2, from cycle 1's selection
+    integer                                    :: nmics_failed_pick   = 0        ! micrographs imported when cycle 1's pick found no diameter bin
+    integer                                    :: box                 = 0        ! picking and extraction box (px)
+    real                                       :: mskdiam_box         = 0.       ! the box's default mask diameter (A): cycle 1, the sieve and the 3D route
+    real                                       :: mskdiam             = 0.       ! mask diameter (A) of cycle 2, from cycle 1's selection
     integer                                    :: vis_cycle           = 0
-    logical                                    :: l_attached          = .false.
-    logical                                    :: l_restart           = .false.   ! the output directory existed before params%new
-    logical                                    :: l_waiting_logged    = .false.
+    logical                                    :: l_restart           = .false.  ! the output directory existed before params%new
     logical                                    :: l_sieve_active      = .false.
     logical                                    :: l_done              = .false.
     logical                                    :: l_exists            = .false.
-    ! preprocessing idle or stopped: when first seen (0: it is not), the last watch, whether that
-    ! watch was capped, and whether every micrograph it will hand on is imported
-    integer(timer_int_kind)                    :: upstream_done_since = 0
-    integer(timer_int_kind)                    :: last_watch          = 0
-    logical                                    :: l_watch_capped      = .false.
-    logical                                    :: l_upstream_quiet    = .false.
     logical                                    :: l_final_wait_logged = .false.
     ! waits (s); tests set them to 0, and settle_s to -1 to take files written in the same second
-    integer                                    :: settle_s            = SHORTWAIT ! an upstream project is taken once untouched longer than this;
-    ! preprocessing moves finished projects in with a rename
-    integer                                    :: wait_s              = WAITTIME  ! pause at the end of a pass
+    integer                                    :: wait_s              = WAITTIME ! pause at the end of a pass
   contains
     procedure :: new
     procedure :: iterate
@@ -240,11 +217,7 @@ type :: stream_stage_initial_analysis
     procedure, private :: restore_pickrefs
     procedure, private :: clear_previous_run
     ! the steps of iterate() and their helpers
-    procedure, private :: attach_upstream
-    procedure, private :: import_projects
-    procedure          :: update_upstream_state
     procedure          :: pick_extract_all
-    procedure          :: collect_extractions
     procedure          :: start_sieve
     procedure, private :: run_cycle1
     procedure          :: run_cycle2
@@ -288,7 +261,6 @@ contains
         call self%init_params(cline)
         call self%init_queue()
         call self%init_gui(ipc_pipe_initial_analysis_out(1), ipc_pipe_initial_analysis_in(2))
-        allocate(self%extract_jobs(0), self%extract_collected(0))
         call self%restore_pickrefs()
         ! a restart before publication starts the plan over, from clean folders
         if( self%l_restart .and. .not. self%l_done ) call self%clear_previous_run()
@@ -309,7 +281,8 @@ contains
             if( self%l_restart ) write(logfhandle,'(A)') '>>> RESTARTING EXISTING JOB'
         endif
         if( .not. allocated(self%spproj)      ) allocate(self%spproj)
-        if( .not. allocated(self%spproj_part) ) allocate(self%spproj_part)
+        if( .not. allocated(self%intake) ) allocate(self%intake)
+        call self%intake%new()
         if( .not. allocated(self%spproj_all)  ) allocate(self%spproj_all)
         if( .not. allocated(self%qenv)        ) allocate(self%qenv)
         if( .not. allocated(self%qenv_local)  ) allocate(self%qenv_local)
@@ -381,18 +354,18 @@ contains
     ! One pass: import, pick and extract the "all" set, advance the cycle, take GUI updates.
     subroutine iterate( self )
         class(stream_stage_initial_analysis), intent(inout) :: self
-        if( .not. self%l_attached )then
-            call self%attach_upstream()
-            if( .not. self%l_attached )then
+        if( .not. self%intake%l_attached )then
+            call self%intake%attach(self%params%dir_target)
+            if( .not. self%intake%l_attached )then
                 call sleep(self%wait_s)
                 return
             endif
         endif
-        call self%import_projects()
-        call self%update_upstream_state()
+        call self%intake%import()
+        call self%intake%update_upstream_state(self%params%dir_target)
         if( sigterm_received() ) return
         ! the bins and a box are known (a pick with no accepted bin sets the bins but no box)
-        if( self%picker%bins_set() .and. self%box > 0 .and. self%project_list%size() > 0 ) call self%pick_extract_all()
+        if( self%intake%picker%bins_set() .and. self%box > 0 .and. self%intake%project_list%size() > 0 ) call self%pick_extract_all()
         ! a selection made in the GUI comes first: it pre-empts the 3D route, even one finishing now
         call self%apply_gui_updates()
         ! no new job once a stop is requested
@@ -417,39 +390,24 @@ contains
     ! restart never shares a folder with one.
     subroutine finalize( self )
         class(stream_stage_initial_analysis), intent(inout) :: self
-        integer :: i
         call self%job%cancel()
-        if( allocated(self%extract_jobs) )then
-            do i = 1,size(self%extract_jobs)
-                call self%extract_jobs(i)%cancel()
-            enddo
-        endif
+        if( allocated(self%intake) ) call self%intake%cancel()
         if( self%l_sieve_active ) call self%sieve%cancel()
         call self%send_initial_analysis_status(string('terminating'), self%box, self%vis_cycle)
     end subroutine finalize
 
     subroutine kill( self )
         class(stream_stage_initial_analysis), intent(inout) :: self
-        integer :: i
         if( .not. self%l_exists )then
             if( allocated(self%params) ) deallocate(self%params)
             call release_heavy
             return
         endif
-        call self%project_buff%kill
-        call self%picker%kill
         if( allocated(self%sieve) )then
             if( self%l_sieve_active ) call self%sieve%kill
             deallocate(self%sieve)
         endif
         call self%job%kill
-        if( allocated(self%extract_jobs) )then
-            do i = 1,size(self%extract_jobs)
-                call self%extract_jobs(i)%kill
-            enddo
-            deallocate(self%extract_jobs)
-        endif
-        if( allocated(self%extract_collected) ) deallocate(self%extract_collected)
         call release_heavy
         call self%reproj_vol%kill
         call self%reproj_dir%kill
@@ -468,24 +426,14 @@ contains
         self%step1             = INIT_SETUP
         self%step2             = ALL_COLLECT
         self%nmics_target      = NMICS_PLAN(1)
-        self%n_mics_imported   = 0
         self%nmics_failed_pick = 0
-        self%n_ptcls_imported  = 0
-        self%n_extract_started = 0
-        self%n_extract_done    = 0
         self%box               = 0
         self%l_restart         = .false.
         self%mskdiam_box       = 0.
         self%mskdiam           = 0.
         self%vis_cycle         = 0
-        self%l_attached        = .false.
-        self%l_waiting_logged  = .false.
         self%l_sieve_active    = .false.
         self%l_done            = .false.
-        self%upstream_done_since = 0
-        self%last_watch        = 0
-        self%l_watch_capped    = .false.
-        self%l_upstream_quiet  = .false.
         self%l_final_wait_logged = .false.
         self%l_exists          = .false.
 
@@ -496,9 +444,9 @@ contains
                 call self%spproj%kill
                 deallocate(self%spproj)
             endif
-            if( allocated(self%spproj_part) )then
-                call self%spproj_part%kill
-                deallocate(self%spproj_part)
+            if( allocated(self%intake) )then
+                call self%intake%kill()
+                deallocate(self%intake)
             endif
             if( allocated(self%spproj_all) )then
                 call self%spproj_all%kill
@@ -518,132 +466,39 @@ contains
 
     !---------------- import, and the "all" set ----------------
 
-    ! Starts watching the upstream completed-projects folder once preprocessing has created it.
-    subroutine attach_upstream( self )
-        class(stream_stage_initial_analysis), intent(inout) :: self
-        type(string) :: completed
-        logical      :: l_ready
-        completed = self%params%dir_target//'/'//DIR_STREAM_COMPLETED
-        l_ready   = dir_exists(self%params%dir_target)
-        if( l_ready ) l_ready = dir_exists(self%params%dir_target//'/'//DIR_STREAM)
-        if( l_ready ) l_ready = dir_exists(completed)
-        if( .not. l_ready )then
-            if( .not. self%l_waiting_logged )then
-                write(logfhandle,'(A)') '>>> WAITING FOR '//completed%to_char()//' TO BE GENERATED'
-                self%l_waiting_logged = .true.
-            endif
-            return
-        endif
-        write(logfhandle,'(A)') '>>> '//completed%to_char()//' FOUND'
-        self%project_buff = stream_watcher(self%settle_s, simple_abspath(completed), spproj=.true., nretries=10)
-        self%l_attached   = .true.
-    end subroutine attach_upstream
-
-    ! One record per accepted micrograph of the newly completed upstream projects.
-    subroutine import_projects( self )
-        class(stream_stage_initial_analysis), intent(inout) :: self
-        type(string), allocatable :: projects(:)
-        integer :: nprojects
-        self%last_watch = simple_gettime()
-        call self%project_buff%watch(nprojects, projects, max_nmovies=MAX_PROJECTS_IMPORT)
-        self%l_watch_capped = nprojects == MAX_PROJECTS_IMPORT
-        if( nprojects == 0 ) return
-        ! new projects: preprocessing is quiet only after another watch finds nothing
-        self%upstream_done_since = 0
-        call import_new_projects(self%project_list, projects, self%n_mics_imported, self%n_ptcls_imported,&
-            &ignore_ptcls=.true., check_state=.true.)
-        call self%project_buff%add2history(projects)
-        write(logfhandle,'(A,I6)') '>>> # MICROGRAPHS IMPORTED : ', self%n_mics_imported
-        write(logfhandle,'(A,A)')  '>>> LAST IMPORT AT         : ', cast_time_char(simple_gettime())
-    end subroutine import_projects
-
-    ! l_upstream_quiet: preprocessing is idle or stopped (its marker in dir_target) and a watch made
-    ! a settle time after it was first seen found nothing, so every project it handed on before
-    ! its marker has settled and been imported. Once acted on, it is not taken back: the plan goes
-    ! on with the micrographs it has.
-    subroutine update_upstream_state( self )
-        class(stream_stage_initial_analysis), intent(inout) :: self
-        if( .not. upstream_done(self%params%dir_target) )then
-            self%upstream_done_since = 0
-            self%l_upstream_quiet    = .false.
-            return
-        endif
-        if( self%upstream_done_since == 0 ) self%upstream_done_since = simple_gettime()
-        self%l_upstream_quiet = .not. self%l_watch_capped
-        if( self%l_upstream_quiet ) self%l_upstream_quiet = self%last_watch - self%upstream_done_since > max(self%settle_s, 0)
-    end subroutine update_upstream_state
-
     ! Picks and extracts every project not yet picked, up to NMICS_PLAN(2) micrographs, with the
     ! bins and box of cycle 1; collects finished extractions into the sieve.
     subroutine pick_extract_all( self )
         class(stream_stage_initial_analysis), intent(inout) :: self
-        type(qsys_async_job) :: new_job
-        type(project_rec)    :: prec
-        type(string)         :: cur_projname, proj_local
-        integer              :: iproj, i, nmics, nincluded
-        logical              :: l_final
-        call simple_mkdir(DIR_STREAM)
-        call simple_mkdir(DIR_STREAM//'all')
-        write(logfhandle,'(A,I0)') '>>> PICKING AND EXTRACTING ALL UNPROCESSED PROJECTS IN project_list; # INCLUDED : ',&
-            &count(self%project_list%get_included_flags())
-        if( count(self%project_list%get_included_flags()) < NMICS_PLAN(2) )then
-            do iproj = 1, self%project_list%size()
-                ! picking runs in-process; stop between projects, each of which is complete
-                if( sigterm_received() ) return
-                ! the cap holds within a pass too: no project is started once it is reached
-                if( count(self%project_list%get_included_flags()) >= NMICS_PLAN(2) ) exit
-                call self%project_list%at(iproj, prec)
-                if( prec%included ) cycle
-                self%n_extract_started = self%n_extract_started + 1
-                cur_projname = prec%projname
-                proj_local   = self%all_projfile(self%n_extract_started)
-                write(logfhandle,'(A,A,A)') '>>> PICKING PROJECT : ', cur_projname%to_char(), proj_local%to_char()
-                call simple_copy_file(cur_projname, proj_local)
-                call self%spproj_part%read(proj_local)
-                nmics = self%spproj_part%os_mic%get_noris()
-                if( nmics == 0 )then
-                    ! nothing to extract: counted as collected so the sieve's final ingestion is not held up
-                    call self%spproj_part%kill()
-                    self%extract_jobs      = [self%extract_jobs, new_job]
-                    self%extract_collected = [self%extract_collected, .true.]
-                    self%n_extract_done    = self%n_extract_done + 1
-                    cycle
-                endif
-                call self%send_picking_status(string('picking particles'))
-                call simple_mkdir(DIR_PICKER//'all')
-                call simple_chdir(DIR_PICKER//'all')
-                call self%picker%pick(self%spproj_part, self%params%pcontrast, nmics)
-                call simple_chdir(self%cwd)
-                call self%send_picking_status(string('extracting particles'))
-                call start_extract(self%qenv, new_job, proj_local, string(DIR_EXTRACT//'all'), self%box,&
-                    &self%n_extract_started, self%spproj_part%os_mic%get_noris())
-                self%extract_jobs      = [self%extract_jobs, new_job]
-                self%extract_collected = [self%extract_collected, .false.]
-                call new_job%kill()
-                call self%send_picking_status(string('complete'))
-                call self%spproj_part%kill()
-                ! flag every record of this project as picked, so it is never picked again
-                do i = 1, self%project_list%size()
-                    call self%project_list%at(i, prec)
-                    if( prec%included ) cycle
-                    if( prec%projname%to_char() /= cur_projname%to_char() ) cycle
-                    prec%included = .true.
-                    prec%projname = proj_local
-                    call self%project_list%replace_at(i, prec)
-                end do
-            end do
-        end if
-        call self%collect_extractions()
+        integer      :: iextract, job_status, nincluded
+        logical      :: l_final
+        type(string) :: job_log
+        call self%intake%pick_remaining(self%qenv,self%cwd,self%params%pcontrast,self%box,NMICS_PLAN(2),notify)
+        if( sigterm_received() ) return
+        do iextract = 1,self%intake%n_extract_started
+            call self%intake%collect(iextract,self%all_projfile(iextract),string(DIR_EXTRACT//'all'),job_status)
+            if( job_status == ASYNC_JOB_FAILED )then
+                job_log = self%intake%extract_jobs(iextract)%get_log()
+                write(logfhandle,'(A,I0,A,A)') '>>> EXTRACTION ', iextract, ' FAILED; ITS MICROGRAPHS ARE LEFT OUT. LOG: ',&
+                    &job_log%to_char()
+                cycle
+            endif
+            if( job_status /= ASYNC_JOB_DONE ) cycle
+            ! the sieve starts once, while the "all" set is still being collected; never again after it is killed
+            if( .not. self%l_sieve_active .and. self%step2 == ALL_COLLECT ) call self%start_sieve()
+            call self%send_picking_status(string('complete'))
+            call send_recent_micrographs(self%pipe, self%meta_micrograph, self%intake%spproj_part%os_mic, NTHUMB_MAX)
+        end do
         if( self%l_sieve_active )then
-            call self%sieve%cycle(self%extracted_project_list)
-            if( self%step2 == ALL_COLLECT .and. self%n_extract_done == self%n_extract_started )then
-                nincluded = count(self%project_list%get_included_flags())
+            call self%sieve%cycle(self%intake%extracted_project_list)
+            if( self%step2 == ALL_COLLECT .and. self%intake%n_extract_done == self%intake%n_extract_started )then
+                nincluded = count(self%intake%project_list%get_included_flags())
                 l_final   = nincluded >= NMICS_PLAN(2)
-                if( .not. l_final .and. self%l_upstream_quiet ) l_final = nincluded == self%project_list%size()
+                if( .not. l_final .and. self%intake%l_upstream_quiet ) l_final = nincluded == self%intake%project_list%size()
                 if( l_final )then
                     call self%sieve%set_final_ingestion()
                     ! the leftover chunk is made by a cycle: before cycle 2 asks whether the sieve is done
-                    call self%sieve%cycle(self%extracted_project_list)
+                    call self%sieve%cycle(self%intake%extracted_project_list)
                     self%step2 = ALL_SIEVE
                     if( nincluded >= NMICS_PLAN(2) )then
                         write(logfhandle,'(A)') '>>> ALL PROJECTS PICKED AND EXTRACTED, SIEVE FINAL INGESTION SET'
@@ -658,49 +513,15 @@ contains
                 end if
             end if
         end if
-    end subroutine pick_extract_all
 
-    ! Imports each finished "all" extraction once: one sieve record per extracted micrograph.
-    ! A failed extraction is logged and left out.
-    subroutine collect_extractions( self )
-        class(stream_stage_initial_analysis), intent(inout) :: self
-        type(project_rec) :: extracted_prec
-        type(string)      :: proj_local, job_log
-        integer           :: iextract, imic, job_status
-        do iextract = 1, self%n_extract_started
-            if( self%extract_collected(iextract) ) cycle
-            job_status = self%extract_jobs(iextract)%status()
-            if( job_status == ASYNC_JOB_FAILED )then
-                job_log = self%extract_jobs(iextract)%get_log()
-                write(logfhandle,'(A,I0,A,A)') '>>> EXTRACTION ', iextract, ' FAILED; ITS MICROGRAPHS ARE LEFT OUT. LOG: ',&
-                    &job_log%to_char()
-                self%extract_collected(iextract) = .true.
-                self%n_extract_done = self%n_extract_done + 1
-                cycle
-            endif
-            if( job_status /= ASYNC_JOB_DONE ) cycle
-            proj_local = self%all_projfile(iextract)
-            call finish_extract(self%spproj_part, proj_local, string(DIR_EXTRACT//'all'))
-            do imic = 1, self%spproj_part%os_mic%get_noris()
-                if( self%spproj_part%os_mic%get_int(imic, 'state') <= 0 ) cycle
-                if( .not. self%spproj_part%os_mic%isthere(imic, 'nptcls') ) cycle
-                if( self%spproj_part%os_mic%get_int(imic, 'nptcls') <= 0 ) cycle
-                extracted_prec%id         = self%extracted_project_list%size() + 1
-                extracted_prec%projname   = proj_local
-                extracted_prec%micind     = imic
-                extracted_prec%nptcls     = self%spproj_part%os_mic%get_int(imic, 'nptcls')
-                extracted_prec%nptcls_sel = extracted_prec%nptcls
-                extracted_prec%included   = .false.
-                call self%extracted_project_list%push_back(extracted_prec)
-            end do
-            self%extract_collected(iextract) = .true.
-            self%n_extract_done = self%n_extract_done + 1
-            ! the sieve starts once, while the "all" set is still being collected; never again after it is killed
-            if( .not. self%l_sieve_active .and. self%step2 == ALL_COLLECT ) call self%start_sieve()
-            call self%send_picking_status(string('complete'))
-            call send_recent_micrographs(self%pipe, self%meta_micrograph, self%spproj_part%os_mic, NTHUMB_MAX)
-        end do
-    end subroutine collect_extractions
+    contains
+
+        subroutine notify( message )
+            character(len=*), intent(in) :: message
+            call self%send_picking_status(string(message))
+        end subroutine notify
+
+    end subroutine pick_extract_all
 
     ! The particle sieve of the "all" set, started with the first finished extraction.
     subroutine start_sieve( self )
@@ -722,8 +543,8 @@ contains
         call simple_mkdir(self%cwd//'/spprojs_sieved')
         if( .not. allocated(self%sieve) ) allocate(self%sieve)
         call self%sieve%new(self%params, settings, self%cwd//'/spprojs_sieved')
-        call self%sieve%cycle(self%extracted_project_list)
-        call self%sieve%cycle(self%extracted_project_list)
+        call self%sieve%cycle(self%intake%extracted_project_list)
+        call self%sieve%cycle(self%intake%extracted_project_list)
         self%l_sieve_active = .true.
     end subroutine start_sieve
 
@@ -750,39 +571,39 @@ contains
             self%step1 = INIT_PICK
         endif
         if( self%step1 == INIT_PICK )then
-            l_enough = self%n_mics_imported > self%nmics_target
+            l_enough = self%intake%n_mics_imported > self%nmics_target
             ! fewer micrographs once preprocessing will hand on no more; never the same micrographs
             ! again after a pick that found no diameter bin
-            if( .not. l_enough .and. self%n_mics_imported > max(0, self%nmics_failed_pick) .and. self%l_upstream_quiet )then
-                write(logfhandle,'(A,I6,A)') '>>> PREPROCESSING IS IDLE OR STOPPED: CYCLE 1 ON THE ', self%n_mics_imported,&
+            if( .not. l_enough .and. self%intake%n_mics_imported > max(0, self%nmics_failed_pick) .and. self%intake%l_upstream_quiet )then
+                write(logfhandle,'(A,I6,A)') '>>> PREPROCESSING IS IDLE OR STOPPED: CYCLE 1 ON THE ', self%intake%n_mics_imported,&
                     &' MICROGRAPHS IMPORTED'
-                self%nmics_target = self%n_mics_imported
+                self%nmics_target = self%intake%n_mics_imported
                 l_enough = .true.
             endif
             if( l_enough )then
-                write(logfhandle,'(A,I6,A,I6)') '>>> IMPORTED SUFFICIENT MICROGRAPHS: ', self%n_mics_imported, ' >= ',&
+                write(logfhandle,'(A,I6,A,I6)') '>>> IMPORTED SUFFICIENT MICROGRAPHS: ', self%intake%n_mics_imported, ' >= ',&
                     &self%nmics_target
                 call self%rebuild_init_mics()
                 call self%send_picking_status(string('picking particles'))
                 call simple_mkdir(DIR_PICKER//'init')
                 call simple_chdir(DIR_PICKER//'init')
                 ! the first pick decides the diameter bins and the box for every later one
-                call self%picker%new()
-                call self%picker%pick(self%spproj, self%params%pcontrast, self%nmics_target)
+                call self%intake%picker%new()
+                call self%intake%picker%pick(self%spproj, self%params%pcontrast, self%nmics_target)
                 call send_recent_micrographs(self%pipe, self%meta_micrograph, self%spproj%os_mic, NTHUMB_MAX)
                 call simple_chdir(self%cwd)
-                if( self%picker%get_box() > 0 )then
-                    self%box         = self%picker%get_box()
+                if( self%intake%picker%get_box() > 0 )then
+                    self%box         = self%intake%picker%get_box()
                     ! the picker's mask diameter is the box's default, (box - COSMSKHALFWIDTH) * smpd
-                    self%mskdiam_box = self%picker%get_mskdiam()
+                    self%mskdiam_box = self%intake%picker%get_mskdiam()
                     self%mskdiam     = self%mskdiam_box ! until cycle 1's selection gives the estimate
                     self%step1       = INIT_EXTRACT
                 else
                     ! no accepted diameter bin, so no box: nothing is extracted, and cycle 1 picks again
                     ! once more micrographs are in
-                    self%nmics_failed_pick = self%n_mics_imported
-                    self%nmics_target      = self%n_mics_imported + NMICS_PLAN(1)
-                    write(logfhandle,'(A,I6,A,I6,A)') '>>> WARNING: NO ACCEPTED DIAMETER BIN IN ', self%n_mics_imported,&
+                    self%nmics_failed_pick = self%intake%n_mics_imported
+                    self%nmics_target      = self%intake%n_mics_imported + NMICS_PLAN(1)
+                    write(logfhandle,'(A,I6,A,I6,A)') '>>> WARNING: NO ACCEPTED DIAMETER BIN IN ', self%intake%n_mics_imported,&
                         &' MICROGRAPHS; PICKING AGAIN WITH ', self%nmics_target, ' OR ONCE PREPROCESSING HANDS ON NO MORE'
                     call self%send_picking_status(string('no particle size found; waiting for more micrographs'))
                 endif
@@ -914,7 +735,7 @@ contains
         class(stream_stage_initial_analysis), intent(inout) :: self
         type(string), allocatable :: fnames(:)
         integer :: nappended
-        fnames = unique_projnames(self%project_list)
+        fnames = unique_projnames(self%intake%project_list)
         call self%spproj%os_mic%kill()
         call append_mics_from_projects(self%spproj%os_mic, fnames, .true., nappended)
     end subroutine rebuild_init_mics
@@ -1219,9 +1040,9 @@ contains
         class(stream_stage_initial_analysis), intent(inout) :: self
         type(string),                         intent(in)    :: stage
         integer :: nmics, ntarget, nptcls
-        nmics   = max(self%project_list%size(), self%spproj%os_mic%count_state_gt_zero())
+        nmics   = max(self%intake%project_list%size(), self%spproj%os_mic%count_state_gt_zero())
         ntarget = max(self%nmics_target, nmics)
-        nptcls  = max(self%extracted_project_list%get_nptcls_tot(), self%spproj%os_ptcl2D%get_noris())
+        nptcls  = max(self%intake%extracted_project_list%get_nptcls_tot(), self%spproj%os_ptcl2D%get_noris())
         call self%meta_picking%set(stage=stage, micrographs_imported=ntarget, micrographs_accepted=nmics,&
             &particles_extracted=nptcls, box_size=self%box)
         call self%pipe%send_meta(self%meta_picking)
@@ -1276,54 +1097,10 @@ contains
         class(stream_stage_initial_analysis), intent(in) :: self
         integer,                              intent(in) :: n
         type(string) :: fname
-        fname = self%cwd//'/'//DIR_STREAM//'all/'//int2str_pad(n, 5)//METADATA_EXT
+        fname = local_project(self%cwd,n)
     end function all_projfile
 
     !---------------- jobs (no stage state: called with the stage's components) ----------------
-
-    subroutine start_extract( qenv, job, projfile, outdir, box, part, nmics )
-        use simple_qsys_ctrl, only: PART_ENTRY_SUFFIX
-        class(qsys_env),      intent(inout) :: qenv
-        type(qsys_async_job), intent(inout) :: job
-        class(string),        intent(in)    :: projfile, outdir
-        integer,              intent(in)    :: box, part, nmics
-        type(cmdline) :: cline
-        type(string)  :: server_address
-        server_address = qenv%get_persistent_worker_server_address()
-        ! a part of the extraction: the worker's command, with no job history of its own
-        call cline%set('prg',             'extract'//PART_ENTRY_SUFFIX)
-        call cline%set('box',             box)
-        call cline%set('nthr',            EXTRACT_NTHR)
-        call cline%set('nparts',          1)
-        call cline%set('part',            part)
-        call cline%set('mkdir',           'no')
-        call cline%set('dir',             '.')
-        call cline%set('stream',          'yes')
-        call cline%set('fromp',           1)
-        call cline%set('top',             nmics)
-        call cline%set('projfile',        projfile)
-        call cline%set('worker_priority', 'high')
-        if( server_address%strlen() > 0 ) call cline%set('worker_server', server_address)
-        if( qenv%get_persistent_worker_nthr() > 0 ) call cline%set('worker_server_nthr', qenv%get_persistent_worker_nthr())
-        call cline%printline()
-        call job%start(qenv, cline, outdir, 'extract_'//int2str(part))
-        call cline%kill
-    end subroutine start_extract
-
-    ! Re-reads the extracted project and rejects micrographs left without particles or box file.
-    subroutine finish_extract( spproj, projfile, outdir )
-        type(sp_project), intent(inout) :: spproj
-        class(string),    intent(in)    :: projfile, outdir
-        type(string) :: cwd
-        integer      :: nrejected
-        call simple_getcwd(cwd)
-        call simple_chdir(outdir)
-        call spproj%kill()
-        call spproj%read(projfile)
-        call reject_mics_without_particles(spproj%os_mic, nrejected)
-        call spproj%write(projfile)
-        call simple_chdir(cwd)
-    end subroutine finish_extract
 
     subroutine start_solve2D( qenv, job, params, projfile, outdir, nptcls, nptcls_per_cls, mskdiam )
         class(qsys_env),      intent(inout) :: qenv

@@ -913,6 +913,7 @@ Files:
 
 Uses:
 - `iso_c_binding`
+- `iso_fortran_env`
 - `simple_defs`
 - `simple_fileio`
 - `simple_string`
@@ -923,6 +924,7 @@ Public symbols:
 - `bench_report_fname` — function
 - `load_average` — function
 - `open_bench_report` — subroutine
+- `write_bench_lifetimes` — subroutine
 - `write_bench_team` — subroutine
 - `write_bench_total` — subroutine
 - `write_process_bench_context` — subroutine
@@ -1271,6 +1273,40 @@ Public symbols:
 
 Private symbols:
 - `test_three_residues` — subroutine
+
+---
+## Module: simple_carbon_flags
+
+Files:
+- `main/image_processing/simple_carbon_flags.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_defs`
+- `simple_error`
+- `simple_fileio`
+- `simple_image`
+- `simple_imgarr_utils`
+- `simple_rnd`
+- `simple_srch_sort_loc`
+- `simple_string`
+
+Public symbols:
+- `carbon_flags` — type
+
+Private symbols:
+- `bytes` — function
+- `carbon_draw_scope` — function
+- `flag` — subroutine
+- `kill` — subroutine
+- `new` — subroutine
+- `team_arrays` — subroutine
+- `tvd_rows` — function
+- `window_counts` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `flag::cluster` — subroutine
+- `flag::dilate` — subroutine
 
 ---
 ## Module: simple_cartesian_fourier
@@ -1628,6 +1664,65 @@ Private symbols:
 Local symbols (enclosing procedure scope):
 - `write_bench::put_count` — subroutine
 - `write_bench::put_real` — subroutine
+
+---
+## Module: simple_cascade_filter
+
+Files:
+- `main/image_processing/simple_cascade_filter.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_bspline_smoother`
+- `simple_defs`
+- `simple_error`
+- `simple_image`
+- `simple_imgarr_utils`
+- `simple_timer`
+
+Public symbols:
+- `cascade_filter` — type
+
+Private symbols:
+- `apply` — subroutine
+- `bench_timings` — subroutine
+- `bytes` — function
+- `clear_timings` — subroutine
+- `denoise` — subroutine
+- `icm` — subroutine
+- `kill` — subroutine
+- `make_work` — subroutine
+- `median` — subroutine
+- `new` — subroutine
+- `nlmean` — subroutine
+
+---
+## Module: simple_cascade_filter_tester
+
+Files:
+- `main/image_processing/simple_cascade_filter_tester.f90`
+
+Uses:
+- `simple_cascade_filter`
+- `simple_image`
+- `simple_test_pick_fixture`
+- `simple_test_utils`
+
+Public symbols:
+- `run_all_cascade_filter_tests` — subroutine
+
+Private symbols:
+- `structured_noise` — subroutine
+- `test_cascade` — subroutine
+- `test_icm_kernel` — subroutine
+- `test_median_kernel` — subroutine
+- `test_nlmean_kernel` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `test_cascade::steps_alike` — function
+- `test_cascade::team_alike` — function
+- `test_nlmean_kernel::check_patch` — subroutine
+- `test_nlmean_kernel::filter_on_team` — subroutine
 
 ---
 ## Module: simple_cavg_cnn
@@ -3448,6 +3543,7 @@ Uses:
 - `simple_corrmat`
 - `simple_imgarr_utils`
 - `simple_projfile_utils`
+- `simple_sigma2_files`
 - `simple_srch_sort_loc`
 - `simple_strategy2d_utils`
 
@@ -3505,6 +3601,7 @@ Uses:
 - `simple_parameters`
 - `simple_ran_tabu`
 - `simple_refine2d_fnames`
+- `simple_sigma2_files`
 - `simple_sp_project`
 - `simple_string`
 - `simple_string_utils`
@@ -3956,7 +4053,6 @@ Uses:
 - `simple_gui_communicator`
 - `simple_parameters`
 - `simple_pick_strategy`
-- `simple_picker_iter`
 - `simple_reextract_strategy`
 
 Public symbols:
@@ -3972,6 +4068,7 @@ Private symbols:
 - `exec_pick` — subroutine
 - `exec_pick_extract` — subroutine
 - `exec_reextract` — subroutine
+- `validate_mov_sampling` — subroutine
 
 ---
 ## Module: simple_commanders_pick_positions
@@ -4161,6 +4258,7 @@ Files:
 
 Uses:
 - `simple_commanders_api`
+- `simple_sigma2_files`
 
 Public symbols:
 - `commander_export_cavgs` — type
@@ -4183,6 +4281,7 @@ Uses:
 - `simple_imgarr_utils`
 - `simple_projfile_utils`
 - `simple_ptcl_consensus_strategy`
+- `simple_sigma2_files`
 - `simple_srch_sort_loc`
 - `simple_strategy2d_utils`
 
@@ -4244,6 +4343,7 @@ Uses:
 - `simple_commanders_api`
 - `simple_gui_communicator`
 - `simple_ptcl_consolidation`
+- `simple_sigma2_files`
 - `simple_starproject`
 - `simple_stream_watcher`
 
@@ -4446,12 +4546,14 @@ Local symbols (enclosing procedure scope):
 - `exec_classify3D_refs::prepare_classify3D_refs_class_sampling` — subroutine
 - `exec_classify3D_refs::read_update_coverage` — subroutine
 - `exec_classify3D_refs::reconstruct_all_particles_volumes` — subroutine
+- `exec_classify3D_refs::resolve_view_search` — subroutine
 - `exec_classify3D_refs::run_classify3D_refs` — subroutine
 - `exec_classify3D_refs::run_classify3D_refs_missing_update` — subroutine
 - `exec_classify3D_refs::set_classify3D_refs_downscaling` — subroutine
 - `exec_classify3D_refs::set_classify3D_refs_nsample` — subroutine
 - `exec_classify3D_refs::set_classify3D_refs_nstates` — subroutine
 - `exec_classify3D_refs::set_classify3D_refs_sampling` — subroutine
+- `exec_classify3D_refs::set_nstates_from_references` — subroutine
 - `exec_classify3D_refs::validate_classify3D_refs_filtering` — subroutine
 - `exec_classify3D_refs::validate_classify3D_refs_search_mode` — subroutine
 - `exec_classify3D_refs::validate_input_volumes` — subroutine
@@ -4666,6 +4768,7 @@ Uses:
 - `simple_gui_communicator`
 - `simple_master_layout`
 - `simple_procimgstk`
+- `simple_qsys_env`
 - `simple_rec_list`
 - `simple_refine2d_demand`
 - `simple_refine2d_fnames`
@@ -4695,6 +4798,7 @@ Local symbols (enclosing procedure scope):
 - `exec_solve2D_chunks::flag_converged_chunks` — subroutine
 - `exec_solve2D_chunks::generate_chunk_projects` — subroutine
 - `exec_solve2D_chunks::init_one_chunk` — subroutine
+- `exec_solve2D_chunks::share_cores_among_chunks` — subroutine
 - `exec_solve2D_chunks::share_gpu_among_chunks` — subroutine
 - `exec_solve2D_workflow::adopt_estimated_mskdiam` — subroutine
 - `exec_solve2D_workflow::ensure_resume_sigma_state` — subroutine
@@ -4826,6 +4930,7 @@ Files:
 Uses:
 - `simple_commanders_api`
 - `simple_jiffys`
+- `simple_sigma2_files`
 - `simple_starproject`
 
 Public symbols:
@@ -4866,6 +4971,31 @@ Local symbols (enclosing procedure scope):
 - `exec_stackops::finish_cleanup` — subroutine
 - `exec_stackops::handle_random_selection` — subroutine
 - `exec_stackops::handle_state_class_selection` — subroutine
+
+---
+## Module: simple_commanders_stream_opening
+
+Files:
+- `main/commanders/stream/simple_commanders_stream_opening.f90`
+
+Uses:
+- `simple_cmdline`
+- `simple_commander_base`
+- `simple_defs`
+- `simple_error`
+- `simple_jiffys`
+- `simple_master_layout`
+- `simple_stream_mic_intake`
+- `simple_stream_sigterm`
+- `simple_stream_stage_opening`
+- `simple_string`
+- `simple_syslib`
+
+Public symbols:
+- `commander_stream_opening` — type
+
+Private symbols:
+- `exec_opening` — subroutine
 
 ---
 ## Module: simple_commanders_stream_p00_master
@@ -5111,6 +5241,7 @@ Uses:
 - `simple_cartesian_fourier_tester`
 - `simple_cartft_calc`
 - `simple_cartft_pose_opt`
+- `simple_cascade_filter_tester`
 - `simple_cavg_cnn`
 - `simple_cavg_cnn_input`
 - `simple_cavg_quality_lattice`
@@ -5190,6 +5321,7 @@ Uses:
 - `simple_linked_list_tester`
 - `simple_lpstages_tester`
 - `simple_manual_picker_tester`
+- `simple_map_ridges_tester`
 - `simple_matcher_memory_tester`
 - `simple_matcher_ptcl_io`
 - `simple_math_tester`
@@ -5224,7 +5356,10 @@ Uses:
 - `simple_persistent_worker_message_tester`
 - `simple_persistent_worker_server_tester`
 - `simple_pftc_inplane_tester`
+- `simple_pick_mic_tester`
+- `simple_pickref`
 - `simple_pickref_corr_batch_tester`
+- `simple_picksegdiam_tester`
 - `simple_polar_feats_tester`
 - `simple_polar_shiftmap`
 - `simple_polar_student`
@@ -5302,6 +5437,7 @@ Uses:
 - `simple_stream_pipe_tester`
 - `simple_stream_pool2d`
 - `simple_stream_stage_initial_analysis`
+- `simple_stream_stage_opening_tester`
 - `simple_stream_stage_optics`
 - `simple_stream_stage_pool2d`
 - `simple_stream_stage_preprocess`
@@ -6067,10 +6203,12 @@ Uses:
 - `simple_halfmap_diagnostics`
 - `simple_image_msk`
 - `simple_imghead`
+- `simple_map_ridges`
 - `simple_postprocess_strategy`
 - `simple_procimgstk`
 - `simple_projector`
 - `simple_segmentation`
+- `simple_sigma2_files`
 - `simple_simple_volinterp`
 - `simple_strategy2d_utils`
 - `simple_symanalyzer`
@@ -6085,6 +6223,7 @@ Public symbols:
 - `commander_noisevol` — type
 - `commander_postprocess` — type
 - `commander_postprocess_pdb` — type
+- `commander_skeletonize` — type
 - `commander_symaxis_search` — type
 - `commander_symmetrize_map` — type
 - `commander_symmetry_test` — type
@@ -6096,6 +6235,7 @@ Public symbols:
 - `exec_noisevol` — subroutine
 - `exec_postprocess` — subroutine
 - `exec_postprocess_pdb` — subroutine
+- `exec_skeletonize` — subroutine
 - `exec_symaxis_search` — subroutine
 - `exec_symmetrize_map` — subroutine
 - `exec_symmetry_test` — subroutine
@@ -6182,6 +6322,7 @@ Public symbols:
 
 Private symbols:
 - `check_kernel_cache` — subroutine
+- `check_second_look` — subroutine
 - `test_fall_back_and_no_form` — subroutine
 - `test_route_table` — subroutine
 
@@ -6810,6 +6951,12 @@ Files:
 
 Uses:
 - `simple_defs`
+
+---
+## Module: simple_defs_pick
+
+Files:
+- `defs/simple_defs_pick.f90`
 
 ---
 ## Module: simple_defs_qsys
@@ -8585,6 +8732,7 @@ Files:
 
 Uses:
 - `simple_cmdline`
+- `simple_commanders_stream_opening`
 - `simple_commanders_stream_p00_master`
 - `simple_commanders_stream_p01_preprocess`
 - `simple_commanders_stream_p02_assign_optics`
@@ -8672,18 +8820,23 @@ Uses:
 - `simple_cmdline`
 - `simple_commanders_api`
 - `simple_ctf_estimate_fit`
+- `simple_gui_communicator`
 - `simple_image`
 - `simple_imgarr_utils`
 - `simple_parameters`
 - `simple_particle_extractor`
+- `simple_picker_iter`
 - `simple_qsys_env`
 - `simple_sp_project`
 
 Public symbols:
 - `create_extract_strategy` — function
+- `extract_box_fault` — function
 - `extract_distr_strategy` — type
 - `extract_inmem_strategy` — type
 - `extract_strategy` — type
+- `mic_geometry_fault` — function
+- `run_pick_extract` — subroutine
 
 Private symbols:
 - `boxfile_from_mic_impl` — function
@@ -8695,6 +8848,7 @@ Private symbols:
 - `distr_initialize` — subroutine
 - `endmsg_interface` — function
 - `exec_interface` — subroutine
+- `extract_mic` — subroutine
 - `finalize_interface` — subroutine
 - `init_interface` — subroutine
 - `inmem_cleanup` — subroutine
@@ -8702,10 +8856,16 @@ Private symbols:
 - `inmem_execute` — subroutine
 - `inmem_finalize_run` — subroutine
 - `inmem_initialize` — subroutine
+- `keep_extracted_mics` — subroutine
+- `kill_mic_extraction` — subroutine
+- `mic_extraction` — type
+- `mic_picks` — type
+- `new_mic_extraction` — subroutine
+- `pick_extract_exec` — subroutine
 
 Local symbols (enclosing procedure scope):
-- `inmem_execute::prepimgbatch` — subroutine
-- `inmem_execute::write_bench` — subroutine
+- `extract_mic::prepimgbatch` — subroutine
+- `extract_mic::write_bench` — subroutine
 
 ---
 ## Module: simple_feature_volume
@@ -9333,6 +9493,7 @@ Uses:
 - `simple_defs`
 - `simple_defs_resources`
 - `simple_flex_estep_device`
+- `simple_flex_gpu_pass`
 - `simple_flex_insert_device`
 - `simple_flex_lattice_volume`
 - `simple_flex_pca_coupled_op`
@@ -9506,6 +9667,7 @@ Uses:
 - `iso_fortran_env`
 - `simple_compute_route`
 - `simple_defs`
+- `simple_defs_resources`
 - `simple_error`
 - `simple_flex_estep_device`
 - `simple_flex_estep_device_factory`
@@ -9520,6 +9682,7 @@ Uses:
 
 Public symbols:
 - `flex_gpu_pass` — type
+- `flex_solve_room` — function
 - `write_flex_backends` — subroutine
 
 Private symbols:
@@ -11051,6 +11214,7 @@ Private symbols:
 - `advance` — subroutine
 - `apply` — function
 - `bank` — subroutine
+- `batch` — function
 - `coupled_workspace` — type
 - `curvature` — function
 - `direction` — subroutine
@@ -11060,9 +11224,11 @@ Private symbols:
 - `fetch` — subroutine
 - `finish` — subroutine
 - `first_direction` — subroutine
+- `joined` — function
 - `kill` — subroutine
 - `load` — subroutine
 - `lowpass` — function
+- `nbatches` — function
 - `new` — subroutine
 - `norms` — subroutine
 - `precondition` — function
@@ -11283,6 +11449,7 @@ Private symbols:
 - `initialize_root` — subroutine
 - `inmem_execute` — subroutine
 - `inmem_initialize` — subroutine
+- `lp_box` — function
 - `node_dir` — function
 - `node_plan` — subroutine
 - `publish_results` — subroutine
@@ -11298,7 +11465,6 @@ Private symbols:
 - `seed_node` — subroutine
 - `set_runners` — subroutine
 - `split_node` — subroutine
-- `stage_box` — function
 - `stage_command` — subroutine
 - `stage_directory` — function
 - `tree_cleanup` — subroutine
@@ -11977,6 +12143,7 @@ Uses:
 - `simple_defs`
 - `simple_gpu_budget`
 - `simple_gpu_traffic`
+- `simple_posix`
 - `simple_string`
 - `simple_string_utils`
 - `simple_syslib`
@@ -11995,6 +12162,7 @@ Public symbols:
 Private symbols:
 - `cache_threshold` — function
 - `describe` — subroutine
+- `gpu_free_bytes` — function
 - `gpu_usable` — subroutine
 - `has_kernels` — function
 - `is_usable` — function
@@ -13820,6 +13988,32 @@ Private symbols:
 - `test_response_reset` — subroutine
 
 ---
+## Module: simple_ice_flags
+
+Files:
+- `main/image_processing/simple_ice_flags.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_defs`
+- `simple_error`
+- `simple_image`
+- `simple_imgarr_utils`
+- `simple_math`
+
+Public symbols:
+- `ice_flags` — type
+
+Private symbols:
+- `bytes` — function
+- `flag` — subroutine
+- `get_ldim_grid` — function
+- `kill` — subroutine
+- `kill_tiles` — subroutine
+- `new` — subroutine
+- `team_tiles` — subroutine
+
+---
 ## Module: simple_image
 
 Files:
@@ -13852,6 +14046,7 @@ Uses:
 - `simple_imgfile`
 - `simple_imghead`
 - `simple_jpg`
+- `simple_linalg`
 - `simple_math`
 - `simple_math_ctf`
 - `simple_memoize_ft_maps`
@@ -13862,6 +14057,8 @@ Uses:
 - `simple_winfuns`
 
 Public symbols:
+- `crop_spectra` — subroutine
+- `crop_spectra` — subroutine
 - `dampen_central_cross` — subroutine
 - `dampen_central_cross` — subroutine
 - `dose_weight_stack` — subroutine
@@ -13870,13 +14067,23 @@ Public symbols:
 - `fft_crop_frames` — subroutine
 - `fft_noshift_stack` — subroutine
 - `fft_noshift_stack` — subroutine
+- `icm2D_kernel` — subroutine
+- `icm2D_kernel` — subroutine
 - `ifft_noshift_stack` — subroutine
 - `ifft_noshift_stack` — subroutine
 - `ifft_stack` — subroutine
 - `ifft_stack` — subroutine
 - `image` — type
+- `median2D_kernel` — subroutine
+- `median2D_kernel` — subroutine
+- `nlmean2D_kernel` — subroutine
+- `nlmean2D_kernel` — subroutine
+- `ramp_design` — subroutine
+- `ramp_design` — subroutine
 - `shift_stack` — subroutine
 - `shift_stack` — subroutine
+- `subtr_backgr_ramp_kernel` — subroutine
+- `subtr_backgr_ramp_kernel` — subroutine
 - `unmemoize_mask_coords` — subroutine
 - `unmemoize_powspec_coords` — subroutine
 - `warp_stack_and_sum` — subroutine
@@ -13964,6 +14171,7 @@ Private symbols:
 - `binarize_thres` — subroutine
 - `binarize_thres_mask` — subroutine
 - `binarize_thres_mask` — subroutine
+- `box_mean_cyclic` — subroutine
 - `bp` — subroutine
 - `bp` — subroutine
 - `bpgau2D` — subroutine
@@ -14493,6 +14701,7 @@ Private symbols:
 - `soft_ring` — subroutine
 - `spectrum` — subroutine
 - `spectrum` — subroutine
+- `spectrum_row` — function
 - `sqeuclid` — function
 - `sqeuclid` — function
 - `square_dims` — function
@@ -14583,7 +14792,7 @@ Private symbols:
 Local symbols (enclosing procedure scope):
 - `distance_transform::dt_1d` — subroutine
 - `new::zero_buffer` — subroutine
-- `NLmean2D::reflect_ind` — function
+- `nlmean2D_kernel::reflect_ind` — function
 - `nu_objective::squared_loss_scaled` — function
 - `warp_stack_and_sum::interp_bilin` — function
 - `zero_background::add_edge` — subroutine
@@ -14607,14 +14816,16 @@ Public symbols:
 
 Private symbols:
 - `apply_mask` — subroutine
-- `border_mask` — subroutine
 - `cc2bin` — subroutine
+- `cc_diameter` — function
+- `cc_masscen` — function
 - `copy_bimg` — subroutine
 - `cos_edge` — subroutine
 - `diameter_cc` — subroutine
 - `dilate` — subroutine
 - `elim_cc` — subroutine
 - `erode` — subroutine
+- `erode_kernel` — subroutine
 - `feret_minmax` — subroutine
 - `find_ccs` — subroutine
 - `get_cc_voxels` — subroutine
@@ -14624,6 +14835,7 @@ Private symbols:
 - `inv_bimg` — subroutine
 - `kill_bimg` — subroutine
 - `masscen_cc` — subroutine
+- `measure_ccs` — subroutine
 - `new_bimg` — subroutine
 - `order_ccs` — subroutine
 - `read_bimg` — subroutine
@@ -14704,6 +14916,7 @@ Uses:
 - `simple_string_utils`
 - `simple_syslib`
 - `simple_test_image_fixture`
+- `simple_test_pick_fixture`
 - `simple_test_utils`
 
 Public symbols:
@@ -14729,6 +14942,7 @@ Private symbols:
 - `test_density_support_envelope` — subroutine
 - `test_diameter_cc_3D` — subroutine
 - `test_disc_and_cos_edge` — subroutine
+- `test_erode_radius` — subroutine
 - `test_estimate_spher_mask_diam` — subroutine
 - `test_fill_holes_boundaries` — subroutine
 - `test_graphene_mask` — subroutine
@@ -14737,6 +14951,7 @@ Private symbols:
 - `test_mask2D_semantics` — subroutine
 - `test_mask3D_semantics` — subroutine
 - `test_masks_parallel_equals_serial` — subroutine
+- `test_measure_ccs` — subroutine
 - `test_morphology` — subroutine
 - `test_read_mskfile_domain` — subroutine
 - `test_read_mskfile_stops` — subroutine
@@ -14823,6 +15038,7 @@ Uses:
 - `simple_string_utils`
 - `simple_syslib`
 - `simple_test_image_fixture`
+- `simple_test_pick_fixture`
 - `simple_test_utils`
 - `simple_type_defs`
 
@@ -14841,6 +15057,7 @@ Private symbols:
 - `smooth_noise` — subroutine
 - `test_acf` — subroutine
 - `test_apply_filter` — subroutine
+- `test_average_filter` — subroutine
 - `test_bandpass` — subroutine
 - `test_checkups_and_stats` — subroutine
 - `test_conical_fsc_reference` — subroutine
@@ -14867,6 +15084,7 @@ Private symbols:
 - `test_padding_after_transforms` — subroutine
 - `test_padding_query` — subroutine
 - `test_power_spectrum` — subroutine
+- `test_ramp_kernel` — subroutine
 - `test_rmat_ptr_is_box` — subroutine
 - `test_rotations_and_roavg` — subroutine
 - `test_shifts` — subroutine
@@ -14896,6 +15114,7 @@ Public symbols:
 - `alloc_imgarr` — subroutine
 - `dealloc_imgarr` — subroutine
 - `extract_imgarr` — function
+- `image_bytes` — function
 - `join_imgarrs` — function
 - `pack_imgarr` — function
 - `rank_cavgs_stk` — subroutine
@@ -15558,6 +15777,8 @@ Public symbols:
 - `fit_lsq_plane` — subroutine
 - `fit_straight_line` — subroutine
 - `gemm_tn` — subroutine
+- `lsq_plane_design` — subroutine
+- `lsq_plane_solve` — subroutine
 - `plane_from_points` — function
 - `projz` — subroutine
 - `proper_rotation_3x3` — subroutine
@@ -15835,6 +16056,7 @@ Files:
 - `utils/math/simple_magic_boxes.f90`
 
 Uses:
+- `iso_fortran_env`
 - `simple_defs`
 - `simple_error`
 - `simple_math`
@@ -15842,10 +16064,12 @@ Uses:
 Public symbols:
 - `autoscale` — subroutine
 - `cropped_mask_radius` — function
+- `find_larger_efficient_size` — function
 - `find_larger_magic_box` — function
 - `find_magic_box` — function
 - `find_magic_boxes4scale` — function
 - `print_magic_box_range` — subroutine
+- `scaled_frame_sizes` — subroutine
 
 Private symbols:
 - `magic_pftsz_crop` — function
@@ -15997,6 +16221,34 @@ Public symbols:
 - `split_nobjs_active` — function
 - `split_nobjs_even` — function
 - `split_pairs_in_parts` — subroutine
+
+---
+## Module: simple_map_ridges
+
+Files:
+- `main/volume/simple_map_ridges.f90`
+
+Public symbols:
+- `map_ridges` — subroutine
+
+---
+## Module: simple_map_ridges_tester
+
+Files:
+- `main/volume/simple_map_ridges_tester.f90`
+
+Uses:
+- `omp_lib`
+- `simple_map_ridges`
+- `simple_test_utils`
+
+Public symbols:
+- `run_all_map_ridges_tests` — subroutine
+
+Private symbols:
+- `test_level_and_border` — subroutine
+- `test_point_line_plane` — subroutine
+- `test_threads_agree` — subroutine
 
 ---
 ## Module: simple_master_gpu_pass
@@ -16661,6 +16913,7 @@ Files:
 
 Uses:
 - `simple_defs`
+- `simple_magic_boxes`
 - `simple_math`
 - `simple_test_utils`
 
@@ -16670,6 +16923,7 @@ Public symbols:
 Private symbols:
 - `test_compensated_sums` — subroutine
 - `test_exp_neg_array` — subroutine
+- `test_frame_sizes` — subroutine
 - `test_sum_blocks` — subroutine
 
 ---
@@ -16824,7 +17078,6 @@ Uses:
 - `simple_eo_partition`
 - `simple_ori`
 - `simple_oris`
-- `simple_ptcl_subset`
 - `simple_sp_project`
 - `simple_srch_sort_loc`
 - `simple_sym`
@@ -16832,7 +17085,6 @@ Uses:
 Public symbols:
 - `apply_mic_subset` — subroutine
 - `build_mic_support` — subroutine
-- `rank_mic_support` — subroutine
 - `select_mic_support` — subroutine
 
 Private symbols:
@@ -16853,7 +17105,6 @@ Uses:
 - `simple_eo_partition`
 - `simple_mic_subset`
 - `simple_oris`
-- `simple_ptcl_subset`
 - `simple_sp_project`
 - `simple_sym`
 - `simple_test_utils`
@@ -16864,10 +17115,10 @@ Public symbols:
 Private symbols:
 - `fixture` — subroutine
 - `test_counts_and_refusals` — subroutine
+- `test_direct_coverage` — subroutine
 - `test_exhaustive_oracle` — subroutine
 - `test_global_search` — subroutine
 - `test_project_mask` — subroutine
-- `test_shared_coverage` — subroutine
 
 ---
 ## Module: simple_micproc
@@ -16876,28 +17127,15 @@ Files:
 - `main/image_processing/simple_micproc.f90`
 
 Uses:
-- `simple_bspline_smoother`
 - `simple_core_module_api`
-- `simple_histogram`
 - `simple_image`
 - `simple_image_bin`
+- `simple_timer`
 
 Public symbols:
 - `binarize_mic_den` — subroutine
-- `bs_smoother` — subroutine
-- `bs_smoother_biomol` — subroutine
-- `cascade_filter` — subroutine
-- `cascade_filter_biomol` — subroutine
-- `flag_amorphous_carbon` — subroutine
-- `flag_ice` — subroutine
 - `read_mic` — subroutine
-- `read_mic_subtr_backgr` — subroutine
-- `read_mic_subtr_backgr_shrink` — subroutine
 - `sample_filetab` — function
-
-Local symbols (enclosing procedure scope):
-- `flag_amorphous_carbon::cluster` — subroutine
-- `flag_amorphous_carbon::clustering_rejection` — subroutine
 
 ---
 ## Module: simple_mini_stream_utils
@@ -16908,12 +17146,12 @@ Files:
 Uses:
 - `simple_cmdline`
 - `simple_core_module_api`
+- `simple_defs_pick`
 - `simple_gui_utils`
 - `simple_image`
-- `simple_image_bin`
 - `simple_micproc`
-- `simple_nrtxtfile`
 - `simple_parameters`
+- `simple_pick_mic`
 - `simple_picksegdiam`
 - `simple_segdiam_bin_picker`
 - `simple_sp_project`
@@ -17016,6 +17254,7 @@ Private symbols:
 - `test_batch_sizes` — subroutine
 - `test_far_starts` — subroutine
 - `test_frame_at_rest` — subroutine
+- `test_frame_scale` — subroutine
 - `test_leave_one_out` — subroutine
 - `test_map_peak` — subroutine
 - `test_planted_tracks` — subroutine
@@ -17192,18 +17431,26 @@ Uses:
 - `simple_core_module_api`
 - `simple_eer_factory`
 - `simple_image`
+- `simple_linalg`
 
 Public symbols:
 - `apply_patch_poly` — function
 - `calc_eer_fraction` — subroutine
 - `correct_gain` — subroutine
 - `eer_scale_movie_convention` — subroutine
+- `fit_patch_poly` — subroutine
 - `flip_gain` — subroutine
 - `motion_align_row_weights` — subroutine
 - `motion_align_weights` — subroutine
 - `patch_poly` — function
 - `pix2polycoords` — function
 - `shifts_rmsd` — function
+
+Local symbols (enclosing procedure scope):
+- `fit_patch_poly::centred_times` — function
+- `fit_patch_poly::normal_matrix` — subroutine
+- `fit_patch_poly::residuals` — subroutine
+- `fit_patch_poly::right_sides` — subroutine
 
 ---
 ## Module: simple_motion_gain_analysis
@@ -17290,7 +17537,6 @@ Public symbols:
 
 Private symbols:
 - `add_patches` — subroutine
-- `determine_patch_coordinates` — subroutine
 - `display` — subroutine
 - `kill` — subroutine
 - `new` — subroutine
@@ -17299,10 +17545,12 @@ Private symbols:
 - `refit_polynomial` — subroutine
 - `refit_weighted_polynomial` — subroutine
 - `set_drift_offsets` — subroutine
+- `set_fit_rmsd` — subroutine
 - `set_frameweights` — subroutine
 - `set_local_offsets` — subroutine
 - `set_model_coeffs` — subroutine
 - `set_outlier_coords` — subroutine
+- `set_patch_geometry` — subroutine
 - `write` — subroutine
 - `write_bin` — subroutine
 - `write_doc` — subroutine
@@ -17325,6 +17573,7 @@ Uses:
 - `simple_motion_model`
 - `simple_parameters`
 - `simple_starfile_wrappers`
+- `simple_test_motion_fixture`
 - `simple_test_utils`
 
 Public symbols:
@@ -17334,6 +17583,8 @@ Private symbols:
 - `binary_files_equal` — function
 - `correct_grouped_movie` — subroutine
 - `grouped_movie` — type
+- `model_reading` — type
+- `read_model_file` — subroutine
 - `test_binary_roundtrip` — subroutine
 - `test_binary_roundtrip_with_optional_arrays` — subroutine
 - `test_binary_roundtrip_with_rejected_patch` — subroutine
@@ -17342,6 +17593,8 @@ Private symbols:
 - `test_movie_geometry` — subroutine
 - `test_nframesgrp_outside_tseries` — subroutine
 - `test_refit_polynomial_known_coefficients` — subroutine
+- `test_round_trip_files` — subroutine
+- `test_version_1_refused` — subroutine
 - `write_reference_binary` — subroutine
 - `write_reference_string` — subroutine
 
@@ -17369,6 +17622,7 @@ Private symbols:
 - `correct` — subroutine
 - `deallocate_patches` — subroutine
 - `det_shifts` — subroutine
+- `fit_about` — subroutine
 - `fit_polynomial` — subroutine
 - `gen_micrograph` — subroutine
 - `get_local_shift` — subroutine
@@ -17409,7 +17663,10 @@ Public symbols:
 - `run_all_motion_patched_tests` — subroutine
 
 Private symbols:
+- `test_fit_with_wrong_shifts` — subroutine
+- `test_one_patch_axis` — subroutine
 - `test_planted_field` — subroutine
+- `test_round_trip_field` — subroutine
 
 ---
 ## Module: simple_movie_stack
@@ -17430,7 +17687,7 @@ Uses:
 - `simple_image`
 - `simple_imghead`
 - `simple_is_check_assert`
-- `simple_math`
+- `simple_magic_boxes`
 - `simple_motion_align_batch`
 - `simple_motion_correct`
 - `simple_motion_correct_utils`
@@ -17459,21 +17716,30 @@ Private symbols:
 - `fixture_params` — subroutine
 - `get_patch_bid` — function
 - `get_smpd` — function
+- `invert_sum` — subroutine
 - `kill` — subroutine
+- `mic_per_work` — function
 - `movie_bench` — type
+- `native_per_work` — function
 - `new` — subroutine
 - `plain_sum` — subroutine
 - `reduce` — subroutine
 - `shift_frames` — subroutine
+- `sum_frames_warped` — subroutine
 - `sum_shifted` — subroutine
 - `sum_spectra` — subroutine
 - `sum_warped` — subroutine
+- `test_amplitude_by_shell` — subroutine
 - `test_any_team` — subroutine
 - `test_constant_frames` — subroutine
 - `test_drift_removed` — subroutine
+- `test_equal_sizes_sum` — subroutine
 - `test_field_control` — subroutine
+- `test_origin_kept` — subroutine
+- `test_padded_frames` — subroutine
 - `test_reduction` — subroutine
 - `test_repair_draws` — subroutine
+- `test_round_trip` — subroutine
 - `test_whole_frame_sampling` — subroutine
 - `write_bench_context` — subroutine
 - `write_bench_patch_steps` — subroutine
@@ -17482,6 +17748,8 @@ Private symbols:
 - `write_movie` — subroutine
 
 Local symbols (enclosing procedure scope):
+- `test_amplitude_by_shell::scene` — function
+- `test_amplitude_by_shell::wave_phase` — function
 - `test_field_control::bare_stack` — subroutine
 - `test_field_control::wave` — function
 - `test_repair_draws::diag_against_first` — subroutine
@@ -19961,6 +20229,7 @@ Files:
 Uses:
 - `simple_cmdline`
 - `simple_core_module_api`
+- `simple_defs_motion`
 - `simple_dose_curve`
 - `simple_eer_factory`
 - `simple_forked_process`
@@ -19970,6 +20239,7 @@ Uses:
 - `simple_ori`
 - `simple_parameters`
 - `simple_rnd`
+- `simple_test_motion_fixture`
 - `simple_test_utils`
 - `simple_timer`
 
@@ -19983,6 +20253,7 @@ Private symbols:
 - `apply_gain_correction` — subroutine
 - `assert_dose_weighting_report` — subroutine
 - `assert_micrograph_state` — subroutine
+- `centre_on_frames` — subroutine
 - `convention_extract` — type
 - `cure_movie_outliers` — subroutine
 - `cure_outlier_coords` — subroutine
@@ -20005,10 +20276,12 @@ Private symbols:
 - `from_mov` — function
 - `generate_cumulative_particles_stack` — subroutine
 - `get_box` — function
+- `get_frame_per_mic` — function
 - `get_l_neg` — function
 - `get_mic_seconds` — function
 - `get_nframes` — function
 - `get_particle_mask` — subroutine
+- `get_smpd` — function
 - `has_frames` — function
 - `has_hotpix_coords` — function
 - `has_isoshifts` — function
@@ -20023,15 +20296,24 @@ Private symbols:
 - `kill` — subroutine
 - `load_model_metadata` — subroutine
 - `movie_outlier_curation_cases` — subroutine
+- `planted_model` — subroutine
+- `planted_shift_error` — function
 - `post_process` — subroutine
 - `prepare_frames` — subroutine
 - `prepare_motion` — subroutine
 - `read_movie_frames` — subroutine
 - `test_binary_model_constructors` — subroutine
+- `test_frame_weights_of_the_field` — subroutine
 - `test_init_mic_selects_micrograph_mode` — subroutine
+- `test_mic_windows_team` — subroutine
 - `test_missing_motion_model` — subroutine
 - `test_movie_outlier_curation` — subroutine
+- `test_native_box` — subroutine
 - `test_particle_frame_cache` — subroutine
+- `test_round_trip_native` — subroutine
+- `test_round_trip_particles` — subroutine
+- `test_saved_sizes_replayed` — subroutine
+- `test_unreadable_model_stops` — subroutine
 
 Local symbols (enclosing procedure scope):
 - `test_binary_model_constructors::check_convention_refused` — subroutine
@@ -20843,6 +21125,72 @@ Private symbols:
 - `take_solution` — subroutine
 
 ---
+## Module: simple_pick_mic
+
+Files:
+- `main/pick/simple_pick_mic.f90`
+
+Uses:
+- `iso_fortran_env`
+- `simple_defs`
+- `simple_error`
+- `simple_ice_flags`
+- `simple_image`
+- `simple_imgarr_utils`
+- `simple_imghead`
+- `simple_math`
+- `simple_string`
+- `simple_timer`
+
+Public symbols:
+- `pick_mic` — type
+
+Private symbols:
+- `bench_context` — subroutine
+- `bench_timings` — subroutine
+- `black_particles` — function
+- `bytes` — function
+- `fit` — subroutine
+- `flag_ice` — subroutine
+- `get_ldim` — function
+- `get_name` — function
+- `get_smpd` — function
+- `is_empty` — function
+- `kill` — subroutine
+- `load_file` — subroutine
+- `load_image` — subroutine
+- `new` — subroutine
+- `prepare` — subroutine
+- `resample` — subroutine
+
+---
+## Module: simple_pick_mic_tester
+
+Files:
+- `main/pick/simple_pick_mic_tester.f90`
+
+Uses:
+- `simple_defs`
+- `simple_fileio`
+- `simple_image`
+- `simple_math`
+- `simple_pick_mic`
+- `simple_string`
+- `simple_test_utils`
+
+Public symbols:
+- `run_all_pick_mic_tests` — subroutine
+
+Private symbols:
+- `definition` — subroutine
+- `noise_micrograph` — subroutine
+- `test_file_and_memory` — subroutine
+- `test_load_geometry` — subroutine
+- `test_resample_definition` — subroutine
+- `test_resample_low_pass` — subroutine
+- `test_resample_repeats` — subroutine
+
+---
 ## Module: simple_pick_positions_window
 
 Files:
@@ -20941,7 +21289,11 @@ Uses:
 - `simple_core_module_api`
 - `simple_image`
 - `simple_parameters`
+- `simple_pick_mic`
 - `simple_picker_utils`
+- `simple_pickref`
+- `simple_pickref_bank`
+- `simple_picksegdiam`
 
 Public symbols:
 - `picker_iter` — type
@@ -20963,7 +21315,9 @@ Uses:
 - `simple_image`
 - `simple_imgarr_utils`
 - `simple_parameters`
+- `simple_pick_mic`
 - `simple_pickref`
+- `simple_pickref_bank`
 - `simple_picksegdiam`
 - `simple_string_utils`
 
@@ -20980,45 +21334,116 @@ Local symbols (enclosing procedure scope):
 
 Files:
 - `main/pick/simple_pickref.f90`
+- `main/pick/simple_pickref_tester.f90`
 
 Uses:
 - `simple_bench_io`
+- `simple_carbon_flags`
+- `simple_cascade_filter`
 - `simple_core_module_api`
 - `simple_gui_utils`
 - `simple_image`
-- `simple_micproc`
+- `simple_imgarr_utils`
+- `simple_pick_mic`
+- `simple_pickref_bank`
 - `simple_pickref_corr_batch`
 - `simple_segmentation`
+- `simple_test_pick_fixture`
+- `simple_test_utils`
 
 Public symbols:
 - `multiref_merge` — subroutine
 - `pickref` — type
-- `read_mic_raw_pickref` — subroutine
+- `run_all_pickref_tests` — subroutine
+- `run_all_pickref_tests` — subroutine
 
 Private symbols:
 - `bench_context` — subroutine
 - `bench_threads` — subroutine
 - `bench_timings` — subroutine
+- `bytes` — function
+- `cap` — subroutine
+- `clear` — subroutine
 - `detect_peaks` — subroutine
 - `distance_filter` — subroutine
-- `distance_filter_grid` — subroutine
+- `fine_candidates` — subroutine
+- `fine_winners` — subroutine
+- `fit` — subroutine
+- `flag_region` — subroutine
+- `free_storage` — subroutine
 - `get_box` — function
+- `get_geometry_builds` — function
 - `get_maxdiam` — function
 - `get_nboxes` — function
-- `get_positions` — subroutine
-- `get_scores` — subroutine
+- `group_positions` — subroutine
+- `keep_picks` — subroutine
 - `kill` — subroutine
 - `limit_nboxes` — subroutine
 - `match_boximgs` — subroutine
 - `new` — subroutine
+- `peak_positions` — subroutine
 - `peak_vs_nonpeak_stats` — subroutine
-- `refine_upscaled` — subroutine
-- `refine_upscaled_batch` — subroutine
-- `refpick` — subroutine
+- `pick` — subroutine
+- `refine_peaks` — subroutine
 - `report_boxfile` — subroutine
 - `report_thumb_den` — subroutine
+- `separate_picks` — subroutine
 - `setup_iterators` — subroutine
-- `write_boxfile` — subroutine
+- `test_cap` — subroutine
+- `test_carbon_not_square` — subroutine
+- `test_fine_neighbourhoods` — subroutine
+- `test_geometry_reuse` — subroutine
+- `test_multiref_merge` — subroutine
+- `test_new_keeps_references` — subroutine
+- `test_picks_repeat` — subroutine
+- `test_region_of_interest_keeps_off_ice` — subroutine
+- `test_region_of_interest_team` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `bench_context::grid_lines` — subroutine
+- `bench_threads::grid_lines` — subroutine
+- `fine_candidates::ranges` — subroutine
+- `fit::separation` — function
+- `pick::check_references` — subroutine
+- `test_carbon_not_square::check_band` — subroutine
+- `test_fine_neighbourhoods::index_of` — function
+- `test_geometry_reuse::pick_as_fresh` — subroutine
+- `test_picks_repeat::pick_once` — subroutine
+- `test_region_of_interest_keeps_off_ice::npicks_in_region` — function
+
+---
+## Module: simple_pickref_bank
+
+Files:
+- `main/pick/simple_pickref_bank.f90`
+
+Uses:
+- `iso_c_binding`
+- `iso_fortran_env`
+- `simple_defs`
+- `simple_error`
+- `simple_image`
+- `simple_imgarr_utils`
+- `simple_linalg`
+- `simple_math`
+- `simple_timer`
+
+Public symbols:
+- `pickref_bank` — type
+
+Private symbols:
+- `bytes` — function
+- `get_box` — function
+- `get_box_raw` — function
+- `get_nrefs` — function
+- `get_smpd` — function
+- `get_smpd_raw` — function
+- `get_valid` — function
+- `is_made` — function
+- `kill` — subroutine
+- `new` — subroutine
+- `products` — subroutine
+- `take_seconds` — subroutine
 
 ---
 ## Module: simple_pickref_corr_batch
@@ -21027,21 +21452,26 @@ Files:
 - `main/pick/simple_pickref_corr_batch.f90`
 
 Uses:
+- `iso_c_binding`
+- `iso_fortran_env`
 - `simple_defs`
 - `simple_image`
-- `simple_linalg`
+- `simple_pickref_bank`
 - `simple_timer`
-- `simple_timer_omp`
 
 Public symbols:
 - `pickref_corr_batch` — type
 
 Private symbols:
+- `bytes` — function
+- `centred_window` — subroutine
+- `clear_stats` — subroutine
 - `get_seconds` — function
 - `kill` — subroutine
 - `new` — subroutine
 - `report_stats` — subroutine
 - `score_positions` — subroutine
+- `team_arrays` — subroutine
 
 ---
 ## Module: simple_pickref_corr_batch_tester
@@ -21052,16 +21482,27 @@ Files:
 Uses:
 - `simple_defs`
 - `simple_image`
+- `simple_pickref_bank`
 - `simple_pickref_corr_batch`
 - `simple_rnd`
+- `simple_test_pick_fixture`
 - `simple_test_utils`
 
 Public symbols:
 - `run_all_pickref_corr_batch_tests` — subroutine
 
 Private symbols:
-- `brute_score` — function
+- `check_case` — subroutine
+- `draw_corner` — function
+- `draw_noise` — subroutine
 - `make_fixture` — subroutine
+- `plant` — subroutine
+- `test_score_corners` — subroutine
+- `test_score_flat_halves` — subroutine
+- `test_score_micrograph_size` — subroutine
+- `test_score_near_tie` — subroutine
+- `test_score_strong_background` — subroutine
+- `test_score_weak_variance` — subroutine
 - `test_scores` — subroutine
 - `test_team_identity` — subroutine
 
@@ -21072,28 +21513,74 @@ Files:
 - `main/pick/simple_picksegdiam.f90`
 
 Uses:
+- `simple_bench_io`
+- `simple_carbon_flags`
+- `simple_cascade_filter`
 - `simple_core_module_api`
+- `simple_defs_pick`
 - `simple_gui_utils`
 - `simple_image`
 - `simple_image_bin`
-- `simple_linked_list`
+- `simple_imgarr_utils`
 - `simple_micproc`
+- `simple_nrtxtfile`
+- `simple_pick_mic`
+- `simple_timer`
 
 Public symbols:
+- `diams_as_written` — function
 - `picksegdiam` — type
+- `read_diams_file` — subroutine
+- `write_diams_file` — subroutine
 
 Private symbols:
-- `get_diameters` — subroutine
+- `fit` — subroutine
+- `get_centres` — function
+- `get_diameters` — function
 - `get_nboxes` — function
+- `keep_ccs` — subroutine
+- `kept_binary` — function
 - `kill` — subroutine
-- `pick_1` — subroutine
-- `pick_2` — subroutine
-- `pick_3` — subroutine
+- `new` — subroutine
+- `pick` — subroutine
+- `write_bench` — subroutine
 - `write_pos_and_diams` — subroutine
 
 Local symbols (enclosing procedure scope):
-- `pick_1::dealloc_objs` — subroutine
-- `pick_3::dealloc_objs` — subroutine
+- `pick::finish` — subroutine
+- `write_bench::carbon_free_bytes` — function
+
+---
+## Module: simple_picksegdiam_tester
+
+Files:
+- `main/pick/simple_picksegdiam_tester.f90`
+
+Uses:
+- `simple_carbon_flags`
+- `simple_defs_pick`
+- `simple_fileio`
+- `simple_image`
+- `simple_pick_mic`
+- `simple_picksegdiam`
+- `simple_string`
+- `simple_test_pick_fixture`
+- `simple_test_utils`
+
+Public symbols:
+- `run_all_picksegdiam_tests` — subroutine
+
+Private symbols:
+- `pick_image` — subroutine
+- `test_diams_file` — subroutine
+- `test_geometry_reuse` — subroutine
+- `test_outcomes` — subroutine
+- `test_pick_replaces_picks` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `test_geometry_reuse::pick_held` — subroutine
+- `test_geometry_reuse::same_picks` — function
+- `test_outcomes::flag_discs` — subroutine
 
 ---
 ## Module: simple_polar_feats
@@ -26198,6 +26685,7 @@ Private symbols:
 - `validate_reextract_cline` — subroutine
 
 Local symbols (enclosing procedure scope):
+- `inmem_execute::box_on_mic` — function
 - `inmem_execute::killimgbatch_local` — subroutine
 - `inmem_execute::prepimgbatch_local` — subroutine
 
@@ -26211,11 +26699,13 @@ Uses:
 - `iso_fortran_env`
 - `simple_cavg_sum_device`
 - `simple_cavg_sums`
+- `simple_cmdline`
 - `simple_defs`
 - `simple_defs_resources`
 - `simple_error`
 - `simple_eul_prob_tab_utils`
 - `simple_gpu_budget`
+- `simple_map_reduce`
 - `simple_matcher_gpu_ptcls`
 - `simple_matcher_memory`
 - `simple_matcher_ptcl_batch`
@@ -26240,6 +26730,7 @@ Public symbols:
 - `adopt_refine2D_layout` — subroutine
 - `chunks_allowed` — subroutine
 - `chunks_side_by_side` — subroutine
+- `hand_chunk_layout` — subroutine
 - `plan_refine2D` — subroutine
 - `plan_refine2D_allowed` — subroutine
 - `refine2D_exchange_room` — function
@@ -26455,6 +26946,7 @@ Uses:
 - `simple_defs`
 - `simple_defs_flex`
 - `simple_error`
+- `simple_master_layout`
 - `simple_parameters`
 - `simple_sp_project`
 - `simple_state_weight_set`
@@ -26645,6 +27137,7 @@ Uses:
 
 Public symbols:
 - `plan_refine3D_frequency_stages` — subroutine
+- `refine3D_initial_grid` — function
 - `refine3D_stage_plan_entry` — type
 
 ---
@@ -26692,8 +27185,10 @@ Uses:
 - `simple_cmdline`
 - `simple_external_reference_pose_initialization`
 - `simple_parameters`
+- `simple_refine3d_stage_plan`
 - `simple_string`
 - `simple_test_utils`
+- `simple_type_defs`
 
 Public symbols:
 - `refine3D_startup` — type
@@ -26725,7 +27220,6 @@ Uses:
 - `simple_defs_flex`
 - `simple_defs_fname`
 - `simple_error`
-- `simple_estimate_ssnr`
 - `simple_fileio`
 - `simple_gui_communicator`
 - `simple_linalg`
@@ -26736,6 +27230,7 @@ Uses:
 - `simple_refine3d_flex_init`
 - `simple_refine3d_fnames`
 - `simple_refine3d_stage_plan`
+- `simple_resource_plan`
 - `simple_solve3d_utils`
 - `simple_sp_project`
 - `simple_strategy_sigma2`
@@ -26750,6 +27245,7 @@ Uses:
 Public symbols:
 - `refine3D_states_controller` — type
 - `refine3D_states_policy` — type
+- `run_multistate_final_assignment` — subroutine
 
 Private symbols:
 - `default_nsample` — function
@@ -26772,7 +27268,6 @@ Private symbols:
 - `report_coverage` — subroutine
 - `resolve_sampling` — subroutine
 - `resolve_states` — subroutine
-- `run_final_assignment` — subroutine
 - `run_flex_pca` — subroutine
 - `run_frequency_march` — subroutine
 - `run_march` — subroutine
@@ -27125,6 +27620,7 @@ Uses:
 - `simple_eul_prob_tab_utils`
 - `simple_flex_demand`
 - `simple_flex_estep_device`
+- `simple_flex_gpu_pass`
 - `simple_flex_insert_device`
 - `simple_flex_pca_coupled_op`
 - `simple_flex_pca_fit_types`
@@ -27213,6 +27709,7 @@ Private symbols:
 - `test_children_insert_band` — subroutine
 - `test_children_layout` — subroutine
 - `test_children_pcg_card` — subroutine
+- `test_chunk_layout` — subroutine
 - `test_chunks_side_by_side` — subroutine
 - `test_demand` — subroutine
 - `test_exchange_room` — subroutine
@@ -27250,6 +27747,7 @@ Private symbols:
 Local symbols (enclosing procedure scope):
 - `test_flex_rounds::up64` — function
 - `test_match_held_in_cap::block_work` — subroutine
+- `test_match_held_in_cap::five_states` — subroutine
 - `test_match_work_cap::part_terms` — subroutine
 - `test_match_work_cap::whole_work` — function
 - `test_planned_children::reached_blocks` — function
@@ -27402,30 +27900,51 @@ Private symbols:
 
 Files:
 - `main/pick/simple_segdiam_bin_picker.f90`
+- `main/pick/simple_segdiam_bin_picker_tester.f90`
 
 Uses:
+- `ieee_arithmetic`
 - `simple_core_module_api`
 - `simple_gui_utils`
 - `simple_image`
 - `simple_micproc`
-- `simple_nrtxtfile`
+- `simple_pick_mic`
 - `simple_picksegdiam`
 - `simple_sp_project`
+- `simple_test_utils`
 
 Public symbols:
+- `prepicked` — function
+- `run_opening_picker_tests` — subroutine
+- `run_opening_picker_tests` — subroutine
 - `segdiam_bin_picker` — type
+- `take_prepicks` — subroutine
 
 Private symbols:
+- `accepted_pick` — function
 - `bin_index_from_bounds` — function
 - `bins_set` — function
-- `ensure_real_capacity` — subroutine
+- `count_mics` — function
+- `decide` — subroutine
+- `expected` — function
+- `extractable` — function
+- `gather` — subroutine
 - `get_accepted_bins` — function
 - `get_box` — function
 - `get_mskdiam` — function
 - `kill` — subroutine
+- `mic_picks` — type
 - `new` — subroutine
 - `pick` — subroutine
+- `pool_diameters` — subroutine
 - `print_diam_stats` — subroutine
+- `valid_diameters` — function
+- `windows` — subroutine
+- `write_boxes` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `run_opening_picker_tests::decide_count` — subroutine
+- `run_opening_picker_tests::record` — subroutine
 
 ---
 ## Module: simple_segmentation
@@ -27448,6 +27967,7 @@ Public symbols:
 - `detect_peak_thres_fdr` — subroutine
 - `detect_peak_thres_for_npeaks` — subroutine
 - `double_thresh` — subroutine
+- `local_maxima` — subroutine
 - `non_max_supp` — subroutine
 - `otsu_img` — subroutine
 - `otsu_robust_fast` — subroutine
@@ -27458,6 +27978,7 @@ Public symbols:
 Local symbols (enclosing procedure scope):
 - `detect_peak_thres_fdr::threshold_for_no_peaks` — subroutine
 - `detect_peak_thres_fdr::threshold_for_npeaks` — subroutine
+- `local_maxima::outranks` — function
 
 ---
 ## Module: simple_segmentation_tester
@@ -27471,6 +27992,8 @@ Uses:
 - `simple_math`
 - `simple_rnd`
 - `simple_segmentation`
+- `simple_srch_sort_loc`
+- `simple_test_pick_fixture`
 - `simple_test_utils`
 
 Public symbols:
@@ -27482,6 +28005,7 @@ Private symbols:
 - `test_binarize` — subroutine
 - `test_canny` — subroutine
 - `test_detect_peak_thres` — subroutine
+- `test_local_maxima` — subroutine
 - `test_otsu` — subroutine
 - `test_otsu_img` — subroutine
 - `test_otsu_robust_fast` — subroutine
@@ -27690,6 +28214,7 @@ Public symbols:
 - `prepare_sigma2_anchor` — subroutine
 - `read_sigma2_anchor` — subroutine
 - `sigma2_anchor_band_stats` — subroutine
+- `sigma2_anchor_path` — function
 - `sigma2_flat_ceiling` — subroutine
 - `sigma2_stage_weight` — function
 
@@ -27799,12 +28324,14 @@ Uses:
 - `simple_parameters`
 - `simple_polarft_calc`
 - `simple_ptcl_layout`
+- `simple_sigma2_anchor`
 - `simple_sigma2_state`
 - `simple_sigma2_state_file`
 - `simple_sp_project`
 
 Public symbols:
 - `canonical_sigma2_consumable` — function
+- `carry_sigma2_state` — subroutine
 - `load_sigma2` — subroutine
 
 ---
@@ -27843,6 +28370,7 @@ Uses:
 - `simple_fileio`
 - `simple_ptcl_layout`
 - `simple_sigma2_bootstrap`
+- `simple_sigma2_files`
 - `simple_sigma2_state_file`
 - `simple_sp_project`
 - `simple_string`
@@ -31350,7 +31878,10 @@ Uses:
 - `simple_syslib`
 
 Public symbols:
+- `read_resolved_sets` — subroutine
+- `set_number` — function
 - `stream_job_sets` — type
+- `write_resolved_sets` — subroutine
 
 Private symbols:
 - `cancel` — subroutine
@@ -31364,7 +31895,6 @@ Private symbols:
 - `new` — subroutine
 - `restore` — subroutine
 - `schedule` — subroutine
-- `set_number` — function
 - `submit` — subroutine
 - `write_set` — subroutine
 
@@ -31390,6 +31920,7 @@ Public symbols:
 Private symbols:
 - `test_complete` — subroutine
 - `test_new_makes_folders` — subroutine
+- `test_resolved` — subroutine
 - `test_restore` — subroutine
 - `test_restore_past_unfinished` — subroutine
 - `test_write_set` — subroutine
@@ -31674,6 +32205,49 @@ Private symbols:
 - `test_timeplot_windows` — subroutine
 
 ---
+## Module: simple_stream_mic_intake
+
+Files:
+- `main/stream/shared/simple_stream_mic_intake.f90`
+
+Uses:
+- `simple_cmdline`
+- `simple_core_module_api`
+- `simple_mic_selection`
+- `simple_qsys_async_job`
+- `simple_qsys_ctrl`
+- `simple_qsys_env`
+- `simple_rec_list`
+- `simple_segdiam_bin_picker`
+- `simple_sp_project`
+- `simple_stream_job_sets`
+- `simple_stream_sigterm`
+- `simple_stream_utils`
+- `simple_stream_watcher`
+
+Public symbols:
+- `finish_extract` — subroutine
+- `local_project` — function
+- `start_extract` — subroutine
+- `stream_mic_intake` — type
+
+Private symbols:
+- `admit` — subroutine
+- `attach` — subroutine
+- `cancel` — subroutine
+- `collect` — subroutine
+- `discover` — subroutine
+- `import` — subroutine
+- `kill` — subroutine
+- `new` — subroutine
+- `pick_remaining` — subroutine
+- `submit` — subroutine
+- `update_upstream_state` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `pick_remaining::notify` — subroutine
+
+---
 ## Module: simple_stream_pipe
 
 Files:
@@ -31904,19 +32478,18 @@ Uses:
 - `simple_procimgstk`
 - `simple_ptcl_sieve`
 - `simple_qsys_async_job`
-- `simple_qsys_ctrl`
 - `simple_qsys_env`
 - `simple_rec_list`
 - `simple_refine3d_fnames`
 - `simple_segdiam_bin_picker`
 - `simple_sp_project`
 - `simple_stream_gui_senders`
+- `simple_stream_mic_intake`
 - `simple_stream_pipe`
 - `simple_stream_pipe_tester`
 - `simple_stream_sigterm`
 - `simple_stream_state`
 - `simple_stream_utils`
-- `simple_stream_watcher`
 - `simple_test_utils`
 - `simple_timer`
 
@@ -31928,23 +32501,19 @@ Public symbols:
 Private symbols:
 - `all_projfile` — function
 - `apply_gui_updates` — subroutine
-- `attach_upstream` — subroutine
 - `balance_classes` — subroutine
 - `balanced_projfile` — function
 - `check_stack_size` — subroutine
 - `choose_state` — function
 - `clear_previous_run` — subroutine
-- `collect_extractions` — subroutine
 - `count_class` — function
 - `cycle_projfile` — function
 - `duplicate_balanced_stack` — subroutine
 - `estimate_mskdiam` — function
 - `finalize` — subroutine
 - `find_final_solve3D_cavgs_dir` — subroutine
-- `finish_extract` — subroutine
 - `finish_solve3D` — subroutine
 - `finished` — function
-- `import_projects` — subroutine
 - `init_gui` — subroutine
 - `init_params` — subroutine
 - `init_queue` — subroutine
@@ -31970,7 +32539,6 @@ Private symbols:
 - `send_picking_status` — subroutine
 - `send_pickrefs` — subroutine
 - `set_test_cline` — subroutine
-- `start_extract` — subroutine
 - `start_reproject` — subroutine
 - `start_sieve` — subroutine
 - `start_solve2D` — subroutine
@@ -31998,7 +32566,6 @@ Private symbols:
 - `test_status_messages` — subroutine
 - `unique_projnames` — function
 - `update_os_out_stk` — subroutine
-- `update_upstream_state` — subroutine
 - `write_cavgs_project` — subroutine
 - `write_class_stack` — subroutine
 - `write_completed_project` — subroutine
@@ -32007,6 +32574,100 @@ Local symbols (enclosing procedure scope):
 - `finish_solve3D::state_fsc_res` — function
 - `finish_solve3D::vol_mskdiam` — function
 - `kill::release_heavy` — subroutine
+- `pick_extract_all::notify` — subroutine
+
+---
+## Module: simple_stream_stage_opening
+
+Files:
+- `main/stream/stages/simple_stream_stage_opening.f90`
+
+Uses:
+- `ieee_arithmetic`
+- `omp_lib`
+- `simple_cmdline`
+- `simple_core_module_api`
+- `simple_defs_solve3d`
+- `simple_defs_stream_commanders`
+- `simple_file_digest`
+- `simple_final_halfmaps`
+- `simple_image`
+- `simple_image_bin`
+- `simple_parameters`
+- `simple_projfile_utils`
+- `simple_qsys_async_job`
+- `simple_qsys_env`
+- `simple_qsys_job_record`
+- `simple_refine3d_fnames`
+- `simple_rnd`
+- `simple_solve3d_manifest`
+- `simple_sp_project`
+- `simple_stream_job_sets`
+- `simple_stream_mic_intake`
+- `simple_stream_sigterm`
+- `simple_stream_utils`
+- `simple_syslib`
+
+Public symbols:
+- `next_states` — function
+- `opening_start` — function
+- `opening_states` — function
+- `reached_reconstruction` — function
+- `read_populations` — function
+- `stream_stage_opening` — type
+- `sufficient` — function
+
+Private symbols:
+- `admitted_set` — type
+- `complete_run` — function
+- `crossing` — function
+- `direction_count` — function
+- `extract` — subroutine
+- `fail` — subroutine
+- `finalize` — subroutine
+- `finish_attempt` — subroutine
+- `finished` — function
+- `freeze` — subroutine
+- `gather` — subroutine
+- `ingest` — subroutine
+- `iterate` — subroutine
+- `kill` — subroutine
+- `launch` — subroutine
+- `new` — subroutine
+- `opening_digests` — subroutine
+- `reconcile` — subroutine
+- `remember` — subroutine
+- `remember_files` — subroutine
+- `report` — subroutine
+- `valid_merge` — function
+
+---
+## Module: simple_stream_stage_opening_tester
+
+Files:
+- `main/stream/stages/simple_stream_stage_opening_tester.f90`
+
+Uses:
+- `simple_defs_stream`
+- `simple_fileio`
+- `simple_segdiam_bin_picker`
+- `simple_sp_project`
+- `simple_stream_job_sets`
+- `simple_stream_mic_intake`
+- `simple_stream_stage_opening`
+- `simple_stream_utils`
+- `simple_string`
+- `simple_syslib`
+- `simple_test_utils`
+
+Public symbols:
+- `run_opening_tests` — subroutine
+
+Private symbols:
+- `test_active_rows` — subroutine
+- `test_admission` — subroutine
+- `test_failed_solve` — subroutine
+- `test_labels` — subroutine
 
 ---
 ## Module: simple_stream_stage_optics
@@ -32685,9 +33346,14 @@ Uses:
 - `simple_commanders_pick`
 - `simple_commanders_stream_p02_assign_optics`
 - `simple_core_module_api`
+- `simple_extract_strategy`
 - `simple_image`
+- `simple_mini_stream_utils`
+- `simple_nrtxtfile`
+- `simple_segdiam_bin_picker`
 - `simple_sp_project`
 - `simple_test_image_fixture`
+- `simple_test_pick_fixture`
 - `simple_test_utils`
 
 Public symbols:
@@ -32696,10 +33362,21 @@ Public symbols:
 - `run_all_stream_pickrefs_tests` — subroutine
 
 Private symbols:
-- `distinct_position_match` — function
+- `read_boxfile` — subroutine
+- `take_first_picks` — subroutine
 - `test_assign_optics_two_shift_clusters` — subroutine
+- `test_extraction_refusals` — subroutine
+- `test_first_picks_handed_on` — subroutine
 - `test_make_pickrefs_expansion` — subroutine
+- `test_mini_stream_selection` — subroutine
+- `test_pick_extract_region_of_interest` — subroutine
 - `test_pick_extract_three_particles` — subroutine
+- `test_refpick_planted_copies` — subroutine
+- `test_segdiam_pick_planted_discs` — subroutine
+- `write_one_micrograph_project` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `test_mini_stream_selection::one_micrograph` — subroutine
 
 ---
 ## Module: simple_stream_utils
@@ -32715,6 +33392,7 @@ Uses:
 - `simple_qsys_env`
 - `simple_rec_list`
 - `simple_sp_project`
+- `simple_stream_job_sets`
 - `simple_syslib`
 
 Public symbols:
@@ -32723,6 +33401,8 @@ Public symbols:
 - `import_new_projects` — subroutine
 - `init_stream_qenv` — subroutine
 - `log_rss` — subroutine
+- `publish_mic_sets` — subroutine
+- `read_mic_source` — subroutine
 - `terminate_stream` — subroutine
 - `upstream_done` — function
 
@@ -33800,14 +34480,31 @@ Public symbols:
 - `dft_component` — function
 - `motion_scene` — type
 - `planted_field` — function
+- `planted_movie` — type
 - `spectra_of` — subroutine
 
 Private symbols:
+- `drift` — function
 - `frame` — subroutine
 - `gauss` — function
+- `get_fixed_frame` — function
+- `get_ldim` — function
+- `get_nframes` — function
+- `get_scale` — function
+- `get_sizes` — subroutine
 - `kill` — subroutine
+- `kill_planted_movie` — subroutine
+- `local` — function
 - `new` — subroutine
+- `new_planted_movie` — subroutine
+- `planted_frame` — subroutine
+- `rest` — subroutine
+- `rest_from` — subroutine
+- `sample` — subroutine
 - `uniform` — function
+
+Local symbols (enclosing procedure scope):
+- `sample::border` — function
 
 ---
 ## Module: simple_test_nano_density_fixture
@@ -33982,6 +34679,42 @@ Private symbols:
 - `test_insert` — subroutine
 - `test_plants` — subroutine
 - `test_polarize` — subroutine
+
+---
+## Module: simple_test_pick_fixture
+
+Files:
+- `main/commanders/test/simple_test_pick_fixture.f90`
+
+Uses:
+- `simple_bspline_smoother`
+- `simple_defs`
+- `simple_image`
+- `simple_linalg`
+- `simple_srch_sort_loc`
+- `simple_test_image_fixture`
+
+Public symbols:
+- `count_matches` — function
+- `denoise_definition` — subroutine
+- `distance_filter_definition` — subroutine
+- `erode_definition` — subroutine
+- `icm2D_definition` — subroutine
+- `make_asymmetric_reference` — subroutine
+- `median2D_definition` — subroutine
+- `nlmean2D_definition` — subroutine
+- `pickref_score_definition` — function
+- `pickref_score_tiles` — function
+- `plant_carbon` — subroutine
+- `plant_copies` — subroutine
+- `plant_discs` — subroutine
+- `ramp_definition` — subroutine
+
+Local symbols (enclosing procedure scope):
+- `nlmean2D_definition::patch_mean` — function
+- `nlmean2D_definition::refl` — function
+- `nlmean2D_definition::reflect` — function
+- `pickref_score_tiles::tiled_sum` — function
 
 ---
 ## Module: simple_test_polar_fixture
@@ -35373,6 +36106,7 @@ Public symbols:
 - `new_assign_optics` — subroutine
 - `new_gen_pickrefs` — subroutine
 - `new_master` — subroutine
+- `new_opening` — subroutine
 - `new_pick_extract` — subroutine
 - `new_pool2D` — subroutine
 - `new_preproc` — subroutine
@@ -35430,9 +36164,12 @@ Files:
 Uses:
 - `simple_error`
 - `simple_ui_hash`
+- `simple_ui_params_common`
 - `simple_ui_program`
+- `simple_ui_visibility`
 
 Public symbols:
+- `add_3D_layout_inputs` — subroutine
 - `add_ui_program` — subroutine
 
 ---
@@ -35540,6 +36277,7 @@ Public symbols:
 - `new_center` — subroutine
 - `new_detect_calpha` — subroutine
 - `new_reproject` — subroutine
+- `new_skeletonize` — subroutine
 - `new_volops` — subroutine
 
 ---

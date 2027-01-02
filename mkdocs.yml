@@ -279,6 +279,7 @@ nav:
                   - assign_optics: reference/programs/assign_optics.md
                   - gen_pickrefs: reference/programs/gen_pickrefs.md
                   - master: reference/programs/master.md
+                  - opening: reference/programs/opening.md
                   - pick_extract: reference/programs/pick_extract.md
                   - pool2D: reference/programs/pool2D.md
                   - preproc: reference/programs/preproc.md

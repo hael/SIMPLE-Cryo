@@ -9,11 +9,13 @@ use simple_commanders_stream_p04_refpick_extract,    only: commander_stream_p04_
 use simple_commanders_stream_p05_sieve_cavgs,        only: commander_stream_p05_sieve_cavgs
 use simple_commanders_stream_p06_pool2D,             only: commander_stream_p06_pool2D
 use simple_commanders_stream_p07_solve3D_multistate, only: commander_stream_p07_solve3D_multistate
+use simple_commanders_stream_opening,                only: commander_stream_opening
 implicit none
 
 public :: exec_stream_commander
 private
 
+type(commander_stream_opening)                :: xopening
 type(commander_stream_p00_master)             :: xmaster
 type(commander_stream_p01_preprocess)         :: xpreprocess
 type(commander_stream_p02_assign_optics)      :: xassign_optics
@@ -40,6 +42,8 @@ contains
                 call xpreprocess%execute(cline)
             case( 'assign_optics' )
                 call xassign_optics%execute(cline)
+            case( 'opening' )
+                call xopening%execute(cline)
             case( 'gen_pickrefs' )
                 call xinitial_analysis%execute(cline)
             case( 'pick_extract' )

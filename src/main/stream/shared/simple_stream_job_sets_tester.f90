@@ -9,7 +9,7 @@ use simple_fileio,          only: file_exists, simple_getcwd
 use simple_syslib,          only: dir_exists
 use simple_cmdline,         only: cmdline
 use simple_sp_project,      only: sp_project
-use simple_stream_job_sets, only: stream_job_sets
+use simple_stream_job_sets, only: stream_job_sets, write_resolved_sets, read_resolved_sets
 implicit none
 private
 public :: run_all_stream_job_sets_tests
@@ -22,11 +22,35 @@ contains
     subroutine run_all_stream_job_sets_tests()
         write(*,'(A)') '**** running all stream job set tests ****'
         call test_new_makes_folders()
+        call test_resolved()
         call test_write_set()
         call test_complete()
         call test_restore()
         call test_restore_past_unfinished()
     end subroutine run_all_stream_job_sets_tests
+
+    subroutine test_resolved()
+        type(string) :: saved, root
+        logical, allocatable :: published(:)
+        logical :: ok
+        integer :: before
+        before = tests_failed
+        call enter_fixture('resolved_sets',saved,root)
+        call read_resolved_sets(root,published,ok)
+        call assert_true(ok .and. .not. allocated(published),'a legacy source has no record')
+        call write_resolved_sets(root,[logical ::])
+        call read_resolved_sets(root,published,ok)
+        call assert_true(ok .and. allocated(published),'an empty recorded prefix differs from no record')
+        if( allocated(published) ) call assert_int(0,size(published),'nothing resolved yet')
+        call write_resolved_sets(root,[.true.,.false.,.true.])
+        call read_resolved_sets(root,published,ok)
+        call assert_true(ok,'read atomically replaced prefix')
+        if( allocated(published) )then
+            call assert_int(3,size(published),'resolved through three')
+            if( size(published) == 3 ) call assert_true(all(published .eqv. [.true.,.false.,.true.]),'gap two is explicit')
+        endif
+        call leave_fixture(saved,root,before)
+    end subroutine test_resolved
 
     subroutine test_new_makes_folders()
         type(stream_job_sets) :: sets

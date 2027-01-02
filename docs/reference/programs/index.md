@@ -254,6 +254,7 @@ Single-particle cryo-EM, from movies to maps, and the processing beside the micr
 | [assign_optics](assign_optics.md) | Assign optics groups from microscope metadata. *For developers.* |
 | [gen_pickrefs](gen_pickrefs.md) | Do a mini stream to create the opening 2D for generation of picking references. |
 | [master](master.md) | Coordinate streaming jobs, metadata, and NICE communication. *For developers.* |
+| [opening](opening.md) | Reconstruct up to three initial states from micrographs. *For developers.* |
 | [pick_extract](pick_extract.md) | Pick particles and extract images as new microscope data arrive. |
 | [pool2D](pool2D.md) | Run streaming 2D analysis as new data arrive. *For developers.* |
 | [preproc](preproc.md) | Run streaming preprocessing as new data arrive. *For developers.* |

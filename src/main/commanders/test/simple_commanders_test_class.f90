@@ -226,6 +226,7 @@ use simple_stream_tester,                     only: run_all_stream_optics_tests,
     &run_all_stream_pick_extract_tests
 use simple_stream_stage_preprocess,           only: run_all_stream_stage_preprocess_tests
 use simple_stream_stage_optics,               only: run_all_stream_stage_optics_tests
+use simple_stream_stage_opening_tester,       only: run_opening_tests
 use simple_stream_stage_initial_analysis,     only: run_all_stream_stage_initial_analysis_tests
 use simple_stream_stage_refpick,              only: run_all_stream_stage_refpick_tests
 use simple_stream_stage_sieve,                only: run_all_stream_stage_sieve_tests
@@ -703,6 +704,7 @@ contains
         integer,          intent(inout) :: n
         call add_suite(s, n, 'preprocessing',      run_all_stream_stage_preprocess_tests)
         call add_suite(s, n, 'optics assignment',  run_all_stream_stage_optics_tests)
+        call add_suite(s, n, 'opening', run_opening_tests)
         call add_suite(s, n, 'initial analysis',   run_all_stream_stage_initial_analysis_tests)
         call add_suite(s, n, 'reference picking',  run_all_stream_stage_refpick_tests)
         call add_suite(s, n, 'particle sieving',   run_all_stream_stage_sieve_tests)

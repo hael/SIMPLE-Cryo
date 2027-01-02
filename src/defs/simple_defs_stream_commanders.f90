@@ -2,6 +2,15 @@
 module simple_defs_stream_commanders
 implicit none
 
+! Standalone opening on particles
+integer, parameter :: OPENING_TARGET     = 25000
+integer, parameter :: OPENING_MIN_MICS   = 100
+integer, parameter :: OPENING_PER_STATE  = 1000
+integer, parameter :: OPENING_FLOOR      = 3000
+integer, parameter :: OPENING_STAGES     = 5
+real,    parameter :: OPENING_LP         = 12.
+real,    parameter :: OPENING_SMALL_MASK = 144.
+
 ! p00 master: what it gives the stages (its choices for a stream run from the GUI); their threads
 ! and parts are in simple_stream_master_resources
 integer, parameter :: MASTER_POOL2D_NCLS            = 150

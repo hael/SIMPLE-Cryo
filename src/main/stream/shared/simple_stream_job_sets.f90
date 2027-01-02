@@ -39,10 +39,12 @@ use simple_qsys_env,        only: qsys_env
 use simple_qsys_job_record, only: set_aside_dir
 implicit none
 
-public :: stream_job_sets
+public :: stream_job_sets, set_number, write_resolved_sets, read_resolved_sets, RESOLVED_SETS
 private
 
 character(len=*), parameter :: SOURCE_KEY = 'stream_set_source' ! projinfo key of a set's origin
+
+character(len=*), parameter :: RESOLVED_SETS = 'RESOLVED_SETS'
 
 type :: stream_job_sets
     private
@@ -220,7 +222,61 @@ contains
         call make_job_dir(self%job_dir)
     end subroutine restore
 
-    ! the number of the set file fname (0 when its name is not a number)
+    ! A complete prefix. A positive number is a published set and a negative
+    ! number an explicit gap. The first record, even for an empty feed, is zero.
+    subroutine write_resolved_sets( root, published )
+        class(string), intent(in) :: root
+        logical,       intent(in) :: published(:)
+        type(string) :: path, tmp
+        integer      :: i, unit
+        path = root//'/'//RESOLVED_SETS
+        tmp = path//'.tmp'
+        open(newunit=unit,file=tmp%to_char(),status='replace',action='write')
+        write(unit,'(I0)') 0
+        do i=1,size(published)
+            write(unit,'(I0)') merge(i,-i,published(i))
+        enddo
+        close(unit)
+        call simple_rename(tmp,path)
+    end subroutine write_resolved_sets
+
+    subroutine read_resolved_sets( root, published, ok )
+        class(string),        intent(in)  :: root
+        logical, allocatable, intent(out) :: published(:)
+        logical,              intent(out) :: ok
+        type(string) :: path
+        integer      :: unit, ios, id, n
+        ok = .false.
+        path = root//'/'//RESOLVED_SETS
+        inquire(file=path%to_char(),exist=ok)
+        if( .not. ok )then
+            ok = .true.
+            return
+        endif
+        ok = .false.
+        open(newunit=unit,file=path%to_char(),status='old',action='read',iostat=ios)
+        if( ios /= 0 ) return
+        n = 0
+        do
+            read(unit,*,iostat=ios) id
+            if( ios /= 0 ) exit
+            if( id /= n .and. id /= -n ) exit
+            n = n+1
+        enddo
+        if( is_iostat_end(ios) .and. n > 0 )then
+            allocate(published(n-1))
+            rewind(unit)
+            read(unit,*) id
+            do n=1,size(published)
+                read(unit,*) id
+                published(n) = id > 0
+            enddo
+            ok = .true.
+        endif
+        close(unit)
+    end subroutine read_resolved_sets
+
+    ! The number of the set file fname (0 when its name is not a number).
     integer function set_number( fname )
         class(string), intent(in) :: fname
         type(string) :: fbody

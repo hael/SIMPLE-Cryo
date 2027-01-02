@@ -1,21 +1,10 @@
 # The opening's first build: the analysis stage up to the state volumes
 
-Status, 2027-01-01: planned and on hold at the maintainer's word ("Let's hold this"); not launched. Revised
-the same day after [the review](stream_opening_review.md), whose findings were checked in the source
-(section 10). Read against `2beb6d391`. Supersedes: none. It is build O1 of
-[the opening's design](stream_opening.md), whose rulings are cited here as "design ruling n". Depends on:
-
-- picking's second pass on master ([its record](../completed/pick_host_second_pass_report.md); validated: no:
-  committed on 2027-01-02, after this plan was read). It rewrites `segdiam_bin_picker`, the reading of diameters and the
-  hand-off from preprocessing, which Phase 1 moves. Items 3 to 6 and 14 of section 2 and the picker's row of
-  section 3.2 are read again on the head that holds it, before a launch;
-- micrographs and movies on the dell (validated: yes, read on 2027-01-01: 2072 integrated micrographs of SAGA
-  in `/data/SAGA-polii/intg`, 110 GB, with `fraca=0.1 kv=300. smpd=1.41 cs=2.7` in the README beside them; the
-  24 tutorial movies in `/data/relion_tut/Movies` with `gain.mrc` one folder up);
-- `solve3D` on particles without a 2D solution, with three states and `lpstop=12` (validated: no; Phase 0);
-- what a stage of that solve leaves on disk after the process has ended (validated: no; item 12 is read, and
-  Phase 0 has the exit test), and the maintainer's word on decision 6, which changes `solve3D`;
-- room on `/data2` of the dell (222 GB free at 20:25 on 2027-01-01, while another run wrote there).
+Status, 2027-01-02. Implemented under the small-data ruling below. See [results and limitations](stream_opening_stage_report.md).
+Started on master at `3cb119999`, including picking's second pass
+(`09fc43fd4`, [report](../completed/pick_host_second_pass_report.md)). The maintainer chose the narrower
+table and local fixtures (decisions 6 and 8). This is build O1 of [the opening](stream_opening.md).
+The original source review was against `2beb6d391`. See Progress for the checks at launch.
 
 ## 1. Why
 
@@ -110,26 +99,26 @@ At `2beb6d391`; read, not run. Phase 0 reads it again at the head.
   feed of the same sets gives the same frozen chunk, whatever the order, the delays and the gaps. On a
   preprocessing folder the chunk is recorded and not promised against a replay.
 - **A finished source is the fallback.** Only when no prefix met the rule and the source is finished and
-  settled, the chunk is all eligible rows if p is at least 5000; else the stage ends with insufficient
+  settled, the chunk is all eligible rows if p is positive; else the stage ends with insufficient
   input. On an idle source the stage waits. It never marks a source finished.
 - **Extraction** uses the frozen box, a job a set, with no more jobs outstanding than the program's cores
   over four. Its results are merged in the frozen order, not in the order the jobs end, with paths resolved
   against the source. The merged project's active rows must number p, with its stack ranges, its indices
   into the stacks, CTF, sampling and identities checked. A missing job or another count is a failure with
-  its cause: no solve under the floor, and the chunk is not opened again.
-- **One solve** on the chunk (design rulings 5 and 8): `solve3D` on the particles, three states, `lpstop=12`
+  its cause: no solve on an empty extraction, and the chunk is not opened again.
+- **Solve on the frozen chunk** (design rulings 5 and 8): `solve3D` on the particles, one to three states, `lpstop=12`
   and the five stages of its own schedule (design ruling 21), masked with the box's default diameter, with
-  `print_states=yes` and none of the keys of the class-average solve. The stage waits for the process to
-  end, its last assignment and reconstruction included.
+  `print_states=yes` and none of the keys of the class-average solve. Wait for exit. If any final assignment has fewer than
+  1000 particles, retry the same merged project with one fewer state. Stop reducing at one state.
 - **The states' table** has a row a state for the final result, kept apart, and a row a state and stage
   with what can be attributed to that stage (decision 6). A row names the run, the frozen chunk, the seed,
-  the stage and its last iteration, the state, the stage's limit, box and sampling, the mask, the kind of
-  map, the particles assigned and those that entered the map, and whether the stage made a map of the
-  state: a missing display alone does not say the state is empty. Directions are counted on one angular
-  grid and symmetry for all rows. The shape's row gives the low-pass and the mask radius in pixels it was
-  measured with. An FSC crossing that is missing or lies at the band's limit is flagged and not given as a
-  resolution. No row pairs a stage's map with later poses, reads a solver's file while the solve runs or
-  takes directions from an image. The table is written under another name and renamed last.
+  stage, state, band, box, sampling, mask and map kind. Each stage row gives its display, the count
+  of particles with that label, and shape with its low-pass and mask radius in pixels. An absent
+  display alone cannot establish an empty state. Record the last iteration only if attributable.
+  Keep final poses, direction counts, reconstruction counts and FSC evidence on the final rows where
+  available. Flag missing or band-limited crossings without reporting a resolution. Never infer
+  directions from images or reconstruction counts from labels. Read only after process exit and publish
+  the complete table by rename.
 - **Four outcomes**, kept apart: the states are written; insufficient input; failed, with the cause;
   cancelled. A restart takes a table as completion only when the run, the source, the frozen chunk, the
   settings, the rows and their files agree with it; it sets unfinished job folders aside, and a cancel
@@ -164,8 +153,8 @@ set against the initial analysis' time to its references as a gain. Reported, no
 
 ## 4. Decisions and rulings
 
-The design's rulings hold. This plan's own are its author's proposals of 2027-01-01 unless they say
-otherwise; none is ruled except 5, and 6 must be ruled before a launch.
+The design's rulings hold. The maintainer has ruled on 3, 5, 6 and 8. The other decisions are proposals
+of 2027-01-01 unless indicated.
 
 1. **The base is the head of master at launch**, recorded in Progress; it must hold picking's second pass.
    Later commits of master are merged at the hand-over, not during the run.
@@ -173,28 +162,22 @@ otherwise; none is ruled except 5, and 6 must be ruled before a launch.
    ruling 20). The decisions before the close are tentative and write nothing.
 3. **The chunk's rule** (the maintainer's numbers; design rulings 19 and 20 have his words; m and p as
    section 3.1 defines them, after the review). The chunk closes at the first admitted set where p has
-   reached 25000, or where m has reached 100 and p is at least 5000. Past 100 micrographs under 5000 the
+   reached 25000, or where m has reached 100 and p is at least 3000. Past 100 micrographs under 3000 the
    stage goes on and logs how many more micrographs it expects to need, as a provisional figure, and as
    unknown while no candidate has come. The three numbers are constants of the opening; no key is added.
 4. **The source states the order, and this build does not change preprocessing** (after the review).
    Section 3.1's promise of one chunk for every feed holds for sources that account for their sets.
    Preprocessing gets the record with the whole opening (the design's O3), if the maintainer wants it there.
 5. **The solve is limited to 12 A with `lpstop` and keeps its five stages.** The maintainer's, as the review
-   records it (design ruling 21). The opening's default of the existing key `lpstop_pickrefs` is 12.
-6. **Open, the maintainer's to approve: an export of a stage's evidence by `solve3D`.** Item 12 says a
-   stage's FSC and projection directions cannot be had after the process has ended; Phase 0's exit test
-   shows it. Proposed, as the review prefers: the owner of a stage's products (`save_stage_volumes` and
-   `print_states`) keeps, at the stage's end and before the next stage changes references or labels, the
-   stage's FSC as numbers beside its display and the particles' labels, directions and update counts under
-   the stage's name. It is written with `print_states=yes` only, so no key is added and a run without it
-   writes what it writes today. Two reasons: the five stages are kept to study when the states separate,
-   and the runs on many sets are launched by hand at work, where a second round for missing evidence costs
-   a campaign. Without his approval `solve3D` is not touched, and a stage's row holds the map, the labels
-   and the shape only.
+   records it (design ruling 21). The opening supplies `lpstop=12` to the particle solve.
+   Below 144 Å the opening supplies `lpstart=12` (maintainer, 2027-01-02).
+6. **Keep `solve3D` unchanged** (maintainer, 2027-01-02). Use the existing `print_states=yes`.
+   Restrict each stage's evidence to its own map, labels and shape. The review's proposed export of
+   stage FSCs, directions and update counts is out of scope.
 7. **No typed layout.** The solve gets `nparts=0`, checked on the job the stage queues as well as from the
    shell: a planned layout knows one node and one job.
-8. **The dell, unattended**, with a run root under `/data2/agent_runs_home`. It reads `/data` and writes
-   nothing there or under `/home`, and does not touch `~/src/SIMPLE`.
+8. **Use the local Mac** (maintainer, 2027-01-02). Read the cisTEM tutorial and beta-galactosidase
+   data in place. Keep all run products in scratch space on the Mac.
 
 Defaults taken without a question: the program is `opening`, the stage `stream_stage_opening`, the shared
 type `stream_mic_intake`, the table `opening_states.txt`, the tests a sub-suite `opening` of `unit_stream`.
@@ -204,8 +187,8 @@ type `stream_mic_intake`, the table `opening_states.txt`, the tests a sub-suite 
 - The selection, reprojection and publication of references; reference picking; the runner, the whole
   opening and the key that ends preprocessing on a complete folder (the design's O2 and O3).
 - The runs on many data sets: the last phase writes their plan, and the maintainer launches it at work.
-- A change of preprocessing, of extraction or of what the master starts, a change of `solve3D` beyond the
-  export of decision 6, and a change of the picker beyond section 3.2. A need for one is a stop.
+- Changes to preprocessing, extraction, the master’s startup or `solve3D`, and changes to the picker
+  beyond section 3.2. A need for one is a stop.
 - The initial analysis beyond the moved code. A defect found in moved code gets a failing test and goes to
   the maintainer; it is not mended inside the move.
 - A gate on speed, a port to the card, a resource table, the GUI's view of the program.
@@ -219,22 +202,24 @@ type `stream_mic_intake`, the table `opening_states.txt`, the tests a sub-suite 
 | 1 | identical | the bytes of section 7 for the initial analysis; the decision's tests |
 | 2 | new code, tests only | a folder the initial analysis attaches to; the record of resolved sets |
 | 3 | new code | one frozen chunk for every feed; the reconciliation; planted tests |
-| 4 | new code; identical for `solve3D` without `print_states` | the table; the outcomes; the stop and restart tests; the solve's products with the key off |
+| 4 | new code; unchanged `solve3D` | the table; the outcomes; the stop and restart tests; the solve's products with the key off |
 | 5 | documents | the gates of section 8; the report and the runs' plan exist |
 
 ## 7. Acceptance
 
-- **Fixture T**, the tutorial: a preprocessing folder made in Phase 0 by `preproc` on the 24 movies with
-  `ninipick` as the master sets it, kept for the run. Phase 0 lists which rows carry segmentation results
-  and accounts for the last set, which is partial. **Fixture S**, SAGA: a project of the first 400
-  micrographs in the order of their names (400 guessed), with the README's parameters and `ctf_estimate`
-  run on it; its micrographs carry no diameters. Phase 0 lists every file of both by name and size.
-- **The premises (Phase 0).** A scratch driver in the run's clone, not handed over, calls the pooled picker
+- **Local fixtures** (decision 8). T uses the 24 beta-galactosidase movies with gain, the tutorial's
+  settings and `preproc ninipick=1000`. Account for the last partial set. S uses the 24 existing
+  integrated micrographs in name order at 1.3 Å/pixel, with `ctf_estimate` and no diameters.
+  T and S are two routes on the same specimen. C uses the 20 cisTEM movies at 1.5 Å/pixel, 300 kV,
+  Cs 0, total dose 100 and assumed amplitude contrast 0.1. List files by name and size and identify
+  rows carrying segmentation results. Keep the specimens separate and retain the 3000-window floor.
+- **The premises (Phase 0).** A temporary driver calls the pooled picker
   on the prefix of S that the rule of decision 3 closes; the run extracts a set a job, merges, and runs the
   solve of section 3.1. It records the stage lines and the limits the solve emits, which must lie between
-  15 and 12 A, and the schedule it prints for a mask of 120 A, band and crop. The same solve runs on 5000
-  rows as the solver's floor, on the shortest prefix of S that holds 5000 eligible candidates, and on all
-  400 micrographs if the disk rule allows. After the processes have ended the run writes two rows of one
+  15 and 12 A, and the schedule it prints for a mask of 120 A, band and crop. The same solve runs on 3000
+  rows as the solver's floor, on the shortest prefix of S that holds 3000 eligible candidates, and on all
+  available micrographs if the disk rule allows. The original 400-micrograph SAGA case remains untested.
+  After the processes have ended the run writes two rows of one
   populated state at two stages, neither taking the other's files nor the final assignment, and records
   what it could attribute (decision 6).
 - **Bytes (Phase 1).** `gen_pickrefs` on T with `SIMPLE_SEED=1` set by the run's shell, twice on the base:
@@ -253,17 +238,16 @@ type `stream_mic_intake`, the table `opening_states.txt`, the tests a sub-suite 
   the rule with a long tail behind it closes at its set. Extraction jobs made to end in reverse give the
   same merged rows in the same order.
 - **Planted tests**, each shown to fail on its plant: the intake takes a micrograph of state 0; the chunk
-  closes at 25000 before 100 micrographs, and at 100 with 5000 or more; with fewer it goes on and closes
-  at 5000; a set after the prefix that arrived early is left out; exactly 5000 candidates of which some
+  closes at 25000 before 100 micrographs, and at 100 with 3000 or more; with fewer it goes on and closes
+  at 3000; a set after the prefix that arrived early is left out; exactly 3000 candidates of which some
   windows lie outside do not close; a failed extraction and a count that differs end as failed; a finished
-  source with fewer ends as insufficient input and an idle one waits; a state that collapses ends as
-  failed, not as a table with an empty row; a cancel during extraction and during the solve leaves no job
+  source with no usable windows ends as insufficient input and an idle one waits; an underfilled final state triggers a smaller solve
+  without changing the frozen chunk; a cancel during extraction and during the solve leaves no job
   running; a table cut short, a stale one and a restart on a changed source are not completion.
-- **The states (Phase 4)** on S, and on T if Phase 0 counts 5000 eligible candidates there; else T shows
-  insufficient input. The volumes are not judged here: *reported, not gated*, with a central section of
+- **The states (Phase 4)** on S, T and C, subject to native reconstruction memory. The volumes are not judged here: *reported, not gated*, with a central section of
   each state and stage as an image under the run root for the maintainer's read.
 - **Disk.** Before each extraction the run computes the stacks' size from the box and p (25000 windows of
-  384 pixels are 13.7 GiB) and stops when `/data2` has under three times that free (three is guessed).
+  384 pixels are 13.7 GiB) and stops when the scratch volume has under three times that free (three is guessed).
 
 ## 8. Common rules and stop conditions
 
@@ -272,9 +256,8 @@ type `stream_mic_intake`, the table `opening_states.txt`, the tests a sub-suite 
   join `unit_stream`.
 - Each phase ends on `scripts/check_tree.sh`, the fast gate, `unit_stream`, `lib_stream`,
   `test=stream_preproc` and both suites of `test=mini_stream`.
-- Stops: the head lacks picking's second pass; another run holds the dell at launch; a fixture file is
-  missing or no micrograph of T is accepted; the disk rule of section 7; the solve of Phase 0 cannot run in
-  the dell's memory, refuses its command line or emits a limit outside 15 to 12 A; a bytes gate fails for a
+- Stops: the head lacks picking's second pass; a fixture file is
+  missing or no micrograph of T is accepted; the disk rule of section 7; the solve of Phase 0 refuses its command line or emits a limit outside 15 to 12 A; a bytes gate fails for a
   cause not found; a change is needed in a file section 5 excludes.
 - No ruling waives the bytes gate of Phase 1 or a planted test.
 
@@ -282,7 +265,7 @@ type `stream_mic_intake`, the table `opening_states.txt`, the tests a sub-suite 
 
 - **Phase 0, the base and the premises.** Release with tests on the Pixi compiler, Debug, the fast gate; the
   machine, its load and free space. Section 2 read again at the head, with what changed. Every command line
-  checked against its descriptor's required keys before it runs. Fixtures T and S. `gen_pickrefs` on T
+  checked against its descriptor's required keys before it runs. Fixtures T, S and C. `gen_pickrefs` on T
   twice. The premises of section 7, with each step's seconds and the files it leaves; the picker's seconds
   on a set with and without the diameters handed over; how the queue bounds extraction jobs today.
   Exit: builds and gates pass; the identity list; the solve's stage lines and limits; the two rows; what is
@@ -299,7 +282,7 @@ type `stream_mic_intake`, the table `opening_states.txt`, the tests a sub-suite 
   take in, admit, count, close, extract and reconcile.
   Exit: one chunk for every feed; the planted tests up to the reconciliation; the checks `cli_chain` and
   `test_registry` pass with the new program and sub-suite.
-- **Phase 4, the solve and the states.** The export of decision 6, if approved; the solve as a job, the
+- **Phase 4, the solve and the states.** The solve as a job, the
   table, the four outcomes, the restart.
   Exit: `solve3D` with `print_states` off writes the base's files on the Phase 0 input, same seed; the
   states on S and T; the remaining planted tests; the times of section 3.3.
@@ -321,14 +304,14 @@ A tester beside a listed source is covered with it.
 | `src/main/stream/stages/simple_stream_stage_initial_analysis.f90` | moved code only | 1 |
 | `src/main/stream/shared/simple_stream_job_sets.f90`, `src/main/stream/simple_stream_utils.f90` | the record of resolved sets; a project's micrographs as sets, where the owner is | 2 |
 | `src/main/stream/stages/simple_stream_stage_opening.f90` | the stage | 3, 4 |
-| `src/main/solve/simple_solve3D_utils.f90` | the export of decision 6, if approved | 4 |
 | `src/main/commanders/stream/simple_commanders_stream_opening.f90` | the commander and the source without `dir_target` | 2, 3, 4 |
 | `src/main/ui/simple/simple_ui_stream.f90`, `src/main/exec/simple_exec_stream.f90`, the API module that exports the stream commanders | the descriptor at developer visibility, the route | 3 |
 | `src/defs/simple_defs_stream_commanders.f90` | the three constants of decision 3, the program's defaults of existing keys | 3, 4 |
 | `src/main/commanders/test/simple_commanders_test_class.f90`, `src/main/ui/simple_test/simple_test_ui_class.f90` | the sub-suite's row and help | 1, 3 |
 | the build's source lists, if they name files | the three new sources | 1, 3 |
 | `AI_notes/policies/stream/README.md` and a page for the stage there | the stage as built | 5 |
-| `docs/`, the page that lists the stream's programs, if there is one | one sentence for people | 5 |
+| `docs/reference/programs/`, `mkdocs.yml` | command reference generated from the descriptor | 3, 5 |
+| `AI_notes/specification/` | generated code map and Fortran indexes | 5 |
 | `AI_notes/notes/planned/stream_opening_stage.md`, `stream_opening_stage_report.md`, `stream_opening_runs.md` | Progress, the report, the runs' plan | 0 to 5 |
 | `AI_notes/notes/planned/stream_opening.md`, `AI_notes/notes/README.md` | O1's state, the index | 5 |
 
@@ -352,8 +335,141 @@ for references, optics' last write and preprocessing's end were checked in the s
 - **Where this plan chooses.** The review leaves open whether preprocessing gets the record of resolved
   sets: decision 4 leaves it as it is in this build. The stage waits on an idle source and takes the
   fallback on a finished one only. On the export the first revision proposed the narrower table; the
-  second reading took the review's preference, for the reasons in decision 6.
+  second reading took the review's preference, before the maintainer ruled on decision 6.
 - **Not checked by the planning session:** the manifest's record of a stage, the FSC plots, the master's
   ownership of processes and workers, and reference picking's count of sets without particles.
 
 ## Progress
+
+### 2027-01-02 — Phase 0, source checks at `3cb119999`
+
+- The pooled picker now keeps base-zero centres and two diameter arrays. Handed-over picks use the
+  file precision throughout. Local picks use measured diameters for the decision and `diams_as_written`
+  for assignment. Both restore 8 Å for binning. Retain both arrays and test the common-box corner
+  `centre - box/2` with `window_inside`. The original box is already accounted for by `read_diams_file`.
+- `mic_ndiam` includes zero. Legacy rows use the `mic_den` and `mic_bin` pair. A missing file and
+  a file with fewer than five columns can both yield empty arrays. Record the hand-off status before
+  `take_prepicks` removes keys. The initial analysis still stops on an empty pool.
+- The local queue backgrounds each extraction immediately. A persistent worker queues it against
+  worker slots. O1 must bound outstanding jobs itself. The existing analysis keeps its own scheduling.
+- `solve3D_stage_record` holds planned and emitted limits and crop geometry. It lacks the iteration,
+  poses and per-state FSC. `print_states` also writes stage zero, before the first refinement.
+
+### 2027-01-02 — Phase 0, local measurements
+
+The three finished inputs all fall below 5000 usable windows. The two beta-galactosidase routes
+cover the same 24 exposures. Combining them would count the same particles twice. The cisTEM
+specimen is apoferritin.
+
+| Input | Eligible micrographs | Diameters handed over | Accepted bins (Å) | Box (px) | Box rows | Inside | Outside |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| T, beta-galactosidase movies | 24 | 5455 | 20–300 | 288 | 5186 | 3902 | 1284 |
+| S, beta-galactosidase integrations | 24 | none | 20–200 | 200 | 4540 | 3707 | 833 |
+| C, cisTEM movies | 20 | 2028 | 20–200 | 180 | 1897 | 1312 | 585 |
+
+- T used the [tutorial settings](../../../docs/tutorials/betagal/index.md), gain, 30.648 dose and
+  1.3 Å/pixel output. `preproc` took 222.2 s including the 180 s wait for the last four movies.
+  Five sets reached the completed folder. C took 92.0 s for four full sets. All rows of T and C
+  carried `mic_ndiam`. S took 14.5 s for `ctf_estimate`. The T images are 2524 × 2612 pixels and S
+  2526 × 2612. Read each geometry from its own header.
+- A temporary driver called the production picker and counted its box rows with `window_inside`.
+  Four-thread picking took 1.185 s on T, 73.535 s on S and 0.525 s on C. The first five took
+  0.246, 5.574 and 0.087 s respectively. Builds and other work overlapped these observations.
+- With `SIMPLE_SEED=1`, three `gen_pickrefs` starts on T ran through extraction and stopped by
+  signal during classification. Both passes extracted 3902 particles on every run. The five
+  collected projects, 48 box files, 48 stacks and 48 picker thumbnails matched byte for byte.
+  The initial project matched between runs two and three when captured at extraction exit, before
+  `solve2D` rewrote it. Extraction preview JPEG names include the process ID. No final references
+  were tested. A separate merge of the five extracted projects gave 24 stacks and 3902 active rows.
+  Stack ranges, indices, positions, sampling and CTF fields checked out. The merge warned about
+  absent class averages and FRCs, expected before classification.
+- At S's grid of 200 pixels at 1.3 Å/pixel, a temporary driver called `mskdiam2lplimits`,
+  `set_lplims_from_input` and `set_cline_refine3D` with three states and no FSC promotion.
+  At 252 Å the five commands gave 15, 14.25, 13.5, 12.75 and 12 Å. **At 120 Å they emitted
+  10, 10.5, 11, 11.5 and 12 Å** with `lpstop=12` throughout. Both cases used 88 pixels at
+  2.955 Å/pixel. The controller passes the planned `lp` separately from the ceiling. In a
+  240-pixel control, supplying `lpstart=12` gave five 12 Å commands. These are command
+  construction checks. No solve ran on these inputs.
+- macOS, Pixi GNU Fortran 15.3.0. Release and Debug each passed 15/15 fast suites (41.19 and
+  107.4 s, Debug over budget). The static gate, `unit_stream` (1198 assertions), `lib_stream`
+  (96), `stream_preproc` and `mini_stream` on 6VXX and 1JXY passed. The Debug rerun allowed
+  sockets and shared memory. Local cancellation also needs `ps` for a complete job record.
+  The unrestricted repeat cancelled its 2D job and left no matching worker.
+- The maintainer lowered the opening floor from 5000 to 3000 and chose the explicit start
+  below 144 Å. The 100-micrograph and 25000-window thresholds stay in force. T and S can
+  thus close on a settled finish. C remains the insufficient-input control.
+
+### 2027-01-02 — Native reconstruction exceeds the local allowance
+
+Both S runs used seed 1, three states, C1, the 252.2 Å default mask, `lpstop=12`,
+`print_states=yes`, `nparts=0` and eight CPUs. The first four complete sets of S
+had 3265 usable windows from 4001 accepted boxes. The full five sets had 3707.
+The assignment covered every active particle once in both runs. Neither run
+completed the native reconstruction, so neither has a final result or a run manifest.
+
+| Stage | S stage line (Å) | Matching shell (Å) | S labels 1 / 2 / 3 | S seconds | Four-set labels 1 / 2 / 3 | Four-set seconds |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 15.0 | 15.294 | 2192 / 771 / 744 | 74.63 | 1882 / 709 / 674 | 86.65 |
+| 2 | 14.2 | 14.444 | 2239 / 750 / 718 | 21.30 | 1907 / 694 / 664 | 27.74 |
+| 3 | 13.5 | 13.684 | 3255 / 0 / 452 | 484.43 | 2883 / 0 / 382 | 452.46 |
+| 4 | 12.0 | 11.818 | 3297 / 0 / 410 | 363.81 | 2890 / 0 / 375 | 330.47 |
+| 5 | 12.0 | 11.818 | 3228 / 0 / 479 | 242.83 | 2863 / 0 / 402 | 179.39 |
+
+The S log shows FSC 0.5 promoted stage 4 from 12.8 to 12.0 Å. The printed stage
+limits lie within the requested band. Matching shells round on the 260 Å grid.
+The post-exit check used the first two `states_stageN.txt` files separately.
+For state 1 the matching `recvol_state01_stage01_pproc.mrc` and
+`recvol_state01_stage02_pproc.mrc` each had an 88-pixel grid at 2.955 Å/pixel.
+At a 20 Å shape low-pass and a 42.68-pixel radius, both had one component,
+dominant fraction 1.000. The counts in the table are labels. The files for state 2
+are absent from stage 3 onward and the label counts independently confirm collapse.
+Twelve stage displays survived in each run. Central sections are in the run folders.
+
+The runs overlapped. The full run reached final reconstruction with 4.8 GB available.
+After it exited, the four-set run reached the same step with 6.4 GB. Both failed
+the native 200-pixel reconstruction plan (8.2 GB master plus 1.3 GB for one lane).
+After both exited, a scratch call to `plan_children` reported 7.4 GB available.
+The same 9.5 GB was required with 3000 or 3707 particles and four or eight cores.
+The equivalent T check at 288 pixels needed 24.3 plus 3.0 GB. The exact-floor
+solve and the run with label printing off were therefore not launched.
+
+At this checkpoint the original section 8 stop applied. The production sources remain at the baseline. An
+isolated draft under bounds checking reproduced the 24 S boxes and stacks and
+the T and mixed-route box files byte for byte. The original `gen_pickrefs` imported
+all 24 rows of the draft's five published sets. The draft's T merge reconciled 3902
+particles and the queued solve cancelled. C stopped at 1312. Scratch mutations
+tripped checks for the floor, the dense target, the edge window, idle and gap
+handling, early tail admission and a collapsed label. These are preliminary
+checks. The integrated build, changed-tree byte gate and later phases are open.
+
+### 2027-01-02 — Small-data ruling
+
+The maintainer wants the opening to use what arrives and shrink the state count
+below 1000 particles per state. Keep the live close at 25000 or 100 micrographs
+with 3000 usable windows. At settled finish take any nonempty pool. Size the
+launch from the reconciled count with `max(1,min(3,p/1000))` using integer division.
+Keep five stages, supply `balance=none` without a 2D solution and set `lpstart=12`
+only below 144 Å. No changes to solve3D. Single-state runs have no stage label files.
+Report missing evidence explicitly. Keep the native memory check intact. Preserve
+stage products on a failed final reconstruction and never treat that as a completed run.
+The original local memory stop and insufficient-input expectations above are superseded.
+
+The maintainer also requires a retry on the **last assignment**, one fewer state
+at a time. The test uses the final particle labels, including a zero count for any
+missing state. Stage labels are evidence only. Each attempt gets a fresh directory
+and the same frozen project. A failure before the final assignment cannot justify
+a retry. A failure after a verified assignment may justify a smaller solve but
+cannot publish a completed table. A single state always ends the retry sequence.
+
+### 2027-01-02 — Standalone opening integrated
+
+The [implementation report](stream_opening_stage_report.md) records checks and remaining
+limitations. See the [policy](../../policies/stream/opening_policy.md) for the contract
+and [O1r](stream_opening_runs.md) for independent runs. The earlier stop at the native
+memory estimate remains part of the history. The standalone program and its shared intake
+are now built. The master and solver were left unchanged.
+
+C completed with one state and resumed from a verified table. On S the final counts
+3241/276/190 and 3199/508 drove the retries on the same 3707 particles. Every attempt
+completed five stages, then failed the native memory check. A separate reconstruction
+from the single-state poses succeeded when sufficient memory became available.

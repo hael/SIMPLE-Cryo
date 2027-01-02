@@ -8,6 +8,10 @@ section 3.6 holds what the review adds for the later builds. Supersedes: none. I
 [the headless benchmark](stream_headless_bench.md) (its decision 6) and stands beside
 [the stream and the card](stream_card_order.md).
 
+The [first build](stream_opening_stage_report.md) implements standalone opening up to the volumes.
+See the [stage contract](../../policies/stream/opening_policy.md) and [multi-specimen study](stream_opening_runs.md).
+Later builds remain proposals.
+
 ## 1. What was asked
 
 The maintainer's words of 2027-01-01, spelling corrected. They are rulings 1 to 6 of section 4.
@@ -90,8 +94,7 @@ preprocessing folder and writes the picking references, with the box and the dia
   reference picking on the stage's references and ends when all is done (section 3.4). The stage is the same.
 
 A project from the batch `preprocess` (item 12) is turned into such a folder by the program before the stage
-starts: projects of its micrographs and the finished marker. What a set's project has to hold for this was not
-read; the first plan reads it.
+starts: projects of its micrographs and the finished marker. The [opening policy](../../policies/stream/opening_policy.md) describes the source and the order of its rows.
 
 ### 3.2 The stage's steps
 
@@ -101,7 +104,7 @@ read; the first plan reads it.
 | count | at every set, in the order of the sets' numbers | diameter bins and box from all diameters so far, and the candidates they accept whose window at that box lies inside the micrograph (`segdiam_bin_picker`); arithmetic on kept records, no image is read |
 | close the chunk | once, by the rule below | bins and box are fixed on the chunk's own diameters and its box files written |
 | extract | at the close, a job a set | extraction with that box, as the initial analysis runs it |
-| solve | once, when the chunk is extracted | one `solve3D` with three states on those particles, limited to 12 Å (ruling 21), masked with the box's default diameter |
+| solve | after extraction | `solve3D` with one to three states on those particles, limited to 12 Å (ruling 21), masked with the box's default diameter |
 | write the states | when the solve ends | every state with its evidence; the first build ends here (ruling 17) |
 | select | once there is a method (section 3.3) | the states to pick with |
 | publish | once | reprojections of those states as one stack, renamed into place; then the stage is finished |
@@ -117,11 +120,15 @@ read; the first plan reads it.
   stop at the templates' low-pass of item 7, is withdrawn.
 - When the chunk closes follows particle density (rulings 19 and 20). With m the eligible micrographs and p
   the candidates extraction will keep, of the sets taken in so far, it closes at the first set where p
-  reaches 25000, or where m has reached 100 and p is at least 5000. A dense set therefore starts after a
-  few tens of micrographs, a set of 50 to 250 picks a micrograph at 100 micrographs, and a sparser one when
-  it has its 5000. p can fall when a set arrives, because the accepted bins are decided again, so the rule
+  reaches 25000, or where m has reached 100 and p is at least 3000. A dense set therefore starts after a
+  few tens of micrographs, a set of 30 to 250 picks a micrograph at 100 micrographs, and a sparser one when
+  it has its 3000. p can fall when a set arrives, because the accepted bins are decided again, so the rule
   is applied set by set and the stage's forecast of the micrographs still needed is provisional. A finished
-  folder in which no prefix met the rule is taken whole from 5000, and ends without a solve below.
+  folder in which no prefix met the rule is taken whole when p is positive.
+- On 2027-01-02 the maintainer revised the counts. Use the smaller of three and the number
+  of full thousands, with a minimum of one state. If a final state has fewer than 1000
+  particles, retry with one fewer state on the same chunk until all states meet the
+  threshold or there is just one. Keep each attempt. Below 144 Å set `lpstart=12`.
 - The order of the sets is stated by the source, not found by the reader: a preprocessing folder has gaps
   in its numbers that never fill, and nothing says so. A source that records which numbers are resolved
   gives the same chunk however its sets arrive; the first build has two such sources and leaves
@@ -134,7 +141,7 @@ read; the first plan reads it.
   25000 is a guess about density and waiting, not a bound of the solver: of 25000 active particles
   `solve3D` draws 22500 an iteration for three states, of 40000 it draws 30000, and a larger chunk adds
   coverage (item 6; an earlier version of this note said the opposite, from the automatic sampling, which
-  is off). 100 is the count at which the stream decides its box today; 5000 is the maintainer's floor. They
+  is off). 100 is the count at which the stream decides its box today; 3000 is the live floor. They
   are studied on a number of data sets before they are fixed (proposal 12).
 - Every job takes its layout from its program's planner (`nparts=0`); the stage types in none. No step needs
   the card; a step that has a port takes it through its program's own key.
@@ -263,7 +270,7 @@ Proposed by this note's author on 2027-01-01; not ruled unless it says so:
     this work, after the first build's runs; the separate note of proposal 13 is not needed before them.
 18. (2027-01-01, maintainer) On where those runs are made: "We do not have sufficient data on the dell for
     this. We might have enough for an initial development but I need to organize up the data better on a
-    machine at work". The stage is therefore developed on the dell on what is there, and its runs on a number
+    machine at work". The stage is therefore developed on the Mac on what is there, and its runs on a number
     of data sets are made on a machine at work once he has organised the data. No session reaches that
     machine: he launches there from a pushed plan that stands on its own.
 19. (2027-01-01, maintainer) On when the solve starts, after the author had proposed two keys ("Not sure why
@@ -302,18 +309,17 @@ In the order in which an answer is needed:
 
 ## 6. Order of building
 
-Each is a plan of its own; O1's is written, the others are not.
+O1 and O1r have separate plans. The later builds are proposals.
 
 | | Build | Needs | Touches |
 | --- | --- | --- | --- |
-| O1 | [The analysis stage](stream_opening_stage.md), fed mode, up to the state volumes, developed on the dell | ruling 9; proposal 12; answer 2; his word on its plan's decision 6 | the new stage and program, the shared component, the picker's three steps, the record of resolved sets, the initial analysis (moved code only), `solve3D`'s export of a stage's evidence if approved |
-| O1r | O1's runs on a number of data sets, with the open numbers measured | O1; the data organised on the machine at work (answer 1); a pushed plan that stands on its own, launched by the maintainer | no code |
+| O1 | [The analysis stage](stream_opening_stage.md), fed mode, up to the state volumes, developed on the Mac | [local report](stream_opening_stage_report.md), narrower evidence table with unchanged solve3D | the new stage and program, the shared component, the picker's three steps, the record of resolved sets, the initial analysis (moved code only) |
+| O1r | [Runs on several data sets](stream_opening_runs.md) | O1; the data organised on the machine at work (answer 1); a pushed plan that stands on its own, launched by the maintainer | no code |
 | O2 | The selection, worked out from O1r's volumes; then selection, reprojection and publication in the stage | O1r | the stage |
 | O3 | The runner and the whole opening | proposals 10, 11; O1 | the master's commander (moved code only), preprocessing's end, a new program |
 
 O2 follows O1r (ruling 17). O3's runner, its end rule and preprocessing's end need nothing of O2 and can be
-built beside it; its last stage, reference picking, joins when O2 gives references. O1 is developed on the
-dell and O1r runs at work (ruling 18); the M5 is held by an unattended run on 2027-01-01.
+built beside it; its last stage, reference picking, joins when O2 gives references. O1 uses the local Mac under the revised decision of 2027-01-02. O1r is planned for the machine at work.
 
 ## 7. Not in this design
 

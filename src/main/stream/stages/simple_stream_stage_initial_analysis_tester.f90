@@ -9,6 +9,7 @@
 submodule (simple_stream_stage_initial_analysis) simple_stream_stage_initial_analysis_tester
 use simple_timer,              only: timer_int_kind
 use simple_stream_pipe_tester, only: open_loopback, close_loopback
+use simple_segdiam_bin_picker, only: segdiam_bin_picker
 use simple_test_utils
 use simple_image,                                  only: unmemoize_mask_coords
 use simple_gui_metadata_types,                     only: GUI_METADATA_STREAM_UPDATE_TYPE
@@ -163,12 +164,12 @@ contains
         call simple_mkdir(UPSTREAM)
         call set_test_cline(cline)
         call make_test_stage(stage, cline)
-        call stage%attach_upstream()
-        call assert_false(stage%l_attached,      'no completed-projects folder: not attached')
-        call assert_true(stage%l_waiting_logged, 'the wait is logged')
+        call stage%intake%attach(stage%params%dir_target)
+        call assert_false(stage%intake%l_attached,      'no completed-projects folder: not attached')
+        call assert_true(stage%intake%l_waiting_logged, 'the wait is logged')
         call make_upstream()
-        call stage%attach_upstream()
-        call assert_true(stage%l_attached,       'attached once the folder exists')
+        call stage%intake%attach(stage%params%dir_target)
+        call assert_true(stage%intake%l_attached,       'attached once the folder exists')
         call stage%kill
         call cline%kill
         call leave_fixture(cwd_saved, root, nfail0)
@@ -189,13 +190,13 @@ contains
         call write_completed_project(2, ALL_ACCEPTED)
         call set_test_cline(cline)
         call make_test_stage(stage, cline)
-        call stage%attach_upstream()
-        call stage%import_projects()
-        call assert_int(8, stage%project_list%size(), 'one record per accepted micrograph')
-        call assert_int(8, stage%n_mics_imported,     'the accepted micrographs are counted')
-        call assert_int(8 * NPTCLS_PER_MIC, stage%n_ptcls_imported, 'their particles are counted')
-        call stage%import_projects()
-        call assert_int(8, stage%project_list%size(), 'a project is imported once')
+        call stage%intake%attach(stage%params%dir_target)
+        call stage%intake%import()
+        call assert_int(8, stage%intake%project_list%size(), 'one record per accepted micrograph')
+        call assert_int(8, stage%intake%n_mics_imported,     'the accepted micrographs are counted')
+        call assert_int(8 * NPTCLS_PER_MIC, stage%intake%n_ptcls_imported, 'their particles are counted')
+        call stage%intake%import()
+        call assert_int(8, stage%intake%project_list%size(), 'a project is imported once')
         call stage%kill
         call cline%kill
         call leave_fixture(cwd_saved, root, nfail0)
@@ -217,8 +218,8 @@ contains
         call write_completed_project(2, ALL_ACCEPTED)
         call set_test_cline(cline)
         call make_test_stage(stage, cline)
-        call stage%attach_upstream()
-        call stage%import_projects()
+        call stage%intake%attach(stage%params%dir_target)
+        call stage%intake%import()
         call stage%rebuild_init_mics()
         call assert_int(8, stage%spproj%os_mic%get_noris(),         'the accepted micrographs of both projects')
         call assert_int(8, stage%spproj%os_mic%count_state_gt_zero(), 'only accepted micrographs')
@@ -283,13 +284,13 @@ contains
         call set_test_cline(cline)
         call make_test_stage(stage, cline)
         call stage%iterate()
-        call assert_false(stage%l_attached, 'pass 1: no upstream output, not attached')
+        call assert_false(stage%intake%l_attached, 'pass 1: no upstream output, not attached')
         call assert_int(INIT_SETUP, stage%step1, 'pass 1: cycle 1 not set up')
         call make_upstream()
         call write_completed_project(1, ALL_ACCEPTED)
         call stage%iterate()
-        call assert_true(stage%l_attached, 'pass 2: attached')
-        call assert_int(STREAM_NMOVS_SET, stage%n_mics_imported, 'pass 2: the micrographs are imported')
+        call assert_true(stage%intake%l_attached, 'pass 2: attached')
+        call assert_int(STREAM_NMOVS_SET, stage%intake%n_mics_imported, 'pass 2: the micrographs are imported')
         call assert_int(INIT_PICK, stage%step1, 'pass 2: cycle 1 set up and waiting')
         call assert_false(stage%finished(), 'pass 2: not finished')
         call assert_false(allocated(stage%sieve), 'waiting for extraction does not allocate the sieve')
@@ -863,7 +864,7 @@ contains
         type(cmdline),                        intent(inout) :: cline
         call stage%init_params(cline)
         call stage%init_gui(-1, -1)
-        stage%settle_s = -1
+        stage%intake%settle_s = -1
         stage%wait_s   = 0
         stage%l_exists = .true.
     end subroutine make_test_stage

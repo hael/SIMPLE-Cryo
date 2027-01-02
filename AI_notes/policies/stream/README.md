@@ -12,6 +12,7 @@ decided and the policy is updated with the code.
 
 | Policy | Read before changing |
 |---|---|
+| [opening_policy.md](opening_policy.md) | standalone opening, the common intake, the first particle volumes and their evidence |
 | [reference_generation_policy.md](reference_generation_policy.md) | the initial analysis (p03), the picking references, their hand-off to reference picking (p04) |
 | [stream_3D_ingestion_policy.md](stream_3D_ingestion_policy.md) | the pool's publications for 3D (p06), their import by multistate 3D (p07), its reference volumes and the assignment of each publication to them |
 | [pool2D_policy.md](pool2D_policy.md) | the 2D pool's schedule, sampling, resolution, dimensions, snapshots (p06 and `simple_stream_pool2D`, `simple_stream_refine2D_utils`) |
