@@ -19,7 +19,8 @@ contains
     end subroutine run_all_cascade_filter_tests
 
     ! The cascade on a micrograph of blobs: its denoising is its definition, step by step, within 1.e-5 of the range;
-    ! the copy for viewing is the denoising alone, bit for bit; the filtered micrograph holds at most 256 values
+    ! the copy for viewing is the denoising alone, bit for bit; the filtered micrograph holds at most 256 values; a later
+    ! micrograph is its steps through the image's methods, bit for bit, and so for a cascade made anew for another size
     subroutine test_cascade()
         integer, parameter :: NX = 120, NY = 100
         real,    parameter :: SMPD = 4.
@@ -34,12 +35,13 @@ contains
         call alone%copy(mic)
         call expected%copy(mic)
         call denoise_definition(expected)
-        call cascade%new
+        call cascade%new([NX,NY])
         call cascade%denoise(alone)
         r    = alone%get_rmat()
         rexp = expected%get_rmat()
         call assert_true(maxval(abs(r - rexp)) <= 1.e-5 * maxval(abs(rexp)),&
             &'the denoising is its definition within 1.e-5 of the range')
+        call den%new([NX,NY,1], SMPD)
         call cascade%apply(mic, den)
         call assert_true(all(den%get_rmat() == alone%get_rmat()), 'the copy for viewing is the denoising alone')
         r    = mic%get_rmat()
@@ -50,6 +52,10 @@ contains
             if( nvals > 256 ) exit
         enddo
         call assert_true(nvals <= 256, 'the filtered micrograph holds at most 256 values')
+        call assert_true(steps_alike(NX, NY), 'a later micrograph is its steps through the image''s methods, bit for bit')
+        call cascade%new([NX+24,NY+16])
+        call assert_true(steps_alike(NX+24, NY+16), 'and so for the cascade made anew for a larger micrograph')
+        call cascade%new([NX,NY])
         call assert_true(team_alike(), 'the cascade on a team of three is one thread''s, bit for bit')
         call cascade%kill
         call mic%kill
@@ -58,6 +64,28 @@ contains
         call expected%kill
 
     contains
+
+        ! the cascade's filtering of the ramp and blobs at nx x ny against its steps through the image's methods: the
+        ! denoising, non-local means with the method's defaults, ICM of weight 100 and the median of half-width 3
+        logical function steps_alike( nx, ny )
+            integer, intent(in) :: nx, ny
+            type(image) :: img, steps, den
+            real, allocatable :: xs(:,:)
+            call structured_noise(nx, ny, 1., 20261243, xs)
+            call img%new([nx,ny,1], SMPD)
+            call img%set_rmat(reshape(xs, [nx,ny,1]), .false.)
+            call steps%copy(img)
+            call den%new([nx,ny,1], SMPD)
+            call cascade%apply(img, den)
+            call cascade%denoise(steps)
+            call steps%NLmean2D
+            call steps%ICM2D(100.)
+            call steps%real_space_filter(3, 'median')
+            steps_alike = all(img%get_rmat() == steps%get_rmat())
+            call img%kill
+            call steps%kill
+            call den%kill
+        end function steps_alike
 
         logical function team_alike()
             !$ use omp_lib, only: omp_get_max_threads, omp_set_num_threads
@@ -68,6 +96,8 @@ contains
             call one%new([NX,NY,1], SMPD)
             call one%set_rmat(reshape(x, [NX,NY,1]), .false.)
             call three%copy(one)
+            call den_one%new([NX,NY,1], SMPD)
+            call den_three%new([NX,NY,1], SMPD)
             !$ call omp_set_num_threads(1)
             call cascade%apply(one, den_one)
             !$ call omp_set_num_threads(3)
@@ -83,41 +113,76 @@ contains
 
     end subroutine test_cascade
 
-    ! Non-local means through the image's method against its definition (the weights summed in double precision),
-    ! and on a team of three against one thread, bit for bit
+    ! Non-local means through the image's method against its definition (the weights summed in double), within a
+    ! tolerance of the definition's largest magnitude: the default 3 x 3 patch in a 21 x 21 window, and a Gaussian 7 x 7
+    ! patch in a 23 x 23 window; each on a team of three as on one thread, bit for bit, also at an odd width
     subroutine test_nlmean_kernel()
-        integer, parameter :: NX = 48, NY = 40
-        real,    parameter :: SIGMA = 0.5
-        type(image) :: img
-        real, allocatable :: x(:,:), expected(:,:), one(:,:), three(:,:)
+        integer, parameter   :: NX = 48, NY = 40, NX_ODD = 47, NY_ODD = 39
+        real,    parameter   :: SIGMA = 0.5
+        real,    parameter   :: TOL_UNIFORM = 1.75e-6, TOL_GAUSSIAN = 1.30e-6 ! of the definition's largest magnitude
+        real,    allocatable :: x(:,:), x_odd(:,:), one(:,:), three(:,:)
+        logical :: l_team
         write(*,'(A)') 'test_nlmean_kernel'
         call structured_noise(NX, NY, SIGMA, 20261238, x)
-        allocate(expected(NX,NY))
-        call nlmean2D_definition(x, SIGMA, expected)
-        call filter_on_team(1, one)
-        call filter_on_team(3, three)
-        call assert_true(maxval(abs(one - expected)) <= 1.e-5 * maxval(abs(expected)),&
-            &'non-local means is its definition within 1.e-5 of the range')
-        call assert_true(any(abs(one - x) > SIGMA), 'non-local means changes the image')
-        call assert_true(all(one == three), 'non-local means on a team of three is one thread''s, bit for bit')
-        call img%kill
+        call check_patch(3, 10, .false., TOL_UNIFORM, 'the default 3 x 3 patch')
+        call check_patch(7, 11, .true., TOL_GAUSSIAN, 'a Gaussian 7 x 7 patch')
+        call structured_noise(NX_ODD, NY_ODD, SIGMA, 20261242, x_odd)
+        call filter_on_team(x_odd, 1, 3, 10, .false., one)
+        call filter_on_team(x_odd, 3, 3, 10, .false., three)
+        l_team = all(one == three)
+        call filter_on_team(x_odd, 1, 7, 11, .true., one)
+        call filter_on_team(x_odd, 3, 7, 11, .true., three)
+        if( l_team ) l_team = all(one == three)
+        call assert_true(l_team, 'both patches at an odd width: a team of three as one thread, bit for bit')
 
     contains
 
-        subroutine filter_on_team( nthr, filt )
+        subroutine check_patch( patch_size, search_radius, l_gaussian, tol, what )
+            integer,          intent(in) :: patch_size, search_radius
+            logical,          intent(in) :: l_gaussian
+            real,             intent(in) :: tol
+            character(len=*), intent(in) :: what
+            real, allocatable :: one(:,:), three(:,:)
+            real    :: pweights(patch_size,patch_size), expected(NX,NY)
+            integer :: pr, a, b
+            pr       = patch_size / 2
+            pweights = 1.
+            if( l_gaussian )then
+                do b = -pr,pr
+                    do a = -pr,pr
+                        pweights(a+pr+1,b+pr+1) = exp(-0.5 * real(a**2 + b**2) / real(pr)**2)
+                    enddo
+                enddo
+                pweights = pweights * real(patch_size**2) / sum(pweights)
+            endif
+            call nlmean2D_definition(x, SIGMA, search_radius, pweights, expected)
+            call filter_on_team(x, 1, patch_size, search_radius, l_gaussian, one)
+            call filter_on_team(x, 3, patch_size, search_radius, l_gaussian, three)
+            call assert_true(maxval(abs(one - expected)) <= tol * maxval(abs(expected)),&
+                &what//': non-local means is its definition')
+            call assert_true(any(abs(one - x) > SIGMA), what//': non-local means changes the image')
+            call assert_true(all(one == three), what//': on a team of three as on one thread, bit for bit')
+        end subroutine check_patch
+
+        subroutine filter_on_team( xin, nthr, patch_size, search_radius, l_gaussian, filt )
             !$ use omp_lib, only: omp_get_max_threads, omp_set_num_threads
-            integer,           intent(in)  :: nthr
+            real,              intent(in)  :: xin(:,:)
+            integer,           intent(in)  :: nthr, patch_size, search_radius
+            logical,           intent(in)  :: l_gaussian
             real, allocatable, intent(out) :: filt(:,:)
+            type(image) :: img
             real, allocatable :: r(:,:,:)
             integer :: nthr_prev
             nthr_prev = 1
             !$ nthr_prev = omp_get_max_threads()
             !$ call omp_set_num_threads(nthr)
-            call img%new([NX,NY,1], 1.)
-            call img%set_rmat(reshape(x, [NX,NY,1]), .false.)
-            call img%NLmean2D(sdev_noise=SIGMA)
+            call img%new([size(xin,1),size(xin,2),1], 1.)
+            call img%set_rmat(reshape(xin, [size(xin,1),size(xin,2),1]), .false.)
+            call img%NLmean2D(sdev_noise=SIGMA, patch_size=patch_size, search_radius=search_radius,&
+                &gaussian_patch=l_gaussian)
             r    = img%get_rmat()
             filt = r(:,:,1)
+            call img%kill
             !$ call omp_set_num_threads(nthr_prev)
         end subroutine filter_on_team
 

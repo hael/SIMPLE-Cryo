@@ -1398,15 +1398,17 @@ interface
         integer,      intent(in)    :: radius
     end subroutine bartlett_reg_3D
 
-    module subroutine nlmean2D_kernel( nx, ny, patch_rad, search_rad, xpad, pmeans, pweights, h_sq, mean_gate,&
-        &noise_bias, min_weight, xfilt )
+    module subroutine nlmean2D_kernel( nx, ny, patch_rad, search_rad, pweights, sigma, x, xpad, pmeans, dsq, wsum,&
+        &wacc )
         integer, intent(in)    :: nx, ny, patch_rad, search_rad
-        real,    intent(in)    :: xpad(1-patch_rad-search_rad:nx+patch_rad+search_rad,&
-                                       &1-patch_rad-search_rad:ny+patch_rad+search_rad)
-        real,    intent(in)    :: pmeans(1-search_rad:nx+search_rad,1-search_rad:ny+search_rad)
         real,    intent(in)    :: pweights(-patch_rad:patch_rad,-patch_rad:patch_rad)
-        real,    intent(in)    :: h_sq, mean_gate, noise_bias, min_weight
-        real,    intent(inout) :: xfilt(nx,ny)
+        real,    intent(in)    :: sigma
+        real,    intent(inout) :: x(:,:)
+        real,    intent(out)   :: xpad(1-patch_rad-search_rad:nx+patch_rad+search_rad,&
+                                       &1-patch_rad-search_rad:ny+patch_rad+search_rad)
+        real,    intent(out)   :: pmeans(1-search_rad:nx+search_rad,1-search_rad:ny+search_rad)
+        real,    intent(out)   :: dsq(1-patch_rad:nx+patch_rad,1-patch_rad:ny+patch_rad)
+        real,    intent(out)   :: wsum(nx,ny), wacc(nx,ny)
     end subroutine nlmean2D_kernel
 
     module subroutine icm2D_kernel( x, lambda, nlevels, nsweeps, prev )

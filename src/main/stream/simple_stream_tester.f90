@@ -7,7 +7,7 @@ module simple_stream_tester
 use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use simple_core_module_api
 use simple_test_image_fixture, only: draw_square
-use simple_test_pick_fixture,  only: make_asymmetric_reference, plant_copies, plant_discs, count_matches
+use simple_test_pick_fixture,  only: make_asymmetric_reference, plant_copies, plant_discs, plant_carbon, count_matches
 use simple_cmdline,            only: cmdline
 use simple_sp_project,         only: sp_project
 use simple_image,              only: image
@@ -34,7 +34,10 @@ contains
         call test_extraction_refusals()
         call test_pick_extract_three_particles()
         call test_refpick_planted_copies()
+        call test_pick_extract_region_of_interest()
         call test_segdiam_pick_planted_discs()
+        call test_first_picks_handed_on()
+        call test_mini_stream_selection()
     end subroutine run_all_stream_pick_extract_tests
 
     ! the optics-assignment stage (commander_stream_p02_assign_optics) on a completed preprocessing batch
@@ -446,6 +449,112 @@ contains
         call leave_fixture(cwd_saved, fixture_root, nfail0)
     end subroutine test_refpick_planted_copies
 
+    ! The job with the region of interest: copies on noise, ice in the lower left, carbon on the right; no pick on the
+    ! ice or inside the carbon (flagged by patches, whose edges move by half a patch), the copies clear of both picked
+    ! and every pick extracted
+    subroutine test_pick_extract_region_of_interest()
+        use simple_commanders_pick, only: commander_pick_extract
+        character(len=*),  parameter   :: MICROGRAPH_FILE = 'planted_regions.mrc'
+        character(len=*),  parameter   :: PICKREFS_FILE   = 'planted_regions_pickrefs.mrcs'
+        character(len=*),  parameter   :: TEST_PROJFILE   = 'test_pick_roi.simple'
+        real,              parameter   :: SMPD            = 1.6
+        integer,           parameter   :: MICROGRAPH_BOX  = 640
+        integer,           parameter   :: PICKREF_BOX     = 64
+        integer,           parameter   :: NSIDE           = 8
+        integer,           parameter   :: SPACING         = 75  ! ten steps of the coarse grid, 7.5 pixels each
+        integer,           parameter   :: CARBON_FROM     = 460 ! the carbon's first column and the ice's first row,
+        integer,           parameter   :: ICE_FROM        = 385 ! both between copies (pixels, base 0)
+        integer,           parameter   :: ICE_REACH       = 136 ! an ice tile, 128 pixels of 1.7 A
+        integer,           parameter   :: CARBON_REACH    = 160 ! a carbon patch, 64 pixels of 4 A
+        real,              parameter   :: NOISE_SDEV      = 0.5
+        real,              parameter   :: POSITION_TOL    = 4.0 ! 6.4 A, four pixels
+        class(cmdline),    allocatable :: cline_pick
+        class(sp_project), allocatable :: result
+        type(commander_pick_extract) :: xpick_extract
+        type(image)                  :: micrograph, reference, noise
+        type(string)                 :: cwd_saved, fixture_root, project_path, boxfile_path, stack_path
+        real, allocatable :: rmat(:,:,:), nmat(:,:,:), boxes(:,:), picked(:,:), corner(:,:)
+        logical :: clear(NSIDE**2)
+        integer :: nfail0, x, ix, iy, i, npicked, nimages, ldim(3), corners(2, NSIDE**2)
+        allocate(cline_pick, result)
+        write(*,'(A)') 'test_pick_extract_region_of_interest'
+        do iy = 0, NSIDE - 1
+            do ix = 0, NSIDE - 1
+                corners(:, 1 + ix + NSIDE * iy) = [15 + SPACING * ix, 15 + SPACING * iy]
+            enddo
+        enddo
+        clear = corners(1,:) + PICKREF_BOX <= CARBON_FROM - CARBON_REACH .and.&
+               &corners(2,:) + PICKREF_BOX <= ICE_FROM - ICE_REACH
+        nfail0 = tests_failed
+        call enter_fixture('test_pick_roi', cwd_saved, fixture_root)
+        call make_asymmetric_reference(reference, PICKREF_BOX, SMPD)
+        call reference%write(string(PICKREFS_FILE), 1, del_if_exists=.true.)
+        call set_fixed_seed(20270107)
+        call plant_copies(micrograph, MICROGRAPH_BOX, SMPD, 0., reference, corners)
+        call noise%new([MICROGRAPH_BOX, MICROGRAPH_BOX, 1], SMPD, wthreads=.false.)
+        call noise%gauran(0., 1.)
+        call noise%bp(0., 8.)
+        call noise%norm
+        nmat = NOISE_SDEV * noise%get_rmat()
+        nmat(CARBON_FROM+1:MICROGRAPH_BOX,:MICROGRAPH_BOX,1) = 4. * nmat(CARBON_FROM+1:MICROGRAPH_BOX,:MICROGRAPH_BOX,1)
+        nmat(:CARBON_FROM,ICE_FROM+1:MICROGRAPH_BOX,1)       = 2. * nmat(:CARBON_FROM,ICE_FROM+1:MICROGRAPH_BOX,1)
+        rmat = micrograph%get_rmat()
+        rmat(:MICROGRAPH_BOX,:MICROGRAPH_BOX,1) = rmat(:MICROGRAPH_BOX,:MICROGRAPH_BOX,1) + nmat(:MICROGRAPH_BOX,:MICROGRAPH_BOX,1)
+        do x = 1, CARBON_FROM
+            rmat(x,ICE_FROM+1:MICROGRAPH_BOX,1) = rmat(x,ICE_FROM+1:MICROGRAPH_BOX,1) +&
+                &3. * cos(2. * acos(-1.) * real(x) * SMPD / 3.7)
+        enddo
+        call micrograph%set_rmat(rmat, .false.)
+        call micrograph%write(string(MICROGRAPH_FILE), 1, del_if_exists=.true.)
+        call reference%kill
+        call noise%kill
+        call micrograph%kill
+        project_path = filepath(fixture_root, TEST_PROJFILE)
+        call write_one_micrograph_project(project_path, simple_abspath(string(MICROGRAPH_FILE)), MICROGRAPH_BOX, SMPD)
+        call cline_pick%set('prg',          'pick_extract')
+        call cline_pick%set('projfile',     project_path)
+        call cline_pick%set('pickrefs',     simple_abspath(string(PICKREFS_FILE)))
+        call cline_pick%set('dir',          fixture_root)
+        call cline_pick%set('stream',       'yes')
+        call cline_pick%set('extract',      'yes')
+        call cline_pick%set('picker',       'new')
+        call cline_pick%set('pcontrast',    'white')
+        call cline_pick%set('pick_roi',     'yes')
+        call cline_pick%set('backgr_subtr', 'no')
+        call cline_pick%set('fromp',        1)
+        call cline_pick%set('top',          1)
+        call cline_pick%set('nthr',         1)
+        call cline_pick%set('mkdir',        'no')
+        call xpick_extract%execute(cline_pick)
+        call simple_chdir(fixture_root)
+        call result%read(project_path)
+        npicked = result%os_mic%get_int(1, 'nptcls')
+        boxfile_path = result%os_mic%get_str(1, 'boxfile')
+        call assert_true(file_exists(boxfile_path), 'the box file exists')
+        if( file_exists(boxfile_path) )then
+            call read_boxfile(boxfile_path, boxes)
+            picked = boxes(1:2,:) + 0.5 * boxes(3:4,:)
+            ! the picker masks a position by its window's corner
+            corner = picked - 0.5 * real(PICKREF_BOX)
+            call assert_int(0, count((corner(2,:) >= real(ICE_FROM) .and. corner(1,:) < real(CARBON_FROM)) .or.&
+                &corner(1,:) >= real(CARBON_FROM + CARBON_REACH / 2)),&
+                &'no pick lies on the ice or further than half a carbon patch inside the carbon')
+            call assert_int(count(clear), count_matches(picked, real(corners(:, pack([(i, i = 1, NSIDE**2)], clear)))&
+                &+ 0.5 * real(PICKREF_BOX), POSITION_TOL), 'every copy clear of the ice and the carbon is picked')
+        endif
+        call assert_int(npicked, result%os_ptcl2D%get_noris(), 'one 2D particle record per pick')
+        if( result%os_stk%get_noris() == 1 )then
+            stack_path = result%os_stk%get_str(1, 'stk')
+            call find_ldim_nptcls(stack_path, ldim, nimages)
+            call assert_int(npicked, nimages, 'one extracted image per pick')
+        else
+            call assert_int(1, result%os_stk%get_noris(), 'one extracted stack record')
+        endif
+        call result%kill
+        call cline_pick%kill
+        call leave_fixture(cwd_saved, fixture_root, nfail0)
+    end subroutine test_pick_extract_region_of_interest
+
     ! Segmentation picking (pick_extract, picker=segdiam): nine dark discs of 100 to 200 A on noise (512^2, 2 A).
     ! Nine picks, each centre on a distinct disc, and each written diameter, plus the 16 A that two one-pixel
     ! erosions at 4 A take off it, within DIAM_TOL of the planted one.
@@ -519,6 +628,207 @@ contains
         call cline_pick%kill
         call leave_fixture(cwd_saved, fixture_root, nfail0)
     end subroutine test_segdiam_pick_planted_discs
+
+    ! The preprocessing's first picks hand the initial analysis their result in each micrograph's row, four planted
+    ! micrographs of 4 A: discs of 80 to 140 A (picks), carbon over every bright part (no component), carbon over more
+    ! than 98 % (rejected), a constant one (empty). p03's picker takes the rows as picked, and the same rows as a project
+    ! written before mic_ndiam holds them
+    subroutine test_first_picks_handed_on()
+        use simple_mini_stream_utils, only: segdiampick_preprocess
+        integer,           parameter   :: NMICS = 4, BOX = 256
+        real,              parameter   :: SMPD = 4.
+        character(len=*),  parameter   :: NAMES(NMICS) = [character(len=14) :: 'first_discs', 'first_partial',&
+                                                          &'first_carbon', 'first_constant']
+        real,              parameter   :: CENTRES(2,4) = reshape([64.,64., 190.,70., 70.,188., 186.,186.], [2,4])
+        class(sp_project), allocatable :: proj, proj_old
+        type(image)  :: mic
+        type(string) :: cwd_saved, fixture_root, project_path, outdir
+        integer      :: nfail0, imic, ldim(3)
+        allocate(proj)
+        write(*,'(A)') 'test_first_picks_handed_on'
+        nfail0 = tests_failed
+        call enter_fixture('test_first_picks', cwd_saved, fixture_root)
+        call set_fixed_seed(20270113)
+        call plant_discs(mic, BOX, SMPD, 0.2, 1., CENTRES, [80., 100., 120., 140.])
+        call mic%write(string(trim(NAMES(1))//'_intg.mrc'), 1, del_if_exists=.true.)
+        call set_fixed_seed(20270133)
+        call plant_carbon(mic, 512)
+        call mic%write(string(trim(NAMES(2))//'_intg.mrc'), 1, del_if_exists=.true.)
+        call set_fixed_seed(20270121)
+        call plant_carbon(mic, 768)
+        call mic%write(string(trim(NAMES(3))//'_intg.mrc'), 1, del_if_exists=.true.)
+        call mic%new([BOX, BOX, 1], SMPD, wthreads=.false.)
+        mic = 1.
+        call mic%write(string(trim(NAMES(4))//'_intg.mrc'), 1, del_if_exists=.true.)
+        call mic%kill
+        call proj%os_mic%new(NMICS, is_ptcl=.false.)
+        do imic = 1, NMICS
+            ldim = [BOX, BOX, 1]
+            if( imic == 2 ) ldim = [512, 512, 1]
+            if( imic == 3 ) ldim = [768, 768, 1]
+            call proj%os_mic%set(imic, 'intg',    simple_abspath(string(trim(NAMES(imic))//'_intg.mrc')))
+            call proj%os_mic%set(imic, 'imgkind', 'mic')
+            call proj%os_mic%set(imic, 'state',   1.0)
+            call proj%os_mic%set(imic, 'xdim',    real(ldim(1)))
+            call proj%os_mic%set(imic, 'ydim',    real(ldim(2)))
+            call proj%os_mic%set(imic, 'smpd',    SMPD)
+        enddo
+        project_path = filepath(fixture_root, 'first_picks.simple')
+        call proj%update_projinfo(project_path)
+        outdir = fixture_root
+        call segdiampick_preprocess(proj, 'black', outdir, 1, 1)
+        call assert_int(4, proj%os_mic%get_int(1, 'mic_ndiam'), 'the discs: their four diameters counted')
+        call assert_true(proj%os_mic%isthere(1, 'mic_den') .and. proj%os_mic%isthere(1, 'mic_bin') .and.&
+            &proj%os_mic%isthere(1, 'mic_diam'), 'the discs: their images and their diameters'' file named')
+        do imic = 2,3
+            call assert_true(proj%os_mic%isthere(imic, 'mic_ndiam'), 'no component and carbon: picked')
+            if( proj%os_mic%isthere(imic, 'mic_ndiam') )then
+                call assert_int(0, proj%os_mic%get_int(imic, 'mic_ndiam'), 'no component and carbon: no diameter')
+            endif
+        enddo
+        call assert_true(proj%os_mic%isthere(2, 'mic_den') .and. .not. proj%os_mic%isthere(2, 'mic_diam'),&
+            &'no component: the images named, no diameters'' file')
+        call assert_true(.not. proj%os_mic%isthere(3, 'mic_den') .and. .not. proj%os_mic%isthere(3, 'mic_bin'),&
+            &'rejected for carbon: no image named, for none was written')
+        call assert_true(file_exists(proj%os_mic%get_str(2, 'mic_den')), 'the images named exist')
+        call assert_true(.not. file_exists(filepath(outdir, append2basename(string(trim(NAMES(3))//'_intg.mrc'),&
+            &DEN_SUFFIX))), 'those of the carbon were not written')
+        call assert_true(proj%os_mic%get_state(4) == 0 .and. .not. proj%os_mic%isthere(4, 'mic_ndiam'),&
+            &'an empty micrograph: state 0, not picked')
+        call proj%write(project_path)
+        ! the same rows as a project written before mic_ndiam holds them: the images named whenever a micrograph was not
+        ! empty, carbon or not
+        allocate(proj_old)
+        call proj_old%read(project_path)
+        do imic = 1, NMICS - 1
+            call proj_old%os_mic%delete_entry(imic, 'mic_ndiam')
+        enddo
+        call proj_old%os_mic%set(3, 'mic_den', filepath(outdir, append2basename(string(trim(NAMES(3))//'_intg.mrc'),&
+            &DEN_SUFFIX)))
+        call proj_old%os_mic%set(3, 'mic_bin', filepath(outdir, append2basename(string(trim(NAMES(3))//'_intg.mrc'),&
+            &BIN_SUFFIX)))
+        call proj_old%update_projinfo(filepath(fixture_root, 'first_picks_old.simple'))
+        call proj_old%write(filepath(fixture_root, 'first_picks_old.simple'))
+        ! p03 takes the rows as picked, in either form: without their micrographs it could not pick them again
+        do imic = 1, NMICS
+            call del_file(trim(NAMES(imic))//'_intg.mrc')
+        enddo
+        call take_first_picks(proj, 'as written')
+        call take_first_picks(proj_old, 'written before mic_ndiam')
+        call proj_old%kill
+        call proj%kill
+        call leave_fixture(cwd_saved, fixture_root, nfail0)
+    end subroutine test_first_picks_handed_on
+
+    ! p03's pick of the project of test_first_picks_handed_on, whose micrographs are gone: the one with picks is kept
+    ! without the keys of the hand-off, and each line of its box file is a pick of its diameters' file, on the common
+    ! box, the centre kept, with the diameter of the file; the others go
+    subroutine take_first_picks( proj, what )
+        use simple_segdiam_bin_picker, only: segdiam_bin_picker
+        class(sp_project), intent(inout) :: proj
+        character(len=*),  intent(in)    :: what
+        class(segdiam_bin_picker), allocatable :: picker
+        real,                      allocatable :: first(:,:), kept(:,:)
+        type(string) :: boxfile_path
+        integer      :: i, j, nfound
+        allocate(picker)
+        call read_boxfile(proj%os_mic%get_str(1, 'mic_diam'), first)
+        call picker%new()
+        call picker%pick(proj, 'black', proj%os_mic%get_noris())
+        call assert_int(1, proj%os_mic%get_noris(), what//': the micrograph with picks is kept, the others go')
+        if( proj%os_mic%get_noris() == 1 )then
+            call assert_true(proj%os_mic%get_int(1, 'nptcls') > 0, what//': with its picks')
+            call assert_true(.not. proj%os_mic%isthere(1, 'mic_ndiam') .and. .not. proj%os_mic%isthere(1, 'mic_den')&
+                &.and. .not. proj%os_mic%isthere(1, 'mic_bin') .and. .not. proj%os_mic%isthere(1, 'mic_diam'),&
+                &what//': the keys of the hand-off are taken out of its row')
+            boxfile_path = proj%os_mic%get_str(1, 'boxfile')
+            call assert_true(file_exists(boxfile_path), what//': its box file exists')
+            if( file_exists(boxfile_path) )then
+                call read_boxfile(boxfile_path, kept)
+                call assert_int(proj%os_mic%get_int(1, 'nptcls'), size(kept,2), what//': a line a pick')
+                nfound = 0
+                do j = 1,size(kept,2)
+                    if( nint(kept(3,j)) /= picker%get_box() ) cycle
+                    do i = 1,size(first,2)
+                        if( any(nint(kept(1:2,j)) + nint(kept(3,j)) / 2 /= nint(first(1:2,i)) + nint(first(3,i)) / 2) ) cycle
+                        if( kept(5,j) == first(5,i) ) nfound = nfound + 1
+                    enddo
+                enddo
+                call assert_int(size(kept,2), nfound, what//': each line a pick of the diameters'' file, on the common box')
+                call del_file(boxfile_path)
+            endif
+        endif
+        call picker%kill
+    end subroutine take_first_picks
+
+    ! mini_stream's picks (segdiampick_mics) are a selection of the first pass's: each line of its box file is a pick of
+    ! the preprocessing's diameters' file of the same micrograph, with the diameter that file holds. Sixteen dark discs
+    ! of 60 to 150 A on 810^2 pixels of 1.3 A, which the segmentation takes at 3.99 A
+    subroutine test_mini_stream_selection()
+        use simple_mini_stream_utils, only: segdiampick_preprocess, segdiampick_mics
+        character(len=*),  parameter   :: MICNAME = 'mini_discs_intg.mrc'
+        integer,           parameter   :: BOX = 810, NDISCS = 16
+        real,              parameter   :: SMPD = 1.3
+        class(sp_project), allocatable :: proj, proj_first
+        type(image)  :: mic
+        type(string) :: cwd_saved, fixture_root, outdir
+        real, allocatable :: centres(:,:), diams(:), first(:,:), kept(:,:)
+        real    :: mskdiam
+        integer :: nfail0, i, j, box_in_pix, mic_to, nfound
+        allocate(proj, proj_first)
+        write(*,'(A)') 'test_mini_stream_selection'
+        nfail0 = tests_failed
+        call enter_fixture('test_mini_selection', cwd_saved, fixture_root)
+        allocate(centres(2,NDISCS), diams(NDISCS))
+        do i = 1,NDISCS
+            centres(:,i) = real([100 + 200 * mod(i - 1, 4), 100 + 200 * ((i - 1) / 4)])
+            diams(i)     = 60. + 6. * real(i - 1)
+        enddo
+        call set_fixed_seed(20270141)
+        call plant_discs(mic, BOX, SMPD, 0.2, 1., centres, diams)
+        call mic%write(string(MICNAME), 1, del_if_exists=.true.)
+        call mic%kill
+        call one_micrograph(proj, 'mini.simple')
+        call one_micrograph(proj_first, 'mini_first.simple')
+        outdir = fixture_root
+        call segdiampick_preprocess(proj_first, 'black', outdir, 1, 1)
+        call assert_true(proj_first%os_mic%isthere(1, 'mic_diam'), 'the first pass picks the discs')
+        mic_to = 1
+        call segdiampick_mics(proj, 'black', mic_to, 0., box_in_pix, mskdiam)
+        call assert_true(proj%os_mic%isthere(1, 'boxfile'), 'mini_stream keeps picks')
+        if( proj%os_mic%isthere(1, 'boxfile') .and. proj_first%os_mic%isthere(1, 'mic_diam') )then
+            call read_boxfile(proj_first%os_mic%get_str(1, 'mic_diam'), first)
+            call read_boxfile(proj%os_mic%get_str(1, 'boxfile'), kept)
+            nfound = 0
+            do j = 1,size(kept,2)
+                do i = 1,size(first,2)
+                    if( any(nint(kept(1:2,j)) + nint(kept(3,j)) / 2 /= nint(first(1:2,i)) + nint(first(3,i)) / 2) ) cycle
+                    if( kept(5,j) == first(5,i) ) nfound = nfound + 1
+                enddo
+            enddo
+            call assert_int(size(kept,2), nfound, 'each of its picks is one of the first pass, with the diameter of its file')
+        endif
+        call proj%kill
+        call proj_first%kill
+        call leave_fixture(cwd_saved, fixture_root, nfail0)
+
+    contains
+
+        subroutine one_micrograph( p, projname )
+            class(sp_project), intent(inout) :: p
+            character(len=*),  intent(in)    :: projname
+            call p%os_mic%new(1, is_ptcl=.false.)
+            call p%os_mic%set(1, 'intg',    simple_abspath(string(MICNAME)))
+            call p%os_mic%set(1, 'imgkind', 'mic')
+            call p%os_mic%set(1, 'state',   1.0)
+            call p%os_mic%set(1, 'xdim',    real(BOX))
+            call p%os_mic%set(1, 'ydim',    real(BOX))
+            call p%os_mic%set(1, 'smpd',    SMPD)
+            call p%update_projinfo(filepath(fixture_root, projname))
+            call p%write(filepath(fixture_root, projname))
+        end subroutine one_micrograph
+
+    end subroutine test_mini_stream_selection
 
     ! the single-micrograph project a stream pick_extract job receives
     subroutine write_one_micrograph_project( project_path, micrograph_path, box, smpd )

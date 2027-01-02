@@ -13,7 +13,8 @@ correction and the CTF fit), `fplane_grid` (planes of `gen_fplane4rec`) and the 
 field and imaging (`AI_notes/policies/3D/wave_model_policy.md`). It does not prepare particles
 (`strategies/search`, `prepimg4align*`), reconstruct (`volume/`), model the CTF (`ctf/`) or score
 (`pftc/`, `cftc/`). `src/main/image_processing` holds procedures on images (arrays, stack-file loops,
-micrograph and segmentation helpers): no type, reads a project, never writes one; these rules apply.
+micrograph and segmentation helpers) and three classes of picking (`cascade_filter`, `carbon_flags`,
+`ice_flags`); it reads a project, never writes one; these rules apply.
 Details and the memo table: `references/fourier-and-memos.md`.
 
 ## Rules

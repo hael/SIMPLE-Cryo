@@ -149,7 +149,8 @@ contains
         call set_proj%read_segment('mic', job_dir//'/00001.simple')
         call assert_int(4, set_proj%os_mic%get_noris(), 'the set holds the accepted micrographs')
         if( set_proj%os_mic%get_noris() == 4 )then
-            call assert_false(set_proj%os_mic%isthere(1, 'mic_den'), 'without the picking preprocessing outputs')
+            call assert_false(set_proj%os_mic%isthere(1, 'mic_den') .or. set_proj%os_mic%isthere(1, 'mic_ndiam'),&
+                &'without the picking preprocessing outputs')
             call assert_true(set_proj%os_mic%isthere(1, 'intg'),     'with the rest of their fields')
         endif
         call set_proj%kill
@@ -585,10 +586,11 @@ contains
         do imic = 1,STREAM_NMOVS_SET
             stem = cwd//'/'//UPSTREAM//'/mic_'//int2str(id)//'_'//int2str(imic)
             call proj%os_mic%set_state(imic, states(imic))
-            call proj%os_mic%set(imic, 'intg',    stem//'_intg.mrc')
-            call proj%os_mic%set(imic, 'mic_den', stem//'_den.mrc')
-            call proj%os_mic%set(imic, 'imgkind', 'mic')
-            call proj%os_mic%set(imic, 'smpd',    SMPD)
+            call proj%os_mic%set(imic, 'intg',      stem//'_intg.mrc')
+            call proj%os_mic%set(imic, 'mic_den',   stem//'_den.mrc')
+            call proj%os_mic%set(imic, 'mic_ndiam', 3)
+            call proj%os_mic%set(imic, 'imgkind',   'mic')
+            call proj%os_mic%set(imic, 'smpd',      SMPD)
         enddo
         call proj%update_projinfo(fname)
         call proj%write(fname)

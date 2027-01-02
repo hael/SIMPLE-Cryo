@@ -17,7 +17,6 @@ type :: pickref_bank
     integer              :: box      = 0   ! their box at smpd (pixels)
     integer              :: nrefs    = 0
     real,    allocatable :: refs(:,:)      ! (box*box, nrefs): each at smpd, zero mean and unit variance, flattened
-    real,    allocatable :: ref_sums(:)    ! the sum of each column of refs
     logical, allocatable :: valid(:)       ! .false. for a reference without variance
     real(dp)             :: rt_new = 0._dp ! wall seconds of new, until a record takes them
     logical              :: exists = .false.
@@ -29,9 +28,9 @@ type :: pickref_bank
     procedure :: get_box_raw
     procedure :: get_box
     procedure :: get_nrefs
-    procedure :: get_ref_sums
     procedure :: get_valid
     procedure :: is_made
+    procedure :: bytes
     procedure :: take_seconds
     procedure :: kill
 end type pickref_bank
@@ -66,7 +65,7 @@ contains
         self%box_raw  = ldim(1)
         self%box      = round2even(real(self%box_raw) * (self%smpd_raw / self%smpd))
         self%nrefs    = size(imgs)
-        allocate(self%refs(self%box*self%box,self%nrefs), self%ref_sums(self%nrefs), self%valid(self%nrefs))
+        allocate(self%refs(self%box*self%box,self%nrefs), self%valid(self%nrefs))
         nthr = 1
         !$ nthr = omp_get_max_threads()
         call alloc_imgarr(nthr, ldim, imgs(1)%get_smpd(), ref_ft)
@@ -86,7 +85,6 @@ contains
             do j = 1,self%box
                 self%refs((j-1)*self%box+1:j*self%box,iref) = rmat(1:self%box,j,1)
             enddo
-            self%ref_sums(iref) = sum(self%refs(:,iref))
         end do
         !$omp end parallel do
         call dealloc_imgarr(ref_ft)
@@ -129,12 +127,6 @@ contains
         get_nrefs = self%nrefs
     end function get_nrefs
 
-    function get_ref_sums( self ) result( ref_sums )
-        class(pickref_bank), intent(in) :: self
-        real, allocatable :: ref_sums(:)
-        ref_sums = self%ref_sums
-    end function get_ref_sums
-
     function get_valid( self ) result( valid )
         class(pickref_bank), intent(in) :: self
         logical, allocatable :: valid(:)
@@ -145,6 +137,16 @@ contains
         class(pickref_bank), intent(in) :: self
         is_made = self%exists
     end function is_made
+
+    ! the bytes of the arrays the bank holds
+    function bytes( self ) result( nbytes )
+        use, intrinsic :: iso_fortran_env, only: int64
+        class(pickref_bank), intent(in) :: self
+        integer(int64) :: nbytes
+        nbytes = 0_int64
+        if( allocated(self%refs)     ) nbytes = nbytes + storage_size(self%refs,     int64) / 8 * size(self%refs,     kind=int64)
+        if( allocated(self%valid)    ) nbytes = nbytes + storage_size(self%valid,    int64) / 8 * size(self%valid,    kind=int64)
+    end function bytes
 
     ! the wall seconds of new for the record of the micrograph it was made for; 0 for every later one
     subroutine take_seconds( self, seconds )
@@ -157,7 +159,6 @@ contains
     subroutine kill( self )
         class(pickref_bank), intent(inout) :: self
         if( allocated(self%refs)     ) deallocate(self%refs)
-        if( allocated(self%ref_sums) ) deallocate(self%ref_sums)
         if( allocated(self%valid)    ) deallocate(self%valid)
         self%smpd_raw = 0.
         self%smpd     = 0.

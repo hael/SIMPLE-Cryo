@@ -278,16 +278,21 @@ class Benchmark(unittest.TestCase):
 
     def test_picks(self):
         """The records of picking and extraction in long form: a row for every timing of every record, by family,
-        partition file and order, with the share accounted for beside it; the sections after the timings (the
-        thread-seconds) are not rows. Refused: a folder without such a record, a file without one, a time that is
-        negative or not a number, a record without a total, the partition, the timings or its micrograph, one of
-        another family, and one whose partition is not its file's."""
+        partition file and order, with the share accounted for and the picker's lines of its state's lifetimes beside
+        it (blank in extraction's records and in those written before the lines); the sections after the timings
+        (the thread-seconds) are not rows. A partition file's number may carry leading zeros. Refused: a folder
+        without such a record, a file without one, a time that is negative or not a number, a record without a
+        total, the partition, the timings or its micrograph, one of another family, one whose partition is not its
+        file's, and lifetime lines that are not whole numbers in their form."""
         with self.assertRaises(ValueError):
             list(bench.pick_rows(self.folder))
         threads = 'THREAD-SECONDS (summed over threads; not wall time)'
-        for name in ('a.mrc', 'b.mrc'):
-            record(self.folder, 'SEGPICK', {'micrograph': name}, {'reading': 1, 'cascade ICM': 2})
-        record(self.folder, 'PICK', {'micrograph': 'a.mrc'}, {'coarse ice': 3}, threads=4, steps=threads)
+        held = {'geometry builds': '1 of 2', 'bytes held': 'process 0 geometry 7 micrograph 123456789012'}
+        record(self.folder, 'SEGPICK', {'micrograph': 'a.mrc', **held}, {'reading': 1, 'cascade ICM': 2})
+        record(self.folder, 'SEGPICK', {'micrograph': 'b.mrc'}, {'reading': 1, 'cascade ICM': 2})
+        record(self.folder, 'PICK', {'micrograph': 'a.mrc', 'geometry builds': '3 of 5',
+               'bytes held': 'process 11 geometry 0 micrograph 13'}, {'coarse ice': 3}, threads=4, steps=threads)
+        (self.folder / 'PICK_BENCH_PART1.txt').rename(self.folder / 'PICK_BENCH_PART00001.txt')
         record(self.folder, 'EXTRACT', {'micrograph': 'a.mrc'}, {'stack writing': 5}, steps=threads)
         rows = list(bench.pick_rows(self.folder))
         self.assertEqual([(r['family'], r['record'], r['micrograph'], r['step'], r['seconds']) for r in rows],
@@ -297,17 +302,27 @@ class Benchmark(unittest.TestCase):
                           ('PICK', 1, 'a.mrc', 'total time', 100.), ('PICK', 1, 'a.mrc', 'coarse ice', 3.),
                           ('EXTRACT', 1, 'a.mrc', 'total time', 100.), ('EXTRACT', 1, 'a.mrc', 'stack writing', 5.)])
         self.assertEqual({(r['part'], r['threads'], r['accounted_pct']) for r in rows}, {(1, '1', 99.), (1, '4', 99.)})
+        cells = ('geometry_builds', 'micrographs_picked', 'bytes_process', 'bytes_geometry', 'bytes_micrograph')
+        self.assertEqual({(r['family'], r['micrograph']) + tuple(r[c] for c in cells) for r in rows},
+                         {('SEGPICK', 'a.mrc', 1, 2, 0, 7, 123456789012), ('SEGPICK', 'b.mrc', '', '', '', '', ''),
+                          ('PICK', 'a.mrc', 3, 5, 11, 0, 13), ('EXTRACT', 'a.mrc', '', '', '', '', '')})
         path = self.folder / 'SEGPICK_BENCH_PART1.txt'
         text = path.read_text()
         for field, change in [('reading : 1', 'reading : -1'), ('cascade ICM : 2', 'cascade ICM : nan'),
                               ('total time', 'no total'), ('record partition', 'no partition'),
                               ('*** TIMINGS', '*** NO TIMINGS'), ('family : SEGPICK', 'family : PICK'),
                               ('record partition : 1', 'record partition : 2'), ('segpick micrograph', 'segpick no'),
+                              ('builds : 1 of 2', 'builds : 1 or 2'), ('builds : 1 of 2', 'builds : -1 of 2'),
+                              ('geometry 7 micrograph', 'geometry 7.5 micrograph'), ('process 0 ', 'process '),
                               (text, '')]:
             with self.subTest(field=field[:40]):
                 path.write_text(text.replace(field, change, 1))
                 with self.assertRaises(ValueError):
                     list(bench.pick_rows(self.folder))
+        path.write_text(text)
+        (self.folder / 'PICK_BENCH_PART00001.txt').rename(self.folder / 'PICK_BENCH_PART00002.txt')
+        with self.assertRaises(ValueError):
+            list(bench.pick_rows(self.folder))
 
 
 class Products(unittest.TestCase):

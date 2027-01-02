@@ -210,6 +210,10 @@ TRAFFIC = (
 
 # The records of picking and extraction, one a micrograph: segmentation, reference picking and extraction
 PICK_FAMILIES = ('SEGPICK', 'PICK', 'EXTRACT')
+# What a picker's record says of its state's lifetimes: the builds of the state of a micrograph's geometry against
+# the micrographs picked, and the bytes held by what lasts the process, a geometry and a micrograph. The cells are
+# blank for extraction and for records written before these lines.
+LIFETIMES = ('process', 'geometry', 'micrograph')
 
 
 def pick_records(folder):
@@ -228,7 +232,8 @@ def pick_records(folder):
                 part = re.search(r'^record partition\s+: (\d+)\s*$', header, re.M)
                 if not sep or not part or not re.search(r'^record family\s+: ' + family + r'\s*$', header, re.M):
                     raise ValueError('expected the family, the partition and the timings in ' + str(path))
-                if path.name != '{}_BENCH_PART{}.txt'.format(family, int(part.group(1))):
+                named = re.fullmatch(family + r'_BENCH_PART(\d+)\.txt', path.name)
+                if not named or int(named.group(1)) != int(part.group(1)):
                     raise ValueError('a record of partition {} in {}'.format(part.group(1), path))
                 context = fields(header, family)
                 if not context.get('micrograph'):
@@ -241,17 +246,35 @@ def pick_records(folder):
         raise ValueError('no record of picking or extraction')
 
 
+def lifetime_cells(context):
+    """A picker's lines of its state's lifetimes as cells: 'geometry builds : B of M' and
+    'bytes held : process P geometry G micrograph N', all integers; blank where the record has no such line."""
+    cells = dict(geometry_builds='', micrographs_picked='', **{'bytes_' + name: '' for name in LIFETIMES})
+    if 'geometry builds' in context:
+        builds = re.fullmatch(r'(\d+) of (\d+)', context['geometry builds'])
+        if not builds:
+            raise ValueError('malformed geometry builds: ' + context['geometry builds'])
+        cells.update(geometry_builds=int(builds.group(1)), micrographs_picked=int(builds.group(2)))
+    if 'bytes held' in context:
+        held = re.fullmatch(' '.join(name + r' (\d+)' for name in LIFETIMES), context['bytes held'])
+        if not held:
+            raise ValueError('malformed bytes held: ' + context['bytes held'])
+        cells.update({'bytes_' + name: int(n) for name, n in zip(LIFETIMES, held.groups())})
+    return cells
+
+
 def pick_rows(folder):
     """The records in long form: a row for each step of a record and one for its total, with the share of the
-    total that the steps account for."""
+    total that the steps account for, and the record's lines of its state's lifetimes."""
     count = {}
     for family, part, context, times in pick_records(folder):
         count[family] = count.get(family, 0) + 1
         accounted = times.pop('% accounted for', '')
+        cells = lifetime_cells(context)
         for step, seconds in times.items():
             yield dict(bench=str(folder), family=family, part=part, record=count[family],
                        micrograph=context['micrograph'], threads=context['threads'], step=step,
-                       seconds=seconds, accounted_pct=accounted)
+                       seconds=seconds, accounted_pct=accounted, **cells)
 
 
 def cpu_seconds(text):

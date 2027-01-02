@@ -665,20 +665,16 @@ contains
         integer, optional, intent(in)    :: patch_size, search_radius
         real,    optional, intent(in)    :: sdev_noise
         logical, optional, intent(in)    :: gaussian_patch
-        real,    allocatable :: rmat_pad(:,:), patch_means(:,:), patch_weights(:,:), rmat_filt(:,:)
+        real,    allocatable :: patch_weights(:,:), xpad(:,:), pmeans(:,:), dsq(:,:), wsum(:,:), wacc(:,:)
         integer, parameter   :: DEFAULT_PATCH_SIZE    = 3  ! current default
         integer, parameter   :: DEFAULT_SEARCH_RADIUS = 10 ! current default, gives a 21x21 search box
-        real,    parameter   :: DEFAULT_WEIGHT_THRESH = 1.e-3
-        real,    parameter   :: MEAN_GATE_NSIGMA      = 3.
-        real    :: sigma, h, h_sq, mmsk, min_weight, mean_gate, noise_bias
-        real    :: patch_sigma, patch_weight_sum, patch_weight_sq_sum
-        integer :: i, j, m, n, ii, jj, pad, patch_rad, patch_sz, search_rad, npatch
+        real    :: sigma, mmsk, patch_sigma
+        integer :: i, j, nx, ny, pad, patch_rad, patch_sz, search_rad, npatch
         logical :: l_gaussian_patch
         if( self%is_3d() ) THROW_HARD('2D images only; NLmean2D')
         if( self%ft )      THROW_HARD('Real space only;NLmean2D')
         patch_sz  = DEFAULT_PATCH_SIZE
         search_rad = DEFAULT_SEARCH_RADIUS
-        min_weight = DEFAULT_WEIGHT_THRESH
         l_gaussian_patch = .false.
         if( present(patch_size) )      patch_sz   = patch_size
         if( present(search_radius) )   search_rad = search_radius
@@ -703,8 +699,6 @@ contains
             ! bandwidth remains comparable when Gaussian weighting is enabled.
             patch_weights = patch_weights * real(npatch) / sum(patch_weights)
         endif
-        patch_weight_sum    = sum(patch_weights)
-        patch_weight_sq_sum = sum(patch_weights**2.)
         mmsk      = real(minval(self%ldim(1:2))) / 2. - real(patch_sz)
         if( present(msk) ) mmsk = msk
         if( present(sdev_noise) )then
@@ -717,32 +711,105 @@ contains
             sigma = self%noisesdev(mmsk) ! estimation of noise
         endif
         if( sigma <= SMALL ) return
-        pad       = search_rad + patch_rad
-        h         = 4.*sigma
-        h_sq      = h**2.
-        ! The weighted-mean variance depends on sum(w**2); for uniform weights
-        ! this reduces to the original sigma*sqrt(2/npatch) expression.
-        mean_gate = MEAN_GATE_NSIGMA * sqrt(2.0 * patch_weight_sq_sum) * sigma / patch_weight_sum
-        noise_bias = 2. * sigma**2. * patch_weight_sum
-        allocate(rmat_pad(1-pad:self%ldim(1)+pad,1-pad:self%ldim(2)+pad))
-        allocate(patch_means(1-search_rad:self%ldim(1)+search_rad,1-search_rad:self%ldim(2)+search_rad))
-        do n = 1-pad,self%ldim(2)+pad
-            jj = reflect_ind(n, self%ldim(2))
-            do m = 1-pad,self%ldim(1)+pad
-                ii = reflect_ind(m, self%ldim(1))
-                rmat_pad(m,n) = self%rmat(ii,jj,1)
+        nx  = self%ldim(1)
+        ny  = self%ldim(2)
+        pad = search_rad + patch_rad
+        allocate(xpad(1-pad:nx+pad,1-pad:ny+pad), pmeans(1-search_rad:nx+search_rad,1-search_rad:ny+search_rad),&
+            &dsq(1-patch_rad:nx+patch_rad,1-patch_rad:ny+patch_rad), wsum(nx,ny), wacc(nx,ny))
+        call nlmean2D_kernel(nx, ny, patch_rad, search_rad, patch_weights, sigma, self%rmat(:nx,:ny,1), xpad, pmeans,&
+            &dsq, wsum, wacc)
+    end subroutine NLmean2D
+
+    ! Non-local means of x (nx x ny) with patches weighted by pweights in a window of search_rad: for each offset, in one
+    ! order, passes over the image (squared differences, their patch sums, the gated weights, the two sums); a thread
+    ! takes whole rows, so a pixel does not depend on the team. The arrays after x are the caller's work
+    module subroutine nlmean2D_kernel( nx, ny, patch_rad, search_rad, pweights, sigma, x, xpad, pmeans, dsq, wsum,&
+        &wacc )
+        integer, intent(in)    :: nx, ny, patch_rad, search_rad
+        real,    intent(in)    :: pweights(-patch_rad:patch_rad,-patch_rad:patch_rad)
+        real,    intent(in)    :: sigma                    ! the noise's standard deviation; at most SMALL leaves x as it is
+        real,    intent(inout) :: x(:,:)                   ! (nx, ny)
+        real,    intent(out)   :: xpad(1-patch_rad-search_rad:nx+patch_rad+search_rad,&
+                                       &1-patch_rad-search_rad:ny+patch_rad+search_rad) ! x, its margin reflected
+        real,    intent(out)   :: pmeans(1-search_rad:nx+search_rad,1-search_rad:ny+search_rad) ! the patches' means
+        real,    intent(out)   :: dsq(1-patch_rad:nx+patch_rad,1-patch_rad:ny+patch_rad) ! an offset's differences
+        real,    intent(out)   :: wsum(nx,ny), wacc(nx,ny) ! the weights and the weighted values summed
+        real, parameter   :: H_NSIGMA = 4., MEAN_GATE_NSIGMA = 3., MIN_WEIGHT = 1.e-3
+        real, allocatable :: ssd(:,:) ! (nx, team): a thread's row of patch distances
+        real    :: pw_sum, h_sq, mean_gate, noise_bias, w
+        integer :: pad, nthr, ithr, m, n, i, j, a, b
+        if( sigma <= SMALL ) return
+        pad    = search_rad + patch_rad
+        pw_sum = sum(pweights)
+        h_sq   = (H_NSIGMA * sigma)**2
+        ! the difference of two weighted patch means has the variance 2*sigma**2*sum(w**2)/sum(w)**2
+        mean_gate  = MEAN_GATE_NSIGMA * sqrt(2.0 * sum(pweights**2)) * sigma / pw_sum
+        noise_bias = 2. * sigma**2 * pw_sum
+        nthr = 1
+        !$ nthr = omp_get_max_threads()
+        allocate(ssd(nx,nthr))
+        !$omp parallel default(shared) private(ithr,m,n,i,j,a,b,w) proc_bind(close)
+        ithr = 1
+        !$ ithr = omp_get_thread_num() + 1
+        !$omp do schedule(static)
+        do n = 1-pad,ny+pad
+            do m = 1-pad,nx+pad
+                xpad(m,n) = x(reflect_ind(m, nx), reflect_ind(n, ny))
             enddo
         enddo
-        do n = 1-search_rad,self%ldim(2)+search_rad
-            do m = 1-search_rad,self%ldim(1)+search_rad
-                patch_means(m,n) = sum(patch_weights * &
-                    &rmat_pad(m-patch_rad:m+patch_rad,n-patch_rad:n+patch_rad)) / patch_weight_sum
+        !$omp end do
+        !$omp do schedule(static)
+        do n = 1-search_rad,ny+search_rad
+            pmeans(:,n) = 0.
+            do b = -patch_rad,patch_rad
+                do a = -patch_rad,patch_rad
+                    pmeans(:,n) = pmeans(:,n) + pweights(a,b) * xpad(1-search_rad+a:nx+search_rad+a,n+b)
+                enddo
+            enddo
+            pmeans(:,n) = pmeans(:,n) / pw_sum
+        enddo
+        !$omp end do
+        !$omp do schedule(static)
+        do n = 1,ny
+            wsum(:,n) = 0.
+            wacc(:,n) = 0.
+        enddo
+        !$omp end do
+        do j = -search_rad,search_rad
+            do i = -search_rad,search_rad
+                !$omp do schedule(static)
+                do n = 1-patch_rad,ny+patch_rad
+                    dsq(:,n) = (xpad(1-patch_rad:nx+patch_rad,n) - xpad(1-patch_rad+i:nx+patch_rad+i,n+j))**2
+                enddo
+                !$omp end do
+                !$omp do schedule(static)
+                do n = 1,ny
+                    ssd(:,ithr) = 0.
+                    do b = -patch_rad,patch_rad
+                        do a = -patch_rad,patch_rad
+                            ssd(:,ithr) = ssd(:,ithr) + pweights(a,b) * dsq(1+a:nx+a,n+b)
+                        enddo
+                    enddo
+                    do m = 1,nx
+                        w = exp(-max(ssd(m,ithr) - noise_bias, 0.) / h_sq)
+                        w = merge(w, 0., w >= MIN_WEIGHT)
+                        w = merge(w, 0., abs(pmeans(m,n) - pmeans(m+i,n+j)) <= mean_gate)
+                        wsum(m,n) = wsum(m,n) + w
+                        wacc(m,n) = wacc(m,n) + w * xpad(m+i,n+j)
+                    enddo
+                enddo
+                !$omp end do
             enddo
         enddo
-        rmat_filt = self%rmat(:self%ldim(1),:self%ldim(2),1)
-        call nlmean2D_kernel(self%ldim(1), self%ldim(2), patch_rad, search_rad, rmat_pad, patch_means, patch_weights,&
-            &h_sq, mean_gate, noise_bias, min_weight, rmat_filt)
-        self%rmat(:self%ldim(1),:self%ldim(2),1) = rmat_filt
+        !$omp do schedule(static)
+        do n = 1,ny
+            do m = 1,nx
+                if( wsum(m,n) > 1.e-7 ) x(m,n) = wacc(m,n) / wsum(m,n)
+            enddo
+        enddo
+        !$omp end do
+        !$omp end parallel
+
     contains
 
         pure integer function reflect_ind( ind, n ) result( rind )
@@ -761,47 +828,6 @@ contains
             enddo
         end function reflect_ind
 
-    end subroutine NLmean2D
-
-    ! Non-local means of xfilt, held with its reflected margin xpad and its patches' means pmeans: each pixel's own
-    ! loop over its search window behind the two gates, exp skipped where the weight cannot reach min_weight; a
-    ! pixel's sums do not depend on the team
-    module subroutine nlmean2D_kernel( nx, ny, patch_rad, search_rad, xpad, pmeans, pweights, h_sq, mean_gate,&
-        &noise_bias, min_weight, xfilt )
-        integer, intent(in)    :: nx, ny, patch_rad, search_rad
-        real,    intent(in)    :: xpad(1-patch_rad-search_rad:nx+patch_rad+search_rad,&
-                                       &1-patch_rad-search_rad:ny+patch_rad+search_rad)
-        real,    intent(in)    :: pmeans(1-search_rad:nx+search_rad,1-search_rad:ny+search_rad)
-        real,    intent(in)    :: pweights(-patch_rad:patch_rad,-patch_rad:patch_rad)
-        real,    intent(in)    :: h_sq, mean_gate, noise_bias, min_weight
-        real,    intent(inout) :: xfilt(nx,ny)
-        real    :: z, avg, ref_mean, dist, w
-        integer :: m, n, i, j, ii, jj
-        !$omp parallel do schedule(static) default(shared) private(m,n,i,j,ii,jj,z,avg,ref_mean,dist,w)&
-        !$omp proc_bind(close) collapse(2)
-        do n = 1,ny
-            do m = 1,nx
-                ref_mean = pmeans(m,n)
-                z   = 0.
-                avg = 0.
-                do j = -search_rad,search_rad
-                    jj = n + j
-                    do i = -search_rad,search_rad
-                        ii = m + i
-                        if( abs(ref_mean - pmeans(ii,jj)) > mean_gate ) cycle
-                        dist = max(sum(pweights * &
-                            &(xpad(m-patch_rad:m+patch_rad,n-patch_rad:n+patch_rad) - &
-                            &xpad(ii-patch_rad:ii+patch_rad,jj-patch_rad:jj+patch_rad))**2.) - noise_bias, 0.)
-                        w = exp(-dist / h_sq)
-                        if( w < min_weight ) cycle
-                        z   = z + w
-                        avg = avg + w * xpad(ii,jj)
-                    enddo
-                enddo
-                if( z > 0.0000001 ) xfilt(m,n) = avg / z
-            enddo
-        enddo
-        !$omp end parallel do
     end subroutine nlmean2D_kernel
 
     ! The median of the (2*winsz+1)**2 window around every pixel of x, x taken as periodic; win(:,ithr) holds a

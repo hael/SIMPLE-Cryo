@@ -1,13 +1,16 @@
-!@descr: planted micrographs for the pickers' tests and the plain definitions of the segmentation cascade's kernels
+!@descr: planted micrographs for the pickers' tests and the plain definitions of their kernels and of reference picking's score
 module simple_test_pick_fixture
 use simple_defs,               only: dp
 use simple_image,              only: image
 use simple_test_image_fixture, only: draw_square
 implicit none
 private
-public :: make_asymmetric_reference, plant_copies, plant_discs, count_matches
+public :: make_asymmetric_reference, plant_copies, plant_discs, plant_carbon, count_matches
 public :: nlmean2D_definition, icm2D_definition, median2D_definition, denoise_definition
 public :: erode_definition, distance_filter_definition, ramp_definition
+public :: pickref_score_definition, pickref_score_tiles
+
+integer, parameter :: SCORE_TILE = 64 ! pixels a tile holds in the single-precision form of the score
 
 contains
 
@@ -69,6 +72,29 @@ contains
         call mic%set_rmat(rmat, .false.)
     end subroutine plant_discs
 
+    ! Carbon over a micrograph of box x box pixels of 4 A, box a multiple of 64: noise band-limited to 8 A of deviation
+    ! 0.5 in blocks of 64 pixels, four times as rough but in the four corner blocks, two opposite ones as drawn and the
+    ! other two twice as rough. The flags take the rough majority and their erosion the corners: over 98 % of the
+    ! micrograph at 768 pixels, less at 512
+    subroutine plant_carbon( mic, box )
+        class(image), intent(inout) :: mic
+        integer,      intent(in)    :: box
+        integer, parameter   :: BLOCK = 64
+        real,    parameter   :: SMPD = 4., SDEV = 0.5
+        real,    allocatable :: rmat(:,:,:)
+        call mic%new([box, box, 1], SMPD, wthreads=.false.)
+        call mic%gauran(0., 1.)
+        call mic%bp(0., 8.)
+        call mic%norm
+        rmat = SDEV * mic%get_rmat()
+        rmat(:box,:box,1) = 4. * rmat(:box,:box,1)
+        rmat(:BLOCK,:BLOCK,1)                   = rmat(:BLOCK,:BLOCK,1) / 4.
+        rmat(box-BLOCK+1:box,box-BLOCK+1:box,1) = rmat(box-BLOCK+1:box,box-BLOCK+1:box,1) / 4.
+        rmat(box-BLOCK+1:box,:BLOCK,1)          = rmat(box-BLOCK+1:box,:BLOCK,1) / 2.
+        rmat(:BLOCK,box-BLOCK+1:box,1)          = rmat(:BLOCK,box-BLOCK+1:box,1) / 2.
+        call mic%set_rmat(rmat, .false.)
+    end subroutine plant_carbon
+
     ! The number of planted points with an observed point within tol, each observed point used once. The planted
     ! points lie more than 2*tol apart, so an observed point is within tol of one planted point at most and taking
     ! the nearest free one gives the largest matching.
@@ -98,35 +124,39 @@ contains
         enddo
     end function count_matches
 
-    ! Non-local means a pixel at a time, the weights summed in double: 3 x 3 patches, a 21 x 21 window, the border
-    ! reflected; a candidate counts with patch means within 3*sqrt(18)*sigma/9 and its weight
-    ! exp(-max(ssd - 18*sigma**2, 0)/(4*sigma)**2) at least 1.e-3; a pixel without weight keeps its value
-    subroutine nlmean2D_definition( x, sigma, xfilt )
-        real, intent(in)  :: x(:,:), sigma
-        real, intent(out) :: xfilt(:,:)
-        integer, parameter :: PR = 1, SR = 10
-        real     :: pm, pmc, ssd, w, h_sq, mean_gate, noise_bias
+    ! Non-local means a pixel at a time, weights summed in double, patches weighted by pweights in a window of radius
+    ! sr, the border reflected: a candidate counts with patch means within 3*sqrt(2*sum(w**2))*sigma/sum(w) and its
+    ! weight exp(-max(wssd - 2*sigma**2*sum(w), 0)/(4*sigma)**2) at least 1.e-3; a pixel without weight keeps its value
+    subroutine nlmean2D_definition( x, sigma, sr, pweights, xfilt )
+        real,    intent(in)  :: x(:,:), sigma
+        integer, intent(in)  :: sr
+        real,    intent(in)  :: pweights(:,:)
+        real,    intent(out) :: xfilt(:,:)
+        real     :: pm, pmc, ssd, w, h_sq, mean_gate, noise_bias, wtot, wsq
         real(dp) :: wsum, xsum
-        integer  :: nx, ny, m, n, i, j, a, b
+        integer  :: nx, ny, pr, m, n, i, j, a, b
         nx         = size(x,1)
         ny         = size(x,2)
+        pr         = (size(pweights,1) - 1) / 2
+        wtot       = sum(pweights)
+        wsq        = sum(pweights**2)
         h_sq       = (4.*sigma)**2
-        mean_gate  = 3. * sqrt(2.0 * 9.) * sigma / 9.
-        noise_bias = 2. * sigma**2 * 9.
+        mean_gate  = 3. * sqrt(2.0 * wsq) * sigma / wtot
+        noise_bias = 2. * sigma**2 * wtot
         do n = 1,ny
             do m = 1,nx
                 pm   = patch_mean(m, n)
                 wsum = 0._dp
                 xsum = 0._dp
-                do j = -SR,SR
+                do j = -sr,sr
                     !GCC$ novector
-                    do i = -SR,SR
+                    do i = -sr,sr
                         pmc = patch_mean(m+i, n+j)
                         if( abs(pm - pmc) > mean_gate ) cycle
                         ssd = 0.
-                        do b = -PR,PR
-                            do a = -PR,PR
-                                ssd = ssd + (refl(m+a, n+b) - refl(m+i+a, n+j+b))**2
+                        do b = -pr,pr
+                            do a = -pr,pr
+                                ssd = ssd + pweights(a+pr+1,b+pr+1) * (refl(m+a, n+b) - refl(m+i+a, n+j+b))**2
                             enddo
                         enddo
                         w = exp(-max(ssd - noise_bias, 0.) / h_sq)
@@ -154,12 +184,12 @@ contains
             integer, intent(in) :: i, j
             integer :: a, b
             patch_mean = 0.
-            do b = -PR,PR
-                do a = -PR,PR
-                    patch_mean = patch_mean + refl(i+a, j+b)
+            do b = -pr,pr
+                do a = -pr,pr
+                    patch_mean = patch_mean + pweights(a+pr+1,b+pr+1) * refl(i+a, j+b)
                 enddo
             enddo
-            patch_mean = patch_mean / 9.
+            patch_mean = patch_mean / wtot
         end function patch_mean
 
         integer function reflect( i, n )
@@ -341,5 +371,79 @@ contains
             enddo
         enddo
     end subroutine ramp_definition
+
+    ! Reference picking's score by its definition, in double precision: the best Pearson correlation of the window of mic
+    ! at corner pos (pixels, base 0) over the references whose variance exceeds TINY, means and variances over the n
+    ! pixels; -1 where the window reaches outside mic, its variance is at most TINY, or no reference has variance
+    real(dp) function pickref_score_definition( mic, refs, pos ) result( score )
+        use simple_defs, only: TINY
+        real,    intent(in) :: mic(:,:)    ! at the references' sampling
+        real,    intent(in) :: refs(:,:,:) ! (box, box, references)
+        integer, intent(in) :: pos(2)
+        real(dp), allocatable :: w(:,:), r(:,:)
+        real(dp) :: n, wvar, rvar
+        integer  :: box, iref
+        score = -1._dp
+        box   = size(refs,1)
+        if( any(pos < 0) ) return
+        if( pos(1) + box > size(mic,1) .or. pos(2) + box > size(mic,2) ) return
+        n    = real(box * box, dp)
+        w    = real(mic(pos(1)+1:pos(1)+box,pos(2)+1:pos(2)+box), dp)
+        w    = w - sum(w) / n
+        wvar = sum(w * w) / n
+        if( wvar <= real(TINY, dp) ) return
+        do iref = 1,size(refs,3)
+            r    = real(refs(:,:,iref), dp)
+            r    = r - sum(r) / n
+            rvar = sum(r * r) / n
+            if( rvar <= real(TINY, dp) ) cycle
+            score = max(score, sum(r * w) / (n * sqrt(rvar * wvar)))
+        enddo
+    end function pickref_score_definition
+
+    ! The same score in single precision, as a kernel of a device forms it: every sum over a window or a reference the
+    ! sum of its tiles' sums, tiles of SCORE_TILE pixels in column order; the mean first, then the deviations from it
+    real function pickref_score_tiles( mic, refs, pos ) result( score )
+        use simple_defs, only: TINY
+        real,    intent(in) :: mic(:,:)
+        real,    intent(in) :: refs(:,:,:)
+        integer, intent(in) :: pos(2)
+        real, allocatable :: w(:), r(:)
+        real    :: n, wvar, rvar
+        integer :: box, iref
+        score = -1.
+        box   = size(refs,1)
+        if( any(pos < 0) ) return
+        if( pos(1) + box > size(mic,1) .or. pos(2) + box > size(mic,2) ) return
+        n    = real(box * box)
+        w    = reshape(mic(pos(1)+1:pos(1)+box,pos(2)+1:pos(2)+box), [box * box])
+        w    = w - tiled_sum(w) / n
+        wvar = tiled_sum(w * w) / n
+        if( wvar <= TINY ) return
+        do iref = 1,size(refs,3)
+            r    = reshape(refs(:,:,iref), [box * box])
+            r    = r - tiled_sum(r) / n
+            rvar = tiled_sum(r * r) / n
+            if( rvar <= TINY ) cycle
+            score = max(score, tiled_sum(r * w) / (n * sqrt(rvar * wvar)))
+        enddo
+
+    contains
+
+        real function tiled_sum( x )
+            real, intent(in) :: x(:)
+            real    :: tile
+            integer :: i, i0
+            tiled_sum = 0.
+            do i0 = 1,size(x),SCORE_TILE
+                tile = 0.
+                do i = i0,min(size(x), i0 + SCORE_TILE - 1)
+                    tile = tile + x(i)
+                enddo
+                tiled_sum = tiled_sum + tile
+            enddo
+        end function tiled_sum
+
+    end function pickref_score_tiles
 
 end module simple_test_pick_fixture

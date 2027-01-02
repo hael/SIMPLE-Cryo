@@ -248,43 +248,65 @@ contains
         t = peak_ts(ind)
     end subroutine refine_peak_thres_sortmeans
 
-    ! keep: the valid points of a grid of the given spacing (pixels) that score above every other valid point within
-    ! radius (pixels) of them, or the same and earlier in column order. A point depends on its neighbours only, so a
-    ! thread takes whole columns and any team gives the same flags
-    subroutine local_max_on_grid( scores, valid, spacing, radius, keep )
-        real,    intent(in)  :: scores(:,:)
-        logical, intent(in)  :: valid(:,:)
-        integer, intent(in)  :: spacing
+    ! keep: the points at pos (pixels, (points, 2), distinct) that score above every other point within radius of them;
+    ! of equal scores the one of the lower row, then the lower column stays. A point's flag depends on no other's, so
+    ! the flags are the same on any team; the neighbours come from square cells at least the radius a side, a point's
+    ! own cell first, where most points that go meet a better one
+    subroutine local_maxima( pos, scores, radius, keep )
+        integer, intent(in)  :: pos(:,:)
+        real,    intent(in)  :: scores(:)
         real,    intent(in)  :: radius
-        logical, intent(out) :: keep(:,:)
+        logical, intent(out) :: keep(:)
+        integer, parameter   :: DX(9) = [0, -1, 1, 0, 0, -1, 1, -1, 1], DY(9) = [0, 0, 0, -1, 1, -1, -1, 1, 1]
+        integer, allocatable :: head(:,:), next(:)
         real    :: p(2)
-        integer :: nx, ny, reach, i, j, ii, jj
-        nx    = size(scores,1)
-        ny    = size(scores,2)
-        reach = ceiling(radius / real(spacing)) ! grid points
-        !$omp parallel do schedule(static) default(shared) private(i,j,ii,jj,p) proc_bind(close)
-        do j = 1,ny
-            do i = 1,nx
-                keep(i,j) = valid(i,j)
-                if( .not. keep(i,j) ) cycle
-                p = real([(i-1)*spacing, (j-1)*spacing])
-                neighbours: do jj = max(1,j-reach),min(ny,j+reach)
-                    do ii = max(1,i-reach),min(nx,i+reach)
-                        if( .not. valid(ii,jj) ) cycle
-                        if( ii == i .and. jj == j ) cycle
-                        if( euclid(p, real([(ii-1)*spacing, (jj-1)*spacing])) > radius ) cycle
-                        if( scores(ii,jj) > scores(i,j) )then
-                            keep(i,j) = .false.
-                        else if( scores(ii,jj) == scores(i,j) .and. (jj < j .or. (jj == j .and. ii < i)) )then
-                            keep(i,j) = .false.
-                        endif
-                        if( .not. keep(i,j) ) exit neighbours
-                    enddo
-                enddo neighbours
+        integer :: n, side, lo(2), ncells(2), c(2), cell(2), i, k, m
+        n = size(scores)
+        if( n == 0 ) return
+        ! cells of at least the radius, and about as many as the points
+        lo     = minval(pos, dim=1)
+        side   = max(ceiling(radius), ceiling(real(maxval(maxval(pos, dim=1) - lo) + 1) / sqrt(real(n))), 1)
+        ncells = (maxval(pos, dim=1) - lo) / side + 1
+        allocate(head(ncells(1),ncells(2)), source=0)
+        allocate(next(n))
+        do i = 1,n
+            c = (pos(i,:) - lo) / side + 1
+            next(i) = head(c(1),c(2))
+            head(c(1),c(2)) = i
+        enddo
+        !$omp parallel do schedule(static) default(shared) private(i,c,cell,p,k,m) proc_bind(close)
+        do i = 1,n
+            keep(i) = .true.
+            c = (pos(i,:) - lo) / side + 1
+            p = real(pos(i,:))
+            do m = 1,9
+                cell = c + [DX(m), DY(m)]
+                if( any(cell < 1) .or. any(cell > ncells) ) cycle
+                k = head(cell(1),cell(2))
+                do while( k > 0 .and. keep(i) )
+                    if( outranks(k, i) ) keep(i) = euclid(p, real(pos(k,:))) > radius
+                    k = next(k)
+                enddo
+                if( .not. keep(i) ) exit
             enddo
         enddo
         !$omp end parallel do
-    end subroutine local_max_on_grid
+
+    contains
+
+        ! point a scores higher than point b, or the same on a lower row, or on the same row at a lower column
+        pure logical function outranks( a, b )
+            integer, intent(in) :: a, b
+            outranks = scores(a) > scores(b)
+            if( scores(a) /= scores(b) ) return
+            if( pos(a,2) == pos(b,2) )then
+                outranks = pos(a,1) < pos(b,1)
+            else
+                outranks = pos(a,2) < pos(b,2)
+            endif
+        end function outranks
+
+    end subroutine local_maxima
 
     ! classic Sobel edge detection routine
     subroutine sobel( img_in, thresh )

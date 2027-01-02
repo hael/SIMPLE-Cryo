@@ -17,7 +17,8 @@ At `69ad2e5a0`. Each item was read in the source; none was run.
   1000 (`ninipick`, which only the master sets), and p03 picks at most 500 micrographs itself, reusing p01's
   products where they exist. After that the stream's picking is reference picking in p04, on every accepted
   micrograph. The first pass's record says in its section 8 that segmentation runs on every micrograph of
-  p01: that is wrong, and the order "segmentation first" rested on it.
+  p01: that is wrong. The order is ruled on another ground (section 4, point 1): the first analysis waits for
+  these picks.
 - **The 2D pool (p06) is shut out of the card in three places** and would not be on it if they were opened:
   the probability table and the greedy search both refuse `stream2d=yes`
   (`simple_strategy2D_matcher.f90`, `simple_matcher_gpu_pass.f90`), and the pool's particles are not
@@ -65,25 +66,27 @@ policy is the text and this line is the stream's case.
 | | Step | What it is | Starts when | Machine |
 | --- | --- | --- | --- | --- |
 | S1 | [The stream measured without the GUI](stream_headless_bench.md) | a test of the accounting of rule 1, events, a benchmark | ruled | the dell |
-| S2 | [Picking on the host, second pass](pick_host_second_pass.md) | host refactoring, reference picking first | ruled; shares no file with S1 | the dell |
+| S2 | [Picking on the host, second pass](pick_host_second_pass.md) | host refactoring, segmentation first (ruled 2027-01-01), then the reference picker | ruled; shares no file with S1 | the dell |
 | S3 | The stream's resources from the node | the table's rows from the node's survey and each stage's demand, with a card's bytes; the sieve asking the chunk admission's owner | decision B; the preprocessing port's report (its estimator of lanes from memory); [job placement](cluster_job_placement.md) for the worker's side | any |
 | S4 | The key through the chunks of p03 and p05 | a few lines in the sieve once S3 gives an allowance: `mlx` and `ncunits` on the chunk's command line | S3; `solve2D` qualified on CUDA (an open check of the status page) | M5, then Blackwell |
 | S5 | Reference picking on the card (p04) | a port plan from S2's last phase and the preprocessing port's recipe: a lasting worker that keeps banks and a geometry's state, the micrograph up once, picks back | S2 done; the preprocessing port reported; S1 shows picking among what the stream waits for (decision C) | M5, then Blackwell |
 | S6 | The 2D pool (p06) | a host plan first: batches of one kind (fresh, searched) scattered back to their rows; what its search after iteration 5 needs on a card without a change of algorithm; a process that lasts over iterations | S1 shows the pool's iteration bounds the classes' delay | the dell, then M5 |
-| S7 | Segmentation on the card | only if S1 shows that the first references wait for it | S1's start-up numbers | |
+| S7 | Segmentation on the card | a port plan from S2's last phase: non-local means by offset and the carbon clustering on matrices are its kernels; before S5 (point 1) | S2 done; the preprocessing port reported | M5, then Blackwell |
 | S8 | The 3D stage (p07) | a profile of each of its calls; the local refinement gains nothing from the key | on demand; `cls_expansion` is out (decision D) | |
 
 What must stay the same in S4 and S6 is the sieve's and the pool's populations: a class's share of the
 particles on the card follows the host's (the maintainer's rule for `solve2D`).
 
-For S7 the host already has a gain that needs no card: non-local means one offset at a time was measured
-three times faster on the filter, which is 0.924 of segmentation's 1.918 s a micrograph. It rounds the time
-series' results and is the maintainer's to rule (the picking plan's decision 6).
+Before S7 the host takes a gain that needs no card, in S2: non-local means one offset at a time was measured
+three times faster on the filter, which is 0.924 of segmentation's 1.918 s a micrograph, and the carbon
+histograms are normalised once. Both were ruled in on 2027-01-01 (the picking plan's decision 6).
 
 ## 4. For the maintainer
 
-1. **Reference picking before segmentation** (S2's decision 1, S5 before S7). Replaces the order the first
-   pass was launched with.
+1. **Segmentation before reference picking.** Ruled 2027-01-01, against this note's proposal: "The most
+   critical step is to get a first analysis fast. It determines the quality of the downstream steps." It
+   orders S2's phases. That it also puts S7 before S5 on the card is this note's reading of the ruling, to be
+   confirmed when the first of the two port plans is written.
 2. **Decision C stays**, pool or picking by core-seconds a movie, but it needs S1: nobody has the number.
 3. **Decision B, extended to p04**: one lasting picking worker an allowance, as proposed for preprocessing.
    S2 gives the host code the lifetimes such a worker keeps.

@@ -15,33 +15,31 @@ private
 
 real,    parameter :: SMPD_SHRINK1 = 4.0, SMPD_SHRINK2 = 2.0
 real,    parameter :: GAUSIG  = 2.5
-integer, parameter :: OFFSET  = 3
 logical, parameter :: L_WRITE = .false.
 logical, parameter :: L_DEBUG = .false.
 
 contains
 
-    ! bank_coarse, bank_fine: the references at the two grids' samplings, made from pickrefs at the first micrograph
-    ! boxes: the box file's lines, x y box box a column
-    subroutine exec_refpick( params, micname, boxfile_out, thumb_den_out, smpd, nptcls, pickrefs, bank_coarse, bank_fine,&
-        &dir_out, nboxes_max, boxes )
-        class(parameters),                          intent(in)    :: params
-        class(string),                              intent(in)    :: micname
-        class(string),                              intent(out)   :: boxfile_out, thumb_den_out
-        real,                                       intent(in)    :: smpd        ! sampling distance in A
-        integer,                                    intent(out)   :: nptcls
-        class(image),                               intent(in)    :: pickrefs(:) ! at the micrographs' sampling
-        class(pickref_bank), target,                intent(inout) :: bank_coarse, bank_fine
-        class(string),                              intent(in)    :: dir_out
-        integer,             optional,              intent(in)    :: nboxes_max
-        integer,             allocatable, optional, intent(out)   :: boxes(:,:)
+    ! picker and mic: the job's, made by the caller and kept over its micrographs; bank_coarse, bank_fine: the references
+    ! at the two grids' samplings, made from pickrefs at the first micrograph; boxes: the box file's lines, x y box box a
+    ! column
+    subroutine exec_refpick( params, micname, boxfile_out, thumb_den_out, smpd, nptcls, picker, mic, pickrefs, bank_coarse,&
+        &bank_fine, dir_out, boxes )
+        class(parameters),              intent(in)    :: params
+        class(string),                  intent(in)    :: micname
+        class(string),                  intent(out)   :: boxfile_out, thumb_den_out
+        real,                           intent(in)    :: smpd        ! sampling distance in A
+        integer,                        intent(out)   :: nptcls
+        class(pickref),                 intent(inout) :: picker
+        class(pick_mic),                intent(inout) :: mic
+        class(image),                   intent(in)    :: pickrefs(:) ! at the micrographs' sampling
+        class(pickref_bank),            intent(inout) :: bank_coarse, bank_fine
+        class(string),                  intent(in)    :: dir_out
+        integer, allocatable, optional, intent(out)   :: boxes(:,:)
         integer, allocatable :: boxes_written(:,:)
-        type(pick_mic)          :: mic
-        type(pickref)           :: refp, refp_refine
         type(string)            :: boxfile, fbody_here, ext, fname_thumb_den
         real                    :: maxdiam
         integer                 :: box
-        logical                 :: l_roi, l_backgr_subtr
         integer(timer_int_kind) :: t_tot, t
         real(dp)                :: rt_write
         if( L_BENCH_GLOB ) t_tot = tic()
@@ -52,22 +50,17 @@ contains
         boxfile         = basename(fname_new_ext(micname,'box'))
         boxfile         = dir_out//'/'//boxfile%to_char()
         fname_thumb_den = dir_out//'/'//fname_thumb_den%to_char()
-        l_roi           = trim(params%pick_roi).eq.'yes'
-        l_backgr_subtr  = l_roi .or. (trim(params%backgr_subtr).eq.'yes')
-        call mic%new(micname, smpd, params%pcontrast, backgr=l_backgr_subtr)
+        call mic%load(micname, smpd)
         if( .not. bank_coarse%is_made() ) call bank_coarse%new(pickrefs, smpd, SMPD_SHRINK1)
         if( .not. bank_fine%is_made()   ) call bank_fine%new(pickrefs, smpd, SMPD_SHRINK2)
-        call refp%new(mic, params%particle_density, bank_coarse, offset=OFFSET, roi=l_roi, nboxes_max=nboxes_max,&
-            &thres=params%thres)
-        call refp_refine%new(mic, params%particle_density, bank_fine, offset=1, nboxes_max=nboxes_max, thres=params%thres)
-        call refp%refpick(mic, refp_refine)
+        call picker%pick(mic, bank_coarse, bank_fine)
         ! write
         if( L_BENCH_GLOB ) t = tic()
-        maxdiam = refp%get_maxdiam() + refp%get_maxdiam() * BOX_EXP_FAC
+        maxdiam = picker%get_maxdiam() + picker%get_maxdiam() * BOX_EXP_FAC
         box     = find_larger_magic_box(round2even(maxdiam / smpd))
-        call refp_refine%report_boxfile(box, smpd, boxfile, nptcls, boxes_written)
+        call picker%report_boxfile(box, smpd, boxfile, nptcls, boxes_written)
         if( present(boxes) ) call move_alloc(boxes_written, boxes)
-        call refp%report_thumb_den(fname_thumb_den)
+        call picker%report_thumb_den(fname_thumb_den)
         if( nptcls == 0 )then
             boxfile_out   = ''
             thumb_den_out = ''
@@ -79,18 +72,16 @@ contains
             rt_write = toc(t)
             call write_bench
         endif
-        call refp%kill
-        call refp_refine%kill
-        call mic%kill
 
     contains
 
         subroutine write_bench
-            use simple_bench_io, only: open_bench_report, write_process_bench_context, write_bench_total
+            use simple_bench_io, only: open_bench_report, write_process_bench_context, write_bench_total, write_bench_lifetimes
             character(len=*), parameter :: PREFIX = 'pick'
-            type(string) :: fname
-            real(dp)     :: rt_tot, rt_mic, rt_coarse, rt_fine
-            integer      :: fnr
+            type(string)   :: fname
+            real(dp)       :: rt_tot, rt_mic, rt_picker
+            integer        :: fnr, builds(2)
+            integer(int64) :: nbytes(2)
             rt_tot = toc(t_tot)
             fname  = basename(micname)
             call open_bench_report(fnr, 'PICK', part=params%part, numlen=params%numlen)
@@ -98,38 +89,41 @@ contains
             write(fnr,'(a,a)')  PREFIX//' micrograph                  : ', fname%to_char()
             call mic%bench_context(fnr, PREFIX)
             write(fnr,'(a,i0)') PREFIX//' particles                   : ', nptcls
-            call refp%bench_context(fnr, PREFIX//' coarse grid')
-            call refp_refine%bench_context(fnr, PREFIX//' fine grid')
+            ! the references last the process, the spectrum and the picker's grids and storage the geometry, the picks a pick
+            builds = picker%get_geometry_builds()
+            nbytes = picker%bytes()
+            call write_bench_lifetimes(fnr, PREFIX, builds(1), builds(2), [bank_coarse%bytes() + bank_fine%bytes(),&
+                &mic%bytes() + nbytes(1), nbytes(2)])
+            call picker%bench_context(fnr, PREFIX)
             call write_process_bench_context(fnr, PREFIX, params%pid, nthr_glob)
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** TIMINGS (s) ***'
             call mic%bench_timings(fnr, PREFIX, rt_mic)
-            call refp%bench_timings(fnr, PREFIX//' coarse', rt_coarse)
-            call refp_refine%bench_timings(fnr, PREFIX//' fine', rt_fine)
+            call picker%bench_timings(fnr, PREFIX, rt_picker)
             write(fnr,'(a,1x,f0.3)') PREFIX//' box file and thumbnail      :', rt_write
-            call write_bench_total(fnr, PREFIX, rt_mic + rt_coarse + rt_fine + rt_write, rt_tot)
+            call write_bench_total(fnr, PREFIX, rt_mic + rt_picker + rt_write, rt_tot)
             write(fnr,'(a)') ''
             write(fnr,'(a)') '*** THREAD-SECONDS (summed over threads; not wall time) ***'
-            call refp%bench_threads(fnr, PREFIX//' coarse')
-            call refp_refine%bench_threads(fnr, PREFIX//' fine')
+            call picker%bench_threads(fnr, PREFIX)
             call fclose(fnr)
         end subroutine write_bench
 
     end subroutine exec_refpick
 
-    ! boxes: the box file's lines, x y box box a column
-    subroutine exec_segdiampick( params, micname, boxfile_out, thumb_den_out, smpd, nptcls, moldiam_max, dir_out, boxes )
-        class(parameters),              intent(in)  :: params
-        class(string),                  intent(in)  :: micname
-        class(string),                  intent(out) :: boxfile_out, thumb_den_out
-        real,                           intent(in)  :: smpd ! sampling distance in A
-        integer,                        intent(out) :: nptcls
-        real,                           intent(in)  :: moldiam_max
-        class(string),                  intent(in)  :: dir_out
-        integer, allocatable, optional, intent(out) :: boxes(:,:)
-        type(string)      :: boxfile, fbody_here, ext, fname_thumb_den
-        type(pick_mic)    :: mic
-        type(picksegdiam) :: picker
+    ! picker and mic: the job's, made by the caller and kept over its micrographs; boxes: the box file's lines, x y box
+    ! box a column
+    subroutine exec_segdiampick( params, micname, boxfile_out, thumb_den_out, smpd, nptcls, picker, mic, dir_out, boxes )
+        class(parameters),              intent(in)    :: params
+        class(string),                  intent(in)    :: micname
+        class(string),                  intent(out)   :: boxfile_out, thumb_den_out
+        real,                           intent(in)    :: smpd ! sampling distance in A
+        integer,                        intent(out)   :: nptcls
+        class(picksegdiam),             intent(inout) :: picker
+        class(pick_mic),                intent(inout) :: mic
+        class(string),                  intent(in)    :: dir_out
+        integer, allocatable, optional, intent(out)   :: boxes(:,:)
+        type(string) :: boxfile, fbody_here, ext, fname_thumb_den
+        integer      :: outcome
         fbody_here      = basename(micname)
         ext             = fname2ext(fbody_here)
         fbody_here      = get_fbody(fbody_here, ext)
@@ -137,12 +131,10 @@ contains
         boxfile = basename(fname_new_ext(micname,'box'))
         boxfile         = dir_out//'/'//boxfile%to_char()
         fname_thumb_den = dir_out//'/'//fname_thumb_den%to_char()
-        call mic%new(micname, smpd, params%pcontrast, backgr=.true.)
-        call picker%pick(mic, moldiam_max, thumbfname=fname_thumb_den)
+        call mic%load(micname, smpd)
+        call picker%pick(mic, outcome, thumbfname=fname_thumb_den)
         call picker%write_pos_and_diams(boxfile, nptcls, boxes=boxes)
         if( L_BENCH_GLOB ) call picker%write_bench(mic, params%part, params%numlen)
-        call picker%kill
-        call mic%kill
         if( nptcls == 0 )then
             boxfile_out   = ''
             thumb_den_out = ''
@@ -163,25 +155,25 @@ contains
         integer,                        intent(out)   :: nptcls
         class(string),                  intent(in)    :: dir_out
         integer, allocatable, optional, intent(out)   :: boxes(:,:)
-        integer,            allocatable         :: boxes_written(:,:)
-        type(image),        allocatable         :: pickrefs(:)
-        type(pickref),      allocatable         :: comprefp_refine(:)
-        type(pickref_bank), allocatable, target :: banks_fine(:) ! a diameter's references at the fine grid's sampling
-        type(pickref_bank), target              :: bank_coarse, bank_fine
-        real,               allocatable         :: moldiams(:)
-        character(len=4),   allocatable         :: moldiams_str(:)
-        type(pick_mic) :: mic
-        type(pickref)  :: refp, refp_refine
-        type(string)   :: kind, boxfile
-        real           :: maxdiam, sig, r, ang
-        integer        :: box, i, istr, num_entries, nmoldiams, sel
-        logical        :: l_roi, l_backgr_subtr, l_competitive
+        integer,          allocatable :: boxes_written(:,:)
+        type(image),      allocatable :: pickrefs(:)
+        type(pickref),    allocatable :: comprefp(:)
+        real,             allocatable :: moldiams(:)
+        character(len=4), allocatable :: moldiams_str(:)
+        type(pick_mic)     :: mic
+        type(pickref)      :: refp
+        type(pickref_bank) :: bank_coarse, bank_fine
+        type(string)       :: kind, boxfile
+        real               :: maxdiam, sig, r, ang
+        integer            :: box, i, istr, num_entries, nmoldiams, sel
+        logical            :: l_roi, l_backgr_subtr, l_competitive
         boxfile = basename(fname_new_ext(micname,'box'))
         boxfile = dir_out//'/'//boxfile%to_char()
         l_roi          = trim(params%pick_roi).eq.'yes'
         l_backgr_subtr = l_roi .or. (trim(params%backgr_subtr).eq.'yes')
         l_competitive  = .false.
-        call mic%new(micname, smpd, params%pcontrast, backgr=l_backgr_subtr)
+        call mic%new(params%pcontrast, backgr=l_backgr_subtr)
+        call mic%load(micname, smpd)
         ! execution fork
         nmoldiams = 1
         if( params%nmoldiams > 1 )then
@@ -266,45 +258,42 @@ contains
         nptcls = 0
         if( l_competitive )then
             ! competitive picking
-            allocate(comprefp_refine(nmoldiams), banks_fine(nmoldiams))
+            allocate(comprefp(nmoldiams))
             do i = 1,nmoldiams
                 ! reference
                 sig = moldiams(i) / (smpd * GAUSIG)
                 call pickrefs(1)%gauimg2D(sig, sig)
                 call bank_coarse%new(pickrefs, smpd, SMPD_SHRINK1)
-                call banks_fine(i)%new(pickrefs, smpd, SMPD_SHRINK2)
+                call bank_fine%new(pickrefs, smpd, SMPD_SHRINK2)
                 ! pick
-                call refp%new(mic, params%particle_density, bank_coarse, offset=OFFSET, roi=l_roi)
-                call comprefp_refine(i)%new(mic, params%particle_density, banks_fine(i), offset=1)
-                call refp%refpick(mic, comprefp_refine(i))
+                call comprefp(i)%new(params%particle_density, roi=l_roi)
+                call comprefp(i)%pick(mic, bank_coarse, bank_fine)
+                call comprefp(i)%free_storage ! the merge takes the picks
             enddo
-            if( any(comprefp_refine(:)%get_nboxes() > 0) )then
+            if( any(comprefp(:)%get_nboxes() > 0) )then
                 ! merge
-                call multiref_merge(nmoldiams, comprefp_refine(:), sel)
+                call multiref_merge(nmoldiams, comprefp(:), sel)
                 if( sel > 0 ) then
                     ! output
                     maxdiam = (1.0 + BOX_EXP_FAC ) * moldiams(sel)
                     box     = find_larger_magic_box(round2even(maxdiam / smpd))
-                    call comprefp_refine(1)%report_boxfile(box, smpd, boxfile, nptcls, boxes_written)
+                    call comprefp(1)%report_boxfile(box, smpd, boxfile, nptcls, boxes_written)
                 endif
             endif
             do i = 1,nmoldiams
-                call comprefp_refine(i)%kill
-                call banks_fine(i)%kill
+                call comprefp(i)%kill
             enddo
-            deallocate(comprefp_refine, banks_fine)
+            deallocate(comprefp)
         else
             ! Standard picking
             call bank_coarse%new(pickrefs, smpd, SMPD_SHRINK1)
             call bank_fine%new(pickrefs, smpd, SMPD_SHRINK2)
-            call refp%new(mic, params%particle_density, bank_coarse, offset=OFFSET, roi=l_roi)
-            call refp_refine%new(mic, params%particle_density, bank_fine, offset=1)
-            call refp%refpick(mic, refp_refine)
+            call refp%new(params%particle_density, roi=l_roi)
+            call refp%pick(mic, bank_coarse, bank_fine)
             ! Output
             maxdiam = (1.0 + BOX_EXP_FAC ) * refp%get_maxdiam()
             box     = find_larger_magic_box(round2even(maxdiam / smpd))
-            call refp_refine%report_boxfile(box, smpd, boxfile, nptcls, boxes_written)
-            call refp_refine%kill
+            call refp%report_boxfile(box, smpd, boxfile, nptcls, boxes_written)
         endif
         ! boxfile
         if( nptcls == 0 )then

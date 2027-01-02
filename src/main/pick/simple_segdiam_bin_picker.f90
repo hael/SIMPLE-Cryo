@@ -3,8 +3,8 @@
 ! MODULE: simple_segdiam_bin_picker
 !
 ! PURPOSE:
-!   Picks a batch of micrographs with picksegdiam (or reuses the output the
-!   preprocessing picked), sorts the particle diameters into the bins bounded
+!   Picks a batch of micrographs with picksegdiam (or takes the picks the
+!   preprocessing handed on), sorts the particle diameters into the bins bounded
 !   by MOLDIAMS_PICK, and writes one box file per micrograph with a single box
 !   size. The first batch decides which bins are accepted (bins whose mean
 !   diameter lies within SIGMA_CRIT robust z-scores of the batch median) and
@@ -19,12 +19,11 @@ use simple_core_module_api
 use simple_image,       only: image
 use simple_micproc,     only: read_mic
 use simple_sp_project,  only: sp_project
-use simple_picksegdiam, only: picksegdiam
+use simple_picksegdiam, only: picksegdiam, write_diams_file, read_diams_file, diams_as_written
 use simple_gui_utils,   only: mic2thumb
-use simple_nrtxtfile,   only: nrtxtfile
 implicit none
 
-public :: segdiam_bin_picker, MOLDIAMS_PICK
+public :: segdiam_bin_picker, MOLDIAMS_PICK, prepicked, take_prepicks
 private
 #include "simple_local_flags.inc"
 
@@ -77,20 +76,18 @@ contains
         class(sp_project),         intent(inout) :: spproj
         character(len=*),          intent(in)    :: pcontrast
         integer,                   intent(in)    :: mic_to
-        type(string), allocatable :: micnames(:), mic_den_names(:), mic_diam_names(:), thumb_names(:)
-        integer,      allocatable :: orimap(:), bin_pops(:), cluster_for_bin(:)
-        real,         allocatable :: diams_arr(:), tmp(:), line_data(:), abs_z_scores(:)
+        type(string), allocatable :: micnames(:), mic_den_names(:), thumb_names(:)
+        integer,      allocatable :: orimap(:), bin_pops(:), cluster_for_bin(:), centres(:,:), mic_centres(:,:), first(:)
+        real,         allocatable :: diams_arr(:), tmp(:), abs_z_scores(:), diams_boxes(:), mic_diams(:)
         real,         allocatable :: bin_means(:), bin_dsum(:), bin_dmin(:), bin_dmax(:)
-        type(string)       :: fbody_here, ext, str_intg, mic_diam_name_here, boxfile
+        logical,      allocatable :: has_picks(:), accepted(:)
+        type(string)       :: fbody_here, ext, boxfile
         type(pick_mic)     :: mic
         type(picksegdiam)  :: picker
         type(image)        :: mic_den
         type(stats_struct) :: diam_stats
-        type(nrtxtfile)    :: diams_file
-        integer            :: nmics, imic, nptcls, i, n_accepted, i_acc, box_loc, ibin, nrecs_line, ndatalines, iline
-        integer            :: funit, iostat, x_old, y_old, old_box, x_new, y_new, line_data_cap, box_single
-        integer            :: diams_len, diams_cap, ncopy
-        real               :: mad, smpd, diam_here, diam_lo, diam_hi, msk_single, diam_pix, boxfac_eff
+        integer            :: nmics, imic, nptcls, i, n_accepted, i_acc, box_loc, ibin, box_single, outcome, ipick
+        real               :: mad, smpd, diam_lo, diam_hi, diam_here, msk_single, diam_pix, boxfac_eff
         ! project metadata and the micrograph range
         smpd = spproj%get_smpd()
         call spproj%get_mics_table(micnames, orimap)
@@ -99,83 +96,43 @@ contains
             THROW_WARN('mic_to out of range, setting current mic_to='//int2str(nmics)//', to nmics='//int2str(size(micnames)))
             nmics = size(micnames)
         endif
-        line_data_cap = 0
-        diams_len     = 0
-        diams_cap     = 0
-        diam_lo       = MOLDIAMS_PICK(1)
-        diam_hi       = MOLDIAMS_PICK(size(MOLDIAMS_PICK))
-        allocate(mic_den_names(nmics), mic_diam_names(nmics), thumb_names(nmics))
-        ! pass 1: diameters, from the preprocessing's picking output when present, else picked here
+        diam_lo = MOLDIAMS_PICK(1)
+        diam_hi = MOLDIAMS_PICK(size(MOLDIAMS_PICK))
+        allocate(mic_den_names(nmics), thumb_names(nmics), first(nmics+1), has_picks(nmics))
+        ! pass 1: the picks of every micrograph, the preprocessing's when it picked it, else picked here; the diameters
+        ! for the bins (the preprocessing's to the 0.1 A of its file, the picker's as measured), the picks held for pass 2
+        ! with their diameters to the 0.1 A of the diameters' file, whatever their source
+        allocate(centres(2,0), diams_boxes(0), diams_arr(0))
+        call picker%new(maxval(MOLDIAMS_PICK))
+        call mic%new(pcontrast, backgr=.true.)
         do imic = 1, nmics
             fbody_here        = basename(micnames(imic))
             ext               = fname2ext(fbody_here)
             fbody_here        = get_fbody(fbody_here, ext)
             thumb_names(imic) = fbody_here%to_char()//DEN_SUFFIX//JPG_EXT
-            if(spproj%os_mic%isthere(orimap(imic), 'mic_den') .and. spproj%os_mic%isthere(orimap(imic), 'mic_bin') ) then
-                mic_den_names(imic) = spproj%os_mic%get_str(orimap(imic), 'mic_den')
-                if( spproj%os_mic%isthere(orimap(imic), 'mic_diam') ) then
-                    mic_diam_name_here = spproj%os_mic%get_str(orimap(imic), 'mic_diam')
-                    if( file_exists(mic_diam_name_here) ) then
-                        mic_diam_names(imic) = mic_diam_name_here
-                        call diams_file%new(mic_diam_name_here, 1)
-                        nrecs_line = diams_file%get_nrecs_per_line()
-                        ndatalines = diams_file%get_ndatalines()
-                        if( nrecs_line >= 5 .and. ndatalines > 0 )then
-                            allocate(tmp(ndatalines))
-                            if( allocated(line_data) .and. line_data_cap < nrecs_line ) deallocate(line_data)
-                            if( .not. allocated(line_data) ) then
-                                allocate(line_data(nrecs_line))
-                                line_data_cap = nrecs_line
-                            endif
-                            do iline = 1, ndatalines
-                                call diams_file%readNextDataLine(line_data)
-                                tmp(iline) = line_data(5)
-                            enddo
-                        endif
-                        call diams_file%kill
-                        str_intg = spproj%os_mic%get_str(orimap(imic), 'intg')
-                        write(logfhandle, *) ">>> FOUND PICK-PREPROCESSING FOR MICROGRAPH "//str_intg%to_char()&
-                            &//". IMPORTED "//int2str(merge(ndatalines, 0, nrecs_line >= 5))// " DIAMETERS"
-                        call spproj%os_mic%delete_entry(orimap(imic), 'mic_diam')
-                        call str_intg%kill
-                    endif
-                    call mic_diam_name_here%kill
-                else
-                    str_intg = spproj%os_mic%get_str(orimap(imic), 'intg')
-                    write(logfhandle, *) ">>> FOUND PICK-PREPROCESSING FOR MICROGRAPH "//str_intg%to_char()&
-                        &//". IMPORTED 0 DIAMETERS"
-                    call str_intg%kill
-                endif
-                call spproj%os_mic%delete_entry(orimap(imic), 'mic_den')
-                call spproj%os_mic%delete_entry(orimap(imic), 'mic_bin')
+            first(imic)       = size(diams_boxes) + 1
+            if( prepicked(spproj, orimap(imic)) )then
+                has_picks(imic) = spproj%os_mic%isthere(orimap(imic), 'mic_diam')
+                if( has_picks(imic) ) has_picks(imic) = file_exists(spproj%os_mic%get_str(orimap(imic), 'mic_diam'))
+                call take_prepicks(spproj, orimap(imic), mic_centres, mic_diams, mic_den_names(imic))
+                diams_arr   = [diams_arr, mic_diams]
+                diams_boxes = [diams_boxes, mic_diams]
             else
-                call mic%new(micnames(imic), smpd, pcontrast, backgr=.true.)
-                call picker%pick(mic, maxval(MOLDIAMS_PICK), thumbfname=thumb_names(imic))
-                call mic%kill
-                if( picker%get_nboxes() == 0 ) cycle
-                mic_diam_names(imic) = swap_suffix(micnames(imic), TXT_EXT, '.mrc')
-                mic_diam_names(imic) = append2basename(mic_diam_names(imic), DIAMS_SUFFIX)
-                call picker%write_pos_and_diams(mic_diam_names(imic), nptcls)
-                call picker%get_diameters(tmp)
+                mic_den_names(imic) = ''
+                call mic%load(micnames(imic), smpd)
+                call picker%pick(mic, outcome, thumbfname=thumb_names(imic))
+                mic_centres     = picker%get_centres()
+                mic_diams       = picker%get_diameters()
+                has_picks(imic) = size(mic_diams) > 0
+                diams_arr       = [diams_arr, mic_diams]
+                diams_boxes     = [diams_boxes, diams_as_written(mic_diams)]
             endif
-            if( allocated(tmp) ) then
-                ncopy = size(tmp)
-                if( ncopy > 0 )then
-                    call ensure_real_capacity(diams_arr, diams_cap, diams_len, diams_len + ncopy)
-                    diams_arr(diams_len + 1:diams_len + ncopy) = tmp
-                    diams_len = diams_len + ncopy
-                endif
-                deallocate(tmp)
-            endif
+            centres = reshape([centres, mic_centres], [2, size(centres,2) + size(mic_centres,2)])
         end do
+        first(nmics+1) = size(diams_boxes) + 1
         call picker%kill
-        call diams_file%kill
-        if( diams_len == 0 ) THROW_HARD('No particle diameters collected across all micrographs')
-        if( diams_len < diams_cap )then
-            allocate(tmp(diams_len), source=diams_arr(1:diams_len))
-            call move_alloc(tmp, diams_arr)
-            diams_cap = diams_len
-        endif
+        call mic%kill
+        if( size(diams_arr) == 0 ) THROW_HARD('No particle diameters collected across all micrographs')
         ! global diameter statistics, within the outer bin edges
         diams_arr = diams_arr + 2. * SMPD_SHRINK1 ! because of the 2X erosion in binarization
         tmp = pack(diams_arr, mask=diams_arr >= diam_lo .and. diams_arr <= diam_hi)
@@ -240,7 +197,7 @@ contains
             endif
         end do
         msk_single = (real(box_single) - COSMSKHALFWIDTH) * smpd
-        ! pass 2: one box file per micrograph with the accepted diameters, re-centred on the common box
+        ! pass 2: one box file per micrograph with picks, of those of them in an accepted bin, on the common box
         do imic = 1, nmics
             boxfile = basename(fname_new_ext(micnames(imic),'box'))
             nptcls = 0
@@ -252,37 +209,22 @@ contains
             if( file_exists(thumb_names(imic)) )then
                 call spproj%os_mic%set(orimap(imic), 'thumb_den', simple_abspath(thumb_names(imic)))
             endif
-            if( file_exists(mic_diam_names(imic)) )then
-                write(logfhandle, *) ">>> MIC_DIAM TO CLUSTER BOXES: "//mic_diam_names(imic)%to_char()
-                call fopen(funit, status='REPLACE', action='WRITE', file=boxfile, iostat=iostat)
-                if( iostat /= 0 ) THROW_HARD('Failed opening box output file: '//boxfile%to_char())
-                call diams_file%new(mic_diam_names(imic), 1)
-                nrecs_line = diams_file%get_nrecs_per_line()
-                ndatalines = diams_file%get_ndatalines()
-                if( nrecs_line >= 5 .and. ndatalines > 0 )then
-                    if( allocated(line_data) .and. line_data_cap < nrecs_line ) deallocate(line_data)
-                    if( .not. allocated(line_data) )then
-                        allocate(line_data(nrecs_line))
-                        line_data_cap = nrecs_line
-                    endif
-                    do iline = 1, ndatalines
-                        call diams_file%readNextDataLine(line_data)
-                        diam_here = line_data(5) + 2. * SMPD_SHRINK1 ! the 2X erosion in binarization, as in the bin decision
-                        if( diam_here < diam_lo .or. diam_here > diam_hi ) cycle
-                        ibin  = bin_index_from_bounds(diam_here, MOLDIAMS_PICK, NBINS)
-                        i_acc = cluster_for_bin(ibin)
-                        if( i_acc <= 0 ) cycle
-                        x_old   = nint(line_data(1))
-                        y_old   = nint(line_data(2))
-                        old_box = nint(line_data(3))
-                        x_new   = nint(real(x_old) + 0.5 * real(old_box) - 0.5 * real(box_single))
-                        y_new   = nint(real(y_old) + 0.5 * real(old_box) - 0.5 * real(box_single))
-                        write(funit,'(4I7,2F8.1)') x_new, y_new, box_single, box_single, line_data(5)
-                        nptcls = nptcls + 1
-                    enddo
-                endif
-                call diams_file%kill
-                call fclose(funit)
+            if( has_picks(imic) )then
+                write(logfhandle, *) ">>> PICKS TO CLUSTER BOXES: "//micnames(imic)%to_char()
+                mic_diams = diams_boxes(first(imic):first(imic+1)-1)
+                allocate(accepted(size(mic_diams)), source=.false.)
+                do ipick = 1,size(mic_diams)
+                    diam_here = mic_diams(ipick) + 2. * SMPD_SHRINK1 ! the 2X erosion in binarization, as in the bin decision
+                    if( diam_here < diam_lo .or. diam_here > diam_hi ) cycle
+                    ibin  = bin_index_from_bounds(diam_here, MOLDIAMS_PICK, NBINS)
+                    i_acc = cluster_for_bin(ibin)
+                    accepted(ipick) = i_acc > 0
+                enddo
+                nptcls      = count(accepted)
+                mic_centres = centres(:,first(imic):first(imic+1)-1)
+                call write_diams_file(boxfile, reshape(pack(mic_centres, spread(accepted, 1, 2)), [2, nptcls]),&
+                    &pack(mic_diams, accepted), box_single)
+                deallocate(accepted)
             endif
             if( nptcls > 0 )then
                 call spproj%set_boxfile(orimap(imic), simple_abspath(boxfile), nptcls=nptcls)
@@ -357,25 +299,6 @@ contains
         self%l_bins_set    = .false.
     end subroutine kill
 
-    ! geometric growth of the diameter buffer
-    subroutine ensure_real_capacity( arr, cap, used, needed )
-        real, allocatable, intent(inout) :: arr(:)
-        integer,           intent(inout) :: cap
-        integer,           intent(in)    :: used, needed
-        real, allocatable :: grown(:)
-        integer :: new_cap
-        if( cap >= needed ) return
-        new_cap = max(needed, max(1024, 2 * max(1, cap)))
-        if( allocated(arr) )then
-            allocate(grown(new_cap))
-            if( used > 0 ) grown(1:used) = arr(1:used)
-            call move_alloc(grown, arr)
-        else
-            allocate(arr(new_cap))
-        endif
-        cap = new_cap
-    end subroutine ensure_real_capacity
-
     subroutine print_diam_stats( label, avgv, minv, maxv, med, sde )
         character(len=*), intent(in) :: label
         real,             intent(in) :: avgv, minv, maxv
@@ -387,6 +310,44 @@ contains
         print *, 'min diam: ', minv
         print *, 'max diam: ', maxv
     end subroutine print_diam_stats
+
+    ! whether the preprocessing picked micrograph i of spproj: mic_ndiam in its row, or the names of its denoised and
+    ! binary images in a row without mic_ndiam
+    logical function prepicked( spproj, i )
+        class(sp_project), intent(in) :: spproj
+        integer,           intent(in) :: i
+        prepicked = spproj%os_mic%isthere(i, 'mic_ndiam')
+        if( .not. prepicked ) prepicked = spproj%os_mic%isthere(i, 'mic_den') .and. spproj%os_mic%isthere(i, 'mic_bin')
+    end function prepicked
+
+    ! the preprocessing's picks of micrograph i, taken out of its row: their centres and diameters from the diameters'
+    ! file mic_diam names (none without it), and the name of the denoised micrograph ('' without one); the row loses
+    ! the keys of the hand-off, mic_diam only when its file exists
+    subroutine take_prepicks( spproj, i, centres, diams, den_name )
+        class(sp_project),    intent(inout) :: spproj
+        integer,              intent(in)    :: i
+        integer, allocatable, intent(out)   :: centres(:,:) ! (2, picks): pixels of the micrograph, base 0
+        real,    allocatable, intent(out)   :: diams(:)     ! (A), the erosion not added back
+        type(string),         intent(out)   :: den_name
+        character(len=9), parameter :: KEYS(3) = [character(len=9) :: 'mic_ndiam', 'mic_den', 'mic_bin']
+        type(string) :: diams_name, intg
+        integer      :: ikey
+        allocate(centres(2,0), diams(0))
+        den_name = spproj%os_mic%get_str(i, 'mic_den')
+        if( spproj%os_mic%isthere(i, 'mic_diam') )then
+            diams_name = spproj%os_mic%get_str(i, 'mic_diam')
+            if( file_exists(diams_name) )then
+                call read_diams_file(diams_name, centres, diams)
+                call spproj%os_mic%delete_entry(i, 'mic_diam')
+            endif
+        endif
+        intg = spproj%os_mic%get_str(i, 'intg')
+        write(logfhandle, *) ">>> FOUND PICK-PREPROCESSING FOR MICROGRAPH "//intg%to_char()//". IMPORTED "//&
+            &int2str(size(diams))//" DIAMETERS"
+        do ikey = 1,size(KEYS)
+            if( spproj%os_mic%isthere(i, trim(KEYS(ikey))) ) call spproj%os_mic%delete_entry(i, trim(KEYS(ikey)))
+        enddo
+    end subroutine take_prepicks
 
     ! binary search for the bin of val; intervals [b1,b2], (b2,b3], ..., (b_{N-1},bN]
     integer function bin_index_from_bounds( val, bounds, nbin ) result( ib )

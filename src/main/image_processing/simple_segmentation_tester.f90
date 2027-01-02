@@ -9,7 +9,7 @@ use simple_math,         only: otsu
 use simple_rnd,          only: gasdev, ran3
 use simple_image,        only: image
 use simple_segmentation, only: detect_peak_thres_fdr, detect_peak_thres, detect_peak_thres_for_npeaks,&
-    &refine_peak_thres_sortmeans, otsu_img, otsu_robust_fast, sauvola, sobel, canny, local_max_on_grid
+    &refine_peak_thres_sortmeans, otsu_img, otsu_robust_fast, sauvola, sobel, canny, local_maxima
 implicit none
 private
 public :: run_all_segmentation_tests
@@ -21,7 +21,7 @@ contains
         call test_otsu()
         call test_peak_thres_fdr()
         call test_detect_peak_thres()
-        call test_local_max_on_grid()
+        call test_local_maxima()
         call test_binarize()
         call test_otsu_img()
         call test_otsu_robust_fast()
@@ -438,65 +438,85 @@ contains
         call assert_real(0.5, t_sparse, 0., 'refine_peak_thres_sortmeans: sparse input retains the threshold')
     end subroutine test_detect_peak_thres
 
-    ! the points of a grid that score above every other within the radius are the distance filter's definition
-    ! (candidates from the highest score down, each clearing the others within its radius but the best of them), on
-    ! distinct random scores at the coarse and the fine grid's spacing and radius (with equal scores the definition
-    ! follows its sort's order); of two equal scores within the radius the earlier in column order stays; a team of
-    ! three gives the flags of one thread
-    subroutine test_local_max_on_grid()
+    ! the points that score above every other within the radius are the distance filter's definition (candidates from
+    ! the highest score down, each clearing the others within its radius but the best of them): distinct random scores
+    ! on the points of a grid at the coarse and the fine grid's spacing and radius, and on points scattered over a field
+    ! many radii wide (with equal scores the definition follows its sort's order); of two equal scores within the radius
+    ! the one of the lower row stays, of the same row the lower column; a team of three gives the flags of one thread
+    subroutine test_local_maxima()
         use simple_test_pick_fixture, only: distance_filter_definition
         !$ use omp_lib,               only: omp_get_max_threads, omp_set_num_threads
-        integer, parameter   :: NX = 57, NY = 43
+        integer, parameter   :: NX = 57, NY = 43, NSCATTER = 700, FIELD = 900
         integer, parameter   :: SPACINGS(2) = [3, 1]
-        real,    parameter   :: RADII(2)    = [17.3, 9.]
+        real,    parameter   :: RADII(3)    = [17.3, 9., 31.]
         integer, allocatable :: pos(:,:)
-        logical, allocatable :: selected(:)
-        real    :: scores(NX,NY)
-        logical :: valid(NX,NY), keep(NX,NY), keep_team(NX,NY), l_same, l_team
-        integer :: i, j, k, n, ig, nthr_prev
-        write(*,'(A)') 'test_local_max_on_grid'
+        real,    allocatable :: scores(:)
+        logical, allocatable :: selected(:), keep(:), keep_team(:)
+        real    :: grid(NX,NY)
+        integer :: i, j, n, ig, nthr_prev
+        logical :: l_same, l_team, l_tie
+        write(*,'(A)') 'test_local_maxima'
         call set_fixed_seed(20261280)
         l_same = .true.
         l_team = .true.
         nthr_prev = 1
         !$ nthr_prev = omp_get_max_threads()
-        do ig = 1,2
-            do j = 1,NY
-                do i = 1,NX
-                    scores(i,j) = ran3()
+        do ig = 1,3
+            if( ig <= 2 )then
+                ! the points of a grid scoring above 0.3, in column order
+                do j = 1,NY
+                    do i = 1,NX
+                        grid(i,j) = ran3()
+                    enddo
                 enddo
-            enddo
-            valid = scores > 0.3
-            n = count(valid)
-            allocate(pos(n,2), selected(n))
-            k = 0
-            do j = 1,NY
-                do i = 1,NX
-                    if( .not. valid(i,j) ) cycle
-                    k = k + 1
-                    pos(k,:) = [(i-1)*SPACINGS(ig), (j-1)*SPACINGS(ig)]
+                allocate(pos(NX*NY,2), scores(NX*NY))
+                n = 0
+                do j = 1,NY
+                    do i = 1,NX
+                        if( grid(i,j) <= 0.3 ) cycle
+                        n = n + 1
+                        pos(n,:)  = [(i-1)*SPACINGS(ig), (j-1)*SPACINGS(ig)]
+                        scores(n) = grid(i,j)
+                    enddo
                 enddo
-            enddo
-            call distance_filter_definition(pos, pack(scores, valid), RADII(ig), selected)
+            else
+                ! points scattered over the field, each drawn again until it is new
+                allocate(pos(NSCATTER,2), scores(NSCATTER))
+                n = 0
+                do while( n < NSCATTER )
+                    i = int(ran3() * real(FIELD))
+                    j = int(ran3() * real(FIELD))
+                    if( n > 0 )then
+                        if( any(pos(:n,1) == i .and. pos(:n,2) == j) ) cycle
+                    endif
+                    n = n + 1
+                    pos(n,:)  = [i, j]
+                    scores(n) = ran3()
+                enddo
+            endif
+            allocate(selected(n), keep(n), keep_team(n))
+            call distance_filter_definition(pos(:n,:), scores(:n), RADII(ig), selected)
             !$ call omp_set_num_threads(1)
-            call local_max_on_grid(scores, valid, SPACINGS(ig), RADII(ig), keep)
+            call local_maxima(pos(:n,:), scores(:n), RADII(ig), keep)
             !$ call omp_set_num_threads(3)
-            call local_max_on_grid(scores, valid, SPACINGS(ig), RADII(ig), keep_team)
+            call local_maxima(pos(:n,:), scores(:n), RADII(ig), keep_team)
             !$ call omp_set_num_threads(nthr_prev)
-            l_same = l_same .and. count(selected) > 10 .and. .not. any(keep .and. .not. valid)
-            l_same = l_same .and. all(pack(keep, valid) .eqv. selected)
+            l_same = l_same .and. count(selected) > 10 .and. count(selected) < n
+            l_same = l_same .and. all(keep .eqv. selected)
             l_team = l_team .and. all(keep .eqv. keep_team)
-            deallocate(pos, selected)
+            deallocate(pos, scores, selected, keep, keep_team)
         enddo
         call assert_true(l_same, 'the local maxima within the radius are the distance filter''s candidates')
         call assert_true(l_team, 'a team of three gives the local maxima of one thread')
-        scores = 0.1
-        valid  = .true.
-        scores(10,10) = 0.5
-        scores(12,10) = 0.5
-        call local_max_on_grid(scores, valid, SPACINGS(1), RADII(1), keep)
-        call assert_true(keep(10,10) .and. .not. keep(12,10), 'of two equal scores within the radius the earlier stays')
-    end subroutine test_local_max_on_grid
+        ! equal scores within the radius: the lower row stays, of one row the lower column
+        allocate(pos(4,2), keep(4))
+        pos(:,1) = [30, 27, 80, 86]
+        pos(:,2) = [10, 14, 50, 50]
+        call local_maxima(pos, [0.5, 0.5, 0.7, 0.7], 9., keep)
+        l_tie = keep(1) .and. .not. keep(2) .and. keep(3) .and. .not. keep(4)
+        call assert_true(l_tie, 'of two equal scores within the radius the lower row stays, of one row the lower column')
+        deallocate(pos, keep)
+    end subroutine test_local_maxima
 
     !==================================================================
     ! fixtures and helpers

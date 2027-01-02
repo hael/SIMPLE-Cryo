@@ -118,15 +118,15 @@ A micrograph with less than 1 percent of its area left is not picked.
 
 **Score.** For a prepared reference $S_r$ with `N` pixels and a micrograph
 window $T_c$ at position `c`, the score is the Pearson correlation. Because
-the reference has zero mean and unit variance, the score can be written so
-that the window statistics factor out:
+the reference has zero mean and unit variance, only the window's own mean and
+variance are needed beside one product:
 
 $$
 \begin{aligned}
 \mu_c &= \frac{\sum T_c}{N},\\
-\operatorname{var}_c &= \frac{\sum T_c^2}{N}-\mu_c^2,\\
+\operatorname{var}_c &= \frac{\sum (T_c-\mu_c)^2}{N},\\
 \operatorname{score}(r,c) &=
-  \frac{S_r\cdot T_c-\mu_c\sum S_r}{N\sqrt{\operatorname{var}_c}},\\
+  \frac{S_r\cdot (T_c-\mu_c)}{N\sqrt{\operatorname{var}_c}},\\
 \operatorname{score}(c) &= \max_r \operatorname{score}(r,c).
 \end{aligned}
 $$
@@ -134,30 +134,31 @@ $$
 **Two-resolution search.** A coarse pass scores every third position at 4 A
 per pixel; a fine pass rescores the 13 x 13 neighborhood (169 positions) of
 each coarse peak at unit stride and 2 A per pixel. Ties are broken by first
-occurrence in traversal order.
+occurrence in traversal order. The coarse pass scores the whole grid; the fine
+pass works on the list of its candidates alone and keeps one position for each
+peak.
 
-**Batched evaluation with BLAS.** The formula separates the window
-statistics from the dot products, and the two are computed differently. The
-window mean and variance come from summed-area tables of the micrograph and
-of its square, built once in double precision, so each costs four table
-lookups whatever the box size. The dot products `S_r . T_c`, which are
-nearly all of the work, are computed as matrix products, 256 positions at a
-time. Each window is unrolled into a column of a matrix `W` (`N` rows, one
-column per position), the whole bank, rotations and mirrors included, forms
-the columns of a matrix `R`, and $G=R^{\mathsf T}W$ is computed by one
-single-precision general matrix multiply (SGEMM) from the BLAS library SIMPLE
-is linked against. Each entry `G(r, c)` is one dot product; the score formula
-is applied entry by entry, and the maximum over references is taken in each
-column.
+**Batched evaluation with BLAS.** Each window is copied out of the
+micrograph for the products, and its statistics are taken from that copy: first
+the mean, summed in double precision, then the deviations from it and their
+variance. The deviations replace the window, so a strong background or a window
+of weak contrast loses no digits in the single-precision products, and a
+reference that does not sum to exactly zero adds nothing to the score. A window
+without variance gets no score.
 
-Before the tables are built, the micrograph is mean-subtracted and scaled to
-a largest absolute value of one, which keeps the single-precision products
-well conditioned. The `mu_c sum(S_r)` term keeps the score an exact Pearson
-correlation when a single-precision reference does not sum to exactly zero.
+The dot products, which are nearly all of the work, are computed as matrix
+products, 256 positions at a time. Each window, its mean removed, is a column of
+a matrix `W` (`N` rows, one column per position), the whole bank, rotations and
+mirrors included, forms the columns of a matrix `R`, and $G=R^{\mathsf T}W$ is
+computed by one single-precision general matrix multiply (SGEMM) from the BLAS
+library SIMPLE is linked against. Each entry `G(r, c)`, divided by `N` and by the
+window's standard deviation, is one score, and the maximum over references is
+taken in each column.
+
 Every candidate position is scored against every reference and nothing is
 pruned; the correlation is computed directly in real space, not through
-Fourier transforms. On test micrographs the batched scores agreed with a
-direct pixel-by-pixel evaluation to within `5e-6`.
+Fourier transforms. On test images the batched scores agree with a direct
+double-precision evaluation of the formula to within `1e-6`.
 
 **Peak selection.** On the coarse grid, peaks are selected in four stages:
 
@@ -175,7 +176,7 @@ direct pixel-by-pixel evaluation to within `5e-6`.
    optionally cap the count.
 
 The fine pass then moves each surviving peak to the best-scoring position in
-its neighborhood, repeats the non-maximum suppression at the finer sampling,
+its neighborhood (two peaks that reach the same position give one pick), repeats the non-maximum suppression at the finer sampling,
 and applies the optional count cap again.
 
 **Background diagnostic.** On the coarse grid, positions farther than half
@@ -226,10 +227,12 @@ references that do not match the data or a micrograph without particles.
   resampled to each picker's sampling): `src/main/pick/simple_pick_mic.f90`.
 - Segmentation: `src/main/pick/simple_picksegdiam.f90`; the cascade filter in
   `src/main/image_processing/simple_cascade_filter.f90`, its non-local means,
-  ICM and median in `src/main/image/simple_image_filt.f90`; carbon and ice
-  detection and binarization in `src/main/image_processing/simple_micproc.f90`;
-  the components' measures and the erosion in
+  ICM and median in `src/main/image/simple_image_filt.f90`; carbon detection in
+  `src/main/image_processing/simple_carbon_flags.f90`, which both pickers use;
+  binarization in `src/main/image_processing/simple_micproc.f90`; the
+  components' measures and the erosion in
   `src/main/image/simple_image_bin.f90`.
+- Ice detection: `src/main/image_processing/simple_ice_flags.f90`.
 - Diameter bins and box size: `src/main/pick/simple_segdiam_bin_picker.f90`;
   the streaming preprocessing pass in `src/main/stream/simple_mini_stream_utils.f90`.
 - Streaming references from a 3D map:
@@ -238,7 +241,7 @@ references that do not match the data or a micrograph without particles.
   `src/main/pick/simple_pickref_bank.f90`, made from the references of
   `src/main/strategies/parallelization/simple_pick_strategy.f90`; coordinate
   selection in `src/main/pick/simple_pickref.f90`, its non-maximum suppression
-  (`local_max_on_grid`) in `src/main/image_processing/simple_segmentation.f90`.
+  (`local_maxima`) in `src/main/image_processing/simple_segmentation.f90`.
 - Batched Pearson evaluation: `src/main/pick/simple_pickref_corr_batch.f90`;
   the SGEMM wrapper `gemm_tn` in `src/utils/math/simple_linalg.f90`.
 - Workflow and extraction: `src/main/pick/simple_picker_utils.f90`,

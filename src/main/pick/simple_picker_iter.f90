@@ -6,6 +6,9 @@ use simple_picker_utils
 use simple_cmdline,      only: cmdline
 use simple_image,        only: image
 use simple_pickref_bank, only: pickref_bank
+use simple_pickref,      only: pickref
+use simple_picksegdiam,  only: picksegdiam
+use simple_pick_mic,     only: pick_mic
 implicit none
 
 public :: picker_iter
@@ -14,9 +17,15 @@ public :: picker_iter
 private
 
 type :: picker_iter
-    type(image), allocatable :: pickrefs(:)
-    type(pickref_bank)       :: bank_coarse, bank_fine ! the references at the grids' samplings, made at the first micrograph
-    logical                  :: l_pickrefs_exist = .false.
+    type(image),       allocatable :: pickrefs(:)
+    type(pickref_bank)             :: bank_coarse, bank_fine ! the references at the grids' samplings, made at the first micrograph
+    ! the reference picker and the segmentation picker, each with its micrograph, made at the first micrograph it picks for
+    ! every later one
+    type(pickref),     allocatable :: refpicker
+    type(pick_mic),    allocatable :: refmic
+    type(picksegdiam), allocatable :: segpicker
+    type(pick_mic),    allocatable :: segmic
+    logical                        :: l_pickrefs_exist = .false.
   contains
     procedure          :: iterate
     procedure, private :: read_pickrefs
@@ -35,7 +44,7 @@ contains
         class(string),                  intent(out)   :: boxfile, thumb_den
         integer,                        intent(out)   :: nptcls_out
         integer, allocatable, optional, intent(out)   :: boxes(:,:)
-        logical :: l_append
+        logical :: l_append, l_roi
         l_append = .false.
         if( .not. file_exists(moviename_intg) ) write(logfhandle,*) 'inputted micrograph does not exist: ', moviename_intg%to_char()
         write(logfhandle,'(a,1x,a)') '>>> PICKING MICROGRAPH:', moviename_intg%to_char()
@@ -44,21 +53,28 @@ contains
             case('new')
                 if( cline%defined('pickrefs') )then 
                     call self%read_pickrefs(params%pickrefs)
-                    if( cline%defined('nboxes_max') )then
-                        call exec_refpick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, self%pickrefs,&
-                            &self%bank_coarse, self%bank_fine, dir_out=dir_out, nboxes_max=params%nboxes_max, boxes=boxes)
-                    else
-                        call exec_refpick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, self%pickrefs,&
-                            &self%bank_coarse, self%bank_fine, dir_out=dir_out, boxes=boxes)
+                    if( .not. allocated(self%refpicker) )then
+                        l_roi = trim(params%pick_roi).eq.'yes'
+                        allocate(self%refpicker, self%refmic)
+                        call self%refpicker%new(params%particle_density, roi=l_roi, nboxes_max=params%nboxes_max,&
+                            &thres=params%thres)
+                        call self%refmic%new(params%pcontrast, backgr=l_roi .or. trim(params%backgr_subtr).eq.'yes')
                     endif
+                    call exec_refpick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, self%refpicker,&
+                        &self%refmic, self%pickrefs, self%bank_coarse, self%bank_fine, dir_out=dir_out, boxes=boxes)
                 else if( cline%defined('moldiam') .or. cline%defined('multi_moldiams')  )then
                     call exec_gaupick(params, moviename_intg, boxfile, smpd, nptcls_out, dir_out=dir_out, boxes=boxes)
                 else
                     THROW_HARD('New picker requires 2D references (pickrefs) or moldiam')
                 endif
             case('segdiam')
-                call exec_segdiampick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, params%moldiam_max,&
-                    &dir_out=dir_out, boxes=boxes)
+                if( .not. allocated(self%segpicker) )then
+                    allocate(self%segpicker, self%segmic)
+                    call self%segpicker%new(params%moldiam_max)
+                    call self%segmic%new(params%pcontrast, backgr=.true.)
+                endif
+                call exec_segdiampick(params, moviename_intg, boxfile, thumb_den, smpd, nptcls_out, self%segpicker,&
+                    &self%segmic, dir_out=dir_out, boxes=boxes)
             case DEFAULT
                 THROW_HARD('unsupported picker: '//trim(params%picker)//'; expected new|segdiam')
         end select
@@ -96,6 +112,16 @@ contains
         endif
         call self%bank_coarse%kill
         call self%bank_fine%kill
+        if( allocated(self%refpicker) )then
+            call self%refpicker%kill
+            call self%refmic%kill
+            deallocate(self%refpicker, self%refmic)
+        endif
+        if( allocated(self%segpicker) )then
+            call self%segpicker%kill
+            call self%segmic%kill
+            deallocate(self%segpicker, self%segmic)
+        endif
         self%l_pickrefs_exist = .false.
     end subroutine kill
 

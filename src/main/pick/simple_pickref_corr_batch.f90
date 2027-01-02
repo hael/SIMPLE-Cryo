@@ -1,9 +1,9 @@
 !@descr: bounded BLAS-backed Pearson correlation for reference picking
 module simple_pickref_corr_batch
-use simple_defs,         only: dp, TINY, logfhandle
-use simple_image,        only: image
-use simple_pickref_bank, only: pickref_bank
-use simple_timer_omp,    only: tic_omp, toc_omp
+use, intrinsic :: iso_c_binding, only: c_float
+use simple_defs,                 only: dp, TINY, logfhandle
+use simple_image,                only: image
+use simple_pickref_bank,         only: pickref_bank
 implicit none
 private
 
@@ -11,162 +11,128 @@ public :: pickref_corr_batch
 
 integer, parameter :: DEFAULT_BATCH_SIZE = 256
 
+! the work arrays for references of one box and number, whatever the micrograph, and the last positions' counts and seconds
 type :: pickref_corr_batch
     private
-    class(pickref_bank), pointer     :: bank => null()              ! the references, the caller's for the batch's life
-    integer                          :: nx                = 0, ny = 0, box = 0, npix = 0, nrefs = 0, batch_size = 0
-    real,                allocatable :: mic(:,:), ref_sums(:)
-    real,                allocatable :: windows(:,:,:), dots(:,:,:) ! (npix|nrefs, batch_size, team) per thread
-    real(dp),            allocatable :: sat(:,:), sat2(:,:)
-    real(dp)                         :: mic_scale = 1.0_dp
-    real(dp)                         :: prepare_seconds   = 0.0_dp, gather_seconds = 0.0_dp
-    real(dp)                         :: gemm_seconds      = 0.0_dp, reduce_seconds = 0.0_dp
-    integer(kind=8)                  :: candidates_scored = 0_8
-    logical,             allocatable :: ref_valid(:)
-    logical                          :: exists = .false.
+    integer               :: box = 0, npix = 0, nrefs = 0, batch_size = 0
+    real,     allocatable :: windows(:,:,:), dots(:,:,:) ! (npix|nrefs, batch_size, team) per thread
+    real(dp), allocatable :: sigmas(:,:)                 ! (batch_size, team): a window's standard deviation, 0 where refused
+    real(dp)              :: gather_seconds    = 0.0_dp, gemm_seconds = 0.0_dp, reduce_seconds = 0.0_dp
+    integer               :: candidates_scored = 0
+    logical               :: exists            = .false.
   contains
     procedure :: new
     procedure :: score_positions
     procedure :: report_stats
+    procedure :: bytes
     procedure :: get_seconds
+    procedure :: clear_stats
     procedure :: kill
 end type pickref_corr_batch
 
 contains
 
-    ! mic: the micrograph at the bank's sampling
-    subroutine new( self, mic, bank, batch_size )
-        class(pickref_corr_batch),     intent(inout) :: self
-        class(image),                  intent(in)    :: mic
-        class(pickref_bank), target,   intent(in)    :: bank
-        integer,             optional, intent(in)    :: batch_size
-        real, allocatable :: rmat(:,:,:)
-        real(dp) :: mean_mic, amp, val, t0
-        integer  :: ldim(3), i, j
-        if( self%exists ) call self%kill
-        t0 = tic_omp()
-        ldim = mic%get_ldim()
-        if( ldim(3) /= 1 ) error stop 'pickref_corr_batch: micrograph must be 2D'
-        if( bank%get_nrefs() == 0 ) error stop 'pickref_corr_batch: empty reference bank'
-        self%nx    = ldim(1)
-        self%ny    = ldim(2)
-        self%bank  => bank
-        self%box   = bank%get_box()
-        self%npix  = self%box * self%box
-        self%nrefs = bank%get_nrefs()
+    ! the work arrays for nrefs references of box pixels a side
+    subroutine new( self, box, nrefs, batch_size )
+        !$ use omp_lib, only: omp_get_max_threads
+        class(pickref_corr_batch), intent(inout) :: self
+        integer,                   intent(in)    :: box, nrefs
+        integer, optional,         intent(in)    :: batch_size
+        integer :: nthr
+        call self%kill
+        if( nrefs == 0 ) error stop 'pickref_corr_batch: empty reference bank'
+        self%box   = box
+        self%npix  = box * box
+        self%nrefs = nrefs
         self%batch_size = DEFAULT_BATCH_SIZE
         if( present(batch_size) ) self%batch_size = max(1, batch_size)
-        allocate(self%mic(self%nx,self%ny))
-        rmat = mic%get_rmat()
-        self%mic = rmat(:,:,1)
-        deallocate(rmat)
-        mean_mic = sum(real(self%mic,dp)) / real(self%nx*self%ny,dp)
-        self%mic = self%mic - real(mean_mic)
-        amp = maxval(abs(real(self%mic,dp)))
-        self%mic_scale = 1.0_dp
-        if( amp > real(TINY,dp) )then
-            self%mic_scale = amp
-            self%mic = self%mic / real(amp)
-        endif
-        allocate(self%sat(0:self%nx,0:self%ny), source=0.0_dp)
-        allocate(self%sat2(0:self%nx,0:self%ny), source=0.0_dp)
-        do j = 1,self%ny
-            do i = 1,self%nx
-                val = real(self%mic(i,j),dp)
-                self%sat(i,j)  = val     + self%sat(i-1,j)  + self%sat(i,j-1)  - self%sat(i-1,j-1)
-                self%sat2(i,j) = val*val + self%sat2(i-1,j) + self%sat2(i,j-1) - self%sat2(i-1,j-1)
-            end do
-        end do
-        self%ref_sums  = bank%get_ref_sums()
-        self%ref_valid = bank%get_valid()
-        self%prepare_seconds = toc_omp(t0)
+        nthr = 1
+        !$ nthr = omp_get_max_threads()
+        call team_arrays(self, nthr)
         self%exists = .true.
     end subroutine new
 
-    ! The best Pearson correlation over the valid references of each position's window, -1 where there is none:
-    ! batches of batch_size positions on the team, each gathered and multiplied by the references on its thread. A
-    ! batch's product has the shape its positions give it, so the scores are the same on any team
-    subroutine score_positions( self, positions, scores )
+    ! a thread's arrays for a team of nthr
+    subroutine team_arrays( self, nthr )
+        class(pickref_corr_batch), intent(inout) :: self
+        integer,                   intent(in)    :: nthr
+        if( allocated(self%windows) ) deallocate(self%windows, self%dots, self%sigmas)
+        allocate(self%windows(self%npix,self%batch_size,nthr), self%dots(self%nrefs,self%batch_size,nthr),&
+            &self%sigmas(self%batch_size,nthr))
+    end subroutine team_arrays
+
+    ! the best Pearson correlation over the valid references of each position's window of mic, a micrograph in real space
+    ! at the sampling of bank; -1 where there is none or the window reaches outside mic or has no variance
+    subroutine score_positions( self, mic, bank, positions, scores )
         use simple_timer, only: clock_count, clock_seconds_since, timer_int_kind
         !$ use omp_lib,   only: omp_get_max_threads, omp_get_thread_num
         class(pickref_corr_batch), intent(inout) :: self
+        class(image),              intent(in)    :: mic
+        class(pickref_bank),       intent(in)    :: bank
         integer,                   intent(in)    :: positions(:,:)
         real,                      intent(out)   :: scores(size(positions,1))
-        real(dp), allocatable :: means(:,:), sigmas(:,:), tgather(:), tgemm(:), treduce(:)
-        logical,  allocatable :: valid(:,:)
+        real(c_float), pointer             :: rmat(:,:,:)
+        real(c_float), pointer, contiguous :: pixels(:,:)
+        logical,       allocatable         :: ref_valid(:)
+        real(dp),      allocatable         :: tgather(:), tgemm(:), treduce(:)
         integer(timer_int_kind) :: t0
         logical                 :: have_score
-        real(dp)                :: sum_win, sumsq_win, variance, rnpix
+        real(dp)                :: variance
         real                    :: score, best_score
-        integer                 :: nthr, ithr, nbatches, ib, ibeg, iend, nbatch, icol, ipos, iref, x, y
-        integer                 :: i0, i1, j0, j1, jwin, ivec
+        integer                 :: ldim(3), nthr, ithr, nbatches, ib, ibeg, iend, nbatch, icol, ipos, iref, x, y
         if( .not. self%exists ) error stop 'pickref_corr_batch: score_positions before new'
         if( size(positions,2) /= 2 ) error stop 'pickref_corr_batch: positions must have two columns'
-        scores = -1.0
-        self%candidates_scored = self%candidates_scored + int(size(positions,1),kind=8)
+        ldim = mic%get_ldim()
+        if( ldim(3) /= 1 ) error stop 'pickref_corr_batch: micrograph must be 2D'
+        if( mic%is_ft()  ) error stop 'pickref_corr_batch: micrograph must be in real space'
+        if( bank%get_box()   /= self%box   ) error stop 'pickref_corr_batch: references of another box'
+        if( bank%get_nrefs() /= self%nrefs ) error stop 'pickref_corr_batch: another number of references'
+        ! the whole buffer, whose columns are contiguous
+        call mic%get_rmat_ptr_padded(rmat)
+        pixels => rmat(:,:,1)
+        ref_valid = bank%get_valid()
+        scores    = -1.0
         ! the windows and products of each thread of the team that runs
         nthr = 1
         !$ nthr = omp_get_max_threads()
-        if( allocated(self%windows) )then
-            if( size(self%windows,3) /= nthr ) deallocate(self%windows, self%dots)
-        endif
-        if( .not. allocated(self%windows) )then
-            allocate(self%windows(self%npix,self%batch_size,nthr), self%dots(self%nrefs,self%batch_size,nthr))
-        endif
-        allocate(means(self%batch_size,nthr), sigmas(self%batch_size,nthr), valid(self%batch_size,nthr))
+        if( size(self%windows,3) < nthr ) call team_arrays(self, nthr)
         allocate(tgather(nthr), tgemm(nthr), treduce(nthr), source=0.0_dp)
-        rnpix    = real(self%npix,dp)
+        ! the references have zero mean and unit variance: the correlation is their product with the window less its mean,
+        ! over the window's pixels and standard deviation; a batch's product is the same on any thread
         nbatches = (size(positions,1) + self%batch_size - 1) / self%batch_size
         !$omp parallel do default(shared) schedule(dynamic) proc_bind(close) &
-        !$omp& private(ib,ithr,ibeg,iend,nbatch,icol,ipos,iref,x,y,i0,i1,j0,j1,jwin,ivec,sum_win,sumsq_win,variance,&
-        !$omp& score,best_score,have_score,t0)
+        !$omp& private(ib,ithr,ibeg,iend,nbatch,icol,ipos,iref,x,y,variance,score,best_score,have_score,t0)
         do ib = 1,nbatches
             ithr = 1
             !$ ithr = omp_get_thread_num() + 1
             ibeg   = (ib - 1) * self%batch_size + 1
             iend   = min(size(positions,1), ibeg + self%batch_size - 1)
             nbatch = iend - ibeg + 1
-            self%windows(:,:nbatch,ithr) = 0.0
-            means(:nbatch,ithr)  = 0.0_dp
-            sigmas(:nbatch,ithr) = 0.0_dp
-            valid(:nbatch,ithr)  = .false.
+            self%sigmas(:nbatch,ithr) = 0.0_dp
             t0 = clock_count()
             do icol = 1,nbatch
                 ipos = ibeg+icol-1
                 x = positions(ipos,1)
                 y = positions(ipos,2)
-                if( x < 0 .or. y < 0 ) cycle
-                if( x+self%box > self%nx .or. y+self%box > self%ny ) cycle
-                i0 = x+1
-                i1 = x+self%box
-                j0 = y+1
-                j1 = y+self%box
-                sum_win = self%sat(i1,j1) - self%sat(i0-1,j1) - self%sat(i1,j0-1) + self%sat(i0-1,j0-1)
-                sumsq_win = self%sat2(i1,j1) - self%sat2(i0-1,j1) - self%sat2(i1,j0-1) + self%sat2(i0-1,j0-1)
-                means(icol,ithr) = sum_win / rnpix
-                variance = sumsq_win / rnpix - means(icol,ithr)*means(icol,ithr)
-                if( .not.(variance*self%mic_scale*self%mic_scale > real(TINY,dp)) ) cycle
-                sigmas(icol,ithr) = sqrt(max(0.0_dp,variance))
-                ivec = 0
-                do jwin = j0,j1
-                    self%windows(ivec+1:ivec+self%box,icol,ithr) = self%mic(i0:i1,jwin)
-                    ivec = ivec+self%box
-                end do
-                valid(icol,ithr) = .true.
+                if( x < 0 .or. y < 0 .or. x+self%box > ldim(1) .or. y+self%box > ldim(2) )then
+                    self%windows(:,icol,ithr) = 0.0
+                    cycle
+                endif
+                call centred_window(pixels, x, y, self%box, self%windows(:,icol,ithr), variance)
+                if( variance > real(TINY,dp) ) self%sigmas(icol,ithr) = sqrt(variance)
             end do
             tgather(ithr) = tgather(ithr) + clock_seconds_since(t0)
             t0 = clock_count()
-            call self%bank%products(self%windows(:,:nbatch,ithr), self%dots(:,:nbatch,ithr))
+            call bank%products(self%windows(:,:nbatch,ithr), self%dots(:,:nbatch,ithr))
             tgemm(ithr) = tgemm(ithr) + clock_seconds_since(t0)
             t0 = clock_count()
             do icol = 1,nbatch
-                if( .not. valid(icol,ithr) ) cycle
+                if( .not. self%sigmas(icol,ithr) > 0.0_dp ) cycle
                 best_score = -huge(best_score)
                 have_score = .false.
                 do iref = 1,self%nrefs
-                    if( .not. self%ref_valid(iref) ) cycle
-                    score = (self%dots(iref,icol,ithr) - real(means(icol,ithr))*self%ref_sums(iref)) &
-                        / (real(self%npix)*real(sigmas(icol,ithr)))
+                    if( .not. ref_valid(iref) ) cycle
+                    score = self%dots(iref,icol,ithr) / (real(self%npix)*real(self%sigmas(icol,ithr)))
                     if( .not. have_score .or. score > best_score )then
                         best_score = score
                         have_score = .true.
@@ -178,58 +144,86 @@ contains
         end do
         !$omp end parallel do
         ! thread-seconds
-        self%gather_seconds = self%gather_seconds + sum(tgather)
-        self%gemm_seconds   = self%gemm_seconds   + sum(tgemm)
-        self%reduce_seconds = self%reduce_seconds + sum(treduce)
-        deallocate(means, sigmas, valid, tgather, tgemm, treduce)
+        self%gather_seconds    = sum(tgather)
+        self%gemm_seconds      = sum(tgemm)
+        self%reduce_seconds    = sum(treduce)
+        self%candidates_scored = size(positions,1)
     end subroutine score_positions
+
+    ! the window of box pixels a side at corner (x,y) of mic (base 0), its mean taken off, and its variance: the mean
+    ! first, then the deviations from it, each summed along the rows, then over them
+    pure subroutine centred_window( mic, x, y, box, window, variance )
+        real(c_float), contiguous, intent(in)  :: mic(:,:)
+        integer,                   intent(in)  :: x, y, box
+        real,                      intent(out) :: window(box,box)
+        real(dp),                  intent(out) :: variance
+        real(dp) :: row_sums(box), mean
+        integer  :: i, j
+        row_sums = 0.0_dp
+        do j = 1,box
+            do i = 1,box
+                row_sums(i) = row_sums(i) + real(mic(x+i,y+j),dp)
+            end do
+        end do
+        mean     = sum(row_sums) / real(box*box,dp)
+        row_sums = 0.0_dp
+        do j = 1,box
+            do i = 1,box
+                window(i,j) = real(real(mic(x+i,y+j),dp) - mean)
+                row_sums(i) = row_sums(i) + real(window(i,j),dp)**2
+            end do
+        end do
+        variance = sum(row_sums) / real(box*box,dp)
+    end subroutine centred_window
 
     subroutine report_stats( self, label )
         class(pickref_corr_batch), intent(in) :: self
         character(len=*),          intent(in) :: label
-        real(dp) :: memory_bytes
         if( .not. self%exists ) return
-        memory_bytes = real(size(self%mic)+self%npix*self%nrefs+size(self%ref_sums),dp) * 4.0_dp &
-            + real(size(self%sat)+size(self%sat2),dp) * 8.0_dp + real(size(self%ref_valid),dp)
-        if( allocated(self%windows) ) memory_bytes = memory_bytes + real(size(self%windows)+size(self%dots),dp) * 4.0_dp
         write(logfhandle,'(a,1x,a,1x,a,i0,1x,a,i0,1x,a,i0,1x,a,f8.2)') 'refpick correlation', trim(label), &
             'candidates=', self%candidates_scored, 'refs=', self%nrefs, 'batch=', self%batch_size, &
-            'workspace_mb=', memory_bytes/(1024.0_dp*1024.0_dp)
-        write(logfhandle,'(a,1x,a,4(1x,a,es10.3))') 'refpick correlation', trim(label), &
-            'prepare=', self%prepare_seconds, 'gather=', self%gather_seconds, &
-            'gemm=', self%gemm_seconds, 'reduce=', self%reduce_seconds
+            'workspace_mb=', real(self%bytes(),dp)/(1024.0_dp*1024.0_dp)
+        write(logfhandle,'(a,1x,a,3(1x,a,es10.3))') 'refpick correlation', trim(label), &
+            'gather=', self%gather_seconds, 'gemm=', self%gemm_seconds, 'reduce=', self%reduce_seconds
     end subroutine report_stats
 
-    ! the wall seconds of new, and the seconds summed over the threads of gathering, product and reduction
+    ! the bytes of the arrays held
+    function bytes( self ) result( nbytes )
+        use, intrinsic :: iso_fortran_env, only: int64
+        class(pickref_corr_batch), intent(in) :: self
+        integer(int64) :: nbytes
+        nbytes = 0_int64
+        if( .not. allocated(self%windows) ) return
+        nbytes = nbytes + storage_size(self%windows, int64) / 8 * size(self%windows, kind=int64)
+        nbytes = nbytes + storage_size(self%dots,    int64) / 8 * size(self%dots,    kind=int64)
+        nbytes = nbytes + storage_size(self%sigmas,  int64) / 8 * size(self%sigmas,  kind=int64)
+    end function bytes
+
+    ! the last positions' seconds summed over the threads of gathering, product and reduction
     pure function get_seconds( self ) result( seconds )
         class(pickref_corr_batch), intent(in) :: self
-        real(dp) :: seconds(4)
-        seconds = [self%prepare_seconds, self%gather_seconds, self%gemm_seconds, self%reduce_seconds]
+        real(dp) :: seconds(3)
+        seconds = [self%gather_seconds, self%gemm_seconds, self%reduce_seconds]
     end function get_seconds
+
+    ! for a micrograph that scores no position
+    subroutine clear_stats( self )
+        class(pickref_corr_batch), intent(inout) :: self
+        self%gather_seconds    = 0.0_dp
+        self%gemm_seconds      = 0.0_dp
+        self%reduce_seconds    = 0.0_dp
+        self%candidates_scored = 0
+    end subroutine clear_stats
 
     subroutine kill( self )
         class(pickref_corr_batch), intent(inout) :: self
-        self%bank => null()
-        if( allocated(self%mic) ) deallocate(self%mic)
-        if( allocated(self%ref_sums) ) deallocate(self%ref_sums)
-        if( allocated(self%windows) ) deallocate(self%windows)
-        if( allocated(self%dots) ) deallocate(self%dots)
-        if( allocated(self%sat) ) deallocate(self%sat)
-        if( allocated(self%sat2) ) deallocate(self%sat2)
-        if( allocated(self%ref_valid) ) deallocate(self%ref_valid)
-        self%nx = 0
-        self%ny = 0
-        self%box = 0
-        self%npix = 0
-        self%nrefs = 0
+        if( allocated(self%windows) ) deallocate(self%windows, self%dots, self%sigmas)
+        call self%clear_stats
+        self%box        = 0
+        self%npix       = 0
+        self%nrefs      = 0
         self%batch_size = 0
-        self%mic_scale = 1.0_dp
-        self%prepare_seconds = 0.0_dp
-        self%gather_seconds = 0.0_dp
-        self%gemm_seconds = 0.0_dp
-        self%reduce_seconds = 0.0_dp
-        self%candidates_scored = 0_8
-        self%exists = .false.
+        self%exists     = .false.
     end subroutine kill
 
 end module simple_pickref_corr_batch

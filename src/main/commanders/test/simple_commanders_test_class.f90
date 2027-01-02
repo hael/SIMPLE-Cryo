@@ -39,9 +39,10 @@ use simple_segmentation_tester,               only: run_all_segmentation_tests
 use simple_ctf_tester,                        only: run_all_ctf_tests
 use simple_ctf_estimate_fit,                  only: run_all_ctf_estimate_fit_tests
 use simple_pickref_corr_batch_tester,         only: run_all_pickref_corr_batch_tests
-use simple_pickref_tester,                    only: run_all_pickref_tests
+use simple_pickref,                           only: run_all_pickref_tests
 use simple_pick_mic_tester,                   only: run_all_pick_mic_tests
 use simple_cascade_filter_tester,             only: run_all_cascade_filter_tests
+use simple_picksegdiam_tester,                only: run_all_picksegdiam_tests
 use simple_starfile_tester,                   only: run_all_starfile_tests
 use simple_starproject_tester,                only: run_all_starproject_tests
 use simple_starproject_stream_tester,         only: run_all_starproject_stream_tests
@@ -450,6 +451,7 @@ contains
         call add_suite(s, n, 'reference picker',     run_all_pickref_tests)
         call add_suite(s, n, 'pick micrograph',      run_all_pick_mic_tests)
         call add_suite(s, n, 'cascade filter',       run_all_cascade_filter_tests)
+        call add_suite(s, n, 'segmentation picker',  run_all_picksegdiam_tests)
         call add_suite(s, n, 'manual picking',       run_all_manual_picker_tests)
     end subroutine suites_image
 

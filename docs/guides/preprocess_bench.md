@@ -313,17 +313,35 @@ part, the record's number in its family, the micrograph, the threads, the step, 
 seconds and the share accounted for. Thread-seconds, which some records list after the
 wall seconds, are not read. A record without a total or with a negative time is refused.
 
+A picker's record also says what its state costs. Its line `geometry builds` counts the
+times the picker built the state that depends only on the micrographs' size and
+samplings, against the micrographs it picked, both over the picker's life. Its line
+`bytes held` gives the bytes of the arrays it holds, by how long they last: the process
+(the references of reference picking), a geometry, or one micrograph. The bytes follow
+from the arrays' shapes, an image counted by its buffer (not the integer copy a binary
+image also keeps). A picker keeps the state of a geometry from one micrograph to the
+next, so that line includes the work arrays of the filter cascade, of the ice and carbon
+flags and of the correlation; a job whose micrographs have one size reads one build. What
+a pick makes and drops on the way, such as the list of candidates of the fine search, is
+not counted. The reader adds them to every row of the record as the
+columns `geometry_builds`, `micrographs_picked`, `bytes_process`, `bytes_geometry` and
+`bytes_micrograph`, blank for extraction.
+
 - A segmentation pick reads the micrograph, subtracts its background, transforms it once
-  and resamples it to 4 Å a pixel. It flags amorphous carbon, filters the micrograph in
+  and resamples it to 4 Å a pixel. `geometry` is the time spent building the state that
+  lasts a geometry, zero for a later micrograph of the same size. It flags amorphous carbon, filters the micrograph in
   six steps (edge and damping, the low-pass and the B-spline smoother fused in one
   filter, a copy for viewing, non-local means, ICM and median), finds the threshold,
   erodes, fills the background component, labels the connected components and measures
   them. `writes` is the time spent writing its images.
 - A reference pick reads the micrograph and subtracts its background when the region of
-  interest is picked or `backgr_subtr=yes` is given, transforms it once and resamples it
-  for a coarse and a fine grid. On each grid it prepares the references and the
-  micrograph, sets up the positions, correlates and finds the peaks. The coarse grid also flags ice and
-  amorphous carbon when the region of interest is picked. A process prepares the references once for all its
+  interest is picked or `backgr_subtr=yes` is given, transforms it once and resamples it,
+  low-passed, for a coarse and a fine grid. On each grid it prepares the references, sets
+  up the positions, correlates and finds the peaks; the fine grid's positions are those
+  around the coarse grid's peaks. The coarse grid also flags ice and
+  amorphous carbon when the region of interest is picked. `coarse micrograph` and `fine
+  micrograph` are the time spent building each grid's state, zero for a later micrograph
+  of the same size. A process prepares the references once for all its
   micrographs, so only the first micrograph's record shows their seconds.
 - Extraction reads the box file, prepares the particle buffers, reads the micrograph,
   cuts and normalises the windows, writes the stack and the project rows. The stream's

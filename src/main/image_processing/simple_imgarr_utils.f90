@@ -33,6 +33,13 @@ contains
         !$omp end parallel do
     end subroutine alloc_imgarr
 
+    ! the bytes of an image's buffer, from the shape of its spectrum; 0 for an image that does not exist
+    pure integer(int64) function image_bytes( img )
+        class(image), intent(in) :: img
+        image_bytes = 0_int64
+        if( img%exists() ) image_bytes = 8_int64 * product(int(img%get_array_shape(), int64))
+    end function image_bytes
+
     function pack_imgarr( imgs, mask ) result( imgs_packed )
         class(image), intent(in) :: imgs(:)
         logical,      intent(in) :: mask(:)

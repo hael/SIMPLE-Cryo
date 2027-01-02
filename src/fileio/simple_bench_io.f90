@@ -8,7 +8,7 @@ use simple_syslib,       only: dir_exists, file_exists, simple_mkdir, get_peak_r
 implicit none
 
 public :: BENCH_DIR, bench_report_fname, open_bench_report, write_rec3D_assembly_common, load_average
-public :: write_process_bench_context, write_bench_total, write_bench_team
+public :: write_process_bench_context, write_bench_total, write_bench_team, write_bench_lifetimes
 private
 
 character(len=*), parameter :: BENCH_DIR = 'BENCH'
@@ -100,6 +100,18 @@ contains
         write(fnr,'(a,a,1x,i0)')   prefix//LABELS(3), ':', nthr
         if( wall > 0._dp ) write(fnr,'(a,a,1x,f0.3)') prefix//LABELS(4), ':', ts / (wall * real(nthr,dp))
     end subroutine write_bench_team
+
+    ! A picker's lines of its state's lifetimes: the times it built the state of a micrograph's geometry against the
+    ! micrographs it picked, and the bytes held by what lasts the process, a geometry and a micrograph
+    subroutine write_bench_lifetimes( fnr, prefix, nbuilds, nmics, bytes )
+        use, intrinsic :: iso_fortran_env, only: int64
+        integer,          intent(in) :: fnr, nbuilds, nmics
+        character(len=*), intent(in) :: prefix
+        integer(int64),   intent(in) :: bytes(3) ! the process's, the geometry's, the micrograph's
+        write(fnr,'(a,i0,a,i0)') prefix//' geometry builds             : ', nbuilds, ' of ', nmics
+        write(fnr,'(a,3(a,i0))') prefix//' bytes held                  :', ' process ', bytes(1), ' geometry ', bytes(2),&
+            &' micrograph ', bytes(3)
+    end subroutine write_bench_lifetimes
 
     ! the one-minute load average (-1 when unavailable), written beside a benchmark's timings
     real function load_average()
