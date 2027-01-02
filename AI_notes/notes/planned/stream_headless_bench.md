@@ -1,10 +1,15 @@
 # The stream without the GUI: a test of its accounting and a benchmark on movies
 
-Status, 2027-01-01: planned, for the maintainer's review; not launched. Written against `69ad2e5a0`.
+Status, 2027-01-01: planned, under discussion; not launched. The maintainer put an opening workflow before
+this benchmark (decision 6), and what stays of the plan is not ruled. Written against `69ad2e5a0`;
+section 2 read again in the source at `be56d1c7b`.
 Supersedes: none. Takes the measuring part of section 4 of
 [the picking review](pick_extract_host_refactor_review.md); what the numbers are for is in
 [the stream and the card](stream_card_order.md). Depends on: movies on the run's machine (validated
-2027-01-01: the dell holds the 24 movies of the RELION tutorial, 31 GB, and `/data2` is XFS with reflinks);
+2027-01-01: the dell holds the 24 movies of the RELION tutorial in `/data/relion_tut/Movies`, 31 GB, as
+32-bit `.mrcs` files of 1.37 GB, with a `gain.mrc` one folder up in `/data/relion_tut`; `/data2` is XFS with
+reflinks, a file system of its own, so the movies are copied there once before a reflink can repeat them; it
+had 246 GB free at noon and 203 GB at 14:42 while another run wrote there);
 that the master runs all its stages on one node without the GUI (not validated: Phase 0 shows it or stops).
 [The preprocessing profile](stream_preprocess_profile.md) planned a whole-stream phase on the x86 node with
 given references; that phase can use this plan's tools once they are in.
@@ -32,23 +37,40 @@ analysis, and what a job waits for when it is not computing.
 
 ## 2. What reading the code found
 
-At `69ad2e5a0`, not yet run.
+At `69ad2e5a0`, read again at `be56d1c7b` on 2027-01-01 (no source named here changed between the two); not
+yet run.
 
-- `prg=master` is a command-line program. It needs `dir_movies`, `cs`, `fraca`, `kv`, `smpd` and
-  `total_dose`; `niceserver` is optional, and without it the master runs without a GUI. Its loop ends on the
-  GUI's terminate, SIGTERM or Ctrl-C; `nmics` ends preprocessing after that many micrographs.
+- `prg=master` is a command-line program. Its descriptor requires `dir_movies`, `cs`, `fraca`, `kv`,
+  `smpd`, `smpd_downscale` and `total_dose`. `niceserver` is optional: without it the heartbeat's post
+  fails every 5 s with a warning in the log and the master runs on. The queue is no key of the stages:
+  they take it from `SIMPLE_QSYS`, and `SIMPLE_PATH` must be set. The loop ends on the GUI's terminate,
+  SIGTERM or Ctrl-C; `nmics` ends preprocessing once it has imported that many micrographs, and its
+  `STREAM_FINISHED` marker ends the intake of the stages after it.
 - The stages' resources are a table of constants (`simple_stream_master_resources.f90`): preprocessing 16
-  jobs of 4 threads, the initial analysis 32 threads with jobs of 16, picking 8 jobs of 8, the sieve 4 chunks
-  of 16, the pool 6 parts of 8, and so on. The table does not read the node. A stage's environment variables
-  override its row; each stage has its own queue partition.
+  jobs of 4 threads; the initial analysis 32 threads of its own, jobs of 16 and 4 chunks at once; picking 8
+  jobs of 8; the sieve 4 chunks of 16; the pool 6 parts of 8; the 3D stage 8 threads of its own and jobs of
+  8 parts of 8. The table reads neither the node's cores nor its memory. Environment variables override 13
+  of its 17 values. None reaches the initial analysis' own 32 threads (its segmentation picking runs in
+  them), its 4 chunks at once, the 3D stage's own 8 threads or the optics stage's one. Each stage has its
+  own queue partition.
 - A set is `STREAM_NMOVS_SET = 5` movies and a new process. Its project is written in `spprojs/` and
-  published by a rename into `spprojs_completed/`. A restart submits again what is left in `spprojs/`. A
-  partial set goes after 180 s without a new movie. Nothing retries a set within a run.
-- The watcher takes a movie once its file is 60 s old (`LONGTIME`).
-- Thresholds that shape a start-up: the initial analysis plans at 100 and at 500 micrographs and runs once;
-  picking waits for its references; the sieve starts on picking's `moldiam.txt` and cuts chunks above 5000
-  (coarse) and 10000 (fine) particles; the pool's first iteration waits for a number of particles that
-  follows from the classes and the particles a micrograph; the 3D stage waits for 100000 accepted particles.
+  published by a rename into `spprojs_completed/`, but only if one of its micrographs was accepted: a set
+  with none stays in `spprojs/`. A restart sets `spprojs/` aside and puts the movies of the published sets
+  into the watcher's history. Every other movie is found again and goes into a new set, with a new number
+  and new import indices, so the movies of a set without an accepted micrograph are computed again after
+  every restart. A partial set goes after 180 s without a new movie. Nothing retries a set within a run.
+- The watcher takes a movie once its access, modification and status-change times are all more than 60 s
+  old (`LONGTIME`), and knows a movie by its base name. A rename sets the status-change time and a read
+  the access time (`/data2` is mounted `relatime`), so a fed movie that anything reads waits again.
+- Thresholds that shape a start-up: preprocessing also runs segmentation picks on every set whose first
+  import index is at most 1000; the initial analysis runs its first cycle on 100 accepted micrographs,
+  picks up to 500, and publishes the references once, after a 2D analysis, a 3D solve and a reprojection of
+  what the 500 gave (of fewer once preprocessing has stopped or seen no movie for 900 s); picking waits for
+  its references; the sieve starts on picking's `moldiam.txt` and cuts chunks above 5000 (coarse) and
+  10000 (fine) particles; the pool's first iteration waits for a number of particles that follows from the
+  classes and the particles a micrograph; the pool publishes for the 3D stage at 100000 accepted particles,
+  at 500 micrographs' worth of them, at the sieve's final set or after its tenth iteration, whichever comes
+  first, so a run that feeds 500 micrographs starts the 3D stage.
 - The profile's run found that a fed movie must be a copy, not a link: the stage names its products after the
   file a link points to, and ten links to six movies gave six micrographs.
 
@@ -102,6 +124,24 @@ Proposed 2027-01-01; none is ruled. 1, 2 and 5 want the maintainer's word before
    gate class that `test=nightly` runs. It raises `SIMPLE_CTEST_BUDGET` by one: the reason is that no
    existing entry starts the master, and the owner's agreement is this decision. If Phase 0 finds that it
    cannot finish in 30 minutes (guessed) it becomes a suite of the benchmark's driver and no entry.
+6. (2027-01-01, maintainer) An opening workflow comes before this benchmark. His words: "it would be more
+   important to create a fully automated workflow that does: (1) preprocessing (motion, CTF, extraction)
+   (2) segmentation based picking of a subset of micrographs (3) fast heavily downscaled 3-state solve3D on
+   the particles extracted from the micrograph chunk (4) automated selection of volume(s) for picking
+   (5) reference-based picking". "(4) as far as I am concerned is unsolved." It should "run both in stream
+   and as a batch workflow", as "a robust approach for 'getting started,' to get particles flowing", and
+   "this is the foundation"; sieving and 3D come once it runs. It replaces nothing, and the stream this
+   plan measures stays as it is: "I am not looking to replace anything yet. I want an initial analysis tool
+   that I can run for a pre-collected data set and for a streaming data set." Decisions 1 to 5 are not
+   ruled.
+   Later the same day, on that tool: "shouldn't we start analyzing micrographs as soon as they become
+   available rather than waiting until the number we plan to analyze has arrived. We can still build this
+   and run the steps that don't have GPU porting on the CPU. We have lots of test data sets available for
+   this dev." "This is something we haven't really thought of in the past and it may require some
+   attention to how we control the stream processes in terms of architectural design. No growing 3D, the
+   3D starts as soon as a sufficient number of particles have arrived." The tool's design is
+   [the opening](stream_opening.md), proposed the same day; its runner (section 3.4 there) would end a
+   run without a GUI, which decision 3 here works around.
 
 ## 5. Not in this plan
 
@@ -199,7 +239,7 @@ Proposed 2027-01-01; none is ruled. 1, 2 and 5 want the maintainer's word before
 | --- | --- | --- |
 | a new module in `src/main/stream/shared/` with its tester | the writer of the stream's events | 1 |
 | `src/main/stream/stages/*.f90`, `src/main/stream/master/*.f90`, `src/main/stream/pool2D/simple_stream_pool2D.f90`, `src/main/sieve/simple_ptcl_sieve.f90`, `src/main/commanders/stream/*.f90` | one call an event, nothing else | 1 |
-| `src/main/commanders/test/simple_commanders_test_highlevel_stream.f90`, `simple_test_registry.f90`, `production/CMakeLists.txt`, `AI_notes/policies/test_environment_policy.md` | the entry, its row, the budget | 2 |
+| `src/main/commanders/test/simple_commanders_test_stream.f90` (it owns `stream_preproc`), `src/main/exec/simple_test_exec_stream.f90`, `src/main/ui/simple_test/simple_test_ui_highlevel.f90`, `simple_test_registry.f90`, `production/CMakeLists.txt`, `AI_notes/policies/test_environment_policy.md` | the entry, its route and descriptor, its row, the budget | 2 |
 | `scripts/tools/stream_feeder.py`, `scripts/tools/stream_bench.py`, `scripts/tests/test_stream_bench.py` | the feeder, the reader, its tests | 0, 1 |
 | `AI_notes/policies/stream/` (the page that owns the master), `docs/` where a user meets the headless run, the index, this note and its report | the record | 4 |
 
