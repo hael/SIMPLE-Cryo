@@ -32,6 +32,8 @@ end type flex_solve_system
 type, abstract :: flex_solve_device
     logical                           :: resident   = .false.
     integer(int64)                    :: peak_bound = 0_int64
+    integer(int64)                    :: room       = -1_int64 ! device bytes lent to a solve, negative: the budget's room
+    integer                           :: group      = 0        ! components a transform of the last loaded solve takes
     class(pcg_workspace), allocatable :: work
   contains
     procedure(load_port), deferred :: load
@@ -57,16 +59,22 @@ contains
     ! and stride copies. Small ranks peaked higher relative to that estimate.
     ! Allow extra scratch for up to four components or the calibrated percentage,
     ! whichever is larger. See the distributed FLEX note for measurements.
-    pure subroutine flex_solve_fit( box, k, slots, room, largest, fits, need, buffer )
+    ! A batch transforms all k components where room holds that solve. Where it does
+    ! not, k is split over the fewest batches that fit: group components in
+    ! each, with the spectra of all k held on both sides of the coupled product.
+    pure subroutine flex_solve_fit( box, k, slots, room, largest, fits, need, buffer, group )
         integer,                  intent(in)  :: box, k, slots
         integer(int64),           intent(in)  :: room, largest
         logical,                  intent(out) :: fits
         integer(int64),           intent(out) :: need
         integer(int64), optional, intent(out) :: buffer
-        integer(int64), parameter :: MARGIN_PERCENT = 29_int64, BATCH_WORDS = 24_int64
+        integer,        optional, intent(out) :: group
+        integer(int64), parameter :: MARGIN_PERCENT = 29_int64, BATCH_WORDS = 24_int64, HELD_WORDS = 2_int64
         integer(int64), parameter :: EXTRA_WORDS = 20_int64, EXTRA_RANK = 4_int64
-        integer(int64) :: n, m, half, pairs, dense, packed, batch, biggest
+        integer(int64) :: n, m, half, pairs, dense, packed, words, biggest
+        integer        :: nbatches, g
         if( present(buffer) ) buffer = 0
+        if( present(group) ) group = 0
         fits = .false.
         need = 0_int64
         if( min(box,k,slots) < 1 .or. mod(box,2) /= 0 ) return
@@ -78,11 +86,17 @@ contains
         if( pairs > (huge(1)-255)/max(half,slots+1_int64) ) return
         dense = pairs*half
         packed = pairs*slots
-        batch = m*k
-        biggest = 4*max(dense,packed,2*batch,2_int64*k*(slots+1_int64))
+        do nbatches = 1, k
+            g = (k+nbatches-1)/nbatches
+            words = BATCH_WORDS*g
+            if( g < k ) words = words + HELD_WORDS*k
+            biggest = 4*max(dense,packed,2*m*g,half*k,2_int64*k*(slots+1_int64))
+            need = 4*(2*dense + 2*packed + 2_int64*k*slots + 12*n*k + 2*half + m + words*m)
+            need = need + max(4*EXTRA_WORDS*m*min(int(g,int64),EXTRA_RANK), (MARGIN_PERCENT*need + 99_int64)/100_int64)
+            fits = (room < 0 .or. need <= room) .and. (largest < 0 .or. biggest <= largest)
+            if( fits ) exit
+        end do
         if( present(buffer) ) buffer = biggest
-        need = 4*(2*dense + 2*packed + 2_int64*k*slots + 12*n*k + 2*half + m + BATCH_WORDS*batch)
-        need = need + max(4*EXTRA_WORDS*min(batch,EXTRA_RANK*m), (MARGIN_PERCENT*need + 99_int64)/100_int64)
-        fits = (room < 0 .or. need <= room) .and. (largest < 0 .or. biggest <= largest)
+        if( present(group) ) group = g
     end subroutine flex_solve_fit
 end module simple_flex_solve_device

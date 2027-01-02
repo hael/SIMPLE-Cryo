@@ -16,6 +16,7 @@ contains
         use simple_flex_demand,         only: flex_partition_valid, plan_flex, admit_flex
         use simple_defs_resources,      only: RES_SAFETY_FLEX_MASTER, RES_SAFETY_FLEX_PART
         use simple_flex_pca_coupled_op, only: flex_lattice_shape
+        use simple_flex_gpu_pass,       only: flex_solve_room
         use simple_flex_solve_device,   only: flex_solve_fit
         use simple_gpu_budget,          only: gpu_runtime_reserve, gpu_cache_cap, gpu_share_bytes
         use simple_parameters,          only: parameters
@@ -84,8 +85,9 @@ contains
         call plan%allocation(rec)
         call assert_true(rec%gpu_lanes()==2 .and. rec%cache_bytes()>0 .and. rec%device_bytes()==plan%lane_device_bytes(), &
             &'JOB preserves original device share on two lanes')
+        ! A buffer that holds the worker's largest (176,592,000 bytes) and not the Gram bank (55 x 65 x 128 x 128 reals)
         room = gpu_runtime_reserve(.true.)+plan%charged_device
-        call described%new_described(24,192*GB,0_int64,1,room,.true.,buffer=room)
+        call described%new_described(24,192*GB,0_int64,1,room,.true.,buffer=200000000_int64)
         call allowed%new(described,0,-1)
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_true(plan%on_gpu() .and. plan%lanes()==1,'one GPU lane before CPU layout')
@@ -93,6 +95,8 @@ contains
         params%mlx = 'yes'
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_false(plan%fits(),'strict FLEX refuses the same master limit')
+        why = plan%why_not()
+        call assert_true(index(why,'master solve exceeds the buffer limit')>0,'the refusal names the buffer limit')
         call described%new_described(24,192*GB,0_int64,1,128*GB,.false.,buffer=16*GB)
         call allowed%new(described,0,-1)
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
@@ -118,7 +122,7 @@ contains
         call plan_flex(params,allowed,pinds,eo,10,4,0,plan,worker,master)
         call assert_false(plan%fits(),'strict FLEX refuses when ngpus is zero')
         ! Rank twenty at box 128 on a 141 GB card: the solve under its safety factor, its cache in what is left. A card
-        ! one GB short of the solve and the least cache is refused
+        ! one GB short of the solve and the least cache splits the transform batch, one short of the split solve is refused
         params%box       = 192
         params%box_crop  = 128
         params%smpd      = 1.41
@@ -137,7 +141,36 @@ contains
         call described%new_described(24,900*GB,0_int64,1,room-GB,.false.)
         call allowed%new(described,0,-1)
         call plan_flex(params,allowed,pinds,eo,20,4,0,plan,worker,master)
-        call assert_false(plan%fits(),'a card that does not hold the solve is refused')
+        call assert_true(plan%fits() .and. master%device_bytes(500) > 0,'a card one GB short of the whole batch splits it')
+        call flex_solve_fit(128,20,slots,need-1,-1_int64,valid,buffer,group=i)
+        call assert_true(valid .and. i == 10 .and. buffer < need,'into two batches')
+        call flex_solve_fit(128,20,slots,0_int64,-1_int64,valid,need,group=i)
+        call assert_int(1,i,'the smallest solve transforms one component at a time')
+        room = gpu_runtime_reserve(.false.)+byte_charge(RES_SAFETY_FLEX_MASTER,need)+gpu_cache_cap(0_int64)
+        call described%new_described(24,900*GB,0_int64,1,room-1,.false.)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,20,4,0,plan,worker,master)
+        call assert_false(plan%fits(),'a card that does not hold the smallest solve is refused')
+        why = plan%why_not()
+        call assert_true(index(why,'GB of the device')>0,'the refusal names the memory')
+        ! refine3D_states of the ribosome (box 336, 1.464 A, ten components at the 150 box of lp 10) on a card with
+        ! 47,627 MiB free: all ten components in one batch need more than it has
+        params%box       = 336
+        params%box_crop  = 150
+        params%smpd      = 1.464
+        params%smpd_crop = 3.27936
+        params%lp        = 10.03886
+        call described%new_described(112,234*GB,0_int64,1,47627_int64*1024_int64**2,.false.)
+        call allowed%new(described,0,-1)
+        call plan_flex(params,allowed,pinds,eo,10,3,0,plan,worker,master)
+        call assert_true(plan%fits() .and. plan%on_gpu() .and. master%device_bytes(500)>0,'the ribosome''s fit on a 48 GB card')
+        call flex_lattice_shape(150,3.27936,49,10,slots,expanded,room)
+        call flex_solve_fit(150,10,slots,-1_int64,-1_int64,valid,need)
+        room = gpu_share_bytes(47627_int64*1024_int64**2,1,.false.)
+        call assert_true(byte_charge(RES_SAFETY_FLEX_MASTER,need) > room,'which does not hold its whole transform batch')
+        call flex_solve_fit(150,10,slots,flex_solve_room(room-gpu_cache_cap(0_int64)),-1_int64,valid,buffer,group=i)
+        write(*,'(a,3(a,f0.1),a,i0)') 'FLEX ribosome solve (GB)',': whole batch ',real(need)/1.e9,', split ',real(buffer)/1.e9, &
+            &', room ',real(room)/1.e9,', components per batch ',i
         params%box       = 180
         params%box_crop  = 64
         params%smpd      = 2.055

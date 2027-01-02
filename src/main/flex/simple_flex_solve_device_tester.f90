@@ -23,24 +23,33 @@ contains
         character(len=*), intent(in) :: key
         type(flex_gpu_pass), target    :: pass
         integer(int64),      parameter :: PEAK = 3583145446_int64, LARGEST = 234291200_int64
+        ! The peak with one component per transform, by hand: 55 pairs at 65 x 128 x 128 and at 294320 slots, each
+        ! twice, 10 complex right-hand sides, 120 native fields, two half spectra, one lattice and 44 more, and 29 %
+        integer(int64), parameter :: SINGLE = 1462169799_int64
         integer(int64) :: need, active, cached
+        integer        :: group
         logical        :: fits, ok
         real(dp)       :: host, gpu
-        call flex_solve_fit(64,10,294320,PEAK,LARGEST,fits,need)
-        call assert_true(fits .and. need == PEAK,'FLEX rank ten paired fit solve fits exactly')
-        call flex_solve_fit(64,10,294320,PEAK-1,LARGEST,fits,need)
+        call flex_solve_fit(64,10,294320,PEAK,LARGEST,fits,need,group=group)
+        call assert_true(fits .and. need == PEAK .and. group == 10,'FLEX rank ten paired fit solve fits exactly')
+        call flex_solve_fit(64,10,294320,PEAK-1,LARGEST,fits,need,group=group)
+        call assert_true(fits .and. need < PEAK .and. group == 5,'one byte short of the whole batch halves it')
+        call flex_solve_fit(64,10,294320,SINGLE,LARGEST,fits,need,group=group)
+        call assert_true(fits .and. need == SINGLE .and. group == 1,'FLEX solve with one component per transform fits exactly')
+        call flex_solve_fit(64,10,294320,SINGLE-1,LARGEST,fits,need)
         call assert_true(.not.fits,'FLEX solve one byte short on resident room')
         call flex_solve_fit(64,10,294320,PEAK,LARGEST-1,fits,need)
         call assert_true(.not.fits,'FLEX solve one byte short on the Gram bank')
         call flex_solve_fit(64,huge(1),294320,PEAK,LARGEST,fits,need)
         call assert_true(.not.fits,'FLEX solve index overflow refused')
         ! A single pair of transform workspaces undercounted a rank-three master.
-        call flex_solve_fit(64,2,294320,732430428_int64,LARGEST,fits,need)
-        call assert_true(.not.fits .and. need == 817603456_int64,'FLEX solve covers the cached rank two peak')
-        call flex_solve_fit(64,3,294320,730945920_int64,LARGEST,fits,need)
-        call assert_true(.not.fits .and. need == 1234262400_int64,'FLEX solve covers transient allocations at rank three')
-        call flex_solve_fit(64,4,294320,1557725336_int64,LARGEST,fits,need)
-        call assert_true(.not.fits .and. need == 1661795584_int64,'FLEX solve covers the cached rank four peak')
+        call flex_solve_fit(64,2,294320,-1_int64,LARGEST,fits,need)
+        call assert_true(need > 732430428_int64 .and. need == 817603456_int64,'FLEX solve covers the cached rank two peak')
+        call flex_solve_fit(64,3,294320,-1_int64,LARGEST,fits,need)
+        call assert_true(need > 730945920_int64 .and. need == 1234262400_int64, &
+            &'FLEX solve covers transient allocations at rank three')
+        call flex_solve_fit(64,4,294320,-1_int64,LARGEST,fits,need)
+        call assert_true(need > 1557725336_int64 .and. need == 1661795584_int64,'FLEX solve covers the cached rank four peak')
         call flex_solve_fit(64,20,294320,8_int64*1024**3,-1_int64,fits,need)
         call assert_true(fits .and. need == 8547256159_int64,'rank twenty solve fits eight GiB of resident room')
         call pass%new(key)
@@ -79,8 +88,10 @@ contains
         real(dp) :: gram_ref(NP,H,M,M), b(N,N,N,K), op_ref(N,N,N,K), pre_ref(N,N,N,K)
         real(dp) :: two_ref(N,N,N,K), ten_ref(N,N,N,K), host(6), gpu(6)
         integer, target :: wrong(K,K)
-        integer :: i,j,l,q,t,plant
-        real    :: d
+        integer        :: i,j,l,q,t,plant
+        integer(int64) :: need
+        logical        :: fits
+        real           :: d
         call op%new(N,1.,K)
         call op%set_band(N/2)
         call op%alloc_packed(density)
@@ -116,8 +127,13 @@ contains
         call op%apply_operator(probe,image)
         call op%apply_precond(probe,pre)
         bank = gram
-        do i=1,merge(2,1,present(device))
-            if( i == 2 )then
+        ! Arm 2 transforms both components together. Arm 3 is one byte short of that.
+        do i=1,merge(3,1,present(device))
+            if( i > 1 )then
+                if( i == 3 )then
+                    call flex_solve_fit(N,K,size(density,2),-1_int64,-1_int64,fits,need)
+                    device%room = need-1
+                endif
                 call test_flex_solve_tables(op,sys,rhs,gram)
                 ! A plain transpose of the symmetric lookup is identical. Exchange two packed labels.
                 wrong = reshape([2,1,1,3],[K,K])
@@ -153,6 +169,7 @@ contains
             gpu = [relative(bank,gram_ref),relative(folded,b),relative(image,op_ref),relative(pre,pre_ref), &
                 &relative(two,two_ref),relative(x,ten_ref)]
             write(*,'(a,i1,6es15.7)') 'FLEX solve relative errors arm ',i,gpu
+            if( i > 1 ) call assert_true(device%group == merge(K,1,i==2),'components per transform of the arm')
             if( i == 1 )then
                 host = gpu
                 call assert_true(all(host>0.d0 .and. host<1.d-4),'FLEX CPU matches dense double solve')
@@ -163,7 +180,7 @@ contains
             endif
         end do
         if( present(device) )then
-            ! Continue past the first replacement so the same step also needs preconditioning.
+            ! Continue past the first replacement so the same step also needs preconditioning, one component at a time.
             call op%finalize(density)
             call op%solve(rhs,PCG_RESID_REPLACE+1,0.,x,outcome)
             call assert_true(outcome%iteration_count == PCG_RESID_REPLACE+1,'host reaches residual replacement')
@@ -171,6 +188,10 @@ contains
             call op%solve(rhs,PCG_RESID_REPLACE+1,0.,repeat,outcome,device=device)
             call assert_true(outcome%iteration_count == PCG_RESID_REPLACE+1,'GPU reaches residual replacement')
             call assert_true(relative(repeat,real(x,dp))<1.e-5_dp,'replacement and preconditioning match host')
+            device%room = -1
+            call op%finalize(density,device)
+            call op%solve(rhs,PCG_RESID_REPLACE+1,0.,repeat,outcome,device=device)
+            call assert_true(device%group == K .and. relative(repeat,real(x,dp))<1.e-5_dp,'and with both transformed together')
         endif
         call op%kill
     end subroutine check_system

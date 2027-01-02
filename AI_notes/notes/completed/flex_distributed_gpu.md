@@ -1635,3 +1635,28 @@ describes local planning and strict fit roles. Restrict the recommendation
 to the measured Mac and fixture sizes. The 100k whole-process difference
 includes CPU delivery layout. CUDA hardware and idle delivery timings
 remain open. Keep GPU state reconstruction experimental.
+
+### Split transform batches (2027-01-01)
+
+`refine3D_states nstates=3 nparts=0 mlx=yes` on the ribosome (507,970 particles, box 336, 1.464 Å, working
+box 150 at lp 10, rank 10) was refused on an RTX PRO 5000 with 47,627 MiB free. The solve's bound was 45.2 GB,
+52.9 GB under its safety factor of 1.17, against 48.9 GB. One batch of all ten components was most of it.
+
+`flex_solve_fit` now splits the components over the fewest batches that fit the room and returns the group.
+The solver finishes each batch before the next and holds the spectra of all components on both sides of the
+coupled product: 24 words a padded voxel for the group, as before, and 2 for every component. The kernel and the
+recurrence are unchanged. The ribosome's solve takes five components at a time, bound 32.9 GB.
+
+Measured on that card with a synthetic system (one process, second of two solves, three iterations, 24-word
+batches, MLX's allocator peak; the cuFFT workspace is allocated through it):
+
+| Box, rank | Slots | Components a batch | Bound (GB) | Peak (GB) | Solve (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 128, 10 | 1,425,944 | 10 | 28.0 | 18.3 | 1.15 |
+| 128, 10 | 1,425,944 | 5 | 20.4 | 7.8 | 1.15 |
+| 150, 10 | 2,493,594 | 5 | 32.9 | 12.6 | 1.84 |
+
+The two solutions at box 128 agree bit for bit. The system was indefinite beyond three iterations, so it says
+nothing of convergence; `FLEX solve device` compares both groups with the dense double reference over two and ten
+iterations, and through a residual replacement. The bound was calibrated on Metal and is 1.5 to 2.6 times the
+CUDA peak. It is left as it is.

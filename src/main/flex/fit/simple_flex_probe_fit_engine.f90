@@ -223,7 +223,10 @@ contains
                 call fits(f)%iter_begin(params, means(f)%p, it_eff, niters_eff, nthr)
                 fits(f)%model%z = 0.d0
             end do
-            if( l_distr ) rounds%sizes%gpu_master = associated(fits(1)%mstep%solver)
+            if( l_distr )then
+                rounds%sizes%gpu_master = associated(fits(1)%mstep%solver)
+                if( rounds%sizes%gpu_master ) rounds%sizes%solve_room = fits(1)%mstep%solver%room
+            endif
             call bench%lap('iteration setup')
             if( L_BENCH_GLOB .and. .not. rounds%is_worker() ) call size_iteration
             if( l_distr .and. associated(rounds%report) ) call rounds%report(rounds%sizes,'setup')

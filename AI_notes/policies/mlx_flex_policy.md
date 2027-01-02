@@ -125,6 +125,12 @@ no lane. The matcher's batch cap does not bound the fit.
 - Check the solve peak separately after insertion. `flex_solve_fit` charges
   one transform batch plus a calibrated margin. Finish a residual replacement
   before starting the preconditioner when a step requires both.
+- A batch transforms all components where the room holds that solve under its
+  safety factor (`flex_solve_room`). Otherwise `flex_solve_fit` splits them over
+  the fewest batches that fit, and the solver finishes each batch before the
+  next: the split changes memory and time, not the recurrence. The plan and the
+  pass take the group from this one function. A solve is refused only when one
+  component at a time does not fit, and the refusal names the limit.
 
 ## Data and precision
 

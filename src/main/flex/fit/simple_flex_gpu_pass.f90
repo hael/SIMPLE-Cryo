@@ -1,7 +1,8 @@
 !@descr: FLEX fit route, one session from paired setup through embedding, and the devices borrowed by the fits
 module simple_flex_gpu_pass
-use, intrinsic :: iso_fortran_env,     only: int64
+use, intrinsic :: iso_fortran_env,     only: int64, real64
 use simple_defs,                       only: logfhandle
+use simple_defs_resources,             only: RES_SAFETY_FLEX_MASTER
 use simple_error,                      only: simple_exception
 use simple_compute_route,              only: compute_route
 use simple_gpu_open,                   only: open_gpu_route
@@ -18,7 +19,7 @@ implicit none
 private
 #include "simple_local_flags.inc"
 
-public :: flex_gpu_pass, write_flex_backends
+public :: flex_gpu_pass, flex_solve_room, write_flex_backends
 
 type :: insert_slot
     class(flex_insert_device), allocatable :: device
@@ -170,10 +171,11 @@ contains
             endif
         endif
         if( allocated(self%solver) )then
-            call flex_solve_fit(box,k,npk,room,largest,fits,need,buffer)
+            call flex_solve_fit(box,k,npk,flex_solve_room(room),largest,fits,need,buffer)
             if( fits )then
                 solver => self%solver
                 solver%peak_bound = need
+                solver%room = flex_solve_room(room)
                 if( self%master )then
                     self%solve_bound = max(self%solve_bound,need)
                     call self%budget%cap_cache(min(gpu_cache_cap(need),max(0_int64,room-need)))
@@ -186,6 +188,14 @@ contains
             endif
         endif
     end subroutine lend
+
+    ! What a solve may be sized to in a room: its peak under the safety factor stays within it. The solve splits its
+    ! transform batch before it uses that margin up. A negative room is not known
+    pure integer(int64) function flex_solve_room( room )
+        integer(int64), intent(in) :: room
+        flex_solve_room = room
+        if( room > 0 ) flex_solve_room = int(real(room,real64)/real(RES_SAFETY_FLEX_MASTER,real64),int64)
+    end function flex_solve_room
 
     ! The PCG finish has fetched the solution and freed its workspace. Sample the
     ! allocator without adding evaluations inside the recurrence, then return the

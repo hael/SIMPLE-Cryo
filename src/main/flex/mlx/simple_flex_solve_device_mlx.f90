@@ -37,6 +37,7 @@ character(len=*), parameter :: COUPLE_SRC = &
 
 type, extends(pcg_workspace) :: coupled_workspace
     integer                               :: n, m, k
+    integer                               :: group ! components a transform batch takes at a time
     type(gpu_traffic),    pointer         :: traffic => null()
     procedure(solve_lap), pointer, nopass :: lap     => null()
     type(mlx_array)                       :: slots, pairs, gram_dims, inv_dims, gram, inverse, support, outside, ridge, lambda
@@ -45,7 +46,7 @@ type, extends(pcg_workspace) :: coupled_workspace
     logical                               :: has_ridge
     real(real64)                          :: bb
   contains
-    procedure, private :: apply, fetch, sent
+    procedure, private :: apply, fetch, sent, nbatches, batch
     procedure :: norms
     procedure :: residual
     procedure :: zero_start
@@ -103,11 +104,13 @@ contains
         class(flex_solve_device_mlx), intent(inout) :: self
         class(flex_solve_system),     intent(in)    :: system
         integer        :: n, k
-        integer(int64) :: need
+        integer(int64) :: need, room
         logical        :: fits
         n = size(system%crop,1)
         k = size(system%lambda)
-        call flex_solve_fit(n,k,size(system%rhs,2),self%budget%room_bytes(),self%budget%largest_buffer(),fits,need)
+        room = self%budget%room_bytes()
+        if( self%room >= 0 ) room = self%room
+        call flex_solve_fit(n,k,size(system%rhs,2),room,self%budget%largest_buffer(),fits,need,group=self%group)
         if( .not.fits ) THROW_HARD('FLEX solve exceeds admitted room, buffer or index limit')
         self%peak_bound = max(self%peak_bound,need)
         if( allocated(self%work) ) THROW_HARD('FLEX solve workspace still in use')
@@ -118,6 +121,7 @@ contains
                 w%n = n
                 w%m = size(system%dep)
                 w%k = k
+                w%group = self%group
                 w%traffic => self%traffic
                 w%lap => system%lap
                 call setup(w,system)
@@ -129,9 +133,10 @@ contains
         class(flex_solve_system), intent(in)    :: sys
         type(mlx_custom_kernel_spec) :: s
         type(mlx_array)              :: sh, table, dep, rhs, full, volume, crop, mask
-        real,    allocatable :: window(:,:,:), scales(:,:)
-        integer, allocatable :: shells(:,:,:)
-        integer      :: n, m, k, nv, np, i, j, l, d, r, st, dims(4)
+        type(mlx_array), allocatable :: parts(:)
+        real,            allocatable :: window(:,:,:), scales(:,:)
+        integer,         allocatable :: shells(:,:,:)
+        integer      :: n, m, k, nv, np, i, j, l, d, r, st, dims(4), t, c(2)
         real(real64) :: start
         n = w%n
         m = w%m
@@ -197,11 +202,20 @@ contains
         rhs = mlx_from(sys%rhs)
         crop = reshape(mlx_from(sys%crop),[n,n,n,1])
         call sent(w,2*size(sys%rhs)+n**3,2,start)
-        full = expand(w,rhs)
-        volume = mlx_fftshift(mlx_irfftn(full,dims=XYZ,n=[m,m,m],norm=MLX_FFT_NORMS%forward),dims=XYZ)
         d = (m-n)/2
-        mask = mlx_slice(volume,[d+1,d+1,d+1,1],[d+n,d+n,d+n,k])/crop
-        w%b = lowpass(w,mask)*w%support
+        allocate(parts(w%nbatches()))
+        do t = 1, size(parts)
+            c = w%batch(t)
+            full = expand(w,mlx_slice(rhs,[c(1),1],[c(2),size(sys%rhs,2)]))
+            volume = mlx_fftshift(mlx_irfftn(full,dims=XYZ,n=[m,m,m],norm=MLX_FFT_NORMS%forward),dims=XYZ)
+            mask = mlx_slice(volume,[d+1,d+1,d+1,1],[d+n,d+n,d+n,c(2)-c(1)+1])/crop
+            parts(t) = lowpass(w,mask)*w%support
+            call full%kill()
+            call volume%kill()
+            call mask%kill()
+            if( size(parts) > 1 ) call evaluate(w,[parts(t)])
+        end do
+        w%b = joined(parts)
         w%x = mlx_zeros_like(w%b)
         if( associated(w%lap) ) call evaluate(w,[w%b,w%x])
         if( associated(w%lap) ) call w%lap('allocate and finalize RHS')
@@ -232,10 +246,10 @@ contains
         density = mlx_from(sys%density)
         call sent(w,np*ns,1,start)
         env = reshape(line,[m,1,1,1])*reshape(line,[1,m,1,1])*reshape(line,[1,1,m,1])
-        allocate(parts((np+w%k-1)/w%k))
+        allocate(parts((np+w%group-1)/w%group))
         do t=1,size(parts)
-            lo = 1+(t-1)*w%k
-            hi = min(t*w%k,np)
+            lo = 1+(t-1)*w%group
+            hi = min(t*w%group,np)
             slab = mlx_slice(density,[lo,1],[hi,ns])
             full = expand(w,slab)
             psf = mlx_irfftn(cmplx(full,mlx_zeros_like(full)),dims=XYZ,n=[m,m,m])
@@ -260,22 +274,68 @@ contains
         field = a-mlx_irfftn(mlx_rfftn(a,dims=XYZ)*w%outside,dims=XYZ)
     end function lowpass
 
+    ! the transform batches the k components are split over, one where the card holds them together
+    pure integer function nbatches( self )
+        class(coupled_workspace), intent(in) :: self
+        nbatches = (self%k+self%group-1)/self%group
+    end function nbatches
+
+    ! the first and last component of batch t
+    pure function batch( self, t ) result(c)
+        class(coupled_workspace), intent(in) :: self
+        integer,                  intent(in) :: t
+        integer :: c(2)
+        c = [1+(t-1)*self%group,min(t*self%group,self%k)]
+    end function batch
+
+    ! The batches side by side in the component dimension. The graph keeps what it needs of them.
+    function joined( parts ) result(whole)
+        type(mlx_array), intent(inout) :: parts(:)
+        type(mlx_array) :: whole
+        integer         :: t
+        whole = parts(1)
+        if( size(parts) > 1 ) whole = mlx_concatenate(parts,dim=4)
+        do t = 1, size(parts)
+            call parts(t)%kill()
+        end do
+    end function joined
+
     ! A common spatial translation cancels between the padded transforms. Padding
     ! at the high end and cropping at the origin therefore gives the centred product.
+    ! Over several batches each one is finished before the next starts: only the
+    ! spectra on either side of the coupled product are held for all components.
     function apply( w, x, pre ) result(y)
         class(coupled_workspace), intent(inout) :: w
         type(mlx_array),          intent(in)    :: x
         logical,                  intent(in)    :: pre
-        type(mlx_array) :: y, masked, native, padded, xr, xi, spectrum, volume, crop, prior
-        type(mlx_array), allocatable :: parts(:)
-        integer :: n, m, st
+        type(mlx_array) :: y, masked, native, padded, xr, xi, yr, yi, spectrum, volume, crop, prior
+        type(mlx_array), allocatable :: parts(:), re(:), im(:), ridged(:)
+        integer :: n, m, h, st, t, nb, c(2)
+        logical :: ridge
         n = w%n
         m = w%m
+        h = m/2+1
+        nb = w%nbatches()
+        ridge = w%has_ridge .and. .not. pre
         masked = x*w%support
-        native = mlx_rfftn(masked,dims=XYZ)
-        padded = mlx_rfftn(masked-mlx_irfftn(native*w%outside,dims=XYZ),dims=XYZ,n=[m,m,m])
-        xr = real(padded)
-        xi = aimag(padded)
+        allocate(re(nb),im(nb),ridged(nb))
+        do t = 1, nb
+            c = w%batch(t)
+            crop = mlx_slice(masked,[1,1,1,c(1)],[n,n,n,c(2)])
+            native = mlx_rfftn(crop,dims=XYZ)
+            padded = mlx_rfftn(crop-mlx_irfftn(native*w%outside,dims=XYZ),dims=XYZ,n=[m,m,m])
+            re(t) = real(padded)
+            im(t) = aimag(padded)
+            if( ridge ) ridged(t) = mlx_irfftn(native*mlx_slice(w%ridge,[1,1,1,c(1)],[n/2+1,n,n,c(2)]),dims=XYZ)
+            call crop%kill()
+            call native%kill()
+            call padded%kill()
+            if( nb == 1 ) cycle
+            call evaluate(w,[re(t),im(t)])
+            if( ridge ) call evaluate(w,[ridged(t)])
+        end do
+        xr = joined(re)
+        xi = joined(im)
         if( associated(w%lap) )then
             call evaluate(w,[xr,xi])
             if( pre )then
@@ -291,22 +351,38 @@ contains
         endif
         if( st /= 0 ) THROW_HARD('FLEX coupled multiply: '//mlx_last_error())
         call w%traffic%called(1)
-        spectrum = cmplx(parts(1),parts(2))
+        yr = parts(1)
+        yi = parts(2)
+        call parts(1)%kill()
+        call parts(2)%kill()
+        if( nb > 1 .or. associated(w%lap) ) call evaluate(w,[yr,yi])
+        call xr%kill()
+        call xi%kill()
         if( associated(w%lap) )then
-            call evaluate(w,[spectrum])
             if( pre )then
                 call w%lap('preconditioner coupled multiply')
             else
                 call w%lap('operator coupled multiply')
             endif
         endif
-        volume = mlx_irfftn(spectrum,dims=XYZ,n=[m,m,m])
-        crop = mlx_slice(volume,[1,1,1,1],[n,n,n,w%k])
-        y = lowpass(w,crop)*w%support
+        deallocate(parts)
+        allocate(parts(nb))
+        do t = 1, nb
+            c = w%batch(t)
+            spectrum = cmplx(mlx_slice(yr,[1,1,1,c(1)],[h,m,m,c(2)]),mlx_slice(yi,[1,1,1,c(1)],[h,m,m,c(2)]))
+            volume = mlx_irfftn(spectrum,dims=XYZ,n=[m,m,m])
+            crop = mlx_slice(volume,[1,1,1,1],[n,n,n,c(2)-c(1)+1])
+            parts(t) = lowpass(w,crop)*w%support
+            call spectrum%kill()
+            call volume%kill()
+            call crop%kill()
+            if( nb > 1 ) call evaluate(w,[parts(t)])
+        end do
+        y = joined(parts)
         if( .not.pre )then
             y = y+masked*w%lambda
-            if( w%has_ridge )then
-                prior = mlx_irfftn(native*w%ridge,dims=XYZ)
+            if( ridge )then
+                prior = joined(ridged)
                 y = y+prior*w%support
             endif
         endif
@@ -318,8 +394,6 @@ contains
                 call w%lap('operator inverse FFT and window')
             endif
         endif
-        call parts(1)%kill()
-        call parts(2)%kill()
     end function apply
 
     subroutine sent( w, count, calls, start )
@@ -525,6 +599,8 @@ contains
         nullify(self%traffic,self%budget)
         self%resident = .false.
         self%peak_bound = 0_int64
+        self%room = -1_int64
+        self%group = 0
     end subroutine kill
 
 end module simple_flex_solve_device_mlx

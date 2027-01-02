@@ -32,6 +32,7 @@ type :: flex_round_shape
     integer                 :: nfits=0, box=0, crop=0, team=0, sym=1, states=0, part=0, numlen=0, iter=0
     integer(timer_int_kind) :: last = 0
     integer(int64)          :: held=0, entry=0, carry=0, plane=0, cache=0, idle=0, delivery=0, device_held=0
+    integer(int64)          :: solve_room = -1 ! device bytes lent to the master's solve, negative: not known
     logical                 :: gpu_worker = .false., gpu_master = .false.
     character(len=16)       :: stage = 'setup'
 end type flex_round_shape

@@ -29,6 +29,7 @@ use simple_flex_pca_embed,         only: flex_latent_bytes, flex_embed_bytes
 use simple_flex_pca_deconv,        only: flex_deconv_bytes
 use simple_flex_insert_device,     only: flex_insert_lattice_fit
 use simple_flex_estep_device,      only: flex_estep_fit
+use simple_flex_gpu_pass,          only: flex_solve_room
 use simple_flex_solve_device,      only: flex_solve_fit
 implicit none
 private
@@ -93,10 +94,11 @@ contains
         type(flex_round_shape) :: shape, base
         type(demand)           :: d
         integer                :: n, team, halves(2), rows(2), band(2), split, i, box, nrows, nfirst, nlast
-        integer(int64)         :: largest, paired, device_peak, buffer_peak, solve_peak, solve_room
+        integer(int64)         :: largest, paired, device_peak, buffer_peak, solve_peak, solve_room, solve_fits_in, charge
         real                   :: smpd
         logical                :: ok, gpu, solve_ok, strict
         character(len=:), allocatable :: why
+        character(len=160) :: detail
         call plan%refuse(PLAN_NO_MEMORY,'invalid FLEX working box')
         if( params%box_crop < 2 .or. params%box_crop > 1024 .or. mod(params%box_crop,2) /= 0 ) return
         if( params%box > 65535 .or. params%box < params%box_crop ) return
@@ -151,13 +153,24 @@ contains
         if( gpu )then
             ! The same full-band bound covers both halves, the merge and the joint fit.
             solve_room = gpu_share_bytes(allowed%device_bytes(),1,allowed%shares_host())
-            call flex_solve_fit(base%crop,rank,base%fit(1)%slots,solve_room,allowed%largest_buffer_bytes(), &
-                &solve_ok,solve_peak)
-            solve_ok = solve_ok .and. solve_charge(solve_peak,solve_room) <= solve_room
+            solve_fits_in = flex_solve_room(max(0_int64,solve_room-gpu_cache_cap(0_int64)))
+            call flex_solve_fit(base%crop,rank,base%fit(1)%slots,solve_fits_in,allowed%largest_buffer_bytes(), &
+                &solve_ok,solve_peak,buffer=largest)
+            charge = solve_charge(solve_peak,solve_room)
+            if( solve_peak == 0 )then
+                detail = 'exceeds the index limit'
+            else if( charge > solve_room )then
+                write(detail,'(2(a,f0.1),a)') 'needs ',real(charge)/1.e9,' GB of the device with its transforms &
+                    &in the smallest batches, which offers ',real(solve_room)/1.e9,' GB'
+            else
+                write(detail,'(a,f0.1,a)') 'exceeds the buffer limit of the device with ',real(largest)/1.e9,' GB'
+            endif
+            solve_ok = solve_ok .and. charge <= solve_room
             ! the plan applies the master's safety factor to its device demand again
-            solve_peak = max(solve_peak,int(real(solve_charge(solve_peak,solve_room),real64)/RES_SAFETY_FLEX_MASTER,int64))
+            solve_peak = max(solve_peak,int(real(charge,real64)/RES_SAFETY_FLEX_MASTER,int64))
             if( strict .and. .not.solve_ok )then
-                call plan%refuse(PLAN_NO_MEMORY,'mlx=yes master solve exceeds device, buffer or index limit')
+                why = 'mlx=yes master solve '//trim(detail)
+                call plan%refuse(PLAN_NO_MEMORY,why)
                 return
             endif
             call try_layouts
@@ -440,7 +453,7 @@ contains
                         &call d%add_host(tag//'merge stash',b%packed,DEMAND_FIXED)
                     if( .not. solve ) cycle
                     if( gpu )then
-                        call flex_solve_fit(shape%crop,s%rank,s%slots,-1_int64,-1_int64,fits,need,buffer)
+                        call flex_solve_fit(shape%crop,s%rank,s%slots,shape%solve_room,-1_int64,fits,need,buffer)
                         if( .not. fits ) return
                         largest = max(largest,buffer)
                         scratch = max(scratch,need)
