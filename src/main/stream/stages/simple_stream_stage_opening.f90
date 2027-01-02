@@ -60,6 +60,7 @@ type :: stream_stage_opening
     procedure, private :: extract
     procedure, private :: reconcile
     procedure, private :: finish_attempt
+    procedure :: solve_command
     procedure, private :: launch
     procedure, private :: report
     procedure, private :: remember
@@ -95,6 +96,10 @@ contains
         self%settings = source//' '//int2str(OPENING_PER_STATE)//' '//trim(seed)//' '//int2str(self%params%ncpus)//' '//trim(self%params%pcontrast)//&
             &' '//int2str(OPENING_FLOOR)//' '//int2str(OPENING_MIN_MICS)//' '//int2str(OPENING_TARGET)//&
             &' '//int2str(OPENING_STAGES)//' '//int2str(NSTATES_PICKREFS)//' '//real2str(OPENING_LP)//' '//real2str(OPENING_SMALL_MASK)
+        ! Preserve earlier CPU receipts. An automatic request may resolve differently at each grid.
+        if( self%params%mlx /= 'no' )then
+            self%settings = self%settings//' mlx='//trim(self%params%mlx)//' ngpus='//int2str(self%params%ngpus)
+        endif
         if( self%complete_run() )then
             self%outcome = COMPLETE
             self%message = 'EXISTING STATES VERIFIED'
@@ -528,9 +533,10 @@ contains
         endif
     end subroutine finish_attempt
 
-    subroutine launch( self )
-        class(stream_stage_opening), intent(inout) :: self
-        type(cmdline) :: cline
+    ! Every attempt plans its own workers, including after a reduction in the state count.
+    subroutine solve_command( self, cline )
+        class(stream_stage_opening), intent(in)    :: self
+        class(cmdline),              intent(inout) :: cline
         call cline%set('prg','solve3D')
         call cline%set('projfile',self%work//'/merged.simple')
         call cline%set('nstates',self%nstates)
@@ -542,7 +548,15 @@ contains
         if( opening_start(self%mask) > 0. ) call cline%set('lpstart',opening_start(self%mask))
         call cline%set('nparts',0)
         call cline%set('ncpus',self%params%ncpus)
+        call cline%set('mlx',trim(self%params%mlx))
+        if( self%params%ngpus >= 0 ) call cline%set('ngpus',self%params%ngpus)
         call cline%set('print_states','yes')
+    end subroutine solve_command
+
+    subroutine launch( self )
+        class(stream_stage_opening), intent(inout) :: self
+        type(cmdline) :: cline
+        call self%solve_command(cline)
         call cline%printline()
         self%submitted = omp_get_wtime()
         call self%solve%start(self%queue,cline,self%work//'/solve_'//int2str(self%nstates),'solve3D')

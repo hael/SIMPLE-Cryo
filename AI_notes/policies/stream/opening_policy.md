@@ -43,6 +43,13 @@ Use the unchanged particle `solve3D` with C1, five stages, `balance=none`, `lpst
 `print_states=yes`, the box's default mask and `nparts=0`. Supply `lpstart=12` only for
 masks below 144 Å. Each attempt gets its own `opening_run/solve_N` directory.
 
+Forward the requested `mlx` mode and any explicit `ngpus` limit to every solve, including
+retries. Keep `nparts=0` so refinement and native reconstruction plan at their own grid
+sizes. The existing solver controls eligible matching and reconstruction steps.
+`mlx=no` is the CPU default, `mlx=yes` requires a usable GPU for eligible steps and
+`mlx=auto` permits CPU fallback. Intake, local segmentation and extraction stay on the CPU.
+See the [resource policy](../resources_policy.md) for device and memory checks.
+
 Wait for exit. Count every state, including absent labels, in the last assignment of the
 attempt's particle project. A multi-state result needs at least 1000 particles in **each**
 state. Otherwise run one fewer state on the same merged particles. A one-state result has
@@ -65,6 +72,8 @@ many particles contributed to reconstruction.
 Digest the files of an admitted set and the extracted stacks and boxes concurrently.
 Write the results in input order. On restart, recheck the recorded settings, chunk and
 table and verify the files in bounded batches.
+Include the requested MLX mode and GPU limit in the restart settings for `yes` and `auto`.
+Keep the original CPU settings format for `no` so previous CPU results remain reusable.
 A finish-based close also checks the completed set count. Set incomplete work aside.
 Failure, cancellation and insufficient input cannot publish a completed table. Forward
 termination to the stage's outstanding jobs. The solver's own resource checks remain in force.

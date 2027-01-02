@@ -19,12 +19,18 @@ Use at least four CPUs. Run locally in a fresh directory, for example
 
 ```sh
 export SIMPLE_QSYS=local
-SIMPLE_SEED=1 simple_exec prg=opening projfile="$PWD/specimen.simple" outdir=seed1 ncpus=8 > seed1.log 2>&1
+simple_exec prg=opening projfile="$PWD/specimen.simple" outdir=run1 mlx=auto > run1.log 2>&1
 ```
 
 For a preprocessing folder replace the project argument with `dir_target="$PWD/1_preproc"`.
-Keep the exit code, log and directory together. Repeat with seeds 2 and 3 in fresh output
-directories. Keep a manifest of the source micrographs and their order. For independent
+Opening passes `nparts=0` to each solve. Use `mlx=auto` to allow CPU fallback or `mlx=yes`
+to require GPU execution for eligible steps. The default is `mlx=no`. Record the requested
+mode, any `ngpus` limit and the routes actually taken in each attempt's `simple_log_solve3D`.
+Check the native reconstruction separately, since its grid can have a higher memory cost.
+
+Keep the exit code, log and directory together. Fresh runs seed automatically. For controlled
+repeats set `SIMPLE_SEED` explicitly to 1, 2 and 3 in separate output directories.
+Keep a manifest of the source micrographs and their order. For independent
 replicates split by exposure into disjoint subsets before preparing the inputs. Balance
 collection conditions where possible. Never count overlapping prefixes as independent.
 

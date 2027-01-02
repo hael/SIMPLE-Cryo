@@ -204,6 +204,8 @@ contains
             &'Output directory to create or resume','e.g. first_run',.false.,'',visibility=UI_VIS_DEVELOPER)
         call opening%add_input(UI_PARM,pcontrast,visibility=UI_VIS_DEVELOPER)
         call opening%add_input(UI_COMP,ncpus,visibility=UI_VIS_DEVELOPER)
+        call opening%add_input(UI_COMP,ngpus,group='compute',visibility=UI_VIS_DEVELOPER)
+        call opening%add_input(UI_COMP,mlx,group='compute',visibility=UI_VIS_DEVELOPER)
         call add_ui_program('opening',opening,prgtab,UI_CATEGORY)
     end subroutine new_opening
 

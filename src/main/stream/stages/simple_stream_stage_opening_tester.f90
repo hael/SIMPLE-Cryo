@@ -2,13 +2,15 @@
 module simple_stream_stage_opening_tester
 use simple_test_utils,           only: assert_int, assert_true, assert_false, enter_fixture, leave_fixture, tests_failed
 use simple_string,               only: string
+use simple_cmdline,              only: cmdline
 use simple_defs_stream,          only: DIR_STREAM, DIR_STREAM_COMPLETED, STREAM_FINISHED_MARKER, STREAM_IDLE_MARKER
 use simple_syslib,               only: simple_mkdir
 use simple_fileio,               only: simple_touch, del_file
 use simple_stream_mic_intake,    only: stream_mic_intake
 use simple_stream_job_sets,      only: set_number, write_resolved_sets
 use simple_segdiam_bin_picker,   only: run_opening_picker_tests
-use simple_stream_stage_opening, only: opening_states, next_states, sufficient, read_populations, opening_start, reached_reconstruction
+use simple_stream_stage_opening, only: opening_states, next_states, sufficient, read_populations, opening_start, reached_reconstruction,&
+    &stream_stage_opening
 use simple_sp_project,           only: sp_project
 use simple_stream_utils,         only: read_mic_source
 implicit none
@@ -42,7 +44,42 @@ contains
         call test_active_rows()
         call test_labels()
         call test_failed_solve()
+        call test_solve_command()
     end subroutine run_opening_tests
+
+    subroutine test_solve_command()
+        class(stream_stage_opening), allocatable :: stage
+        class(cmdline),              allocatable :: child
+        integer :: n
+        allocate(stage,child)
+        allocate(stage%params)
+        stage%work = 'opening_run'
+        stage%mask = 180.
+        stage%params%ncpus = 8
+        stage%nstates = 3
+        call stage%solve_command(child)
+        call assert_true(child%get_carg('mlx') == 'no','opening defaults to the CPU')
+        call assert_false(child%defined('ngpus'),'leave an omitted GPU cap to the solver')
+        call child%kill()
+        stage%params%mlx = 'yes'
+        stage%params%ngpus = 1
+        do n=3,1,-1
+            stage%nstates = n
+            call stage%solve_command(child)
+            call assert_int(n,child%get_iarg('nstates'),'each attempt gets its own state count')
+            call assert_int(0,child%get_iarg('nparts'),'let the solver plan each grid')
+            call assert_true(child%get_carg('mlx') == 'yes','require MLX on every attempt')
+            call assert_int(1,child%get_iarg('ngpus'),'keep the GPU cap across retries')
+            call child%kill()
+        enddo
+        stage%params%mlx = 'auto'
+        stage%params%ngpus = 0
+        call stage%solve_command(child)
+        call assert_true(child%get_carg('mlx') == 'auto','let the solver resolve auto')
+        call assert_int(0,child%get_iarg('ngpus'),'preserve an explicit zero GPU cap')
+        call child%kill()
+        call stage%kill()
+    end subroutine test_solve_command
 
     subroutine test_active_rows()
         class(sp_project), allocatable :: project

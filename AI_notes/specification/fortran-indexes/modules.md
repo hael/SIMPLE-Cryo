@@ -765,8 +765,8 @@
 | `simple_stream_refine2D_utils` | main/stream/pool2D/simple_stream_refine2D_utils.f90 | 11 |
 | `simple_stream_sigterm` | main/stream/shared/simple_stream_sigterm.f90 | 5 |
 | `simple_stream_stage_initial_analysis` | main/stream/stages/simple_stream_stage_initial_analysis.f90<br>main/stream/stages/simple_stream_stage_initial_analysis_tester.f90 | 76 |
-| `simple_stream_stage_opening` | main/stream/stages/simple_stream_stage_opening.f90 | 27 |
-| `simple_stream_stage_opening_tester` | main/stream/stages/simple_stream_stage_opening_tester.f90 | 5 |
+| `simple_stream_stage_opening` | main/stream/stages/simple_stream_stage_opening.f90 | 28 |
+| `simple_stream_stage_opening_tester` | main/stream/stages/simple_stream_stage_opening_tester.f90 | 6 |
 | `simple_stream_stage_optics` | main/stream/stages/simple_stream_stage_optics.f90<br>main/stream/stages/simple_stream_stage_optics_tester.f90 | 33 |
 | `simple_stream_stage_pool2D` | main/stream/stages/simple_stream_stage_pool2D.f90<br>main/stream/stages/simple_stream_stage_pool2D_tester.f90 | 72 |
 | `simple_stream_stage_preprocess` | main/stream/stages/simple_stream_stage_preprocess.f90<br>main/stream/stages/simple_stream_stage_preprocess_tester.f90 | 53 |

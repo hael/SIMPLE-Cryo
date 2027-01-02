@@ -32639,6 +32639,7 @@ Private symbols:
 - `remember` — subroutine
 - `remember_files` — subroutine
 - `report` — subroutine
+- `solve_command` — subroutine
 - `valid_merge` — function
 
 ---
@@ -32648,6 +32649,7 @@ Files:
 - `main/stream/stages/simple_stream_stage_opening_tester.f90`
 
 Uses:
+- `simple_cmdline`
 - `simple_defs_stream`
 - `simple_fileio`
 - `simple_segdiam_bin_picker`
@@ -32668,6 +32670,7 @@ Private symbols:
 - `test_admission` — subroutine
 - `test_failed_solve` — subroutine
 - `test_labels` — subroutine
+- `test_solve_command` — subroutine
 
 ---
 ## Module: simple_stream_stage_optics

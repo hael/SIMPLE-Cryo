@@ -137,6 +137,37 @@ name too long for the concurrent reader.
   comparisons remain unverified. The Fortran indexes were regenerated from the whole
   source tree. They include line and symbol changes that predate this implementation.
 
+## MLX follow-up
+
+The opening at `5bc95311f` accepted `mlx=yes ngpus=1` but omitted both from the
+queued solver command. A launch check on five C micrographs reproduced the omission.
+The stage now passes the requested mode and any explicit GPU cap to every solve and
+retains automatic planning with `nparts=0`. Segmentation and extraction stay on the CPU.
+The solver and its memory checks are unchanged.
+
+On this Mac, C ran twice with the same build, six CPUs, seed 1, identical frozen
+rows and matching digests for all 20 particle stacks. Both attempts assigned all
+1312 particles. Each wrote five stage rows and a final row and verified its restart.
+
+| Mode | Refinement | Native reconstruction | Wall time (s) | Final 0.143 crossing |
+| --- | --- | --- | ---: | --- |
+| `mlx=no` | CPU | CPU | 325.69 | 12.27 Å |
+| `mlx=auto` | GPU for all five stages | CPU | 112.16 | Band limited |
+
+This pair measures total time to a table. The runs ended at iterations 70 and 65
+respectively. Treat the 2.90-fold difference as one observation. With `mlx=yes`,
+all five stages ran on the GPU, then the native grid required 9.5 GB against 5.0 GB
+available and the solver correctly stopped. For mixed-size inputs use `mlx=auto`
+when CPU fallback is acceptable. A three-state T launch with `mlx=auto ngpus=1`
+planned two GPU workers and was cancelled after confirming the route.
+
+All 15 fast tests and the UI, stream, stream library and GPU route suites passed.
+Launch tests covered omitted and explicit CPU mode, invalid input, a required GPU
+with a zero cap and automatic fallback with a zero cap. Restart checks reused a
+previous CPU result and rejected changes of mode or a GPU cap on an automatic run.
+Only the command construction test exercised all three state counts with MLX required.
+No full multi-state GPU retry or Linux GPU run was measured here.
+
 ## Maintenance
 
 Proposed additions to the skills, pending review. In `simple-main-stream`, point the

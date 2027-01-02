@@ -459,7 +459,7 @@ contains
         character(len=28), parameter :: PROGRAMS(*) = [character(len=28) :: &
             'refine2D', 'solve2D', 'solve2D_chunks', 'validate_class_student', 'validate_pose_student', &
             'refine3D', 'refine3D_auto', 'refine3D_states', 'refine3D_states_cavgs', 'classify3D_refs', &
-            'solve3D', 'solve3D_cavgs', 'solve3D_addon', 'reconstruct3D', 'flex_pca', &
+            'solve3D', 'solve3D_cavgs', 'solve3D_addon', 'reconstruct3D', 'flex_pca', 'opening', &
             'refine2D_nano', 'solve3D_nano', 'refine3D_nano', 'autorefine3D_nano', 'trajectory_reconstruct3D']
         type(string) :: choices
         logical      :: found
