@@ -3,8 +3,8 @@
 Status, 2027-01-01: planned, under discussion; not launched. The maintainer put an opening workflow before
 this benchmark (decision 6), and what stays of the plan is not ruled. Written against `69ad2e5a0`;
 section 2 read again in the source at `be56d1c7b`.
-Supersedes: none. Takes the measuring part of section 4 of
-[the picking review](pick_extract_host_refactor_review.md); what the numbers are for is in
+Supersedes: none. Takes the measuring part of section 4 of the picking review (a note removed on 2027-01-01;
+its text: `git show 1c05f6860:AI_notes/notes/planned/pick_extract_host_refactor_review.md`); what the numbers are for is in
 [the stream and the card](stream_card_order.md). Depends on: movies on the run's machine (validated
 2027-01-01: the dell holds the 24 movies of the RELION tutorial in `/data/relion_tut/Movies`, 31 GB, as
 32-bit `.mrcs` files of 1.37 GB, with a `gain.mrc` one folder up in `/data/relion_tut`; `/data2` is XFS with

@@ -2,7 +2,8 @@
 
 Status, 2027-01-01: proposed, for the maintainer's rulings. It authorises no code: each step below becomes a
 plan of its own when its entry condition holds. Written against `69ad2e5a0`. Supersedes: none. It takes
-section 4 of [the picking review](pick_extract_host_refactor_review.md) and adds to sections 2, 3 and 6 of
+section 4 of the picking review (a note removed on 2027-01-01; its text:
+`git show 1c05f6860:AI_notes/notes/planned/pick_extract_host_refactor_review.md`) and adds to sections 2, 3 and 6 of
 [the port's status page](gpu_port_status.md), which stays the page for the whole suite. Two steps are
 plans already: [the headless benchmark](stream_headless_bench.md) and
 [picking on the host, second pass](../completed/pick_host_second_pass_report.md), carried out since.

@@ -1,5 +1,11 @@
 # The card port of batched preprocessing
 
+Status, 2027-01-01: carried out by the unattended run `preprocess_card_port` on the M5 (2026-12-31 to 2027-01-01).
+The flow was built and passed its gates of precision and identity; its keep rule said not kept. The run's tree,
+its Progress and its report are in `/Users/hael/agent_runs/preprocess_card_port`, not fetched (the maintainer,
+2027-01-01). How the flow is driven (a part a lane, a movie a launch) is superseded by
+[the second pass](preprocess_card_owner.md), which takes the flow up. The text below is the plan as launched.
+
 Status, 2026-12-31: planned, not ruled, nothing started. Read against master of that evening at the
 maintainer's word ("critically go over the preprocess on the card plan in light of the latest code") and
 revised: section 9 says what the reading found, and the earlier text is in this file's history. Base: the head
@@ -701,13 +707,13 @@ measured is set at about three times its first measurement and recorded.
 
 - **Phase 4, closing.** The final tree through every gate of section 5; the identity, quality and estimate
   rules; the node block for both routes and for the host at the GPU route's layout, the timing block for one
-  worker, and the keep rule; the closing block; the reported items. The records: a section for the two
-  devices and their stops in `mlx_backend_policy.md`, the route in `motion_correction_policy.md`, the three
-  programs among those that plan in `resources_policy.md`, row 3a of `gpu_port_status.md`, the bench guide,
-  the generated program pages, the regenerated maps, proposals for the skills `simple-main-motion` and
-  `simple-main-resources` (not edited without approval), and the report `preprocess_card_port_report.md`,
-  written to be read without this plan: at the close it is the record and the plan is deleted. The report
-  calls its result Metal-only. For the hand-over, outside the run: decision 9.
+  worker, and the keep rule; the closing block; the reported items. The records: a section for the two devices
+  and their stops in `mlx_backend_policy.md`, the route in `motion_correction_policy.md`, the three programs
+  among those that plan in `resources_policy.md`, row 3a of `gpu_port_status.md`, the bench guide, the
+  generated program pages (the maps are generated again at the hand-over), proposals for the skills
+  `simple-main-motion` and `simple-main-resources` (not edited without approval), and the report
+  `preprocess_card_port_report.md`, written to be read without this plan: at the close it is the record and
+  the plan is deleted. The report calls its result Metal-only. For the hand-over, outside the run: decision 9.
   Exit: the report says for the flow kept or not, with the three numbers of the keep rule, what a slower
   chain's look found, and what is unverified.
 
@@ -715,14 +721,14 @@ measured is set at about three times its first measurement and recorded.
 
 | File | What | Phases |
 | --- | --- | --- |
-| `scripts/tools/preprocess_bench.py`, `scripts/tests/test_preprocess_bench.py`, `docs/guides/preprocess_bench.md` | the keep rule's reader and its planted cases | 0 |
+| `scripts/tools/preprocess_bench.py`, `scripts/tests/test_preprocess_bench.py`, `docs/guides/preprocess_bench.md` | the keep rule's reader and its planted cases (0); a record's new lines with their reader, its test and the guide's paragraph | 0, 1, 2, 3, 4 |
 | `src/main/motion/simple_movie_stack.f90`, `simple_motion_correct_iter.f90`, `src/main/strategies/parallelization/simple_preprocess_strategy.f90`, `simple_motion_correct_strategy.f90` | the display sum's timer line; the route, lane, process, team and layout in the records | 0 |
 | `src/main/resources/simple_preprocess_demand.f90` (new), `src/main/resources/simple_resource_plan_tester.f90` | the estimator and the planner's cases; its device terms with the route | 1, 2, 3 |
 | `src/main/motion/simple_movie_stack.f90`, `simple_motion_align_batch.f90`, `src/main/ctf/simple_ctf_estimate_fit.f90` and their testers | the size functions of what a movie and a CTF fit hold, with their exact tests | 1 |
 | `src/main/strategies/parallelization/simple_preprocess_strategy.f90`, `simple_motion_correct_strategy.f90` | `nparts=0`: the plan, the lanes, the records; then the master's key for its parts, the route, and the part's pass with its devices | 1, 2, 3 |
 | `src/main/strategies/parallelization/simple_ctf_estimate_strategy.f90` | `nparts=0`: the plan, the lanes, the records | 1 |
 | `src/main/motion/simple_movie_frames_device.f90`, `src/main/motion/simple_movie_frames_device_factory.f90` (new) | port and factory, with the sizes of what the device holds | 2, 3 |
-| `src/main/motion/mlx/simple_movie_frames_device_mlx.f90` (new) | device, with the warp's kernel in Phase 3 | 2, 3 |
+| `src/main/motion/mlx/mlx.inf`, `simple_movie_frames_device_mlx.f90` (new) | the device folder's marker, as the other device folders have it; the device, with the warp's kernel in Phase 3 | 2, 3 |
 | `src/main/motion/simple_movie_frames_device_tester.f90`, `src/main/commanders/test/simple_test_movie_frames_device_fixture.f90` (new) | suites and stand-in | 2, 3 |
 | `src/main/motion/simple_motion_align_device.f90`, `src/main/motion/simple_motion_align_device_factory.f90` (new) | port and factory, with the sizes of what the device holds | 2 |
 | `src/main/motion/mlx/simple_motion_align_device_mlx.f90` (new) | device, with the kernel of `solve` | 2 |
@@ -730,14 +736,15 @@ measured is set at about three times its first measurement and recorded.
 | `src/main/motion/simple_motion_align_batch_tester.f90`, `simple_motion_patched_tester.f90`, `simple_movie_stack_tester.f90`, `src/main/commanders/test/simple_test_motion_fixture.f90` | the planted movies, shared with the device suites | 2, 3 |
 | `src/main/motion/simple_motion_align_batch.f90`, `simple_motion_patched.f90`, `simple_movie_stack.f90`, `simple_motion_correct_iter.f90` | take and hand down the ports; `BENCH`, with the count of rows that improved their start | 2, 3 |
 | `src/main/mlx/mlx/simple_gpu_kernel_text.f90` | the solver step's text (decision 4) | 2 |
-| `src/main/ui/simple/simple_ui_preproc.f90`, `src/main/ui/simple_ui_visibility_tester.f90` | `mlx` on the two programs, and both in `test_mlx_contract` | 2 |
-| `docs/reference/programs/preprocess.md`, `motion_correct.md` (written by `scripts/command_reference.py`), `docs/reference/preprocess.md` | a sentence for people on `nparts=0`; the key on the generated pages and in that sentence | 1, 2 |
+| `src/main/ui/simple/simple_ui_preproc.f90`, `src/main/ui/simple_ui_visibility_tester.f90` | the planned layout in the three programs' help (1); `mlx` on the two programs, and both in `test_mlx_contract` (2) | 1, 2 |
+| `src/main/commanders/simple/simple_commanders_preprocess.f90` | the three programs' keys checked before the parameters are made, where that check is the commander's | 1, 2 |
+| `docs/reference/programs/preprocess.md`, `motion_correct.md`, `ctf_estimate.md`, `docs/reference/preprocess.md` | the program pages are written by the command reference's script from the interface, never by hand; a sentence for people on `nparts=0`; the key on the generated pages and in that sentence | 1, 2, 4 |
 | `src/main/commanders/test/simple_commanders_test_class.f90`, `src/main/ui/simple_test/simple_test_ui_class.f90` | the suites under `test=gpu_route` | 2, 3 |
 | `src/main/commanders/test/simple_commanders_test_highlevel_workflow.f90` | the simulated workflow hands `mlx` to its motion step | 2 |
 | `src/main/image/simple_image_ops.f90`, `simple_image.f90` | the dose recurrence's first weight and ratio a frequency, for the device | 3 |
-| `scripts/mlx_cuda_text.py` | `src/main/motion/mlx` in `DEVICE_GLOBS`; the new kernels' input types and unit cases | 2, 3 |
+| `scripts/mlx_cuda_text.py` | the new device folder in `DEVICE_GLOBS`; the new kernels' input types and unit cases | 2, 3 |
 | `AI_notes/policies/mlx_backend_policy.md`, `AI_notes/policies/motion_correction_policy.md`, `AI_notes/policies/resources_policy.md` | the route's contracts; the three programs among those that plan | 4 |
-| `AI_notes/notes/planned/gpu_port_status.md`, `AI_notes/notes/README.md`, `preprocess_card_port_report.md` (new) | status, index, report | 4 |
+| `AI_notes/notes/planned/gpu_port_status.md`, `preprocess_card_port_report.md` (new), `AI_notes/notes/README.md` | status, report, index | 4 |
 
 No CTest entry is added: the suites join `test=gpu_route`. The class folders' `mlx/` files are found by the rule
 `src/CMakeLists.txt` already has.
